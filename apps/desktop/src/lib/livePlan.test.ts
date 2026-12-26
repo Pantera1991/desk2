@@ -94,6 +94,9 @@ describe("whether a step has worked", () => {
     const open: LiveAction = { type: "open", app: "Notatki", why: "" };
     expect(worked(open, look([]), look([]), null)).toBe(false);
     expect(worked(open, look([]), look([], { app: "Notatki" }), null)).toBe(true);
+    expect(worked(open, look([]), look([], { app: "Aktualizacje" }), null)).toBe(false);
+    // Asked for by another name than the one on the screen.
+    expect(worked(open, look([]), look([], { app: "Notes" }), null, ["Notatki", "Notes"])).toBe(true);
   });
   it("copying and moving the cursor need not show", () => {
     expect(["cmd+c", "cmd+a", "shift+right", "end"].every((key) => isSilent({ type: "key", key, why: "" }))).toBe(true);
@@ -108,10 +111,17 @@ describe("whether a step has worked", () => {
 describe("what nobody expected", () => {
   const button = item("button", "Zapisz", 10, 10);
   const before = look([button]);
-  const seen = (after: ScreenLook, next: PlanStep | null = null, opened = false) => surprise(before, after, opened, next, before);
+  const seen = (after: ScreenLook, next: PlanStep | null = null, opened: string[] | null = null) => surprise(before, after, opened, next, before);
   it("another program in front, unless the step was to open one", () => {
     expect(seen(look([], { app: "Aktualizacje" }))).toMatchObject({ sure: true });
-    expect(seen(look([], { app: "Notatki" }), null, true)).toBeNull();
+    expect(seen(look([], { app: "Notatki" }), null, ["Notatki"])).toBeNull();
+  });
+  it("looks at the opened application too, and does not take another one for it", () => {
+    const opened = ["Notatki"];
+    expect(seen(look([], { app: "Aktualizacje" }), null, opened)).toMatchObject({ sure: false });
+    expect(seen(look([item("text", "Błąd zapisu", 10, 90)], { app: "Notatki" }), null, opened)).toMatchObject({ sure: true });
+    expect(seen(look([item("field", "Hasło", 10, 90, { state: "password" })], { app: "Notatki" }), null, opened)).toMatchObject({ sure: true });
+    expect(seen(look([button], { app: "Notatki", dialog: true, window: "Witaj" }), null, opened)).toMatchObject({ sure: false });
   });
   it.each(["Nie udało się zapisać pliku.", "Błąd zapisu", "Pole Imię jest wymagane", "Czy na pewno usunąć?", "Something failed", "You can't do that"])("a message: %s", (text) => {
     expect(seen(look([button, item("text", text, 10, 90)]))).toMatchObject({ sure: true });
@@ -121,7 +131,7 @@ describe("what nobody expected", () => {
   });
   it("a message that was there all the time is nothing new, and a button may be called anything", () => {
     const old = look([button, item("text", "Błąd zapisu", 10, 90)]);
-    expect(surprise(old, old, false, null, old)).toBeNull();
+    expect(surprise(old, old, null, null, old)).toBeNull();
     expect(seen(look([button, item("button", "Zgłoś błąd", 10, 90)]))).toBeNull();
   });
   it("a new window that the plan does not go into", () => {

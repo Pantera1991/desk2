@@ -58,18 +58,20 @@ export interface LiveRisk {
 }
 
 /**
- * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "returning": work again
- * after the person has let go of the mouse; unlike "working" it does not lift a stop.
+ * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "yielded": the person has
+ * the mouse and Desk will go on by itself, so a stop must still be seen. "returning": work again after that; unlike
+ * "working" it does not lift a stop, and only "yielded" can come before it.
  */
-export type LiveGuard = "off" | "listening" | "working" | "returning";
+export type LiveGuard = "off" | "listening" | "working" | "yielded" | "returning";
 
 export interface LiveDeps {
   capture(): Promise<ScreenCapture>;
   /**
    * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
-   * `agreed`: the window that the person has just allowed it for; null when nobody was asked or can tell.
+   * `agreed`: the window that the person has just allowed it for; null when nobody was asked or can tell. For "open":
+   * the name of the application as the screen shows it.
    */
-  exec(action: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean, agreed?: LiveTarget | null): Promise<void>;
+  exec(action: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean, agreed?: LiveTarget | null): Promise<string | void>;
   activity(): Promise<ScreenActivity>;
   /** Optional check of the frontmost app/window to bind approvals and detect focus changes. */
   target?(): Promise<LiveTarget | null>;
@@ -307,8 +309,12 @@ interface View {
   now: ScreenLook | null;
   base: ScreenLook | null;
   at: number;
-  /** The last step was to open an application: another program in front is what it was for. */
-  opened: boolean;
+  /** The last step was to open the application with these names: it, and no other, may come to the front. */
+  opened: string[] | null;
+  /** A step has run since the agent saw the window. */
+  acted: boolean;
+  /** The last step has brought up another window. */
+  moved: boolean;
 }
 
 interface Run {
@@ -418,7 +424,7 @@ export class LiveSession {
     if (patch.takeover !== undefined && this.active) {
       this.syncPoll();
       // Nobody watches the hands any more, so nobody can tell when to go on.
-      if (!this.opts.takeover && this.state.yielded) this.set({ yielded: false });
+      if (!this.opts.takeover && this.state.yielded) this.keepPause();
     }
     this.set({ options: { ...this.opts }, trusted: this.trusted, ...(patch.ask !== undefined && this.active ? { consent: null, cursor: null } : {}) });
   }
@@ -496,8 +502,14 @@ export class LiveSession {
 
   /** The person's own pause: it lasts until they end it, also when Desk had already let go of the mouse. */
   pause() {
-    if (this.state.yielded) return this.set({ yielded: false });
+    if (this.state.yielded) return this.keepPause();
     this.halt(false);
+  }
+
+  /** The pause that Desk began becomes one that only the person ends. */
+  private keepPause() {
+    this.set({ yielded: false });
+    void this.watch("listening");
   }
 
   private halt(yielded: boolean) {
@@ -505,7 +517,7 @@ export class LiveSession {
     this.cut();
     this.set({ phase: "paused", yielded, consent: null, cursor: null });
     this.resting = yielded ? new RestingHands(this.deps.now()) : null;
-    void this.watch("listening");
+    void this.watch(yielded ? "yielded" : "listening");
   }
 
   resume() {
@@ -544,8 +556,8 @@ export class LiveSession {
       }
       if (!allowed) {
         // Esc Esc has been pressed, or it cannot be watched: only the person can end this pause.
-        this.guarded = "listening";
-        this.set({ yielded: false });
+        this.guarded = "returning";
+        this.keepPause();
         return;
       }
       this.guarded = "working";
@@ -954,7 +966,7 @@ export class LiveSession {
       : ((await this.deps.target?.().catch(() => null)) ?? null);
     const read = (await looking) ?? null;
     const asked = read && usableLook(read, shot);
-    return { shot, target, asked, now: asked, base: asked, at: this.deps.now(), opened: false };
+    return { shot, target, asked, now: asked, base: asked, at: this.deps.now(), opened: null, acted: false, moved: false };
   }
 
   private ahead: { at: number; glance: Promise<Glance | null> } | null = null;
@@ -992,9 +1004,10 @@ export class LiveSession {
     const wait = step.named ? WAIT_NAMED_MS : WAIT_LISTED_MS;
     let strangerSince: number | null = null;
     // Also what the last step has brought up is looked at with this step in mind.
-    let known = view.now !== null && !view.opened && this.deps.now() - view.at <= FRESH_MS && !surprise(base, view.now, false, step, asked);
+    let known = view.now !== null && !view.opened && this.deps.now() - view.at <= FRESH_MS && !surprise(base, view.now, null, step, asked);
     const found = (item: LookItem | null) => {
       view.base = view.now;
+      view.moved = false;
       return { item };
     };
     for (;;) {
@@ -1025,6 +1038,9 @@ export class LiveSession {
             if (this.deps.now() - strangerSince >= WAIT_WINDOW_MS) return came;
             why = came.why;
           } else if (glance.whole) {
+            // Another window of the same program: only after a step of Desk, and only for a thing found there by its name.
+            const elsewhere = !view.opened && view.target !== null && !sameTarget(view.target, glance.target);
+            if (elsewhere && !(view.acted && placed)) return { why: OTHER_WINDOW };
             view.now = glance.look;
             view.at = glance.at;
             view.target = glance.target ?? view.target;
@@ -1037,9 +1053,13 @@ export class LiveSession {
           if (!this.current(id, epoch)) return "cut";
           continue;
         }
-        view.opened = false;
+        view.opened = null;
       }
-      if (!placed) return found(null);
+      if (!placed) {
+        // Text and keys go wherever the cursor is: in a window that has just come up, only into a field that waits for them.
+        const ready = !view.moved || view.now!.items.some((i) => i.role === "field" && i.focused);
+        return ready ? found(null) : { why: OTHER_WINDOW };
+      }
       const place = locate(step, view.now!, asked);
       if (typeof place === "object") return found(place);
       if (place === "many" || this.deps.now() - began >= wait) return { why: `${lost(step, place)} Reszta planu nie została wykonana.` };
@@ -1052,22 +1072,23 @@ export class LiveSession {
   /** Looks until the effect of the step shows; otherwise what the agent is told. */
   private async verify(id: number, epoch: number, action: LiveAction, item: LookItem | null, before: ScreenLook, view: View, asked: ScreenLook): Promise<null | string | "cut"> {
     const began = this.deps.now();
+    const { opened } = view;
     for (;;) {
       const glance = await this.glance(view.shot);
       if (!this.current(id, epoch)) return "cut";
+      const came = glance && surprise(before, glance.look, opened, null, asked);
       if (glance) {
-        const opened = action.type === "open";
-        const came = surprise(before, glance.look, opened, null, asked);
         if (came?.sure) return `${came.why} Reszta planu nie została wykonana.`;
-        if ((glance.whole || opened) && worked(action, before, glance.look, item)) {
+        if ((glance.whole || opened) && worked(action, before, glance.look, item, opened)) {
           view.now = glance.look;
           view.at = glance.at;
+          view.moved = !opened && view.target !== null && !sameTarget(view.target, glance.target);
           view.target = glance.target ?? view.target;
-          view.opened = opened;
           return null;
         }
       }
       if (this.deps.now() - began >= EFFECT_MS[action.type]) {
+        if (came) return `${came.why} Reszta planu nie została wykonana.`;
         return glance ? "Po tej akcji nic się nie zmieniło na ekranie, więc mogła nie zadziałać. Reszta planu nie została wykonana." : UNREADABLE;
       }
       await this.deps.sleep(LOOK_AGAIN_MS);
@@ -1198,7 +1219,7 @@ export class LiveSession {
           const glance = await this.glance(view.shot);
           if (!here()) return end("cut");
           if (!glance?.whole) return end("view", CHANGED);
-          const came = surprise(view.now!, glance.look, false, step, asked);
+          const came = surprise(view.now!, glance.look, null, step, asked);
           const place = item && locate(step, glance.look, asked);
           const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
           if (came || moved) return end("view", came ? `${came.why} Nic nie wykonano.` : CHANGED);
@@ -1225,13 +1246,14 @@ export class LiveSession {
           }
         }
         const before = view.now;
-        const result = await this.perform(id, epoch, action, view.shot, agreed, notes);
+        const result = await this.perform(id, epoch, action, view, agreed, notes);
         if (result === "interrupted") return end("cut");
         if (result === "refused") return end("refused");
         if (result === "shown") continue;
         run.executed++;
         if (!touches) continue;
         run.acted++;
+        view.acted = true;
         task.acted++;
         oldShot = true;
         run.verified = false;
@@ -1252,8 +1274,9 @@ export class LiveSession {
    * "shown": the preview, nothing was run.
    */
   private async perform(
-    id: number, epoch: number, action: LiveAction, shot: ScreenCapture, agreed: LiveTarget | null, notes: string[],
+    id: number, epoch: number, action: LiveAction, view: View, agreed: LiveTarget | null, notes: string[],
   ): Promise<"done" | "interrupted" | "refused" | "shown"> {
+    const { shot } = view;
     if (!this.alive(id)) throw new Stopped();
     if (!this.current(id, epoch)) return "interrupted";
     this.set({ status: "acting", doing: action });
@@ -1269,7 +1292,8 @@ export class LiveSession {
     } else {
       this.ownHand = true;
       try {
-        await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
+        const name = await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
+        if (action.type === "open") view.opened = name ? [action.app, name] : [action.app];
       } catch (e) {
         if (!this.alive(id)) throw new Stopped();
         this.ownHand = false;

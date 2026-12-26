@@ -4,7 +4,8 @@
 //! Monitoring; agents may not touch the computer without it.
 //! A Live session is started, watched and answered by the person, so for it a
 //! global Escape shortcut is enough. It takes Escape away from other
-//! applications, so it is registered only while such a session works.
+//! applications, so it is registered only while such a session works, or waits
+//! to go on by itself.
 use std::{
     sync::{
         Mutex,
@@ -64,7 +65,7 @@ impl Session {
     /// rested: it goes on with what waits, and never after a stop. False when it may not.
     fn enter(&mut self, mode: Live) -> bool {
         if mode == Live::Returning {
-            if self.mode != Live::Listening || self.stopped {
+            if self.mode != Live::Yielded || self.stopped {
                 return false;
             }
             self.task += 1;
@@ -182,14 +183,16 @@ pub enum Live {
     Off,
     Listening,
     Working,
+    /// The person has the mouse, and it goes on by itself once their hands have rested.
+    Yielded,
     /// A way into `Working`, not a state: see `Session::enter`.
     Returning,
 }
 
-/// Escape is taken away from other applications only while Desk does a task and
-/// nothing else would notice it.
+/// Escape is taken away from other applications only while Desk does a task, or
+/// may go on with one by itself, and nothing else would notice it.
 fn takes_escape(live: Live, whole_mac_watched: bool) -> bool {
-    live == Live::Working && !whole_mac_watched
+    matches!(live, Live::Working | Live::Yielded) && !whole_mac_watched
 }
 
 /// Sets the Esc Esc guard. Runs on the AppKit thread (sync command).
@@ -198,7 +201,12 @@ pub fn live_guard(app: AppHandle, mode: Live) -> Result<(), String> {
     if !LIVE.lock().unwrap().enter(mode) {
         return Err(stopped());
     }
-    apply_guard(&app)
+    let watched = apply_guard(&app);
+    // Nobody would see Esc Esc, so it does not go on by itself.
+    if watched.is_err() && mode == Live::Returning {
+        LIVE.lock().unwrap().enter(Live::Listening);
+    }
+    watched
 }
 
 /// Runs on the AppKit thread at startup and when options change, not per action.
@@ -463,6 +471,8 @@ mod tests {
         assert!(takes_escape(Live::Working, false));
         assert!(!takes_escape(Live::Working, true), "the monitor of the whole Mac sees it");
         assert!(!takes_escape(Live::Listening, false), "the bar only waits for a task");
+        assert!(takes_escape(Live::Yielded, false), "it goes on by itself, so a stop has to be seen");
+        assert!(!takes_escape(Live::Yielded, true));
         assert!(!takes_escape(Live::Off, false));
     }
 
@@ -503,12 +513,14 @@ mod tests {
         let gliding = session.task();
         assert!(!session.enter(Live::Returning), "it already works");
         session.enter(Live::Listening);
+        assert!(!session.enter(Live::Returning), "the person's own pause");
+        session.enter(Live::Yielded);
         assert!(session.watching() && session.task().is_none(), "it sees the hands and touches nothing");
         assert!(session.enter(Live::Returning));
         assert!(session.task().is_some());
         assert_ne!(session.task(), gliding, "what was on its way stays stopped");
 
-        session.enter(Live::Listening);
+        session.enter(Live::Yielded);
         session.stopped = true;
         assert!(!session.enter(Live::Returning), "Esc Esc while the person had the mouse");
         assert!(!session.watching());

@@ -1309,12 +1309,13 @@ function screenful(names: (string | LookItem)[], acts: Record<string, () => void
   const answers: string[] = [];
   let waited = 0;
   let frame = 0;
+  const id = () => (s.app !== "Poczta" ? 3 : s.window === "Odebrane" ? 1 : 2);
   const t = setup([], {
     capture: async () => {
       s.frames.push(`frame${++frame}`);
-      return { ...shot, path: `frame${frame}`, targetApp: s.app, targetWindow: s.window, targetId: 1 };
+      return { ...shot, path: `frame${frame}`, targetApp: s.app, targetWindow: s.window, targetId: id() };
     },
-    target: async () => ({ app: s.app, window: s.window, id: s.app === "Poczta" ? 1 : 2 }),
+    target: async () => ({ app: s.app, window: s.window, id: id() }),
     look: async () => ({ app: s.app, window: s.window, dialog: s.dialog, complete: true, items: s.items }),
     exec: async (a) => {
       t.executed.push(a);
@@ -1486,6 +1487,7 @@ describe("a plan carried out by Desk", () => {
     t.session.say("kosz");
     await until(() => t.screen.prompts.length === 1);
     t.screen.items = [...t.screen.items].reverse().map((i, n) => ({ ...i, y: 40 + n * 50 }));
+    t.later(1000);
     t.screen.finish(plan([{ type: "click", id: 1 }]));
     await until(() => t.session.getState().consent !== null);
     // "Nowa" is the last one now, and the question is about where it is.
@@ -1510,6 +1512,75 @@ describe("a plan carried out by Desk", () => {
     expect(t.session.getState().outcome).toBeNull();
     expect(t.session.getState().lines.map((l) => l.text)).toEqual(["zapisz"]);
     t.session.stop();
+  });
+
+  it("another program that comes up in place of the one to open gets nothing", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {}, {
+      exec: async (a) => {
+        t.executed.push(a);
+        if (a.type === "open") Object.assign(t.screen, { app: "Aktualizacje", window: "Nowa wersja" });
+      },
+    });
+    t.answers.push(plan([{ type: "open", app: "Notatki" }, { type: "type", text: "tajne" }, { type: "key", key: "return" }]));
+    await t.session.start(free);
+    t.session.say("zapisz w notatkach");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.executed.map((a) => a.type)).toEqual(["open"]);
+    expect(t.screen.prompts[1]).toContain('inny program: "Aktualizacje"');
+    t.session.stop();
+  });
+
+  it("knows the opened application by the name that the Mac gave it", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {}, {
+      exec: async (a) => {
+        t.executed.push(a);
+        if (a.type !== "open") return;
+        Object.assign(t.screen, { app: "Notes", window: "Lista" });
+        return "Notes";
+      },
+    });
+    t.answers.push(plan([{ type: "open", app: "Notatki" }, press("Nowa")]));
+    await t.session.start(free);
+    t.session.say("nowa notatka");
+    await until(() => t.executed.length === 2);
+    expect(t.executed.map((a) => a.type)).toEqual(["open", "click"]);
+    t.session.stop();
+  });
+
+  it.each([
+    ["a text", { type: "type", text: "tajne" }],
+    ["a key", { type: "key", key: "cmd+s" }],
+    ["a click", { type: "click", on: "Nowa" }],
+  ])("%s does not go to another window of the same program that came up while the agent was thinking", async (_, action) => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    await t.session.start(free);
+    t.session.say("zrób");
+    await until(() => t.screen.prompts.length === 1);
+    t.screen.window = "Inna rozmowa";
+    t.later(1000);
+    t.screen.finish(plan([action]));
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.executed).toEqual([]);
+    expect(t.screen.prompts[1]).toContain("Okno docelowe zmieniło się");
+    t.session.stop();
+  });
+
+  it("in a window brought up by its own step goes on with a thing it finds there, and types only where the cursor waits", async () => {
+    const run = async (next: unknown, focused: boolean) => {
+      const t = screenful(["Nowa", "Kosz", "Wróć"], {
+        Nowa: () => void Object.assign(t.screen, { window: "Nowa wiadomość", items: [...t.screen.items, { ...field("Do", 300), focused }] }),
+      });
+      t.answers.push(plan([press("Nowa"), next]));
+      await t.session.start(free);
+      t.session.say("napisz");
+      await until(() => t.executed.length === 2 || t.screen.prompts.length === 2);
+      t.session.stop();
+      return t.executed.map((a) => a.type);
+    };
+    const text = { type: "type", text: "Cześć" };
+    expect(await run({ type: "click", on: "Do" }, false)).toEqual(["click", "click"]);
+    expect(await run(text, true)).toEqual(["click", "type"]);
+    expect(await run(text, false)).toEqual(["click"]);
   });
 
   it("does not believe the agent about a step that nobody could check", async () => {
@@ -1695,7 +1766,8 @@ describe("the mouse is the person's", () => {
     t.later(600);
     await t.session.tryReturn();
     expect(t.phase()).toEqual(["running", false]);
-    expect(t.guards.slice(-2)).toEqual(["listening", "returning"]);
+    // In between a stop has to be seen, because Desk goes on by itself.
+    expect(t.guards.slice(-2)).toEqual(["yielded", "returning"]);
     await until(() => t.prompts.length === 2);
     t.session.stop();
   });
@@ -1742,7 +1814,9 @@ describe("the mouse is the person's", () => {
     const both = await working();
     both.move(still);
     await both.session.checkTakeover();
+    expect(both.guards.at(-1)).toBe("yielded");
     both.session.pause();
+    expect(both.guards.at(-1)).toBe("listening");
     both.later(60_000);
     await both.session.tryReturn();
     expect(both.phase()).toEqual(["paused", false]);

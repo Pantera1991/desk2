@@ -579,6 +579,22 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
         .ok_or_else(|| format!("Nieprawidłowa nazwa aplikacji: {name}"))?;
     #[cfg(target_os = "macos")]
     return act(app, move |_, _| {
+        // Told by its path, it can be recognized afterwards, whatever its name on the screen is.
+        if let Some(path) = quick::apps::find(&resolved) {
+            if !quick::apps::open(&path) {
+                return Err(format!("Nie udało się uruchomić {resolved}."));
+            }
+            let began = std::time::Instant::now();
+            loop {
+                if let Some(running) = quick::apps::at(&path).filter(|running| !running.name.is_empty()) {
+                    return Ok(running.name);
+                }
+                if began.elapsed() > std::time::Duration::from_secs(3) {
+                    return Ok(resolved);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
         let status = std::process::Command::new("/usr/bin/open")
             .args(["-a", &resolved])
             .stdin(std::process::Stdio::null())

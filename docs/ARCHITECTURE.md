@@ -984,9 +984,9 @@ Backend jest w `apps/desktop/src-tauri/src/screen/` (`mod.rs` sprawdza `unlocked
   Każda akcja należy do zadania, w którym się zaczęła (`live_task`): Stop, pauza i dwa razy `Escape` zatrzymują także ruch, który już trwa.
   Akcje wejścia wymagają uprawnienia Accessibility (`AXIsProcessTrusted`).
 - **`desktop.rs` i `windows.rs`** — Lista ekranów i okien. `screen_front` podaje aplikację i okno z przodu, `screen_window_at` okno, które dostanie kliknięcie w danym punkcie (pasek Desk się nie liczy).
-- **`guard.rs`** — `live_guard` z trybem `off`, `listening`, `working` albo `returning` (powrót do pracy po pauzie, gdy osoba odłożyła mysz; w odróżnieniu od `working` nie znosi zatrzymania i wtedy zwraca błąd): dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`, a przy włączonym Sterowaniu komputerem wstrzymują też agentów.
+- **`guard.rs`** — `live_guard` z trybem `off`, `listening`, `working`, `yielded` (osoba ma mysz, a Desk wróci sam, więc `Escape` nadal musi być widoczny) albo `returning` (powrót do pracy, tylko z `yielded`; w odróżnieniu od `working` nie znosi zatrzymania, a gdy `Escape` nie jest pilnowany, zwraca błąd i pauza zostaje): dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`, a przy włączonym Sterowaniu komputerem wstrzymują też agentów.
   Monitor `NSEvent` dla całego systemu wymaga Input Monitoring; bez niego agenci nie mogą sterować komputerem (`require_computer_guard`).
-  Sesji na żywo wystarcza wtedy globalny skrót `Escape` (`require_live_guard`), zarejestrowany tylko w trybie `working`, bo zabiera ten klawisz innym aplikacjom.
+  Sesji na żywo wystarcza wtedy globalny skrót `Escape` (`require_live_guard`), zarejestrowany tylko w trybach `working` i `yielded`, bo zabiera ten klawisz innym aplikacjom.
   Nowa strona głównego okna wyłącza strażnika (`page_started` w `lib.rs`), bo sesji poprzedniej nikt już nie skończy.
 - **`handover.rs`** — Praca dla głównego wątku, na którą ktoś czeka najwyżej `3 s`; później nie zaczyna się wcale.
 - **`ax.rs`** — `screen_ax`: czyta okno aktywnej aplikacji (limit `4000` węzłów, `3 s`, maks. `150` elementów); `AXValue` pobiera tylko dla `AXStaticText`, nigdy z pól tekstowych.
@@ -1025,7 +1025,8 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 - Przed każdym krokiem Desk czyta okno od nowa. Element z listy odnajduje po nazwie, a gdy takich samych jest kilka, po miejscu i sąsiadach. Na element podany nazwą, którego jeszcze nie ma, czeka do `3 s`. Gdy nazwa pasuje do kilku elementów albo do żadnego, nie zgaduje, tylko pyta model.
 - Każdy krok przechodzi tuż przed wykonaniem przez te same blokady: `screen_risk`, zgodę, `30 s` ważności, to samo okno, limit akcji, „Tylko podgląd” i licznik `epoch`. Pytanie o zgodę wstrzymuje następne kroki i pokazuje nowe zdjęcie. Po zgodzie element musi być w tym samym miejscu.
 - Po każdym kroku Desk sprawdza skutek: pole ma klawiaturę albo inną treść, przełącznik inny stan, a po zwykłym kliknięciu coś się zmieniło (zegar i licznik się nie liczą). Brak skutku wstrzymuje resztę planu, a model dostaje nowy widok i powód.
-- Tak samo działa komunikat o błędzie lub pytanie na ekranie, nieoczekiwane okno, nowe pole hasła i inny program na wierzchu.
+- Tak samo działa komunikat o błędzie lub pytanie na ekranie, nieoczekiwane okno, nowe pole hasła i inny program na wierzchu. Po „otwórz” na wierzchu może być tylko ten program: `screen_open_app` oddaje jego nazwę z ekranu.
+- Inne okno tego samego programu wstrzymuje plan, chyba że przywołał je krok Deska, a następny krok wskazuje w nim element po nazwie albo pisze do pola, w którym stoi kursor.
 - „Gotowe” pada dopiero, gdy ostatni krok zadziałał, a ekran przez `0,6 s` pokazuje to samo. Gdy Desk nie może tego sprawdzić (zrzut zamiast listy, klawisz bez widocznego skutku), pyta model jeszcze raz z nowym widokiem.
 - Przy zdjęciu nadal jest najwyżej jeden krok zmieniający ekran na jedno pytanie.
 - Kroki przed błędnym krokiem odpowiedzi, która spływa po kawałku, mogły się już wykonać; po nim nie rusza żaden. Odpowiedź, która przyszła w całości, z jednym błędnym krokiem nie wykonuje niczego.

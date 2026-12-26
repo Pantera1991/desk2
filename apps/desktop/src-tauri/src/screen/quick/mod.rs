@@ -8,7 +8,7 @@
 #[cfg(any(target_os = "macos", test))]
 mod judge;
 #[cfg(target_os = "macos")]
-mod apps;
+pub(super) mod apps;
 /// It also records how a step would be taken back; nothing asks for that yet.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]

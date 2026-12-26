@@ -179,7 +179,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         else await api.screenMove(p.x, p.y);
       } else if (a.type === "type") await api.screenType(a.text);
       else if (a.type === "key") await api.screenKey(a.key);
-      else if (a.type === "open") await api.screenOpenApp(a.app);
+      else if (a.type === "open") return api.screenOpenApp(a.app);
     };
     /** Without its permission the same thing would only fail again and again. */
     const because = async (e: unknown, needs: "screenRecording" | "accessibility") => {
@@ -189,7 +189,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     const exec: LiveDeps["exec"] = async (a, shot, shouldProceed, agreed) => {
       if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
       try {
-        await touch(a, shot, agreed?.id ?? null);
+        return await touch(a, shot, agreed?.id ?? null);
       } catch (e) {
         if (a.type === "click" && isMouseMoved(e)) throw new LiveTaken(String(e instanceof Error ? e.message : e));
         // Opening an application needs no permission.

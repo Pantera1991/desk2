@@ -1455,7 +1455,7 @@ export interface VoiceScreenCommands {
   screen_key(args: { combo: string }): void;
   screen_activity(): ScreenActivity;
   /** On: two Escape presses within 600 ms emit live://stop. */
-  live_guard(args: { mode: "off" | "listening" | "working" | "returning" }): void;
+  live_guard(args: { mode: "off" | "listening" | "working" | "yielded" | "returning" }): void;
 }
 
 /** Emitted to the main window by live_guard. */

@@ -95,9 +95,11 @@ const again = (item: LookItem, look: ScreenLook): LookItem | undefined => {
   return same.length === 1 ? same[0] : same.find((i) => near(i, item, SHIFT));
 };
 
-/** Whether `after` shows what the action was for. `item`: what was clicked. */
-export function worked(action: LiveAction, before: ScreenLook, after: ScreenLook, item: LookItem | null): boolean {
-  if (action.type === "open") return after.app !== before.app || norm(after.app) === norm(action.app);
+const isCalled = (app: string, names: string[]) => names.some((n) => norm(n) === norm(app));
+
+/** Whether `after` shows what the action was for. `item`: what was clicked. `opened`: names of the application to open. */
+export function worked(action: LiveAction, before: ScreenLook, after: ScreenLook, item: LookItem | null, opened: string[] | null = null): boolean {
+  if (action.type === "open") return isCalled(after.app, opened ?? [action.app]);
   if (isSilent(action)) return true;
   if (action.type === "type") {
     const field = before.items.find((i) => i.role === "field" && i.focused);
@@ -142,13 +144,20 @@ export interface Surprise {
 }
 
 /**
- * What came up on the screen between two looks and was not in the plan; null when nothing did. `opened`: the step was to
- * open an application. `next`: the step that is to follow, null after the last one; when it goes into a new window, the
+ * What came up on the screen between two looks and was not in the plan; null when nothing did. `opened`: the names of the
+ * application that the step was to open, the only one that may come to the front. `next`: the step that is to follow, null after the last one; when it goes into a new window, the
  * window was expected.
  */
-export function surprise(before: ScreenLook, after: ScreenLook, opened: boolean, next: PlanStep | null, asked: ScreenLook): Surprise | null {
+export function surprise(before: ScreenLook, after: ScreenLook, opened: string[] | null, next: PlanStep | null, asked: ScreenLook): Surprise | null {
   const sure = (why: string) => ({ why, sure: true });
-  if (after.app !== before.app) return opened ? null : sure(`Na wierzchu jest teraz inny program: ${quote(after.app)}.`);
+  if (after.app !== before.app) {
+    const why = `Na wierzchu jest teraz inny program: ${quote(after.app)}.`;
+    if (!opened) return sure(why);
+    // The right one may still be on its way.
+    if (!isCalled(after.app, opened)) return { why, sure: false };
+    // All that it shows is new.
+    before = { ...before, app: after.app, window: "", dialog: false, items: [] };
+  }
   const alarm = newTexts(before, after).find(alarming) ?? (after.window !== before.window && alarming(after.window) ? after.window : undefined);
   if (alarm !== undefined) return sure(`Na ekranie pojawił się komunikat: ${quote(alarm)}.`);
   if (passwords(after) > passwords(before)) return sure("Na ekranie pojawiło się pole hasła.");
