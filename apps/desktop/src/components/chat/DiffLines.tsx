@@ -1,6 +1,7 @@
-import { Fragment, memo, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { highlight } from "@/components/file-panel/model";
 import type { DiffRow } from "@/lib/answerParts";
+import { MOTION_MS, prefersReducedMotion } from "@/lib/chatMotion";
 import type { FileChange } from "@desk2/protocol";
 
 const TONE = { keyword: "tk-k", string: "tk-s", comment: "tk-c", number: undefined, plain: undefined };
@@ -24,11 +25,45 @@ export function DiffLine({ row, path, numbers, children }: { row: DiffRow; path:
   );
 }
 
-export function Counts({ added, removed }: { added: number; removed: number }) {
+function useAnimatedNumber(target: number, animate: boolean): number {
+  const [shown, setShown] = useState(target);
+  const fromRef = useRef(target);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    const startVal = fromRef.current;
+    fromRef.current = target;
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      setShown(target);
+      return;
+    }
+    if (!animate || startVal === target || prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
+      setShown(target);
+      return;
+    }
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - t0) / MOTION_MS.count);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setShown(Math.round(startVal + (target - startVal) * eased));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, animate]);
+
+  return shown;
+}
+
+export function Counts({ added, removed, animate = false }: { added: number; removed: number; animate?: boolean }) {
+  const showAdd = useAnimatedNumber(added, animate);
+  const showRem = useAnimatedNumber(removed, animate);
   return (
     <span className="cx-counts">
-      {added > 0 && <span className="cx-plus">+{added}</span>}
-      {removed > 0 && <span className="cx-minus">−{removed}</span>}
+      {added > 0 && <span className="cx-plus">+{showAdd}</span>}
+      {removed > 0 && <span className="cx-minus">−{showRem}</span>}
     </span>
   );
 }

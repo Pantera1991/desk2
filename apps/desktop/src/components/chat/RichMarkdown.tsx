@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -92,6 +92,122 @@ const REF_DEF_RE = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S/m;
 const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const LIST_OR_QUOTE_START_RE = /^[ \t]*(?:[-*+]|\d+[.)]|>)(?:[ \t]|$)/;
 const CLOSED_FENCE_RE = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]{0,3}\1[ \t]*(?:\n|$)/;
+const SKIP_STREAM_TAGS = new Set(["pre", "code", "table", "thead", "tbody", "tr", "td", "th", "svg", "math"]);
+const MAX_STREAM_CUTS = 64;
+
+export interface StreamSplitState {
+  blockIndex: number;
+  settled: number;
+  cuts: number[];
+}
+
+export const EMPTY_STREAM_STATE: StreamSplitState = { blockIndex: -1, settled: 0, cuts: [] };
+
+/** Approximate plain-text length of a Markdown block so streaming cut offsets align with HAST text nodes. */
+export function streamTextLength(block: string): number {
+  return block
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~)/g, "")
+    .length;
+}
+
+/**
+ * Tracks already-shown characters vs newly arrived streaming slices in the last Markdown block.
+ * On first mount (`blockIndex === -1`), marks existing text as already settled so opening a
+ * conversation or switching sessions never animates existing text.
+ */
+export function advanceStreamSplit(prev: StreamSplitState, blockIndex: number, blockLength: number): StreamSplitState {
+  if (blockIndex < 0 || blockLength <= 0) return EMPTY_STREAM_STATE;
+  if (prev.blockIndex === -1) return { blockIndex, settled: blockLength, cuts: [] };
+  if (blockIndex > prev.blockIndex) return { blockIndex, settled: 0, cuts: [blockLength] };
+  if (blockIndex < prev.blockIndex) return { blockIndex, settled: blockLength, cuts: [] };
+  const lastEnd = prev.cuts.length ? prev.cuts[prev.cuts.length - 1]! : prev.settled;
+  if (blockLength === lastEnd) return prev;
+  if (blockLength < lastEnd) return { blockIndex, settled: blockLength, cuts: [] };
+  let settled = prev.settled;
+  const cuts = [...prev.cuts, blockLength];
+  if (cuts.length > MAX_STREAM_CUTS) {
+    const retired = cuts.splice(0, cuts.length - MAX_STREAM_CUTS);
+    settled = retired[retired.length - 1]!;
+  }
+  return { blockIndex, settled, cuts };
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function hasKatexClass(node: HastNode): boolean {
+  const cls = node.properties?.className;
+  if (Array.isArray(cls)) return cls.some((c) => typeof c === "string" && c.includes("katex"));
+  return typeof cls === "string" && cls.includes("katex");
+}
+
+/**
+ * Rehype plugin that wraps only newly arrived prose text ranges (after `settled`, split at `cuts`)
+ * in `<span class="rm-fresh">` while leaving code, tables, math, and settled text untouched.
+ */
+export function rehypeStreamFresh(settled: number, cuts: readonly number[]) {
+  return () => (tree: HastNode) => {
+    if (!cuts.length) return;
+    let pos = 0;
+    const visit = (node: HastNode) => {
+      if (!node.children) return;
+      if (node.type === "element" && ((node.tagName && SKIP_STREAM_TAGS.has(node.tagName)) || hasKatexClass(node))) {
+        return;
+      }
+      const next: HastNode[] = [];
+      for (const child of node.children) {
+        if (child.type !== "text" || typeof child.value !== "string" || !child.value.length) {
+          visit(child);
+          next.push(child);
+          continue;
+        }
+        const text = child.value;
+        const start = pos;
+        const end = start + text.length;
+        pos = end;
+        if (end <= settled) {
+          next.push(child);
+          continue;
+        }
+        let cursor = start;
+        if (cursor < settled) {
+          next.push({ type: "text", value: text.slice(0, settled - start) });
+          cursor = settled;
+        }
+        for (const cut of cuts) {
+          if (cut <= cursor) continue;
+          const stop = Math.min(cut, end);
+          if (stop > cursor) {
+            next.push({
+              type: "element",
+              tagName: "span",
+              properties: { className: ["rm-fresh"] },
+              children: [{ type: "text", value: text.slice(cursor - start, stop - start) }],
+            });
+            cursor = stop;
+          }
+          if (cursor >= end) break;
+        }
+        if (cursor < end) {
+          next.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["rm-fresh"] },
+            children: [{ type: "text", value: text.slice(cursor - start) }],
+          });
+        }
+      }
+      node.children = next;
+    };
+    visit(tree);
+  };
+}
 
 /**
  * Splits Markdown into independent top-level blocks so completed blocks stay
@@ -176,21 +292,27 @@ export function splitMarkdownBlocks(text: string): string[] {
 const MarkdownBlock = memo(function MarkdownBlock({
   block,
   components,
+  streamSplit,
 }: {
   block: string;
   components: Components;
+  streamSplit?: { settled: number; cuts: readonly number[] } | null;
 }) {
   const hasMath = block.includes("$");
   const hasCode = block.includes("```") || block.includes("~~~");
   const highlight = hasCode && CLOSED_FENCE_RE.test(block);
   const remarkPlugins = hasMath ? REMARK_MATH : REMARK_BASE;
-  const rehypePlugins = hasMath
+  const baseRehype = hasMath
     ? highlight
       ? REHYPE_BOTH
       : REHYPE_KATEX
     : highlight
       ? REHYPE_HL
       : REHYPE_NONE;
+  const rehypePlugins = useMemo(() => {
+    if (!streamSplit || !streamSplit.cuts.length) return baseRehype;
+    return [...baseRehype, rehypeStreamFresh(streamSplit.settled, streamSplit.cuts)] as typeof REMARK_BASE;
+  }, [baseRehype, streamSplit]);
 
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
@@ -208,9 +330,31 @@ function shortAddress(href: string): string {
     return href;
   }
 }
-export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short = false }: {text: string; root?: string; short?: boolean}) {
+export const RichMarkdown = memo(function RichMarkdown({
+  text,
+  root = "",
+  short = false,
+  streaming = false,
+}: {
+  text: string;
+  root?: string;
+  short?: boolean;
+  /** True only while this text block is actively growing and motion is enabled; false leaves zero helper spans. */
+  streaming?: boolean;
+}) {
   const content = useMemo(() => text.slice(0, 1_000_000), [text]);
   const blocks = useMemo(() => splitMarkdownBlocks(content), [content]);
+  const streamRef = useRef<StreamSplitState>(EMPTY_STREAM_STATE);
+  let activeSplit: { settled: number; cuts: readonly number[] } | null = null;
+  if (streaming && blocks.length > 0) {
+    const lastIdx = blocks.length - 1;
+    streamRef.current = advanceStreamSplit(streamRef.current, lastIdx, streamTextLength(blocks[lastIdx]!));
+    if (streamRef.current.cuts.length > 0) {
+      activeSplit = { settled: streamRef.current.settled, cuts: streamRef.current.cuts };
+    }
+  } else {
+    streamRef.current = EMPTY_STREAM_STATE;
+  }
   const components = useMemo<Components>(() => ({
     code: Code, img: ChatImage, pre: CodeBlock,
     a: ({href = "", children}) => {
@@ -223,7 +367,12 @@ export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short 
   return (
     <div className="rich-markdown">
       {blocks.map((block, i) => (
-        <MarkdownBlock key={i} block={block} components={components} />
+        <MarkdownBlock
+          key={i}
+          block={block}
+          components={components}
+          streamSplit={activeSplit && i === blocks.length - 1 ? activeSplit : null}
+        />
       ))}
     </div>
   );

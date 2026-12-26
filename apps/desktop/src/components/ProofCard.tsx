@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Circle, Clock, HelpCircle, Play, Square, X
 import type { ProofCheckRun, ProofOverall, ProofView } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
+import { prefersReducedMotion } from "@/lib/chatMotion";
 import { form } from "@/lib/notices";
 import { clock, fill, type Tr } from "@/routes/startText";
 import "./proof.css";
@@ -316,10 +317,15 @@ export function ProofCard({
   };
 
   const finishedAt = view.run?.finishedAtMs ?? view.run?.startedAtMs;
+  const freshCardRef = useRef<boolean | null>(null);
+  if (freshCardRef.current === null) {
+    const recent = typeof finishedAt === "number" && Date.now() - finishedAt < 4000;
+    freshCardRef.current = Boolean(inChat && !prefersReducedMotion() && (view.overall === "running" || recent));
+  }
 
   return (
     <article
-      className={`dw${inChat ? " dw-in-chat" : ""}`}
+      className={`dw${inChat ? " dw-in-chat" : ""}${freshCardRef.current ? " dw-enter" : ""}`}
       data-stan={head.stan}
       aria-label={head.title}
     >
