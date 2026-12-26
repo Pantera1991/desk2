@@ -1,0 +1,3918 @@
+<!doctype html>
+<html lang="pl" data-theme="obsidian">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Front: Desk sam sprawdza każdy ekran</title>
+<style>
+/* Desk 2.0 tokens (apps/desktop/src/styles/desk-proto.css + docs/LAYOUT.md) */
+:root, [data-theme="obsidian"] {
+  --stage: #0A0A0B;
+  --canvas: #0E0E10;
+  --rail: #121214;
+  --elevated: #17171A;
+  --elevated-2: #1E1E22;
+  --elevated-3: #27272C;
+  --hairline: rgba(255,255,255,0.08);
+  --hairline-strong: rgba(255,255,255,0.14);
+  --fg: #ECECEE;
+  --fg-muted: #A1A1AA;
+  --fg-subtle: #82828D;
+  --accent: #8EA3C4;
+  --accent-soft: rgba(142,163,196,0.13);
+  --accent-line: rgba(142,163,196,0.34);
+  --cta-bg: #ECECEE;
+  --cta-fg: #0A0A0B;
+  --emerald: #5BB98C;
+  --emerald-soft: rgba(91,185,140,0.13);
+  --emerald-line: rgba(91,185,140,0.34);
+  --amber: #D6A54A;
+  --amber-soft: rgba(214,165,74,0.13);
+  --amber-line: rgba(214,165,74,0.34);
+  --rose: #E07A76;
+  --rose-soft: rgba(224,122,118,0.14);
+  --rose-line: rgba(224,122,118,0.36);
+  --agent-claude: #D97757;
+  --specular: inset 0 1px 0 rgba(255,255,255,0.05);
+  --shadow-win: 0 28px 72px -28px rgba(0,0,0,0.72), 0 0 0 1px var(--hairline-strong);
+  --mob-bg: #121214;
+  --mob-card: #17171A;
+  --mob-raised: #1E1E22;
+  --mob-p1: #242428;
+}
+[data-theme="light"] {
+  --stage: #EDEDEF;
+  --canvas: #F7F7F8;
+  --rail: #F1F1F3;
+  --elevated: #FFFFFF;
+  --elevated-2: #F3F3F6;
+  --elevated-3: #E6E6EB;
+  --hairline: rgba(0,0,0,0.08);
+  --hairline-strong: rgba(0,0,0,0.16);
+  --fg: #111113;
+  --fg-muted: #55555F;
+  --fg-subtle: #686873;
+  --accent: #3E5C9A;
+  --accent-soft: rgba(62,92,154,0.11);
+  --accent-line: rgba(62,92,154,0.32);
+  --cta-bg: #111113;
+  --cta-fg: #FFFFFF;
+  --emerald: #2F855A;
+  --emerald-soft: rgba(47,133,90,0.11);
+  --emerald-line: rgba(47,133,90,0.32);
+  --amber: #A16207;
+  --amber-soft: rgba(161,98,7,0.11);
+  --amber-line: rgba(161,98,7,0.32);
+  --rose: #C53030;
+  --rose-soft: rgba(197,48,48,0.10);
+  --rose-line: rgba(197,48,48,0.32);
+  --agent-claude: #C2410C;
+  --specular: inset 0 1px 0 rgba(255,255,255,0.85);
+  --shadow-win: 0 24px 64px -26px rgba(15,23,42,0.18), 0 0 0 1px var(--hairline-strong);
+  --mob-bg: #F1F1F3;
+  --mob-card: #FFFFFF;
+  --mob-raised: #F4F4F6;
+  --mob-p1: #ECECF0;
+}
+:root {
+  --space-05: 2px;
+  --space-1: 4px;
+  --space-15: 6px;
+  --space-2: 8px;
+  --space-25: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --text-micro: 10px;
+  --text-caption: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --text-heading: 18px;
+  --text-title: 24px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--stage);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[hidden] { display: none !important; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.nums { font-variant-numeric: tabular-nums; }
+.cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Top mockup switcher bar (.gora) ---- */
+.gora {
+  position: sticky;
+  top: 0;
+  z-index: 200;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--rail);
+  border-bottom: 1px solid var(--hairline);
+}
+.gora-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.gora-title {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+  padding-right: var(--space-2);
+  white-space: nowrap;
+}
+.gseg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: var(--space-05);
+  padding: var(--space-05);
+  border-radius: var(--radius-lg);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+}
+.gseg button {
+  min-height: 28px;
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.gseg button:hover { color: var(--fg); }
+.gseg button[aria-pressed="true"] {
+  background: var(--elevated);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+  font-weight: 600;
+}
+
+/* ---- Stage container ---- */
+.scena {
+  width: 100%;
+  max-width: 1640px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.podpis-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-height: 24px;
+}
+.podpis {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+.podpis strong { color: var(--fg); font-weight: 600; }
+.przyklad-note {
+  font-size: var(--text-caption);
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+
+/* ---- Desk 2.0 Window Shell ---- */
+.desk-win {
+  width: 100%;
+  min-height: 700px;
+  background: var(--canvas);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-win);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.desk-body {
+  flex: 1;
+  display: flex;
+  min-height: 672px;
+  min-width: 0;
+  position: relative;
+}
+
+/* Left Dock */
+.dock {
+  flex: 0 0 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-05);
+  padding: var(--space-3) 0;
+  background: var(--rail);
+  border-right: 1px solid var(--hairline);
+}
+.traffic {
+  display: flex;
+  gap: var(--space-15);
+  padding: var(--space-1) 0 var(--space-4);
+}
+.traffic span { width: 10px; height: 10px; border-radius: var(--radius-full); }
+.traffic span:nth-child(1) { background: #FF5F57; }
+.traffic span:nth-child(2) { background: #FEBC2E; }
+.traffic span:nth-child(3) { background: #28C840; }
+.dock-sep { width: 22px; height: 1px; background: var(--hairline-strong); margin: var(--space-15) 0; }
+.dock-push { flex: 1; min-height: var(--space-3); }
+.dk {
+  position: relative;
+  width: 38px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.dk svg { width: 18px; height: 18px; }
+.dk:hover { background: var(--elevated-2); color: var(--fg); }
+.dk[data-active="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+.dk[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--fg);
+}
+.orb-dk {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-full);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline-strong);
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  margin-bottom: var(--space-1);
+}
+.orb-dk svg { width: 16px; height: 16px; }
+
+/* Sessions Project Tree (.se-side) */
+.se-side {
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--rail) 72%, var(--canvas));
+  border-right: 1px solid var(--hairline);
+  min-width: 0;
+}
+.se-head {
+  height: 48px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hairline);
+}
+.se-head-t { font-size: var(--text-subheading); font-weight: 600; letter-spacing: -0.02em; }
+.se-tree {
+  flex: 1;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-y: auto;
+}
+.se-host {
+  display: flex;
+  align-items: center;
+  gap: var(--space-15);
+  height: 30px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.se-proj-group { display: flex; flex-direction: column; gap: var(--space-05); }
+.se-proj {
+  display: flex;
+  align-items: center;
+  gap: var(--space-15);
+  height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-body);
+  font-weight: 600;
+  text-align: left;
+  width: 100%;
+}
+.se-proj:hover { background: var(--elevated-2); }
+.se-proj[aria-current="true"] { background: var(--accent-soft); color: var(--fg); }
+.proj-dot { width: 8px; height: 8px; border-radius: var(--radius-full); flex: none; }
+.se-node {
+  margin-left: var(--space-4);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-05);
+}
+.se-node[data-on="true"] { border-left-color: var(--accent-line); }
+.se-branch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-15);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-caption);
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+.se-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-15) var(--space-2);
+  border-radius: var(--radius-lg);
+  text-align: left;
+  width: 100%;
+  font-size: var(--text-ui);
+}
+.se-item:hover { background: var(--elevated-2); }
+.se-item[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.se-item-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-15);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+  text-align: left;
+  width: 100%;
+}
+.se-item-sub:hover { background: var(--elevated-2); color: var(--fg); }
+.se-item-sub[aria-current="true"] { color: var(--fg); background: var(--elevated-2); font-weight: 500; }
+
+/* Agent icon */
+.av-claude {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline-strong);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--agent-claude);
+}
+.av-codex {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline-strong);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--fg);
+}
+
+/* Main Workspace */
+.desk-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+/* Project Frame Header (where "Ekrany" lives!) */
+.proj-bar {
+  min-height: 48px;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in srgb, var(--rail) 52%, var(--canvas));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+.proj-bar-l {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.proj-bar-r {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.tree-toggle {
+  display: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  place-items: center;
+  color: var(--fg-muted);
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+}
+.tree-toggle:hover { color: var(--fg); background: var(--elevated-2); }
+.proj-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+  font-size: var(--text-section);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-05) var(--space-2);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+}
+.proj-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  gap: 2px;
+}
+.proj-tabs button {
+  min-height: 24px;
+  padding: 0 var(--space-25);
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+}
+.proj-tabs button[aria-pressed="true"] {
+  background: var(--elevated);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+  font-weight: 600;
+}
+.tab-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  background: var(--rose-soft);
+  color: var(--rose);
+  border: 1px solid var(--rose-line);
+}
+.tab-cnt.is-ok {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: var(--emerald-line);
+}
+.tab-cnt.is-amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: var(--amber-line);
+}
+
+/* Status Bar */
+.desk-statusbar {
+  height: 28px;
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--hairline);
+  background: var(--rail);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+  overflow: hidden;
+}
+.sbar-g { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.sbar-dot { width: 6px; height: 6px; border-radius: var(--radius-full); display: inline-block; margin-right: 4px; }
+
+/* ---- Reusable Desk Controls ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-15);
+  min-height: 28px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.btn-primary { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { opacity: 0.9; }
+.btn-ghost { background: var(--elevated); color: var(--fg); border: 1px solid var(--hairline-strong); }
+.btn-ghost:hover:not(:disabled) { background: var(--elevated-2); }
+.btn-subtle { background: transparent; color: var(--fg-muted); border: 1px solid transparent; padding: var(--space-1) var(--space-2); }
+.btn-subtle:hover:not(:disabled) { background: var(--elevated-2); color: var(--fg); }
+.btn:disabled { opacity: 0.48; cursor: default; }
+.btn-lg { min-height: 36px; padding: var(--space-2) var(--space-4); font-size: var(--text-body); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-05) var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  border: 1px solid var(--hairline);
+  background: var(--elevated-2);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.badge--rose { color: var(--rose); background: var(--rose-soft); border-color: var(--rose-line); }
+.badge--amber { color: var(--amber); background: var(--amber-soft); border-color: var(--amber-line); }
+.badge--emerald { color: var(--emerald); background: var(--emerald-soft); border-color: var(--emerald-line); }
+.badge--accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+
+.dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex: none; display: inline-block; }
+.dot--rose { background: var(--rose); }
+.dot--amber { background: var(--amber); }
+.dot--emerald { background: var(--emerald); }
+.dot--accent { background: var(--accent); }
+.dot--muted { background: var(--fg-subtle); }
+
+@keyframes pulseLive { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.live-pulse { animation: pulseLive 1.4s ease-in-out infinite; }
+
+.card-box {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+  box-shadow: var(--specular);
+}
+
+/* ---- Workspace views ---- */
+.ws {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-y: auto;
+}
+
+/* ==== STAGE 1 & 3: LIVE WALL + RESULTS ==== */
+.wall-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+}
+.wall-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-5);
+}
+.metric { display: flex; flex-direction: column; gap: 2px; }
+.metric-val {
+  font-size: var(--text-title);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.metric-val small { font-size: var(--text-section); color: var(--fg-subtle); font-weight: 500; }
+.metric-lbl { font-size: var(--text-caption); color: var(--fg-muted); }
+.metric-val.is-rose { color: var(--rose); }
+.metric-val.is-emerald { color: var(--emerald); }
+
+.wall-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.scrub-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+}
+.scrub-row input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.scrub-note {
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.split-wall {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(300px, 0.92fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.split-results {
+  display: grid;
+  grid-template-columns: minmax(310px, 0.95fr) minmax(0, 1.35fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.wall-panel {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.wall-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.wall-panel-title { font-size: var(--text-section); font-weight: 600; margin: 0; }
+.wall-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+}
+.wall-legend span { display: inline-flex; align-items: center; gap: var(--space-1); }
+
+.canvas-wrap {
+  position: relative;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  padding: var(--space-2);
+}
+.canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: pointer;
+}
+.canvas-fallback {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.wall-tip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 20;
+  max-width: 260px;
+  padding: var(--space-15) var(--space-25);
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 12px 28px -8px rgba(0,0,0,0.45);
+  font-size: var(--text-caption);
+  line-height: 16px;
+  color: var(--fg);
+}
+.wall-tip b { display: block; font-size: var(--text-ui); margin-bottom: 2px; }
+.wall-tip .tip-err { color: var(--rose); margin-top: 2px; display: block; }
+
+/* Filter Bar */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.f-select {
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--fg);
+  font-size: var(--text-ui);
+}
+.f-chip {
+  min-height: 28px;
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+}
+.f-chip[aria-pressed="true"] {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border-color: var(--rose-line);
+  font-weight: 600;
+}
+
+/* Problem List */
+.prob-panel {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.prob-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-1);
+}
+.prob-head h2 { margin: 0; font-size: var(--text-section); font-weight: 600; }
+.prob-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-15);
+}
+.prob-item {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-25) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.prob-item:hover { border-color: var(--hairline-strong); background: var(--elevated-2); }
+.prob-item[aria-current="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.prob-item.is-ignored { opacity: 0.62; }
+.prob-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.prob-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.prob-title-row .dot { margin-top: 5px; }
+.prob-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--fg);
+}
+.prob-desc {
+  margin: 0;
+  padding-left: 15px;
+  font-size: var(--text-ui);
+  line-height: 17px;
+  color: var(--fg-muted);
+}
+.prob-meta {
+  padding-left: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-15);
+  font-size: var(--text-caption);
+  color: var(--fg-subtle);
+}
+
+/* ==== STAGE 2: WYKRYCIE ==== */
+.detect-wrap {
+  max-width: 820px;
+  width: 100%;
+  margin: var(--space-3) auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.detect-card {
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.detect-lead {
+  font-size: var(--text-heading);
+  line-height: 26px;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+.detect-sub {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+.detect-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-3);
+}
+.fact-box {
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.fact-box b { font-size: var(--text-section); font-weight: 600; }
+.fact-box span { font-size: var(--text-ui); color: var(--fg-muted); }
+.detect-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.step-pill {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.step-pill strong { font-size: var(--text-ui); font-weight: 600; }
+.step-pill p { margin: 0; font-size: var(--text-ui); color: var(--fg-muted); line-height: 17px; }
+.detect-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+
+/* ==== STAGE 4: SZCZEGÓŁ & STAGE 5: NAPRAWA ==== */
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.85fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+.issue-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-15);
+}
+.issue-pill {
+  min-height: 28px;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-25);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  background: var(--elevated);
+  color: var(--fg-muted);
+  font-size: var(--text-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+}
+.issue-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-pill:hover { color: var(--fg); border-color: var(--hairline-strong); }
+.issue-pill[aria-pressed="true"] {
+  background: var(--elevated-2);
+  color: var(--fg);
+  border-color: var(--accent-line);
+  font-weight: 600;
+}
+
+.preview-stage {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.preview-canvas-box {
+  background: var(--stage);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 360px;
+  overflow: hidden;
+  position: relative;
+}
+
+.info-card {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.info-card h2 { margin: 0; font-size: var(--text-subheading); line-height: 22px; font-weight: 600; }
+.info-block { display: flex; flex-direction: column; gap: var(--space-1); }
+.info-lbl { font-size: var(--text-caption); font-weight: 600; color: var(--fg-subtle); }
+.info-block p { margin: 0; font-size: var(--text-body); line-height: 19px; color: var(--fg); }
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-15);
+  padding: var(--space-15) var(--space-25);
+  border-radius: var(--radius-lg);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+  color: var(--accent);
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.info-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+.info-status {
+  padding: var(--space-25) var(--space-3);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-ui);
+  line-height: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.info-status.is-ok { background: var(--emerald-soft); border: 1px solid var(--emerald-line); color: var(--emerald); }
+.info-status.is-ignored { background: var(--elevated-2); border: 1px solid var(--hairline-strong); color: var(--fg-muted); }
+
+/* ---- Real HTML Tea Shop Screen Mockups (Czajnik i Liść) ---- */
+.shop-frame {
+  width: 100%;
+  max-width: 520px;
+  border-radius: 10px;
+  border: 1px solid rgba(15,23,42,0.16);
+  background: #FAF8F3;
+  color: #1F2421;
+  font-family: var(--font-sans);
+  overflow: hidden;
+  box-shadow: 0 14px 36px -18px rgba(0,0,0,0.45);
+  position: relative;
+}
+.shop-frame.is-phone {
+  max-width: 300px;
+  border-radius: 22px;
+  border: 4px solid #2A2E2B;
+}
+.shop-frame.is-dark {
+  background: #1A201D;
+  color: #EAECE9;
+  border-color: rgba(255,255,255,0.14);
+}
+.shop-frame.is-overflow { overflow: visible; }
+.shop-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(31,36,33,0.10);
+  background: #F3EFE6;
+  font-size: 11px;
+}
+.shop-frame.is-dark .shop-nav { background: #141916; border-bottom-color: rgba(255,255,255,0.09); }
+.shop-brand { font-weight: 700; font-size: 12px; letter-spacing: -0.02em; color: #264B37; display: inline-flex; align-items: center; gap: 6px; }
+.shop-frame.is-dark .shop-brand { color: #8AC4A0; }
+.shop-nav-links { display: flex; gap: 10px; color: #5C6660; font-size: 11px; }
+.shop-frame.is-dark .shop-nav-links { color: #9DA8A1; }
+.shop-body { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.shop-h { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+.shop-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(31,36,33,0.08); }
+.shop-frame.is-dark .shop-row { border-bottom-color: rgba(255,255,255,0.08); }
+.shop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 7px;
+  background: #264B37;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  border: 0;
+  white-space: nowrap;
+}
+.shop-btn-overflow {
+  width: calc(100% + 42px);
+  position: relative;
+  box-shadow: 0 0 0 2px #E05252;
+}
+.bug-callout {
+  position: relative;
+  outline: 2px solid #E05252;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.bug-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #C53030;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ok-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #2F855A;
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.phone-edge-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 2px;
+  border-right: 2px dashed #E05252;
+  pointer-events: none;
+}
+.tea-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.tea-card {
+  background: #FFFFFF;
+  border: 1px solid rgba(31,36,33,0.10);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tea-img {
+  height: 68px;
+  border-radius: 6px;
+  background: #E9F0EA;
+  display: grid;
+  place-items: center;
+}
+.tea-img.is-broken {
+  background: #F4E6E6;
+  border: 1.5px dashed #C53030;
+  color: #C53030;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  text-align: center;
+  padding: 4px;
+}
+.tea-name { font-size: 11px; font-weight: 600; line-height: 14px; }
+.tea-price { font-size: 11px; color: #5C6660; }
+.clipped-btn-box {
+  width: 96px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #264B37;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 8px;
+  white-space: nowrap;
+  outline: 2px solid #E05252;
+  outline-offset: 2px;
+}
+.fixed-de-btn {
+  width: 100%;
+  border-radius: 6px;
+  background: #264B37;
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 8px;
+  text-align: center;
+}
+.dead-overlay {
+  position: absolute;
+  inset: -4px -8px -4px 42%;
+  background: rgba(254, 226, 226, 0.94);
+  border: 1.5px dashed #C53030;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #991B1B;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.low-contrast-p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #3E4541;
+  background: #1A201D;
+  padding: 8px;
+  border-radius: 6px;
+}
+.good-contrast-p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #DCE3DF;
+  background: #1A201D;
+  padding: 8px;
+  border-radius: 6px;
+}
+
+/* ---- Before / After Slider ---- */
+.ba-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  margin: 0 auto;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  user-select: none;
+  background: var(--stage);
+  border: 1px solid var(--hairline-strong);
+}
+.ba-layer {
+  padding: var(--space-4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 310px;
+}
+.ba-after {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 var(--pos, 50%));
+  background: var(--stage);
+}
+.ba-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--pos, 50%);
+  width: 2px;
+  background: var(--fg);
+  transform: translateX(-1px);
+  pointer-events: none;
+  z-index: 6;
+}
+.ba-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+}
+.ba-label {
+  position: absolute;
+  top: var(--space-2);
+  z-index: 5;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  pointer-events: none;
+}
+.ba-label.is-before { left: var(--space-2); background: var(--rose-soft); color: var(--rose); border: 1px solid var(--rose-line); }
+.ba-label.is-after { right: var(--space-2); background: var(--emerald-soft); color: var(--emerald); border: 1px solid var(--emerald-line); }
+.ba-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  z-index: 8;
+}
+.ba-caption-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-caption);
+  color: var(--fg-muted);
+}
+
+/* ==== STAGE 5: REPAIR ROWS ==== */
+.fix-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-25) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+  width: 100%;
+  text-align: left;
+  min-width: 0;
+}
+.fix-row:hover { border-color: var(--hairline-strong); background: var(--elevated-2); }
+.fix-row[aria-current="true"] { border-color: var(--accent-line); background: var(--accent-soft); }
+.fix-row-l { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; flex: 1; }
+.fix-row-l .dot { margin-top: 5px; }
+.fix-row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fix-row-title { font-size: var(--text-body); font-weight: 600; line-height: 18px; overflow-wrap: anywhere; }
+.fix-row-sub { font-size: var(--text-caption); color: var(--fg-muted); overflow-wrap: anywhere; line-height: 15px; }
+.fix-row .badge { flex: none; }
+
+/* ==== STAGE 6: NA CO DZIEŃ (Rozmowy + ProofCard .dw) ==== */
+.chat-wrap {
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.chat-user {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: var(--space-25) var(--space-4);
+  border-radius: var(--radius-2xl);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline-strong);
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+.chat-agent { display: flex; flex-direction: column; gap: var(--space-25); }
+.chat-author { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-ui); font-weight: 600; }
+.chat-author small { color: var(--fg-subtle); font-weight: 400; }
+.auto-fix-box {
+  border-radius: var(--radius-xl);
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  padding: var(--space-3);
+  font-size: var(--text-ui);
+  color: var(--fg-muted);
+}
+.auto-fix-box summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  list-style: none;
+}
+.auto-fix-box summary::-webkit-details-marker { display: none; }
+.auto-fix-box p { margin: var(--space-2) 0 0; line-height: 18px; }
+
+/* ProofCard (.dw) matching apps/desktop/src/components/proof.css */
+.dw {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  max-width: 660px;
+}
+.dw-h { display: flex; align-items: center; gap: var(--space-3); }
+.dw-h > div { flex: 1; min-width: 0; }
+.dw h3 { margin: 0; font-size: var(--text-subheading); line-height: 22px; font-weight: 600; }
+.dw-m { margin: 0; font-size: var(--text-ui); line-height: 16px; color: var(--fg-muted); }
+.dw time { font-size: var(--text-ui); color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+.dw-z {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  flex: none;
+}
+.dw-para {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.dw-para figure { margin: 0; display: flex; flex-direction: column; gap: var(--space-15); }
+.dw-para figcaption { font-size: var(--text-caption); color: var(--fg-muted); font-weight: 500; }
+.dw-shot-btn {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline-strong);
+  overflow: hidden;
+  background: #FAF8F3;
+  text-align: left;
+  padding: 0;
+}
+.dw-shot-btn:hover { border-color: var(--accent); }
+.dw-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.dw-row { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-body); }
+.dw-row svg { flex: none; margin-top: 2px; }
+.dw-row small { display: block; font-size: var(--text-ui); color: var(--fg-muted); }
+.dw-h4 { margin: 0; font-size: var(--text-body); font-weight: 600; }
+.dw-foot { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-1); }
+
+/* ==== STAGE 7: TELEFON (Desk Mobile) ==== */
+.phones-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+  justify-items: center;
+  padding: var(--space-2) 0;
+}
+.phone-col {
+  width: 100%;
+  max-width: 312px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.phone-cap {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.mob-device {
+  width: 100%;
+  max-width: 304px;
+  border-radius: 30px;
+  border: 5px solid var(--elevated-3);
+  background: var(--mob-bg);
+  color: var(--fg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 580px;
+  box-shadow: 0 24px 52px -24px rgba(0,0,0,0.62);
+}
+.mob-sys {
+  padding: var(--space-25) var(--space-4) var(--space-15);
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.mob-bar {
+  padding: var(--space-2) var(--space-4) var(--space-25);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.mob-bar h3 { margin: 0; font-size: var(--text-section); font-weight: 600; }
+.mob-bar small { display: block; font-size: var(--text-caption); color: var(--fg-muted); }
+.mob-body {
+  flex: 1;
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-25);
+}
+.mob-card {
+  background: var(--mob-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-15);
+}
+.mob-btn {
+  min-height: 40px;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-body);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-15);
+}
+.mob-btn.is-main { background: var(--cta-bg); color: var(--cta-fg); }
+.mob-btn.is-ghost { background: var(--mob-raised); color: var(--fg); border: 1px solid var(--hairline-strong); }
+.mob-tabs {
+  padding: var(--space-2) var(--space-2) var(--space-25);
+  border-top: 1px solid var(--hairline);
+  background: var(--mob-card);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  text-align: center;
+  font-size: var(--text-micro);
+  color: var(--fg-subtle);
+}
+.mob-tabs span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mob-tabs span[data-on="true"] { color: var(--fg); font-weight: 600; }
+.mob-tabs svg { width: 16px; height: 16px; }
+
+/* ==== STAGE 8: STANY BRZEGOWE ==== */
+.edge-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-15);
+}
+.edge-card {
+  max-width: 780px;
+  width: 100%;
+  margin: var(--space-2) auto;
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.edge-head { display: flex; align-items: flex-start; gap: var(--space-3); }
+.edge-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xl);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.edge-ico.is-rose { background: var(--rose-soft); color: var(--rose); border: 1px solid var(--rose-line); }
+.edge-ico.is-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-line); }
+.edge-ico.is-emerald { background: var(--emerald-soft); color: var(--emerald); border: 1px solid var(--emerald-line); }
+.edge-ico.is-accent { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-line); }
+.edge-head h2 { margin: 0; font-size: var(--text-heading); line-height: 24px; font-weight: 600; }
+.edge-head p { margin: var(--space-1) 0 0; font-size: var(--text-body); color: var(--fg-muted); line-height: 20px; }
+.edge-note {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--canvas);
+  border: 1px solid var(--hairline);
+  font-size: var(--text-body);
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+.edge-note strong { color: var(--fg); }
+.edge-log {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--stage);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 18px;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.edge-prog {
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--elevated-2);
+  overflow: hidden;
+}
+.edge-prog > i {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+  border-radius: var(--radius-full);
+}
+
+/* ==== STAGE 9: OPIS ==== */
+.opis-wrap {
+  max-width: 820px;
+  width: 100%;
+  margin: var(--space-2) auto;
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-7) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.opis-wrap h1 { margin: 0; font-size: var(--text-title); line-height: 30px; letter-spacing: -0.025em; }
+.opis-wrap h2 { margin: 0 0 var(--space-2); font-size: var(--text-subheading); line-height: 22px; font-weight: 600; }
+.opis-wrap p { margin: 0; font-size: var(--text-body); line-height: 21px; color: var(--fg-muted); }
+.opis-wrap p strong { color: var(--fg); }
+.opis-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+}
+.opis-table th, .opis-table td {
+  text-align: left;
+  padding: var(--space-25) var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+.opis-table th {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--elevated-2);
+}
+.opis-table td { color: var(--fg-muted); line-height: 19px; }
+.opis-ul { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-15); color: var(--fg-muted); }
+.opis-ul li { line-height: 20px; }
+.opis-ul strong { color: var(--fg); }
+
+/* Lightbox modal */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(0,0,0,0.65);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+.modal-box {
+  width: min(620px, 100%);
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-2xl);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  box-shadow: 0 32px 72px rgba(0,0,0,0.55);
+}
+
+/* Toast notification */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-5);
+  transform: translateX(-50%);
+  z-index: 310;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+  font-size: var(--text-ui);
+  color: var(--fg);
+  max-width: calc(100vw - 32px);
+}
+
+/* ---- Responsive breakpoints (docs/LAYOUT.md: narrow <= 1080px, phone <= 640px) ---- */
+@media (max-width: 1120px) {
+  .se-side { display: none; }
+  .se-side.is-open {
+    display: flex;
+    position: absolute;
+    left: 64px;
+    top: 0;
+    bottom: 0;
+    z-index: 40;
+    box-shadow: 16px 0 40px rgba(0,0,0,0.45);
+  }
+  .tree-toggle { display: inline-grid; }
+  .split-wall, .split-results, .detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .phones-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .gora { padding: var(--space-2) var(--space-25); gap: var(--space-2); }
+  .gora-left { width: 100%; }
+  .gseg { width: 100%; display: flex; flex-wrap: wrap; }
+  .gseg button { padding: var(--space-1) var(--space-2); font-size: var(--text-caption); }
+  .scena { padding: var(--space-2) var(--space-25) var(--space-5); max-width: 100vw; }
+  .dock { display: none; }
+  .se-side.is-open { left: 0; }
+  .ws { padding: var(--space-3); }
+  .preview-canvas-box { padding: var(--space-3); }
+  .shop-frame.is-phone { max-width: 244px; }
+  .shop-btn-overflow { width: calc(100% + 26px); font-size: 11px; padding: 0 10px; }
+  .phones-grid { grid-template-columns: minmax(0, 1fr); }
+  .dw-para { grid-template-columns: minmax(0, 1fr); }
+  .tea-grid { grid-template-columns: minmax(0, 1fr); }
+  .opis-wrap { padding: var(--space-5) var(--space-4); }
+  .detect-card, .edge-card { padding: var(--space-4); }
+  .przyklad-note { white-space: normal; }
+  .scrub-note { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-pulse { animation: none !important; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<header class="gora">
+  <div class="gora-left">
+    <span class="gora-title">Makieta · Front: ekrany</span>
+    <nav class="gseg" role="tablist" aria-label="Etapy makiety" id="stageNav">
+      <button type="button" role="tab" data-stage="sciana" aria-pressed="true" aria-selected="true">Ściana na żywo</button>
+      <button type="button" role="tab" data-stage="wykrycie" aria-pressed="false" aria-selected="false">Wykrycie</button>
+      <button type="button" role="tab" data-stage="wynik" aria-pressed="false" aria-selected="false">Wynik</button>
+      <button type="button" role="tab" data-stage="szczegol" aria-pressed="false" aria-selected="false">Szczegół</button>
+      <button type="button" role="tab" data-stage="naprawa" aria-pressed="false" aria-selected="false">Naprawa</button>
+      <button type="button" role="tab" data-stage="nacodzien" aria-pressed="false" aria-selected="false">Na co dzień</button>
+      <button type="button" role="tab" data-stage="telefon" aria-pressed="false" aria-selected="false">Telefon</button>
+      <button type="button" role="tab" data-stage="brzegowe" aria-pressed="false" aria-selected="false">Stany brzegowe</button>
+      <button type="button" role="tab" data-stage="opis" aria-pressed="false" aria-selected="false">Opis</button>
+    </nav>
+  </div>
+  <div class="gseg" role="group" aria-label="Motyw">
+    <button type="button" data-theme-btn="obsidian" aria-pressed="true">Ciemny</button>
+    <button type="button" data-theme-btn="light" aria-pressed="false">Jasny</button>
+  </div>
+</header>
+
+<main class="scena">
+  <div class="podpis-bar">
+    <p class="podpis" id="stageCaption"><strong>Ściana na żywo:</strong> Desk przechodzi przez 336 widoków sklepu z herbatą „Czajnik i Liść” w Chrome w tle, podświetla zepsute miniatury i grupuje błędy na oczach.</p>
+    <span class="przyklad-note">Liczby i czasy w makiecie są przykładowe (projekt pokazowy „Czajnik i Liść”).</span>
+  </div>
+
+  <!-- DESK WINDOW (shown for all desktop app stages) -->
+  <section class="desk-win" id="deskWin" aria-label="Okno aplikacji Desk">
+    <div class="desk-body">
+      <!-- Authentic Desk Left Rail (no new item added!) -->
+      <nav class="dock" aria-label="Nawigacja Deska">
+        <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+        <button type="button" class="dk" title="Szukaj ⌘P" aria-label="Szukaj">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dk" data-dock="start" data-active="false" title="Start" aria-label="Start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </button>
+        <button type="button" class="dk" data-dock="sesje" data-active="true" title="Sesje" aria-label="Sesje">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="dk" data-dock="rozmowy" data-active="false" title="Rozmowy" aria-label="Rozmowy">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button type="button" class="dk" data-dock="makiety" data-active="false" title="Makiety" aria-label="Makiety">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="9" height="7" rx="1"/><rect x="16" y="14" width="5" height="7" rx="1"/></svg>
+        </button>
+        <button type="button" class="dk" data-dock="boty" data-active="false" title="Boty" aria-label="Boty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="14" rx="4"/><path d="M12 3v4M2 12v4M22 12v4M8 16h8"/></svg>
+        </button>
+        <span class="dock-push"></span>
+        <button type="button" class="orb-dk" title="Mów do Desk" aria-label="Mów do Desk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="7" x2="8" y2="17"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>
+        </button>
+        <button type="button" class="dk" title="Więcej" aria-label="Więcej">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="dk" title="Opcje" aria-label="Opcje">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+        </button>
+      </nav>
+
+      <!-- Project / Conversations Side Panel -->
+      <aside class="se-side" id="sidePanel" aria-label="Projekty i sesje">
+        <div class="se-head">
+          <span class="se-head-t" id="sideHeading">Sesje</span>
+          <span class="badge mono">2 projekty</span>
+        </div>
+        <div class="se-tree">
+          <div class="se-host">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M2 20h20"/></svg>
+            <span class="cut">Ten komputer</span>
+          </div>
+
+          <div class="se-proj-group">
+            <button type="button" class="se-proj" id="treeTeaProj" aria-current="true">
+              <span class="proj-dot" style="background: var(--emerald)"></span>
+              <span class="cut">czajnik-i-lisc</span>
+            </button>
+            <div class="se-node" data-on="true">
+              <div class="se-branch"><span class="dot dot--emerald"></span><span class="cut">main · główny</span></div>
+              <button type="button" class="se-item" id="treeTeaSess" aria-current="false">
+                <span class="av-claude" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="5.6" y2="18.4"/></svg>
+                </span>
+                <span class="cut" style="flex:1">Koszyk i katalog</span>
+              </button>
+              <button type="button" class="se-item-sub" id="treeTeaScreens" aria-current="true">
+                <span>↳ Ekrany</span>
+                <span class="tab-cnt" id="treeScreensBadge" style="margin-left:auto">6</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="se-proj-group">
+            <button type="button" class="se-proj" id="treeApiProj" aria-current="false">
+              <span class="proj-dot" style="background: var(--accent)"></span>
+              <span class="cut">serwer-zamowien</span>
+            </button>
+            <div class="se-node" data-on="false">
+              <div class="se-branch"><span class="dot dot--accent"></span><span class="cut">main · główny</span></div>
+              <button type="button" class="se-item" id="treeApiSess" aria-current="false">
+                <span class="av-codex" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 5v14M5 12h14"/></svg>
+                </span>
+                <span class="cut" style="flex:1">API wysyłek (Rust)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Desk Area -->
+      <div class="desk-main">
+        <!-- Project Frame Header -->
+        <header class="proj-bar" id="projBar">
+          <div class="proj-bar-l">
+            <button type="button" class="tree-toggle" id="treeToggleBtn" aria-label="Pokaż listę projektów" title="Pokaż listę projektów">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+            </button>
+            <span class="proj-name" id="projBarName">
+              <span class="proj-dot" style="background: var(--emerald)"></span>
+              czajnik-i-lisc
+            </span>
+            <span class="branch-chip">main</span>
+            <div class="proj-tabs" id="projViewTabs" role="group" aria-label="Widok projektu">
+              <button type="button" id="projTabSession" aria-pressed="false">Sesja</button>
+              <button type="button" id="projTabScreens" aria-pressed="true">Ekrany <span class="tab-cnt" id="projScreensBadge">6</span></button>
+            </div>
+          </div>
+          <div class="proj-bar-r" id="projBarRight">
+            <span class="badge badge--accent"><span class="dot dot--accent live-pulse" id="liveDot"></span><span id="projStatusText">Sprawdza Chrome w tle</span></span>
+          </div>
+        </header>
+
+        <!-- ===== VIEW 1: ŚCIANA NA ŻYWO (default, also static HTML fallback for thumbnail!) ===== -->
+        <div class="ws" id="view-sciana">
+          <div class="wall-hero">
+            <div class="wall-metrics">
+              <div class="metric">
+                <span class="metric-val nums" id="liveCount">336 <small>/ 336</small></span>
+                <span class="metric-lbl">sprawdzonych widoków</span>
+              </div>
+              <div class="metric">
+                <span class="metric-val is-rose nums" id="liveBugs">6 <small>problemów</small></span>
+                <span class="metric-lbl" id="liveBugViews">na 72 widokach</span>
+              </div>
+              <div class="metric">
+                <span class="metric-val mono" id="liveClock">00:42</span>
+                <span class="metric-lbl">czas sprawdzania (przykład)</span>
+              </div>
+            </div>
+            <div class="wall-controls">
+              <button type="button" class="btn btn-primary" id="btnReplay">Odtwórz od nowa</button>
+              <button type="button" class="btn btn-ghost" id="btnPause">Pauza</button>
+              <button type="button" class="btn btn-ghost" data-goto="wynik">Filtry i lista →</button>
+            </div>
+          </div>
+
+          <div class="scrub-row">
+            <span class="mono" style="font-size:11px;color:var(--fg-muted)" id="scrubPct">100%</span>
+            <input type="range" id="wallScrub" min="0" max="336" value="336" aria-label="Postęp sprawdzania widoków">
+            <span class="scrub-note">Podgląd przyspieszony ×9 · w rzeczywistości ok. 42 s (4 karty Chrome)</span>
+          </div>
+
+          <div class="split-wall">
+            <div class="wall-panel">
+              <div class="wall-panel-head">
+                <h2 class="wall-panel-title">Ściana widoków · 14 ekranów × 2 urządzenia × 2 motywy × 2 języki × 3 stany</h2>
+                <div class="wall-legend">
+                  <span><i class="dot dot--emerald"></i>OK</span>
+                  <span><i class="dot dot--rose"></i>Problem (kliknij, aby otworzyć)</span>
+                </div>
+              </div>
+              <div class="canvas-wrap" id="liveWallBox">
+                <!-- Static SVG fallback for scriptless thumbnail rendering -->
+                <svg class="canvas-fallback" id="liveWallFallback" viewBox="0 0 768 336" role="img" aria-label="Ściana 336 miniatur ekranów sklepu Czajnik i Liść z podświetlonymi błędami">
+                  <rect width="768" height="336" rx="6" fill="#0E1012"/>
+                  <g fill="#F4EFE6" stroke="#262A2D" stroke-width="1">
+                    <rect x="8" y="8" width="44" height="28" rx="3"/><rect x="58" y="8" width="44" height="28" rx="3"/><rect x="108" y="8" width="44" height="28" rx="3"/><rect x="158" y="8" width="44" height="28" rx="3"/><rect x="208" y="8" width="44" height="28" rx="3"/><rect x="258" y="8" width="44" height="28" rx="3"/><rect x="308" y="8" width="44" height="28" rx="3"/><rect x="358" y="8" width="44" height="28" rx="3"/><rect x="408" y="8" width="44" height="28" rx="3"/><rect x="458" y="8" width="44" height="28" rx="3"/><rect x="508" y="8" width="44" height="28" rx="3"/><rect x="558" y="8" width="44" height="28" rx="3"/><rect x="608" y="8" width="44" height="28" rx="3"/><rect x="658" y="8" width="44" height="28" rx="3"/><rect x="708" y="8" width="52" height="28" rx="3"/>
+                    <rect x="8" y="80" width="44" height="28" rx="3"/><rect x="58" y="80" width="44" height="28" rx="3"/><rect x="108" y="80" width="44" height="28" rx="3"/><rect x="158" y="80" width="44" height="28" rx="3"/><rect x="208" y="80" width="44" height="28" rx="3"/><rect x="258" y="80" width="44" height="28" rx="3"/><rect x="308" y="80" width="44" height="28" rx="3"/><rect x="358" y="80" width="44" height="28" rx="3"/><rect x="408" y="80" width="44" height="28" rx="3"/><rect x="458" y="80" width="44" height="28" rx="3"/><rect x="508" y="80" width="44" height="28" rx="3"/><rect x="558" y="80" width="44" height="28" rx="3"/><rect x="608" y="80" width="44" height="28" rx="3"/><rect x="658" y="80" width="44" height="28" rx="3"/><rect x="708" y="80" width="52" height="28" rx="3"/>
+                    <rect x="8" y="152" width="44" height="28" rx="3"/><rect x="58" y="152" width="44" height="28" rx="3"/><rect x="108" y="152" width="44" height="28" rx="3"/><rect x="158" y="152" width="44" height="28" rx="3"/><rect x="208" y="152" width="44" height="28" rx="3"/><rect x="258" y="152" width="44" height="28" rx="3"/><rect x="308" y="152" width="44" height="28" rx="3"/><rect x="358" y="152" width="44" height="28" rx="3"/><rect x="408" y="152" width="44" height="28" rx="3"/><rect x="458" y="152" width="44" height="28" rx="3"/><rect x="508" y="152" width="44" height="28" rx="3"/><rect x="558" y="152" width="44" height="28" rx="3"/><rect x="608" y="152" width="44" height="28" rx="3"/><rect x="658" y="152" width="44" height="28" rx="3"/><rect x="708" y="152" width="52" height="28" rx="3"/>
+                    <rect x="8" y="224" width="44" height="28" rx="3"/><rect x="58" y="224" width="44" height="28" rx="3"/><rect x="108" y="224" width="44" height="28" rx="3"/><rect x="158" y="224" width="44" height="28" rx="3"/><rect x="208" y="224" width="44" height="28" rx="3"/><rect x="258" y="224" width="44" height="28" rx="3"/><rect x="308" y="224" width="44" height="28" rx="3"/><rect x="358" y="224" width="44" height="28" rx="3"/><rect x="408" y="224" width="44" height="28" rx="3"/><rect x="458" y="224" width="44" height="28" rx="3"/><rect x="508" y="224" width="44" height="28" rx="3"/><rect x="558" y="224" width="44" height="28" rx="3"/><rect x="608" y="224" width="44" height="28" rx="3"/><rect x="658" y="224" width="44" height="28" rx="3"/><rect x="708" y="224" width="52" height="28" rx="3"/>
+                  </g>
+                  <g fill="#1E2521" stroke="#2D3631" stroke-width="1">
+                    <rect x="8" y="44" width="44" height="28" rx="3"/><rect x="58" y="44" width="44" height="28" rx="3"/><rect x="108" y="44" width="44" height="28" rx="3"/><rect x="158" y="44" width="44" height="28" rx="3"/><rect x="208" y="44" width="44" height="28" rx="3"/><rect x="258" y="44" width="44" height="28" rx="3"/><rect x="308" y="44" width="44" height="28" rx="3"/><rect x="358" y="44" width="44" height="28" rx="3"/><rect x="408" y="44" width="44" height="28" rx="3"/><rect x="458" y="44" width="44" height="28" rx="3"/><rect x="508" y="44" width="44" height="28" rx="3"/><rect x="558" y="44" width="44" height="28" rx="3"/><rect x="608" y="44" width="44" height="28" rx="3"/><rect x="658" y="44" width="44" height="28" rx="3"/><rect x="708" y="44" width="52" height="28" rx="3"/>
+                    <rect x="8" y="116" width="44" height="28" rx="3"/><rect x="58" y="116" width="44" height="28" rx="3"/><rect x="108" y="116" width="44" height="28" rx="3"/><rect x="158" y="116" width="44" height="28" rx="3"/><rect x="208" y="116" width="44" height="28" rx="3"/><rect x="258" y="116" width="44" height="28" rx="3"/><rect x="308" y="116" width="44" height="28" rx="3"/><rect x="358" y="116" width="44" height="28" rx="3"/><rect x="408" y="116" width="44" height="28" rx="3"/><rect x="458" y="116" width="44" height="28" rx="3"/><rect x="508" y="116" width="44" height="28" rx="3"/><rect x="558" y="116" width="44" height="28" rx="3"/><rect x="608" y="116" width="44" height="28" rx="3"/><rect x="658" y="116" width="44" height="28" rx="3"/><rect x="708" y="116" width="52" height="28" rx="3"/>
+                    <rect x="8" y="188" width="44" height="28" rx="3"/><rect x="58" y="188" width="44" height="28" rx="3"/><rect x="108" y="188" width="44" height="28" rx="3"/><rect x="158" y="188" width="44" height="28" rx="3"/><rect x="208" y="188" width="44" height="28" rx="3"/><rect x="258" y="188" width="44" height="28" rx="3"/><rect x="308" y="188" width="44" height="28" rx="3"/><rect x="358" y="188" width="44" height="28" rx="3"/><rect x="408" y="188" width="44" height="28" rx="3"/><rect x="458" y="188" width="44" height="28" rx="3"/><rect x="508" y="188" width="44" height="28" rx="3"/><rect x="558" y="188" width="44" height="28" rx="3"/><rect x="608" y="188" width="44" height="28" rx="3"/><rect x="658" y="188" width="44" height="28" rx="3"/><rect x="708" y="188" width="52" height="28" rx="3"/>
+                    <rect x="8" y="260" width="44" height="28" rx="3"/><rect x="58" y="260" width="44" height="28" rx="3"/><rect x="108" y="260" width="44" height="28" rx="3"/><rect x="158" y="260" width="44" height="28" rx="3"/><rect x="208" y="260" width="44" height="28" rx="3"/><rect x="258" y="260" width="44" height="28" rx="3"/><rect x="308" y="260" width="44" height="28" rx="3"/><rect x="358" y="260" width="44" height="28" rx="3"/><rect x="408" y="260" width="44" height="28" rx="3"/><rect x="458" y="260" width="44" height="28" rx="3"/><rect x="508" y="260" width="44" height="28" rx="3"/><rect x="558" y="260" width="44" height="28" rx="3"/><rect x="608" y="260" width="44" height="28" rx="3"/><rect x="658" y="260" width="44" height="28" rx="3"/><rect x="708" y="260" width="52" height="28" rx="3"/>
+                  </g>
+                  <g fill="none" stroke="#E07A76" stroke-width="2.5">
+                    <rect x="108" y="8" width="44" height="28" rx="3"/><rect x="308" y="44" width="44" height="28" rx="3"/><rect x="508" y="80" width="44" height="28" rx="3"/><rect x="158" y="116" width="44" height="28" rx="3"/><rect x="458" y="152" width="44" height="28" rx="3"/><rect x="208" y="188" width="44" height="28" rx="3"/><rect x="608" y="224" width="44" height="28" rx="3"/>
+                  </g>
+                  <text x="384" y="316" text-anchor="middle" fill="#A1A1AA" font-family="Inter,sans-serif" font-size="13">336 widoków · 6 problemów znalezionych w Chrome w tle</text>
+                </svg>
+                <canvas id="liveWallCanvas" hidden aria-label="Interaktywna ściana 336 miniatur ekranów"></canvas>
+                <div class="wall-tip" id="liveWallTip" hidden></div>
+              </div>
+            </div>
+
+            <div class="prob-panel">
+              <div class="prob-head">
+                <h2>Zbierane problemy</h2>
+                <button type="button" class="btn btn-primary" data-goto="naprawa">Napraw wszystkie</button>
+              </div>
+              <ul class="prob-list" id="liveProbList">
+                <!-- Pre-rendered for no-JS thumbnail; JS keeps in sync live -->
+                <li><button type="button" class="prob-item" data-open-issue="overflow-phone"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--rose"></i><span class="prob-title">Przycisk „Zamawiam” wychodzi poza ekran telefonu</span></span><span class="badge badge--rose">12 widoków</span></div><p class="prob-desc">Na telefonie przycisk ucieka w prawo — trzeba przewijać w bok.</p></button></li>
+                <li><button type="button" class="prob-item" data-open-issue="dead-click"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--rose"></i><span class="prob-title">Kliknięcie „Dodaj do koszyka” nic nie robi</span></span><span class="badge badge--rose">8 widoków</span></div><p class="prob-desc">Niewidoczna warstwa zasłania przycisk i licznik zostaje na zerze.</p></button></li>
+                <li><button type="button" class="prob-item" data-open-issue="undefined-text"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--rose"></i><span class="prob-title">Na ekranie widać „undefined” zamiast ceny dostawy</span></span><span class="badge badge--rose">16 widoków</span></div><p class="prob-desc">Przy darmowej dostawie pojawia się techniczny napis.</p></button></li>
+                <li><button type="button" class="prob-item" data-open-issue="clipped-de"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--amber"></i><span class="prob-title">Tekst ucięty w wersji niemieckiej</span></span><span class="badge badge--amber">24 widoki</span></div><p class="prob-desc">Napis „In den Einkaufswagen” urywa się w połowie przycisku.</p></button></li>
+                <li><button type="button" class="prob-item" data-open-issue="low-contrast"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--amber"></i><span class="prob-title">Za słaby kontrast opisu w ciemnym motywie</span></span><span class="badge badge--amber">16 widoków</span></div><p class="prob-desc">Szare litery na ciemnym tle zlewają się (kontrast 2,1:1).</p></button></li>
+                <li><button type="button" class="prob-item" data-open-issue="broken-img"><div class="prob-item-top"><span class="prob-title-row"><i class="dot dot--amber"></i><span class="prob-title">Zdjęcie herbaty się nie wczytuje</span></span><span class="badge badge--amber">8 widoków</span></div><p class="prob-desc">Zamiast zdjęcia „Oolong Górski” widać pustą ramkę.</p></button></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 2: WYKRYCIE ===== -->
+        <div class="ws" id="view-wykrycie" hidden>
+          <div class="detect-wrap">
+            <article class="detect-card">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span class="badge badge--accent">Wykryto front projektu</span>
+                <span class="badge">Pierwsze uruchomienie</span>
+              </div>
+              <h1 class="detect-lead">Front: React i Vite, 14 ekranów, dwa motywy, dwa języki.</h1>
+              <p class="detect-sub">Desk otworzy wszystkie widoki w tle w osobnej kopii projektu i na zmyślonych danych pokazowych — Twoje pliki i prawdziwa baza zostają nietknięte.</p>
+
+              <div class="detect-facts">
+                <div class="fact-box">
+                  <b>14 ekranów</b>
+                  <span>Strona główna, katalog, produkt, koszyk, kasa, poradnik i 8 innych</span>
+                </div>
+                <div class="fact-box">
+                  <b>336 widoków</b>
+                  <span>Komputer i telefon · jasny i ciemny · polski i niemiecki · 3 stany</span>
+                </div>
+                <div class="fact-box">
+                  <b>Osobna kopia</b>
+                  <span>Bez ingerencji w Twoją gałąź ani ustawienia przeglądarki</span>
+                </div>
+                <div class="fact-box">
+                  <b>Ok. 42 sekundy</b>
+                  <span>Bez zużycia limitu AI — samo sprawdzanie robi program (przykład)</span>
+                </div>
+              </div>
+
+              <div class="detect-steps">
+                <div class="step-pill">
+                  <strong>1. Teraz — jedno kliknięcie</strong>
+                  <p>Desk uruchomi lokalnie projekt, a agent jednorazowo przygotuje zmyślony katalog herbat i przykładowy koszyk, żeby ekrany nie były puste.</p>
+                </div>
+                <div class="step-pill">
+                  <strong>2. Potem — automatycznie</strong>
+                  <p>Po każdej kolejnej zmianie Desk sprawdza zmienione ekrany sam w tle i oddaje błędy agentowi, zanim napisze Ci „gotowe”.</p>
+                </div>
+              </div>
+
+              <div class="detect-acts">
+                <button type="button" class="btn btn-primary btn-lg" id="btnStartFirstCheck">Uruchom i sprawdź 336 widoków</button>
+                <button type="button" class="btn btn-ghost btn-lg" data-goto="opis">Jak to działa?</button>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 3: WYNIK I FILTRY ===== -->
+        <div class="ws" id="view-wynik" hidden>
+          <div class="wall-hero">
+            <div class="wall-metrics">
+              <div class="metric">
+                <span class="metric-val nums">336</span>
+                <span class="metric-lbl">sprawdzonych widoków (42 s)</span>
+              </div>
+              <div class="metric">
+                <span class="metric-val is-rose nums" id="resBugCount">6</span>
+                <span class="metric-lbl">zgrupowanych problemów</span>
+              </div>
+              <div class="metric">
+                <span class="metric-val is-emerald nums" id="resOkCount">264</span>
+                <span class="metric-lbl">widoków bez uwag</span>
+              </div>
+            </div>
+            <div class="wall-controls">
+              <button type="button" class="btn btn-primary" data-goto="naprawa">Napraw wszystkie (6)</button>
+              <button type="button" class="btn btn-ghost" data-goto="sciana">Odtwórz ścianę</button>
+            </div>
+          </div>
+
+          <div class="split-results">
+            <div class="prob-panel">
+              <div class="prob-head">
+                <h2>Problemy od najważniejszych</h2>
+                <span class="badge" id="resGroupedHint">Ten sam błąd = 1 wiersz</span>
+              </div>
+              <ul class="prob-list" id="resProbList"></ul>
+            </div>
+
+            <div class="wall-panel">
+              <div class="wall-panel-head">
+                <h2 class="wall-panel-title" id="resWallTitle">Ściana widoków (336 z 336)</h2>
+                <button type="button" class="btn btn-subtle" id="btnResetFilters">Wyczyść filtry</button>
+              </div>
+              <div class="filter-bar" aria-label="Filtry ściany">
+                <select class="f-select" id="fScreen" aria-label="Filtr: ekran">
+                  <option value="all">Ekran: wszystkie (14)</option>
+                </select>
+                <select class="f-select" id="fDevice" aria-label="Filtr: urządzenie">
+                  <option value="all">Urządzenie: wszystkie</option>
+                  <option value="desktop">Komputer</option>
+                  <option value="phone">Telefon</option>
+                </select>
+                <select class="f-select" id="fTheme" aria-label="Filtr: motyw">
+                  <option value="all">Motyw: oba</option>
+                  <option value="light">Jasny</option>
+                  <option value="dark">Ciemny</option>
+                </select>
+                <select class="f-select" id="fLang" aria-label="Filtr: język">
+                  <option value="all">Język: oba</option>
+                  <option value="pl">Polski</option>
+                  <option value="de">Niemiecki</option>
+                </select>
+                <button type="button" class="f-chip" id="fOnlyBroken" aria-pressed="false">
+                  <i class="dot dot--rose"></i>Tylko z problemem
+                </button>
+              </div>
+              <div class="canvas-wrap" id="resWallBox">
+                <canvas id="resWallCanvas" aria-label="Przefiltrowana ściana miniatur"></canvas>
+                <div class="wall-tip" id="resWallTip" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 4: SZCZEGÓŁ PROBLEMU ===== -->
+        <div class="ws" id="view-szczegol" hidden>
+          <div class="issue-picker" id="detailPicker" role="group" aria-label="Wybierz problem do podglądu"></div>
+          <div class="detail-grid">
+            <div class="preview-stage">
+              <div class="preview-head">
+                <div>
+                  <strong id="detailScreenLabel" style="font-size:14px">Koszyk · Telefon (390 × 844) · Jasny · Polski</strong>
+                  <div style="font-size:11px;color:var(--fg-muted)" id="detailUrlLabel">/koszyk · zaznaczono miejsce błędu</div>
+                </div>
+                <span class="badge badge--rose" id="detailSevBadge">Krytyczny</span>
+              </div>
+              <div class="preview-canvas-box" id="detailHtmlHost"></div>
+            </div>
+
+            <aside class="info-card" aria-label="Opis problemu i działania">
+              <h2 id="detailTitle">Przycisk „Zamawiam” wychodzi poza ekran telefonu</h2>
+
+              <div class="info-block">
+                <span class="info-lbl">Co jest nie tak</span>
+                <p id="detailWhat"></p>
+              </div>
+
+              <div class="info-block">
+                <span class="info-lbl">Dlaczego to przeszkadza</span>
+                <p id="detailWhy"></p>
+              </div>
+
+              <div class="info-block">
+                <span class="info-lbl">Na ilu widokach</span>
+                <p id="detailWhere"></p>
+              </div>
+
+              <div class="info-block">
+                <span class="info-lbl">Plik w projekcie</span>
+                <span class="file-chip" id="detailFile"></span>
+              </div>
+
+              <div class="info-status is-ok" id="detailFixedBanner" hidden>
+                <span>Naprawione i sprawdzone ponownie przez Desk.</span>
+                <button type="button" class="btn btn-subtle" data-goto="naprawa">Porównaj przed i po</button>
+              </div>
+
+              <div class="info-status is-ignored" id="detailIgnoredBanner" hidden>
+                <span>Zapamiętane jako celowe — Desk nie będzie tego zgłaszał.</span>
+                <button type="button" class="btn btn-subtle" id="btnUndoIgnore">Cofnij</button>
+              </div>
+
+              <div class="info-acts">
+                <button type="button" class="btn btn-primary btn-lg" id="btnFixOne">Napraw</button>
+                <button type="button" class="btn btn-ghost btn-lg" id="btnIgnoreOne">To celowe</button>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 5: NAPRAWA (AGENT + SUWAK PRZED I PO) ===== -->
+        <div class="ws" id="view-naprawa" hidden>
+          <div class="wall-hero">
+            <div class="wall-metrics">
+              <div class="metric">
+                <span class="metric-val nums" id="fixProgressVal">6 <small>/ 6</small></span>
+                <span class="metric-lbl" id="fixProgressLbl">problemów naprawionych i ponownie sprawdzonych</span>
+              </div>
+              <div class="metric">
+                <span class="metric-val is-emerald nums" id="fixRecheckVal">72 <small>widoki</small></span>
+                <span class="metric-lbl">sprawdzone powtórnie przez Desk</span>
+              </div>
+            </div>
+            <div class="wall-controls">
+              <button type="button" class="btn btn-primary" id="btnRunFixAll">Napraw wszystkie</button>
+              <button type="button" class="btn btn-ghost" id="btnResetFix">Odtwórz od początku</button>
+            </div>
+          </div>
+
+          <div class="split-results">
+            <div class="prob-panel">
+              <div class="prob-head">
+                <h2>Kolejka dla agenta (Claude)</h2>
+                <span class="badge badge--emerald" id="fixQueueBadge">Wszystko sprawdzone</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px" id="fixList"></div>
+            </div>
+
+            <div class="preview-stage">
+              <div class="preview-head">
+                <div>
+                  <strong style="font-size:14px" id="baTitle">Porównanie przed i po: Przycisk „Zamawiam”</strong>
+                  <div style="font-size:11px;color:var(--fg-muted)">Przeciągnij suwak w lewo lub w prawo, żeby porównać ekran przed poprawką i po niej.</div>
+                </div>
+                <span class="badge badge--emerald" id="baStatusBadge">Sprawdzone ponownie · OK</span>
+              </div>
+
+              <div class="ba-wrap" id="baStage" style="--pos: 52%">
+                <span class="ba-label is-before">Przed</span>
+                <span class="ba-label is-after">Po</span>
+                <div class="ba-layer ba-before" id="baBeforeHost"></div>
+                <div class="ba-layer ba-after" id="baAfterHost"></div>
+                <div class="ba-divider" aria-hidden="true"><span class="ba-knob">↔</span></div>
+                <input type="range" class="ba-range" id="baRange" min="4" max="96" value="52" aria-label="Suwak porównania przed i po">
+              </div>
+
+              <div class="ba-caption-row">
+                <span id="baLeftNote">Przed: błąd wykryty przez Desk</span>
+                <span id="baRightNote">Po: poprawka agenta sprawdzona w Chrome</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 6: NA CO DZIEŃ (KARTA „GOTOWE” W ROZMOWIE) ===== -->
+        <div class="ws" id="view-nacodzien" hidden>
+          <div class="chat-wrap">
+            <div class="chat-user">
+              Dodaj wybór wagi herbaty na karcie produktu i dopilnuj, żeby w koszyku przy darmowej dostawie była jasna kwota 0 zł.
+            </div>
+
+            <div class="chat-agent">
+              <div class="chat-author">
+                <span class="av-claude" aria-hidden="true">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/><line x1="18.4" y1="5.6" x2="5.6" y2="18.4"/></svg>
+                </span>
+                <span>Claude</span>
+                <small>czajnik-i-lisc · 14:22</small>
+              </div>
+
+              <details class="auto-fix-box" open>
+                <summary>
+                  <span class="dot dot--emerald"></span>
+                  <span>Desk sprawdził wygląd przed „gotowe” · 2 błędy poprawione po cichu przez agenta</span>
+                </summary>
+                <p>Zanim agent napisał, że skończył, Desk przeszedł przez 336 widoków w tle i złapał ucięty przycisk w wersji niemieckiej oraz słaby kontrast na stronie parzenia. Agent dostał te dwa zgłoszenia wcześniej i poprawił je od razu.</p>
+              </details>
+
+              <p style="margin:0;font-size:13px;line-height:20px">Gotowe. Dodałem wybór wagi (50 g, 100 g, 250 g) i jasny opis „0,00 zł (darmowa)” w podsumowaniu koszyka powyżej 150 zł.</p>
+
+              <!-- Desk ProofCard (.dw) -->
+              <article class="dw" aria-label="Sprawdzone przez Desk">
+                <header class="dw-h">
+                  <span class="dw-z" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+                  </span>
+                  <div>
+                    <h3>Sprawdzone przez Desk</h3>
+                    <p class="dw-m">3 sprawdzenia przeszły · main (a4c81e)</p>
+                  </div>
+                  <time>14:22</time>
+                </header>
+
+                <div class="dw-para">
+                  <figure>
+                    <button type="button" class="dw-shot-btn" data-zoom="before" aria-label="Powiększ podgląd przed zmianą">
+                      <svg viewBox="0 0 320 185" width="100%" style="display:block">
+                        <rect width="320" height="185" fill="#FAF8F3"/>
+                        <rect width="320" height="26" fill="#EFEAE0"/>
+                        <text x="12" y="17" font-family="Inter,sans-serif" font-size="10" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+                        <text x="12" y="48" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#1F2421">Podsumowanie koszyka</text>
+                        <text x="12" y="72" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Zielona Sencha (100 g)</text>
+                        <text x="308" y="72" font-family="Inter,sans-serif" font-size="10" text-anchor="end" fill="#1F2421">48,00 zł</text>
+                        <text x="12" y="92" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Dzbanek żeliwny</text>
+                        <text x="308" y="92" font-family="Inter,sans-serif" font-size="10" text-anchor="end" fill="#1F2421">129,00 zł</text>
+                        <line x1="12" y1="104" x2="308" y2="104" stroke="#E2DDD2"/>
+                        <text x="12" y="122" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Dostawa (paczkomat)</text>
+                        <rect x="234" y="110" width="76" height="17" rx="3" fill="#FEE2E2" stroke="#C53030"/>
+                        <text x="306" y="122" font-family="monospace" font-size="9.5" font-weight="700" text-anchor="end" fill="#B91C1C">undefined zł</text>
+                        <text x="12" y="146" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#1F2421">Razem</text>
+                        <text x="308" y="146" font-family="Inter,sans-serif" font-size="11" font-weight="700" text-anchor="end" fill="#1F2421">177,00 zł</text>
+                        <rect x="210" y="156" width="98" height="20" rx="5" fill="#264B37"/>
+                        <text x="259" y="170" font-family="Inter,sans-serif" font-size="10" font-weight="600" text-anchor="middle" fill="#FFF">Zamawiam</text>
+                      </svg>
+                    </button>
+                    <figcaption>Przed (kliknij, aby powiększyć)</figcaption>
+                  </figure>
+                  <figure>
+                    <button type="button" class="dw-shot-btn" data-zoom="after" aria-label="Powiększ podgląd po zmianie">
+                      <svg viewBox="0 0 320 185" width="100%" style="display:block">
+                        <rect width="320" height="185" fill="#FAF8F3"/>
+                        <rect width="320" height="26" fill="#EFEAE0"/>
+                        <text x="12" y="17" font-family="Inter,sans-serif" font-size="10" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+                        <text x="12" y="48" font-family="Inter,sans-serif" font-size="13" font-weight="700" fill="#1F2421">Podsumowanie koszyka</text>
+                        <text x="12" y="72" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Zielona Sencha (100 g)</text>
+                        <text x="308" y="72" font-family="Inter,sans-serif" font-size="10" text-anchor="end" fill="#1F2421">48,00 zł</text>
+                        <text x="12" y="92" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Dzbanek żeliwny</text>
+                        <text x="308" y="92" font-family="Inter,sans-serif" font-size="10" text-anchor="end" fill="#1F2421">129,00 zł</text>
+                        <line x1="12" y1="104" x2="308" y2="104" stroke="#E2DDD2"/>
+                        <text x="12" y="122" font-family="Inter,sans-serif" font-size="10" fill="#4A544E">Dostawa (paczkomat)</text>
+                        <rect x="204" y="110" width="106" height="17" rx="3" fill="#DCFCE7" stroke="#2F855A"/>
+                        <text x="304" y="122" font-family="Inter,sans-serif" font-size="9.5" font-weight="600" text-anchor="end" fill="#166534">0,00 zł (darmowa)</text>
+                        <text x="12" y="146" font-family="Inter,sans-serif" font-size="11" font-weight="700" fill="#1F2421">Razem</text>
+                        <text x="308" y="146" font-family="Inter,sans-serif" font-size="11" font-weight="700" text-anchor="end" fill="#1F2421">177,00 zł</text>
+                        <rect x="210" y="156" width="98" height="20" rx="5" fill="#264B37"/>
+                        <text x="259" y="170" font-family="Inter,sans-serif" font-size="10" font-weight="600" text-anchor="middle" fill="#FFF">Zamawiam</text>
+                      </svg>
+                    </button>
+                    <figcaption>Po (kliknij, aby powiększyć)</figcaption>
+                  </figure>
+                </div>
+
+                <div>
+                  <h4 class="dw-h4" style="margin-bottom:8px">Sprawdzone</h4>
+                  <ul class="dw-list">
+                    <li class="dw-row">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+                      <span style="flex:1">
+                        <strong>Wygląd: 336 widoków · 14 zmienionych · 0 problemów</strong>
+                        <small>sprawdził Desk w 41 s · 2 błędy poprawione przed „gotowe”</small>
+                      </span>
+                      <button type="button" class="btn btn-subtle" data-goto="wynik">Otwórz ścianę ↗</button>
+                    </li>
+                    <li class="dw-row">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+                      <span>Testy koszyka i wyboru wagi (24 z 24)<small>uruchomił Desk, 14:21, 4 s</small></span>
+                    </li>
+                    <li class="dw-row">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>
+                      <span>Zbudowanie strony produkcyjnej<small>uruchomił Desk, 14:21, 6 s</small></span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h4 class="dw-h4" style="margin-bottom:8px">Niesprawdzone</h4>
+                  <ul class="dw-list">
+                    <li class="dw-row">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>
+                      <span>Prawdziwa płatność kartą i logowanie banku<small>wymaga zewnętrznego serwera i prawdziwych danych</small></span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div class="dw-foot">
+                  <button type="button" class="btn btn-ghost" data-goto="sciana">Sprawdź ponownie</button>
+                  <button type="button" class="btn btn-subtle" data-toast="Otwarto listę zmienionych plików w gałęzi main.">Pokaż zmiany</button>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== VIEW 8: STANY BRZEGOWE ===== -->
+        <div class="ws" id="view-brzegowe" hidden>
+          <div class="edge-tabs" id="edgePicker" role="group" aria-label="Wybierz stan brzegowy">
+            <button type="button" class="issue-pill" data-edge="nie-startuje" aria-pressed="true">Front się nie uruchamia</button>
+            <button type="button" class="issue-pill" data-edge="logowanie" aria-pressed="false">Wymaga logowania lub serwera</button>
+            <button type="button" class="issue-pill" data-edge="czysto" aria-pressed="false">Nic nie znaleziono</button>
+            <button type="button" class="issue-pill" data-edge="bez-frontu" aria-pressed="false">Projekt bez frontu</button>
+            <button type="button" class="issue-pill" data-edge="limit-ai" aria-pressed="false">Limit AI wyczerpany</button>
+            <button type="button" class="issue-pill" data-edge="przerwane" aria-pressed="false">Przerwane sprawdzanie</button>
+          </div>
+          <div id="edgeHost"></div>
+        </div>
+
+        <!-- Desk Bottom Status Bar -->
+        <footer class="desk-statusbar" aria-label="Pasek stanu">
+          <div class="sbar-g">
+            <span><i class="sbar-dot" style="background:var(--emerald)"></i>Chrome w tle: gotowy</span>
+            <span>czajnik-i-lisc · main</span>
+          </div>
+          <div class="sbar-g">
+            <span>Kopia robocza: lokalna</span>
+            <span>Limit AI: Claude 74%</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== VIEW 7: TELEFON (outside desktop window, authentic Desk Mobile frames) ===== -->
+  <section id="view-telefon" hidden aria-label="Desk na telefonie">
+    <div class="phones-grid">
+      <!-- Phone 1: Wynik -->
+      <div class="phone-col">
+        <span class="phone-cap">1. Wynik w projekcie</span>
+        <div class="mob-device">
+          <div class="mob-sys"><span>14:24</span><span>5G · 86%</span></div>
+          <header class="mob-bar">
+            <div>
+              <h3>czajnik-i-lisc</h3>
+              <small>Ekrany · 336 widoków (42 s)</small>
+            </div>
+            <span class="badge badge--rose">6 uwag</span>
+          </header>
+          <div class="mob-body">
+            <div class="mob-card">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong style="font-size:13px">Najważniejsze</strong>
+                <span style="font-size:11px;color:var(--fg-muted)">72 widoki</span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+                <div style="display:flex;gap:8px;align-items:flex-start">
+                  <i class="dot dot--rose" style="margin-top:5px"></i>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:12px;font-weight:600;line-height:16px">Przycisk „Zamawiam” wychodzi poza ekran</div>
+                    <div style="font-size:11px;color:var(--fg-muted)">Koszyk · 12 widoków (Telefon)</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:flex-start">
+                  <i class="dot dot--rose" style="margin-top:5px"></i>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:12px;font-weight:600;line-height:16px">„Dodaj do koszyka” nic nie robi</div>
+                    <div style="font-size:11px;color:var(--fg-muted)">Produkt · 8 widoków</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:flex-start">
+                  <i class="dot dot--rose" style="margin-top:5px"></i>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:12px;font-weight:600;line-height:16px">Widać napis „undefined” w dostawie</div>
+                    <div style="font-size:11px;color:var(--fg-muted)">Kasa · 16 widoków</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:flex-start">
+                  <i class="dot dot--amber" style="margin-top:5px"></i>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:12px;font-weight:600;line-height:16px">Tekst ucięty po niemiecku</div>
+                    <div style="font-size:11px;color:var(--fg-muted)">Katalog · 24 widoki</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="mob-btn is-main" id="mobFixAllBtn">Napraw wszystkie (6)</button>
+            <p style="margin:0;font-size:11px;color:var(--fg-muted);text-align:center" id="mobFixAllStatus">Agent naprawi listę na komputerze i sprawdzi ponownie.</p>
+          </div>
+          <nav class="mob-tabs" aria-label="Zakładki telefonu">
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Start</span>
+            <span data-on="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/></svg>Sesje</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Rozmowy</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="9" height="7" rx="1"/><rect x="16" y="14" width="5" height="7" rx="1"/></svg>Makiety</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Więcej</span>
+          </nav>
+        </div>
+      </div>
+
+      <!-- Phone 2: Jeden problem -->
+      <div class="phone-col">
+        <span class="phone-cap">2. Jeden problem</span>
+        <div class="mob-device">
+          <div class="mob-sys"><span>14:24</span><span>5G · 86%</span></div>
+          <header class="mob-bar">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              <span aria-hidden="true" style="font-size:16px;color:var(--fg-muted)">‹</span>
+              <div style="min-width:0">
+                <h3 class="cut">Przycisk poza ekranem</h3>
+                <small>Koszyk · 12 widoków (Telefon)</small>
+              </div>
+            </div>
+            <span class="badge badge--rose">Krytyczny</span>
+          </header>
+          <div class="mob-body">
+            <div style="border-radius:12px;background:#FAF8F3;color:#1F2421;padding:10px;border:1px solid var(--hairline-strong);overflow:hidden;position:relative">
+              <div style="font-size:10px;font-weight:700;color:#264B37;margin-bottom:6px">Czajnik i Liść · Koszyk</div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.08)"><span>Sencha 100 g</span><b>48 zł</b></div>
+              <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.08)"><span>Dzbanek</span><b>129 zł</b></div>
+              <div style="margin-top:8px;display:flex;align-items:center;gap:6px">
+                <span style="display:inline-block;width:270px;flex:none;background:#264B37;color:#fff;font-size:11px;font-weight:600;padding:7px 10px;border-radius:6px;outline:2px solid #C53030">Zamawiam i płacę 177 zł →</span>
+              </div>
+              <span style="position:absolute;top:6px;right:6px" class="bug-tag">Wystaje 46 px</span>
+            </div>
+
+            <div class="mob-card">
+              <strong style="font-size:12px">Dlaczego to przeszkadza</strong>
+              <p style="margin:0;font-size:12px;line-height:17px;color:var(--fg-muted)">Klient nie widzi końca przycisku zakupu i musi przesuwać ekran w bok.</p>
+              <span class="mono" style="font-size:11px;color:var(--accent)">src/pages/Cart.tsx</span>
+            </div>
+
+            <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px">
+              <button type="button" class="mob-btn is-main" id="mobFixOneBtn">Napraw</button>
+              <button type="button" class="mob-btn is-ghost" id="mobIgnoreBtn">To celowe</button>
+            </div>
+          </div>
+          <nav class="mob-tabs" aria-label="Zakładki telefonu">
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Start</span>
+            <span data-on="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/></svg>Sesje</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Rozmowy</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="9" height="7" rx="1"/><rect x="16" y="14" width="5" height="7" rx="1"/></svg>Makiety</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Więcej</span>
+          </nav>
+        </div>
+      </div>
+
+      <!-- Phone 3: Przed i po -->
+      <div class="phone-col">
+        <span class="phone-cap">3. Przed i po naprawie</span>
+        <div class="mob-device">
+          <div class="mob-sys"><span>14:26</span><span>5G · 85%</span></div>
+          <header class="mob-bar">
+            <div>
+              <h3>Naprawione</h3>
+              <small>12 widoków przeszło ponownie</small>
+            </div>
+            <span class="badge badge--emerald">OK</span>
+          </header>
+          <div class="mob-body">
+            <div class="gseg" style="width:100%;display:grid;grid-template-columns:1fr 1fr" role="group" aria-label="Przełącz przed i po na telefonie">
+              <button type="button" id="mobBtnBefore" aria-pressed="false">Przed</button>
+              <button type="button" id="mobBtnAfter" aria-pressed="true">Po poprawce</button>
+            </div>
+
+            <div id="mobCompareBox" style="border-radius:12px;background:#FAF8F3;color:#1F2421;padding:12px;border:1px solid var(--hairline-strong);overflow:hidden;position:relative;min-height:178px"></div>
+
+            <div class="mob-card">
+              <strong style="font-size:12px">Co zmienił agent</strong>
+              <p style="margin:0;font-size:12px;line-height:17px;color:var(--fg-muted)">Przycisk dopasowuje się do szerokości ekranu telefonu i mieści się bez przewijania w bok.</p>
+            </div>
+
+            <button type="button" class="mob-btn is-ghost" style="margin-top:auto" data-goto="naprawa">Otwórz na komputerze</button>
+          </div>
+          <nav class="mob-tabs" aria-label="Zakładki telefonu">
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Start</span>
+            <span data-on="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/></svg>Sesje</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Rozmowy</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="9" height="7" rx="1"/><rect x="16" y="14" width="5" height="7" rx="1"/></svg>Makiety</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Więcej</span>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== VIEW 9: OPIS (ZASADY) ===== -->
+  <article class="opis-wrap" id="view-opis" hidden>
+    <div>
+      <h1>Opis funkcji: Desk sam sprawdza każdy ekran</h1>
+      <p style="margin-top:8px">Proste zasady działania — bez żargonu, dla każdego, kto buduje stronę albo aplikację internetową w Desku.</p>
+    </div>
+
+    <section>
+      <h2>Gdzie w Desku i dlaczego</h2>
+      <p><strong>Funkcja mieszka w zakładce „Ekrany” w nagłówku projektu (w Sesjach) oraz jako jeden wiersz w karcie „gotowe”</strong>, bo sprawdzanie wyglądu zawsze dotyczy konkretnego projektu i konkretnej zmiany, a lewy pasek Deska zostaje spokojny i bez kolejnej ikony.</p>
+    </section>
+
+    <section>
+      <h2>Skąd biorą się ekrany</h2>
+      <ul class="opis-ul">
+        <li><strong>Rozpoznanie projektu:</strong> Desk czyta konfigurację projektu (React, Vue, Next, zwykły HTML), znajduje listę stron, dostępne motywy i języki.</li>
+        <li><strong>Osobna kopia i zmyślone dane:</strong> przed pierwszym sprawdzeniem klikasz raz, a agent przygotowuje przykładowe dane (np. produkty w sklepie i zapełniony koszyk). Desk nigdy nie klika po prawdziwej bazie ani prawdziwych płatnościach.</li>
+        <li><strong>Chrome w tle:</strong> Desk uruchamia kilka kart zwykłego Chrome bez otwierania okien na Twoim ekranie, otwiera każdy ekran na szerokości komputera i telefonu, w obu motywach i językach, a potem sprawdza typowe kliknięcia.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Co sprawdza program (bez AI), a co robi AI</h2>
+      <table class="opis-table">
+        <thead>
+          <tr>
+            <th>Sprawdza sam Desk (bez AI, szybko i za darmo)</th>
+            <th>Robi agent AI (tylko gdy trzeba)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Przyciski i ramki wystające poza ekran, przewijanie w bok, ucięte napisy (np. po niemiecku) i nachodzące na siebie bloki.</td>
+            <td>Jednorazowe przygotowanie przykładowych danych pokazowych przy pierwszym uruchomieniu projektu.</td>
+          </tr>
+          <tr>
+            <td>Kontrast liter na tle (szczególnie w ciemnym motywie), brakujące obrazki, napisy „undefined” lub „NaN” oraz błędy strony.</td>
+            <td>Naprawianie zgłoszonych problemów w plikach projektu (na kliknięcie „Napraw” albo po cichu przed napisaniem „gotowe”).</td>
+          </tr>
+          <tr>
+            <td>Kliknięcia, które nic nie zmieniają na stronie, oraz zdjęcia „przed i po” do karty „gotowe”.</td>
+            <td>Uruchomienie projektu, gdy front przestanie startować („Niech agent to naprawi”).</td>
+          </tr>
+          <tr>
+            <td><strong>Działa nawet przy wyczerpanym limicie AI.</strong></td>
+            <td>Czeka spokojnie na odnowienie limitu albo przełączenie konta.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Co zostaje na Twoim komputerze</h2>
+      <ul class="opis-ul">
+        <li><strong>Lokalna kopia i Chrome:</strong> cały podgląd, zrzuty ekranu, zmyślone dane i lista wyjątków („To celowe”) zostają wyłącznie na tym komputerze.</li>
+        <li><strong>Czego Desk nie wysyła:</strong> nie wysyła na zewnątrz całego projektu ani prawdziwych haseł. Dopiero gdy poprosisz agenta o naprawę, agent dostaje konkretny opis błędu i wskazany plik — tak jak przy zwykłej rozmowie w Desku.</li>
+        <li><strong>Uczciwe granice:</strong> Desk nie ocenia gustu ani sensowności tekstów i nie testuje prawdziwych płatności ani logowania w zewnętrznych serwisach.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Liczby przykładowe i układ</h2>
+      <p>W tej makiecie projekt „Czajnik i Liść” ma 336 widoków (14 ekranów × 2 urządzenia × 2 motywy × 2 języki × 3 stany). W zwykłym Chrome w tle taki przegląd trwa kilkadziesiąt sekund (tu przykładowo 42 s); animacja ściany na starcie jest przyspieszona ×9, żeby pokazać efekt w kilka sekund. Układ i odstępy trzymają skalę Deska z <code>docs/LAYOUT.md</code> (4/8/12/16/20/24 px, tekst 10–24 px, chowanie panelu bocznego w wąskim oknie).</p>
+    </section>
+  </article>
+</main>
+
+<!-- Lightbox for ProofCard Before/After -->
+<div class="modal-scrim" id="zoomModal" hidden role="dialog" aria-modal="true" aria-label="Powiększony podgląd przed i po">
+  <div class="modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong style="font-size:15px" id="zoomTitle">Podsumowanie koszyka · Przed i po</strong>
+      <button type="button" class="btn btn-ghost" id="btnCloseZoom">Zamknij</button>
+    </div>
+    <div id="zoomBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const SCREENS = [
+    { id: 'home', name: 'Strona główna', path: '/' },
+    { id: 'catalog', name: 'Katalog herbat', path: '/sklep' },
+    { id: 'product', name: 'Karta produktu', path: '/produkt/sencha' },
+    { id: 'cart', name: 'Koszyk', path: '/koszyk' },
+    { id: 'checkout', name: 'Kasa i dostawa', path: '/kasa' },
+    { id: 'thanks', name: 'Podziękowanie', path: '/zamowienie' },
+    { id: 'search', name: 'Wyszukiwarka', path: '/szukaj' },
+    { id: 'guide', name: 'Poradnik parzenia', path: '/parzenie' },
+    { id: 'article', name: 'Artykuł o herbacie', path: '/artykul' },
+    { id: 'about', name: 'O palarni liści', path: '/o-nas' },
+    { id: 'contact', name: 'Kontakt', path: '/kontakt' },
+    { id: 'account', name: 'Moje konto', path: '/konto' },
+    { id: 'fav', name: 'Ulubione', path: '/ulubione' },
+    { id: 'help', name: 'Pytania i zwroty', path: '/pomoc' }
+  ];
+
+  const ISSUES = [
+    {
+      id: 'overflow-phone',
+      severity: 'critical',
+      sevLabel: 'Krytyczny',
+      title: 'Przycisk „Zamawiam” wychodzi poza ekran telefonu',
+      short: 'Na telefonie przycisk ucieka w prawo — trzeba przewijać w bok.',
+      what: 'Przycisk „Zamawiam i płacę” ma stałą szerokość 312 px i wystaje 46 px poza prawą krawędź ekranu telefonu.',
+      why: 'Klient na telefonie nie widzi całego przycisku zakupu i musi przesuwać stronę w bok, żeby złożyć zamówienie.',
+      where: '12 widoków · Koszyk, Kasa i Ulubione · Telefon (Jasny i Ciemny, PL i DE)',
+      file: 'src/pages/Cart.tsx',
+      screenLabel: 'Koszyk · Telefon (390 × 844) · Jasny · Polski',
+      urlLabel: '/koszyk · zaznaczono wystający przycisk',
+      viewsCount: 12,
+      match: (t) => (t.screen === 'cart' || t.screen === 'checkout' || t.screen === 'fav') && t.device === 'phone' && t.state === 1
+    },
+    {
+      id: 'dead-click',
+      severity: 'critical',
+      sevLabel: 'Krytyczny',
+      title: 'Kliknięcie „Dodaj do koszyka” nic nie robi',
+      short: 'Niewidoczna warstwa zasłania przycisk i licznik koszyka zostaje na zerze.',
+      what: 'Przezroczysta warstwa opisu nachodzi na prawą połowę przycisku „Dodaj do koszyka” i przechwytuje kliknięcie.',
+      why: 'Klient klika zakup, nic się nie dzieje, a koszyk dalej pokazuje 0 — wygląda to na niedziałający sklep.',
+      where: '8 widoków · Karta produktu · Komputer i Telefon (stan po kliknięciu)',
+      file: 'src/components/AddToCartButton.tsx',
+      screenLabel: 'Karta produktu · Komputer (1280 × 800) · Jasny · Polski',
+      urlLabel: '/produkt/biala-piwonia · kliknięcie nie zmienia koszyka',
+      viewsCount: 8,
+      match: (t) => t.screen === 'product' && t.state === 2
+    },
+    {
+      id: 'undefined-text',
+      severity: 'critical',
+      sevLabel: 'Krytyczny',
+      title: 'Na ekranie widać napis „undefined” zamiast ceny dostawy',
+      short: 'Przy darmowej dostawie pojawia się surowy tekst techniczny.',
+      what: 'Gdy wartość koszyka przekracza 150 zł, w wierszu „Dostawa” wyświetla się „undefined zł” zamiast „0,00 zł”.',
+      why: 'Techniczny napis tuż przed płatnością budzi nieufność i sprawia wrażenie, że zamówienie jest zepsute.',
+      where: '16 widoków · Kasa i dostawa · Komputer i Telefon (PL i DE)',
+      file: 'src/pages/CheckoutSummary.tsx',
+      screenLabel: 'Kasa i dostawa · Komputer (1280 × 800) · Jasny · Polski',
+      urlLabel: '/kasa · surowy napis techniczny w podsumowaniu',
+      viewsCount: 16,
+      match: (t) => t.screen === 'checkout' && t.state !== 0
+    },
+    {
+      id: 'clipped-de',
+      severity: 'major',
+      sevLabel: 'Ważny',
+      title: 'Tekst ucięty w wersji niemieckiej',
+      short: 'Napis „In den Einkaufswagen” urywa się w połowie przycisku.',
+      what: 'Przycisk ma stałą szerokość dobraną pod krótkie „Do koszyka”. Niemiecki napis nie mieści się i jest ucięty.',
+      why: 'Klienci z Niemiec widzą urwane słowo „In den Einkaufsw”, co wygląda niechlujnie na każdej karcie produktu.',
+      where: '24 widoki · Katalog herbat i Karta produktu · Niemiecki (Komputer i Telefon)',
+      file: 'src/components/ProductCard.tsx',
+      screenLabel: 'Katalog herbat · Komputer (1280 × 800) · Jasny · Niemiecki',
+      urlLabel: '/sklep?lang=de · ucięty tekst na przycisku',
+      viewsCount: 24,
+      match: (t) => (t.screen === 'catalog' || t.screen === 'product') && t.lang === 'de'
+    },
+    {
+      id: 'low-contrast',
+      severity: 'major',
+      sevLabel: 'Ważny',
+      title: 'Za słaby kontrast opisu w ciemnym motywie',
+      short: 'Szare litery na ciemnym tle zlewają się i męczą oczy (kontrast 2,1:1).',
+      what: 'Opis parzenia herbaty ma kolor #3E4541 na tle #1A201D — kontrast wynosi 2,1:1 zamiast wymaganych 4,5:1.',
+      why: 'W ciemnym motywie prawie nie widać temperatury i czasu parzenia, szczególnie na słabszym ekranie.',
+      where: '16 widoków · Poradnik parzenia i Artykuł · Ciemny motyw',
+      file: 'src/styles/guide.css',
+      screenLabel: 'Poradnik parzenia · Komputer (1280 × 800) · Ciemny · Polski',
+      urlLabel: '/parzenie · za niski kontrast tekstu (2,1:1)',
+      viewsCount: 16,
+      match: (t) => (t.screen === 'guide' || t.screen === 'article') && t.theme === 'dark' && t.state !== 2
+    },
+    {
+      id: 'broken-img',
+      severity: 'major',
+      sevLabel: 'Ważny',
+      title: 'Zdjęcie herbaty się nie wczytuje',
+      short: 'Zamiast zdjęcia „Oolong Górski” widać pustą ramkę z ikoną błędu.',
+      what: 'Plik obrazka /img/oolong-gorski.webp zwraca błąd 404, więc karta w katalogu ma pusty prostokąt.',
+      why: 'Katalog wygląda na niekompletny, a kupujący omijają produkt bez zdjęcia.',
+      where: '8 widoków · Katalog herbat · Komputer i Telefon (widok domyślny)',
+      file: 'src/data/catalog.ts',
+      screenLabel: 'Katalog herbat · Komputer (1280 × 800) · Jasny · Polski',
+      urlLabel: '/sklep · brakujący plik zdjęcia (404)',
+      viewsCount: 8,
+      match: (t) => t.screen === 'catalog' && t.state === 0
+    }
+  ];
+
+  // Build deterministic 336-tile matrix: 14 screens x 2 devices x 2 themes x 2 langs x 3 states
+  const TILES = [];
+  let tileIdx = 0;
+  for (let s = 0; s < SCREENS.length; s++) {
+    for (const device of ['desktop', 'phone']) {
+      for (const theme of ['light', 'dark']) {
+        for (const lang of ['pl', 'de']) {
+          for (let state = 0; state < 3; state++) {
+            const tile = {
+              idx: tileIdx++,
+              screen: SCREENS[s].id,
+              screenName: SCREENS[s].name,
+              screenIdx: s,
+              device,
+              theme,
+              lang,
+              state,
+              issues: []
+            };
+            for (const iss of ISSUES) {
+              if (iss.match(tile)) tile.issues.push(iss.id);
+            }
+            TILES.push(tile);
+          }
+        }
+      }
+    }
+  }
+  const TOTAL_BROKEN_TILES = TILES.filter((t) => t.issues.length > 0).length;
+  const TOTAL_OK_TILES = TILES.length - TOTAL_BROKEN_TILES;
+  ISSUES.forEach((iss) => {
+    iss.viewsCount = TILES.filter((t) => t.issues.includes(iss.id)).length;
+  });
+
+  // Deterministic scan order (interleaved across 4 simulated Chrome tabs for realistic visual sweep)
+  const SCAN_ORDER = [];
+  for (let i = 0; i < TILES.length; i++) {
+    const lane = i % 4;
+    const pos = Math.floor(i / 4);
+    const target = lane * 84 + pos;
+    if (target < TILES.length) SCAN_ORDER.push(target);
+  }
+  const SCAN_RANK = new Array(TILES.length);
+  SCAN_ORDER.forEach((tileIndex, step) => { SCAN_RANK[tileIndex] = step; });
+
+  // App state
+  const state = {
+    stage: 'sciana',
+    theme: 'obsidian',
+    selectedIssue: 'overflow-phone',
+    ignored: new Set(),
+    fixed: new Set(),
+    // Live wall animation state
+    liveRevealed: REDUCED_MOTION ? TILES.length : 0,
+    livePlaying: !REDUCED_MOTION,
+    liveLastTs: 0,
+    liveAcc: 0,
+    // Filters for Wynik
+    fScreen: 'all',
+    fDevice: 'all',
+    fTheme: 'all',
+    fLang: 'all',
+    fOnlyBroken: false,
+    // Repair simulation state: map issueId -> 'wait' | 'fixing' | 'checking' | 'done'
+    fixStates: Object.fromEntries(ISSUES.map((i) => [i.id, 'done'])),
+    fixSelected: 'overflow-phone',
+    fixTimer: null,
+    // Edge case
+    edge: 'nie-startuje',
+    edgeAgentStarted: false,
+    // Phone compare
+    mobCompare: 'after',
+    mobFixedOne: false,
+    mobIgnoredOne: false
+  };
+
+  // ---- Real HTML Screen Renderers for all 6 issues (before & after) ----
+  function renderIssueHtml(issueId, mode) {
+    const isAfter = mode === 'after';
+    switch (issueId) {
+      case 'overflow-phone':
+        return `
+          <div class="shop-frame is-phone ${isAfter ? '' : 'is-overflow'}">
+            ${isAfter ? '' : '<div class="phone-edge-line" title="Prawa krawędź ekranu telefonu"></div>'}
+            <div class="shop-nav">
+              <span class="shop-brand">● Czajnik i Liść</span>
+              <span class="shop-nav-links">Koszyk (2)</span>
+            </div>
+            <div class="shop-body">
+              <h3 class="shop-h">Twój koszyk</h3>
+              <div class="shop-row"><span>Zielona Sencha 100 g</span><b>48,00 zł</b></div>
+              <div class="shop-row"><span>Dzbanek żeliwny 0,8 l</span><b>129,00 zł</b></div>
+              <div class="shop-row" style="border:0"><span>Razem</span><b>177,00 zł</b></div>
+              ${isAfter
+                ? `<button type="button" class="shop-btn" style="width:100%">Zamawiam i płacę · 177 zł</button>
+                   <div style="display:flex;justify-content:flex-end"><span class="ok-tag">Mieści się w ekranie (0 px w bok)</span></div>`
+                : `<button type="button" class="shop-btn shop-btn-overflow">Zamawiam i płacę · 177,00 zł →</button>
+                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="bug-tag">Wystaje 46 px poza ekran</span><span style="font-size:10px;color:#5C6660">390 px</span></div>`
+              }
+            </div>
+          </div>`;
+
+      case 'dead-click':
+        return `
+          <div class="shop-frame">
+            <div class="shop-nav">
+              <span class="shop-brand">● Czajnik i Liść</span>
+              <div class="shop-nav-links">
+                <span>Katalog</span><span>Parzenie</span>
+                <b style="color:${isAfter ? '#2F855A' : '#C53030'}">Koszyk (${isAfter ? '1' : '0'})</b>
+              </div>
+            </div>
+            <div class="shop-body">
+              <div style="display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;align-items:start">
+                <div style="height:112px;border-radius:8px;background:#E8EFE9;display:grid;place-items:center;padding:8px">
+                  <svg viewBox="0 0 80 80" width="70" height="70" aria-hidden="true"><rect x="18" y="20" width="44" height="48" rx="6" fill="#264B37"/><rect x="22" y="14" width="36" height="8" rx="3" fill="#3B6E52"/><circle cx="40" cy="44" r="10" fill="#EAE4D3"/><path d="M40 37c4 3 4 11 0 14-4-3-4-11 0-14z" fill="#264B37"/></svg>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+                  <h3 class="shop-h">Biała Piwonia (Pai Mu Tan)</h3>
+                  <div style="font-size:12px;color:#5C6660">Delikatne liście z wiosennego zbioru · 100 g</div>
+                  <div style="font-size:16px;font-weight:700">54,00 zł</div>
+                  <div style="position:relative;display:inline-flex;align-items:center;gap:8px;width:fit-content">
+                    <button type="button" class="shop-btn" style="padding:0 22px">Dodaj do koszyka</button>
+                    ${isAfter ? '<span class="ok-tag">Dodano · Koszyk (1)</span>' : '<div class="dead-overlay">Zasłonięte</div>'}
+                  </div>
+                  ${isAfter ? '' : '<div><span class="bug-tag">Kliknięcie nie wywołało żadnej zmiany</span></div>'}
+                </div>
+              </div>
+            </div>
+          </div>`;
+
+      case 'undefined-text':
+        return `
+          <div class="shop-frame">
+            <div class="shop-nav">
+              <span class="shop-brand">● Czajnik i Liść</span>
+              <span class="shop-nav-links">Kasa · krok 2 z 2</span>
+            </div>
+            <div class="shop-body">
+              <h3 class="shop-h">Podsumowanie zamówienia</h3>
+              <div class="shop-row"><span>Zielona Sencha (100 g)</span><b>48,00 zł</b></div>
+              <div class="shop-row"><span>Dzbanek żeliwny 0,8 l</span><b>129,00 zł</b></div>
+              <div class="shop-row">
+                <span>Dostawa (paczkomat)</span>
+                ${isAfter
+                  ? '<span class="ok-tag">0,00 zł (darmowa)</span>'
+                  : '<span class="bug-callout mono" style="padding:2px 6px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:12px">undefined zł</span>'
+                }
+              </div>
+              <div class="shop-row" style="border:0;font-size:14px"><b>Do zapłaty</b><b>177,00 zł</b></div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                ${isAfter ? '<span class="ok-tag">Brak surowych napisów</span>' : '<span class="bug-tag">Wykryto „undefined” na ekranie</span>'}
+                <button type="button" class="shop-btn">Potwierdź zamówienie</button>
+              </div>
+            </div>
+          </div>`;
+
+      case 'clipped-de':
+        return `
+          <div class="shop-frame">
+            <div class="shop-nav">
+              <span class="shop-brand">● Teekanne &amp; Blatt</span>
+              <span class="shop-nav-links">Shop · <b>DE</b> · Warenkorb</span>
+            </div>
+            <div class="shop-body">
+              <h3 class="shop-h">Grüner Tee · Katalog</h3>
+              <div class="tea-grid">
+                <div class="tea-card">
+                  <div class="tea-img"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><ellipse cx="30" cy="30" rx="18" ry="8" fill="#3C6E52"/><path d="M16 18h28v10c0 6-6 10-14 10s-14-4-14-10z" fill="#264B37"/></svg></div>
+                  <div class="tea-name">Grüner Sencha</div>
+                  <div class="tea-price">11,50 €</div>
+                  ${isAfter
+                    ? '<div class="fixed-de-btn">In den Warenkorb</div>'
+                    : '<div class="clipped-btn-box">In den Einkaufswagen</div>'
+                  }
+                </div>
+                <div class="tea-card">
+                  <div class="tea-img"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><ellipse cx="30" cy="30" rx="18" ry="8" fill="#8C6D46"/><path d="M16 18h28v10c0 6-6 10-14 10s-14-4-14-10z" fill="#6F5130"/></svg></div>
+                  <div class="tea-name">Oolong Bergtee</div>
+                  <div class="tea-price">14,90 €</div>
+                  ${isAfter
+                    ? '<div class="fixed-de-btn">In den Warenkorb</div>'
+                    : '<div class="clipped-btn-box">In den Einkaufswagen</div>'
+                  }
+                </div>
+                <div class="tea-card">
+                  <div class="tea-img"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><ellipse cx="30" cy="30" rx="18" ry="8" fill="#5E3A2A"/><path d="M16 18h28v10c0 6-6 10-14 10s-14-4-14-10z" fill="#46281B"/></svg></div>
+                  <div class="tea-name">Schwarzer Assam</div>
+                  <div class="tea-price">9,20 €</div>
+                  ${isAfter
+                    ? '<div class="fixed-de-btn">In den Warenkorb</div>'
+                    : '<div class="clipped-btn-box">In den Einkaufswagen</div>'
+                  }
+                </div>
+              </div>
+              <div>${isAfter ? '<span class="ok-tag">Pełny napis mieści się w przycisku</span>' : '<span class="bug-tag">Ucięte słowa w wersji niemieckiej</span>'}</div>
+            </div>
+          </div>`;
+
+      case 'low-contrast':
+        return `
+          <div class="shop-frame is-dark">
+            <div class="shop-nav">
+              <span class="shop-brand">● Czajnik i Liść</span>
+              <span class="shop-nav-links">Poradnik · Ciemny motyw</span>
+            </div>
+            <div class="shop-body">
+              <h3 class="shop-h">Jak parzyć zieloną Senchę</h3>
+              <div style="display:flex;gap:8px;font-size:11px;color:#8AC4A0">
+                <span>75 °C</span><span>·</span><span>2 minuty</span><span>·</span><span>2 g na filiżankę</span>
+              </div>
+              <p class="${isAfter ? 'good-contrast-p' : 'low-contrast-p bug-callout'}">
+                Zalej liście wodą o temperaturze 75 °C. Zbyt gorąca woda wydobędzie goryczkę zamiast słodkiego, trawiastego aromatu. Drugie parzenie skróć do 45 sekund.
+              </p>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                ${isAfter
+                  ? '<span class="ok-tag">Kontrast 9,4 : 1 · czytelny</span>'
+                  : '<span class="bug-tag">Kontrast 2,1 : 1 · za niski (min. 4,5 : 1)</span>'
+                }
+              </div>
+            </div>
+          </div>`;
+
+      case 'broken-img':
+      default:
+        return `
+          <div class="shop-frame">
+            <div class="shop-nav">
+              <span class="shop-brand">● Czajnik i Liść</span>
+              <span class="shop-nav-links">Katalog · 14 herbat</span>
+            </div>
+            <div class="shop-body">
+              <h3 class="shop-h">Katalog herbat liściastych</h3>
+              <div class="tea-grid">
+                <div class="tea-card">
+                  <div class="tea-img"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><circle cx="30" cy="22" r="14" fill="#2F6B48"/><path d="M23 22c4-6 10-6 14 0-4 6-10 6-14 0z" fill="#DDF0E2"/></svg></div>
+                  <div class="tea-name">Zielona Sencha</div>
+                  <div class="tea-price">48,00 zł</div>
+                </div>
+                <div class="tea-card">
+                  ${isAfter
+                    ? `<div class="tea-img" style="background:#F3EBDD"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><circle cx="30" cy="22" r="14" fill="#9A6B32"/><path d="M22 24c5-8 11-8 16 0-5 5-11 5-16 0z" fill="#FAF0DC"/></svg></div>`
+                    : `<div class="tea-img is-broken"><span>✕ 404<br>oolong.webp</span></div>`
+                  }
+                  <div class="tea-name">Oolong Górski</div>
+                  <div class="tea-price">62,00 zł</div>
+                </div>
+                <div class="tea-card">
+                  <div class="tea-img" style="background:#EFE4DC"><svg viewBox="0 0 60 44" width="46" height="34" aria-hidden="true"><circle cx="30" cy="22" r="14" fill="#6E3B2B"/><path d="M23 22c4-5 10-5 14 0-4 5-10 5-14 0z" fill="#F5DFD3"/></svg></div>
+                  <div class="tea-name">Czarna Assam</div>
+                  <div class="tea-price">39,00 zł</div>
+                </div>
+              </div>
+              <div>${isAfter ? '<span class="ok-tag">Wszystkie zdjęcia wczytane</span>' : '<span class="bug-tag">Brak pliku zdjęcia (błąd 404)</span>'}</div>
+            </div>
+          </div>`;
+    }
+  }
+
+  // ---- Canvas Renderer for the 336-thumbnail wall ----
+  // Draws realistic miniature tea-shop screens (not plain gray squares!)
+  function drawMiniScreen(ctx, x, y, w, h, tile, isHighlighted, isScanning) {
+    const isDark = tile.theme === 'dark';
+    const isPhone = tile.device === 'phone';
+    const bg = isDark ? '#1A201D' : '#FAF7F0';
+    const nav = isDark ? '#131715' : '#EDE7DA';
+    const accent = isDark ? '#589C74' : '#264B37';
+    const textCol = isDark ? '#9BA8A0' : '#4C5650';
+    const mutedCol = isDark ? '#323A35' : '#DDD6C7';
+
+    // Cell frame
+    let rx = x, ry = y, rw = w, rh = h;
+    if (isPhone) {
+      rw = Math.max(14, Math.round(w * 0.54));
+      rx = x + Math.round((w - rw) / 2);
+    }
+
+    ctx.save();
+    // Subtle background for phone cell slot
+    if (isPhone) {
+      ctx.fillStyle = state.theme === 'light' ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.025)';
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Screen background
+    ctx.fillStyle = bg;
+    ctx.fillRect(rx, ry, rw, rh);
+
+    // Top navbar
+    const navH = Math.max(3, Math.round(rh * 0.17));
+    ctx.fillStyle = nav;
+    ctx.fillRect(rx, ry, rw, navH);
+    ctx.fillStyle = accent;
+    ctx.fillRect(rx + 2, ry + 1, Math.max(4, rw * 0.25), Math.max(1.5, navH - 2));
+
+    // Layout variations per screen type
+    const pad = 2;
+    const bx = rx + pad;
+    const by = ry + navH + 2;
+    const bw = Math.max(4, rw - pad * 2);
+    const bh = Math.max(4, rh - navH - 4);
+    const kind = tile.screenIdx % 5;
+
+    if (kind === 0) {
+      // Hero banner + 2 cards (Home / About)
+      ctx.fillStyle = accent;
+      ctx.fillRect(bx, by, bw, Math.max(4, bh * 0.44));
+      ctx.fillStyle = mutedCol;
+      const cw = (bw - 2) / 2;
+      ctx.fillRect(bx, by + bh * 0.54, cw, bh * 0.42);
+      ctx.fillRect(bx + cw + 2, by + bh * 0.54, cw, bh * 0.42);
+    } else if (kind === 1) {
+      // 3-card tea catalog grid
+      const cols = isPhone ? 2 : 3;
+      const gap = 1.5;
+      const cw = (bw - gap * (cols - 1)) / cols;
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (c === 1 && tile.issues.includes('broken-img')) ? '#C53030' : mutedCol;
+        ctx.fillRect(bx + c * (cw + gap), by, cw, bh * 0.55);
+        ctx.fillStyle = textCol;
+        ctx.fillRect(bx + c * (cw + gap), by + bh * 0.65, cw * 0.8, 2);
+      }
+    } else if (kind === 2) {
+      // Product detail (image left + price + CTA button)
+      ctx.fillStyle = mutedCol;
+      ctx.fillRect(bx, by, bw * 0.42, bh * 0.78);
+      ctx.fillStyle = textCol;
+      ctx.fillRect(bx + bw * 0.48, by, bw * 0.48, 2.5);
+      ctx.fillRect(bx + bw * 0.48, by + 4.5, bw * 0.35, 2);
+      ctx.fillStyle = accent;
+      ctx.fillRect(bx + bw * 0.48, by + bh * 0.56, bw * 0.46, Math.max(3, bh * 0.28));
+    } else if (kind === 3) {
+      // Cart / Checkout rows + bottom button
+      ctx.fillStyle = mutedCol;
+      ctx.fillRect(bx, by, bw, 2.5);
+      ctx.fillRect(bx, by + 4.5, bw * 0.85, 2.5);
+      ctx.fillRect(bx, by + 9, bw * 0.7, 2.5);
+      ctx.fillStyle = accent;
+      const btnW = tile.issues.includes('overflow-phone') ? rw * 0.92 : bw * 0.65;
+      ctx.fillRect(bx, by + bh - 4.5, btnW, 3.5);
+    } else {
+      // Brewing guide / article / form
+      ctx.fillStyle = textCol;
+      ctx.fillRect(bx, by, bw * 0.75, 2.5);
+      ctx.fillStyle = tile.issues.includes('low-contrast') ? '#262C29' : mutedCol;
+      ctx.fillRect(bx, by + 4.5, bw, 2);
+      ctx.fillRect(bx, by + 8, bw * 0.9, 2);
+      ctx.fillRect(bx, by + 11.5, bw * 0.6, 2);
+    }
+
+    // Broken or active highlight border
+    if (isHighlighted) {
+      const severe = tile.issues.some((id) => {
+        const it = ISSUES.find((x) => x.id === id);
+        return it && it.severity === 'critical';
+      });
+      ctx.strokeStyle = severe ? '#E05252' : '#D6A54A';
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+      ctx.fillStyle = severe ? '#E05252' : '#D6A54A';
+      ctx.beginPath();
+      ctx.arc(rx + rw - 3.5, ry + 3.5, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isScanning) {
+      ctx.strokeStyle = state.theme === 'light' ? '#3E5C9A' : '#8EA3C4';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    } else {
+      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.09)';
+      ctx.lineWidth = 0.75;
+      ctx.strokeRect(rx + 0.35, ry + 0.35, rw - 0.7, rh - 0.7);
+    }
+    ctx.restore();
+  }
+
+  function renderWallCanvas(canvas, tiles, revealedCount, useScanRank) {
+    if (!canvas) return [];
+    const wrap = canvas.parentElement;
+    const cssW = Math.max(260, (wrap ? wrap.clientWidth - 16 : 740));
+    const cols = cssW >= 700 ? 24 : cssW >= 480 ? 16 : 12;
+    const gap = cssW >= 600 ? 4 : 3;
+    const cellW = Math.floor((cssW - gap * (cols - 1)) / cols);
+    const cellH = Math.max(20, Math.round(cellW * 0.72));
+    const rows = Math.max(1, Math.ceil(tiles.length / cols));
+    const cssH = rows * cellH + Math.max(0, rows - 1) * gap;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const hitMap = [];
+    const emptyFill = state.theme === 'light' ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.03)';
+
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const x = col * (cellW + gap);
+      const y = row * (cellH + gap);
+      const rank = useScanRank ? SCAN_RANK[tile.idx] : i;
+
+      if (rank >= revealedCount) {
+        ctx.fillStyle = emptyFill;
+        ctx.fillRect(x, y, cellW, cellH);
+        continue;
+      }
+      const isScanning = useScanRank && revealedCount < tiles.length && rank >= revealedCount - 4;
+      const activeIssues = tile.issues.filter((id) => !state.ignored.has(id) && !state.fixed.has(id));
+      drawMiniScreen(ctx, x, y, cellW, cellH, tile, activeIssues.length > 0, isScanning);
+      hitMap.push({ x, y, w: cellW, h: cellH, tile, activeIssues });
+    }
+    return hitMap;
+  }
+
+  let liveHitMap = [];
+  let resHitMap = [];
+
+  function formatClock(sec) {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function updateLiveUI() {
+    const rev = Math.round(state.liveRevealed);
+    document.getElementById('liveCount').innerHTML = `${rev} <small>/ ${TILES.length}</small>`;
+    const simSec = Math.round((rev / TILES.length) * 42);
+    document.getElementById('liveClock').textContent = formatClock(simSec);
+    document.getElementById('wallScrub').value = String(rev);
+    document.getElementById('scrubPct').textContent = Math.round((rev / TILES.length) * 100) + '%';
+    document.getElementById('btnPause').textContent = state.livePlaying ? 'Pauza' : (rev >= TILES.length ? 'Zakończono' : 'Wznów');
+    document.getElementById('btnPause').disabled = rev >= TILES.length;
+
+    // Count discovered issues up to `rev`
+    const issueCounts = {};
+    let brokenTileCount = 0;
+    for (let i = 0; i < TILES.length; i++) {
+      if (SCAN_RANK[i] < rev) {
+        const active = TILES[i].issues.filter((id) => !state.ignored.has(id) && !state.fixed.has(id));
+        if (active.length > 0) brokenTileCount++;
+        for (const id of active) issueCounts[id] = (issueCounts[id] || 0) + 1;
+      }
+    }
+    const foundIssues = ISSUES.filter((it) => (issueCounts[it.id] || 0) > 0);
+    document.getElementById('liveBugs').innerHTML = `${foundIssues.length} <small>${foundIssues.length === 1 ? 'problem' : foundIssues.length < 5 ? 'problemy' : 'problemów'}</small>`;
+    document.getElementById('liveBugViews').textContent = `na ${brokenTileCount} widokach`;
+
+    const statusText = document.getElementById('projStatusText');
+    const liveDot = document.getElementById('liveDot');
+    if (state.stage === 'sciana') {
+      if (rev < TILES.length) {
+        statusText.textContent = `Sprawdza Chrome w tle (${rev}/${TILES.length})`;
+        liveDot.className = 'dot dot--accent live-pulse';
+      } else {
+        statusText.textContent = `Sprawdzone · ${foundIssues.length} problemów`;
+        liveDot.className = 'dot dot--rose';
+      }
+    }
+
+    const listEl = document.getElementById('liveProbList');
+    if (foundIssues.length === 0) {
+      listEl.innerHTML = `<li style="padding:16px;text-align:center;color:var(--fg-muted);font-size:12px">${rev === 0 ? 'Uruchamiam 4 karty Chrome w tle…' : 'Na razie czysto — sprawdzam kolejne ekrany…'}</li>`;
+    } else {
+      listEl.innerHTML = foundIssues.map((it) => {
+        const n = issueCounts[it.id];
+        const dotCls = it.severity === 'critical' ? 'dot--rose' : 'dot--amber';
+        const badgeCls = it.severity === 'critical' ? 'badge--rose' : 'badge--amber';
+        return `<li><button type="button" class="prob-item" data-open-issue="${it.id}">
+          <div class="prob-item-top">
+            <span class="prob-title-row"><i class="dot ${dotCls}"></i><span class="prob-title">${it.title}</span></span>
+            <span class="badge ${badgeCls} nums">${n} ${n === 1 ? 'widok' : n < 5 ? 'widoki' : 'widoków'}</span>
+          </div>
+          <p class="prob-desc">${it.short}</p>
+        </button></li>`;
+      }).join('');
+    }
+
+    const canvas = document.getElementById('liveWallCanvas');
+    const fb = document.getElementById('liveWallFallback');
+    if (canvas && fb) {
+      fb.style.display = 'none';
+      fb.setAttribute('hidden', '');
+      canvas.hidden = false;
+      liveHitMap = renderWallCanvas(canvas, TILES, rev, true);
+    }
+  }
+
+  function tickLive(ts) {
+    if (!state.livePlaying || state.stage !== 'sciana') {
+      state.liveLastTs = 0;
+      return;
+    }
+    if (!state.liveLastTs) state.liveLastTs = ts;
+    const dt = Math.min(80, ts - state.liveLastTs);
+    state.liveLastTs = ts;
+    // Complete 336 tiles in ~4.6 seconds (~73 tiles/sec)
+    state.liveRevealed = Math.min(TILES.length, state.liveRevealed + (dt / 1000) * 73);
+    updateLiveUI();
+    if (state.liveRevealed >= TILES.length) {
+      state.livePlaying = false;
+      updateLiveUI();
+    } else {
+      requestAnimationFrame(tickLive);
+    }
+  }
+
+  function startLiveWall(fromZero) {
+    if (fromZero) state.liveRevealed = 0;
+    state.livePlaying = true;
+    state.liveLastTs = 0;
+    updateLiveUI();
+    requestAnimationFrame(tickLive);
+  }
+
+  // ---- Stage 3: Wynik & Filters ----
+  function initFilterOptions() {
+    const sel = document.getElementById('fScreen');
+    for (const s of SCREENS) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = s.name;
+      sel.appendChild(opt);
+    }
+  }
+
+  function getFilteredTiles() {
+    return TILES.filter((t) => {
+      if (state.fScreen !== 'all' && t.screen !== state.fScreen) return false;
+      if (state.fDevice !== 'all' && t.device !== state.fDevice) return false;
+      if (state.fTheme !== 'all' && t.theme !== state.fTheme) return false;
+      if (state.fLang !== 'all' && t.lang !== state.fLang) return false;
+      if (state.fOnlyBroken) {
+        const active = t.issues.filter((id) => !state.ignored.has(id) && !state.fixed.has(id));
+        if (active.length === 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderResultsStage() {
+    const filtered = getFilteredTiles();
+    document.getElementById('resWallTitle').textContent = `Ściana widoków (${filtered.length} z ${TILES.length})`;
+    const activeCount = ISSUES.filter((i) => !state.ignored.has(i.id) && !state.fixed.has(i.id)).length;
+    document.getElementById('resBugCount').textContent = String(activeCount);
+    const activeBrokenTiles = TILES.filter((t) => t.issues.some((id) => !state.ignored.has(id) && !state.fixed.has(id))).length;
+    document.getElementById('resOkCount').textContent = String(TILES.length - activeBrokenTiles);
+
+    const list = document.getElementById('resProbList');
+    list.innerHTML = ISSUES.map((it) => {
+      const isIg = state.ignored.has(it.id);
+      const isFx = state.fixed.has(it.id);
+      const dotCls = isFx ? 'dot--emerald' : isIg ? 'dot--muted' : (it.severity === 'critical' ? 'dot--rose' : 'dot--amber');
+      const badgeCls = isFx ? 'badge--emerald' : isIg ? '' : (it.severity === 'critical' ? 'badge--rose' : 'badge--amber');
+      const badgeTxt = isFx ? 'Naprawione' : isIg ? 'Celowe' : `${it.viewsCount} widoków`;
+      return `<li><button type="button" class="prob-item ${isIg ? 'is-ignored' : ''}" data-open-issue="${it.id}">
+        <div class="prob-item-top">
+          <span class="prob-title-row"><i class="dot ${dotCls}"></i><span class="prob-title">${it.title}</span></span>
+          <span class="badge ${badgeCls}">${badgeTxt}</span>
+        </div>
+        <p class="prob-desc">${it.short}</p>
+        <div class="prob-meta"><span>${it.sevLabel}</span><span>·</span><span class="mono">${it.file}</span></div>
+      </button></li>`;
+    }).join('');
+
+    const canvas = document.getElementById('resWallCanvas');
+    resHitMap = renderWallCanvas(canvas, filtered, filtered.length, false);
+  }
+
+  // ---- Stage 4: Szczegół ----
+  function renderDetailStage() {
+    const picker = document.getElementById('detailPicker');
+    picker.innerHTML = ISSUES.map((it, idx) => {
+      const dotCls = state.fixed.has(it.id) ? 'dot--emerald' : state.ignored.has(it.id) ? 'dot--muted' : (it.severity === 'critical' ? 'dot--rose' : 'dot--amber');
+      return `<button type="button" class="issue-pill" data-pick-issue="${it.id}" aria-pressed="${state.selectedIssue === it.id}">
+        <i class="dot ${dotCls}"></i><span>${idx + 1}. ${it.title.split(' ').slice(0, 4).join(' ')}…</span>
+      </button>`;
+    }).join('');
+
+    const it = ISSUES.find((x) => x.id === state.selectedIssue) || ISSUES[0];
+    const isFx = state.fixed.has(it.id);
+    const isIg = state.ignored.has(it.id);
+
+    document.getElementById('detailScreenLabel').textContent = it.screenLabel;
+    document.getElementById('detailUrlLabel').textContent = isFx ? `${it.urlLabel.split('·')[0]} · poprawione i sprawdzone ponownie` : it.urlLabel;
+    const sevBadge = document.getElementById('detailSevBadge');
+    sevBadge.textContent = isFx ? 'Naprawione' : isIg ? 'To celowe' : it.sevLabel;
+    sevBadge.className = 'badge ' + (isFx ? 'badge--emerald' : isIg ? '' : (it.severity === 'critical' ? 'badge--rose' : 'badge--amber'));
+
+    document.getElementById('detailHtmlHost').innerHTML = renderIssueHtml(it.id, isFx ? 'after' : 'before');
+    document.getElementById('detailTitle').textContent = it.title;
+    document.getElementById('detailWhat').textContent = it.what;
+    document.getElementById('detailWhy').textContent = it.why;
+    document.getElementById('detailWhere').textContent = it.where;
+    document.getElementById('detailFile').textContent = it.file;
+
+    document.getElementById('detailFixedBanner').hidden = !isFx;
+    document.getElementById('detailIgnoredBanner').hidden = !isIg;
+    document.getElementById('btnFixOne').disabled = isFx;
+    document.getElementById('btnFixOne').textContent = isFx ? 'Naprawione ✓' : 'Napraw';
+    document.getElementById('btnIgnoreOne').disabled = isIg || isFx;
+  }
+
+  // ---- Stage 5: Naprawa ----
+  function renderRepairStage() {
+    const doneCount = ISSUES.filter((i) => state.fixStates[i.id] === 'done').length;
+    const checkedViews = ISSUES.reduce((acc, i) => acc + (state.fixStates[i.id] === 'done' ? i.viewsCount : 0), 0);
+    document.getElementById('fixProgressVal').innerHTML = `${doneCount} <small>/ ${ISSUES.length}</small>`;
+    document.getElementById('fixRecheckVal').innerHTML = `${Math.min(TOTAL_BROKEN_TILES, checkedViews)} <small>widoków</small>`;
+
+    const qBadge = document.getElementById('fixQueueBadge');
+    if (doneCount === ISSUES.length) {
+      qBadge.className = 'badge badge--emerald';
+      qBadge.textContent = 'Wszystkie sprawdzone ponownie';
+    } else if (doneCount > 0 || Object.values(state.fixStates).some((s) => s !== 'wait')) {
+      qBadge.className = 'badge badge--amber';
+      qBadge.textContent = 'Agent pracuje…';
+    } else {
+      qBadge.className = 'badge';
+      qBadge.textContent = 'Gotowe do wysłania agentowi';
+    }
+
+    const fixList = document.getElementById('fixList');
+    fixList.innerHTML = ISSUES.map((it) => {
+      const st = state.fixStates[it.id];
+      const dotCls = st === 'done' ? 'dot--emerald' : st === 'fixing' ? 'dot--amber live-pulse' : st === 'checking' ? 'dot--accent live-pulse' : 'dot--rose';
+      const label = st === 'done' ? 'Naprawione · OK' : st === 'fixing' ? 'Agent poprawia…' : st === 'checking' ? `Desk sprawdza (${it.viewsCount})…` : 'Czeka';
+      const badgeCls = st === 'done' ? 'badge--emerald' : st === 'fixing' ? 'badge--amber' : st === 'checking' ? 'badge--accent' : '';
+      return `<button type="button" class="fix-row" data-fix-pick="${it.id}" aria-current="${state.fixSelected === it.id}">
+        <span class="fix-row-l">
+          <i class="dot ${dotCls}"></i>
+          <span class="fix-row-txt">
+            <span class="fix-row-title">${it.title}</span>
+            <span class="fix-row-sub mono">${it.file} · ${it.viewsCount} widoków</span>
+          </span>
+        </span>
+        <span class="badge ${badgeCls}">${label}</span>
+      </button>`;
+    }).join('');
+
+    const cur = ISSUES.find((x) => x.id === state.fixSelected) || ISSUES[0];
+    document.getElementById('baTitle').textContent = `Przed i po: ${cur.title}`;
+    const curSt = state.fixStates[cur.id];
+    const baBadge = document.getElementById('baStatusBadge');
+    baBadge.textContent = curSt === 'done' ? `Sprawdzone ponownie (${cur.viewsCount} widoków) · OK` : curSt === 'fixing' ? 'Agent poprawia kod…' : curSt === 'checking' ? 'Desk sprawdza widoki…' : 'Czeka na naprawę';
+    baBadge.className = 'badge ' + (curSt === 'done' ? 'badge--emerald' : curSt === 'fixing' ? 'badge--amber' : curSt === 'checking' ? 'badge--accent' : '');
+
+    document.getElementById('baBeforeHost').innerHTML = renderIssueHtml(cur.id, 'before');
+    document.getElementById('baAfterHost').innerHTML = renderIssueHtml(cur.id, 'after');
+  }
+
+  function runFixAllSimulation() {
+    if (state.fixTimer) clearTimeout(state.fixTimer);
+    ISSUES.forEach((i) => { state.fixStates[i.id] = 'wait'; });
+    state.fixSelected = ISSUES[0].id;
+    renderRepairStage();
+
+    if (REDUCED_MOTION) {
+      ISSUES.forEach((i) => { state.fixStates[i.id] = 'done'; state.fixed.add(i.id); });
+      renderRepairStage();
+      updateBadges();
+      showToast('Agent naprawił 6 problemów, a Desk sprawdził je ponownie.');
+      return;
+    }
+
+    let step = 0;
+    function nextStep() {
+      const idx = Math.floor(step / 3);
+      const sub = step % 3;
+      if (idx >= ISSUES.length) {
+        updateBadges();
+        showToast('Wszystkie 6 problemów naprawione i sprawdzone ponownie przez Desk.');
+        return;
+      }
+      const it = ISSUES[idx];
+      state.fixSelected = it.id;
+      if (sub === 0) state.fixStates[it.id] = 'fixing';
+      else if (sub === 1) state.fixStates[it.id] = 'checking';
+      else {
+        state.fixStates[it.id] = 'done';
+        state.fixed.add(it.id);
+      }
+      renderRepairStage();
+      step++;
+      state.fixTimer = setTimeout(nextStep, sub === 2 ? 260 : 420);
+    }
+    state.fixTimer = setTimeout(nextStep, 180);
+  }
+
+  // ---- Stage 8: Stany brzegowe ----
+  function renderEdgeStage() {
+    document.querySelectorAll('#edgePicker button').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.edge === state.edge));
+    });
+
+    const isNoFront = state.edge === 'bez-frontu';
+    // Update Desk shell header & tree to honestly reflect backend project!
+    document.getElementById('projViewTabs').hidden = isNoFront;
+    document.getElementById('treeTeaProj').setAttribute('aria-current', String(!isNoFront));
+    document.getElementById('treeTeaScreens').setAttribute('aria-current', String(!isNoFront));
+    document.getElementById('treeApiProj').setAttribute('aria-current', String(isNoFront));
+    document.getElementById('treeApiSess').setAttribute('aria-current', String(isNoFront));
+    document.getElementById('projBarName').innerHTML = isNoFront
+      ? '<span class="proj-dot" style="background: var(--accent)"></span>serwer-zamowien'
+      : '<span class="proj-dot" style="background: var(--emerald)"></span>czajnik-i-lisc';
+
+    const host = document.getElementById('edgeHost');
+    switch (state.edge) {
+      case 'nie-startuje':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-rose" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>
+            <div>
+              <h2>Front projektu się nie uruchamia</h2>
+              <p>Desk próbował uruchomić stronę lokalnie na osobnej kopii, ale serwer zatrzymał się po 2 sekundach: brakuje zależności po ostatniej zmianie w pliku <code>package.json</code>.</p>
+            </div>
+          </div>
+          <pre class="edge-log">$ pnpm dev --port 4173
+Error: Cannot find module 'vite-plugin-svg'
+  imported from vite.config.ts:4</pre>
+          ${state.edgeAgentStarted
+            ? '<div class="edge-note"><strong>Agent (Claude) już to naprawia:</strong> instaluje brakujący pakiet i uruchomi sprawdzanie ekranów ponownie.</div>'
+            : ''}
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-primary btn-lg" id="btnEdgeFixStart">${state.edgeAgentStarted ? 'Agent pracuje…' : 'Niech agent to naprawi'}</button>
+            <button type="button" class="btn btn-ghost btn-lg" data-toast="Ponowiono próbę uruchomienia na porcie 4173.">Spróbuj ponownie</button>
+          </div>
+        </article>`;
+        break;
+
+      case 'logowanie':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-amber" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+            <div>
+              <h2>4 ekrany wymagają logowania lub serwera</h2>
+              <p>Desk sprawdził <strong>240 widoków publicznych</strong> (znalazł 2 problemy). Pozostałe <strong>96 widoków</strong> (Moje konto, Historia zamówień, Ulubione, Zwroty) wymaga konta testowego lub działającego serwera.</p>
+            </div>
+          </div>
+          <div class="edge-note">
+            <strong>Bez prawdziwych haseł:</strong> agent może przygotować zmyślone konto pokazowe działające tylko na kopii roboczej, żeby Desk obejrzał także ekrany po zalogowaniu.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-primary btn-lg" data-toast="Poproszono agenta o przygotowanie danych testowych dla ekranów po logowaniu.">Przygotuj konto pokazowe z agentem</button>
+            <button type="button" class="btn btn-ghost btn-lg" data-goto="wynik">Pokaż 240 sprawdzonych widoków</button>
+          </div>
+        </article>`;
+        break;
+
+      case 'czysto':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-emerald" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg></span>
+            <div>
+              <h2>Nic nie znaleziono · 336 z 336 widoków w porządku</h2>
+              <p>Wszystkie 14 ekranów w obu motywach, obu językach oraz na komputerze i telefonie przeszły bez błędów układu, kontrastu, obrazków i kliknięć (41 s).</p>
+            </div>
+          </div>
+          <div class="edge-note">
+            <strong>Czego Desk nie sprawdza:</strong> nie ocenia, czy strona jest ładna, czy teksty mają sens biznesowy, ani czy działają prawdziwe płatności, wysyłka e-maili i logowanie przez zewnętrzne serwisy.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-ghost btn-lg" data-goto="sciana">Obejrzyj ścianę 336 widoków</button>
+          </div>
+        </article>`;
+        break;
+
+      case 'bez-frontu':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-accent" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 7 5 5-5 5M13 17h6"/></svg></span>
+            <div>
+              <h2>serwer-zamowien · zwykła sesja projektu bez frontu</h2>
+              <p>Spójrz na nagłówek projektu u góry: <strong>zakładka „Ekrany” w ogóle się nie pojawia</strong>. Ten projekt to serwer API w języku Rust — nie ma stron WWW, więc Desk nic nie dodaje i nie zaśmieca ekranu.</p>
+            </div>
+          </div>
+          <pre class="edge-log">Codex · API wysyłek (Rust)
+✓ cargo test --lib shipping:: (18 passed in 1.4s)
+Gotowe. Dodałem obsługę ponawiania etykiet paczkomatów.</pre>
+          <div class="edge-note">
+            Gdyby kiedyś w tym projekcie pojawił się interfejs WWW (np. panel WWW albo dokumentacja HTML), Desk rozpozna go przy kolejnym otwarciu.
+          </div>
+        </article>`;
+        break;
+
+      case 'limit-ai':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-amber" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+            <div>
+              <h2>Limit AI wyczerpany — sprawdzanie działa dalej</h2>
+              <p>Konto Claude wykorzystało dzisiejszy limit (odnowi się o 19:00). <strong>Sprawdzanie 336 widoków działa bez przerwy</strong>, bo robi je sam Desk w Chrome bez użycia AI. Czeka tylko automatyczne naprawianie przez agenta.</p>
+            </div>
+          </div>
+          <div class="edge-note">
+            Znalezione problemy (6) są gotowe na liście. Możesz je obejrzeć na ścianie, zapamiętać celowe wyjątki albo przełączyć agenta na drugie konto z zapasem.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-primary btn-lg" data-goto="wynik">Obejrzyj wynik (6 problemów)</button>
+            <button type="button" class="btn btn-ghost btn-lg" disabled title="Czeka na limit AI">Napraw wszystkie (czeka na limit AI)</button>
+            <button type="button" class="btn btn-ghost btn-lg" data-toast="Przełączono naprawianie na konto Codex (69% wolnego limitu).">Użyj innego konta</button>
+          </div>
+        </article>`;
+        break;
+
+      case 'przerwane':
+        host.innerHTML = `<article class="edge-card">
+          <div class="edge-head">
+            <span class="edge-ico is-amber" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></span>
+            <div>
+              <h2>Sprawdzanie przerwane przy 184 z 336 widoków</h2>
+              <p>Zatrzymano po 23 sekundach (zmieniono pliki w projekcie w trakcie sprawdzania). Do momentu przerwania Desk znalazł już 3 problemy.</p>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--fg-muted)">
+              <span>Sprawdzono 184 z 336 widoków</span>
+              <span class="mono">55%</span>
+            </div>
+            <div class="edge-prog"><i style="width:55%"></i></div>
+          </div>
+          <div class="edge-note">
+            Wynik jest niepełny, dlatego Desk nie oznacza go jako „gotowe”. Możesz dokończyć brakujące 152 widoki albo zacząć od nowa na świeżych plikach.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <button type="button" class="btn btn-primary btn-lg" data-goto="sciana">Zacznij od nowa (336 widoków)</button>
+            <button type="button" class="btn btn-ghost btn-lg" data-goto="wynik">Zobacz 3 dotąd znalezione</button>
+          </div>
+        </article>`;
+        break;
+    }
+
+    const fixStartBtn = document.getElementById('btnEdgeFixStart');
+    if (fixStartBtn) {
+      fixStartBtn.addEventListener('click', () => {
+        state.edgeAgentStarted = true;
+        renderEdgeStage();
+        showToast('Wysłano błąd uruchomienia do agenta Claude.');
+      });
+    }
+    updateBadges();
+  }
+
+  // ---- Stage 7: Phone interactive preview ----
+  function renderPhoneCompare() {
+    const box = document.getElementById('mobCompareBox');
+    const isAfter = state.mobCompare === 'after';
+    document.getElementById('mobBtnBefore').setAttribute('aria-pressed', String(!isAfter));
+    document.getElementById('mobBtnAfter').setAttribute('aria-pressed', String(isAfter));
+    box.innerHTML = `
+      <div style="font-size:10px;font-weight:700;color:#264B37;margin-bottom:6px">Czajnik i Liść · Koszyk</div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.08)"><span>Sencha 100 g</span><b>48 zł</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0;border-bottom:1px solid rgba(0,0,0,0.08)"><span>Dzbanek</span><b>129 zł</b></div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;padding:4px 0"><span>Razem</span><b>177 zł</b></div>
+      ${isAfter
+        ? `<div style="margin-top:8px;background:#264B37;color:#fff;font-size:11px;font-weight:600;padding:8px;border-radius:6px;text-align:center">Zamawiam i płacę · 177 zł</div>
+           <div style="margin-top:6px"><span class="ok-tag">Po: mieści się bez przewijania</span></div>`
+        : `<div style="margin-top:8px;width:270px;background:#264B37;color:#fff;font-size:11px;font-weight:600;padding:8px 10px;border-radius:6px;outline:2px solid #C53030">Zamawiam i płacę 177 zł →</div>
+           <div style="margin-top:6px"><span class="bug-tag">Przed: wystaje 46 px poza ekran</span></div>`
+      }`;
+  }
+
+  // ---- Badges & Navigation ----
+  function updateBadges() {
+    const b1 = document.getElementById('projScreensBadge');
+    const b2 = document.getElementById('treeScreensBadge');
+    let text = '';
+    let cls = 'tab-cnt';
+    if (state.stage === 'nacodzien' || (state.stage === 'brzegowe' && state.edge === 'czysto')) {
+      text = 'OK';
+      cls = 'tab-cnt is-ok';
+    } else if (state.stage === 'naprawa' && ISSUES.every((i) => state.fixStates[i.id] === 'done')) {
+      text = 'OK';
+      cls = 'tab-cnt is-ok';
+    } else if (state.stage === 'brzegowe' && state.edge === 'przerwane') {
+      text = '3';
+      cls = 'tab-cnt is-amber';
+    } else if (state.stage === 'brzegowe' && state.edge === 'logowanie') {
+      text = '2';
+      cls = 'tab-cnt is-amber';
+    } else {
+      const remaining = ISSUES.filter((i) => !state.ignored.has(i.id) && !state.fixed.has(i.id)).length;
+      text = remaining === 0 ? 'OK' : String(remaining);
+      cls = 'tab-cnt' + (remaining === 0 ? ' is-ok' : '');
+    }
+    for (const el of [b1, b2]) {
+      el.textContent = text;
+      el.className = cls;
+    }
+  }
+
+  const CAPTIONS = {
+    sciana: '<strong>Ściana na żywo:</strong> Desk przechodzi przez 336 widoków sklepu z herbatą „Czajnik i Liść” w Chrome w tle, podświetla zepsute miniatury i grupuje błędy na oczach.',
+    wykrycie: '<strong>Wykrycie:</strong> Po otwarciu projektu Desk jednym zdaniem opisuje wykryty front i prosi o jedno kliknięcie na pierwszy raz. Potem sprawdza sam po każdej zmianie.',
+    wynik: '<strong>Wynik i filtry:</strong> Lista problemów prostym językiem od najważniejszych (ten sam błąd na 24 widokach to 1 pozycja) obok ściany z filtrami.',
+    szczegol: '<strong>Szczegół problemu:</strong> Prawdziwy podgląd HTML z zaznaczonym błędem, jasne wyjaśnienie, plik źródłowy oraz „Napraw” i „To celowe”.',
+    naprawa: '<strong>Naprawa:</strong> „Napraw wszystkie” oddaje listę agentowi, wiersze zmieniają stan na żywo, a Desk sprawdza naprawione widoki ponownie z suwakiem przed i po.',
+    nacodzien: '<strong>Na co dzień:</strong> Agent dostaje problemy wcześniej i poprawia je przed „gotowe”, a karta w rozmowie dostaje jeden wiersz o wyglądzie oraz podgląd przed i po.',
+    telefon: '<strong>Telefon:</strong> Ta sama funkcja w aplikacji Deska na telefonie: wynik projektu, podgląd jednego problemu, „Napraw” oraz porównanie przed i po.',
+    brzegowe: '<strong>Stany brzegowe:</strong> Błąd uruchomienia, ekrany za logowaniem, wynik bez błędów (z uczciwymi granicami), projekt bez frontu, brak limitu AI oraz przerwane sprawdzanie.',
+    opis: '<strong>Opis:</strong> Zasady działania, uzasadnienie miejsca w aplikacji, podział na program bez AI i agenta AI oraz co zostaje na komputerze.'
+  };
+
+  function setStage(stage, opts = {}) {
+    state.stage = stage;
+    document.querySelectorAll('#stageNav button').forEach((b) => {
+      const on = b.dataset.stage === stage;
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-selected', String(on));
+    });
+    document.getElementById('stageCaption').innerHTML = CAPTIONS[stage] || '';
+
+    const isDeskStage = !['telefon', 'opis'].includes(stage);
+    document.getElementById('deskWin').hidden = !isDeskStage;
+    document.getElementById('view-telefon').hidden = stage !== 'telefon';
+    document.getElementById('view-opis').hidden = stage !== 'opis';
+
+    ['sciana', 'wykrycie', 'wynik', 'szczegol', 'naprawa', 'nacodzien', 'brzegowe'].forEach((id) => {
+      document.getElementById('view-' + id).hidden = stage !== id;
+    });
+
+    // Sync left dock active icon & project header
+    const isChat = stage === 'nacodzien';
+    document.querySelectorAll('.dock [data-dock]').forEach((b) => {
+      b.setAttribute('data-active', String((isChat && b.dataset.dock === 'rozmowy') || (!isChat && b.dataset.dock === 'sesje')));
+    });
+    document.getElementById('sideHeading').textContent = isChat ? 'Rozmowy' : 'Sesje';
+    document.getElementById('projTabSession').setAttribute('aria-pressed', String(isChat));
+    document.getElementById('projTabScreens').setAttribute('aria-pressed', String(!isChat));
+    if (stage !== 'brzegowe') {
+      document.getElementById('projViewTabs').hidden = false;
+      document.getElementById('projBarName').innerHTML = '<span class="proj-dot" style="background: var(--emerald)"></span>czajnik-i-lisc';
+      document.getElementById('treeTeaProj').setAttribute('aria-current', 'true');
+      document.getElementById('treeApiProj').setAttribute('aria-current', 'false');
+      document.getElementById('treeTeaSess').setAttribute('aria-current', String(isChat));
+      document.getElementById('treeTeaScreens').setAttribute('aria-current', String(!isChat));
+    }
+
+    const statusText = document.getElementById('projStatusText');
+    const liveDot = document.getElementById('liveDot');
+    if (stage === 'wykrycie') { statusText.textContent = 'Wykryto React + Vite'; liveDot.className = 'dot dot--accent'; }
+    else if (stage === 'wynik') { statusText.textContent = 'Sprawdzone · 336 widoków'; liveDot.className = 'dot dot--rose'; }
+    else if (stage === 'szczegol') { statusText.textContent = 'Podgląd problemu'; liveDot.className = 'dot dot--rose'; }
+    else if (stage === 'naprawa') { statusText.textContent = 'Naprawa i ponowny test'; liveDot.className = 'dot dot--emerald'; }
+    else if (stage === 'nacodzien') { statusText.textContent = 'Karta „gotowe” · 0 błędów'; liveDot.className = 'dot dot--emerald'; }
+    else if (stage === 'brzegowe') { statusText.textContent = 'Stany brzegowe'; liveDot.className = 'dot dot--amber'; }
+
+    if (stage === 'sciana') {
+      if (opts.replay) startLiveWall(true);
+      else if (state.livePlaying) { state.liveLastTs = 0; requestAnimationFrame(tickLive); }
+      else updateLiveUI();
+    } else if (stage === 'wynik') {
+      renderResultsStage();
+    } else if (stage === 'szczegol') {
+      renderDetailStage();
+    } else if (stage === 'naprawa') {
+      renderRepairStage();
+    } else if (stage === 'brzegowe') {
+      renderEdgeStage();
+    } else if (stage === 'telefon') {
+      renderPhoneCompare();
+    }
+    updateBadges();
+  }
+
+  function setTheme(theme) {
+    state.theme = theme === 'light' ? 'light' : 'obsidian';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.querySelectorAll('[data-theme-btn]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.themeBtn === state.theme));
+    });
+    if (state.stage === 'sciana') updateLiveUI();
+    if (state.stage === 'wynik') renderResultsStage();
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+  }
+
+  // ---- Canvas hover & click interactions ----
+  function bindCanvasInteractions(canvasId, tipId, getMap) {
+    const canvas = document.getElementById(canvasId);
+    const tip = document.getElementById(tipId);
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const hit = getMap().find((h) => mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h);
+      if (!hit) { tip.hidden = true; return; }
+      const t = hit.tile;
+      const dev = t.device === 'phone' ? 'Telefon' : 'Komputer';
+      const th = t.theme === 'dark' ? 'Ciemny' : 'Jasny';
+      const lg = t.lang === 'de' ? 'Niemiecki' : 'Polski';
+      const iss = hit.activeIssues.length ? ISSUES.find((x) => x.id === hit.activeIssues[0]) : null;
+      tip.innerHTML = `<b>${t.screenName}</b><span>${dev} · ${th} · ${lg}</span>${iss ? `<span class="tip-err">Problem: ${iss.title}</span>` : '<span style="color:var(--emerald);display:block;margin-top:2px">Bez uwag</span>'}`;
+      tip.hidden = false;
+      const left = Math.min(rect.width - 220, Math.max(8, mx + 12));
+      const top = Math.min(rect.height - 68, Math.max(8, my - 10));
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
+    });
+    canvas.addEventListener('mouseleave', () => { tip.hidden = true; });
+    canvas.addEventListener('click', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const hit = getMap().find((h) => mx >= h.x && mx <= h.x + h.w && my >= h.y && my <= h.y + h.h);
+      if (!hit) return;
+      if (hit.activeIssues.length) {
+        state.selectedIssue = hit.activeIssues[0];
+        setStage('szczegol');
+      } else {
+        showToast(`${hit.tile.screenName} (${hit.tile.device === 'phone' ? 'Telefon' : 'Komputer'}) — bez uwag.`);
+      }
+    });
+  }
+
+  // ---- Wire up all events ----
+  document.getElementById('stageNav').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-stage]');
+    if (!btn) return;
+    setStage(btn.dataset.stage, { replay: btn.dataset.stage === 'sciana' && state.liveRevealed >= TILES.length && !REDUCED_MOTION });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach((b) => {
+    b.addEventListener('click', () => setTheme(b.dataset.themeBtn));
+  });
+
+  document.addEventListener('click', (e) => {
+    const gotoBtn = e.target.closest('[data-goto]');
+    if (gotoBtn) {
+      setStage(gotoBtn.dataset.goto, { replay: gotoBtn.dataset.goto === 'sciana' });
+      return;
+    }
+    const openIss = e.target.closest('[data-open-issue]');
+    if (openIss) {
+      state.selectedIssue = openIss.dataset.openIssue;
+      setStage('szczegol');
+      return;
+    }
+    const pickIss = e.target.closest('[data-pick-issue]');
+    if (pickIss) {
+      state.selectedIssue = pickIss.dataset.pickIssue;
+      renderDetailStage();
+      return;
+    }
+    const fixPick = e.target.closest('[data-fix-pick]');
+    if (fixPick) {
+      state.fixSelected = fixPick.dataset.fixPick;
+      renderRepairStage();
+      return;
+    }
+    const edgeBtn = e.target.closest('[data-edge]');
+    if (edgeBtn) {
+      state.edge = edgeBtn.dataset.edge;
+      renderEdgeStage();
+      return;
+    }
+    const toastBtn = e.target.closest('[data-toast]');
+    if (toastBtn) {
+      showToast(toastBtn.dataset.toast);
+      return;
+    }
+    const zoomBtn = e.target.closest('[data-zoom]');
+    if (zoomBtn) {
+      const m = document.getElementById('zoomModal');
+      document.getElementById('zoomTitle').textContent = zoomBtn.dataset.zoom === 'before' ? 'Przed poprawką · Kasa i dostawa' : 'Po poprawce · Kasa i dostawa';
+      document.getElementById('zoomBody').innerHTML = renderIssueHtml('undefined-text', zoomBtn.dataset.zoom === 'before' ? 'before' : 'after');
+      m.hidden = false;
+    }
+  });
+
+  document.getElementById('btnCloseZoom').addEventListener('click', () => { document.getElementById('zoomModal').hidden = true; });
+  document.getElementById('zoomModal').addEventListener('click', (e) => {
+    if (e.target.id === 'zoomModal') e.currentTarget.hidden = true;
+  });
+
+  // Live wall controls
+  document.getElementById('btnReplay').addEventListener('click', () => startLiveWall(true));
+  document.getElementById('btnPause').addEventListener('click', () => {
+    if (state.livePlaying) {
+      state.livePlaying = false;
+      updateLiveUI();
+    } else {
+      startLiveWall(false);
+    }
+  });
+  document.getElementById('wallScrub').addEventListener('input', (e) => {
+    state.livePlaying = false;
+    state.liveRevealed = Number(e.target.value);
+    updateLiveUI();
+  });
+
+  // First check from Wykrycie
+  document.getElementById('btnStartFirstCheck').addEventListener('click', () => {
+    setStage('sciana', { replay: true });
+    showToast('Uruchomiono kopię roboczą — Desk sprawdza 336 widoków.');
+  });
+
+  // Project header view switch
+  document.getElementById('projTabSession').addEventListener('click', () => setStage('nacodzien'));
+  document.getElementById('projTabScreens').addEventListener('click', () => {
+    if (state.stage === 'nacodzien') setStage('wynik');
+  });
+  document.getElementById('treeToggleBtn').addEventListener('click', () => {
+    document.getElementById('sidePanel').classList.toggle('is-open');
+  });
+  document.getElementById('treeApiProj').addEventListener('click', () => {
+    state.edge = 'bez-frontu';
+    setStage('brzegowe');
+  });
+  document.getElementById('treeTeaProj').addEventListener('click', () => setStage('wynik'));
+  document.getElementById('treeTeaSess').addEventListener('click', () => setStage('nacodzien'));
+  document.getElementById('treeTeaScreens').addEventListener('click', () => setStage('wynik'));
+
+  // Filters
+  ['fScreen', 'fDevice', 'fTheme', 'fLang'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', (e) => {
+      state[id] = e.target.value;
+      renderResultsStage();
+    });
+  });
+  document.getElementById('fOnlyBroken').addEventListener('click', (e) => {
+    state.fOnlyBroken = !state.fOnlyBroken;
+    e.currentTarget.setAttribute('aria-pressed', String(state.fOnlyBroken));
+    renderResultsStage();
+  });
+  document.getElementById('btnResetFilters').addEventListener('click', () => {
+    state.fScreen = state.fDevice = state.fTheme = state.fLang = 'all';
+    state.fOnlyBroken = false;
+    ['fScreen', 'fDevice', 'fTheme', 'fLang'].forEach((id) => { document.getElementById(id).value = 'all'; });
+    document.getElementById('fOnlyBroken').setAttribute('aria-pressed', 'false');
+    renderResultsStage();
+  });
+
+  // Detail actions
+  document.getElementById('btnFixOne').addEventListener('click', () => {
+    state.fixed.add(state.selectedIssue);
+    state.ignored.delete(state.selectedIssue);
+    state.fixStates[state.selectedIssue] = 'done';
+    renderDetailStage();
+    updateBadges();
+    showToast('Agent poprawił problem, a Desk sprawdził te widoki ponownie.');
+  });
+  document.getElementById('btnIgnoreOne').addEventListener('click', () => {
+    state.ignored.add(state.selectedIssue);
+    renderDetailStage();
+    updateBadges();
+    showToast('Zapamiętane jako celowe — Desk nie będzie zgłaszał tego błędu.');
+  });
+  document.getElementById('btnUndoIgnore').addEventListener('click', () => {
+    state.ignored.delete(state.selectedIssue);
+    renderDetailStage();
+    updateBadges();
+  });
+
+  // Repair actions & Before/After slider
+  document.getElementById('btnRunFixAll').addEventListener('click', () => runFixAllSimulation());
+  document.getElementById('btnResetFix').addEventListener('click', () => runFixAllSimulation());
+  document.getElementById('baRange').addEventListener('input', (e) => {
+    document.getElementById('baStage').style.setProperty('--pos', e.target.value + '%');
+  });
+
+  // Phone actions
+  document.getElementById('mobBtnBefore').addEventListener('click', () => { state.mobCompare = 'before'; renderPhoneCompare(); });
+  document.getElementById('mobBtnAfter').addEventListener('click', () => { state.mobCompare = 'after'; renderPhoneCompare(); });
+  document.getElementById('mobFixAllBtn').addEventListener('click', (e) => {
+    e.currentTarget.textContent = 'Wysłano do agenta (Claude) ✓';
+    document.getElementById('mobFixAllStatus').textContent = 'Agent poprawia 6 problemów na komputerze…';
+    showToast('Zlecono naprawę wszystkich 6 problemów z telefonu.');
+  });
+  document.getElementById('mobFixOneBtn').addEventListener('click', (e) => {
+    e.currentTarget.textContent = 'Naprawione · 12 widoków OK ✓';
+    showToast('Agent naprawił przycisk w koszyku.');
+  });
+  document.getElementById('mobIgnoreBtn').addEventListener('click', () => {
+    showToast('Oznaczono jako celowe na tym komputerze.');
+  });
+
+  // Resize redraw
+  window.addEventListener('resize', () => {
+    if (state.stage === 'sciana') updateLiveUI();
+    if (state.stage === 'wynik') renderResultsStage();
+  });
+
+  // Init
+  initFilterOptions();
+  bindCanvasInteractions('liveWallCanvas', 'liveWallTip', () => liveHitMap);
+  bindCanvasInteractions('resWallCanvas', 'resWallTip', () => resHitMap);
+
+  // Support optional URL query params for deterministic inspection/screenshots (?stage=...&theme=...&edge=...&static=1)
+  const params = new URLSearchParams(window.location.search);
+  const pTheme = params.get('theme');
+  const pStage = params.get('stage');
+  const pEdge = params.get('edge');
+  const pIssue = params.get('issue');
+  const pStatic = params.get('static') === '1';
+
+  if (pTheme === 'light' || pTheme === 'obsidian') setTheme(pTheme);
+  if (pEdge) state.edge = pEdge;
+  if (pIssue) { state.selectedIssue = pIssue; state.fixSelected = pIssue; }
+  if (pStatic) {
+    state.livePlaying = false;
+    state.liveRevealed = TILES.length;
+  }
+
+  if (pStage && CAPTIONS[pStage]) {
+    setStage(pStage, { replay: false });
+  } else {
+    setStage('sciana', { replay: !REDUCED_MOTION && !pStatic });
+  }
+})();
+</script>
+</body>
+</html>
