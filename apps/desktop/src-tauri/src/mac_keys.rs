@@ -78,7 +78,12 @@ fn chord(key: &str, flags: M) -> String {
 }
 
 /// What a chord does. In a native page only the pane's own chord counts beside the three that always do.
+/// In Desk's own page, plain ⌘A is routed to the frontend so chat, terminals, and text fields handle it precisely
+/// (while native browser tabs keep Edit -> Select All directly).
 fn action_of(pressed: &str, in_page: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
+    if !in_page && pressed == "⌘A" {
+        return Some("selectAll");
+    }
     let always = matches!(pressed, "⌘Q" | "⌘⇧Q" | "⌘⇧A");
     if !always && !in_page {
         return None;
@@ -160,8 +165,11 @@ mod tests {
             assert_eq!(action_of("⌘Q", in_page, &keys), Some("close"));
             assert_eq!(action_of("⌘⇧Q", in_page, &keys), Some("kill"));
             assert_eq!(action_of("⌘⇧A", in_page, &keys), Some("account"));
-            assert_eq!(action_of("⌘A", in_page, &keys), None);
         }
+        assert_eq!(action_of("⌘A", true, &keys), None);
+        assert_eq!(action_of("⌘A", false, &keys), Some("selectAll"));
+        assert_eq!(action_of("Ctrl+A", false, &keys), None);
+        assert_eq!(action_of("Ctrl+A", true, &keys), None);
         let off = BTreeMap::from([("preview".to_string(), String::new())]);
         assert_eq!(action_of("⌘W", true, &off), None);
     }

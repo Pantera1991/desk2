@@ -257,6 +257,17 @@ function bindInput(live: LiveTerminal): void {
     }
     return false;
   });
+  window.addEventListener(
+    "desk-shortcut",
+    (ev) => {
+      if ((ev as CustomEvent<string>).detail !== "selectAll") return;
+      const el = document.activeElement;
+      if (!el || !live.host?.contains(el)) return;
+      ev.preventDefault();
+      live.term.selectAll();
+    },
+    { signal: live.inputs.signal },
+  );
   live.dataSub = live.term.onData((data) => {
     if (TERM_QUERY_REPLY.test(data)) {
       if (live.ptyId !== null) void api.ptyWrite(live.ptyId, data);

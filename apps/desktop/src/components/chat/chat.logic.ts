@@ -22,6 +22,7 @@ import type { ChatView } from "@/lib/answerParts";
 import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
+import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
@@ -189,6 +190,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
   private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
+  private allSelected = false;
+  private selecting = false;
+  private pendingSelectAll = false;
   /** Files still being read: a message sent now waits for them. */
   private reading: Promise<void> | null = null;
   /** Claude is telling its commands. */
@@ -254,29 +258,170 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.setState({ menu: "" });
   };
 
+  private talkEl(): HTMLElement | null {
+    return this.field?.closest<HTMLElement>(".cx-talk") ?? null;
+  }
+
+  private turnsEl(): HTMLElement | null {
+    return this.talkEl()?.querySelector<HTMLElement>(".turns") ?? null;
+  }
+
+  private clearAllSelected() {
+    this.allSelected = false;
+    this.pendingSelectAll = false;
+    const turns = this.turnsEl();
+    if (turns) delete turns.dataset.allSelected;
+  }
+
+  private agentSpeakerFallback(): string {
+    const model = threadModel(this.props.thread.meta);
+    const tileAgent = this.props.thread.meta.tileAgent;
+    if (tileAgent === "gemini") return this.props.agyInstalled ? "Antigravity" : "Gemini";
+    if (tileAgent === "agy" || tileAgent === "antigravity") return "Antigravity";
+    return model.author;
+  }
+
+  private selectTurnsDom(): boolean {
+    const talk = this.talkEl();
+    const history = talk?.querySelector<HTMLElement>(".history");
+    const turns = talk?.querySelector<HTMLElement>(".turns");
+    if (!talk || !history || !turns || !this.props.thread.chat.turns.length) return false;
+    turns.dataset.allSelected = "true";
+    this.allSelected = true;
+    this.selecting = true;
+    try {
+      if (this.field && document.activeElement === this.field) this.field.blur();
+      history.focus({ preventScroll: true });
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(turns);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    } finally {
+      queueMicrotask(() => { this.selecting = false; });
+    }
+    return true;
+  }
+
+  private handleSelectAll(): boolean {
+    const talk = this.talkEl();
+    if (!chatOwnsSelectAll(talk)) return false;
+    const active = document.activeElement;
+    if (active === this.field && this.field) {
+      if (shouldSelectComposerFirst(this.field)) {
+        this.field.select();
+        return true;
+      }
+    } else if (isTextField(active)) {
+      return false;
+    }
+    const total = this.props.thread.chat.turns.length;
+    if (!total) return true;
+    if (this.state.visibleLimit < total) {
+      this.pendingSelectAll = true;
+      this.setState({ visibleLimit: total });
+    }
+    this.selectTurnsDom();
+    return true;
+  }
+
+  private onSelectKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing) return;
+    const talk = this.talkEl();
+    if (!chatOwnsSelectAll(talk)) return;
+    if (!isChatSelectAllKey(e, isTextField(document.activeElement))) return;
+    if (this.handleSelectAll()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  private onSelectShortcut = (e: Event) => {
+    if ((e as CustomEvent<string>).detail !== "selectAll" || e.defaultPrevented) return;
+    if (this.handleSelectAll()) e.preventDefault();
+  };
+
+  private onPointerDown = (e: MouseEvent) => {
+    if (this.allSelected && e.button === 0 && !e.ctrlKey) this.clearAllSelected();
+  };
+
+  private onSelectionChange = () => {
+    if (this.selecting || !this.allSelected) return;
+    const turns = this.turnsEl();
+    const sel = window.getSelection();
+    if (!turns || !sel || sel.isCollapsed || !sel.rangeCount || !turns.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      this.clearAllSelected();
+    }
+  };
+
+  private onCopy = (e: ClipboardEvent) => {
+    if (!this.allSelected) return;
+    const turns = this.turnsEl();
+    const sel = window.getSelection();
+    if (!turns || !sel || sel.isCollapsed || !sel.rangeCount || !turns.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      this.clearAllSelected();
+      return;
+    }
+    const transcript = formatChatTranscript(this.props.thread.chat.turns, {
+      userLabel: this.tr("Ty"),
+      agentLabel: this.agentSpeakerFallback(),
+      botName: this.props.botName,
+      threadError: this.props.thread.chat.error,
+    });
+    if (!transcript) return;
+    if (e.clipboardData) {
+      e.clipboardData.setData("text/plain", transcript);
+      e.preventDefault();
+      e.stopPropagation();
+    } else {
+      e.preventDefault();
+      void this.props.actions.copy?.(transcript);
+    }
+  };
+
   componentDidMount() {
     this.disposed = false; // React mounts twice in development
     document.addEventListener("mousedown", this.outside);
+    document.addEventListener("mousedown", this.onPointerDown, true);
     document.addEventListener("keydown", this.escape, true);
+    document.addEventListener("keydown", this.onSelectKey, true);
+    document.addEventListener("selectionchange", this.onSelectionChange);
+    document.addEventListener("copy", this.onCopy, true);
+    window.addEventListener("desk-shortcut", this.onSelectShortcut);
     this.timer = window.setInterval(() => {
       if (this.props.thread.chat.busy && !document.hidden) this.setState({ tick: Date.now() });
     }, 1000);
   }
   componentWillUnmount() {
     document.removeEventListener("mousedown", this.outside);
+    document.removeEventListener("mousedown", this.onPointerDown, true);
     document.removeEventListener("keydown", this.escape, true);
+    document.removeEventListener("keydown", this.onSelectKey, true);
+    document.removeEventListener("selectionchange", this.onSelectionChange);
+    document.removeEventListener("copy", this.onCopy, true);
+    window.removeEventListener("desk-shortcut", this.onSelectShortcut);
     window.clearInterval(this.timer);
     window.clearTimeout(this.dropTimer);
     this.disposed = true;
+    this.clearAllSelected();
     this.forgetLastWords();
     void this.dictation?.dispose();
   }
   componentDidUpdate(prev: ChatPaneProps) {
     if (this.state.menu) fitMenu(this.field);
-    if (prev.thread.meta.id !== this.props.thread.meta.id && (this.state.listening || this.state.partialDraft || this.lastWords !== undefined)) {
-      this.forgetLastWords();
-      void this.dictation?.dispose();
-      this.setState({ listening: false, partialDraft: "" });
+    if (prev.thread.meta.id !== this.props.thread.meta.id) {
+      this.clearAllSelected();
+      if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
+        this.forgetLastWords();
+        void this.dictation?.dispose();
+        this.setState({ listening: false, partialDraft: "" });
+      }
+    }
+    if (this.pendingSelectAll) {
+      this.pendingSelectAll = false;
+      this.selectTurnsDom();
     }
     // The button that closed the pane is gone, and the focus with it: the keys of the chat would stop working.
     if (prev.changesOpen && !this.props.changesOpen && document.activeElement === document.body) this.field?.focus();

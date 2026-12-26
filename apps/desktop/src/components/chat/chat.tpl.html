@@ -1,7 +1,7 @@
 <x-dc>
 <div class="cx-split" onKeyDown="{{paneKeys}}">
 <div class="cx-talk">
-<div class="history grow" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
+<div class="history grow" tabIndex="-1" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
   <div class="content stack turns">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
