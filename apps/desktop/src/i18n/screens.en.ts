@@ -1476,6 +1476,7 @@ export const screensEn: Record<string, string> = {
   "Źródło": "Source",
   "Tryb przekazania": "How it is shared",
   "skrypty": "scripts",
+  "wbudowany w Desk": "built into Desk",
   "Natywnie": "Natively",
   "Brak pasujących skilli": "No matching skills",
   "Wyczyść wyszukiwanie": "Clear the search",

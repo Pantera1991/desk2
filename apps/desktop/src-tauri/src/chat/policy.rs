@@ -5,7 +5,11 @@ use serde_json::{Value, json};
 
 const OPENCODE_ASK: &str = "desk-ask";
 
-pub(super) fn opencode_command(cmd: &mut std::process::Command) -> &mut std::process::Command {
+pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: &std::path::Path) -> &'a mut std::process::Command {
+    let mut rules = json!({"*":"ask","task":"deny"});
+    if let Some(skills) = crate::accounts::skills_hub::opencode_skill_rules(support) {
+        rules["skill"] = Value::Object(skills);
+    }
     // The shared MCP file is loaded by the ACP client. Loading it in OpenCode
     // too would give unchecked servers a second route into this chat.
     cmd.arg("acp")
@@ -15,7 +19,7 @@ pub(super) fn opencode_command(cmd: &mut std::process::Command) -> &mut std::pro
         .env("OPENCODE_DISABLE_PROJECT_CONFIG", "true")
         .env("OPENCODE_CONFIG_CONTENT", json!({
             "default_agent": OPENCODE_ASK,
-            "agent": {OPENCODE_ASK: {"mode":"primary","permission":{"*":"ask","task":"deny"}}},
+            "agent": {OPENCODE_ASK: {"mode":"primary","permission":rules}},
             // Without this a refused step ends the whole answer, and the rest of the task is not done.
             "experimental": {"continue_loop_on_deny": true}
         }).to_string())
@@ -184,6 +188,20 @@ impl AskPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_skill_turned_off_for_opencode_is_off_in_its_chats_too() {
+        let support = tempfile::tempdir().unwrap();
+        let rules = || {
+            let mut cmd = std::process::Command::new("opencode");
+            opencode_command(&mut cmd, support.path());
+            let text = cmd.get_envs().find(|(k, _)| *k == "OPENCODE_CONFIG_CONTENT").unwrap().1.unwrap().to_str().unwrap().to_owned();
+            serde_json::from_str::<Value>(&text).unwrap()["agent"][OPENCODE_ASK]["permission"].clone()
+        };
+        assert_eq!(rules(), json!({"*":"ask","task":"deny"}));
+        std::fs::create_dir_all(support.path().join("opencode")).unwrap();
+        std::fs::write(support.path().join("opencode/opencode.json"), r#"{"permission":{"skill":{"one":"deny","two":"allow"}}}"#).unwrap();
+        assert_eq!(rules(), json!({"*":"ask","skill":{"one":"deny"},"task":"deny"}));
+    }
     #[test]
     fn opencode_must_advertise_the_configured_ask_agent() {
         assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"1.19.3"}})).is_ok());

@@ -2011,7 +2011,17 @@ async fn chat_carry_session(
 
 #[tauri::command]
 fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, String> {
-    accounts::add(&env::support_dir(), &env::home(), &agent, &name)
+    let added = accounts::add(&env::support_dir(), &env::home(), &agent, &name)?;
+    install_builtin_skills();
+    Ok(added)
+}
+
+/// The skills of Desk for every agent. Only from the installed Desk and for its own person:
+/// a development build or a Desk with a folder elsewhere must not leave links in their home.
+fn install_builtin_skills() {
+    let (support, home) = (env::support_dir(), env::home());
+    if env::is_dev() || !support.starts_with(&home) { return; }
+    if let Err(e) = accounts::skills_hub::builtin::install(&support, &home) { eprintln!("Built-in skills: {e}"); }
 }
 
 #[tauri::command]
@@ -2053,9 +2063,11 @@ fn skills_mcp_sync(extra_projects: Vec<String>) -> Result<accounts::SyncReport, 
 #[tauri::command(async)]
 async fn account_api_add(lock: State<'_, lock::Lock>, provider: String, name: String, secret: String, model: Option<String>) -> Result<accounts::Account, String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(move || accounts::api_keys::add(
-        &env::support_dir(), &env::home(), &provider, &name, &secret, model.as_deref()
-    )).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let added = accounts::api_keys::add(&env::support_dir(), &env::home(), &provider, &name, &secret, model.as_deref())?;
+        install_builtin_skills();
+        Ok(added)
+    }).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
 }
 #[tauri::command]
 fn account_usage_history(lock: State<'_, lock::Lock>) -> Result<Vec<usage::history::Sample>, String> {
@@ -3928,6 +3940,7 @@ pub fn run() {
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
             brake::desk::start(app.handle(), &support, &saved);
+            std::thread::spawn(install_builtin_skills);
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.

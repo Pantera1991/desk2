@@ -545,6 +545,18 @@ const FALLBACK_IMPORT: ClaudeImportSummary = {
       syncedAgents: ["claude", "codex", "gemini"],
       injectMode: "auto-inject",
     },
+    {
+      id: "desk-builtin::desk-mockups",
+      name: "desk-mockups",
+      description: "Use before you draw a mockup of a screen, design a new one or redesign an existing one.",
+      path: "~/Library/Application Support/desk/builtin-skills/desk-mockups/SKILL.md",
+      source: "desk-builtin",
+      projectPath: null,
+      hasScripts: false,
+      content: "# Mockups of screens\n\n1. The project comes first.\n2. Open the references that fit.\n3. Check the mockup against the rules.\n4. Show it and wait.",
+      syncedAgents: ["claude", "codex", "gemini", "agy", "opencode", "mistral-vibe"],
+      injectMode: "auto-inject",
+    },
   ],
 };
 

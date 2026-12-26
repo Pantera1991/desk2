@@ -38,7 +38,7 @@ pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
   Agent::Codex=>{command.args(["app-server","-c","mcp_servers={}"]);}
   Agent::Gemini if super::is_agy(&cfg.program)=>{command.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE","true");}
   Agent::Gemini=>{command.args(["--acp","--approval-mode","default"]).env("NO_BROWSER","true");}
-  Agent::Opencode=>{super::policy::opencode_command(&mut command);}
+  Agent::Opencode=>{super::policy::opencode_command(&mut command, &crate::env::support_dir());}
   Agent::Acp=>{command.args(cfg.acp.iter().flat_map(|a|a.args.iter()));}
  }
  let mut talk=super::control::Talk::start(command,timeout)?;

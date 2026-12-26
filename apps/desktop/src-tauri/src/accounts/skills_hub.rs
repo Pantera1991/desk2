@@ -3,6 +3,7 @@
 use super::*;
 use crate::claude_import::{ClaudeImportSummary, DiscoveredSkill, McpScope};
 mod grok;
+pub(crate) mod builtin;
 
 const AGENT_TARGETS: [&str; 4] = ["claude", "codex", "gemini", "opencode"];
 
@@ -77,8 +78,9 @@ fn specs(support: &Path, home: &Path, projects: &[String]) -> Result<Vec<McpSpec
     Ok(items)
 }
 
-fn skills(home: &Path, projects: &[String], mut skills: Vec<DiscoveredSkill>) -> Result<Vec<DiscoveredSkill>, String> {
+fn skills(support: &Path, home: &Path, projects: &[String], mut skills: Vec<DiscoveredSkill>) -> Result<Vec<DiscoveredSkill>, String> {
     grok::extend_skills(home, projects, &mut skills)?;
+    builtin::rows(support, home, &mut skills)?;
     Ok(skills)
 }
 
@@ -261,16 +263,18 @@ fn skill_config(support: &Path, home: &Path, skill: &claude_import::DiscoveredSk
             } else {
                 let name = Path::new(&skill.path).parent().and_then(Path::file_name).and_then(|v|v.to_str()).ok_or("Brak nazwy skilla.")?;
                 let effect = if enabled { "allow" } else { "deny" };
-                if root.contains_key("permission") {
-                    // Existing V1 configurations retain their native schema.
-                    let permission = root.get_mut("permission").and_then(Value::as_object_mut).ok_or("Niepoprawna sekcja permission.")?;
-                    let skills = permission.entry("skill").or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("Globalna reguła skill wymaga zmiany w edytorze konfiguracji.")?;
-                    skills.insert(name.into(),Value::String(effect.into()));
-                } else {
-                    let rules = root.entry("permissions").or_insert_with(|| serde_json::json!([])).as_array_mut().ok_or("Niepoprawna lista permissions.")?;
-                    rules.retain(|v| !(v["action"] == "skill" && v["resource"] == name));
-                    rules.push(serde_json::json!({"action":"skill","resource":name,"effect":effect}));
+                // OpenCode 1 refuses the whole file when it finds the rules of version 2, which Desk used to write here.
+                let mut earlier = Vec::new();
+                if let Some(rules) = root.get_mut("permissions").and_then(Value::as_array_mut) {
+                    rules.retain(|v| { let of_skill = v["action"] == "skill"; if of_skill { earlier.push(v.clone()); } !of_skill });
+                    if rules.is_empty() { root.remove("permissions"); }
                 }
+                let permission = root.entry("permission").or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("Niepoprawna sekcja permission.")?;
+                let skills = permission.entry("skill").or_insert_with(|| serde_json::json!({})).as_object_mut().ok_or("Globalna reguła skill wymaga zmiany w edytorze konfiguracji.")?;
+                for rule in earlier {
+                    if let Some(resource) = rule["resource"].as_str() { skills.insert(resource.into(), rule["effect"].clone()); }
+                }
+                skills.insert(name.into(),Value::String(effect.into()));
             }
             edits.json.push((path.clone(),Value::Object(root),BTreeSet::new()));
         }
@@ -278,6 +282,13 @@ fn skill_config(support: &Path, home: &Path, skill: &claude_import::DiscoveredSk
     for path in &paths { backup(path)?; }
     edits.commit(None)?;
     Ok(())
+}
+
+/// The skills turned off for OpenCode. A chat does not load the file they are in, so it gets them on its own.
+pub(crate) fn opencode_skill_rules(support: &Path) -> Option<serde_json::Map<String, Value>> {
+    let mut rules = read_json_object(&opencode_file(support)).ok()?.get("permission")?.get("skill")?.as_object()?.clone();
+    rules.retain(|_, effect| effect == "deny");
+    (!rules.is_empty()).then_some(rules)
 }
 
 fn skill_allowed(path: &Path, skill: &claude_import::DiscoveredSkill, agent: &str) -> Result<bool, String> {
@@ -371,8 +382,9 @@ pub fn toggle(support: &Path, home: &Path, projects: &[String], kind: &str, id: 
                 set_mcp(support, home, &spec, agent, enabled)
             }
             "skill" => {
-                let skill = skills(home, projects, claude_import::discover_all(home, projects).skills)?
+                let skill = skills(support, home, projects, claude_import::discover_all(home, projects).skills)?
                     .into_iter().find(|s| s.id == id).ok_or("Nie znaleziono skilla. Odśwież listę.")?;
+                if skill.source == builtin::SOURCE { return builtin::set(support, home, &skill, agent, enabled); }
                 if skill.source.starts_with("grok-") {
                     if agent == "grok" && skill.project_path.is_none() {
                         return grok::set_skill(home, &skill.name, enabled);
@@ -535,10 +547,10 @@ pub fn load(support: &Path, home: &Path, projects: &[String]) -> Result<Inventor
         }
         server.enabled = !server.synced_agents.is_empty();
     }
-    summary.skills = skills(home, projects, summary.skills)?;
+    summary.skills = skills(support, home, projects, summary.skills)?;
     summary.skills.sort_by_cached_key(|skill| skill.name.to_lowercase());
     for skill in &mut summary.skills {
-        if skill.source.starts_with("grok-") { continue; }
+        if skill.source.starts_with("grok-") || skill.source == builtin::SOURCE { continue; }
         skill.synced_agents = vec![]; skill.inject_mode = "auto-inject".into();
         if let Some(name) = Path::new(&skill.path).parent().and_then(Path::file_name) {
             for agent in AGENT_TARGETS {
@@ -570,6 +582,12 @@ mod tests {
         write_json(&home.join(".claude.json"), &serde_json::json!({"mcpServers":{"local":{"command":"node","args":["fixture.js"]}}})).unwrap();
         (t, support, home)
     }
+    /// The agents of one skill. By id, because the list also has the skills that Desk ships.
+    fn skill_agents(support: &Path, home: &Path, id: &str) -> Vec<String> {
+        let rows = load(support, home, &[]).unwrap().summary.skills;
+        rows.into_iter().find(|row| row.id == id).unwrap().synced_agents
+    }
+
     #[test]
     fn grok_sources_keep_global_and_project_identity_and_native_preferences() {
         let (temp, support, home) = fixture();
@@ -604,7 +622,7 @@ url = "https://example.test/mcp"
         let plugin = inventory.plugins.iter().find(|row| row.agent == "grok").unwrap();
         assert_eq!(plugin.name, "example-addon");
         assert!(!plugin.enabled);
-        assert_eq!(inventory.summary.skills.len(), 2);
+        assert_eq!(inventory.summary.skills.iter().filter(|row| row.source != builtin::SOURCE).count(), 2);
         let global_skill = inventory.summary.skills.iter().find(|row| row.source == "grok-global").unwrap();
         assert_eq!(global_skill.synced_agents, ["grok"]);
         toggle(&support, &home, &projects, "skill", &global_skill.id, "grok", false).unwrap();
@@ -679,14 +697,26 @@ url = "https://example.test/mcp"
         let skill = h.join(".claude/skills/example/SKILL.md"); write_atomic(&skill,b"---\nname: example\ndescription: test\n---\n# Example").unwrap();
         let id = claude_import::discover_all(&h,&[]).skills[0].id.clone();
         toggle(&s,&h,&[],"skill",&id,"claude",false).unwrap();
-        assert!(!load(&s,&h,&[]).unwrap().summary.skills[0].synced_agents.contains(&"claude".into()));
+        assert!(!skill_agents(&s,&h,&id).contains(&"claude".into()));
         assert_eq!(read_json_object(&settings).unwrap()["skillOverrides"]["example"],"off");
         toggle(&s,&h,&[],"skill",&id,"claude",true).unwrap();
-        assert!(load(&s,&h,&[]).unwrap().summary.skills[0].synced_agents.contains(&"claude".into()));
+        assert!(skill_agents(&s,&h,&id).contains(&"claude".into()));
         let saved=read_json_object(&settings).unwrap();
         assert_eq!(saved["theme"],"dark"); assert_eq!(saved["skillOverrides"]["other"],"name-only");
         assert_eq!(saved["deniedMcpServers"],serde_json::json!([{"serverName":"other"}]));
         assert!(skill.is_file());
+    }
+    #[test]
+    fn rules_for_opencode_have_the_form_of_version_1_also_in_a_file_of_an_earlier_desk() {
+        let (_t,s,h) = fixture();
+        write_atomic(&h.join(".agents/skills/example/SKILL.md"),b"---\nname: example\ndescription: test\n---\n# Example").unwrap();
+        let id = claude_import::discover_all(&h,&[]).skills[0].id.clone();
+        write_json(&opencode_file(&s),&serde_json::json!({"mcp":{},"permissions":[{"action":"skill","resource":"older","effect":"deny"}]})).unwrap();
+        toggle(&s,&h,&[],"skill",&id,"opencode",false).unwrap();
+        let root = Value::Object(read_json_object(&opencode_file(&s)).unwrap());
+        assert_eq!(root, serde_json::json!({"mcp":{},"permission":{"skill":{"example":"deny","older":"deny"}}}));
+        toggle(&s,&h,&[],"skill",&id,"opencode",true).unwrap();
+        assert_eq!(opencode_skill_rules(&s).unwrap().keys().collect::<Vec<_>>(), ["older"]);
     }
     #[test]
     fn native_aliases_respect_disabled_skills_after_reload() {
@@ -694,11 +724,11 @@ url = "https://example.test/mcp"
         let skill = h.join(".agents/skills/example/SKILL.md"); write_atomic(&skill,b"---\nname: example\ndescription: test\n---\n# Example").unwrap();
         let id = claude_import::discover_all(&h,&[]).skills[0].id.clone();
         for agent in ["gemini","opencode"] {
-            assert!(load(&s,&h,&[]).unwrap().summary.skills[0].synced_agents.contains(&agent.into()));
+            assert!(skill_agents(&s,&h,&id).contains(&agent.into()));
             toggle(&s,&h,&[],"skill",&id,agent,false).unwrap();
-            assert!(!load(&s,&h,&[]).unwrap().summary.skills[0].synced_agents.contains(&agent.into()));
+            assert!(!skill_agents(&s,&h,&id).contains(&agent.into()));
             toggle(&s,&h,&[],"skill",&id,agent,true).unwrap();
-            assert!(load(&s,&h,&[]).unwrap().summary.skills[0].synced_agents.contains(&agent.into()));
+            assert!(skill_agents(&s,&h,&id).contains(&agent.into()));
         }
         assert!(skill.is_file());
     }

@@ -658,8 +658,10 @@ export interface DiscoveredSkill {
   name: string;
   description: string;
   path: string;
-  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "grok-global" | "grok-project" | "custom";
+  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "grok-global" | "grok-project" | "desk-builtin" | "custom";
   projectPath: string | null;
+  /** The whole text of a skill that comes with Desk. */
+  content?: string;
   hasScripts: boolean;
   /** Target agents receiving this skill via transpiler/injector */
   syncedAgents: string[];

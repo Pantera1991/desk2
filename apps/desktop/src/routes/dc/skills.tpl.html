@@ -47,18 +47,18 @@
       <table class="matrix" aria-label="Skille udostępnione agentom">
         <thead>
           <tr>
-            <th style="width:19%">Skill</th>
-            <th style="width:21%">Źródło</th>
-            <th style="width:9%"><span class="row"><desk-avatar id="claude" size="xs"></desk-avatar>Claude</span></th>
-            <sc-for list="{{agents}}" as="a" hint-placeholder-count="4"><th style="width:{{a.width}}%"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></th></sc-for>
-            <th style="width:18%">Tryb przekazania</th>
+            <th style="width:190px">Skill</th>
+            <th>Źródło</th>
+            <th style="width:84px"><span class="row"><desk-avatar id="claude" size="xs"></desk-avatar>Claude</span></th>
+            <sc-for list="{{agents}}" as="a" hint-placeholder-count="6"><th style="width:{{a.width}}px"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></th></sc-for>
+            <th style="width:176px">Tryb przekazania</th>
           </tr>
         </thead>
         <tbody class="stagger">
           <sc-for list="{{rows}}" as="row" hint-placeholder-count="9">
             <tr>
               <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div></td>
-              <td class="mono muted sk-path" title="{{row.path}}">{{row.source}}</td>
+              <td class="mono muted sk-path" title="{{row.path}}"><sc-if value="{{row.builtin}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">wbudowany w Desk</span></sc-if><sc-if value="{{!row.builtin}}" hint-placeholder-val="{{true}}">{{row.source}}</sc-if></td>
               <td class="sk-access"><sc-if value="{{previewOnly}}"><span class="t-emerald row" style="justify-content:center;gap:6px"><i class="dot dot--emerald"></i>Natywnie</span></sc-if><sc-if value="{{!previewOnly}}"><button class="switch" role="switch" data-color="{{row.claude.color}}" aria-checked="{{row.claude.on}}" aria-label="{{row.claude.label}}" title="{{row.claude.hint}}" disabled="{{row.claude.disabled}}" onClick="{{row.claude.toggle}}"></button></sc-if></td>
               <sc-for list="{{row.access}}" as="a" hint-placeholder-count="4"><td class="sk-access"><button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.hint}}" disabled="{{a.disabled}}" onClick="{{a.toggle}}"></button></td></sc-for>
               <td>
@@ -136,11 +136,12 @@
       </header>
       <div class="grow" style="min-height:0;overflow:auto">
         <article class="doc">
-          <div class="mono caption muted" style="overflow-wrap:anywhere;margin-bottom:16px">{{active.path}}</div>
+          <sc-if value="{{active.builtin}}" hint-placeholder-val="{{false}}"><div style="margin-bottom:16px"><span class="badge badge--square">wbudowany w Desk</span></div></sc-if>
+          <sc-if value="{{active.editable}}" hint-placeholder-val="{{true}}"><div class="mono caption muted" style="overflow-wrap:anywhere;margin-bottom:16px">{{active.path}}</div></sc-if>
           <h1>{{active.name}}</h1>
           <p>{{active.summary}}</p>
-          <h2>Jak pracować</h2>
-          <ul><sc-if value="{{active.first}}"><li>{{active.first}}</li></sc-if><sc-if value="{{active.second}}"><li>{{active.second}}</li></sc-if></ul>
+          <sc-if value="{{active.editable}}" hint-placeholder-val="{{true}}"><h2>Jak pracować</h2>
+          <ul><sc-if value="{{active.first}}"><li>{{active.first}}</li></sc-if><sc-if value="{{active.second}}"><li>{{active.second}}</li></sc-if></ul></sc-if>
           <sc-if value="{{active.scripts}}" hint-placeholder-val="{{false}}"><h2>Skrypt</h2><code>{{active.scripts}}</code></sc-if>
           <h2>Udostępniono</h2>
           <div class="row wrap"><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></sc-for></div>
@@ -148,7 +149,7 @@
           <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
         </article>
       </div>
-      <footer style="border-top:1px solid var(--hairline)"><button class="btn-primary" style="width:100%" onClick="{{openEditor}}">Otwórz w edytorze ↗</button></footer>
+      <sc-if value="{{active.editable}}" hint-placeholder-val="{{true}}"><footer style="border-top:1px solid var(--hairline)"><button class="btn-primary" style="width:100%" onClick="{{openEditor}}">Otwórz w edytorze ↗</button></footer></sc-if>
     </aside>
   </div>
 </sc-if>

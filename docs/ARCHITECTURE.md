@@ -259,6 +259,8 @@ Serwery projektowe (`project_mcp_ids`) wymagają jawnych `account_ids` oraz `inc
 Manifest synchronizacji leży w `<support>/sync-manifest.json` (`SyncManifest`: `mcp_targets`, `skill_targets`, `ManagedSkill`).
 Manifest zapamiętuje nazwy serwerów MCP zarządzanych przez Desk w JSON oraz skille (symlink na Unixie, kopia z `dir_fingerprint` na innych systemach).
 Kolejna synchronizacja usuwa tylko stare wpisy z manifestu i nie nadpisuje wpisów użytkownika.
+Skille wbudowane w Desk (`src-tauri/skills/`, `accounts/skills_hub/builtin.rs`) leżą w `<support>/builtin-skills/`, a każdy agent dostaje dowiązanie (na Windows kopię) w swoim folderze skilli, przy starcie Deska i po dodaniu konta. Robi to tylko zainstalowany Desk, nie wersja deweloperska.
+`<support>/builtin-skills.json` pamięta, u kogo skill jest wyłączony i co Desk gdzie położył. Cudzy skill o tej samej nazwie zostaje nietknięty. OpenCode i Grok czytają też folder Claude, więc wyłączenie u nich zapisuje dodatkowo regułę w ich konfiguracji.
 Przed zapisem `read_json_object` i `prepare_json_merge` odrzucają uszkodzony lub nieobiektowy JSON, a `replace_block` odrzuca zduplikowane albo niezbalansowane znaczniki w `config.toml`.
 `with_store_lock` serializuje transakcje odczyt-modyfikacja-zapis przez `Mutex` w procesie (`store_mutex`) oraz blokadę plikową `acquire_fs_lock` (`.accounts.json.lock`: `flock` na Unixie, plik blokady `create_new` z limitem 10 s poza Unixem).
 Zapis `write_atomic` używa unikalnego pliku tymczasowego (`0600` na Unixie), `sync_all` i atomowego `rename` (na Unixie także `sync_all` katalogu).

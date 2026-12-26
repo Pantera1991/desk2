@@ -8,9 +8,17 @@ const skill = (over: Partial<DiscoveredSkill>): DiscoveredSkill => ({
 });
 
 describe("skills model", () => {
-  it("maps synced agents to the codex/gemini/grok/opencode switches", () => {
+  it("a skill of Desk can be switched for every agent and carries its text", () => {
+    const [own, desk] = buildSkillRows([skill({}), skill({ source: "desk-builtin", content: "# Text", syncedAgents: ["claude", "agy", "mistral-vibe"] })]);
+    expect(desk).toMatchObject({ builtin: true, content: "# Text", access: "001001" });
+    expect(desk.writableAgents).toEqual(["claude", "codex", "gemini", "agy", "grok", "opencode", "mistral-vibe"]);
+    expect(own.builtin).toBe(false);
+    expect(own.writableAgents).not.toContain("mistral-vibe");
+  });
+
+  it("maps synced agents to the codex/gemini/agy/grok/opencode/vibe switches", () => {
     const [row] = buildSkillRows([skill({})]);
-    expect(row.access).toBe("1010");
+    expect(row.access).toBe("100100");
     expect(row.source).toBe("~/.claude/skills/crm-db-rules");
     expect(row.scripts).not.toBe("");
     expect(row.mode).toBe("Natywnie (SKILL.md)");
