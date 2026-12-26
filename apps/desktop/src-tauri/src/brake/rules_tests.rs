@@ -279,6 +279,11 @@ fn arithmetic_hides_no_command() {
         "echo \"$((it's))\"\nrm -rf ~/Documents",
         "y=((it's))\nrm -rf ~/Documents",
         "ls (#i)a; rm -rf ~/Documents",
+        "ls (\\\n#i)a; rm -rf ~/Documents",
+        "ls *(|#); rm -rf ~/Documents",
+        "ls a(b|c #d); rm -rf ~/Documents",
+        "[[ a = (a| #b) ]]; rm -rf ~/Documents",
+        "((\\\\')) ; rm -rf ~/Documents",
         "((\\)')) && rm -rf ~/Documents",
         "x=(a) a[ #{]; rm -rf ~/Documents",
         "true && $((#)()); rm -rf ~/Documents",
@@ -301,7 +306,8 @@ fn arithmetic_hides_no_command() {
         "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
         "((cd src; ls); ls)",
         "((echo \"it's\" 'a'; ls) ; echo $((echo \"b)\"; ls) | wc -l))",
-        "( # it's a list\nls)",
+        "( # it's a list\nls); f() { ls; } # it's f\n(ls | # it's\ncat)",
+        "[[ a =~ (a|b) ]] # it's\nls",
         "x=1 y=\"a b\" a[1|2]=3; a[i+1]+=x; ls img[0-9].png a[1]=b; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
         "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
         "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
@@ -604,6 +610,28 @@ fn a_push_is_looked_at_in_the_repository_git_uses() {
         assert!(hits[0].target.contains("evil.example"), "{command}: {hits:?}");
     }
     assert_eq!(super::command(&format!("git --work-tree ~/scratch/other --git-dir '{own}/.git' push origin x"), Dialect::Posix, &place), None);
+}
+
+#[test]
+fn a_text_that_ends_in_the_middle_is_not_trusted() {
+    // The shell sees an end that was missed here, or runs none of it.
+    refuses(&[
+        "x=(@(')\nrm -rf ~/Documents",
+        "y=(<\"a<<2) # it's\nrm -rf ~/Documents",
+        "y=(a<<2()\nrm -rf ~/Documents\n2",
+        "echo \"rm -rf ~/Documents",
+        "echo $'rm -rf ~/Documents",
+        "(ls",
+        "echo $(ls",
+        "case a in a) ls",
+        "> *(|#); rm -rf ~/Documents",
+        "time -p (|#); rm -rf ~/Documents",
+        "echo $(()#); rm -rf ~/Documents",
+        "echo $(ls |#); rm -rf ~/Documents",
+    ]);
+    passes(&["ls;#it's\nls |#it's\ncat", "echo it\\'s \"a 'b\" 'c \"d' $'it\\'s'"]);
+    let (_dir, place) = test_place();
+    assert_eq!(super::command("Write-Output 'it''s'; ls (", Dialect::PowerShell, &place), None);
 }
 
 /// What a consent in words would have to name for this command, by its hits; empty where only the card counts.
