@@ -672,7 +672,7 @@ mod tests {
                 },
                 trigger: "manual".into(),
                 memory: String::new(),
-                event_data: None,
+                event_data: None, tasks: vec![],
             };
             let result = super::super::BotRunner::run(&runner, &req);
             assert_eq!(
@@ -715,7 +715,7 @@ mod tests {
             },
             trigger: "manual".into(),
             memory: String::new(),
-            event_data: None,
+            event_data: None, tasks: vec![],
         };
         assert!(super::super::BotRunner::run(&runner, &req).is_ok());
         assert_eq!(*fake.steps.lock().unwrap(), vec!["remote", "execute"]);

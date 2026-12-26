@@ -35,6 +35,22 @@ Gradle uruchamia `native/build-android.sh` przed CMake. Skrypt bierze NDK z konf
 Foldery `apps/mobile/android`, `rustlibs`, `build`, `.cxx` i Rust `target` są produktami budowania, nie źródłami do commita.
 Expo Go nie zawiera tego modułu.
 
+## Lokalna wersja developerska na telefonie
+
+`DESK_VARIANT=dev` tworzy osobną aplikację **Desk Dev** z pakietem `app.desk2.mobile.dev`, schematem `desk-dev` i identyfikatorem iOS `app.desk2.mobile.dev`. Android obsługuje też stare linki `desk://`, więc powiadomienia i kody parowania działają bez zmiany formatu QR. Bez tej zmiennej konfiguracja oraz `scripts/release-mobile.sh` pozostają takie same jak przed zmianą; nieznana wartość `DESK_VARIANT` kończy budowę z błędem. `DESK_BUILD_NUMBER` działa razem z wariantem developerskim.
+
+Z katalogu repo, z jednym podłączonym telefonem i skonfigurowanym Android SDK/JDK:
+
+```sh
+scripts/dev-phone.sh
+# Tylko zbuduj APK, bez podłączonego telefonu:
+scripts/dev-phone.sh --build-only
+# Albo wskaż urządzenie ADB:
+scripts/dev-phone.sh --serial <adb-device-id>
+```
+
+Skrypt generuje projekt Android w worktree, buduje release z wbudowanym JS tylko dla `arm64-v8a` (Gradle `--max-workers=4`), sprawdza uprawnienia manifestu i zawartość APK, a następnie instaluje przez `adb install -r` (używa `adb` ze środowiska i respektuje `ANDROID_ADB_SERVER_PORT`, nie uruchamia ani nie restartuje serwera adb). Wynik trafia do `apps/mobile/build/dev/desk-dev-android.apk`. Podpis jest publicznym kluczem debug z szablonu Expo; nie jest to podpis ani aktualizacja aplikacji ze sklepu. Wersja developerska nie pokazuje aktualizacji ze sklepu. Skrypt nie odinstalowuje i nie zmienia aplikacji ze sklepu; `apps/mobile/android` i `apps/mobile/build` są ignorowane przez git.
+
 ## APK z wydania
 
 Telefony mają osobne wydanie: `.github/workflows/mobile-release.yml` (opis w `docs/RELEASE.md`).

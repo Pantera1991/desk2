@@ -57,6 +57,21 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
 }
+.turns[data-all-selected="true"] > .user-turn,
+.turns[data-all-selected="true"] > .agent-turn {
+  content-visibility: visible;
+}
+.dc-talk .history:focus {
+  outline: none;
+}
+.dc-talk .msg-actions,
+.dc-talk .older-turns-btn,
+.dc-talk .chat-origin,
+.dc-talk .rich-code-head,
+.dc-talk .work-line {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .older-turns-btn {
   align-self: center;
   margin: 4px 0 8px;

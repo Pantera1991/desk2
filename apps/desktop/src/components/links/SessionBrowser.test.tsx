@@ -155,4 +155,42 @@ describe("the browser beside a session", () => {
     expect([...linkState().open]).toEqual(["desk"]);
     act(away);
   });
+
+  it("keeps separate pane widths per session and ignores snapshots from another session", async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    try {
+      const leaveA = registerBesideHost("session:proj-0");
+      act(() => void openBeside());
+      await draw(false, "session:proj-0");
+      const resizer = host.querySelector<HTMLElement>(".session-browser-resize")!;
+      act(() => void resizer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })));
+      const widthA = host.querySelector<HTMLElement>(".session-browser")!.style.width;
+      expect(widthA).toBe("540px");
+
+      // Switching to another session in the same project starts with its own independent width.
+      act(leaveA);
+      const leaveB = registerBesideHost("session:proj-1");
+      act(() => void openBeside());
+      await act(async () => root.render(<><textarea /><SessionBrowser key="session:proj-1" blocked={false} session="session:proj-1" /></>));
+      await act(async () => void (await new Promise((done) => setTimeout(done, 5))));
+      expect(host.querySelector<HTMLElement>(".session-browser")!.style.width).toBe("520px");
+
+      // A snapshot from session:proj-0 must not make session:proj-1 display proj-0's page.
+      await act(async () => events.get("native-browser-state")!.forEach((fn) => fn({ payload: snapshot({}, "session:proj-0") })));
+      expect(stands()).toBe(false);
+
+      act(() => {
+        closeBeside("session:proj-0");
+        closeBeside("session:proj-1");
+        leaveB();
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

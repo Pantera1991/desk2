@@ -114,6 +114,9 @@ mod mac {
         );
     }
 
+    /// The conversation beside the pages the person opens here.
+    const CHAT: &str = "chat-same-tab";
+
     fn step(app: &AppHandle, chat: &str, args: Value) -> String {
         let checked = browser_tool::pressed(app, chat, &args).unwrap_or_else(|e| panic!("browser_tool {args} was not looked at: {e}"));
         browser_tool::run(app, chat, &args, &checked)
@@ -164,7 +167,7 @@ mod mac {
     pub fn app() {
         let port: u16 = std::env::var(PORT).unwrap().parse().unwrap();
         let base = format!("http://127.0.0.1:{port}");
-        let mut app = tauri::Builder::default()
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -228,7 +231,7 @@ mod mac {
             std::thread::sleep(Duration::from_millis(200));
             let user_snap = pages::native_browser_open_tab(
                 handle.clone(),
-                Some("desk".into()),
+                Some(browser_tool::session_of(CHAT)),
                 Some(format!("{base}/upload")),
                 Some(true),
             )
@@ -283,11 +286,10 @@ mod mac {
             let open_bg = step(&handle, bot, json!({ "action": "open", "url": format!("{base}/second") }));
             check(&mut failures, open_bg.contains("Second tab"), format!("agent opens & reads another tab while file dialog is open: {open_bg}"));
 
-            let chat_same = "chat-same-tab";
-            let _ = step(&handle, chat_same, json!({ "action": "switch", "tab": tab_id }));
-            let snap_during = step(&handle, chat_same, json!({ "action": "snapshot" }));
+            let _ = step(&handle, CHAT, json!({ "action": "switch", "tab": tab_id }));
+            let snap_during = step(&handle, CHAT, json!({ "action": "snapshot" }));
             check(&mut failures, snap_during.contains("Upload screenshots"), format!("agent snapshot on same tab while file dialog is open"));
-            let click_during = step(&handle, chat_same, json!({ "action": "click", "text": "Ping" }));
+            let click_during = step(&handle, CHAT, json!({ "action": "click", "text": "Ping" }));
             check(&mut failures, click_during.contains("Clicked"), format!("agent click on same tab while file dialog is open: {click_during}"));
 
             // Wait past stage.rs PATIENCE (4s) to verify heartbeats kept flowing and browser stayed visible!
@@ -316,7 +318,7 @@ mod mac {
             // ── Case 5: Close a tab while its file dialog is open (must complete WebKit handler cleanly without aborting) ──
             let tab2_snap = pages::native_browser_open_tab(
                 handle.clone(),
-                Some("desk".into()),
+                Some(browser_tool::session_of(CHAT)),
                 Some(format!("{base}/upload?tab2")),
                 Some(true),
             )

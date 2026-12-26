@@ -92,6 +92,7 @@ impl Automations {
         Some(Event::Webhook {
             id: id.clone(),
             path: path.into(),
+            call: self.id("call-"),
         })
     }
 }
@@ -235,9 +236,12 @@ async fn request(
         }
         received += n as u64;
     }
-    Some(if engine.fire_event(event, report) {
-        "202 Accepted"
-    } else {
-        "404 Not Found"
+    Some(match engine.fire_event(&event) {
+        Ok(true) => "202 Accepted",
+        Ok(false) => "404 Not Found",
+        Err(e) => {
+            report(e);
+            "503 Service Unavailable"
+        }
     })
 }

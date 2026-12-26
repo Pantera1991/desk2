@@ -5,11 +5,9 @@ import {
   Brain,
   Check,
   Clock,
-  Copy,
   Cpu,
   FolderOpen,
   Globe,
-  Link2,
   Loader2,
   Pencil,
   Play,
@@ -23,16 +21,14 @@ import {
 import type { Account, Bot, BotReply, BotRun, BotSpec, BotTrigger } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { effortLabel, type Catalog } from "@/lib/chatChoices";
-import { describeCron } from "@/lib/routineParser";
 import {
   appendBotMemoryBullet,
   extractBotLearnings,
-  extractRoutineTask,
   formatMemoryBytes,
-  formatNextCronRun,
   parseBotMemory,
   removeBotMemoryLine,
 } from "@/lib/botMemory";
+import { Routines, type AskRoutine } from "./Routines";
 import { RunList } from "./RunList";
 import type { Turn } from "@/lib/chatModel";
 import {
@@ -43,18 +39,9 @@ import {
   formatBotModelBadge,
   inferEffortFromModelId,
   specOf,
-  triggerLabel,
 } from "@/routes/automationsModel";
 
 export type InspectorTab = "overview" | "routines" | "memory" | "activity";
-
-const ROUTINE_PRESETS = [
-  { label: "Co 15 min", cron: "*/15 * * * *" },
-  { label: "Co 30 min", cron: "*/30 * * * *" },
-  { label: "Co godzinę", cron: "0 * * * *" },
-  { label: "Codziennie 8:30", cron: "30 8 * * *" },
-  { label: "Dni robocze 9:00", cron: "0 9 * * 1-5" },
-];
 
 const ACCESS_LABELS: Record<Bot["permissions"]["mode"], string> = {
   read: "Tylko odczyt",
@@ -87,8 +74,12 @@ export interface BotInspectorProps {
   onOpenBrowser: () => void;
   onOpenWorkspace: (path: string) => void;
   onCopyWebhook: (bot: Bot) => Promise<void>;
-  /** Opens the report of a run in the place of the conversation. */
+  /** Scrolls the conversation to the card of a run. */
   onOpenRun: (run: BotRun) => void;
+  /** A card in the conversation asks for a routine to be changed. */
+  askRoutine: AskRoutine | null;
+  onAskedRoutine: () => void;
+  onSample: (bot: Bot) => void;
   openRunId?: string;
   tr: (s: string) => string;
   toast: (s: string) => void;
@@ -120,25 +111,15 @@ export function BotInspector({
   onOpenWorkspace,
   onCopyWebhook,
   onOpenRun,
+  askRoutine,
+  onAskedRoutine,
+  onSample,
   openRunId,
   tr,
   toast,
 }: BotInspectorProps) {
-  const [addingRoutine, setAddingRoutine] = useState(false);
-  const [triggerKind, setTriggerKind] = useState<"schedule" | "webhook" | "event">("schedule");
-  const [routineCron, setRoutineCron] = useState(ROUTINE_PRESETS[0].cron);
-  const [customCron, setCustomCron] = useState("");
-  const [routineTask, setRoutineTask] = useState("");
-  const [webhookPath, setWebhookPath] = useState(() =>
-    bot.name
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "bot",
-  );
-  const [eventType, setEventType] = useState<"gitPr" | "gitPush" | "fileChange">("gitPr");
-  const [eventDetail, setEventDetail] = useState("");
+  /** The form of a routine takes the whole tab. */
+  const [routineForm, setRoutineForm] = useState(false);
 
   // Memory editor state
   const [newFact, setNewFact] = useState("");
@@ -154,7 +135,6 @@ export function BotInspector({
 
   useEffect(() => {
     setEmailDraft(bot.emailTo || "");
-    setAddingRoutine(false);
   }, [bot.id, bot.emailTo]);
 
   const schedules = useMemo(
@@ -190,55 +170,6 @@ export function BotInspector({
 
   const parsedMemory = useMemo(() => parseBotMemory(memory), [memory]);
   const chatLearnings = useMemo(() => extractBotLearnings(turns, memory), [turns, memory]);
-
-  const handleAddTrigger = async () => {
-    try {
-      if (triggerKind === "schedule") {
-        const cron = customCron.trim() || routineCron;
-        await onAddSchedule(bot, cron, routineTask);
-        setAddingRoutine(false);
-        setRoutineTask("");
-        setCustomCron("");
-        toast(tr("Dodano rutynę · {label}").replace("{label}", describeCron(cron)));
-        return;
-      }
-      let nextTrigger: BotTrigger;
-      if (triggerKind === "webhook") {
-        const cleanPath = webhookPath.trim().replace(/^\/+/, "");
-        if (!cleanPath) {
-          toast(tr("Wpisz ścieżkę webhooka."));
-          return;
-        }
-        nextTrigger = { kind: "webhook", path: cleanPath };
-      } else if (eventType === "gitPush") {
-        nextTrigger = { kind: "gitPush", branch: eventDetail.trim() || null };
-      } else if (eventType === "fileChange") {
-        nextTrigger = { kind: "fileChange", glob: eventDetail.trim() || "src/**/*" };
-      } else {
-        nextTrigger = { kind: "gitPr" };
-      }
-      const others = bot.triggers.filter((t) => t.kind !== "manual" && t.kind !== nextTrigger.kind);
-      await onUpdateSpec(bot, { ...specOf(bot), triggers: [...others, nextTrigger], paused: false });
-      setAddingRoutine(false);
-      setEventDetail("");
-      toast(tr("Dodano wyzwalacz · {label}").replace("{label}", triggerLabel(nextTrigger, tr)));
-    } catch (e) {
-      toast(String(e));
-    }
-  };
-
-  const handleRemoveOtherTrigger = async (target: BotTrigger) => {
-    try {
-      const rest = bot.triggers.filter((t) => t !== target);
-      await onUpdateSpec(bot, {
-        ...specOf(bot),
-        triggers: rest.length ? rest : [{ kind: "manual" }],
-      });
-      toast(tr("Usunięto wyzwalacz."));
-    } catch (e) {
-      toast(String(e));
-    }
-  };
 
   const toggleReplyChannel = async (channel: BotReply) => {
     const has = bot.replies.includes(channel);
@@ -545,216 +476,12 @@ export function BotInspector({
       )}
 
       {tab === "routines" && (
-        <div className="bots-insp-body stack" style={{ gap: 12 }}>
-          <div className="bots-insp-section">
-            <div className="between">
-              <span className="bots-insp-lbl">{tr("Harmonogram i wyzwalacze")}</span>
-              <button
-                type="button"
-                className="bots-insp-add"
-                onClick={() => {
-                  setAddingRoutine((v) => !v);
-                  setRoutineTask("");
-                  setCustomCron("");
-                }}
-              >
-                <Plus size={12} /> {tr("Dodaj")}
-              </button>
-            </div>
+        <div className="bots-insp-body stack" style={{ gap: 20 }}>
+          <Routines bot={bot} runs={runs} ask={askRoutine} onAsked={onAskedRoutine} onForm={setRoutineForm}
+            onAddSchedule={onAddSchedule} onRemoveSchedule={onRemoveSchedule} onUpdateSpec={onUpdateSpec} onTogglePaused={onTogglePaused}
+            onCopyWebhook={onCopyWebhook} onOpenRun={onOpenRun} onAll={() => onTabChange("activity")} onSample={onSample} busy={isBusy} tr={tr} toast={toast} />
 
-            {addingRoutine && (
-              <div className="bots-insp-card bots-routine-form">
-                <div className="bots-routine-chips">
-                  <button
-                    type="button"
-                    className="bots-routine-chip"
-                    aria-pressed={triggerKind === "schedule"}
-                    onClick={() => setTriggerKind("schedule")}
-                  >
-                    {tr("Harmonogram")}
-                  </button>
-                  <button
-                    type="button"
-                    className="bots-routine-chip"
-                    aria-pressed={triggerKind === "webhook"}
-                    onClick={() => setTriggerKind("webhook")}
-                  >
-                    Webhook
-                  </button>
-                  {bot.projectPath && (
-                    <button
-                      type="button"
-                      className="bots-routine-chip"
-                      aria-pressed={triggerKind === "event"}
-                      onClick={() => setTriggerKind("event")}
-                    >
-                      Git / Pliki
-                    </button>
-                  )}
-                </div>
-
-                {triggerKind === "schedule" && (
-                  <>
-                    <div className="bots-routine-chips">
-                      {ROUTINE_PRESETS.map((p) => (
-                        <button
-                          key={p.cron}
-                          type="button"
-                          className="bots-routine-chip"
-                          aria-pressed={!customCron && routineCron === p.cron}
-                          onClick={() => {
-                            setRoutineCron(p.cron);
-                            setCustomCron("");
-                          }}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      className="bots-routine-input mono"
-                      placeholder={tr("Lub własny cron (np. 0 18 * * 1-5)")}
-                      value={customCron}
-                      onChange={(e) => setCustomCron(e.target.value)}
-                    />
-                    <input
-                      className="bots-routine-input"
-                      placeholder={tr("Co ma robić? np. sprawdź nowe zgłoszenia i podsumuj")}
-                      value={routineTask}
-                      onChange={(e) => setRoutineTask(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleAddTrigger();
-                        }
-                      }}
-                    />
-                  </>
-                )}
-
-                {triggerKind === "webhook" && (
-                  <input
-                    className="bots-routine-input mono"
-                    placeholder={tr("Ścieżka webhooka, np. raport-crm")}
-                    value={webhookPath}
-                    onChange={(e) => setWebhookPath(e.target.value)}
-                  />
-                )}
-
-                {triggerKind === "event" && (
-                  <>
-                    <div className="bots-routine-chips">
-                      {(["gitPr", "gitPush", "fileChange"] as const).map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          className="bots-routine-chip"
-                          aria-pressed={eventType === k}
-                          onClick={() => setEventType(k)}
-                        >
-                          {k === "gitPr" ? "PR otwarty" : k === "gitPush" ? "Git push" : "Zmiana plików"}
-                        </button>
-                      ))}
-                    </div>
-                    {eventType !== "gitPr" && (
-                      <input
-                        className="bots-routine-input mono"
-                        placeholder={eventType === "gitPush" ? tr("Gałąź (puste = dowolna)") : "src/**/*"}
-                        value={eventDetail}
-                        onChange={(e) => setEventDetail(e.target.value)}
-                      />
-                    )}
-                  </>
-                )}
-
-                <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
-                  <button type="button" className="btn-ghost btn-sm" onClick={() => setAddingRoutine(false)}>
-                    {tr("Anuluj")}
-                  </button>
-                  <button type="button" className="btn-primary btn-sm" onClick={() => void handleAddTrigger()}>
-                    {tr("Zapisz")}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {schedules.length > 0 || otherTriggers.length > 0 ? (
-              <div className="bots-insp-routines">
-                {schedules.map((sched) => {
-                  const taskText = extractRoutineTask(bot.prompt, sched.cron);
-                  const nextRun = !bot.paused ? formatNextCronRun(sched.cron) : tr("Wstrzymano");
-                  return (
-                    <div key={sched.cron} className="bots-insp-card bots-routine-row">
-                      <Clock size={14} className="bots-routine-ic" aria-hidden="true" />
-                      <div className="bots-routine-meta grow">
-                        <strong className="clip" title={taskText || bot.name}>
-                          {taskText || describeCron(sched.cron)}
-                        </strong>
-                        <span className="muted clip">
-                          {describeCron(sched.cron)}
-                          {nextRun ? ` · ${nextRun}` : ""}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="bots-switch"
-                        role="switch"
-                        aria-checked={!bot.paused}
-                        aria-label={describeCron(sched.cron)}
-                        onClick={() => void onTogglePaused(bot)}
-                      />
-                      <button
-                        type="button"
-                        className="icon-btn bots-routine-del"
-                        title={tr("Usuń rutynę")}
-                        aria-label={tr("Usuń rutynę")}
-                        onClick={() => void onRemoveSchedule(bot, sched.cron)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {otherTriggers.map((trig, idx) => (
-                  <div key={`${trig.kind}-${idx}`} className="bots-insp-card bots-routine-row">
-                    <Link2 size={14} className="bots-routine-ic" aria-hidden="true" />
-                    <div className="bots-routine-meta grow">
-                      <strong className="clip">{triggerLabel(trig, tr)}</strong>
-                      {trig.kind === "webhook" && (
-                        <button
-                          type="button"
-                          className="bots-inline-link"
-                          onClick={() => void onCopyWebhook(bot)}
-                        >
-                          <Copy size={10} /> {tr("Kopiuj curl z tokenem")}
-                        </button>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="icon-btn bots-routine-del"
-                      title={tr("Usuń wyzwalacz")}
-                      aria-label={tr("Usuń wyzwalacz")}
-                      onClick={() => void handleRemoveOtherTrigger(trig)}
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              !addingRoutine && (
-                <div className="bots-insp-card bots-routine-empty">
-                  <span>
-                    {tr("Napisz w czacie np. „co 15 minut sprawdzaj nowe PR” albo kliknij „+ Dodaj”, aby uruchamiać bota automatycznie.")}
-                  </span>
-                </div>
-              )
-            )}
-          </div>
-
-          <div className="bots-insp-section">
+          {!routineForm && <div className="bots-insp-section">
             <span className="bots-insp-lbl">{tr("Proaktywność i powiadomienia")}</span>
             <div className="bots-insp-card stack" style={{ gap: 10 }}>
               <div className="between" style={{ gap: 10 }}>
@@ -817,7 +544,7 @@ export function BotInspector({
                 )}
               </div>
             </div>
-          </div>
+          </div>}
         </div>
       )}
 

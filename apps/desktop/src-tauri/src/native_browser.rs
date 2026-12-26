@@ -5,9 +5,9 @@
 //! text selection, video/audio, copy/paste, logins, zoom, and all links
 //! (`target="_blank"`, `window.open`, normal navigation) work natively at 60fps.
 //!
-//! Each Desk session (`desk`, `bot:<id>`, `profile:<id>`) gets its own isolated
-//! persistent `WKWebsiteDataStore` / WebView2 profile via `data_store_identifier`,
-//! keeping cookies and logins separated per bot just like BrowserOS.
+//! Regular owner sessions share one persistent browser data store (`desk`) so
+//! sign-ins work across sessions and restarts, while bots (`bot:<id>`) and
+//! explicit profiles (`profile:<id>`) keep isolated persistent stores.
 //!
 //! The person and the agents share these tabs. Only the UI commands decide which session is on
 //! screen; an agent (browser_tool.rs) and the pages themselves change tabs inside their session.
@@ -16,18 +16,21 @@
 use crate::preview::{Bounds, FIRST_SIZE, OUT_OF_SIGHT};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::webview::{DownloadEvent, PageLoadEvent, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl};
 
 pub const EVENT_STATE: &str = "native-browser-state";
 pub const EVENT_DOWNLOAD: &str = "native-browser-download";
+pub const OWNER_SESSION: &str = "desk";
 const DEFAULT_HOME_URL: &str = "https://www.google.com/";
 /// How long the page of a working agent keeps running after its last step.
 const AWAKE: Duration = Duration::from_secs(180);
+/// How long session-only cookies (without Expires / Max-Age) are kept across restarts.
+const SESSION_COOKIE_TTL_SECS: f64 = 30.0 * 24.0 * 60.0 * 60.0;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +44,16 @@ pub struct NativeTab {
     pub failed: bool,
     /// An agent works in this tab now.
     pub agent: bool,
+    /// Extensions work on this page.
+    pub extended: bool,
     pub zoom: f64,
+}
+
+impl TabRecord {
+    /// WebKit does not load a page of an extension in a tab of the web. Should it ever, the address tells.
+    fn hidden_from_agents(&self) -> bool {
+        self.extension.is_some() || Url::parse(&self.url).is_ok_and(|u| u.scheme() == crate::browser_extensions::SCHEME)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +99,14 @@ struct TabRecord {
     awake_until: Option<Instant>,
     /// True while the background timer for `awake_until` (and occlusion override) is running.
     awake_task: bool,
+    /// An agent opened it, or a page that an agent opened, or it is in the browser of a bot. Stays so for good.
+    by_agent: bool,
+    /// Extensions work on this page (browser_extensions.rs).
+    extended: bool,
+    /// The page belongs to this extension: its vault, for example. Agents never see it.
+    extension: Option<String>,
+    /// Still blank: it waits until the extensions run.
+    held: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,6 +132,18 @@ impl ManagerState {
     }
     fn active(&self, session: &str) -> Option<&TabRecord> {
         self.find(self.active_tab_by_session.get(session)?)
+    }
+    fn tab(&self, t: &TabRecord) -> Tab {
+        Tab {
+            id: t.id.clone(),
+            url: t.url.clone(),
+            title: t.title.clone(),
+            page: t.page,
+            loading: t.loading,
+            failed: t.failed,
+            opener: t.opener.clone(),
+            current: self.active_tab_by_session.get(&t.session_id) == Some(&t.id),
+        }
     }
     /// The tab the person sees.
     fn on_screen(&self) -> Option<&TabRecord> {
@@ -158,6 +190,15 @@ fn lock() -> MutexGuard<'static, ManagerState> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+fn fnv1a32(s: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in s.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
 pub fn sanitize_session_id(raw: Option<&str>) -> String {
     let trimmed = raw.unwrap_or("desk").trim();
     if trimmed.is_empty() {
@@ -166,25 +207,61 @@ pub fn sanitize_session_id(raw: Option<&str>) -> String {
     let clean: String = trimmed
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
-        .take(64)
         .collect();
     if clean.is_empty() {
         "desk".into()
-    } else {
+    } else if clean.len() <= 64 {
         clean
+    } else {
+        // Keep the prefix (including `bot:` / `profile:` / `session:`) and add a deterministic
+        // hash suffix so long project/session names never collide when capped to 64 chars.
+        format!("{}-{:08x}", &clean[..55], fnv1a32(&clean))
     }
 }
 
-/// Deterministic RFC-4122 v4-formatted 16-byte identifier per session so macOS
-/// `WKWebsiteDataStore` and Windows WebView2 keep cookies/logins isolated and
-/// persistent across restarts.
+/// True for sessions that must stay isolated from the owner's shared sign-ins.
+pub fn is_isolated_session(session_id: &str) -> bool {
+    session_id.starts_with("bot:") || session_id.starts_with("profile:")
+}
+
+/// Canonical storage key for browser cookies and site data.
+/// All regular owner sessions share `"desk"`; bots (`bot:…`) and explicit profiles (`profile:…`) stay isolated.
+pub fn storage_session(session_id: &str) -> String {
+    let clean = sanitize_session_id(Some(session_id));
+    if is_isolated_session(&clean) {
+        clean
+    } else {
+        OWNER_SESSION.to_string()
+    }
+}
+
+/// The identifier of the `WKWebsiteDataStore` of a session: always the same 16 bytes, formatted as a v4 UUID.
+/// The sessions of the owner share one store (`desk`); bots (`bot:…`) and explicit profiles have their own.
 pub fn store_id_for_session(session_id: &str) -> [u8; 16] {
-    let digest = Sha256::digest(format!("desk2.native_browser.session.v1:{session_id}").as_bytes());
+    let digest = Sha256::digest(format!("desk2.native_browser.session.v1:{}", storage_session(session_id)).as_bytes());
     let mut id = [0u8; 16];
     id.copy_from_slice(&digest[..16]);
     id[6] = (id[6] & 0x0f) | 0x40;
     id[8] = (id[8] & 0x3f) | 0x80;
     id
+}
+
+/// Persistent browser data directory on Windows (WebView2) and Linux (WebKitGTK).
+/// Regular owner sessions share `native-browser/desk`; bots and explicit profiles stay isolated.
+pub fn data_dir_for_session(support: &Path, session_id: &str) -> PathBuf {
+    support
+        .join("native-browser")
+        .join(storage_session(session_id).replace(':', "_"))
+}
+
+static TOUCHED_STORES: OnceLock<Mutex<HashSet<[u8; 16]>>> = OnceLock::new();
+
+fn mark_store_touched(store_id: [u8; 16]) {
+    TOUCHED_STORES
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(store_id);
 }
 
 /// `lower`: a path on the disk, or an address with a scheme that is not for the web.
@@ -288,7 +365,7 @@ fn open_external_url(url: &str) {
 /// The signature of the Safari on this Mac, which has the same engine: sites turn away old and
 /// unknown browsers (Google refuses to sign in).
 #[cfg(target_os = "macos")]
-fn user_agent() -> &'static str {
+pub(crate) fn user_agent() -> &'static str {
     static AGENT: OnceLock<String> = OnceLock::new();
     AGENT.get_or_init(|| {
         let version = mac::safari_version().unwrap_or_else(|| "26.0".into());
@@ -314,6 +391,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
             loading: t.loading,
             failed: t.failed,
             agent: t.awake_until.is_some(),
+            extended: t.extended,
             zoom: t.zoom,
         })
         .collect();
@@ -329,6 +407,8 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
 fn emit_snapshot(app: &AppHandle) -> NativeBrowserSnapshot {
     let snap = snapshot_locked(&lock());
     let _ = app.emit_to("main", EVENT_STATE, snap.clone());
+    #[cfg(target_os = "macos")]
+    crate::browser_extensions::tabs_changed(app);
     snap
 }
 
@@ -399,20 +479,67 @@ struct NewTab<'a> {
     scripted: bool,
 }
 
-/// What WebKit gives for a window that a page opens. A page made from it has its `window.opener`.
-#[cfg(target_os = "macos")]
-type FromPage = mac::WindowConfig;
-#[cfg(not(target_os = "macos"))]
-type FromPage = std::convert::Infallible;
+/// What a new page is made from.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Made {
+    /// Nothing special.
+    Plain,
+    /// The same tab gets a new page, because extensions can be given to a page only when it is made.
+    Again(String),
+    /// What WebKit gives for a window that a page opens. A page made from it has its `window.opener`, and the engine
+    /// itself loads the address once the page is handed over to it.
+    #[cfg(target_os = "macos")]
+    FromPage(mac::WindowConfig),
+    /// A page of the extension with this id.
+    #[cfg(target_os = "macos")]
+    OfExtension(String, mac::WindowConfig),
+}
+
+/// Whose a new page is, and what can work on it.
+struct Kind {
+    by_agent: bool,
+    extended: bool,
+    extension: Option<String>,
+}
+
+impl Kind {
+    fn of(made: &Made, new: &NewTab) -> Self {
+        let before = |id: Option<&str>| id.and_then(|id| lock().find(id).cloned()).unwrap_or_default();
+        let plain = |by_agent: bool| {
+            let extended = crate::browser_extensions::supported() && (!by_agent || crate::browser_extensions::agents_have_them());
+            Self { by_agent, extended, extension: None }
+        };
+        match made {
+            // Everything in the browser of a bot is there for the bot.
+            Made::Plain => plain(new.agent || new.session.starts_with("bot:")),
+            Made::Again(id) => plain(before(Some(id)).by_agent),
+            // WebKit makes both pages the same way, so the new one is like the one that opens it.
+            #[cfg(target_os = "macos")]
+            Made::FromPage(_) => {
+                let opener = before(new.opener.as_deref());
+                Self { by_agent: opener.by_agent, extended: opener.extended, extension: opener.extension }
+            }
+            #[cfg(target_os = "macos")]
+            Made::OfExtension(id, _) => Self { by_agent: false, extended: true, extension: Some(id.clone()) },
+        }
+    }
+}
 
 fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     let url = normalize_url_or_search(new.url)?;
-    open_tab(app, new, url, None)
+    open_tab(app, new, url, Made::Plain)
 }
 
-/// With `from_page` the engine itself loads `url`, once the new page is handed over to it.
-fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>) -> Result<String, String> {
+fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String, String> {
     let blank = url.scheme() == "about";
+    let kind = Kind::of(&made, &new);
+    #[cfg(target_os = "macos")]
+    let from_page = matches!(made, Made::FromPage(_));
+    #[cfg(not(target_os = "macos"))]
+    let from_page = false;
+    let of_web = matches!(made, Made::Plain | Made::Again(_));
+    // Extensions do not work on a page that was there before them, so the first page waits.
+    let held = of_web && !blank && kind.extended && crate::browser_extensions::starting(app);
     let session = sanitize_session_id(Some(new.session));
     let window = app
         .get_window("main")
@@ -422,9 +549,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
         let mut st = lock();
         let n = st.next_id;
         st.next_id = st.next_id.saturating_add(1);
-        let tab_id = format!("t{n}");
         let label = format!("desk-browser-tab-{n}");
-        st.tabs.push(TabRecord {
+        let tab_id = if let Made::Again(id) = &made { id.clone() } else { format!("t{n}") };
+        let record = TabRecord {
             id: tab_id.clone(),
             label: label.clone(),
             session_id: session.clone(),
@@ -437,9 +564,24 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             opener: new.opener.clone(),
             scripted: new.scripted,
             awake_until: new.agent.then(|| Instant::now() + AWAKE),
+            by_agent: kind.by_agent,
+            extended: kind.extended,
+            extension: kind.extension.clone(),
+            held,
             ..Default::default()
-        });
-        if new.activate || !st.active_tab_by_session.contains_key(&session) {
+        };
+        match st.find_mut(&tab_id) {
+            // The tab stays where it is, and an agent goes on working in it.
+            Some(tab) => {
+                *tab = TabRecord { title: tab.title.clone(), page: tab.page, awake_until: tab.awake_until, awake_task: tab.awake_task, ..record };
+            }
+            None => st.tabs.push(record),
+        }
+        let keep_owner = new.agent
+            && st
+                .on_screen()
+                .is_some_and(|t| t.session_id == session && t.awake_until.is_none());
+        if (new.activate && !keep_owner) || !st.active_tab_by_session.contains_key(&session) {
             st.active_tab_by_session.insert(session.clone(), tab_id.clone());
         }
         if new.foreground {
@@ -456,18 +598,24 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     let tab_id_file = tab_id.clone();
     let session_file = session.clone();
 
-    let first = if from_page.is_some() { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
+    let store_id = store_id_for_session(&session);
+    mark_store_touched(store_id);
+
+    let later = held.then(|| url.clone());
+    let first = if from_page || held { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
+    let extended = kind.extended;
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
         // Never activate the app or steal focus on creation (wry defaults to focused: true).
         // Explicit user opens/activations focus the tab below via `focus_tab`.
         .focused(false)
-        .data_store_identifier(store_id_for_session(&session))
+        .data_store_identifier(store_id)
         .zoom_hotkeys_enabled(true)
         // Tauri keeps dropped files for the app by default, and the page never hears of them.
         .disable_drag_drop_handler()
         // Frames ask here too (ads, consent windows), so the address of the tab is not taken from it.
         .on_navigation(move |u| {
-            if is_allowed_in_webview(u) {
+            // WebKit itself says which pages of an extension a site may show in a frame.
+            if is_allowed_in_webview(u) || (extended && u.scheme() == crate::browser_extensions::SCHEME) {
                 true
             } else {
                 if should_open_externally(u) {
@@ -523,7 +671,7 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
                     if started {
                         tab.page += 1;
                     }
-                    if matches!(payload.url().scheme(), "http" | "https") {
+                    if matches!(payload.url().scheme(), "http" | "https" | crate::browser_extensions::SCHEME) {
                         tab.url = payload.url().to_string();
                         if started {
                             tab.title = title_from_url(payload.url());
@@ -533,6 +681,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             }
             if started {
                 watch_load(&app_load, &tab_id_load);
+            } else {
+                #[cfg(target_os = "macos")]
+                mac::promote_session_cookies_async(&app_load, store_id);
             }
             emit_snapshot(&app_load);
         })
@@ -553,7 +704,12 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     #[cfg(target_os = "macos")]
     {
         builder = builder.user_agent(user_agent());
-        if let Some(config) = from_page {
+        let config = match made {
+            Made::FromPage(config) | Made::OfExtension(_, config) => Some(config),
+            _ if extended => crate::browser_extensions::configuration(app, store_id),
+            _ => None,
+        };
+        if let Some(config) = config {
             builder = builder.with_webview_configuration(config.into_inner());
         }
     }
@@ -561,7 +717,6 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     // On a Mac `mac::watch_windows` answers instead.
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = from_page;
         let (app, session, opener) = (app.clone(), session.clone(), tab_id.clone());
         builder = builder.on_new_window(move |target_url, _features| {
             if matches!(target_url.scheme(), "http" | "https") {
@@ -583,11 +738,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
         });
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        let dir = crate::env::support_dir()
-            .join("native-browser")
-            .join(session.replace(':', "_"));
+        let dir = data_dir_for_session(&crate::env::support_dir(), &session);
         let _ = std::fs::create_dir_all(&dir);
         builder = builder.data_directory(dir);
     }
@@ -603,10 +756,17 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
     #[cfg(target_os = "macos")]
-    mac::watch_windows(app, &child, &tab_id);
+    {
+        mac::watch_windows(app, &child, &tab_id);
+        if extended {
+            crate::browser_extensions::opened(app, &child, &tab_id);
+        }
+    }
 
     apply_places(app);
-    if !blank {
+    if let Some(url) = later {
+        load_later(app, &tab_id, url);
+    } else if !blank {
         watch_load(app, &tab_id);
     }
     let opener_label = new.opener.as_deref().and_then(|id| lock().find(id).map(|t| t.label.clone()));
@@ -617,6 +777,26 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     }
     emit_snapshot(app);
     Ok(tab_id)
+}
+
+/// Opens `url` in a tab that is `held`, once the extensions run. Late ones do not keep the page away.
+fn load_later(app: &AppHandle, tab_id: &str, url: Url) {
+    let (app, id) = (app.clone(), tab_id.to_string());
+    std::thread::spawn(move || {
+        crate::browser_extensions::wait_for_start(Duration::from_secs(5));
+        let label = {
+            let mut st = lock();
+            // The person may have typed another address meanwhile.
+            let Some(tab) = st.find_mut(&id).filter(|t| t.held) else { return };
+            tab.held = false;
+            tab.label.clone()
+        };
+        // Tauri loads nothing for "about:blank", so this is the first page of the tab and "back" leads nowhere.
+        if let Some(view) = app.get_webview(&label) {
+            let _ = view.navigate(url);
+            watch_load(&app, &id);
+        }
+    });
 }
 
 fn focus_tab(page: &tauri::Webview) {
@@ -703,6 +883,7 @@ fn go(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), String> {
         tab.loading = true;
         tab.failed = false;
         tab.asked = true;
+        tab.held = false;
         tab.label.clone()
     };
     app.get_webview(&label)
@@ -723,6 +904,7 @@ pub(crate) fn address(tab_id: &str) -> Result<(String, String), String> {
 }
 
 /// Cookies for the whole session of a tab. A page opened after this has them.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn add_cookies(app: &AppHandle, tab_id: &str, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<(), String> {
     let label = lock().find(tab_id).map(|t| t.label.clone()).ok_or_else(no_tab)?;
     let view = app.get_webview(&label).ok_or_else(no_tab)?;
@@ -730,11 +912,13 @@ pub(crate) fn add_cookies(app: &AppHandle, tab_id: &str, cookies: Vec<tauri::web
 }
 
 /// Puts cookies into a session, also one without an open page. `fresh`: first goes everything that the sites of
-/// this session saved. Not on the main thread.
-pub fn fill_session(app: &AppHandle, session: &str, fresh: bool, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<(), String> {
+/// this session saved. Returns how many cookies macOS accepted. Not on the main thread.
+pub fn fill_session(app: &AppHandle, session: &str, fresh: bool, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<usize, String> {
     #[cfg(target_os = "macos")]
     {
-        mac::fill(app, store_id_for_session(session), fresh, cookies)
+        let store_id = store_id_for_session(session);
+        mark_store_touched(store_id);
+        mac::fill(app, store_id, fresh, cookies)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -743,13 +927,98 @@ pub fn fill_session(app: &AppHandle, session: &str, fresh: bool, cookies: Vec<ta
     }
 }
 
-/// Loads the open pages of a session again, for example after its sign-ins changed.
+/// Persists session-only cookies (without Expires / Max-Age) for all active browser stores before exit.
+/// Must be called on the main thread (e.g. from `RunEvent::Exit`).
+pub fn persist_session_cookies_on_exit() {
+    #[cfg(target_os = "macos")]
+    {
+        let stores: Vec<[u8; 16]> = TOUCHED_STORES
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .copied()
+            .collect();
+        mac::persist_session_cookies_on_exit(&stores);
+    }
+}
+
+/// Loads the open pages sharing `session`'s cookie store again, for example after its sign-ins changed.
 pub fn reload_session(app: &AppHandle, session: &str) {
-    let open: Vec<_> = lock().tabs.iter().filter(|t| t.session_id == session && t.url.starts_with("http")).map(|t| (t.id.clone(), t.url.clone())).collect();
+    let target_store = storage_session(session);
+    let open: Vec<_> = lock()
+        .tabs
+        .iter()
+        .filter(|t| storage_session(&t.session_id) == target_store && t.url.starts_with("http"))
+        .map(|t| (t.id.clone(), t.url.clone()))
+        .collect();
     for (id, url) in open {
         let _ = go(app, &id, &url);
     }
     emit_snapshot(app);
+}
+
+// ── For the extensions (browser_extensions.rs) ──────────────────────────────
+
+/// The pages with extensions, and the one of them that the person looks at.
+#[cfg(target_os = "macos")]
+pub(crate) fn extended_tabs() -> (Vec<Tab>, Option<String>) {
+    let st = lock();
+    let current = st.active(&st.active_session).filter(|t| t.extended).map(|t| t.id.clone());
+    (st.tabs.iter().filter(|t| t.extended).map(|t| st.tab(t)).collect(), current)
+}
+
+/// The extension that a page belongs to.
+#[cfg(target_os = "macos")]
+pub(crate) fn extension_of(tab_id: &str) -> Option<String> {
+    lock().find(tab_id)?.extension.clone()
+}
+
+/// Pages that agents opened get extensions, or lose them. Such a page loads again, because WebKit decides this
+/// only when a page is made.
+pub(crate) fn extend_agent_tabs(app: &AppHandle, on: bool) {
+    let other: Vec<TabRecord> = lock().tabs.iter().filter(|t| t.by_agent && t.extended != on && t.extension.is_none()).cloned().collect();
+    for old in other {
+        let Ok(url) = Url::parse(&old.url) else { continue };
+        #[cfg(target_os = "macos")]
+        {
+            mac::cancel_open_panels(app, &old.id);
+            crate::browser_extensions::closed(app, &old.id);
+        }
+        let new = NewTab { session: &old.session_id, url: &old.url, activate: false, foreground: false, agent: old.awake_until.is_some(), opener: old.opener.clone(), scripted: old.scripted };
+        // When the new page cannot be made, the tab closes: a page with the wrong extensions must not stay.
+        let _ = open_tab(app, new, url, Made::Again(old.id.clone()));
+        #[cfg(target_os = "macos")]
+        {
+            // On its own line: the lock must be free before the main thread is asked.
+            let awake = lock().find(&old.id).filter(|t| t.awake_task).map(|t| t.label.clone());
+            if let Some(label) = awake {
+                mac::watch_occlusion(app, &label, false);
+            }
+        }
+        if let Some(view) = app.get_webview(&old.label) {
+            let _ = view.close();
+        }
+        apply_places(app);
+        emit_snapshot(app);
+    }
+}
+
+/// An extension opens a page of the web, or with `own` one of its own. On the main thread the tab is there at once.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_for_extension(app: &AppHandle, url: &str, own: Option<(String, WindowConfig)>, front: bool) -> Result<String, String> {
+    let session = lock().active_session.clone();
+    let new = NewTab { session: &session, url, activate: front, foreground: front, agent: false, opener: None, scripted: false };
+    match own {
+        Some((id, config)) => open_tab(app, new, Url::parse(url).map_err(|e| e.to_string())?, Made::OfExtension(id, config)),
+        None => open_tab_internal(app, new),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn close_extension_tabs(app: &AppHandle, extension: &str) {
+    let own: Vec<String> = lock().tabs.iter().filter(|t| t.extension.as_deref() == Some(extension)).map(|t| t.id.clone()).collect();
+    own.iter().for_each(|id| close(app, id));
 }
 
 // ── For the agents (browser_tool.rs) ────────────────────────────────────────
@@ -768,21 +1037,8 @@ pub(crate) struct Tab {
 
 pub(crate) fn tabs(session: &str) -> Vec<Tab> {
     let st = lock();
-    let current = st.active_tab_by_session.get(session);
-    st.tabs
-        .iter()
-        .filter(|t| t.session_id == session)
-        .map(|t| Tab {
-            id: t.id.clone(),
-            url: t.url.clone(),
-            title: t.title.clone(),
-            page: t.page,
-            loading: t.loading,
-            failed: t.failed,
-            opener: t.opener.clone(),
-            current: current == Some(&t.id),
-        })
-        .collect()
+    // An extension's own page can be an open vault.
+    st.tabs.iter().filter(|t| t.session_id == session && !t.hidden_from_agents()).map(|t| st.tab(t)).collect()
 }
 
 /// A tab of `session` without changing which session is on screen.
@@ -796,7 +1052,21 @@ pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), S
     Ok(())
 }
 
-/// Make the tab the current one of its session, unless the person is actively typing in another tab on screen.
+/// Make the tab the current one of its session, unless the person is reading a page of their own
+/// or actively typing in another tab on screen. Never changes `active_session` or steals keyboard focus.
+pub(crate) fn follow(app: &AppHandle, tab_id: &str) -> Result<bool, String> {
+    let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
+    let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(app, l, false));
+    let moved = lock().follow(tab_id, screen_has_keys)?;
+    if moved {
+        apply_places(app);
+        emit_snapshot(app);
+    }
+    Ok(moved)
+}
+
+/// An extension brings a tab to the front, as the person chose in its popup. Not over a page they type in.
+#[cfg(target_os = "macos")]
 pub(crate) fn activate(app: &AppHandle, tab_id: &str) -> Result<(), String> {
     let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
     let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(app, l, false));
@@ -834,7 +1104,11 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
         removed
     };
     #[cfg(target_os = "macos")]
-    mac::cancel_open_panels(app, tab_id);
+    {
+        mac::promote_session_cookies_async(app, store_id_for_session(&removed.session_id));
+        mac::cancel_open_panels(app, tab_id);
+        crate::browser_extensions::closed(app, tab_id);
+    }
     if let Some(wv) = app.get_webview(&removed.label) {
         let _ = wv.close();
     }
@@ -842,9 +1116,30 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
     emit_snapshot(app);
 }
 
+/// Closes what agents opened in this session. Returns the ids of the tabs.
+pub(crate) fn close_of_agents(app: &AppHandle, session: &str) -> Vec<String> {
+    let ids: Vec<String> = lock().tabs.iter().filter(|t| t.session_id == session && t.by_agent).map(|t| t.id.clone()).collect();
+    ids.iter().for_each(|id| close(app, id));
+    ids
+}
+
+/// A bot is gone: its tabs and everything the sites kept in its browser go too. Not on the main thread.
+pub fn forget_bot(app: &AppHandle, bot: &str) -> Result<(), String> {
+    let session = sanitize_session_id(Some(&format!("bot:{bot}")));
+    let ids: Vec<String> = lock().tabs.iter().filter(|t| t.session_id == session).map(|t| t.id.clone()).collect();
+    ids.iter().for_each(|id| close(app, id));
+    #[cfg(target_os = "macos")]
+    return fill_session(app, &session, true, Vec::new()).map(drop);
+    #[cfg(not(target_os = "macos"))]
+    match std::fs::remove_dir_all(data_dir_for_session(&crate::env::support_dir(), &session)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Run a script and return the text it evaluates to.
 pub(crate) fn evaluate(app: &AppHandle, tab_id: &str, script: String, timeout: Duration) -> Result<String, String> {
-    let label = lock().find(tab_id).filter(|t| t.page > 0).map(|t| t.label.clone()).ok_or("The page is not open yet.")?;
+    let label = lock().find(tab_id).filter(|t| t.page > 0 && !t.hidden_from_agents()).map(|t| t.label.clone()).ok_or("The page is not open yet.")?;
     let wv = app.get_webview(&label).ok_or_else(no_tab)?;
     let (tx, rx) = mpsc::channel();
     wv.eval_with_callback(script, move |out| {
@@ -903,8 +1198,14 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
             }
             tokio::time::sleep(left).await;
         }
+        // Not the label from before: `extend_agent_tabs` gives a tab a new page.
         #[cfg(target_os = "macos")]
-        mac::watch_occlusion(&app, &label, true);
+        {
+            let label = lock().find(&id).map(|t| t.label.clone());
+            if let Some(label) = label {
+                mac::watch_occlusion(&app, &label, true);
+            }
+        }
         apply_places(&app);
         emit_snapshot(&app);
     });
@@ -914,7 +1215,7 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
 pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u8>, String> {
     #[cfg(target_os = "macos")]
     {
-        let label = lock().find(tab_id).map(|t| t.label.clone()).ok_or_else(no_tab)?;
+        let label = lock().find(tab_id).filter(|t| !t.hidden_from_agents()).map(|t| t.label.clone()).ok_or_else(no_tab)?;
         mac::picture(app, &label, width)
     }
     #[cfg(not(target_os = "macos"))]
@@ -927,6 +1228,8 @@ pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use mac::{OpenPanelDriver, OpenPanelRequest, set_open_panel_driver};
+#[cfg(target_os = "macos")]
+pub(crate) use mac::WindowConfig;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -1219,10 +1522,13 @@ mod mac {
         .unwrap_or(false)
     }
 
-    /// The `WKWebViewConfiguration` of a window that a page opens.
+    /// The `WKWebViewConfiguration` of a window that a page opens, or of a page with extensions.
     pub struct WindowConfig(Retained<AnyObject>);
 
     impl WindowConfig {
+        pub fn new(config: Retained<AnyObject>) -> Self {
+            Self(config)
+        }
         pub fn into_inner<T: Message>(self) -> Retained<T> {
             // SAFETY: Tauri asks for its type of the same class, which this always is.
             unsafe { Retained::cast_unchecked(self.0) }
@@ -1377,7 +1683,7 @@ mod mac {
             (t.session_id.clone(), t.awake_until.is_some())
         };
         let new = NewTab { session: &session, url: address, activate: true, foreground: false, agent, opener: Some(tab.into()), scripted };
-        let id = open_tab(app, new, url, Some(config)).ok()?;
+        let id = open_tab(app, new, url, Made::FromPage(config)).ok()?;
         let label = lock().find(&id)?.label.clone();
         let (tx, rx) = mpsc::channel();
         // On the main thread Tauri runs this at once.
@@ -1443,44 +1749,193 @@ mod mac {
     }
 
     thread_local! {
-        /// The stores that `fill` wrote to, one for a session at most. Only on the main thread.
+        /// The stores that `fill` wrote to, one for a store at most. Only on the main thread.
         static HELD: std::cell::RefCell<Vec<Retained<AnyObject>>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// The stores in the order they were emptied. What was read from one before that must not be written back.
+        static EMPTIED: RefCell<Vec<[u8; 16]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// How many times this store was emptied. Only on the main thread.
+    fn times_emptied(store_id: [u8; 16]) -> usize {
+        EMPTIED.with_borrow(|all| all.iter().filter(|id| **id == store_id).count())
+    }
+
+    unsafe fn store_for_id(store_id: [u8; 16]) -> Retained<AnyObject> {
+        unsafe {
+            let of_id: Bool = msg_send![class!(WKWebsiteDataStore), respondsToSelector: sel!(dataStoreForIdentifier:)];
+            let store: Retained<AnyObject> = if of_id.as_bool() {
+                msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: &*NSUUID::from_bytes(store_id)]
+            } else {
+                msg_send![class!(WKWebsiteDataStore), defaultDataStore]
+            };
+            HELD.with_borrow_mut(|held| {
+                if !held.iter().any(|one| Retained::as_ptr(one) == Retained::as_ptr(&store)) {
+                    held.push(store.clone());
+                }
+            });
+            store
+        }
+    }
+
+    /// Sets `cookies` into `jar` in bounded batches on the main thread so large profiles do not flood WebKit XPC.
+    unsafe fn set_cookies_batched(
+        jar: Retained<AnyObject>,
+        cookies: Rc<Vec<Retained<NSHTTPCookie>>>,
+        offset: usize,
+        go_on: Rc<dyn Fn() -> bool>,
+        done_all: Rc<dyn Fn()>,
+    ) {
+        const BATCH: usize = 64;
+        if offset >= cookies.len() || !go_on() {
+            done_all();
+            return;
+        }
+        let end = (offset + BATCH).min(cookies.len());
+        let left = Rc::new(Cell::new(end - offset));
+        for idx in offset..end {
+            let cookie = &cookies[idx];
+            let jar_next = jar.clone();
+            let cookies_next = cookies.clone();
+            let go_on_next = go_on.clone();
+            let done_next = done_all.clone();
+            let left_next = left.clone();
+            let one = RcBlock::new(move || {
+                let rem = left_next.get().saturating_sub(1);
+                left_next.set(rem);
+                if rem == 0 {
+                    // SAFETY: main thread, valid jar and cookies.
+                    unsafe {
+                        set_cookies_batched(jar_next.clone(), cookies_next.clone(), end, go_on_next.clone(), done_next.clone());
+                    }
+                }
+            });
+            // SAFETY: WKHTTPCookieStore::setCookie:completionHandler: on the main thread.
+            unsafe {
+                let _: () = msg_send![&*jar, setCookie: &**cookie, completionHandler: &*one];
+            }
+        }
+    }
+
+    /// Copies a session-only `NSHTTPCookie` into a persistent one expiring in `SESSION_COOKIE_TTL_SECS`.
+    unsafe fn persist_session_cookie(cookie: &AnyObject, expires_ts: f64) -> Option<Retained<NSHTTPCookie>> {
+        unsafe {
+            let session_only: Bool = msg_send![cookie, isSessionOnly];
+            if !session_only.as_bool() {
+                return None;
+            }
+            let props: Option<Retained<AnyObject>> = msg_send![cookie, properties];
+            let mutable: Retained<AnyObject> = msg_send![&*props?, mutableCopy];
+            let _: () = msg_send![&*mutable, removeObjectForKey: &*NSString::from_str("Discard")];
+            let exp = NSDate::dateWithTimeIntervalSince1970(expires_ts);
+            let _: () = msg_send![&*mutable, setObject: &*exp, forKey: &*NSString::from_str("Expires")];
+            msg_send![class!(NSHTTPCookie), cookieWithProperties: &*mutable]
+        }
+    }
+
+    fn future_session_expiry() -> f64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        now + SESSION_COOKIE_TTL_SECS
+    }
+
+    /// Promotes any session-only cookies in `store_id` on the main thread, invoking `on_done` when finished.
+    unsafe fn promote_store_on_main(store_id: [u8; 16], on_done: Rc<dyn Fn()>) {
+        unsafe {
+            let store = store_for_id(store_id);
+            let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
+            let jar_for_get = jar.clone();
+            let before = times_emptied(store_id);
+            let block = RcBlock::new(move |arr: *const AnyObject| {
+                if arr.is_null() {
+                    on_done();
+                    return;
+                }
+                let count: usize = msg_send![arr, count];
+                let expires_ts = future_session_expiry();
+                let mut promoted = Vec::new();
+                for i in 0..count {
+                    let item: Retained<AnyObject> = msg_send![arr, objectAtIndex: i];
+                    if let Some(next) = persist_session_cookie(&item, expires_ts) {
+                        promoted.push(next);
+                    }
+                }
+                if promoted.is_empty() {
+                    on_done();
+                } else {
+                    set_cookies_batched(
+                        jar_for_get.clone(),
+                        Rc::new(promoted),
+                        0,
+                        Rc::new(move || times_emptied(store_id) == before),
+                        on_done.clone(),
+                    );
+                }
+            });
+            let _: () = msg_send![&*jar, getAllCookies: &*block];
+        }
+    }
+
+    /// Non-blocking promotion of session-only cookies after page load or tab close.
+    pub fn promote_session_cookies_async(app: &AppHandle, store_id: [u8; 16]) {
+        let _ = app.run_on_main_thread(move || {
+            // SAFETY: runs on main thread.
+            unsafe {
+                promote_store_on_main(store_id, Rc::new(|| {}));
+            }
+        });
+    }
+
+    /// Main-thread synchronous flush of session-only cookies right before app exit.
+    pub fn persist_session_cookies_on_exit(stores: &[[u8; 16]]) {
+        if stores.is_empty() {
+            return;
+        }
+        let pending = Rc::new(Cell::new(stores.len()));
+        for &store_id in stores {
+            let pending_next = pending.clone();
+            // SAFETY: called on the main thread from RunEvent::Exit.
+            unsafe {
+                promote_store_on_main(
+                    store_id,
+                    Rc::new(move || pending_next.set(pending_next.get().saturating_sub(1))),
+                );
+            }
+        }
+        // Pump the main NSRunLoop briefly so WebKit's cookie callbacks finish before exit.
+        let deadline = Instant::now() + Duration::from_millis(800);
+        unsafe {
+            let run_loop: Retained<AnyObject> = msg_send![class!(NSRunLoop), currentRunLoop];
+            while pending.get() > 0 && Instant::now() < deadline {
+                let until: Retained<NSDate> = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02f64];
+                let _: () = msg_send![&*run_loop, runUntilDate: &*until];
+            }
+        }
     }
 
     /// See `fill_session`. Goes to the store itself, so it needs no page, and a cookie that macOS refuses is
     /// left out (the way over the page would end the whole app).
-    pub fn fill(app: &AppHandle, store: [u8; 16], fresh: bool, cookies: Vec<Cookie<'static>>) -> Result<(), String> {
-        // Some: how many cookies go in. None: one of them is in.
-        let (tx, rx) = mpsc::channel::<Option<usize>>();
+    pub fn fill(app: &AppHandle, store_id: [u8; 16], fresh: bool, cookies: Vec<Cookie<'static>>) -> Result<usize, String> {
+        let (tx, rx) = mpsc::channel::<usize>();
         app.run_on_main_thread(move || {
             // SAFETY: on the main thread; documented calls of WKWebsiteDataStore and WKHTTPCookieStore. WebKit copies the blocks.
             unsafe {
-                let of_id: Bool = msg_send![class!(WKWebsiteDataStore), respondsToSelector: sel!(dataStoreForIdentifier:)];
-                // The same choice as wry makes for the pages.
-                let store: Retained<AnyObject> = if of_id.as_bool() {
-                    msg_send![class!(WKWebsiteDataStore), dataStoreForIdentifier: &*NSUUID::from_bytes(store)]
-                } else {
-                    msg_send![class!(WKWebsiteDataStore), defaultDataStore]
-                };
+                let store = store_for_id(store_id);
                 let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
-                // Without a page nobody else holds the store, and WebKit drops new cookies together with it.
-                HELD.with_borrow_mut(|held| {
-                    if !held.iter().any(|one| Retained::as_ptr(one) == Retained::as_ptr(&store)) {
-                        held.push(store.clone());
-                    }
-                });
                 let put = RcBlock::new(move || {
                     let native: Vec<_> = cookies.iter().filter_map(native_cookie).collect();
-                    let _ = tx.send(Some(native.len()));
-                    for cookie in native {
-                        let tx = tx.clone();
-                        let done = RcBlock::new(move || {
-                            let _ = tx.send(None);
-                        });
-                        let _: () = msg_send![&*jar, setCookie: &*cookie, completionHandler: &*done];
-                    }
+                    let accepted = native.len();
+                    let tx_done = tx.clone();
+                    set_cookies_batched(
+                        jar.clone(),
+                        Rc::new(native),
+                        0,
+                        Rc::new(|| true),
+                        Rc::new(move || {
+                            let _ = tx_done.send(accepted);
+                        }),
+                    );
                 });
                 if fresh {
+                    EMPTIED.with_borrow_mut(|all| all.push(store_id));
                     let all: Retained<AnyObject> = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
                     let start = NSDate::dateWithTimeIntervalSince1970(0.0);
                     let _: () = msg_send![&*store, removeDataOfTypes: &*all, modifiedSince: &*start, completionHandler: &*put];
@@ -1490,16 +1945,8 @@ mod mac {
             }
         })
         .map_err(|e| e.to_string())?;
-        let end = Instant::now() + Duration::from_secs(60);
-        let (mut left, mut told) = (0isize, false);
-        while !told || left > 0 {
-            match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(Some(count)) => (left, told) = (left + count as isize, true),
-                Ok(None) => left -= 1,
-                Err(_) => return Err(tr!("Przeglądarka nie zapisała logowań na czas.", "The browser did not save the sign-ins in time.").into()),
-            }
-        }
-        Ok(())
+        rx.recv_timeout(Duration::from_secs(60))
+            .map_err(|_| tr!("Przeglądarka nie zapisała logowań na czas.", "The browser did not save the sign-ins in time.").into())
     }
 
     /// Runs `f` with the page's WKWebView on the main thread and waits for what it sends.
@@ -1593,6 +2040,15 @@ mod mac {
 
 // ── Commands of the UI ──────────────────────────────────────────────────────
 
+/// Select All in a frame of Desk's window that Desk's page cannot reach into, such as a mockup of an agent.
+#[tauri::command]
+pub fn native_select_all(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.clone().run_on_main_thread(move || crate::mac_keys::select_all(&app));
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 #[tauri::command]
 pub fn native_browser_state() -> NativeBrowserSnapshot {
     snapshot_locked(&lock())
@@ -1643,11 +2099,7 @@ pub fn native_browser_activate_tab(
 /// The chat of an agent is on screen and the agent opened this tab.
 #[tauri::command]
 pub fn native_browser_follow_tab(app: AppHandle, tab_id: String) -> Result<NativeBrowserSnapshot, String> {
-    let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
-    let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(&app, l, false));
-    if lock().follow(&tab_id, screen_has_keys)? {
-        apply_places(&app);
-    }
+    follow(&app, &tab_id)?;
     Ok(emit_snapshot(&app))
 }
 
@@ -1695,7 +2147,23 @@ pub fn native_browser_navigate(
     tab_id: String,
     url: String,
 ) -> Result<NativeBrowserSnapshot, String> {
+    let own = lock().find(&tab_id).filter(|t| t.extension.is_some()).map(|t| t.session_id.clone());
+    if let Some(session) = own {
+        // The page of an extension is made for it alone: a site gets a page of its own.
+        open_tab_internal(&app, NewTab { session: &session, url: &url, activate: true, foreground: true, agent: false, opener: None, scripted: false })?;
+        close(&app, &tab_id);
+        return Ok(emit_snapshot(&app));
+    }
     go(&app, &tab_id, &url)?;
+    let focus_label = {
+        let st = lock();
+        st.takes_keys(&tab_id, true, None, false)
+            .then(|| st.find(&tab_id).map(|t| t.label.clone()))
+            .flatten()
+    };
+    if let Some(wv) = focus_label.and_then(|label| app.get_webview(&label)) {
+        focus_tab(&wv);
+    }
     Ok(emit_snapshot(&app))
 }
 
@@ -1802,6 +2270,43 @@ mod tests {
         assert_ne!(bot_a, bot_b);
         assert_eq!(bot_a[6] >> 4, 4);
         assert_eq!(bot_a[8] >> 6, 2);
+    }
+
+    #[test]
+    fn regular_sessions_share_the_owner_store_while_bots_and_profiles_stay_isolated() {
+        let desk = store_id_for_session("desk");
+        assert_eq!(store_id_for_session("session-a"), desk);
+        assert_eq!(store_id_for_session("session:proj-claude-0"), desk);
+        assert_eq!(store_id_for_session("session:proj-claude-1"), desk);
+        assert_eq!(store_id_for_session("session:proj-lead"), desk);
+        assert_eq!(store_id_for_session("session:proj-worker-1"), desk);
+        assert_eq!(store_id_for_session("chat-42"), desk);
+        assert_eq!(store_id_for_session(""), desk);
+        assert_ne!(store_id_for_session("bot:helper"), desk);
+        assert_ne!(store_id_for_session("profile:work"), desk);
+        assert_ne!(store_id_for_session("bot:helper"), store_id_for_session("profile:work"));
+
+        let support = Path::new("/tmp/desk-support");
+        assert_eq!(data_dir_for_session(support, "desk"), support.join("native-browser").join("desk"));
+        assert_eq!(data_dir_for_session(support, "session-a"), support.join("native-browser").join("desk"));
+        assert_eq!(data_dir_for_session(support, "session:proj-claude-0"), support.join("native-browser").join("desk"));
+        assert_eq!(data_dir_for_session(support, "bot:helper"), support.join("native-browser").join("bot_helper"));
+        assert_eq!(data_dir_for_session(support, "profile:work"), support.join("native-browser").join("profile_work"));
+    }
+
+    #[test]
+    fn long_session_ids_stay_bounded_and_distinct() {
+        let base = "session:very-long-project-name-with-many-segments-for-testing-alpha";
+        let a = sanitize_session_id(Some(&format!("{base}-claude-0")));
+        let b = sanitize_session_id(Some(&format!("{base}-claude-1")));
+        assert_eq!(a.len(), 64);
+        assert_eq!(b.len(), 64);
+        assert!(a.starts_with("session:"));
+        assert!(b.starts_with("session:"));
+        assert_ne!(a, b);
+        assert_eq!(a, sanitize_session_id(Some(&format!("{base}-claude-0"))));
+        assert_eq!(store_id_for_session(&a), store_id_for_session("desk"));
+        assert_eq!(store_id_for_session(&b), store_id_for_session("desk"));
     }
 
     #[test]

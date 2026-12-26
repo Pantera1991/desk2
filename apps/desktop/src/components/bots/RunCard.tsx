@@ -1,14 +1,16 @@
-import { ChevronDown, ChevronRight, FileText, Info, RotateCw } from "lucide-react";
-import type { BotRun, ReportSection } from "@desk2/protocol";
+import { ChevronDown, MessageSquare, RotateCw } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
+import type { BotRun } from "@desk2/protocol";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { useTr } from "@/dc/useTr";
 import { plural } from "@/lib/answerParts";
-import { fmtRunTime, TRIGGER_LABELS } from "@/routes/automationsModel";
-import { CaseGroup, Case, CopyIcon, GROUP_ICONS, StateIcon } from "./reportParts";
-import { plainLine, readRun, runNotes, runTitle, runTrouble, type RunView } from "./runView";
+import { runHeader } from "@/lib/botMemory";
+import { fmtDuration, fmtRunTime, TRIGGER_LABELS } from "@/routes/automationsModel";
+import { CaseGroup, CopyIcon, StateIcon } from "./reportParts";
+import { readRun, runNotes, runTitle, runTrouble } from "./runView";
+import { wokeBy } from "./wakeWords";
 
-/** How much of a report without cases the card shows: whole sections up to this many characters. */
-const CARD_CHARS = 420;
+const GROUPS = ["urgent", "important", "info"] as const;
 
 /** Which tools were refused in a run without a person, and how to allow them. */
 export function RunDenied({ tools, fullAccess }: { tools: string; fullAccess: boolean }) {
@@ -23,95 +25,18 @@ export function RunDenied({ tools, fullAccess }: { tools: string; fullAccess: bo
   );
 }
 
-const clamped = (markdown: string) => markdown.length > 520 || markdown.split("\n").length > 10;
-
-/** A report without cases: its beginning in whole blocks, the rest as links into the reader. */
-function Document({ view, lead, sections, onRead }: { view: RunView; lead: string; sections: ReportSection[]; onRead: (section?: string) => void }) {
-  const tr = useTr();
-  const shown = [lead];
-  let used = lead.length;
-  let next = 0;
-  while (next < sections.length && used + sections[next].markdown.length <= CARD_CHARS) {
-    used += sections[next].markdown.length;
-    shown.push(sections[next++].markdown);
-  }
-  // A report that opens with a heading has no lead: then its first section, clamped.
-  if (!shown.join("").trim() && sections[next]) shown.push(sections[next++].markdown);
-  const rest = sections.slice(next).filter((s) => s.id);
-  const text = shown.join("\n\n").trim();
-  const short = clamped(text);
+/** The whole report, in the same order as the report view used to have. */
+function Report({ view, onDiscuss }: { view: ReturnType<typeof readRun>; onDiscuss: (what: string) => void }) {
+  const { report } = view;
   return (
     <>
-      {text && <div className={short ? "br-body br-clamp" : "br-body"}><RichMarkdown text={text} short /></div>}
-      {(rest.length > 0 || short) && (
-        <footer className="br-foot">
-          <button type="button" className="br-btn" onClick={() => onRead(undefined)}>
-            <FileText size={14} aria-hidden="true" />
-            {tr("Czytaj cały raport")}
-          </button>
-          {rest.length > 0 ? (
-            <span className="br-more">
-              <span>{tr("Dalej:")}</span>
-              {rest.map((s) => <button key={s.id} type="button" className="br-link" onClick={() => onRead(s.id)}>{s.name}</button>)}
-            </span>
-          ) : (
-            <span className="br-meta">{tr("około {n} min czytania").replace("{n}", String(view.report.minutes))}</span>
-          )}
-        </footer>
-      )}
-    </>
-  );
-}
-
-/** A report with cases: urgent ones whole, the rest a step away. */
-function Cases({ view, onRead, onDiscuss }: { view: RunView; onRead: (section?: string) => void; onDiscuss: (what: string) => void }) {
-  const tr = useTr();
-  const { lead, urgent, important, info, sections } = view.report;
-  const Important = GROUP_ICONS.important;
-  return (
-    <>
-      {lead && <div className="br-body"><RichMarkdown text={lead} short /></div>}
-      {urgent.length === 0 && <CaseGroup group="important" items={important} onDiscuss={onDiscuss} />}
-      <CaseGroup group="urgent" items={urgent} onDiscuss={onDiscuss} />
-      {urgent.length > 0 && important.length > 0 && (
-        <section className="br-group" data-group="important">
-          <h4>
-            <Important size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>{tr("Ważne")}</span>
-            <span className="br-count">{important.length}</span>
-          </h4>
-          <ul>
-            {important.map((c, i) => (
-              <li key={i}>
-                <button type="button" className="br-row" onClick={() => onRead("important")}>
-                  <span>{plainLine(c.title || c.text)}</span>
-                  <ChevronRight size={14} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
+      {report.lead && <div className="br-body"><RichMarkdown text={report.lead} short /></div>}
+      {GROUPS.map((group) => <CaseGroup key={group} group={group} items={report[group]} onDiscuss={onDiscuss} />)}
+      {report.sections.map((section, i) => (
+        <section key={section.id || `loose-${i}`} className="br-body br-section">
+          <RichMarkdown text={section.markdown} short />
         </section>
-      )}
-      {info.length > 0 && (
-        <details className="br-info">
-          <summary>
-            <Info size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>{tr("Do wiadomości")}</span>
-            <span className="br-count">{info.length}</span>
-            <ChevronDown size={14} className="br-chevron" aria-hidden="true" />
-          </summary>
-          <ul>{info.map((c, i) => <Case key={i} item={c} />)}</ul>
-        </details>
-      )}
-      <footer className="br-foot">
-        <button type="button" className="br-btn" onClick={() => onRead(undefined)}>
-          <FileText size={14} aria-hidden="true" />
-          {tr("Czytaj cały raport")}
-        </button>
-        <span className="br-more">
-          {sections.filter((s) => s.id).map((s) => <button key={s.id} type="button" className="br-link" onClick={() => onRead(s.id)}>{s.name}</button>)}
-        </span>
-      </footer>
+      ))}
     </>
   );
 }
@@ -123,16 +48,21 @@ export interface RunCardProps {
   fullAccess: boolean;
   onRun: () => void;
   onEdit: () => void;
-  /** Opens the reader, at a section or a group when given. */
-  onRead: (section?: string) => void;
   onDiscuss: (what: string) => void;
-  /** In the reader: nothing is cut short. */
-  full?: boolean;
+  onDiscussRun: () => void;
+  /** Scroll this card into view after the conversation has rendered it (increment to refocus). */
+  focus?: number;
 }
 
-/** A run of the bot in its conversation: its report to read, or why there is none and what to do about it. */
-export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onDiscuss, full = false }: RunCardProps) {
+/** A run of the bot in its conversation: the whole report, or why there is none and what to do about it. */
+export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onDiscuss, onDiscussRun, focus }: RunCardProps) {
   const tr = useTr();
+  const card = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    card.current?.scrollIntoView({ block: "start" });
+    card.current?.focus({ preventScroll: true });
+  }, [focus, run.id]);
   const view = readRun(run);
   const { state, report, text } = view;
   const title = runTitle(run, view, now, tr);
@@ -147,20 +77,18 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
   const partial = done ? (
     <section className="br-partial">
       <h4>{tr("Co bot zdążył zrobić")}</h4>
-      {full
-        ? <div className="br-body"><RichMarkdown text={done} short /></div>
-        : <Document view={view} lead={done} sections={[]} onRead={onRead} />}
+      <div className="br-body"><RichMarkdown text={done} short /></div>
     </section>
   ) : null;
 
   return (
-    <article className="br" data-run={run.id} data-state={state} aria-label={`${tr("Uruchomienie bota")}: ${title}`}>
+    <article ref={card} tabIndex={focus ? -1 : undefined} className="br" data-run={run.id} data-state={state} aria-label={`${tr("Uruchomienie bota")}: ${title}`}>
       <header className="br-head">
         <span className="br-sign" data-state={state}><StateIcon state={state} size={20} /></span>
         <div className="br-heading">
           <h3>{title}</h3>
           <p className="br-meta">
-            {tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
+            {wokeBy(run, tr) ?? tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
             {others > 0 && ` · ${tr("poza tym {n} {w}").replace("{n}", String(others)).replace("{w}", plural(others, tr("inna"), tr("inne"), tr("innych")))}`}
           </p>
         </div>
@@ -176,11 +104,10 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
       </header>
       {runNotes(run, view, now, tr).map((note) => <p key={note} className="br-note">{note}</p>)}
 
-      {(state === "urgent" || state === "important" || state === "calm") && <Cases view={view} onRead={onRead} onDiscuss={onDiscuss} />}
-      {(state === "report" || state === "quiet") && <Document view={view} lead={report.lead} sections={report.sections} onRead={onRead} />}
+      {written && <Report view={view} onDiscuss={onDiscuss} />}
 
       {state === "running" && (
-        <div className={text.answer && !full ? "br-body br-clamp" : "br-body"}>
+        <div className="br-body">
           {text.answer ? <RichMarkdown text={text.answer} short /> : <p>{tr("Raport pojawi się w tym miejscu, gdy bot skończy.")}</p>}
         </div>
       )}
@@ -229,6 +156,24 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
           </div>
           {partial}
         </>
+      )}
+
+      {written && (
+        <details className="br-tech">
+          <summary>{tr("Szczegóły przebiegu")}<ChevronDown size={14} className="br-chevron" aria-hidden="true" /></summary>
+          {runHeader(run.summary, run.status) && <p className="br-run-facts">{runHeader(run.summary, run.status)}</p>}
+          {run.endedMs && <p>{tr("Trwało")} {fmtDuration(run.endedMs - run.startedMs)}</p>}
+        </details>
+      )}
+
+      {text.answer && state !== "skipped" && (
+        <footer className="br-foot">
+          <button type="button" className="br-btn br-quiet" onClick={onDiscussRun}>
+            <MessageSquare size={14} aria-hidden="true" />
+            {tr("Omów w czacie")}
+          </button>
+          {!written && <CopyIcon text={text.answer} label="Kopiuj raport" />}
+        </footer>
       )}
     </article>
   );

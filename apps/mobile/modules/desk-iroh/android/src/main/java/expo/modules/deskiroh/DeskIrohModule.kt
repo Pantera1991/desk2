@@ -58,6 +58,7 @@ class DeskIrohModule : Module() {
     Function("setOpenChat") { chat: String? -> DeskKeepAliveService.openChat = chat }
     Function("noticesStopped") { appContext.reactContext?.let { LinkStore(it).stopped } ?: false }
     Function("keepAliveRunning") { DeskKeepAliveService.isRunning() }
+    Function("packageName") { appContext.reactContext?.packageName }
     Function("clearStop") { appContext.reactContext?.let { DeskKeepAliveService.clearStop(it) } }
     AsyncFunction("stopKeepAlive") {
       appContext.reactContext?.let { DeskKeepAliveService.stop(it) }

@@ -19,7 +19,7 @@ describe("a click on a system notification", () => {
     openChat("talk:c-9", show);
     expect([window.location.hash, takeLoose()]).toEqual(["#/rozmowa", "c-9"]);
     openChat("bot:b:1", show);
-    expect([window.location.hash, takeBot()]).toEqual(["#/bots", "b:1"]);
+    expect([window.location.hash, takeBot()]).toEqual(["#/bots", { id: "b:1", runId: undefined }]);
     openChat("flow:", show);
     expect(window.location.hash).toBe("#/workflow");
     for (const chat of ["disk:d1", "guardian:"]) {
@@ -28,6 +28,11 @@ describe("a click on a system notification", () => {
       expect(window.location.hash).toBe("#/sessions");
     }
     expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the run of an internal notice to its bot conversation", () => {
+    openChat("bot:bot-1", show, "run-42");
+    expect([window.location.hash, takeBot()]).toEqual(["#/bots", { id: "bot-1", runId: "run-42" }]);
   });
 
   it("opens the very workflow it is about, whatever its name", () => {

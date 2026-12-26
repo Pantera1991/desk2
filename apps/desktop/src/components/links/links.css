@@ -65,6 +65,54 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .profile-action{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--fg);font-size:13px;text-align:left}
 .profile-action:hover:not(:disabled){background:var(--elevated-2)}
 .profile-action svg{flex:none;color:var(--fg-muted)}
+/* Extensions: on the bar and in place of a page */
+.extension-button{padding:0;justify-content:center}
+.extension-button[aria-expanded="true"]{background:var(--elevated-2);color:var(--fg)}
+.extension-button[data-away] .extension-icon{opacity:.45}
+.extension-icon{width:30px;height:30px;flex:none;display:inline-grid;place-items:center;overflow:hidden;border-radius:8px;background:var(--elevated-2);color:var(--fg-muted)}
+.extension-icon[data-small]{width:20px;height:20px;border-radius:6px}
+.extension-icon img{width:100%;height:100%;object-fit:contain}
+.profile-row small.extension-whole{white-space:normal}
+.extension-who{display:flex;align-items:center;gap:12px}
+.extension-who h3:focus{outline:none}
+.extension-ok{color:var(--emerald)}
+.extension-warn{color:var(--amber)!important}
+.extension-part{margin:0;padding:0;color:var(--fg-muted);font-size:12px;font-weight:600}
+.extension-can{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
+.extension-can li{display:flex;align-items:flex-start;gap:10px}
+.extension-can svg{flex:none;margin-top:1px;color:var(--fg-muted)}
+.extension-can b,.extension-choice b,.extension-more b{display:block;color:var(--fg);font-size:13px;font-weight:500}
+.extension-can small,.extension-choice small,.extension-more small{display:block;color:var(--fg-muted);font-size:12px;overflow-wrap:anywhere}
+.extension-where{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;padding:0;border:0}
+.extension-where legend{margin-bottom:8px}
+.extension-choice{display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas);cursor:pointer}
+.extension-choice:has(:checked){border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.extension-choice input{flex:none;margin:2px 0 0;accent-color:var(--accent)}
+.extension-end{display:flex;justify-content:flex-end;gap:8px}
+.profile-card .extension-end button,.extension-quiet{min-height:28px;border-radius:6px;font-size:12px}
+.extension-quiet,.extension-remove{flex:none;padding:4px 12px;border:1px solid var(--hairline);color:var(--fg-muted)}
+.extension-quiet:hover:not(:disabled){background:var(--elevated-2);color:var(--fg)}
+.extension-remove{border-color:color-mix(in srgb,var(--rose) 45%,transparent);color:var(--rose)}
+.extension-remove:hover:not(:disabled){background:color-mix(in srgb,var(--rose) 12%,transparent)}
+.extension-end button:disabled,.extension-quiet:disabled{opacity:.5;cursor:default}
+.extension-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas)}
+.extension-row[data-open]{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.extension-row .switch{flex:none}
+.extension-row .switch:disabled{opacity:.5;cursor:default}
+.extension-name{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left}
+.extension-name>span:last-child{min-width:0}
+.extension-name strong{display:block;color:var(--fg);font-size:13px;font-weight:600}
+.extension-name small{display:block;color:var(--fg-muted);font-size:12px;overflow-wrap:anywhere}
+.extension-name small[data-bad]{color:var(--rose)}
+.extension-more{flex:1 0 100%;display:flex;flex-direction:column;gap:12px;padding:10px 0 4px;border-top:1px solid var(--hairline);color:var(--fg);font-size:13px}
+.extension-more>div:not(.extension-end){display:flex;align-items:center;gap:10px}
+.extension-more>div>span{flex:1;min-width:0}
+.extension-more p{margin:0}
+.extension-old{align-items:center;text-align:center}
+.extension-old .extension-icon{width:44px;height:44px;border-radius:12px}
+.extension-old .profile-head,.extension-old .profile-head p,.extension-old .profile-note{text-align:center}
+.extension-old .profile-use{min-height:28px;border-radius:6px;font-size:12px}
+.extension-old .profile-action{justify-content:center}
 .page-failed{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;margin:auto;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
 .page-failed svg{color:var(--fg-subtle)}
 .page-failed h2{margin:4px 0 0;color:var(--fg);font-size:14px;font-weight:600}

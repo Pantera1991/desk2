@@ -89,7 +89,7 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
         Action::Choices => Ok(choices(app)),
         Action::NewSession { project, agent, branch, task, account } => new_session(app, project, agent, branch, task, account),
         Action::RunBot { id } => {
-            crate::automations_run_now(app.clone(), app.state(), app.state(), id)?;
+            crate::automations_run_now(app.clone(), app.state(), app.state(), id, None)?;
             done()
         }
         Action::Usage => Ok(usage(app)),

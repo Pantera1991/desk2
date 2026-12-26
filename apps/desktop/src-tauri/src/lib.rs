@@ -64,11 +64,13 @@ pub mod lenses;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
-mod mac_keys;
+#[doc(hidden)]
+pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod native;
+pub mod browser_extensions;
 pub mod browser_tool;
 pub mod native_browser;
 pub mod stage;
@@ -1782,6 +1784,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
+    browser_tool::session_closed(handle, &slug);
     Ok(())
 }
 
@@ -2361,6 +2364,9 @@ struct BotListItem {
     bot: automations::Bot,
     #[serde(skip_serializing_if = "Option::is_none")]
     webhook_url: Option<String>,
+    /// How it sleeps, for a bot that things can wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wakes: Option<automations::wakes::View>,
 }
 
 #[tauri::command]
@@ -2372,7 +2378,8 @@ fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotList
         .into_iter()
         .map(|bot| {
             let webhook_url = a.0.webhook_url(&bot.id);
-            BotListItem { bot, webhook_url }
+            let wakes = a.0.wake_view(&bot);
+            BotListItem { bot, webhook_url, wakes }
         })
         .collect())
 }
@@ -2400,12 +2407,23 @@ fn automations_update(
 
 #[tauri::command]
 fn automations_delete(
+    handle: AppHandle,
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
 ) -> Result<(), String> {
+    delete_bot(a, lock, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = agent_browser::bring::forget_bot(&handle, &id) {
+            eprintln!("the browser of a deleted bot was not emptied: {err}");
+        }
+    });
+    Ok(())
+}
+
+fn delete_bot(a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
     lock.require_unlocked()?;
-    a.0.delete(&id)
+    a.0.delete(id)
 }
 
 #[tauri::command]
@@ -2426,6 +2444,7 @@ fn automations_run_now(
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
+    run: Option<String>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
@@ -2433,11 +2452,48 @@ fn automations_run_now(
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(err) = engine.run_blocking(&id, "manual", false) {
+        if let Err(err) = engine.run_now(&id, run) {
             let _ = handle.emit_to("main", "automations://error", err);
         }
     });
     Ok(())
+}
+
+/// Wakes a bot now with what waits for it. `sample`: a try on the newest file.
+#[tauri::command]
+fn automations_wake(
+    handle: AppHandle,
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    sample: bool,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    if !a.0.list().iter().any(|b| b.id == id) {
+        return Err("no such bot".into());
+    }
+    let engine = a.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = if sample { engine.wake_try(&id) } else { engine.wake_now(&id, None) } {
+            let _ = handle.emit_to("main", "automations://error", err);
+        }
+    });
+    Ok(())
+}
+
+/// The sources of all bots are read now, also those that wait after an error.
+#[tauri::command]
+fn automations_look(a: State<automations::AppAutomations>, lock: State<lock::Lock>) -> Result<(), String> {
+    unlocked(&lock)?;
+    a.0.look_again();
+    Ok(())
+}
+
+/// How often the files of the last week would have woken a bot. Only counts, before the owner saves the choice.
+#[tauri::command]
+async fn automations_week(lock: State<'_, lock::Lock>, folder: String, glob: String, added: bool) -> Result<usize, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || automations::folder::week(&folder, &glob, added)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3993,14 +4049,16 @@ pub(crate) fn known_project_paths(
 
 /// While locked only Edit remains: no Hide, Minimize, Full Screen or Quit
 /// that could take the window off screen.
-pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
+pub fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
     if locked {
         let edit =
             Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::copy(app, None)?])?;
         return Menu::with_items(app, &[&edit]);
     }
-    // No "Close Window" (⌘W toggles the preview) and no Select All / Undo, which
-    // would act on the page instead of the focused terminal.
+    // No "Close Window" (⌘W toggles the preview). Edit includes Undo/Redo/Select All so
+    // standard macOS shortcuts work in native browser pages, address bars and inputs;
+    // terminals intercept ⌘A (term.selectAll) and ⌘Z/⇧⌘Z in liveTerminal.ts so they
+    // never act on Desk's outer DOM.
     let app_menu = Submenu::with_items(
         app,
         "desk",
@@ -4020,9 +4078,13 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
         "Edit",
         true,
         &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -4034,7 +4096,48 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &window])
+    let built = Menu::with_items(app, &[&app_menu, &edit, &window])?;
+    #[cfg(target_os = "macos")]
+    fix_mac_redo_shortcut(app);
+    Ok(built)
+}
+
+/// muda sets `PredefinedMenuItem::redo` with lowercase `"z"` + Command|Shift, which fails to
+/// match real macOS Cmd+Shift+Z `NSEvent`s (`charactersIgnoringModifiers == "Z"`).
+/// Patch the live `NSMenuItem` to uppercase `"Z"` on the next main-loop turn after Tauri installs `NSApp.mainMenu`.
+#[cfg(target_os = "macos")]
+pub(crate) fn fix_mac_redo_shortcut(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app.run_on_main_thread(|| {
+            use objc2::rc::Retained;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send, sel};
+            use objc2_app_kit::NSEventModifierFlags;
+            use objc2_foundation::NSString;
+            unsafe {
+                let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let Some(main_menu): Option<Retained<AnyObject>> = msg_send![&*ns_app, mainMenu] else { return };
+                let top_items: Retained<AnyObject> = msg_send![&*main_menu, itemArray];
+                let top_count: usize = msg_send![&*top_items, count];
+                for i in 0..top_count {
+                    let top: Retained<AnyObject> = msg_send![&*top_items, objectAtIndex: i];
+                    let Some(sub): Option<Retained<AnyObject>> = msg_send![&*top, submenu] else { continue };
+                    let sub_items: Retained<AnyObject> = msg_send![&*sub, itemArray];
+                    let sub_count: usize = msg_send![&*sub_items, count];
+                    for j in 0..sub_count {
+                        let item: Retained<AnyObject> = msg_send![&*sub_items, objectAtIndex: j];
+                        let action: Option<objc2::runtime::Sel> = msg_send![&*item, action];
+                        if action == Some(sel!(redo:)) {
+                            let _: () = msg_send![&*item, setKeyEquivalent: &*NSString::from_str("Z")];
+                            let mask = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
+                            let _: () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+                        }
+                    }
+                }
+            }
+        });
+    });
 }
 
 /// Does Desk's page start now? The window of a single session shows the same app
@@ -4645,7 +4748,17 @@ pub fn run() {
             agent_browser::bring::browser_profiles,
             agent_browser::bring::browser_profile_use,
             agent_browser::bring::browser_sign_out,
+            browser_extensions::browser_extensions,
+            browser_extensions::browser_extension_add,
+            browser_extensions::browser_extension_set,
+            browser_extensions::browser_extension_remove,
+            browser_extensions::browser_extension_retry,
+            browser_extensions::browser_extension_folder,
+            browser_extensions::browser_extension_popup,
+            browser_extensions::browser_extension_answer,
+            browser_extensions::browser_extension_open,
             native_browser::native_browser_state,
+            native_browser::native_select_all,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
             native_browser::native_browser_follow_tab,
@@ -4819,6 +4932,9 @@ pub fn run() {
             automations_delete,
             automations_pause,
             automations_run_now,
+            automations_wake,
+            automations_look,
+            automations_week,
             automations_runs,
             automations_templates,
             automations_channels,
@@ -4941,6 +5057,7 @@ pub fn run() {
                 api.prevent_exit();
             }
             if let RunEvent::Exit = event {
+                native_browser::persist_session_cookies_on_exit();
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
                 agent_calls::talk::hang_up_all(handle);
                 #[cfg(feature = "voice")]
@@ -5507,6 +5624,15 @@ mod acl_tests {
             "browser_profiles",
             "browser_profile_use",
             "browser_sign_out",
+            "browser_extensions",
+            "browser_extension_add",
+            "browser_extension_set",
+            "browser_extension_remove",
+            "browser_extension_retry",
+            "browser_extension_folder",
+            "browser_extension_popup",
+            "browser_extension_answer",
+            "browser_extension_open",
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",
@@ -5565,6 +5691,9 @@ mod acl_tests {
             "review_undo",
             "review_untracked_diff",
             "automations_workspace",
+            "automations_wake",
+            "automations_look",
+            "automations_week",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);
@@ -5743,7 +5872,7 @@ mod automations_lock_tests {
         edited.name = "Updated notes".into();
         super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
         assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
-        super::automations_delete(app.state(), app.state(), bot.id).unwrap();
+        super::delete_bot(app.state(), app.state(), &bot.id).unwrap();
         assert!(super::automations_list(app.state()).unwrap().is_empty());
         let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
         assert!(reloaded.list().is_empty());
@@ -5812,7 +5941,7 @@ mod automations_lock_tests {
             super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
-            super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()
+            super::delete_bot(app.state(), app.state(), &bot.id).unwrap_err()
         ));
 
         // Nothing was mutated while locked.

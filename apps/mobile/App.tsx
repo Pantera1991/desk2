@@ -1184,7 +1184,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
               onEnableNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(true); }}
             />
           }
-          ntfy={applePush ? null : ntfy} computer={name}
+          ntfy={applePush ? null : ntfy} computer={name} androidPackage={transport.packageName?.()}
           onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}
         />

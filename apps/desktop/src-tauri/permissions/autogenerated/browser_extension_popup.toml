@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-extension-popup"
+description = "Enables the browser_extension_popup command without any pre-configured scope."
+commands.allow = ["browser_extension_popup"]
+
+[[permission]]
+identifier = "deny-browser-extension-popup"
+description = "Denies the browser_extension_popup command without any pre-configured scope."
+commands.deny = ["browser_extension_popup"]

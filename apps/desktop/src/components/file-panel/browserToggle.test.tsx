@@ -19,10 +19,10 @@ vi.mock("@/routes/artifacts/ArtifactViewer", () => ({ ArtifactPanel: () => <asid
 let root: Root;
 let host: HTMLDivElement;
 const wait = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
-const draw = async (path = "/p/one") => {
+const draw = async (path = "/p/one", sessionKey = "one") => {
   await act(async () => root.render(
     <QueryClientProvider client={new QueryClient()}>
-      <FilePanelLayout sessionKey="one" root={path} tile="one"><textarea /></FilePanelLayout>
+      <FilePanelLayout sessionKey={sessionKey} root={path} tile={sessionKey}><textarea /></FilePanelLayout>
     </QueryClientProvider>,
   ));
   await wait();
@@ -47,6 +47,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => {
+    for (const session of [...linkState().open]) closeBeside(session);
     closeBeside();
     closeArtifact();
     root.unmount();
@@ -103,4 +104,23 @@ it("names the shortcut that is set, and does nothing while Desk is locked", asyn
   await draw();
   expect(named("Pokaż przeglądarkę")!.disabled).toBe(true);
   expect(linkState().open.size).toBe(0);
+});
+
+it("keeps browser open state separate for two sessions in the same project", async () => {
+  await draw("/p/same", "proj-claude-0");
+  await click("Pokaż przeglądarkę");
+  expect(pane()).not.toBeNull();
+  expect([...linkState().open]).toEqual(["session:proj-claude-0"]);
+
+  // Switching to a second session in the same project keeps its own browser closed.
+  await draw("/p/same", "proj-claude-1");
+  expect(pane()).toBeNull();
+  await click("Pokaż przeglądarkę");
+  expect([...linkState().open]).toEqual(["session:proj-claude-0", "session:proj-claude-1"]);
+
+  // Closing the second session's browser leaves the first session's browser open.
+  await click("Schowaj przeglądarkę");
+  expect([...linkState().open]).toEqual(["session:proj-claude-0"]);
+  await draw("/p/same", "proj-claude-0");
+  expect(pane()).not.toBeNull();
 });

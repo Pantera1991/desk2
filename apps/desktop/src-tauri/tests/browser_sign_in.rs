@@ -34,7 +34,7 @@ mod mac {
     /// One window, almost all of it beside the screen. Says every change of its tabs; ends when its input closes.
     pub fn app() {
         let address = std::env::var(ADDRESS).unwrap();
-        let mut app = tauri::Builder::default().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         // "away": on no screen at all, like the window of a Desk that works in the background.
         let left = if address.ends_with("?away") { -6000.0 } else { -898.0 };
@@ -69,11 +69,19 @@ mod mac {
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
-        app.run(|_, _| {});
+        app.run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                pages::persist_session_cookies_on_exit();
+            }
+        });
+    }
+
+    fn open_in_session(app: &AppHandle, session: &str, address: &str) {
+        pages::native_browser_open_tab(app.clone(), Some(session.into()), Some(address.into()), Some(true)).unwrap();
     }
 
     fn open(app: &AppHandle, address: &str) {
-        pages::native_browser_open_tab(app.clone(), Some(SESSION.into()), Some(address.into()), Some(true)).unwrap();
+        open_in_session(app, SESSION, address);
     }
 
     /// What a case tells its app to do.
@@ -84,12 +92,31 @@ mod mac {
         };
         match line.split_once(' ').unwrap_or((line, "")) {
             ("open", address) => open(app, address),
+            ("open_in", rest) => {
+                let (sess, address) = rest.split_once(' ').unwrap();
+                open_in_session(app, sess, address);
+            }
             ("close", _) => pages::native_browser_state().tabs.into_iter().for_each(|tab| drop(pages::native_browser_close_tab(app.clone(), tab.id))),
             // The sign-ins of a profile. One cookie has no name, which macOS does not accept.
-            ("add", _) => pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap(),
+            ("add", _) => {
+                let _ = pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap();
+            }
+            // "Sign out" just after a tab was closed, while Desk reads its cookies without a date to keep them.
+            ("out", wait) => {
+                let undated = Cookie::build(("undated", "1")).domain("127.0.0.1").path("/").build();
+                let _ = pages::fill_session(app, SESSION, false, vec![undated]).unwrap();
+                obey(app, "close");
+                let (late, wait) = (app.clone(), Duration::from_micros(wait.parse().unwrap()));
+                std::thread::spawn(move || {
+                    std::thread::sleep(wait);
+                    let _ = late.run_on_main_thread(pages::persist_session_cookies_on_exit);
+                });
+                let _ = pages::fill_session(app, SESSION, true, Vec::new()).unwrap();
+                println!("signed out");
+            }
             // Another profile, which is not signed in to the shop.
             ("switch", _) => {
-                pages::fill_session(app, SESSION, true, vec![cookie("undated")]).unwrap();
+                let _ = pages::fill_session(app, SESSION, true, vec![cookie("undated")]).unwrap();
                 pages::reload_session(app, SESSION);
             }
             other => panic!("{other:?}"),
@@ -163,10 +190,10 @@ mod mac {
                 "",
                 format!("<script>{say} say('window has an opener: ' + !!opener); if (opener) {{ opener.postMessage('token', '{shop}'); setTimeout(() => close(), 100); }}</script>"),
             ),
-            "/session" if query == "token" => ("Set-Cookie: signed=1; Path=/; Max-Age=9999999; HttpOnly\r\nSet-Cookie: undated=1; Path=/; HttpOnly\r\n", String::new()),
+            "/session" if query == "token" => ("Set-Cookie: signed=1; Path=/; Max-Age=9999999; HttpOnly\r\nSet-Cookie: undated=1; Path=/; HttpOnly\r\n", format!("<script>{say} say('given')</script>")),
             "/home" => {
                 log.add(format!("home, signed in: {}, undated: {}", has("signed"), has("undated")));
-                ("", "<title>home</title>home".into())
+                ("", format!("<title>home</title>home<script>{say} say('page reads: ' + document.cookie)</script>"))
             }
             "/say" => {
                 log.add(query.replace("%20", " "));
@@ -325,8 +352,51 @@ mod mac {
         assert!(home.path().join("Library/WebKit/app.desk.trial").exists(), "WebKit did not take it for an app");
     }
 
+    /// Signing in once in one regular session (including session-only cookies) works in every other
+    /// regular session and after restarting Desk, while bot sessions remain isolated.
+    fn login_shared_across_sessions_and_persists_session_cookies() {
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let shop = format!("http://127.0.0.1:{port}");
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open_in session-alpha {shop}/shop?window")], "home, signed in: true, undated: true");
+        // Another regular session sees the same sign-in immediately, including the undated session cookie.
+        visit(&mut app, &log, &[&format!("open_in session-beta {shop}/home")], "home, signed in: true, undated: true");
+        // A bot session stays completely isolated.
+        visit(&mut app, &log, &[&format!("open_in bot:helper {shop}/home")], "home, signed in: false, undated: false");
+        app.quit();
+
+        // After restart, both persistent and session-only cookies survive in every regular session.
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open_in desk {shop}/home")], "home, signed in: true, undated: true");
+        visit(&mut app, &log, &[&format!("open_in session-gamma {shop}/home")], "home, signed in: true, undated: true");
+        visit(&mut app, &log, &[&format!("open_in bot:helper {shop}/home")], "home, signed in: false, undated: false");
+        app.quit();
+        // Kept for longer, but still not for the scripts of the page.
+        assert!(log.all().iter().all(|l| !l.starts_with("page reads: ") || l.trim_end() == "page reads:"), "a script reads the sign-in");
+    }
+
+    /// Signing out while Desk keeps the cookies without a date for its next start: none of them comes back, not
+    /// even after that start.
+    fn signing_out_is_final() {
+        const OUT: &str = "home, signed in: false, undated: false";
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let shop = format!("http://127.0.0.1:{port}");
+        let mut app = Running::start(home.path(), "", &log);
+        for round in 0..40 {
+            visit(&mut app, &log, &[&format!("open {shop}/session?token")], "given");
+            visit(&mut app, &log, &[&format!("out {}", round * 250)], "signed out");
+            visit(&mut app, &log, &[&format!("open {shop}/home")], OUT);
+        }
+        app.quit();
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open {shop}/home")], OUT);
+        app.quit();
+    }
+
     pub fn run() {
-        let cases: [(&str, fn()); 7] = [
+        let cases: [(&str, fn()); 9] = [
             ("the sign-ins of a profile", a_profile_signs_in),
             ("an update of the app", an_update_keeps_the_sign_in),
             ("a Desk window on no screen", || signs_in("away")),
@@ -334,6 +404,8 @@ mod mac {
             ("an empty window that gets its address later", || signs_in("blank")),
             ("a window without a size", || signs_in("tab")),
             ("a link", a_link_stays_open),
+            ("shared login across sessions and restart with session cookies", login_shared_across_sessions_and_persists_session_cookies),
+            ("signing out", signing_out_is_final),
         ];
         let running = cases.map(|(name, case)| (name, std::thread::spawn(case)));
         let failed = running.into_iter().map(|(name, case)| (name, case.join().is_ok())).inspect(|(name, ok)| eprintln!("{name}: {}", if *ok { "ok" } else { "FAILED" })).filter(|(_, ok)| !ok).count();

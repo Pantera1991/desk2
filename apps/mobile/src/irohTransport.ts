@@ -30,6 +30,7 @@ export interface IrohNative {
   setOpenChat?(chat: string | null): void;
   noticesStopped?(): boolean;
   keepAliveRunning?(): boolean;
+  packageName?(): string | null;
   clearStop?(): void;
   startCallAudio?(handle: number, callId: string, speaker: boolean): Promise<boolean>;
   setCallAudioSpeaker?(speaker: boolean): void;
@@ -209,6 +210,11 @@ export class IrohTransport implements DeskTransport {
   /** Android: whether the keep-alive background service is currently running. */
   keepAliveRunning(): boolean | undefined {
     return this.native.keepAliveRunning?.();
+  }
+
+  /** Android: application id of the running APK. */
+  packageName(): string | null | undefined {
+    return this.native.packageName?.();
   }
 
   /** The user has decided what happens after the stop; the next `keepAlive` counts again. */

@@ -24,7 +24,7 @@ use tauri::webview::cookie::{Cookie, time::OffsetDateTime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 /// A sign-in without a date ends when the browser closes, but Chrome had kept it on the disk. It lives this long in Desk.
-const UNDATED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub(super) const UNDATED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// Which profile a browser session uses.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -51,6 +51,8 @@ pub(crate) struct Profiles {
     supported: bool,
     profiles: Vec<Choice>,
     used: Option<Used>,
+    /// True when a command (`browser_profile_use` / `browser_sign_out`) completed; false on query or cancel.
+    changed: bool,
 }
 
 fn state_path(support: &Path) -> PathBuf {
@@ -61,28 +63,56 @@ fn all_used(support: &Path) -> BTreeMap<String, Used> {
     fs::read(state_path(support)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
+fn used_for(all: &BTreeMap<String, Used>, session: &str) -> Option<Used> {
+    let key = native_browser::storage_session(session);
+    all.get(&key)
+        .or_else(|| all.get(session))
+        .or_else(|| {
+            (!native_browser::is_isolated_session(&key))
+                .then(|| {
+                    all.iter()
+                        .filter(|(k, _)| !native_browser::is_isolated_session(k))
+                        .max_by_key(|(_, u)| u.at)
+                        .map(|(_, u)| u)
+                })
+                .flatten()
+        })
+        .cloned()
+}
+
 fn save_used(support: &Path, session: &str, used: Option<Used>) -> Result<(), String> {
+    let key = native_browser::storage_session(session);
     let dir = ensure_agent_browser_path(support, &[]).map_err(|e| e.to_string())?;
     with_store_lock(&dir, "used-profiles.lock", || {
         let mut all = all_used(support);
         match used {
-            Some(used) => all.insert(session.to_string(), used),
-            None => all.remove(session),
-        };
+            Some(used) => {
+                all.insert(key.clone(), used);
+            }
+            None => {
+                all.remove(&key);
+                if !native_browser::is_isolated_session(&key) {
+                    // Clearing the shared owner browser clears legacy non-isolated labels too.
+                    all.retain(|k, _| native_browser::is_isolated_session(k));
+                }
+            }
+        }
         write_atomic(&state_path(support), &serde_json::to_vec(&all).map_err(|e| e.to_string())?)
     })
 }
 
-fn state(session: &str) -> Profiles {
+fn state(session: &str, changed: bool) -> Profiles {
     let supported = cfg!(target_os = "macos");
     let sources = if supported { discover_sources(&env::home()) } else { Vec::new() };
+    let all = all_used(&env::support_dir());
     Profiles {
         supported,
         profiles: sources
             .into_iter()
             .map(|s| Choice { source_id: s.source_id, name: s.name, email: s.email, browser_name: s.browser_name })
             .collect(),
-        used: all_used(&env::support_dir()).remove(session),
+        used: used_for(&all, session),
+        changed,
     }
 }
 
@@ -191,11 +221,18 @@ fn read(support: &Path, browser: Browser, profile: &Path) -> Result<Vec<Cookie<'
     Ok(all.iter().filter_map(cookie).collect())
 }
 
-fn dated(mut cookies: Vec<Cookie<'static>>, now: OffsetDateTime) -> Vec<Cookie<'static>> {
-    for cookie in cookies.iter_mut().filter(|c| c.expires_datetime().is_none()) {
-        cookie.set_expires(now + UNDATED);
-    }
+/// Drops already-expired cookies and gives undated session cookies a persistent lifetime.
+pub(super) fn active_dated(cookies: Vec<Cookie<'static>>, now: OffsetDateTime) -> Vec<Cookie<'static>> {
     cookies
+        .into_iter()
+        .filter(|c| c.expires_datetime().is_none_or(|at| at > now))
+        .map(|mut c| {
+            if c.expires_datetime().is_none() {
+                c.set_expires(now + UNDATED);
+            }
+            c
+        })
+        .collect()
 }
 
 fn find(source_id: &str) -> Result<(SourceRecord, Browser), String> {
@@ -210,59 +247,102 @@ fn agreed(app: &AppHandle, question: String) -> bool {
     app.dialog().message(question).buttons(MessageDialogButtons::OkCancel).blocking_show()
 }
 
-fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<(), String> {
+fn switch_question(session: &str, name: &str) -> String {
+    let key = native_browser::storage_session(session);
+    if native_browser::is_isolated_session(&key) {
+        tr!(
+            format!("Przejść na profil {name}? Ten bot wyloguje się ze stron w swojej przeglądarce i weźmie logowania z tego profilu."),
+            format!("Switch to the profile {name}? This bot signs out of the sites in its browser and takes the sign-ins of this profile.")
+        )
+    } else {
+        tr!(
+            format!("Przejść na profil {name}? Desk wyloguje się ze stron we wszystkich zwykłych sesjach przeglądarki (boty zachowają swoje) i weźmie logowania z tego profilu."),
+            format!("Switch to the profile {name}? Desk signs out of sites across all regular browser sessions (bots keep theirs) and takes the sign-ins of this profile.")
+        )
+    }
+}
+
+fn sign_out_question(session: &str) -> String {
+    let key = native_browser::storage_session(session);
+    if native_browser::is_isolated_session(&key) {
+        tr!(
+            "Wylogować tego bota ze wszystkich stron w jego przeglądarce? Twoje logowania w Desku i Chrome zostaną bez zmian.",
+            "Sign this bot out of all sites in its browser? Your sign-ins in Desk and Chrome stay unchanged."
+        )
+        .into()
+    } else {
+        tr!(
+            "Wylogować Deska ze wszystkich stron we wszystkich zwykłych sesjach przeglądarki? Boty zachowają swoje logowania, a w Chrome nic się nie zmieni.",
+            "Sign Desk out of all sites across all regular browser sessions? Bots keep their own sign-ins, and nothing changes in Chrome."
+        )
+        .into()
+    }
+}
+
+fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<bool, String> {
     let _turn = turn()?;
     let support = env::support_dir();
     let (source, browser) = find(source_id)?;
     // Sign-ins of two people must not mix, so another profile starts with an empty browser.
-    let other = all_used(&support).remove(session).is_some_and(|used| used.source_id != source_id);
+    let other = used_for(&all_used(&support), session).is_some_and(|used| used.source_id != source_id);
     let name = &source.name;
-    if other
-        && !agreed(app, tr!(
-            format!("Przejść na profil {name}? Desk wyloguje się ze stron, na których jest teraz, i weźmie logowania z tego profilu."),
-            format!("Switch to the profile {name}? Desk signs out of the sites it is signed in to now and takes the sign-ins of this profile.")
-        ))
-    {
-        return Ok(());
+    if other && !agreed(app, switch_question(session, name)) {
+        return Ok(false);
     }
-    let cookies = read(&support, browser, &source.source_dir.join(&source.folder))?;
+    let raw_cookies = read(&support, browser, &source.source_dir.join(&source.folder))?;
+    let cookies = active_dated(raw_cookies, OffsetDateTime::now_utc());
     if cookies.is_empty() {
         return Err(tr!(
-            format!("W profilu {name} nie ma zapisanych logowań."),
-            format!("The profile {name} has no saved sign-ins.")
+            format!("W profilu {name} nie ma aktywnych logowań (brak ciasteczek albo wszystkie wygasły)."),
+            format!("The profile {name} has no active sign-ins (no cookies or all expired).")
         ));
     }
-    native_browser::fill_session(app, session, other, dated(cookies, OffsetDateTime::now_utc()))?;
+    let stored = native_browser::fill_session(app, session, other, cookies)?;
+    if stored == 0 {
+        return Err(tr!(
+            format!("Przeglądarka Deska nie mogła zapisać logowań z profilu {name}."),
+            format!("Desk's browser could not save the sign-ins from profile {name}.")
+        ));
+    }
     save_used(&support, session, Some(Used { source_id: source.source_id, name: source.name, at: now_ms() }))?;
     native_browser::reload_session(app, session);
-    Ok(())
+    Ok(true)
 }
 
-fn sign_out(app: &AppHandle, session: &str) -> Result<(), String> {
+fn sign_out(app: &AppHandle, session: &str) -> Result<bool, String> {
     let _turn = turn()?;
-    if !agreed(app, tr!(
-        "Wylogować Deska ze wszystkich stron w tej przeglądarce? W Chrome nic się nie zmieni.",
-        "Sign Desk out of all sites in this browser? Nothing changes in Chrome."
-    ).into()) {
-        return Ok(());
+    if !agreed(app, sign_out_question(session)) {
+        return Ok(false);
     }
     let support = env::support_dir();
     login::forget(&support, session)?;
-    native_browser::fill_session(app, session, true, Vec::new())?;
+    let _ = native_browser::fill_session(app, session, true, Vec::new())?;
     save_used(&support, session, None)?;
     native_browser::reload_session(app, session);
-    Ok(())
+    Ok(true)
 }
 
-async fn then_state(session: String, act: impl FnOnce(&str) -> Result<(), String> + Send + 'static) -> Result<Profiles, String> {
+/// A bot was deleted: its sign-ins go too, with the folder of its sign-in window and the name of its profile.
+pub(crate) fn forget_bot(app: &AppHandle, bot: &str) -> Result<(), String> {
+    let support = env::support_dir();
+    let session = native_browser::sanitize_session_id(Some(&format!("bot:{bot}")));
+    // Each on its own: a sign-in window that is open elsewhere must not keep the sign-ins of this bot.
+    let steps = [native_browser::forget_bot(app, bot), login::forget(&support, &session), save_used(&support, &session, None)];
+    let failed: Vec<String> = steps.into_iter().filter_map(Result::err).collect();
+    if failed.is_empty() { Ok(()) } else { Err(failed.join(" ")) }
+}
+
+async fn then_state(session: String, act: impl FnOnce(&str) -> Result<bool, String> + Send + 'static) -> Result<Profiles, String> {
     let session = native_browser::sanitize_session_id(Some(&session));
-    tauri::async_runtime::spawn_blocking(move || act(&session).map(|()| state(&session))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || act(&session).map(|changed| state(&session, changed)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The profiles of the browsers on this computer, and the one this browser session uses.
 #[tauri::command]
 pub(crate) async fn browser_profiles(session_id: String) -> Result<Profiles, String> {
-    then_state(session_id, |_| Ok(())).await
+    then_state(session_id, |_| Ok(false)).await
 }
 
 /// Takes the sign-ins of a profile, for the first time or again.
@@ -317,22 +397,51 @@ mod tests {
     }
 
     #[test]
-    fn each_browser_session_remembers_its_own_profile() {
+    fn regular_sessions_share_the_owner_profile_and_bots_stay_isolated() {
         let t = tempdir().unwrap();
-        let used = |name: &str| Used { source_id: format!("chrome:1:{name}"), name: name.into(), at: 5 };
-        save_used(t.path(), "desk", Some(used("Jan"))).unwrap();
-        save_used(t.path(), "bot:a", Some(used("Praca"))).unwrap();
-        save_used(t.path(), "desk", None).unwrap();
-        assert_eq!(all_used(t.path()), BTreeMap::from([("bot:a".to_string(), used("Praca"))]));
+        let used = |name: &str, at: u64| Used { source_id: format!("chrome:1:{name}"), name: name.into(), at };
+        save_used(t.path(), "session-alpha", Some(used("Jan", 5))).unwrap();
+        save_used(t.path(), "bot:a", Some(used("Praca", 6))).unwrap();
+        let all = all_used(t.path());
+        assert_eq!(used_for(&all, "desk"), Some(used("Jan", 5)));
+        assert_eq!(used_for(&all, "session-beta"), Some(used("Jan", 5)));
+        assert_eq!(used_for(&all, "bot:a"), Some(used("Praca", 6)));
+        assert_eq!(used_for(&all, "bot:b"), None);
+        save_used(t.path(), "session-beta", None).unwrap();
+        assert_eq!(all_used(t.path()), BTreeMap::from([("bot:a".to_string(), used("Praca", 6))]));
     }
 
     #[test]
-    fn a_sign_in_without_a_date_gets_one_and_the_others_keep_theirs() {
+    fn sign_out_and_switch_prompts_clarify_shared_owner_scope_vs_bot_scope() {
+        let owner_out = sign_out_question("session-1");
+        let bot_out = sign_out_question("bot:helper");
+        assert!(owner_out.contains("wszystkich zwykłych sesjach") || owner_out.contains("all regular browser sessions"));
+        assert!(bot_out.contains("bota") || bot_out.contains("this bot"));
+        let owner_sw = switch_question("session-1", "Test");
+        let bot_sw = switch_question("bot:helper", "Test");
+        assert!(owner_sw.contains("wszystkich zwykłych sesjach") || owner_sw.contains("all regular browser sessions"));
+        assert!(bot_sw.contains("bot"));
+    }
+
+    #[test]
+    fn a_sign_in_without_a_date_gets_one_expired_ones_are_dropped_and_valid_ones_keep_theirs() {
         let now = OffsetDateTime::from_unix_timestamp(1_000).unwrap();
-        let date = OffsetDateTime::from_unix_timestamp(9_000).unwrap();
-        let out = dated(vec![Cookie::new("a", "1"), Cookie::build(("b", "2")).expires(date).build()], now);
+        let future = OffsetDateTime::from_unix_timestamp(9_000).unwrap();
+        let past = OffsetDateTime::from_unix_timestamp(500).unwrap();
+        let out = active_dated(
+            vec![
+                Cookie::new("a", "1"),
+                Cookie::build(("b", "2")).expires(future).build(),
+                Cookie::build(("expired", "0")).expires(past).build(),
+            ],
+            now,
+        );
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].name(), "a");
         assert_eq!(out[0].expires_datetime(), Some(now + UNDATED));
-        assert_eq!(out[1].expires_datetime(), Some(date));
+        assert_eq!(out[1].name(), "b");
+        assert_eq!(out[1].expires_datetime(), Some(future));
+        assert!(active_dated(vec![Cookie::build(("old", "0")).expires(past).build()], now).is_empty());
     }
 
     /// Needs Chrome or Brave. Runs hidden, on a site of this test and with a made-up profile of this test.
