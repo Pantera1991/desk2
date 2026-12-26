@@ -286,4 +286,62 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={oldProof} />));
     expect(host.querySelector(".dw")?.classList.contains("dw-enter")).toBe(false);
   });
+
+  it("never remounts a loaded image or an expanded card across tile hide, window minimize, and response end", async () => {
+    const cid = `chat-stable-${++chatCounter}`;
+    const cmdRunning: ToolBlock = {
+      kind: "tool",
+      id: "cmd-stable",
+      name: "Bash",
+      input: '{"command":"pnpm test"}',
+      status: "running",
+      output: "wszystkie testy działają",
+    };
+    const imgText = "Zobacz wynik ![wykres](https://example.com/chart.png)";
+    await draw([cmdRunning, { kind: "text", text: "Zobacz wynik" }], { chatId: cid, view: "normal", running: true });
+    await draw([cmdRunning, { kind: "text", text: imgText }], { chatId: cid, view: "normal", running: true });
+
+    // User opens the remote image and expands the command card.
+    const showImgBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Pokaż obraz"));
+    expect(showImgBtn).toBeTruthy();
+    await act(async () => showImgBtn!.click());
+    const imgEl = host.querySelector("img");
+    expect(imgEl).toBeTruthy();
+
+    const cardBtn = host.querySelector("button.cx-head") as HTMLButtonElement;
+    expect(cardBtn.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => cardBtn.click());
+    expect(cardBtn.getAttribute("aria-expanded")).toBe("true");
+    const outEl = host.querySelector(".cx-out");
+    const cardEl = host.querySelector(".cx-card");
+    expect(outEl).toBeTruthy();
+    expect(cardEl).toBeTruthy();
+
+    // Hide tile (another chat becomes the only visible one), then minimize and restore window, then return to tile.
+    let stopOther = () => {};
+    await act(async () => { stopOther = registerVisibleChat("other-visible-pane"); });
+    const hiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+
+    // While hidden, DOM nodes remain mounted and expanded.
+    expect(host.querySelector("img")).toBe(imgEl);
+    expect(host.querySelector(".cx-out")).toBe(outEl);
+    expect(host.querySelector(".cx-card")).toBe(cardEl);
+
+    // Restore window and tile, then finish the response.
+    if (hiddenDesc) Object.defineProperty(document, "hidden", hiddenDesc);
+    else Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { stopOther(); });
+
+    const cmdDone: ToolBlock = { ...cmdRunning, status: "ok", ms: 900 };
+    await draw([cmdDone, { kind: "text", text: imgText }], { chatId: cid, view: "normal", running: false });
+
+    // Exact same DOM elements: nothing remounted, image stays loaded, card stays expanded.
+    expect(host.querySelector("img")).toBe(imgEl);
+    expect(host.querySelector(".cx-out")).toBe(outEl);
+    expect(host.querySelector(".cx-card")).toBe(cardEl);
+    expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
+  });
 });

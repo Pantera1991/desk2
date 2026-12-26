@@ -1,10 +1,12 @@
 import type { PhoneTurn } from '@desk2/protocol';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '../testing/hookRuntime';
 
 const env = vi.hoisted(() => {
   const starts: unknown[] = [];
   const loops: unknown[] = [];
+  const loopStops: number[] = [];
   const scrollCalls: unknown[] = [];
   class FakeValue {
     v: number;
@@ -15,6 +17,7 @@ const env = vi.hoisted(() => {
   return {
     starts,
     loops,
+    loopStops,
     scrollCalls,
     motionActive: true,
     names: (...all: string[]) => Object.fromEntries(all.map((n) => [n, n])),
@@ -42,7 +45,7 @@ vi.mock('react-native', () => ({
     sequence: (items: unknown[]) => items,
     loop: (item: unknown) => ({
       start: () => env.loops.push(item),
-      stop: () => {},
+      stop: () => env.loopStops.push(1),
     }),
   },
 }));
@@ -58,6 +61,7 @@ vi.mock('./BotFace', () => env.names('BotFace'));
 vi.mock('./ui', () => ({ C: {}, ICON: {}, FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
 
 import { ChatScreen, type ChatView } from './ChatScreen';
+import { Markdown } from './Markdown';
 import { MotionEnter, MotionPulse, motionTokens } from './motion';
 import { words } from './words';
 
@@ -69,6 +73,7 @@ let shown: ReturnType<typeof mount>;
 beforeEach(() => {
   env.starts.length = 0;
   env.loops.length = 0;
+  env.loopStops.length = 0;
   env.scrollCalls.length = 0;
   env.motionActive = true;
 });
@@ -96,12 +101,80 @@ describe('mobile chat motion', () => {
     env.starts.length = 0;
     env.loops.length = 0;
     shown = mount(() => <MotionEnter active={false}><MotionPulse active={false}>Hi</MotionPulse></MotionEnter>);
-    expect(shown.all('Animated.View')).toHaveLength(0);
     expect(env.starts).toHaveLength(0);
     expect(env.loops).toHaveLength(0);
   });
 
-  it('does not animate existing turns when opening an old conversation, but animates a newly added live turn', () => {
+  it('never remounts children when active toggles true -> false -> true on MotionEnter and MotionPulse', () => {
+    let enterMounts = 0;
+    let pulseMounts = 0;
+    function EnterProbe() {
+      useEffect(() => { enterMounts += 1; }, []);
+      return null;
+    }
+    function PulseProbe() {
+      useEffect(() => { pulseMounts += 1; }, []);
+      return null;
+    }
+    let active = true;
+    shown = mount(() => (
+      <MotionEnter active={active}>
+        <EnterProbe />
+        <MotionPulse active={active}>
+          <PulseProbe />
+        </MotionPulse>
+      </MotionEnter>
+    ));
+    expect(shown.all('Animated.View')).toHaveLength(2);
+    expect(enterMounts).toBe(1);
+    expect(pulseMounts).toBe(1);
+    expect(env.starts).toHaveLength(1);
+    expect(env.loops).toHaveLength(1);
+
+    // Background / end of motion: wrapper stays Animated.View, probes do NOT remount, pulse stops cleanly.
+    active = false;
+    expect(shown.all('Animated.View')).toHaveLength(2);
+    expect(enterMounts).toBe(1);
+    expect(pulseMounts).toBe(1);
+    expect(env.loopStops).toHaveLength(1);
+
+    // Foreground again: still no remounts and MotionEnter does NOT replay its entrance.
+    active = true;
+    expect(shown.all('Animated.View')).toHaveLength(2);
+    expect(enterMounts).toBe(1);
+    expect(pulseMounts).toBe(1);
+    expect(env.starts).toHaveLength(1);
+    expect(env.loops).toHaveLength(2);
+  });
+
+  it('keeps a freshly streamed picture loaded when the response ends and across background/foreground', () => {
+    let text = 'Opening paragraph';
+    let streaming = true;
+    shown = mount(() => <Markdown w={w} text={text} onCopy={vi.fn(async () => true)} streaming={streaming} />);
+    expect(shown.all('Animated.View')).toHaveLength(0);
+
+    // A fresh picture block arrives while streaming: wrapped in MotionEnter.
+    text = 'Opening paragraph\n\n![Cake](https://example.com/cake.png)';
+    expect(shown.all('Animated.View')).toHaveLength(1);
+    // Tap to load the picture.
+    shown.press(`Cake, ${w.conv.showPicture}`).onPress();
+    expect(shown.all('Image')).toHaveLength(1);
+
+    // Response finishes: streaming becomes false, wrapper stays Animated.View and loaded Image stays visible.
+    streaming = false;
+    expect(shown.all('Animated.View')).toHaveLength(1);
+    expect(shown.all('Image')).toHaveLength(1);
+
+    // App goes to background and returns: loaded Image STILL stays visible (never remounted).
+    env.motionActive = false;
+    expect(shown.all('Animated.View')).toHaveLength(1);
+    expect(shown.all('Image')).toHaveLength(1);
+    env.motionActive = true;
+    expect(shown.all('Animated.View')).toHaveLength(1);
+    expect(shown.all('Image')).toHaveLength(1);
+  });
+
+  it('does not animate existing turns or scroll animated when opening an old conversation', () => {
     let view: ChatView = {
       agent: 'claude', title: 'Bakery', turns: [turn({ started: at(11, 0) }), turn({ started: at(11, 5) })],
       busy: false, cut: false, model: 'Model', effort: 'high', message: null, waiting: [], traces: [],
@@ -109,9 +182,15 @@ describe('mobile chat motion', () => {
     shown = mount(() => (
       <ChatScreen w={w} locale="en" now={at(12, 0)} chat={view} ask={null} answering={false} terminalHint={false} composer={null} reported={() => false} {...spies()} />
     ));
-    expect(shown.all('ScrollView')).toHaveLength(1);
+    const scroll = shown.all('ScrollView')[0];
+    scroll.props.ref.current = { scrollToEnd: (o: unknown) => env.scrollCalls.push(o) };
     expect(env.starts).toHaveLength(0);
     expect(env.loops).toHaveLength(0);
+
+    // Initial layout and content size jump directly to the end without animation.
+    scroll.props.onLayout();
+    scroll.props.onContentSizeChange();
+    expect(env.scrollCalls).toEqual([{ animated: false }, { animated: false }]);
 
     // A brand new live turn arrives after mount: now native-driver entrance runs.
     view = { ...view, busy: true, turns: [...view.turns, turn({ user: 'Next', started: at(12, 0), ended: undefined, blocks: [{ kind: 'text', text: 'Working' }] })] };
@@ -120,7 +199,7 @@ describe('mobile chat motion', () => {
     expect(env.starts.every((c) => (c as { useNativeDriver?: boolean }).useNativeDriver === true)).toBe(true);
   });
 
-  it('preserves scroll position when the reader scrolled up and shows the to-end button', () => {
+  it('keeps following when content jumps by 400px with mid-layout onScroll, and stops only on user scroll', () => {
     const view: ChatView = {
       agent: 'claude', title: 'Bakery', turns: [turn({ started: at(11, 0) })],
       busy: true, cut: false, model: 'Model', effort: 'high', message: null, waiting: [], traces: [],
@@ -129,19 +208,35 @@ describe('mobile chat motion', () => {
       <ChatScreen w={w} locale="en" now={at(12, 0)} chat={view} ask={null} answering={false} terminalHint={false} composer={null} reported={() => false} {...spies()} />
     ));
     const scroll = shown.all('ScrollView')[0];
-    // Attach mock scrollToEnd to the ScrollView ref
-    if (scroll.props.ref) scroll.props.ref.current = { scrollToEnd: (o: unknown) => env.scrollCalls.push(o) };
+    scroll.props.ref.current = { scrollToEnd: (o: unknown) => env.scrollCalls.push(o) };
 
-    // Reader scrolls up 400px above bottom: atEnd becomes false, "toEnd" appears.
-    scroll.props.onScroll({ nativeEvent: { contentSize: { height: 1200 }, contentOffset: { y: 200 }, layoutMeasurement: { height: 600 } } });
+    // A 400px block arrives and native fires onScroll before programmatic jump lands (no user drag):
+    // must stay attached to bottom, must NOT flash "toEnd", and next onContentSizeChange still follows without animation.
+    scroll.props.onScroll({ nativeEvent: { contentSize: { height: 1600 }, contentOffset: { y: 600 }, layoutMeasurement: { height: 600 } } });
+    expect(shown.labels()).not.toContain(w.conv.toEnd);
+    scroll.props.onContentSizeChange();
+    expect(env.scrollCalls).toEqual([{ animated: false }]);
+
+    // Now the human drags up 400px above bottom: atEnd becomes false and "toEnd" appears.
+    env.scrollCalls.length = 0;
+    const upEvent = { nativeEvent: { contentSize: { height: 1600 }, contentOffset: { y: 600 }, layoutMeasurement: { height: 600 } } };
+    scroll.props.onScrollBeginDrag();
+    scroll.props.onScroll(upEvent);
+    scroll.props.onScrollEndDrag(upEvent);
     expect(shown.labels()).toContain(w.conv.toEnd);
 
     // Growing content must NOT pull the reader back down.
     scroll.props.onContentSizeChange();
     expect(env.scrollCalls).toHaveLength(0);
 
-    // Tapping "toEnd" glides back to the bottom with native animated flag.
+    // Tapping "toEnd" glides back to the bottom with animation when motion is enabled.
     shown.press(w.conv.toEnd).onPress();
     expect(env.scrollCalls).toEqual([{ animated: true }]);
+
+    // An intermediate onScroll during that glide (no drag) must NOT detach following again.
+    scroll.props.onScroll(upEvent);
+    expect(shown.labels()).not.toContain(w.conv.toEnd);
+    scroll.props.onContentSizeChange();
+    expect(env.scrollCalls).toEqual([{ animated: true }, { animated: false }]);
   });
 });
