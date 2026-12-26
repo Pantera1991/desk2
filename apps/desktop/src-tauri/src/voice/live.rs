@@ -22,7 +22,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Arc, Mutex,
 };
 use std::time::Duration;
@@ -548,48 +548,29 @@ pub(super) fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, hom
 pub(super) struct VoiceMeter {
     wanted: Arc<AtomicBool>,
     over: Arc<AtomicBool>,
-    level_milli: Arc<AtomicU32>,
 }
 
 impl VoiceMeter {
     pub(super) fn start(app: &AppHandle) -> Self {
-        let meter = Self {
-            wanted: Arc::new(AtomicBool::new(false)),
-            over: Arc::new(AtomicBool::new(false)),
-            level_milli: Arc::new(AtomicU32::new(0)),
-        };
+        let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
         // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
         if !cfg!(target_os = "linux") {
-            let (app, wanted, over, level_milli) = (
-                app.clone(),
-                meter.wanted.clone(),
-                meter.over.clone(),
-                meter.level_milli.clone(),
-            );
+            let (app, wanted, over) = (app.clone(), meter.wanted.clone(), meter.over.clone());
             let _ = std::thread::Builder::new()
                 .name("voice-live-meter".into())
-                .spawn(move || Self::run(&app, &wanted, &over, &level_milli));
+                .spawn(move || Self::run(&app, &wanted, &over));
         }
         meter
     }
 
     /// Off while muted: then the microphone must really be closed.
     pub(super) fn listen(&self, on: bool) {
-        if !on {
-            self.level_milli.store(0, Ordering::Release);
-        }
         self.wanted.store(on, Ordering::Release);
     }
 
-    /// Latest normalized loudness 0.0..=1.0, used for barge-in while TTS plays.
-    pub(super) fn level(&self) -> f32 {
-        self.level_milli.load(Ordering::Acquire) as f32 / 1000.0
-    }
-
-    fn run(app: &AppHandle, wanted: &AtomicBool, over: &AtomicBool, level_milli: &AtomicU32) {
+    fn run(app: &AppHandle, wanted: &AtomicBool, over: &AtomicBool) {
         while !over.load(Ordering::Acquire) {
             if !wanted.load(Ordering::Acquire) {
-                level_milli.store(0, Ordering::Release);
                 std::thread::sleep(Duration::from_millis(60));
                 continue;
             }
@@ -614,9 +595,7 @@ impl VoiceMeter {
                 let now = std::time::Instant::now();
                 if now >= next {
                     next = now + Duration::from_millis(50);
-                    let (lvl, payload) = loudness_and_event(&block);
-                    level_milli.store((lvl * 1000.0).round() as u32, Ordering::Release);
-                    crate::freefall::emit_ui(app, "voice://level", payload);
+                    crate::freefall::emit_ui(app, "voice://level", loudness(&block));
                 }
             }
         }
@@ -630,33 +609,9 @@ impl Drop for VoiceMeter {
 }
 
 /// `VoiceLevelEvent`: an ordinary voice near the Mac comes to about 0.08 RMS.
-fn loudness_and_event(block: &[f32]) -> (f32, Value) {
-    let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len().max(1) as f32).sqrt();
-    let level = (rms / 0.08).clamp(0.0, 1.0);
-    (level, json!({ "level": level, "rms": rms, "muted": false }))
-}
-
-#[cfg(test)]
 fn loudness(block: &[f32]) -> Value {
-    loudness_and_event(block).1
-}
-
-/// Triggers barge-in in Claude PTY fallback when the user speaks loudly over Desk's TTS.
-fn should_pty_barge_in(speaking_for: Duration, level: f32, hot_frames: &mut u8) -> bool {
-    const GRACE: Duration = Duration::from_millis(350);
-    const THRESHOLD: f32 = 0.35;
-    const MIN_FRAMES: u8 = 3;
-    if speaking_for < GRACE || !level.is_finite() || level < THRESHOLD {
-        *hot_frames = 0;
-        return false;
-    }
-    *hot_frames = hot_frames.saturating_add(1);
-    if *hot_frames >= MIN_FRAMES {
-        *hot_frames = 0;
-        true
-    } else {
-        false
-    }
+    let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len().max(1) as f32).sqrt();
+    json!({ "level": (rms / 0.08).clamp(0.0, 1.0), "rms": rms, "muted": false })
 }
 
 fn run_pty_voice(
@@ -1182,8 +1137,6 @@ fn run_pty_voice(
     let mut claude_released_at: Option<std::time::Instant> = None;
     let mut claude_sent_at: Option<std::time::Instant> = None;
     let mut claude_was_speaking = false;
-    let mut claude_speaking_since: Option<std::time::Instant> = None;
-    let mut claude_barge_hot: u8 = 0;
     let mut claude_resume_mic_at: Option<std::time::Instant> = None;
     let mut claude_slash_fallback_sent = false;
     let poll_interval = if kind == PtyVoiceKind::Claude {
@@ -1214,34 +1167,13 @@ fn run_pty_voice(
         }
         if kind == PtyVoiceKind::Claude {
             let now = std::time::Instant::now();
-            let mut tts_speaking = app
+            let tts_speaking = app
                 .try_state::<super::tts::Tts>()
                 .is_some_and(|tts| tts.is_speaking());
             if tts_speaking {
                 claude_was_speaking = true;
-                let started = *claude_speaking_since.get_or_insert(now);
-                if !claude_muted && should_pty_barge_in(started.elapsed(), meter.level(), &mut claude_barge_hot) {
-                    if let Some(tts) = app.try_state::<super::tts::Tts>() {
-                        tts.stop();
-                    }
-                    tts_speaking = false;
-                    claude_was_speaking = false;
-                    claude_speaking_since = None;
-                    claude_resume_mic_at = None;
-                    emit_live(
-                        &app,
-                        json!({
-                            "kind": "status",
-                            "engine": engine_name,
-                            "mode": "listening",
-                            "text": "Słucham, mów teraz",
-                        }),
-                    );
-                }
             } else if claude_was_speaking {
                 claude_was_speaking = false;
-                claude_speaking_since = None;
-                claude_barge_hot = 0;
                 claude_resume_mic_at = Some(now + Duration::from_millis(260));
                 if !claude_muted {
                     emit_live(
@@ -1285,8 +1217,6 @@ fn run_pty_voice(
                         match tts.speak_with_preference(&app, reply, true) {
                             Ok(()) => {
                                 claude_was_speaking = true;
-                                claude_speaking_since = Some(now);
-                                claude_barge_hot = 0;
                             }
                             Err(err) => {
                                 emit_live(
@@ -2625,25 +2555,6 @@ mod tests {
         assert!((speech - 0.5).abs() < 0.01, "{speech}");
         assert_eq!(loudness(&[0.9; 1024])["level"], 1.0);
         assert_eq!(loudness(&[])["level"], 0.0);
-    }
-
-    #[test]
-    fn claude_pty_barge_in_ignores_grace_and_noise_then_triggers_on_sustained_speech() {
-        let mut hot = 0;
-        let grace = Duration::from_millis(200);
-        let past_grace = Duration::from_millis(500);
-        // Never triggers during initial grace window even if loud.
-        for _ in 0..5 {
-            assert!(!should_pty_barge_in(grace, 0.8, &mut hot));
-        }
-        // Quiet frames do not accumulate.
-        assert!(!should_pty_barge_in(past_grace, 0.2, &mut hot));
-        assert_eq!(hot, 0);
-        // Three consecutive loud frames past grace trigger barge-in and reset counter.
-        assert!(!should_pty_barge_in(past_grace, 0.5, &mut hot));
-        assert!(!should_pty_barge_in(past_grace, 0.5, &mut hot));
-        assert!(should_pty_barge_in(past_grace, 0.5, &mut hot));
-        assert_eq!(hot, 0);
     }
 
     #[test]

@@ -112,19 +112,30 @@ export interface CallVoice {
 
 /** Longest time a batch of chunks can reasonably take before a lost native TTS callback is treated as done. */
 const maxSpeakMs = (chunks: string[]) => Math.max(8000, chunks.reduce((n, c) => n + c.length, 0) * 180 + 4000);
+/** Maximum time to wait for a previous `Speech.stop()` before proceeding anyway so a hung native stop never causes silence. */
+export const STOP_WAIT_MS = 500;
 
-/** Null when the native modules are not in this build (the demo keeps working). */
-export function loadCallVoice(): CallVoice | null {
-  let Recognition: typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule;
-  let Speech: typeof import('expo-speech');
-  try {
-    // Loaded lazily so a build without the modules still starts.
-    Recognition = require('expo-speech-recognition').ExpoSpeechRecognitionModule;
-    Speech = require('expo-speech');
-  } catch {
-    return null;
-  }
-  if (!Recognition || !Speech) return null;
+export interface CallVoiceTimings {
+  stopWaitMs?: number;
+  speakTimeoutMs?: (chunks: string[]) => number;
+}
+
+/** Builds a `CallVoice` over injected native modules (used by `loadCallVoice` and unit tests). */
+export function createCallVoice(
+  Recognition: Pick<
+    typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule,
+    'requestPermissionsAsync' | 'addListener' | 'start' | 'stop' | 'abort'
+  > & {
+    setCategoryIOS?: (opts: ReturnType<typeof iosAudioCategoryOptions>) => void;
+    setAudioSessionActiveIOS?: (active: boolean) => void;
+  },
+  Speech: Pick<typeof import('expo-speech'), 'speak' | 'stop'> & {
+    getAvailableVoicesAsync?: () => Promise<Array<{ language?: string }>>;
+  },
+  timings: CallVoiceTimings = {},
+): CallVoice {
+  const stopWaitMs = timings.stopWaitMs ?? STOP_WAIT_MS;
+  const getSpeakTimeoutMs = timings.speakTimeoutMs ?? maxSpeakMs;
 
   let subs: { remove(): void }[] = [];
   const dropListeners = () => {
@@ -135,13 +146,34 @@ export function loadCallVoice(): CallVoice | null {
   let speakGen = 0;
   let stopping: Promise<void> = Promise.resolve();
   let speakTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopWaitTimer: ReturnType<typeof setTimeout> | undefined;
   const voiceChecks = new Map<string, Promise<'ok' | 'failed' | 'no-voice'>>();
-  const clearSpeakTimer = () => {
+  const clearTimers = () => {
     if (speakTimer !== undefined) {
       clearTimeout(speakTimer);
       speakTimer = undefined;
     }
+    if (stopWaitTimer !== undefined) {
+      clearTimeout(stopWaitTimer);
+      stopWaitTimer = undefined;
+    }
   };
+
+  const waitForStop = (pending: Promise<void>): Promise<void> =>
+    new Promise((resolve) => {
+      let done = false;
+      const finishWait = () => {
+        if (done) return;
+        done = true;
+        if (stopWaitTimer !== undefined) {
+          clearTimeout(stopWaitTimer);
+          stopWaitTimer = undefined;
+        }
+        resolve();
+      };
+      stopWaitTimer = setTimeout(finishWait, stopWaitMs);
+      void pending.then(finishWait, finishWait);
+    });
 
   return {
     async requestPermissions() {
@@ -210,7 +242,7 @@ export function loadCallVoice(): CallVoice | null {
         onDone();
         return;
       }
-      clearSpeakTimer();
+      clearTimers();
       const gen = ++speakGen;
       const baseOpts = ttsOptionsForPlatform(lang);
       const speaker = opts?.speaker ?? true;
@@ -224,10 +256,13 @@ export function loadCallVoice(): CallVoice | null {
       const finish = () => {
         if (settled || speakGen !== gen) return;
         settled = true;
-        clearSpeakTimer();
+        clearTimers();
         onDone();
       };
       const failAndFinish = (reason: SpeakErrorReason) => {
+        if (reason === 'timeout') {
+          stopping = Speech.stop().catch(() => {});
+        }
         reportError(reason);
         finish();
       };
@@ -258,19 +293,35 @@ export function loadCallVoice(): CallVoice | null {
           failAndFinish('failed');
         }
       };
-      // Wait for any in-flight `Speech.stop()` so it never cancels the newly queued utterance.
-      void stopping.then(() => {
+      // Wait briefly for any in-flight `Speech.stop()` so it never cancels the newly queued utterance,
+      // but never hang forever if native `stop()` fails to resolve.
+      void waitForStop(stopping).then(() => {
         if (settled || speakGen !== gen) return;
         prepareAudioSessionForSpeech(Recognition, speaker);
-        speakTimer = setTimeout(() => failAndFinish('timeout'), maxSpeakMs(chunks));
+        speakTimer = setTimeout(() => failAndFinish('timeout'), getSpeakTimeoutMs(chunks));
         speakAt(0);
       });
     },
 
     stopSpeaking() {
       speakGen += 1;
-      clearSpeakTimer();
+      clearTimers();
       stopping = Speech.stop().catch(() => {});
     },
   };
+}
+
+/** Null when the native modules are not in this build (the demo keeps working). */
+export function loadCallVoice(): CallVoice | null {
+  let Recognition: typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule;
+  let Speech: typeof import('expo-speech');
+  try {
+    // Loaded lazily so a build without the modules still starts.
+    Recognition = require('expo-speech-recognition').ExpoSpeechRecognitionModule;
+    Speech = require('expo-speech');
+  } catch {
+    return null;
+  }
+  if (!Recognition || !Speech) return null;
+  return createCallVoice(Recognition, Speech);
 }

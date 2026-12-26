@@ -417,30 +417,122 @@ export function rememberRing(seen: Set<string>, key: string, max = 64): void {
   }
 }
 
-function normalizeEchoWords(text: string): string[] {
-  return text
-    .toLocaleLowerCase('pl')
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .split(/\s+/u)
-    .filter((w) => w.length >= 2);
+interface EchoToken {
+  norm: string;
+  start: number;
+  end: number;
+}
+
+function tokenizeEchoWords(text: string): EchoToken[] {
+  const out: EchoToken[] = [];
+  const re = /[\p{L}\p{N}]+/gu;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    out.push({ norm: m[0].toLocaleLowerCase('pl'), start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/** Longest prefix length of `heard` that matches a contiguous slice of `spoken` starting at or after `minStart`. */
+function matchingPrefixLen(heard: EchoToken[], spoken: EchoToken[], minStart: number, mustReachEnd: boolean): number {
+  let best = 0;
+  for (let i = minStart; i < spoken.length; i++) {
+    let k = 0;
+    while (k < heard.length && i + k < spoken.length && heard[k].norm === spoken[i + k].norm) {
+      k++;
+    }
+    if (k > best && (!mustReachEnd || i + k >= spoken.length - 1)) {
+      best = k;
+    }
+  }
+  return best;
+}
+
+/** Fraction of `heard` tokens appearing in `spoken` in the same relative order. */
+function orderedOverlapRatio(heard: EchoToken[], spoken: EchoToken[]): number {
+  if (heard.length === 0 || spoken.length === 0) return 0;
+  let pos = 0;
+  let matched = 0;
+  for (const h of heard) {
+    for (let i = pos; i < spoken.length; i++) {
+      if (spoken[i].norm === h.norm) {
+        matched++;
+        pos = i + 1;
+        break;
+      }
+    }
+  }
+  return matched / heard.length;
+}
+
+function sliceAfterPrefix(text: string, tokens: EchoToken[], dropCount: number): string {
+  if (dropCount <= 0) return text.trim();
+  if (dropCount >= tokens.length) return '';
+  return text.slice(tokens[dropCount].start).replace(/^[\s,.;:!?…–—-]+/u, '').trim();
+}
+
+export interface EchoFilterOptions {
+  /** True while Desk is actively speaking; false during the brief post-speech echo window. */
+  speaking: boolean;
+  /** True when the current recognition session already started hearing audio while Desk was speaking. */
+  startedWhileSpeaking?: boolean;
 }
 
 /**
- * Rejects acoustic loudspeaker echo when the phone's recognizer hears Desk's own TTS reply.
- * Returns true if `heard` closely matches part of what Desk is currently speaking or just spoke.
+ * Strips acoustic loudspeaker echo of Desk's own TTS reply from recognized speech while preserving
+ * the user's real words (including short answers like "tak"/"nie" right after a question and mixed
+ * utterances where an echo tail precedes the user's words). Returns `""` when the entire utterance
+ * is self-echo.
  */
-export function isLikelySelfEcho(heard: string, spoken: string): boolean {
-  if (!heard.trim() || !spoken.trim()) return false;
-  const heardWords = normalizeEchoWords(heard);
-  const spokenWords = normalizeEchoWords(spoken);
-  if (heardWords.length === 0 || spokenWords.length === 0) return false;
-  const heardFlat = heardWords.join(' ');
-  const spokenFlat = spokenWords.join(' ');
-  if (heardFlat.length >= 4 && spokenFlat.includes(heardFlat)) return true;
-  const spokenSet = new Set(spokenWords);
-  let matches = 0;
-  for (const w of heardWords) {
-    if (spokenSet.has(w)) matches++;
+export function stripSelfEcho(heard: string, spoken: string, opts: EchoFilterOptions): string {
+  const trimmed = heard.trim();
+  if (!trimmed || !spoken.trim()) return trimmed;
+  const heardTokens = tokenizeEchoWords(trimmed);
+  const spokenTokens = tokenizeEchoWords(spoken);
+  if (heardTokens.length === 0 || spokenTokens.length === 0) return trimmed;
+
+  if (!opts.speaking) {
+    // After Desk stops speaking, never reject short user answers ("tak", "nie", "dobrze", option words).
+    // Only strip a leading echo matching the ending tail of what Desk just said:
+    // >= 3 consecutive tail words normally, or >= 2 when the utterance already began while Desk spoke.
+    const minTailWords = opts.startedWhileSpeaking ? 2 : 3;
+    const tailStart = Math.max(0, spokenTokens.length - Math.max(12, heardTokens.length + 4));
+    const prefix = matchingPrefixLen(heardTokens, spokenTokens, tailStart, true);
+    if (prefix >= minTailWords) {
+      return sliceAfterPrefix(trimmed, heardTokens, prefix);
+    }
+    return trimmed;
   }
-  return matches / heardWords.length >= 0.55;
+
+  // While Desk is actively speaking:
+  // 1) Strip any leading contiguous echo run of >= 2 words from anywhere in spoken text;
+  //    if the user spoke new words after the echo, keep only the user's words.
+  const prefix = matchingPrefixLen(heardTokens, spokenTokens, 0, false);
+  if (prefix >= 2) {
+    return sliceAfterPrefix(trimmed, heardTokens, prefix);
+  }
+
+  // 2) A single word matching a word Desk is speaking is likely an early echo fragment.
+  if (heardTokens.length === 1) {
+    return spokenTokens.some((s) => s.norm === heardTokens[0].norm) ? '' : trimmed;
+  }
+
+  // 3) Reject near-verbatim echo with a single ASR typo (e.g. 4/5 words in order),
+  //    while allowing real interruptions that repeat some of Desk's nouns/topic words.
+  if (heardTokens.length >= 3 && orderedOverlapRatio(heardTokens, spokenTokens) >= 0.8) {
+    return '';
+  }
+
+  return trimmed;
+}
+
+/**
+ * Convenience predicate: true when `stripSelfEcho` leaves no user words.
+ */
+export function isLikelySelfEcho(
+  heard: string,
+  spoken: string,
+  opts: EchoFilterOptions = { speaking: true },
+): boolean {
+  return heard.trim().length > 0 && stripSelfEcho(heard, spoken, opts) === '';
 }

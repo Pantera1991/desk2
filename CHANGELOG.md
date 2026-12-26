@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone, "Talk to Desk": loudspeaker echo of Desk's own speech no longer interrupts the answer or sends Desk's words back as a new turn; iPhone defaults to the loudspeaker instead of the quiet earpiece, shares the voice-processing audio session with speech synthesis (and activates it before speaking so the hardware mute switch does not silence replies), and Android passes the primary language subtag so Polish is spoken with a Polish voice instead of falling back to the system default.
 - Phone, "Talk to Desk": interim speech is submitted when the OS recognizer ends without a final event instead of staying stuck on screen; speech synthesis serializes stop and speak calls, recovers from unexpected OS interruptions, and surfaces playback errors, missing language voices, empty computer replies, recognition errors, locked Desk, account limits and missing agent binaries in plain words instead of staying silent.
 - Phone, "Talk to Desk": shorter pause detection before finalizing speech, faster progress polling (300 ms), pre-warming the agent on call start and low-effort responses on the computer reduce the delay before the first spoken word.
-- Desktop, live voice and system bar: microphone denial, account limits, missing tools and unexpected background voice exits are reported in plain words instead of falling back silently; barge-in works again in local calls and Claude voice fallback by measuring microphone loudness while Desk speaks.
+- Desktop, live voice and system bar: microphone denial, account limits, missing tools and unexpected background voice exits are reported in plain words instead of falling back silently.
 
 ## [2.0.14] - 2026-12-26
 

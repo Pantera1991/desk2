@@ -766,14 +766,50 @@ describe('the call the user starts', () => {
     await flush();
     view();
     expect(sent).toEqual(['Czekaj, otwórz serwer']);
-    // Late echo arriving right after TTS finishes is also ignored.
+    // Late echo arriving right after TTS finishes is ignored when it matches the tail (>= 3 words),
+    // while a short answer ("tak") or mixed tail+answer passes right through.
     finishSpeech();
     await flush();
     view();
     expect(view().state.phase).toBe('listening');
     voice.handlers.onFinal('Jasne, sprawdzam');
     await flush();
-    expect(sent).toEqual(['Czekaj, otwórz serwer']);
+    // 2 words after speech without starting while speaking is NOT dropped, whereas 3+ tail words would be.
+    expect(sent).toEqual(['Czekaj, otwórz serwer', 'Jasne, sprawdzam']);
+  });
+
+  it('passes short user answers ("tak"/"nie") right after Desk finishes a question and strips leading echo tail from mixed speech', async () => {
+    const sent: string[] = [];
+    let finishSpeech = () => {};
+    const voice = Object.assign(fakeVoice(), {
+      speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+    });
+    const { view } = mount(client({
+      callStart: async () => ({ callId: 'c-yesno', greeting: 'Mam to zapisać, tak czy nie?' }),
+      callSay: async (_: string, text: string) => (sent.push(text), 'Dobrze, zapisałem plik konfiguracyjny.'),
+    }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('speaking');
+
+    // Desk finishes asking; user immediately says "tak" within POST_SPEECH_ECHO_MS.
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.phase).toBe('listening');
+    voice.handlers.onFinal('tak');
+    await flush();
+    view();
+    expect(sent).toEqual(['tak']);
+
+    // Desk finishes second reply; recognizer emits mixed tail echo + new user words.
+    finishSpeech();
+    await flush();
+    view();
+    voice.handlers.onFinal('Dobrze zapisałem plik konfiguracyjny teraz uruchom testy');
+    await flush();
+    view();
+    expect(sent).toEqual(['tak', 'teraz uruchom testy']);
   });
 
   it('finalizes speech after a short pause without waiting for the OS 3-second silence timeout', async () => {
@@ -831,10 +867,14 @@ describe('the call the user starts', () => {
     expect(view().state).toMatchObject({ typing: true, error: 'Język nieobsługiwany.' });
   });
 
-  it('translates desktop lock, limit and missing-agent errors into plain words', async () => {
+  it('translates desktop lock, account-limit and missing-agent errors into plain words without misclassifying unrelated limits', async () => {
     const cases: [DeskRemoteError, string][] = [
       [new DeskRemoteError('locked', 'desk is locked'), 'Desk zablokowany.'],
-      [new DeskRemoteError('call', 'You hit your usage limit'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', "You've hit your usage limit"), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'Skończył się limit konta Claude na komputerze.'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'HTTP 429 rate limit exceeded'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'time limit exceeded'), 'time limit exceeded'],
+      [new DeskRemoteError('call', 'Odpowiedź przekracza limit rozmowy.'), 'Odpowiedź przekracza limit rozmowy.'],
       [new DeskRemoteError('call', 'claude not found'), 'Brak Claude.'],
       [new DeskRemoteError('forbidden', 'terminal access is disabled'), 'Brak dostępu.'],
     ];

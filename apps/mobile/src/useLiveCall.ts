@@ -6,7 +6,6 @@ import {
   extractSpokenChunks,
   initialCallState,
   isFatalCallError,
-  isLikelySelfEcho,
   isNotAdmitted,
   isTurnTimeout,
   MAX_TURN_WAITS,
@@ -14,6 +13,7 @@ import {
   rememberRing,
   ringKey,
   splitSentences,
+  stripSelfEcho,
   type CallEvent,
   type CallState,
   type PendingRing,
@@ -101,6 +101,8 @@ const POST_SPEECH_ECHO_MS = 1500;
 /** Pause after the last interim word before asking the recognizer to finalize (avoids iOS's 3 s timer). */
 const END_OF_SPEECH_PAUSE_MS = 1200;
 
+const ACCOUNT_LIMIT_RE = /\b(usage limit|rate limit|hit your limit|account limit|plan limit|spending limit|credit limit|quota|credits_required|out of credits|insufficient credits|too many requests|429)\b|limit konta/i;
+
 function describe(e: unknown, texts: LiveCallTexts): string {
   if (e instanceof DeskRemoteError) {
     const low = e.message.toLowerCase();
@@ -119,7 +121,7 @@ function describe(e: unknown, texts: LiveCallTexts): string {
       case 'no_call':
         return texts.callGone || e.message;
       default:
-        if (low.includes('limit') || low.includes('quota') || low.includes('429') || low.includes('credits')) {
+        if (ACCOUNT_LIMIT_RE.test(e.message)) {
           return texts.limit || e.message;
         }
         if (low.includes('not found') || low.includes('nie znaleziono')) {
@@ -651,32 +653,37 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     let errors = 0;
     let lastInterim = '';
     let gotFinal = false;
+    let heardWhileSpeaking = false;
     const clearPause = () => {
       if (pauseTimer !== undefined) {
         clearTimeout(pauseTimer);
         pauseTimer = undefined;
       }
     };
-    const isEchoNow = (text: string) => {
+    const cleanSpeech = (text: string): string => {
       const spoken = spokenRef.current;
-      if (!spoken.text) return false;
-      const inWindow = stateRef.current.phase === 'speaking'
-        || (spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS);
-      return inWindow && isLikelySelfEcho(text, spoken.text);
+      if (!spoken.text) return text.trim();
+      const speaking = stateRef.current.phase === 'speaking';
+      const inPostWindow = !speaking && spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS;
+      if (!speaking && !inPostWindow) return text.trim();
+      return stripSelfEcho(text, spoken.text, { speaking, startedWhileSpeaking: heardWhileSpeaking });
     };
     const begin = () => {
       if (stopped) return;
       clearPause();
       lastInterim = '';
       gotFinal = false;
+      heardWhileSpeaking = false;
       voice.listen(
         {
           onInterim: (text) => {
             errors = 0;
-            if (isEchoNow(text)) return;
-            if (stateRef.current.phase === 'speaking' && text.trim().length >= 4) bargeIn();
-            lastInterim = text.trim();
-            send({ type: 'interim', text });
+            if (stateRef.current.phase === 'speaking') heardWhileSpeaking = true;
+            const clean = cleanSpeech(text);
+            if (!clean) return;
+            if (stateRef.current.phase === 'speaking' && clean.length >= 4) bargeIn();
+            lastInterim = clean;
+            send({ type: 'interim', text: clean });
             clearPause();
             if (voice.finishListening && lastInterim.length > 0) {
               pauseTimer = setTimeout(() => {
@@ -691,12 +698,14 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             errors = 0;
             gotFinal = true;
             lastInterim = '';
-            if (isEchoNow(text)) {
+            const clean = cleanSpeech(text);
+            heardWhileSpeaking = false;
+            if (!clean) {
               if (stateRef.current.heard) send({ type: 'interim', text: '' });
               return;
             }
             if (stateRef.current.phase === 'speaking') bargeIn();
-            submit(text);
+            submit(clean);
           },
           onError: (code, message) => {
             clearPause();
@@ -730,13 +739,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             clearPause();
             if (stopped) return;
             const pending = !gotFinal ? lastInterim : '';
+            const wasSpeaking = heardWhileSpeaking;
             lastInterim = '';
             gotFinal = false;
+            heardWhileSpeaking = false;
             // Some OS recognizers (Android `ERROR_NO_MATCH` / `nomatch`, iOS `stop()` after silence)
             // emit partial text and end without `isFinal`. Submit that text instead of leaving it stuck on screen.
             if (pending && stateRef.current.phase === 'listening' && !stateRef.current.muted && !stateRef.current.typing) {
-              if (!isEchoNow(pending)) {
-                submit(pending);
+              const spoken = spokenRef.current;
+              const inPostWindow = !!spoken.text && spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS;
+              const clean = inPostWindow
+                ? stripSelfEcho(pending, spoken.text, { speaking: false, startedWhileSpeaking: wasSpeaking })
+                : pending.trim();
+              if (clean) {
+                submit(clean);
                 return;
               }
               send({ type: 'interim', text: '' });
