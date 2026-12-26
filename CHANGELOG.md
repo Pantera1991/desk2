@@ -38,6 +38,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Touch ID and other things that need the app of the password manager do not work. Where extensions are available, the button that opens the page in a Chromium window is now called "Open window".
 
 ### Changed
+- "Live screen" asks the model less often and acts sooner. The model may send the whole plan at once, also with buttons that only appear after an earlier step, and Desk starts each step as soon as it has arrived whole, while the rest of the answer is still being written.
+  - A button of a later step is named, and Desk waits a moment for it. When the name fits several things or none, Desk does not guess and asks the model again with a fresh view.
+  - After every step Desk itself checks what happened. A step without the expected effect, an error, a question or another program in front stops the rest of the plan, and the model gets the new view and the reason.
+  - "Done" is said only after such a check or a fresh look at the screen, not because the model said so.
+  - Every step still goes through the same consents and locks right before it is carried out. A question for your consent holds the rest, and Stop, a pause or a new request also cancels an answer that is still arriving.
+- "Live screen" lets go of the mouse at once when you move it or type, and the bar says "Paused, the mouse is yours". Desk comes back by itself after 2 seconds of rest (4 after a click or a key), always with a new look at the screen. A pause you turned on yourself and Stop never end by themselves.
 - CI test return and Manager auto-wake stop forwarding raw errors after two consecutive fix rounds with the same failure or non-decreasing failing check count, tell the agent to change its plan, and escalate to you if the next round still makes no progress. Every automatic message counts toward the upper round cap.
 - Bot run cards on the computer and the phone now show the whole report directly in the conversation — lead, all case groups expanded, and all sections — without a separate "Read the whole report" view or truncated partial output. Opening a run from a notice or the run list scrolls the conversation to that run's card.
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
