@@ -189,6 +189,13 @@
   .dc-talk .ctool, .dc-talk .ctx, .dc-talk .live-call-btn { width:26px; height:26px }
   .dc-talk .send { width:28px; height:28px }
 }
+/* In a narrow tile the price mark stands below the name, so both can be read. The effort is in the label and in the menu. */
+@container deskPane (max-width:420px) {
+  .dc-talk .model-pick:has(.price-mark) { flex-direction:column; justify-content:center; gap:0; font-size:var(--text-caption); line-height:13px }
+  .dc-talk .model-pick:has(.price-mark) :is(.desk-av,.eff,.model-pick-mgr,.model-pick-chev) { display:none }
+  .dc-talk .model-pick .model-pick-name:has(+ .price-mark) { flex:none; max-width:min(92px,100%) }
+  .dc-talk .model-pick .price-mark { line-height:11px }
+}
 @container conversations (max-width:1060px) {
   .dc-talk .artifact { position:absolute; inset:0 0 0 auto; width:316px; background:var(--rail); box-shadow:var(--shadow-window) }
 }
