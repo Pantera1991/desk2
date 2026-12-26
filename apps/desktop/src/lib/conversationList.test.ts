@@ -73,6 +73,13 @@ describe("the state of a conversation", () => {
     expect(behind(thread({ busy: true, pending }))).toBe("waiting");
   });
 
+  it("wakes by itself when its answer has ended and nothing of it works", () => {
+    const wakes = (t: Thread, works = false) => conversationState("c1", t, false, notices(["talk:c1"]), works, 5);
+    expect(wakes(thread({ turns: [answer()] }))).toEqual({ status: "wakes", unread: true, wakesAt: 5 });
+    expect(wakes(thread({ turns: [answer()] }), true).status).toBe("background");
+    expect(wakes(thread({ busy: true })).status).toBe("working");
+  });
+
   it("works while the agent works or a queued task will start", () => {
     expect(state(thread({ busy: true })).status).toBe("working");
     expect(state(thread({ turns: [answer()] }), notices(), true).status).toBe("working");

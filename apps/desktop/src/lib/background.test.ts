@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import panel from "@/components/BackgroundPanel.tsx?raw";
 import { makeTr } from "@/i18n/tpl";
 import source from "./background.ts?raw";
-import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
+import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, sessionBackground, stageText, wakesIn, wakesText, type BackgroundTask, type BackgroundView } from "./background";
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
@@ -50,6 +50,18 @@ describe("what Desk knows about the background", () => {
     expect([row, places[2].tasks[0]].map(canStop)).toEqual([true, false]);
     expect(stageText(places[2].tasks[0], pl)!.text).toContain("nie ma tu przycisku");
     expect(stageText({ ...row, stage: "owner" }, pl)!.text).toBe("Zatrzymane przez Ciebie. Powiedz o tym agentowi, bo sam się nie dowie.");
+  });
+
+  it("a chat that wakes by itself says when, and that is not work in the background", async () => {
+    const at = new Date(2026, 11, 26, 20, 5).getTime();
+    const views = [{ ...view("seschat:a", []), wakesAt: at }, view("b", [task("1")])];
+    expect(wakesIn(views)).toEqual({ "seschat:a": at, a: at });
+    expect(backgroundPlaces(views.slice(0, 1), [tile("a")], [chat("seschat:a", { tile: "a" })])).toEqual([]);
+    expect((await openTasks({ view: async () => views, busy: async () => [] })()).has("seschat:a")).toBe(false);
+    expect(wakesText(at, pl, at - 60_000)).toBe("obudzi się o 20:05");
+    // On another day the hour alone would mislead.
+    expect(wakesText(at, pl, at - 86_400_000)).toBe("obudzi się 26.12 o 20:05");
+    expect(wakesText(at, makeTr("en"), at - 86_400_000)).toBe("wakes on 26.12 at 20:05");
   });
 
   it("a process wakes no agent when it ends", async () => {

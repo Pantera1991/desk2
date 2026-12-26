@@ -685,6 +685,7 @@ export function SessionsView() {
           openHelper: (slug: string, id: string) => setHelper({ slug, id }),
           queued,
           background: background.rows,
+          wakes: background.wakes,
           cloudStatus,
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,

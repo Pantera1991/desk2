@@ -114,6 +114,9 @@ pub struct View {
     pub(crate) here: HashSet<String>,
     /// Desk sees the processes of the agent, so nothing on the list means that nothing works.
     pub(crate) seen: bool,
+    /// When the agent wakes by itself, in ms. It is no work, so it holds back neither sleep nor a message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) wakes_at: Option<u64>,
 }
 
 struct Call {
@@ -138,6 +141,8 @@ struct Tasks {
     here: HashSet<String>,
     /// Stopped by the person, and the agent has not been told yet.
     untold: Vec<String>,
+    /// When the agent wakes by itself, by the id of its cron; "" is `ScheduleWakeup`, of which there is one at a time.
+    wakes: Vec<(String, u64)>,
     /// This process tells its list. An old CLI does not.
     listed: bool,
     /// A chat that leaves nothing on the disk, also after it is closed.
@@ -362,6 +367,7 @@ impl Tasks {
             }
             (Some("result"), _) => self.answered(None, now),
             (Some("user"), _) => {
+                self.schedules(&message["tool_use_result"]);
                 self.works_on(&message["message"]["content"][0]["tool_use_id"], &message["tool_use_result"]["resolvedModel"]);
                 let Some(id) = message["tool_use_result"]["backgroundTaskId"].as_str() else {
                     return self.answered(Some(message["message"]["content"].as_array().map_or(&[], Vec::as_slice)), now);
@@ -400,8 +406,24 @@ impl Tasks {
         }
     }
 
+    /// The result of `ScheduleWakeup`, `CronCreate` or `CronDelete`. One that repeats has no end to wait for, so it is
+    /// left out. The time can have a fraction, and it is 0 when the wakeup is called off.
+    fn schedules(&mut self, result: &Value) {
+        let (id, at) = match (&result["scheduledFor"], result["id"].as_str()) {
+            (Value::Null, Some(id)) => (id, result["nextFireAt"].as_f64().filter(|_| result["recurring"] == false)),
+            (at, _) if at.is_number() => ("", at.as_f64()),
+            _ => return,
+        };
+        self.wakes.retain(|(known, _)| known != id);
+        if let Some(at) = at.filter(|at| *at > 0.0) {
+            self.wakes.push((id.into(), at as u64));
+        }
+    }
+
     fn agent_gone(&mut self, now: u64) {
         self.listed = false;
+        // They live in its process.
+        self.wakes.clear();
         self.calls.clear();
         for task in std::mem::take(&mut self.list) {
             if !task.stage.open() {
@@ -509,14 +531,14 @@ impl Background {
     /// A line of the CLI. It is only read: the chat takes the same line for itself.
     fn see(&self, chat: &str, text: &str) {
         let stream_event = text.contains(r#""type":"stream_event""#);
-        let news = ["background_tasks_changed", "task_started", "task_updated", "task_notification", "backgroundTaskId"].iter().any(|sign| text.contains(sign));
+        let news = ["background_tasks_changed", "task_started", "task_updated", "task_notification", "backgroundTaskId", "scheduledFor", "nextFireAt"].iter().any(|sign| text.contains(sign));
         let call = !stream_event && text.contains("tool_use") && ["command", r#""name":"Agent""#, r#""name":"Task""#].iter().any(|sign| text.contains(sign));
         // A word of a helper, or its start: both name its model.
         let model = !stream_event && (text.contains("resolvedModel") || (text.contains(r#""parent_tool_use_id":""#) && text.contains(r#""type":"assistant""#)));
         let answer = !stream_event && !news && !call && (text.contains("tool_result") || text.contains(r#""type":"result""#));
         if !news && !call && !answer && !model { return; }
-        // A result can be long, and mostly nothing waits for it here.
-        if answer && !model && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
+        // A result can be long, and mostly nothing waits for it here. It can also call a wakeup off.
+        if answer && !model && !self.store().chats.get(chat).is_some_and(|tasks| tasks.waiting() || !tasks.wakes.is_empty()) { return; }
         let Ok(message) = serde_json::from_str(text) else { return };
         let mut store = self.store();
         let tasks = store.of(chat);
@@ -573,7 +595,9 @@ impl Background {
             let mut tasks = chat.list.clone();
             // What works the longest comes first, then what has ended just now.
             tasks.sort_by_key(|task| (task.until.is_some(), task.until.map_or(task.since, |until| u64::MAX - until)));
-            (!tasks.is_empty() || !chat.lost.is_empty()).then(|| View { chat_id: id.clone(), tasks, lost: chat.lost.clone(), here: chat.here.clone(), seen: false })
+            chat.wakes.retain(|(_, at)| *at > now);
+            let wakes_at = chat.wakes.iter().map(|(_, at)| *at).min();
+            (!tasks.is_empty() || !chat.lost.is_empty() || wakes_at.is_some()).then(|| View { chat_id: id.clone(), tasks, lost: chat.lost.clone(), here: chat.here.clone(), seen: false, wakes_at })
         }).collect();
         views.sort_by(|a, b| a.chat_id.cmp(&b.chat_id));
         views
@@ -974,6 +998,41 @@ mod tests {
         let tasks: Vec<_> = view[0].tasks.iter().map(|t| (t.name.as_str(), t.kind, t.stage, t.answer, t.unsure)).collect();
         assert_eq!(tasks, [(about, Kind::Command, Stage::Running, false, false)]);
         assert_eq!((view[0].chat_id.as_str(), all.busy()), (chat.as_str(), vec![chat.clone()]));
+    }
+
+    /// The results of `ScheduleWakeup`, `CronCreate` and `CronDelete` in the lines that Claude Code 2.1.358 sends. Only the
+    /// times are of the test.
+    #[test]
+    fn a_chat_says_when_its_agent_wakes_by_itself() {
+        let all = Background::default();
+        let hear = |result: Value| all.see("a", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}, "tool_use_result": result}).to_string());
+        let wakes = || all.view().first().map_or(Value::Null, |view| serde_json::to_value(view).unwrap()["wakesAt"].clone());
+        let wakeup = |at: u64| json!({"scheduledFor": at, "clampedDelaySeconds": 60, "wasClamped": false, "endsTurnWhenAlone": false, "outsideLoop": true});
+        let cron = |id: &str, recurring: bool, at: f64| json!({"id": id, "humanSchedule": "18 21 26 12 *", "recurring": recurring, "durable": false, "nextFireAt": at});
+        let soon = now() + 600_000;
+        hear(cron("da6b4d93", true, soon as f64 + 0.8328));
+        assert!(wakes().is_null(), "one that repeats never ends");
+        hear(wakeup(soon + 5_000));
+        assert_eq!(wakes(), soon + 5_000);
+        // There is one of these at a time: the new one takes the place of the old one.
+        hear(wakeup(soon + 9_000));
+        assert_eq!(wakes(), soon + 9_000);
+        hear(cron("47401637", false, soon as f64));
+        assert_eq!(wakes(), soon, "the next one");
+        hear(json!({"id": "da6b4d93"}));
+        assert_eq!(wakes(), soon);
+        hear(json!({"id": "47401637"}));
+        assert_eq!(wakes(), soon + 9_000);
+        hear(json!({"scheduledFor": 0, "clampedDelaySeconds": 0, "wasClamped": false, "stopped": true, "cancelledWakeups": 1, "outsideLoop": true}));
+        assert!(wakes().is_null(), "called off");
+        // It has come.
+        hear(wakeup(now() - 1));
+        assert!(wakes().is_null());
+        // It lives in the process of the agent. It does not keep that process from being put to sleep.
+        hear(wakeup(soon));
+        assert!(wakes() == soon && all.busy().is_empty());
+        all.agent_gone("a");
+        assert!(wakes().is_null());
     }
 
     #[test]

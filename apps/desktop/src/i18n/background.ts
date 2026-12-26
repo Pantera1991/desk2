@@ -24,6 +24,8 @@ export const backgroundEn: Record<string, string> = {
   "Agent dowie się z następną wiadomością.": "The agent learns it with the next message.",
   "Agent już o tym wie.": "The agent knows.",
   "pracuje w tle": "works in background",
+  "obudzi się o {time}": "wakes at {time}",
+  "obudzi się {date} o {time}": "wakes on {date} at {time}",
   "Podagent": "Sub-agent",
   "Obserwuje": "Watches",
   "Polecenie w tle": "Command",

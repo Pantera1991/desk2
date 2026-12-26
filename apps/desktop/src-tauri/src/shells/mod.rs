@@ -665,7 +665,7 @@ impl Shells {
             tasks.sort_by_key(|task| (task.until.is_some(), task.until.map_or(task.since, |until| u64::MAX - until)));
             match views.iter_mut().find(|view| view.chat_id == owner) {
                 Some(view) => { view.tasks.extend(tasks); view.seen = true; }
-                None => views.push(View { chat_id: owner.into(), tasks, lost: vec![], here: HashSet::new(), seen: true }),
+                None => views.push(View { chat_id: owner.into(), tasks, lost: vec![], here: HashSet::new(), seen: true, wakes_at: None }),
             }
         }
     }
