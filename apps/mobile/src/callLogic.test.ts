@@ -4,6 +4,7 @@ import {
   callReducer,
   extractSpokenChunks,
   isFatalCallError,
+  isLikelySelfEcho,
   isNotAdmitted,
   isTurnTimeout,
   parseDeskOpenChatUrl,
@@ -368,5 +369,17 @@ describe('Etap 2 progress and first-sentence streaming', () => {
     expect(done).toMatchObject({ phase: 'listening', cut: true, streamLineId: null });
     expect(done.lines).toHaveLength(2);
     expect(done.lines[1].text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie.');
+  });
+
+  it('isLikelySelfEcho rejects loudspeaker echo of Desk TTS but allows real user barge-in', () => {
+    const spoken = 'Przechodzi 41 z 44 testów. Nie przechodzą dwa rabaty w koszyku.';
+    expect(isLikelySelfEcho('Przechodzi 41 z 44', spoken)).toBe(true);
+    expect(isLikelySelfEcho('nie przechodzą dwa rabaty', spoken)).toBe(true);
+    expect(isLikelySelfEcho('przechodzi dwa rabaty w', spoken)).toBe(true);
+    expect(isLikelySelfEcho('Czekaj, sprawdź inny plik', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Stop', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Pokaż logi serwera', spoken)).toBe(false);
+    expect(isLikelySelfEcho('', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Cześć', '')).toBe(false);
   });
 });

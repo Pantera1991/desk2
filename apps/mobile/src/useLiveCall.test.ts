@@ -13,7 +13,7 @@ const voiceRef: { current: unknown } = { current: null };
 vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
 
 import { DeskRemoteError } from './irohTransport';
-import { useLiveCall } from './useLiveCall';
+import { CALL_PROGRESS_POLL_MS, useLiveCall } from './useLiveCall';
 
 const noop = () => {};
 const ok = async () => {};
@@ -558,14 +558,14 @@ describe('the call the user starts', () => {
     view();
 
     // First poll: shows and speaks what the computer is doing.
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(view().state.phase).toBe('thinking');
     expect(view().state.activity).toBe('Czytam cart.ts');
     expect(spoken).toEqual(['Czytam cart.ts']);
 
     // Second poll: first complete sentence arrives while callSay is STILL pending!
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(view().state.phase).toBe('speaking');
     expect(stopped).toBeGreaterThanOrEqual(1); // activity speech stopped immediately
@@ -574,7 +574,7 @@ describe('the call the user starts', () => {
 
     // Finish speaking first sentence, third poll brings second sentence.
     doneQueue.pop()!();
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(spoken).toEqual(['Czytam cart.ts', 'Przechodzi 41 z 44.', 'Nie przechodzą dwa rabaty.']);
 
@@ -732,5 +732,124 @@ describe('the call the user starts', () => {
     await flush();
     expect(view().state.phase).toBe('ringing');
     expect(confirmed).toEqual(['ring-confirm-1']);
+  });
+
+  it('ignores acoustic self-echo while speaking and right after, while real speech barges in', async () => {
+    const sent: string[] = [];
+    let finishSpeech = () => {};
+    let stopped = 0;
+    const voice = Object.assign(fakeVoice(), {
+      speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+      stopSpeaking: () => { stopped += 1; },
+    });
+    const { view } = mount(client({
+      callStart: async () => ({ callId: 'c-echo', greeting: 'Wszystkie testy przeszły pomyślnie.' }),
+      callSay: async (_: string, text: string) => (sent.push(text), 'Jasne, sprawdzam.'),
+    }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('speaking');
+    // Echo picked up by phone mic while Desk speaks must NOT cut off speech or send a turn.
+    voice.handlers.onInterim('Wszystkie testy przeszły');
+    voice.handlers.onFinal('Wszystkie testy przeszły pomyślnie');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(stopped).toBe(0);
+    expect(sent).toEqual([]);
+    // Real different speech interrupts Desk and sends the turn.
+    voice.handlers.onInterim('Czekaj, otwórz serwer');
+    view();
+    expect(view().state.phase).toBe('listening');
+    expect(stopped).toBeGreaterThanOrEqual(1);
+    voice.handlers.onFinal('Czekaj, otwórz serwer');
+    await flush();
+    view();
+    expect(sent).toEqual(['Czekaj, otwórz serwer']);
+    // Late echo arriving right after TTS finishes is also ignored.
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.phase).toBe('listening');
+    voice.handlers.onFinal('Jasne, sprawdzam');
+    await flush();
+    expect(sent).toEqual(['Czekaj, otwórz serwer']);
+  });
+
+  it('finalizes speech after a short pause without waiting for the OS 3-second silence timeout', async () => {
+    const finishListening = vi.fn();
+    const voice = Object.assign(fakeVoice(), { finishListening });
+    const { view } = mount(client(), voice);
+    view().open();
+    await connecting(view);
+    voice.handlers.onInterim('Sprawdź status');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(finishListening).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(finishListening).toHaveBeenCalledOnce();
+  });
+
+  it('surfaces speech recognition failures and missing voice engine instead of staying silent', async () => {
+    // 1) Missing native speech engine switches to typing and explains why.
+    const noEngine = mount(client(), null);
+    noEngine.opts.texts = { noVoice: 'Brak rozpoznawania mowy w tej wersji.' };
+    noEngine.view().open();
+    await connecting(noEngine.view);
+    expect(noEngine.view().state).toMatchObject({ phase: 'listening', typing: true, error: 'Brak rozpoznawania mowy w tej wersji.' });
+    rt.unmount();
+
+    // 2) audio-capture error surfaces micBusy immediately.
+    const voice = fakeVoice();
+    const { view, opts } = mount(client(), voice);
+    opts.texts = {
+      noPermission: 'Brak zgody.',
+      micBusy: 'Mikrofon jest zajęty.',
+      voiceUnsupported: 'Język nieobsługiwany.',
+      voiceNetwork: 'Brak sieci dla mowy.',
+      voiceError: 'Błąd mowy.',
+    };
+    view().open();
+    await connecting(view);
+    voice.handlers.onError('audio-capture', 'Audio recording error.');
+    view();
+    expect(view().state.error).toBe('Mikrofon jest zajęty.');
+    view().dismissProblem();
+    voice.handlers.onInterim('ok'); // resets consecutive error count
+    view();
+
+    // 3) Repeated network errors surface voiceNetwork.
+    voice.handlers.onError('network', 'net');
+    view();
+    expect(view().state.error).toBeNull();
+    voice.handlers.onError('network', 'net');
+    view();
+    expect(view().state.error).toBe('Brak sieci dla mowy.');
+
+    // 4) language-not-supported switches to typing and stops retrying.
+    voice.handlers.onError('language-not-supported', 'unsupported');
+    view();
+    expect(view().state).toMatchObject({ typing: true, error: 'Język nieobsługiwany.' });
+  });
+
+  it('translates desktop lock, limit and missing-agent errors into plain words', async () => {
+    const cases: [DeskRemoteError, string][] = [
+      [new DeskRemoteError('locked', 'desk is locked'), 'Desk zablokowany.'],
+      [new DeskRemoteError('call', 'You hit your usage limit'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'claude not found'), 'Brak Claude.'],
+      [new DeskRemoteError('forbidden', 'terminal access is disabled'), 'Brak dostępu.'],
+    ];
+    for (const [err, expected] of cases) {
+      const { view, opts } = mount(client({ callStart: async () => { throw err; } }));
+      opts.texts = {
+        locked: 'Desk zablokowany.',
+        limit: 'Limit wyczerpany.',
+        noEngine: 'Brak Claude.',
+        noAccess: 'Brak dostępu.',
+      };
+      view().open(true);
+      await connecting(view);
+      expect(view().state).toMatchObject({ phase: 'ended', error: expected });
+      rt.unmount();
+    }
   });
 });

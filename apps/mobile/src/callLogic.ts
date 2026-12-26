@@ -224,7 +224,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'decline':
       return s.phase === 'ringing' ? { ...s, phase: 'ended' } : s;
     case 'end':
-      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', activity: null, streaming: false, streamLineId: null };
+      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null };
     case 'reset':
       return initialCallState();
   }
@@ -415,4 +415,32 @@ export function rememberRing(seen: Set<string>, key: string, max = 64): void {
     if (oldest === undefined) break;
     seen.delete(oldest);
   }
+}
+
+function normalizeEchoWords(text: string): string[] {
+  return text
+    .toLocaleLowerCase('pl')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/u)
+    .filter((w) => w.length >= 2);
+}
+
+/**
+ * Rejects acoustic loudspeaker echo when the phone's recognizer hears Desk's own TTS reply.
+ * Returns true if `heard` closely matches part of what Desk is currently speaking or just spoke.
+ */
+export function isLikelySelfEcho(heard: string, spoken: string): boolean {
+  if (!heard.trim() || !spoken.trim()) return false;
+  const heardWords = normalizeEchoWords(heard);
+  const spokenWords = normalizeEchoWords(spoken);
+  if (heardWords.length === 0 || spokenWords.length === 0) return false;
+  const heardFlat = heardWords.join(' ');
+  const spokenFlat = spokenWords.join(' ');
+  if (heardFlat.length >= 4 && spokenFlat.includes(heardFlat)) return true;
+  const spokenSet = new Set(spokenWords);
+  let matches = 0;
+  for (const w of heardWords) {
+    if (spokenSet.has(w)) matches++;
+  }
+  return matches / heardWords.length >= 0.55;
 }

@@ -6,6 +6,7 @@ import {
   extractSpokenChunks,
   initialCallState,
   isFatalCallError,
+  isLikelySelfEcho,
   isNotAdmitted,
   isTurnTimeout,
   MAX_TURN_WAITS,
@@ -30,6 +31,16 @@ export interface LiveCallTexts {
   ringChannel: string;
   ringTitle: (ring: PendingRing) => string;
   noPermission: string;
+  noVoice?: string;
+  voiceError?: string;
+  voiceNetwork?: string;
+  voiceUnsupported?: string;
+  micBusy?: string;
+  locked?: string;
+  noAccess?: string;
+  limit?: string;
+  noEngine?: string;
+  callGone?: string;
   unreachable: string;
   timeout: string;
   /** Said once when a job takes longer. */
@@ -80,14 +91,37 @@ export interface LiveCall {
   submitText(text: string): void;
 }
 
+/** How often the phone asks Desk for live progress and early sentences while a turn runs. */
+export const CALL_PROGRESS_POLL_MS = 300;
+/** How long after TTS ends acoustic echo can still arrive as a late recognizer final. */
+const POST_SPEECH_ECHO_MS = 1500;
+/** Pause after the last interim word before asking the recognizer to finalize (avoids iOS's 3 s timer). */
+const END_OF_SPEECH_PAUSE_MS = 1200;
+
 function describe(e: unknown, texts: LiveCallTexts): string {
   if (e instanceof DeskRemoteError) {
+    const low = e.message.toLowerCase();
     switch (e.code) {
       case 'timeout':
         return texts.timeout;
       case 'unreachable':
         return texts.unreachable;
+      case 'locked':
+        return texts.locked || e.message;
+      case 'forbidden':
+      case 'unauthorized':
+      case 'not_paired':
+      case 'stopped':
+        return texts.noAccess || e.message;
+      case 'no_call':
+        return texts.callGone || e.message;
       default:
+        if (low.includes('limit') || low.includes('quota') || low.includes('429') || low.includes('credits')) {
+          return texts.limit || e.message;
+        }
+        if (low.includes('not found') || low.includes('nie znaleziono')) {
+          return texts.noEngine || e.message;
+        }
         return e.message;
     }
   }
@@ -142,6 +176,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   /** The turn the desktop still answers. It takes one at a time, so words said over it wait for its end. */
   const running = useRef<{ callId: string; lineId: string | null; settled: Promise<void> } | null>(null);
+  /** Text Desk is speaking or just finished speaking, used to reject loudspeaker self-echo. */
+  const spokenRef = useRef({ text: '', endedAt: 0 });
+  const rememberSpoken = useCallback((chunks: string[]) => {
+    const added = chunks.join(' ').trim();
+    if (!added) return;
+    const prev = spokenRef.current.text;
+    spokenRef.current = {
+      text: (prev ? `${prev} ${added}` : added).slice(-600),
+      endedAt: 0,
+    };
+  }, []);
+  const markSpokenEnd = useCallback(() => {
+    if (spokenRef.current.text) spokenRef.current.endedAt = Date.now();
+  }, []);
 
   const resetStream = useCallback((gen = stream.current.gen) => {
     stream.current = {
@@ -169,18 +217,21 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         voice.stopSpeaking();
       }
       st.speakingChunk = true;
+      rememberSpoken([next]);
       voice.speak([next], () => {
         if (stream.current.gen !== gen) return;
         stream.current.speakingChunk = false;
+        markSpokenEnd();
         pumpStream(gen);
       }, live.current.lang);
       return;
     }
     if (st.done && st.active) {
       st.active = false;
+      markSpokenEnd();
       send({ type: 'spoken' });
     }
-  }, [send, voice]);
+  }, [markSpokenEnd, rememberSpoken, send, voice]);
 
   const speakActivity = useCallback((gen: number, activity: string) => {
     const st = stream.current;
@@ -192,10 +243,14 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     st.lastActivityAt = now;
     if (st.activitySpeaking) voice.stopSpeaking();
     st.activitySpeaking = true;
+    rememberSpoken([activity]);
     voice.speak([activity], () => {
-      if (stream.current.gen === gen) stream.current.activitySpeaking = false;
+      if (stream.current.gen === gen) {
+        stream.current.activitySpeaking = false;
+        markSpokenEnd();
+      }
     }, live.current.lang);
-  }, [voice]);
+  }, [markSpokenEnd, rememberSpoken, voice]);
 
   const runTurn = useCallback(
     async (callId: string, text: string) => {
@@ -262,11 +317,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           }
         }
         if (pollAlive && current()) {
-          pollTimer = setTimeout(() => { void pollProgress(); }, 600);
+          pollTimer = setTimeout(() => { void pollProgress(); }, CALL_PROGRESS_POLL_MS);
         }
       };
       if (pollAlive) {
-        pollTimer = setTimeout(() => { void pollProgress(); }, 600);
+        pollTimer = setTimeout(() => { void pollProgress(); }, CALL_PROGRESS_POLL_MS);
       }
       let say = text;
       try {
@@ -329,6 +384,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const before = stateRef.current;
       const next = send({ type: 'heard', text, typed });
       if (next !== before && next.phase === 'thinking' && next.callId) {
+        spokenRef.current = { text: '', endedAt: 0 };
         if (running.current?.callId === next.callId) running.current.lineId ??= before.streamLineId;
         runTurn(next.callId, text.trim()).catch(() => {});
       }
@@ -343,9 +399,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     stream.current.queue = [];
     stream.current.speakingChunk = false;
     stream.current.activitySpeaking = false;
+    markSpokenEnd();
     voice?.stopSpeaking();
     send({ type: 'barge_in' });
-  }, [send, voice]);
+  }, [markSpokenEnd, send, voice]);
 
   const answer = useCallback((textOnly = false) => {
     const ring = stateRef.current.ring;
@@ -355,8 +412,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const attempt = ++attemptGen.current;
     callTransport.current = peer;
     const mine = () => attemptGen.current === attempt;
+    const voiceMissing = !textOnly && real && !voice;
     send({ type: 'answer' });
-    if (textOnly) send({ type: 'typing', on: true });
+    if (textOnly || voiceMissing) send({ type: 'typing', on: true });
     (async () => {
       if (voice && !textOnly) {
         const allowed = await voice.requestPermissions();
@@ -377,13 +435,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         if (ring) dismissIncomingCallNotification(ring.id).catch(() => {});
         const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting, can: started.can });
         if (next.callId !== started.callId) peer.callEnd(started.callId).catch(() => {});
+        else if (voiceMissing && live.current.texts.noVoice) {
+          send({ type: 'note', message: live.current.texts.noVoice });
+        }
       } catch (e) {
         if (!mine()) return;
         const code = e instanceof DeskRemoteError ? e.code : '';
         send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), failure: code === 'unreachable' || code === 'timeout' ? 'offline' : null });
       }
     })().catch(() => {});
-  }, [send, voice]);
+  }, [real, send, voice]);
 
   const open = useCallback((textOnly = false) => {
     const phase = stateRef.current.phase;
@@ -569,9 +630,17 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       send({ type: 'spoken' });
       return;
     }
-    voice.speak(splitSentences(text), () => send({ type: 'spoken' }), live.current.lang);
-    return () => voice.stopSpeaking();
-  }, [phase, lastAgentLine, send, voice]);
+    const chunks = splitSentences(text);
+    rememberSpoken(chunks);
+    voice.speak(chunks, () => {
+      markSpokenEnd();
+      send({ type: 'spoken' });
+    }, live.current.lang);
+    return () => {
+      markSpokenEnd();
+      voice.stopSpeaking();
+    };
+  }, [phase, lastAgentLine, markSpokenEnd, rememberSpoken, send, voice]);
 
   // Listening: while the call is live (also while the agent talks, so speaking over it interrupts it).
   const wantListen = real && !!voice && !state.typing && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
@@ -579,32 +648,74 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     if (!wantListen || !voice) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pauseTimer: ReturnType<typeof setTimeout> | undefined;
     let errors = 0;
+    const clearPause = () => {
+      if (pauseTimer !== undefined) {
+        clearTimeout(pauseTimer);
+        pauseTimer = undefined;
+      }
+    };
+    const isEchoNow = (text: string) => {
+      const spoken = spokenRef.current;
+      if (!spoken.text) return false;
+      const inWindow = stateRef.current.phase === 'speaking'
+        || (spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS);
+      return inWindow && isLikelySelfEcho(text, spoken.text);
+    };
     const begin = () => {
       if (stopped) return;
+      clearPause();
       voice.listen(
         {
           onInterim: (text) => {
+            errors = 0;
+            if (isEchoNow(text)) return;
             if (stateRef.current.phase === 'speaking' && text.trim().length >= 4) bargeIn();
             send({ type: 'interim', text });
+            clearPause();
+            if (voice.finishListening && text.trim().length > 0) {
+              pauseTimer = setTimeout(() => {
+                pauseTimer = undefined;
+                if (!stopped) voice.finishListening?.();
+              }, END_OF_SPEECH_PAUSE_MS);
+            }
           },
           onLevel: (level) => levels.current.forEach((listener) => listener(level)),
           onFinal: (text) => {
+            clearPause();
             errors = 0;
+            if (isEchoNow(text)) return;
             if (stateRef.current.phase === 'speaking') bargeIn();
             submit(text);
           },
           onError: (code, message) => {
+            clearPause();
+            const t = live.current.texts;
             if (code === 'not-allowed' || code === 'service-not-allowed') {
               stopped = true;
               send({ type: 'typing', on: true });
-              send({ type: 'note', message: live.current.texts.noPermission });
+              send({ type: 'note', message: t.noPermission });
               return;
             }
-            if (code !== 'no-speech' && code !== 'aborted' && code !== 'busy') errors += 1;
-            void message;
+            if (code === 'language-not-supported') {
+              stopped = true;
+              send({ type: 'typing', on: true });
+              send({ type: 'note', message: t.voiceUnsupported || t.voiceError || message });
+              return;
+            }
+            if (code === 'no-speech' || code === 'aborted' || code === 'busy' || code === 'speech-timeout') return;
+            errors += 1;
+            if (code === 'audio-capture') {
+              send({ type: 'note', message: t.micBusy || t.voiceError || message });
+            } else if (code === 'network' && errors >= 2) {
+              send({ type: 'note', message: t.voiceNetwork || t.voiceError || message });
+            } else if (errors >= 2) {
+              send({ type: 'note', message: t.voiceError || message });
+            }
           },
           onEnd: () => {
+            clearPause();
             if (stopped) return;
             timer = setTimeout(begin, Math.min(5000, 250 * 2 ** Math.min(errors, 5)));
           },
@@ -615,6 +726,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     begin();
     return () => {
       stopped = true;
+      clearPause();
       if (timer) clearTimeout(timer);
       voice.stopListening();
     };

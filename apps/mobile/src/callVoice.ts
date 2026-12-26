@@ -1,10 +1,29 @@
 // The phone's voice for a call: the platform speech recognizer (expo-speech-recognition)
 // and the platform voice for the reply (expo-speech), both in the language of the app. Kept behind a small
 // interface so the call hook and its logic never touch the native modules directly.
+import { Platform } from 'react-native';
 
 export const CALL_LANG = 'pl-PL';
 /** The language to hear and to speak for the language of the app. */
 export const speechLang = (locale: string) => (locale === 'en' ? 'en-US' : CALL_LANG);
+
+/**
+ * Normalizes the language passed to `expo-speech`.
+ * On Android, `expo-speech` passes `language` to `Locale.Builder().setLanguage(...)`, which throws
+ * `IllformedLocaleException` for BCP-47 tags containing a region (`pl-PL`, `en-US`) and falls back
+ * to the system default locale. Passing the primary subtag (`pl`, `en`) selects the right voice.
+ */
+export function ttsLanguageForPlatform(lang: string, os: string = Platform.OS): string {
+  const clean = lang.trim() || CALL_LANG;
+  if (os === 'android') return clean.split(/[-_]/)[0] || 'pl';
+  return clean;
+}
+
+/** Platform-specific `expo-speech` options so iOS shares the voice-processing audio session (AEC). */
+export function ttsOptionsForPlatform(lang: string, os: string = Platform.OS): { language: string; useApplicationAudioSession?: boolean } {
+  const language = ttsLanguageForPlatform(lang, os);
+  return os === 'ios' ? { language, useApplicationAudioSession: true } : { language };
+}
 
 export interface ListenHandlers {
   onInterim(text: string): void;
@@ -19,11 +38,16 @@ export interface ListenHandlers {
 export interface CallVoice {
   requestPermissions(): Promise<boolean>;
   listen(handlers: ListenHandlers, opts: { speaker: boolean; lang?: string }): void;
+  /** Ends the current utterance early so the recognizer emits `onFinal` without waiting for a long silence timer. */
+  finishListening?(): void;
   stopListening(): void;
   /** Speaks the pieces one after another; `onDone` fires after the last (or on an error), not after `stopSpeaking`. */
   speak(chunks: string[], onDone: () => void, lang: string): void;
   stopSpeaking(): void;
 }
+
+/** Longest time a batch of chunks can reasonably take before a lost native TTS callback is treated as done. */
+const maxSpeakMs = (chunks: string[]) => Math.max(8000, chunks.reduce((n, c) => n + c.length, 0) * 180 + 4000);
 
 /** Null when the native modules are not in this build (the demo keeps working). */
 export function loadCallVoice(): CallVoice | null {
@@ -42,6 +66,16 @@ export function loadCallVoice(): CallVoice | null {
   const dropListeners = () => {
     subs.forEach((s) => s.remove());
     subs = [];
+  };
+
+  let speakGen = 0;
+  let stopping: Promise<void> = Promise.resolve();
+  let speakTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearSpeakTimer = () => {
+    if (speakTimer !== undefined) {
+      clearTimeout(speakTimer);
+      speakTimer = undefined;
+    }
   };
 
   return {
@@ -93,6 +127,14 @@ export function loadCallVoice(): CallVoice | null {
       }
     },
 
+    finishListening() {
+      try {
+        Recognition.stop();
+      } catch {
+        // Already stopped.
+      }
+    },
+
     stopListening() {
       dropListeners();
       try {
@@ -107,17 +149,46 @@ export function loadCallVoice(): CallVoice | null {
         onDone();
         return;
       }
-      chunks.forEach((text, i) => {
-        const last = i === chunks.length - 1;
-        Speech.speak(text, {
-          language: lang,
-          ...(last ? { onDone, onError: onDone } : { onError: onDone }),
-        });
+      clearSpeakTimer();
+      const gen = ++speakGen;
+      const baseOpts = ttsOptionsForPlatform(lang);
+      let settled = false;
+      const finish = () => {
+        if (settled || speakGen !== gen) return;
+        settled = true;
+        clearSpeakTimer();
+        onDone();
+      };
+      const speakAt = (index: number) => {
+        if (settled || speakGen !== gen) return;
+        if (index >= chunks.length) {
+          finish();
+          return;
+        }
+        const next = () => speakAt(index + 1);
+        try {
+          Speech.speak(chunks[index], {
+            ...baseOpts,
+            onDone: next,
+            onStopped: finish,
+            onError: finish,
+          });
+        } catch {
+          finish();
+        }
+      };
+      // Wait for any in-flight `Speech.stop()` so it never cancels the newly queued utterance.
+      void stopping.then(() => {
+        if (settled || speakGen !== gen) return;
+        speakTimer = setTimeout(finish, maxSpeakMs(chunks));
+        speakAt(0);
       });
     },
 
     stopSpeaking() {
-      Speech.stop().catch(() => {});
+      speakGen += 1;
+      clearSpeakTimer();
+      stopping = Speech.stop().catch(() => {});
     },
   };
 }

@@ -849,8 +849,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const callTexts = useMemo(() => ({
     ringChannel: t.callRingChannel, ringTitle: (ring: { title: string }) => ring.title,
-    noPermission: t.callNoPermission, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
-  }), [t.callNoPermission, t.callRingChannel, t.callTimeout, t.callUnreachable, t.callWorking]);
+    noPermission: t.callNoPermission, noVoice: t.callNoVoice, voiceError: t.callVoiceError,
+    voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
+    locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
+    callGone: t.callGone, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
+  }), [t]);
   const openCall = useRef(() => {});
   /** "Done for today" and "I'm back", said or written in a call. */
   const evening = useCallback((text: string) => sayEvening(text, {
