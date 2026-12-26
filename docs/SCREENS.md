@@ -29,7 +29,7 @@ Each state is photographed in three window widths, two languages and two themes.
 
 - `page/still.js` stops the clock, fixes chance and waits until the page stands still. `page/still.css` turns animations off. The browser cannot reach the network.
 - `scenes/` says what to show. `scenes/data.mjs` holds the demo data. No real names there: this repository is public.
-- `lib/shoot.mjs` takes the pictures, `lib/compare.mjs` compares them: by hash first, pixel by pixel only when the hash differs.
+- `lib/shoot.mjs` takes the pictures, `lib/compare.mjs` compares them: by hash first, pixel by pixel only when the hash differs. A colour that is one or two steps of 255 away counts as the same. Scenes with a difference are photographed a second time on both sides, and only what comes again is reported.
 
 Pages, pictures and reports are kept outside the repository, in `~/Library/Caches/desk-screens` (`~/.cache/desk-screens` on Linux) or in `DESK_SCREENS_DIR`. The newest 12 commits stay. Do not commit pictures.
 

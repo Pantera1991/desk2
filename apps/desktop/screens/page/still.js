@@ -68,20 +68,40 @@
   const frame = () => new Promise((done) => real.raf(() => done()));
 
   let changes = 0;
-  const watch = () => new MutationObserver(() => { changes++; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const unloaded = new Set();
+  /** A page inside the page tells once that it is loaded, so it is listened to from the moment it is there. */
+  const expect = (frame) => {
+    // An empty one is there at once and tells nothing.
+    if (unloaded.has(frame) || !frame.hasAttribute("src") && !frame.hasAttribute("srcdoc")) return;
+    unloaded.add(frame);
+    frame.addEventListener("load", () => unloaded.delete(frame), { once: true });
+  };
+  const watch = () => new MutationObserver((list) => {
+    changes++;
+    for (const { addedNodes } of list) for (const node of addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.localName === "iframe") expect(node); else for (const frame of node.getElementsByTagName("iframe")) expect(frame);
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   watch();
 
-  /** Pictures and pages inside the page load for real, so they are waited for, but never longer than two seconds. */
+  /**
+   * Pictures, letters and pages inside the page load for real, so they are waited for. What loads only when it is scrolled
+   * to may never come, and gets a second.
+   */
+  const hopeless = new WeakSet();
   const loaded = async () => {
-    const until = real.now() + 2000;
-    const busy = () => [...document.images].some((i) => !i.complete) || document.fonts.status === "loading"
-      || [...document.querySelectorAll("iframe")].some((f) => !f.dataset.stillLoaded);
-    for (const f of document.querySelectorAll("iframe:not([data-still-seen])")) {
-      f.dataset.stillSeen = "1";
-      f.addEventListener("load", () => { f.dataset.stillLoaded = "1"; });
-      real.setTimeout(() => { f.dataset.stillLoaded = "1"; }, 400);
+    const began = real.now();
+    const wanted = (e) => !hopeless.has(e) && !(e.loading === "lazy" && real.now() - began > 1000);
+    const busy = () => [...[...document.images].filter((i) => !i.complete), ...[...unloaded].filter((f) => f.isConnected)].filter(wanted);
+    while (busy().length || document.fonts.status === "loading") {
+      if (real.now() - began > 10_000) {
+        // Told once, and not waited for again.
+        for (const e of busy()) { hopeless.add(e); errors.push(`not loaded in 10 s: ${e.outerHTML.slice(0, 120)}`); }
+        break;
+      }
+      await new Promise((done) => real.setTimeout(done, 4));
     }
-    while (busy() && real.now() < until) await new Promise((done) => real.setTimeout(done, 4));
   };
 
   /** Moves the clock and runs what is due on the way, in its order. */
@@ -114,14 +134,19 @@
    * The page does all it has to do within `ms` of its own time, and then stands. How many rounds that takes depends on
    * how busy the computer is, so the clock always ends at the same moment: a counter on the screen shows the same second.
    */
+  let doing = "nothing";
   const settle = async (ms = 600) => {
+    doing = "the clock";
     await turns(4);
     await advance(ms);
     const end = now + ROUNDS * ROUND;
     for (let round = 0; round < ROUNDS; round++) {
       const before = changes;
+      doing = "pictures and pages inside to load";
       await loaded();
+      doing = "a frame to be drawn";
       await frame(); // sizes are measured (ResizeObserver) only when a frame is drawn
+      doing = "the clock";
       await turns(3);
       await advance(ROUND);
       if (changes === before) break;
@@ -129,9 +154,10 @@
     if (now < end) {
       const before = changes;
       await advance(end - now);
-      if (changes !== before) { await frame(); await turns(3); }
+      if (changes !== before) { doing = "the last frame to be drawn"; await frame(); await turns(3); }
     }
+    doing = "nothing";
   };
 
-  window.__still = { settle, advance, turns, frame, errors, now: () => now, timers: () => timers.size };
+  window.__still = { doing: () => doing, settle, advance, turns, frame, errors, now: () => now, timers: () => timers.size };
 })();

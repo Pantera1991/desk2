@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { build, cacheDir, find, tidy } from "./lib/build.mjs";
-import { compare, strips } from "./lib/compare.mjs";
+import { agree, compare, doubtful, strips } from "./lib/compare.mjs";
 import { write } from "./lib/report.mjs";
 import { allVariants, shoot, usualVariants } from "./lib/shoot.mjs";
 import { SCENES } from "./scenes/index.mjs";
@@ -78,7 +78,14 @@ async function main() {
   // Another version of the browser draws letters a little differently, so both sides need the same one.
   if (before.browser !== after.browser) before = await photograph(one, { ...options, again: true });
   const images = path.join(cacheDir(), "images");
-  const found = await compare(before, after, images);
+  let found = await compare(before, after, images);
+  const again = doubtful(found);
+  if (again.length) {
+    say(`Sprawdzam różnice drugi raz: ${again.length} scen`);
+    const look = async (commit) => shoot({ dir: await build(commit, say), scenes: SCENES.filter((s) => again.includes(s.id)), images, pages, browser: values.browser, variants: values.full ? allVariants() : usualVariants() });
+    agree(before, after, await look(one), await look(two));
+    found = await compare(before, after, images);
+  }
   const dir = path.resolve(values.out ?? path.join(cacheDir(), "reports", `${one.code}--${two.code}`));
   // Only a report is ever replaced here, never a folder with something else in it.
   if (fs.existsSync(dir) && fs.readdirSync(dir).length) {

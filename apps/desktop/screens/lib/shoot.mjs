@@ -25,6 +25,8 @@ const ARGS = [
   "--force-color-profile=srgb", "--disable-lcd-text", "--mute-audio",
   // The graphics card draws the edges of letters a little differently each time, the processor always the same.
   "--disable-gpu", "--disable-partial-raster",
+  // A picture inside the page is drawn together with the page, not a moment later.
+  "--disable-checker-imaging",
 ];
 
 export async function openBrowser(kind = "chrome") {
@@ -53,7 +55,7 @@ class Stage {
 
   async open(scene) {
     this.scene = scene;
-    this.step = 0;
+    this.doing = "opening the page";
     this.hovered = null;
     this.now = { ...HOME };
     await this.size(...SIZES[HOME.size]);
@@ -97,22 +99,36 @@ class Stage {
     return Buffer.from(data, "base64");
   }
 
+  /** What is drawn in parts, a long page or a page inside the page, can be caught half done: until two pictures agree. */
+  async finished() {
+    let last = await this.picture();
+    for (let i = 0; i < 8; i++) {
+      const next = await this.picture();
+      if (next.equals(last)) break;
+      last = next;
+    }
+    return last;
+  }
+
   /** Takes the state as it is now, in every combination, and comes back to the usual one. */
   async shot(name, { variants = this.scene.variants ?? this.out.variants, tall = this.scene.tall } = {}) {
     const state = `${this.scene.id} / ${name}`;
     if (this.out.has(state)) throw new Error(`two pictures are called "${state}"`);
     this.out.state(state, this.scene);
     for (const v of variants) {
+      this.doing = `${name} (${variantName(v)})`;
       await this.become(v);
       if (this.hovered) await this.page.mouse.move(...this.hovered);
+      let long = false;
       if (tall) {
         const more = await this.page.evaluate(() => window.__pointer.hiddenBelow());
         if (more) {
           await this.size(this.width, Math.min(TALLEST, this.height + more));
           await this.settle(50);
+          long = true;
         }
       }
-      this.out.picture(state, variantName(v), await this.picture());
+      this.out.picture(state, variantName(v), await (long || this.page.frames().length > 1 ? this.finished() : this.picture()));
       this.taken++;
       if (tall) await this.size(this.width, SIZES[v.size][1]);
     }
@@ -122,6 +138,7 @@ class Stage {
 
   /** One state of a scene: what cannot be reached is written down, and the scene goes on with the next one. */
   async part(name, act) {
+    this.doing = `the way to ${name}`;
     try { await act(); } catch (e) {
       this.out.failed(`${this.scene.id} / ${name}`, this.scene, String(e?.message ?? e).split("\n")[0]);
       return false;
@@ -177,16 +194,22 @@ class Stage {
 }
 
 /** A scene that hangs is given up, so one bad page never holds the whole run. */
-async function inTime(scene, stage) {
+async function inTime(scene, stage, patience) {
   let timer;
-  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(`gave up after ${PATIENCE / 1000} s`)), PATIENCE); });
+  const late = new Promise((_, no) => {
+    timer = setTimeout(async () => {
+      const silent = new Promise((done) => { setTimeout(done, 2000, "an answer of the page"); });
+      const what = await Promise.race([stage.page.evaluate(() => window.__still.doing()).catch(() => "the page"), silent]);
+      no(new Error(`gave up after ${patience / 1000} s in ${stage.doing}, waiting for ${what}`));
+    }, patience);
+  });
   const work = (async () => { await stage.open(scene); await scene.run(stage); })();
   work.catch(() => {});
   try { await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
 
 /** Runs `scenes` on `pages` pages at once and gives back what was seen. */
-export async function shoot({ dir, scenes, pages = 4, variants = usualVariants(), browser: kind = "chrome", images }) {
+export async function shoot({ dir, scenes, pages = 4, variants = usualVariants(), browser: kind = "chrome", images, patience = PATIENCE }) {
   const began = performance.now();
   const states = {};
   const problems = [];
@@ -222,6 +245,7 @@ export async function shoot({ dir, scenes, pages = 4, variants = usualVariants()
     const queue = [...scenes].sort((a, b) => (b.weight ?? 1) - (a.weight ?? 1));
     await Promise.all(Array.from({ length: Math.min(pages, queue.length) }, async () => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "pl-PL", timezoneId: "Europe/Warsaw", deviceScaleFactor: 1, reducedMotion: "no-preference" });
+      context.setDefaultTimeout(PATIENCE);
       await context.addInitScript({ path: STILL });
       const enter = async () => {
         const page = await context.newPage();
@@ -232,7 +256,7 @@ export async function shoot({ dir, scenes, pages = 4, variants = usualVariants()
         const t = performance.now();
         stage.taken = 0;
         try {
-          await inTime(scene, stage);
+          await inTime(scene, stage, patience);
         } catch (e) {
           // Without a browser every other scene would fail as well, and the list of them would say nothing.
           if (closed) throw gone();
