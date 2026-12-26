@@ -1,6 +1,6 @@
 const pl = {
   otherDays: 'Pozostałe dni',
-  callDelivery: 'iPhone: lokalne powiadomienie pilne, bez PushKit/CallKit. Android: pełny ekran zależy od zgody systemu. Zamknięta aplikacja wymaga usługi push; samo iroh jej nie obudzi.',
+  callDelivery: 'iPhone: przy zamkniętej aplikacji przychodzi zwykłe powiadomienie z dźwiękiem, gdy w Desku włączono „Agent dzwoni”. Android: telefon dzwoni także przy zamkniętej aplikacji, a pełny ekran zależy od zgody systemu. Gdy na komputerze długo nic się nie dzieje, telefon oszczędza baterię i może przegapić niezapowiedziane połączenie.',
   dictate: 'Dyktuj',
   stopDictation: 'Zatrzymaj dyktowanie',
   voiceUnavailable: 'Dyktowanie wymaga natywnej aplikacji z rozpoznawaniem mowy.',
@@ -42,7 +42,7 @@ const pl = {
 };
 const en: typeof pl = {
   otherDays: 'Other days',
-  callDelivery: 'iPhone: time-sensitive local notification, no PushKit/CallKit. Android: full-screen alerts require system permission. A closed app needs a push service; iroh alone cannot wake it.',
+  callDelivery: 'iPhone: with the app closed you get an ordinary notification with a sound, when “Agent calls” is on in Desk. Android: the phone rings also with the app closed, and the full screen depends on the permission of the system. When nothing happens on the computer for long, the phone saves its battery and may miss a call that was not planned.',
   dictate: 'Dictate',
   stopDictation: 'Stop dictation',
   voiceUnavailable: 'Dictation requires a native app with speech recognition.',

@@ -38,7 +38,7 @@ Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) 
 Żeby nie zużywać baterii, usługa nie trzyma procesora obudzonego przez cały czas:
 
 - **Komputer coś robi:** połączenie zostaje otwarte, a telefon śpi. Budzi go pakiet z powiadomieniem.
-- **Nic się nie dzieje:** po 5 minutach bez pracy i bez właściciela przy komputerze Desk dodaje do odpowiedzi `"rest": 600`. Telefon rozłącza się i pyta ponownie po 10 minutach, po włączeniu ekranu albo po otwarciu aplikacji. Pierwsze powiadomienie po takiej ciszy może więc przyjść około 10 minut później, a gdy Android opóźni budzik, do 18 minut. Obecność właściciela Desk rozpoznaje tylko na Macu.
+- **Nic się nie dzieje:** po 5 minutach bez pracy (w tym bez budów/testów w tle) i bez właściciela przy komputerze Desk dodaje do odpowiedzi `"rest": 600` (lub krótszy czas, gdy zbliża się zaplanowany bot dzwoniący, odłożone połączenie albo oczekiwanie na zgodę). Telefon rozłącza się i pyta ponownie po tym czasie, po włączeniu ekranu albo po otwarciu aplikacji. Pierwsze niezaplanowane powiadomienie po takiej ciszy może więc przyjść około 10 minut później, a gdy Android opóźni budzik w Doze, do 18 minut (połączenie ważne 60 s może wtedy wygasnąć). Obecność właściciela Desk rozpoznaje tylko na Macu.
 - **Komputer nie odpowiada:** kolejne próby są po 1, 3 i 10 s, dwie co minutę, sześć co 10 minut, a potem co 30 minut.
 - **Telefon nie ma sieci:** nie dzwoni wcale. Próbuje, gdy sieć wróci.
 - **Otwarta rozmowa głosowa:** Desk dodaje `"call": true` i telefon nie śpi do jej końca.
@@ -54,6 +54,7 @@ Pozostałe zasady:
 - Gdy na liście Deska nic z grupy już nie zostało, telefon sam zdejmuje jej powiadomienie. iPhone robi to dopiero po otwarciu aplikacji, a wysłanego przez ntfy nie da się cofnąć.
 - Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
 - O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.
+- Połączenia przychodzące (`desk-call`) w tle i przy zamkniętej aplikacji idą przez osobny kanał dzwonka (`desk-incoming-call-v1`, `CATEGORY_CALL`, dźwięk dzwonka z powtarzaniem, pełny ekran gdy system na to pozwala, automatyczne wygaśnięcie po 60 s) i znikają od razu, gdy komputer przestanie dzwonić (`"ringing": false`).
 - Po otwarciu aplikacji telefon łączy się od razu, także w czasie odpoczynku.
 
 ## Zgody samego Deska
@@ -159,6 +160,12 @@ Jedna cisza do wybranej godziny (5:00–9:00). Trzyma ją `evening.rs`, w `eveni
 - Zgoda na zmianę konta to para kont w `evening.json` (`moves`). Przeżywa restart i zmianę godziny, a znika z końcem ciszy. Ustawień kont nie zmienia.
 - Gdy limit zatrzyma w ciszy sesję Claude, `lib/nightMoves.ts` pyta `evening_account` o konto. Rust daje je tylko przy zgodzie na tę noc albo przy włączonym „Przełączaj konta automatycznie”, tylko z abonamentu i ze znanym wolnym miejscem. Każde konto rozmowa odwiedza najwyżej raz w ciągu nocy (`used`, zapisane przed przejściem). Sesję przenosi ten sam kod co ręczna zmiana konta, ale projekt i następne nowe sesje zostają przy swoim koncie. Potem Desk pisze do niej, żeby dokończyła pracę, i że nie jest to zgoda ani odpowiedź.
 - Na rano zostają: sesja, która o coś pytała, gdy limit się skończył, sesja bez wolnego konta i każda, gdy Desk jest zablokowany. Zablokowany Desk przeniesie ją po odblokowaniu, jeśli cisza jeszcze trwa. Model Auto i praca ciągła mają własne zasady i tej zmiany nie używają.
+- Strona rano (`morning.json`, `EveningView.morning`) powstaje na końcu ciszy: wyniki z listy właściciela, zmiany kont (`evening_moved`), nieudane testy oddane agentowi (`evening::tests_returned`, wołane przez `ci_return`) i chwile, gdy Desk się odezwał. Przeczytanie wpisu niczego z niej nie zabiera, a po zmianie konta wpisy prowadzą do nowej sesji. Stan testów jest czytany na bieżąco z `ci_return`.
+- Strona trwa 6 godzin od chwili, gdy ktoś pierwszy raz użył okna Deska po ciszy, i kończy ją następna cisza. Przy zablokowanym Desku i w ciszy `morning` nie jest podawane, bo zawiera nazwy sesji.
+- To, co czeka, i to, co stoi, strona bierze z żywej listy (`routes/morningModel.ts`). Błąd, który został tylko przeczytany, ma `stands`: znika, gdy jego rozmowa ruszy dalej. Wspólny przycisk obejmuje wyłącznie zwykłe pytania z jednym zaleceniem. Prośby z terminala mają samo przejście do sesji.
+- „Cofnij” wysyła agentowi wiadomość w imieniu właściciela, żeby przerwał i zapytał jeszcze raz. Wysłane odpowiedzi są w `localStorage` (`desk2.morning.sent`) do następnej nocy.
+- „Dokończ na…” używa tego samego przejścia co noc (`NightMoves.finish`), także w dzień. Jest tylko przy sesji Claude, którą zatrzymał limit, i gdy inne konto ma znane wolne miejsce.
+- W ciszy okno Deska na wierzchu, przy którym nikt nie siedzi, nie oznacza wpisów jako przeczytanych (`owner_events::at_window`).
 
 ## Dostarczanie i wspólny interfejs Rust
 

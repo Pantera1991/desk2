@@ -99,6 +99,8 @@ export interface Notice {
   /** Its card hangs in the window. */
   card: boolean;
   muted: boolean;
+  /** A failure that was only read: its work still stands. */
+  stands?: boolean;
 }
 
 export interface NoticeView {
@@ -309,6 +311,8 @@ export interface AgentInfo {
   acp: boolean;
   /** Its ACP chat has all the permission modes, so it is a choice in the model picker. */
   acpModes?: boolean;
+  /** Where the safety brake looks at its steps: in its chats only, or in terminals, bots and workflows too. */
+  brake?: "chat" | "everywhere";
   /** How to install a missing agent: the command, or the page to read. */
   installHint: string;
 }
@@ -455,6 +459,24 @@ export interface EveningView {
   lid: boolean;
   /** At least one phone is told of things. */
   phone: boolean;
+  /** The night that has ended, as long as Start shows it. Never while Desk is locked or silent. */
+  morning?: EveningMorning;
+}
+
+interface EveningOf { at: number; chat: string; name: string; agent: string; project: string }
+/** What Desk did by itself in the silence: a session went on at another account, its failed tests went back to the agent, or it spoke up. */
+export type EveningStep =
+  | ({ is: "moved"; from: string; to: string } & EveningOf)
+  | ({ is: "tests"; root: string; branch: string; attempt: number; tests: string[]; /** How it is now, as `state` of `CiReturnView`. */ now: string } & EveningOf)
+  | { is: "said"; at: number; battery: boolean };
+
+export interface EveningMorning {
+  since: number;
+  ended: number;
+  /** The oldest first. */
+  steps: EveningStep[];
+  /** What had finished by the end, whether or not it was read since. */
+  results: Omit<Notice, "part" | "card" | "muted">[];
 }
 
 export interface UsageWindow {
@@ -527,6 +549,9 @@ export interface PlanStep {
   status: "pending" | "running" | "done";
 }
 
+/** One thing the safety brake holds until the person decides. `target` is taken from the command, not from the words of the agent. */
+export interface BrakeHit { kind: "send" | "pay" | "publish" | "delete"; what: string; target: string }
+
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
 export type ChatEvent = { chatId: string } & ChatEventBody;
 /** An event of a kept conversation; `at` in ms. */
@@ -561,8 +586,8 @@ export type ChatEventBody =
   | { type: "subagent_text"; parentToolId: string; text: string }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
-  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */
-  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
+  /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. `brake`: what the safety brake stopped. */
+  | { type: "permission_request"; id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string; brake?: BrakeHit[] }
   | { type: "permission_cancelled"; id: string }
   | {
       type: "usage";
@@ -1633,9 +1658,10 @@ export interface PhoneAsk {
   /**
    * Questions with ready answers; empty for a yes or no. `details`: what the agent says about each option, in the same
    * order; empty where it says nothing. `consent`: a yes goes outside or cannot be taken back, so nothing is chosen for
-   * the owner; an older Desk does not say it.
+   * the owner; an older Desk does not say it. `brake`: what the safety brake of the computer lets through after a yes, or
+   * that it asks once more, in words to show.
    */
-  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true }[];
+  questions: { question: string; header: string; options: string[]; details?: string[]; multi: boolean; consent?: true; brake?: string }[];
 }
 
 export interface PhoneModel {
@@ -1874,8 +1900,12 @@ export type RemoteRequest =
   /** Voice call as text. `project` must be a known project (else home, Read). `incomingId` answers a ring from `pendingCalls`. */
   | { type: "callStart"; project?: string | null; incomingId?: string | null }
   | { type: "callSay"; callId: string; text: string }
+  /** Live progress (what the agent is doing and partial reply text) during an active turn. */
+  | { type: "callProgress"; callId: string }
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
+  /** Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it). */
+  | { type: "callRinging"; callId: string; blocked?: boolean }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
   /**
@@ -1884,7 +1914,7 @@ export type RemoteRequest =
    */
   | { type: "pushToken"; token: string | null; language: "pl" | "en"; key?: string | null }
   /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
-  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
+  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en"; ringCap?: boolean; ringBlocked?: boolean };
 
 export type RemoteResponse =
   | { type: "paired" }
@@ -1897,8 +1927,9 @@ export type RemoteResponse =
   | { type: "permissions"; requests: RemotePermissionRequest[] }
   | { type: "botReplies"; replies: RemoteBotReply[] }
   | { type: "answered" }
-  | { type: "callStarted"; callId: string; project: string | null; greeting: string | null }
+  | { type: "callStarted"; callId: string; project: string | null; greeting: string | null; can?: string[] }
   | { type: "callReply"; callId: string; text: string }
+  | { type: "callProgress"; callId: string; activity?: string | null; text?: string | null }
   | { type: "callEnded" }
   | { type: "pendingCalls"; calls: RemotePendingCall[] }
   | { type: "error"; code: string; message: string };

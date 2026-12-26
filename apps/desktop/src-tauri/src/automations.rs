@@ -424,6 +424,9 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
                     a.extend(["--permission-mode".into(), claude_unattended_mode(crate::agents::claude_full()).into()]);
                 }
             }
+            if p.mode != PermissionMode::Read && !cfg!(test) {
+                a.extend(["--settings".into(), crate::hooks::alone_settings(&env::support_dir()).display().to_string()]);
+            }
             Ok((env::claude_bin().to_string(), a))
         }
         "codex" => {
@@ -1216,6 +1219,7 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
         } else {
             PathBuf::from(&s.project_path)
         };
+        crate::brake::hook::remember(&env::runtime_dir(&env::support_dir()), std::slice::from_ref(&folder));
         let account = crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?;
         let command = |args: &[String]| -> Result<Command, String> {
             let (exe, args) = resolve_npm_shim(&resolve_executable(&program), args, crate::agents::which);
@@ -1224,6 +1228,7 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
             cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
             cmd.envs(account.iter().map(|(key, value)| (key, value)));
             if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
+            if of_bot { cmd.env(crate::brake::hook::CHAT_ENV, format!("bot:{}", req.bot.id)); }
             Ok(cmd)
         };
         let clean = |text: &str| match computer {
@@ -2325,6 +2330,23 @@ impl Automations {
             .lock()
             .map(|s| s.data.bots.clone())
             .unwrap_or_default()
+    }
+
+    /// Seconds until the earliest scheduled bot that calls (`Reply::Call`), if any.
+    pub fn next_call_secs(&self, now: NaiveDateTime) -> Option<u32> {
+        self.list()
+            .iter()
+            .filter(|b| !b.spec.paused && b.spec.replies.contains(&Reply::Call))
+            .flat_map(|b| b.spec.triggers.iter())
+            .filter_map(|t| match t {
+                Trigger::Schedule { cron } => Cron::parse(cron).ok()?.next_after(now),
+                _ => None,
+            })
+            .filter_map(|fire| {
+                let secs = (fire - now).num_seconds();
+                (secs > 0).then(|| u32::try_from(secs).unwrap_or(u32::MAX))
+            })
+            .min()
     }
 
     pub fn runs(&self, bot_id: &str) -> Vec<Run> {
@@ -4651,5 +4673,39 @@ mod tests {
             e.begin(&bot.id, "manual", true, now_ms() + 1, None).unwrap().0.status,
             RunStatus::Running
         );
+    }
+
+    #[test]
+    fn next_call_secs_finds_soonest_calling_bot_and_skips_paused_or_silent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path(), false);
+        let now = chrono::NaiveDate::from_ymd_opt(2026, 5, 1)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        // Non-calling bot due in 5 min: ignored.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "5 10 * * *".into() }],
+            replies: vec![Reply::PhonePush],
+            ..spec("SilentBot")
+        })
+        .unwrap();
+        // Paused calling bot due in 2 min: ignored.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "2 10 * * *".into() }],
+            replies: vec![Reply::Call],
+            paused: true,
+            ..spec("PausedCallBot")
+        })
+        .unwrap();
+        assert_eq!(e.next_call_secs(now), None);
+        // Active calling bot due in 10 min: reported as 600 s.
+        e.create(BotSpec {
+            triggers: vec![Trigger::Schedule { cron: "10 10 * * *".into() }],
+            replies: vec![Reply::Call],
+            ..spec("ActiveCallBot")
+        })
+        .unwrap();
+        assert_eq!(e.next_call_secs(now), Some(600));
     }
 }

@@ -189,10 +189,39 @@ Tryb `Edit` jest w `chat.rs` i używa go `orchestrator.rs`.
 Funkcja `redact` maskuje sekrety w `ChatEvent::Error` i `stderr` przed wysłaniem do webview.
 Metody `Chats::open`, `send_text`, `answer`, `interrupt`, `close` i `shutdown` służą też innym modułom (`orchestrator.rs`).
 
+**`chat/background.rs`** — Co agent zostawił włączone w tle („W tle: N”), gdy sam o tym mówi: Claude w czacie. Resztę dokłada `shells/`.
+Lista pochodzi z wierszy, które Claude wysyła sam: `background_tasks_changed` mówi, co działa teraz, a `task_started`, `task_updated` i `task_notification` dodają polecenie i wynik. Ten plik nie zagląda do procesów i nie wysyła im sygnałów.
+Zasady:
+- Zatrzymanie to prośba `stop_task` do Claude. Claude odpowiada „success” także na nieznany identyfikator, więc liczy się dopiero jego wiadomość o końcu; bez niej wiersz mówi po 10 sekundach „Nie udało się”.
+- Okno podaje tylko identyfikator wiersza z listy. Zablokowany Desk odmawia. Agenci nie mają do tego narzędzia.
+- Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
+- Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
+- Polecenie, na które czeka odpowiedź, też jest na liście (`answer`), odkąd Claude o nim powie (`task_started` z `is_backgrounded: false`, po kilku sekundach). Znika razem z wynikiem, a gdy trafi do tła, zostaje jako zwykłe. Nikogo nie budzi, więc nie wstrzymuje ani uśpienia czatu, ani wiadomości do Kierownika.
+- Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
+- Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
+Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.
+W oknie: `src/lib/background.ts` i `src/components/BackgroundPanel.tsx` (przycisk w nagłówku kafelka, wiersz w drzewie sesji, licznik na pasku stanu). „?” zostaje tam, gdzie Desk nie czyta procesów (Linux, Windows, chmura) albo nie znalazł agenta w terminalu.
+
+**`shells/`** — Polecenia agentów rozpoznane w procesach tego Maca: w terminalach, u agentów, którzy nic o nich nie mówią, oraz to, co zostało po skończonym poleceniu (`serwer &`, `nohup`, demon). `table.rs` czyta system (`libproc`, `sysctl`, `kqueue`), bez uruchamiania `ps`; poza macOS nic nie widzi.
+Zasady:
+- Agent to główny proces czatu (czat zgłasza go zaraz po starcie, `agent_started`) albo program z `agent_catalog` w drzewie terminala. `kqueue` mówi od razu, że agent coś uruchomił, i Desk zapamiętuje grupę procesów z numerem i dokładnym czasem startu. Dzięki temu wiadomo, czyje jest to, co straciło rodzica, także gdy powłoka trwała ułamek sekundy. Zdarzenia czyta osobny wątek (`listen`), żeby odczyt całej tabeli ich nie wstrzymywał. Powłoka krótsza niż kilka milisekund może mu umknąć; wtedy to, co zostawiła, jest pokazane bez „Zatrzymaj”. Tabela procesów jest czytana co 2 s, bez agentów co 5 s.
+- Polecenie to powłoka z `-c` we własnej grupie; u Claude dodatkowo z jego ramką (`shell-snapshots`), u innych bez wejścia od agenta. Serwery MCP rozmawiają z agentem przez wejście, więc nie mają wiersza. Czego Desk nie rozpozna, to jest pokazane bez „Zatrzymaj” (`unsure`).
+- Domysł z sesji systemowej terminala, ze środowiska (`DESK_CHAT`, `DESK_SLUG`) albo z folderu pracy też jest bez „Zatrzymaj”. Dotyczy to procesów bez rodzica, których Desk nie widział przy starcie, np. sprzed jego uruchomienia. Bez znanej sesji stoją w grupie „Nie wiadomo, z której sesji”.
+- Polecenie w czacie Claude pokazuje `chat/background.rs`; tutaj trafia dopiero to, co po nim zostało.
+- Okno podaje id wiersza (`p:N`), nigdy numer procesu. Przed każdym sygnałem Desk czyta na nowo numer, czas startu, użytkownika i grupę. Sygnału nie ma, gdy w grupie jest agent, powłoka kafelka, tmux, Desk albo proces innego użytkownika.
+- `SIGTERM`, do 5 s czekania, `SIGKILL`, do 2 s. Cała grupa dostaje sygnał tylko wtedy, gdy jest jednym drzewem; z dwóch serwerów jednego polecenia kończy się tylko wskazany.
+- Skończone zostaje na godzinę, gdy zatrzymał je człowiek albo trwało co najmniej minutę. Nic z tego nie trafia na dysk poza nazwą programu w notatce dla agenta czatu. Agent w terminalu nie dostaje notatki i okno mówi to wprost (`deaf`).
+- Wiersz z procesów nie wstrzymuje uśpienia czatu ani wiadomości do Kierownika: jego koniec nikogo nie budzi.
+Czego nie widać: wnętrza kontenerów i innych komputerów, wyjścia poleceń, a także procesu, który sam odłączył się do własnej grupy i zgubił rodzica między odczytami, jeśli nie ma znacznika ani folderu sesji.
+
 **`chat/parse.rs`** — Dekoduje JSONL z procesów.
 Nie zna procesu ani webview.
 Łączy identyfikatory narzędzi, zgody i migawek w obrębie tury.
 Typ `Turn` buduje zdarzenia `ChatEvent`.
+
+**`brake/`** — Hamulec bezpieczeństwa: pyta przed wysłaniem na obcy adres, płatnością, publikacją i trwałym usunięciem.
+Reguły są tylko w `rules.rs`. Sprawdza je hook Claude (`hook.rs`), rozmowa OpenCode i Vibe (`acp.rs`) oraz przeglądarka Deska (`page.rs`).
+Opis i granice: [SAFETY_BRAKE.md](SAFETY_BRAKE.md).
 
 **`usage.rs`** — Limity planów agentów.
 Czyta tylko pliki lokalne.
@@ -652,6 +681,16 @@ Każdy ekran ma ścieżkę w `src/lib/nav.ts`.
 
 Wszystkie 14 tras jest podpiętych w `src/router.tsx`.
 W `src/lib/` są też symulatory przeglądarkowe używane poza Tauri: `chatFixture.ts`, `workflowFixture.ts` i `voiceFixture.ts`.
+
+**`src/lib/childReports.ts`** — Budzi sesję w trybie Kierownika, gdy sesja, którą otworzyła, skończyła, padła albo o coś pyta. Wiadomość idzie przez zwykłą kolejkę czatu (`messageQueue.ts`), a cytaty z podsesji są w niej danymi, nie poleceniami.
+Zasady:
+- Zdarzenia z 4 sekund (`SETTLE_MS`) tworzą jedną wiadomość. Tuż przed wysłaniem Desk sprawdza tło podsesji, ich commity i limit konta Kierownika. Brak odpowiedzi w 10 sekund nie wstrzymuje wiadomości.
+- Czat z otwartym poleceniem w tle (`background_view`, przy zablokowanym Desku `background_busy`) liczy się jako pracujący, bo koniec polecenia sam obudzi agenta. Po 15 minutach od końca odpowiedzi (`QUIET_MS`), a najpóźniej po godzinie od pierwszego czekania na to polecenie (`LONGEST_MS`), wiadomość idzie z dopiskiem, co jeszcze działa. To samo polecenie drugi raz już nie wstrzymuje. Błąd i pytanie nie czekają.
+- Terminale, inni agenci i stan „W tle: ?” nie wstrzymują niczego.
+- Są dwa liczniki, oba od ostatniego słowa właściciela: 5 wiadomości bez postępu (`MAX_ROUNDS`) i 30 w ogóle (`MAX_TOTAL`). Postęp to nowy commit w folderze podsesji albo zamknięta podsesja; przeniesienie na inne konto nim nie jest. Ostatnia wiadomość mówi, który licznik się skończył.
+- Liczniki wynikają z rozmowy Kierownika. Numer wiadomości stoi w jej treści, bo po restarcie wracają tylko najnowsze tury. Czas ostatniego postępu jest w `localStorage` (`desk.childProgress`).
+- Commity podaje `child_commits`: czas ostatniego commita z dziennika gita (`logs/HEAD`, `git::last_commit`), bez uruchamiania `git`. Pobranie cudzych zmian, zmiana gałęzi i `--amend` się nie liczą. Commit zrobiony w innym folderze niż folder podsesji nie jest widoczny.
+- Gdy limit konta Kierownika jest wyczerpany, wiadomość czeka, a Desk sprawdza limit co 5 minut.
 
 ### 4.1 Runtime szablonów `dc`
 

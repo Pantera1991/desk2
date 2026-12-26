@@ -199,16 +199,34 @@ pub fn looked(app: &AppHandle) {
     }
 }
 
-/// Desk's window is the one the owner works in.
+/// Nobody has used the computer for a while. Where nobody can tell, somebody may have.
+fn nobody_sits() -> bool {
+    cfg!(target_os = "macos") && inbox::left_for(inbox::AWAY_SECS)
+}
+
+/// The owner works in Desk's window now.
+pub fn is_at_desk<R: Runtime>(app: &AppHandle<R>) -> bool {
+    at_window(app) && !nobody_sits()
+}
+
+/// Desk's window is the one the owner works in. In the silence of "Done for today" it may stay in front all night, and
+/// what comes then is not read.
 fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
-    !app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked())
+    !(evening::is_silent(app) && nobody_sits()) && !app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked())
         && crate::main_window(app).is_some_and(|w| w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true))
 }
 
 /// The session behind a chat, when it is one.
-fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
+pub(crate) fn tile_of<R: Runtime>(app: &AppHandle<R>, chat: &str) -> Option<tiles::Tile> {
     let (state, chats) = (app.try_state::<App>()?, app.try_state::<crate::chat::Chats>()?);
     if of_a_session(chat) { state.tiles(&chats).into_iter().find(|t| t.info.slug == chat) } else { None }
+}
+
+/// What the session is called, by the first of its slugs that is known.
+pub fn about<R: Runtime>(app: &AppHandle<R>, slugs: &[&str]) -> Entry {
+    let mut entry = Entry::new(String::new(), slugs.first().map(|s| s.to_string()).unwrap_or_default(), What::Finished, 0);
+    inbox::about(&mut entry, slugs.iter().find_map(|s| tile_of(app, s)).as_ref(), &inbox::layout_now(app));
+    entry
 }
 
 pub fn is_session<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
@@ -396,6 +414,49 @@ pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, end: BotEnd) -> bool {
     let here = at_window(app);
     let looks = here && seen(|s| s.chats.contains(&chat));
     first && spread(app, entry, Everywhere { here, looks, first, desk: end.desk, mac: end.mac, phone: end.phone })
+}
+
+/// Records a missed incoming call in the owner's inbox and queues a persistent phone notification
+/// (who called + general reason, never the result text), so tapping opens the right conversation.
+#[allow(clippy::too_many_arguments)]
+pub fn missed_call<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    chat: &str,
+    agent: &str,
+    caller: &str,
+    generic_caller: &str,
+    pl: &str,
+    en: &str,
+    is_bot: bool,
+    to_phone: bool,
+) {
+    if evening::is_silent(app) {
+        return;
+    }
+    let at = remote::now();
+    let what = if is_bot { What::BotReply } else { What::Finished };
+    let mut entry = Entry::new(format!("missed-call:{id}"), chat.into(), what, at);
+    entry.name = caller.into();
+    entry.agent = agent.into();
+    entry.text = tr!(format!("Nieodebrane połączenie — {pl}"), format!("Missed call — {en}"));
+    entry.note = true;
+    inbox::add(app, entry, false);
+    if to_phone && let Some(r) = app.try_state::<remote::RemoteState>() {
+        let kind = if is_bot { EventKind::BotReply } else { EventKind::Finished };
+        let _ = r.push().missed_call(
+            &format!("missed-call:{id}"),
+            kind,
+            chat,
+            crate::remote_delivery::MissedCall {
+                caller: caller.into(),
+                generic_caller: generic_caller.into(),
+                pl: pl.into(),
+                en: en.into(),
+            },
+            at,
+        );
+    }
 }
 
 /// What a workflow, a disk, Guardian or an agent with a word for the owner says: no event of a conversation.
@@ -627,7 +688,7 @@ fn news_of(before: Option<&SessionState>, now: &SessionState, clock: u64) -> Opt
 
 /// A record of a hook, from the watcher or read again by the slow loop: the same one tells once.
 pub fn terminal(app: &AppHandle, state: SessionState) {
-    let (what, again, id, new) = {
+    let (what, again, id, new, first) = {
         let mut known = TERMINALS.lock().unwrap_or_else(|e| e.into_inner());
         let known = known.get_or_insert_default();
         let before = known.get(&state.slug);
@@ -635,12 +696,13 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
         if before.is_some_and(|b| b.ts > state.ts) {
             return;
         }
+        let first = before.is_none();
         let what = news_of(before, &state, remote::now());
         let again = repeats(before, &state) && !same(before, &state);
         let id = format!("{}:{}:{}", state.event, state.slug, state.ts);
         let new = !same(before, &state);
         known.insert(state.slug.clone(), state.clone());
-        (what, again, id, new)
+        (what, again, id, new, first)
     };
     if !new {
         return;
@@ -656,6 +718,12 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
     // After a restart of Desk the repeat is all that is left of the request: it must not look like a new one.
     if again && let Some(r) = app.try_state::<remote::RemoteState>() {
         let _ = r.push().told(&id);
+    }
+    // The list has outlived the restart, and its entry says what is asked. The repeat does not.
+    if first && state.event == "Notification" && inbox::waits(app, &state.slug)
+        && app.try_state::<remote::RemoteState>().is_some_and(|r| r.push().knows(&id))
+    {
+        return;
     }
     if let Some(what) = what {
         let mut news = News::new(id, what, state.slug.clone());

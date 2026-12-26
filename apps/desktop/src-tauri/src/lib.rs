@@ -13,6 +13,7 @@ pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
+pub mod brake;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -56,6 +57,7 @@ mod gesture_environment;
 pub mod github;
 pub mod guardian;
 pub mod heavy;
+mod shells;
 pub mod hooks;
 pub mod layout;
 pub mod lenses;
@@ -511,6 +513,15 @@ impl remote::Bridge for AppBridge {
             },
             move |event| match event {
                 ChatEvent::TextDelta { text } => sink.push(&text),
+                ChatEvent::ThinkingDelta { .. } => sink.set_activity(Some(remote::thinking_activity())),
+                ChatEvent::ToolCall { name, input, .. } => {
+                    sink.separate_text();
+                    sink.set_activity(Some(remote::describe_tool_activity(&name, &input)));
+                }
+                ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
+                ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
+                    sink.set_activity(Some(remote::compacting_activity()));
+                }
                 ChatEvent::Error { message } => sink.fail(message),
                 ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
                 ChatEvent::PermissionRequest { id, .. } => {
@@ -582,6 +593,23 @@ impl remote::Bridge for AppBridge {
         waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
     }
 
+    fn call_capabilities(&self) -> Vec<String> {
+        vec!["progress".into()]
+    }
+
+    fn call_progress(&self, call_id: &str) -> Result<remote::CallProgress, String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::progress(&self.app, call_id);
+        }
+        if bot_calls::is_call(call_id) {
+            return bot_calls::progress(call_id);
+        }
+        Ok(self.call_waiter(call_id)?.progress())
+    }
+
     fn call_end(&self, call_id: &str) {
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
@@ -599,7 +627,24 @@ impl remote::Bridge for AppBridge {
 
     /// Only `Working` counts: a question left without an answer has been told, and may stand all night.
     fn idle(&self) -> bool {
-        inbox::left_for(OWNER_LEFT_SECS) && !self.app.state::<AppCoffee>().0.held() && !somebody_works(&self.app)
+        inbox::left_for(OWNER_LEFT_SECS)
+            && !self.app.state::<AppCoffee>().0.held()
+            && !somebody_works(&self.app)
+            && !heavy_works(&self.app)
+            && self.app.state::<remote::PendingCalls>().list(remote::now()).is_empty()
+    }
+
+    fn next_wake_secs(&self) -> Option<u32> {
+        let now = remote::now();
+        let agent = agent_calls::next_wake_secs(&self.app, now);
+        let bot = self
+            .app
+            .try_state::<automations::AppAutomations>()
+            .and_then(|a| a.0.next_call_secs(chrono::Local::now().naive_local()));
+        match (agent, bot) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn silence(&self) -> evening::Silence {
@@ -644,7 +689,11 @@ pub(crate) fn cloud_works(app: &AppHandle) -> bool {
 #[tauri::command]
 fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
     if bot_calls::is_call(&id) { return bot_calls::claim(&app, &id); }
-    app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some()
+    let taken = app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some();
+    if taken && let Some(remote) = app.try_state::<remote::RemoteState>() {
+        remote.push().wake();
+    }
+    taken
 }
 
 #[tauri::command]
@@ -902,6 +951,14 @@ fn list_sessions(app: State<App>, chats: State<chat::Chats>) -> Vec<tiles::Tile>
     app.tiles(&chats)
 }
 
+/// By session that another one opened: when the newest commit was made in its folder (unix seconds). Only times, so
+/// also while Desk is locked.
+#[tauri::command(async)]
+fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections::HashMap<String, u64> {
+    app.tiles(&chats).into_iter().filter(|t| t.parent.is_some())
+        .filter_map(|t| Some((git::last_commit(Path::new(&t.info.path))?, t.info.slug))).map(|(at, slug)| (slug, at)).collect()
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
 /// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
@@ -1099,6 +1156,9 @@ fn open_session_selected(
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
+        let runtime = env::runtime_dir(&env::support_dir());
+        brake::hook::set_alone(&runtime, &slug, false);
+        brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
         start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
@@ -1205,6 +1265,7 @@ fn start_terminal(
         }
         return Err(e);
     }
+    shells::here().look_soon();
     Ok(())
 }
 
@@ -3502,6 +3563,14 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
+    fn browser_pressed(&self, chat_id: &str, args: &serde_json::Value) -> Result<browser_tool::Checked, String> {
+        persistent_tools::browser_pressed(&self.app, chat_id, args)
+    }
+
+    fn browser(&self, chat_id: &str, args: &serde_json::Value, checked: &browser_tool::Checked) -> Result<serde_json::Value, String> {
+        persistent_tools::browser(&self.app, chat_id, args, checked)
+    }
+
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
     }
@@ -3858,6 +3927,7 @@ pub fn run() {
                 .collect();
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
+            brake::desk::start(app.handle(), &support, &saved);
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
@@ -3876,7 +3946,7 @@ pub fn run() {
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
-            app.manage(chat::Chats::default());
+            app.manage(chat::Chats::load(&support));
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -4004,6 +4074,8 @@ pub fn run() {
             guard.read_by(reader);
             let own = app.handle().clone();
             guard.spawn_work(move || own.state::<thermal::Guard>().step_work(own.state::<cpu::Monitor>().busy(), || work_roots(&own.state::<App>(), &own.state::<chat::Chats>())));
+            let own = app.handle().clone();
+            shells::here().follow(move || own.state::<App>().sessions.pids());
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(
@@ -4142,6 +4214,12 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
+            child_commits,
+            chat::background::background_view,
+            chat::background::background_busy,
+            chat::background::background_lines,
+            chat::background::background_stop,
+            chat::background::background_forget,
             owner_events::owner_event,
             owner_events::owner_looks,
             owner_events::owner_settled,
@@ -4150,6 +4228,7 @@ pub fn run() {
             mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
+            bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,
@@ -4437,6 +4516,7 @@ pub fn run() {
             chat::title::chat_title,
             chat::chat_answer_permission,
             chat::chat_answer_question,
+            chat::chat_hold_option,
             chat::chat_close,
             persistent_tools::persistent_get,
             persistent_tools::persistent_start,
@@ -5209,6 +5289,7 @@ mod acl_tests {
             "chat_title",
             "chat_answer_permission",
             "chat_answer_question",
+            "chat_hold_option",
             "chat_close",
             "chat_commands",
             "chat_context",
