@@ -79,6 +79,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
 
 ### Fixed
+- A terminal session no longer stays marked "works in background" after its background tasks finish or the session is put to sleep.
+- Clickable session names in chat now keep a sleeping session open instead of jumping back to the first awake session, leave sleeping sessions of hidden projects as plain text, keep older mentions pointing to history when a slug is reused by a sleeping session, let you drag-select part of a name to copy without switching sessions, and preserve your custom title for closed sessions.
 - In a split view, a session opened from outside the tree (for example from a workflow) takes the pane that has the focus. Before, it could get the focus and stay off the screen.
 - A chat whose terminal has ended while its own command still works says "works in background", not "finished".
 - The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
