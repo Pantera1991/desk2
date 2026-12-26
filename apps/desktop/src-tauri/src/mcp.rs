@@ -3247,15 +3247,14 @@ impl McpEngine {
     }
 
     /// What lies in a watched folder is read by a bot that asks nobody. Who puts files there only the owner can say, so
-    /// an agent can choose a folder of a known project, or leave one that the owner has chosen.
+    /// an agent can choose a folder of a known project, or leave a trigger that the owner has made as it is.
     fn refuse_foreign_folders(&self, triggers: &[Trigger], before: &[Trigger]) -> Result<(), String> {
-        let folder = |t: &Trigger| match t {
-            Trigger::FileChange { folder, .. } if !folder.is_empty() => Some(folder.clone()),
-            _ => None,
-        };
-        let chosen: Vec<_> = before.iter().filter_map(folder).collect();
-        for path in triggers.iter().filter_map(folder).filter(|path| !chosen.contains(path)) {
-            let real = Path::new(&path).canonicalize().map_err(|_| format!("no such folder: {path}"))?;
+        for trigger in triggers.iter().filter(|t| !before.contains(t)) {
+            let Trigger::FileChange { folder: path, .. } = trigger else { continue };
+            if path.is_empty() {
+                continue;
+            }
+            let real = Path::new(path).canonicalize().map_err(|_| format!("no such folder: {path}"))?;
             if !real.ancestors().any(|dir| self.host.is_known_project(&dir.to_string_lossy())) {
                 return Err(format!("a bot can watch a folder outside the projects of Desk only when the owner adds it: bot, tab Rutyny, Dodaj. Not added: {path}"));
             }
@@ -3925,11 +3924,15 @@ impl McpEngine {
             WriteAction::CreateBot(spec) => {
                 // Defense in depth: exactly the permissions that the card named.
                 let safe_spec = BotSpec { permissions: automations::usual_permissions(), ..spec };
+                // The folders may lead elsewhere since the card was shown.
+                self.refuse_foreign_folders(&safe_spec.triggers, &[])?;
                 let bot = self.host.create_bot(safe_spec)?;
                 let summary = format!("created bot {} ({})", bot.spec.name, bot.id);
                 Ok((serde_json::to_value(bot).map_err(|e| e.to_string())?, summary))
             }
             WriteAction::UpdateBot { id, patch } => {
+                let before = self.host.bot_by_id(&id).ok_or_else(|| format!("unknown bot: {id}"))?.spec.triggers;
+                self.refuse_foreign_folders(patch.triggers.as_deref().unwrap_or_default(), &before)?;
                 let bot = self.host.update_bot(&id, patch)?;
                 let summary = format!("updated bot {} ({})", bot.spec.name, bot.id);
                 Ok((serde_json::to_value(bot).map_err(|e| e.to_string())?, summary))
@@ -6366,6 +6369,9 @@ mod tests {
         // The owner has chosen it before, so the agent may leave it and change something else.
         host.bots.lock().unwrap()[0].spec.triggers = serde_json::from_value(watch(&outside)).unwrap();
         assert!(update(watch(&outside), "other").is_ok());
+        let mut wider = watch(&outside);
+        wider[0]["added"] = json!(false);
+        assert!(update(wider, "other").is_err(), "only as the owner has made it");
     }
 
     #[test]

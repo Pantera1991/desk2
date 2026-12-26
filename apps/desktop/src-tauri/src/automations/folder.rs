@@ -65,6 +65,14 @@ struct Mark {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 struct Seen(BTreeMap<String, Mark>);
 
+/// What is kept between looks.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+struct Picture {
+    /// Where the folder really is. A link that leads elsewhere later would show the bot files that nobody chose for it.
+    real: PathBuf,
+    seen: Seen,
+}
+
 struct Found {
     size: u64,
     ms: i64,
@@ -74,6 +82,7 @@ struct Found {
 
 #[derive(Default)]
 struct Look {
+    real: PathBuf,
     files: BTreeMap<String, Found>,
     /// Folders inside that could not be read. What was seen there is not gone.
     closed: Vec<String>,
@@ -147,9 +156,13 @@ impl Folder {
         // The folder itself has to be there: an empty look would say that every file is gone.
         let root = self.folder.canonicalize().map_err(|e| cannot_read(&self.folder, &e))?;
         std::fs::read_dir(&root).map_err(|e| cannot_read(&self.folder, &e))?;
-        let mut look = Look::default();
+        let start = root.join(&rule.base);
+        if start.canonicalize().is_ok_and(|real| !real.starts_with(&root)) {
+            return Err(tr!("Wzorzec prowadzi przez dowiązanie poza ten folder.", "The pattern leads through a link out of this folder.").into());
+        }
+        let mut look = Look { real: root.clone(), ..Look::default() };
         let mut walked = 0;
-        let mut open = vec![(root.join(&rule.base), rule.base.components().count())];
+        let mut open = vec![(start, rule.base.components().count())];
         while let Some((dir, depth)) = open.pop() {
             let entries = match std::fs::read_dir(&dir) {
                 Ok(entries) => entries,
@@ -253,7 +266,7 @@ impl Seen {
     }
 }
 
-fn load(path: &Path) -> Option<Seen> {
+fn load(path: &Path) -> Option<Picture> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -263,7 +276,13 @@ fn look(engine: &Automations, bot: &str, folder: &Folder, seen_at: &Path) -> Res
     let look = folder.look(&own)?;
     let now = now_ms();
     let before = load(seen_at);
-    let mut seen = before.clone().unwrap_or_default();
+    if before.as_ref().is_some_and(|b| b.real != look.real) {
+        return Err(tr!(
+            "Folder prowadzi teraz w inne miejsce. Jeśli tak ma być, wyłącz budzenie i włącz je ponownie.",
+            "The folder leads to another place now. If that is right, switch the waking off and on again."
+        ).into());
+    }
+    let mut seen = before.as_ref().map(|b| b.seen.clone()).unwrap_or_default();
     let happened = seen.compare(&look, folder.added, now);
     // The first look: what is there already is no news.
     if before.is_some() && !happened.is_empty() {
@@ -283,8 +302,9 @@ fn look(engine: &Automations, bot: &str, folder: &Folder, seen_at: &Path) -> Res
             };
         }
     }
-    if before.as_ref() != Some(&seen) {
-        save_private(seen_at, serde_json::to_string(&seen).map_err(|e| e.to_string())?.as_bytes())?;
+    let picture = Picture { real: look.real, seen };
+    if before.as_ref() != Some(&picture) {
+        save_private(seen_at, serde_json::to_string(&picture).map_err(|e| e.to_string())?.as_bytes())?;
     }
     Ok(())
 }
@@ -370,6 +390,13 @@ mod tests {
     use super::*;
     use std::fs;
 
+    struct Idle;
+    impl crate::automations::BotRunner for Idle {
+        fn run(&self, _: &crate::automations::RunRequest) -> Result<String, String> {
+            Ok(String::new())
+        }
+    }
+
     fn folder(at: &Path, glob: &str, added: bool) -> Folder {
         Folder { folder: at.into(), glob: glob.into(), added }
     }
@@ -403,6 +430,30 @@ mod tests {
         assert!(news(&coming, &mut a, 2).is_empty());
         assert_eq!(news(&all, &mut b, 2), [(What::Removed, "old.pdf".into())]);
         assert!(news(&all, &mut b, 3).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_lead_out_of_the_chosen_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (chosen, foreign, way) = (dir.path().join("chosen"), dir.path().join("foreign"), dir.path().join("way"));
+        for d in [&chosen, &foreign] {
+            fs::create_dir(d).unwrap();
+        }
+        fs::write(foreign.join("x.pdf"), "1").unwrap();
+        std::os::unix::fs::symlink(&foreign, chosen.join("link")).unwrap();
+        assert!(folder(&chosen, "**/*.pdf", true).look(&[]).unwrap().files.is_empty());
+        assert!(folder(&chosen, "link/*.pdf", true).look(&[]).is_err());
+
+        // The owner may choose a link, but not get another folder behind it later.
+        let engine = Automations::new(&dir.path().join("desk"), Arc::new(Idle), Arc::new(|_, _| {}));
+        let seen_at = dir.path().join("seen.json");
+        std::os::unix::fs::symlink(&chosen, &way).unwrap();
+        look(&engine, "b", &folder(&way, "*.pdf", true), &seen_at).unwrap();
+        look(&engine, "b", &folder(&way, "*.pdf", true), &seen_at).unwrap();
+        fs::remove_file(&way).unwrap();
+        std::os::unix::fs::symlink(&foreign, &way).unwrap();
+        assert!(look(&engine, "b", &folder(&way, "*.pdf", true), &seen_at).is_err());
     }
 
     #[test]
