@@ -34,7 +34,7 @@ mod mac {
     /// One window, almost all of it beside the screen. Says every change of its tabs; ends when its input closes.
     pub fn app() {
         let address = std::env::var(ADDRESS).unwrap();
-        let mut app = tauri::Builder::default().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         // "away": on no screen at all, like the window of a Desk that works in the background.
         let left = if address.ends_with("?away") { -6000.0 } else { -898.0 };
@@ -101,16 +101,18 @@ mod mac {
             ("add", _) => {
                 let _ = pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap();
             }
-            // Seed a cookie into the historical per-session store UUID directly (pre-shared-store state).
-            ("seed_legacy", sess) => {
-                let legacy = pages::legacy_store_id_for_session(sess);
-                let _ = pages::fill_raw_store(app, legacy, false, vec![cookie("signed")]).unwrap();
-                println!("seeded_legacy {sess}");
-            }
-            ("check_legacy", sess) => {
-                let legacy = pages::legacy_store_id_for_session(sess);
-                let names = pages::raw_store_cookie_names(app, legacy).unwrap();
-                println!("legacy_has_signed: {}", names.iter().any(|n| n == "signed"));
+            // "Sign out" just after a tab was closed, while Desk reads its cookies without a date to keep them.
+            ("out", wait) => {
+                let undated = Cookie::build(("undated", "1")).domain("127.0.0.1").path("/").build();
+                let _ = pages::fill_session(app, SESSION, false, vec![undated]).unwrap();
+                obey(app, "close");
+                let (late, wait) = (app.clone(), Duration::from_micros(wait.parse().unwrap()));
+                std::thread::spawn(move || {
+                    std::thread::sleep(wait);
+                    let _ = late.run_on_main_thread(pages::persist_session_cookies_on_exit);
+                });
+                let _ = pages::fill_session(app, SESSION, true, Vec::new()).unwrap();
+                println!("signed out");
             }
             // Another profile, which is not signed in to the shop.
             ("switch", _) => {
@@ -188,10 +190,10 @@ mod mac {
                 "",
                 format!("<script>{say} say('window has an opener: ' + !!opener); if (opener) {{ opener.postMessage('token', '{shop}'); setTimeout(() => close(), 100); }}</script>"),
             ),
-            "/session" if query == "token" => ("Set-Cookie: signed=1; Path=/; Max-Age=9999999; HttpOnly\r\nSet-Cookie: undated=1; Path=/; HttpOnly\r\n", String::new()),
+            "/session" if query == "token" => ("Set-Cookie: signed=1; Path=/; Max-Age=9999999; HttpOnly\r\nSet-Cookie: undated=1; Path=/; HttpOnly\r\n", format!("<script>{say} say('given')</script>")),
             "/home" => {
                 log.add(format!("home, signed in: {}, undated: {}", has("signed"), has("undated")));
-                ("", "<title>home</title>home".into())
+                ("", format!("<title>home</title>home<script>{say} say('page reads: ' + document.cookie)</script>"))
             }
             "/say" => {
                 log.add(query.replace("%20", " "));
@@ -370,26 +372,26 @@ mod mac {
         visit(&mut app, &log, &[&format!("open_in session-gamma {shop}/home")], "home, signed in: true, undated: true");
         visit(&mut app, &log, &[&format!("open_in bot:helper {shop}/home")], "home, signed in: false, undated: false");
         app.quit();
+        // Kept for longer, but still not for the scripts of the page.
+        assert!(log.all().iter().all(|l| !l.starts_with("page reads: ") || l.trim_end() == "page reads:"), "a script reads the sign-in");
     }
 
-    /// Cookies saved in an older per-session store are safely adopted into the shared owner store
-    /// without deleting the legacy store.
-    fn legacy_per_session_store_is_adopted_without_deleting_it() {
+    /// Signing out while Desk keeps the cookies without a date for its next start: none of them comes back, not
+    /// even after that start.
+    fn signing_out_is_final() {
+        const OUT: &str = "home, signed in: false, undated: false";
         let home = tempfile::tempdir().unwrap();
         let (port, log) = site();
         let shop = format!("http://127.0.0.1:{port}");
         let mut app = Running::start(home.path(), "", &log);
-        let seen = log.all().len();
-        app.tell("seed_legacy legacy-owner");
-        log.wait("seeded legacy", |all| all[seen..].iter().any(|l| l == "seeded_legacy legacy-owner"));
-        // Opening the legacy session adopts its cookies into the shared owner store.
-        visit(&mut app, &log, &[&format!("open_in legacy-owner {shop}/home")], "home, signed in: true, undated: false");
-        // Desk's main session now has the adopted cookie too.
-        visit(&mut app, &log, &[&format!("open_in desk {shop}/home")], "home, signed in: true, undated: false");
-        // The legacy store itself was NOT deleted.
-        let seen = log.all().len();
-        app.tell("check_legacy legacy-owner");
-        log.wait("legacy preserved", |all| all[seen..].iter().any(|l| l == "legacy_has_signed: true"));
+        for round in 0..40 {
+            visit(&mut app, &log, &[&format!("open {shop}/session?token")], "given");
+            visit(&mut app, &log, &[&format!("out {}", round * 250)], "signed out");
+            visit(&mut app, &log, &[&format!("open {shop}/home")], OUT);
+        }
+        app.quit();
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open {shop}/home")], OUT);
         app.quit();
     }
 
@@ -403,7 +405,7 @@ mod mac {
             ("a window without a size", || signs_in("tab")),
             ("a link", a_link_stays_open),
             ("shared login across sessions and restart with session cookies", login_shared_across_sessions_and_persists_session_cookies),
-            ("non-destructive adoption of legacy per-session store", legacy_per_session_store_is_adopted_without_deleting_it),
+            ("signing out", signing_out_is_final),
         ];
         let running = cases.map(|(name, case)| (name, std::thread::spawn(case)));
         let failed = running.into_iter().map(|(name, case)| (name, case.join().is_ok())).inspect(|(name, ok)| eprintln!("{name}: {}", if *ok { "ok" } else { "FAILED" })).filter(|(_, ok)| !ok).count();

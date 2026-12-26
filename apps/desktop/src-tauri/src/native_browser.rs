@@ -235,22 +235,15 @@ pub fn storage_session(session_id: &str) -> String {
     }
 }
 
-/// Historical per-session RFC-4122 v4-formatted 16-byte store identifier.
-/// Used both for canonical storage keys and to safely adopt cookies from older per-session stores.
-pub fn legacy_store_id_for_session(session_id: &str) -> [u8; 16] {
-    let clean = sanitize_session_id(Some(session_id));
-    let digest = Sha256::digest(format!("desk2.native_browser.session.v1:{clean}").as_bytes());
+/// The identifier of the `WKWebsiteDataStore` of a session: always the same 16 bytes, formatted as a v4 UUID.
+/// The sessions of the owner share one store (`desk`); bots (`bot:…`) and explicit profiles have their own.
+pub fn store_id_for_session(session_id: &str) -> [u8; 16] {
+    let digest = Sha256::digest(format!("desk2.native_browser.session.v1:{}", storage_session(session_id)).as_bytes());
     let mut id = [0u8; 16];
     id.copy_from_slice(&digest[..16]);
     id[6] = (id[6] & 0x0f) | 0x40;
     id[8] = (id[8] & 0x3f) | 0x80;
     id
-}
-
-/// Deterministic RFC-4122 v4-formatted 16-byte identifier for `WKWebsiteDataStore`.
-/// Regular owner sessions share one store (`desk`); bots (`bot:…`) and explicit profiles stay isolated.
-pub fn store_id_for_session(session_id: &str) -> [u8; 16] {
-    legacy_store_id_for_session(&storage_session(session_id))
 }
 
 /// Persistent browser data directory on Windows (WebView2) and Linux (WebKitGTK).
@@ -262,7 +255,6 @@ pub fn data_dir_for_session(support: &Path, session_id: &str) -> PathBuf {
 }
 
 static TOUCHED_STORES: OnceLock<Mutex<HashSet<[u8; 16]>>> = OnceLock::new();
-static ADOPTED_LEGACY: OnceLock<Mutex<HashSet<[u8; 16]>>> = OnceLock::new();
 
 fn mark_store_touched(store_id: [u8; 16]) {
     TOUCHED_STORES
@@ -270,22 +262,6 @@ fn mark_store_touched(store_id: [u8; 16]) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(store_id);
-}
-
-fn should_adopt_legacy(session_id: &str) -> Option<([u8; 16], [u8; 16])> {
-    let clean = sanitize_session_id(Some(session_id));
-    let canonical = storage_session(&clean);
-    if clean == canonical {
-        return None;
-    }
-    let legacy = legacy_store_id_for_session(&clean);
-    let owner = legacy_store_id_for_session(&canonical);
-    let first = ADOPTED_LEGACY
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(legacy);
-    first.then_some((legacy, owner))
 }
 
 /// `lower`: a path on the disk, or an address with a scheme that is not for the web.
@@ -624,10 +600,6 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String
 
     let store_id = store_id_for_session(&session);
     mark_store_touched(store_id);
-    #[cfg(target_os = "macos")]
-    if let Some((legacy_id, owner_id)) = should_adopt_legacy(&session) {
-        mac::adopt_legacy_store_safe(app, legacy_id, owner_id);
-    }
 
     let later = held.then(|| url.clone());
     let first = if from_page || held { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
@@ -969,22 +941,6 @@ pub fn persist_session_cookies_on_exit() {
             .collect();
         mac::persist_session_cookies_on_exit(&stores);
     }
-}
-
-/// Test-only helper: writes cookies directly into a specific raw `WKWebsiteDataStore` UUID
-/// (for verifying non-destructive adoption of legacy per-session stores).
-#[cfg(target_os = "macos")]
-#[doc(hidden)]
-pub fn fill_raw_store(app: &AppHandle, store_id: [u8; 16], fresh: bool, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<usize, String> {
-    mac::fill(app, store_id, fresh, cookies)
-}
-
-/// Test-only helper: counts cookies currently present in a specific raw `WKWebsiteDataStore` UUID
-/// without creating a new store on disk if it does not already exist.
-#[cfg(target_os = "macos")]
-#[doc(hidden)]
-pub fn raw_store_cookie_names(app: &AppHandle, store_id: [u8; 16]) -> Result<Vec<String>, String> {
-    mac::store_cookie_names(app, store_id)
 }
 
 /// Loads the open pages sharing `session`'s cookie store again, for example after its sign-ins changed.
@@ -1772,7 +1728,7 @@ mod mac {
     }
 
     thread_local! {
-        /// The stores that `fill` or adoption wrote to, one for a store at most. Only on the main thread.
+        /// The stores that `fill` wrote to, one for a store at most. Only on the main thread.
         static HELD: std::cell::RefCell<Vec<Retained<AnyObject>>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -1918,180 +1874,14 @@ mod mac {
         }
     }
 
-    unsafe fn cookie_identity(cookie: &AnyObject) -> (String, String, String) {
-        unsafe {
-            let name: Retained<NSString> = msg_send![cookie, name];
-            let domain: Retained<NSString> = msg_send![cookie, domain];
-            let path: Retained<NSString> = msg_send![cookie, path];
-            (name.to_string(), domain.to_string().to_ascii_lowercase(), path.to_string())
-        }
-    }
-
-    /// Non-destructively copies missing cookies from an older per-session `WKWebsiteDataStore`
-    /// (`legacy_id`) into the shared owner store (`owner_id`) without deleting `legacy_id`
-    /// and without creating `legacy_id` on disk if it does not already exist. Main thread only.
-    unsafe fn adopt_legacy_store_on_main(legacy_id: [u8; 16], owner_id: [u8; 16], on_done: Rc<dyn Fn(usize)>) {
-        unsafe {
-            let can_fetch: Bool = msg_send![
-                class!(WKWebsiteDataStore),
-                respondsToSelector: sel!(fetchAllDataStoreIdentifiers:)
-            ];
-            if !can_fetch.as_bool() {
-                on_done(0);
-                return;
-            }
-            // Ensure WebKit's main RunLoop is initialized before calling fetchAllDataStoreIdentifiers:,
-            // otherwise WebKit crashes in WTF::RunLoop::dispatch when no WKWebsiteDataStore exists yet.
-            let owner_store = store_for_id(owner_id);
-            let done_fetch = on_done.clone();
-            let fetched = RcBlock::new(move |ids: *const AnyObject| {
-                if ids.is_null() {
-                    done_fetch(0);
-                    return;
-                }
-                let count: usize = msg_send![ids, count];
-                let mut exists = false;
-                for i in 0..count {
-                    let uuid: Retained<AnyObject> = msg_send![ids, objectAtIndex: i];
-                    let mut bytes = [0u8; 16];
-                    let _: () = msg_send![&*uuid, getUUIDBytes: bytes.as_mut_ptr()];
-                    if bytes == legacy_id {
-                        exists = true;
-                        break;
-                    }
-                }
-                if !exists {
-                    done_fetch(0);
-                    return;
-                }
-                let legacy_store = store_for_id(legacy_id);
-                let legacy_jar: Retained<AnyObject> = msg_send![&*legacy_store, httpCookieStore];
-                let owner_jar: Retained<AnyObject> = msg_send![&*owner_store, httpCookieStore];
-                let done_legacy = done_fetch.clone();
-                let read_legacy = RcBlock::new(move |legacy_arr: *const AnyObject| {
-                    let mut legacy_cookies: Vec<Retained<NSHTTPCookie>> = Vec::new();
-                    if !legacy_arr.is_null() {
-                        let n: usize = msg_send![legacy_arr, count];
-                        for i in 0..n {
-                            let item: Retained<NSHTTPCookie> = msg_send![legacy_arr, objectAtIndex: i];
-                            legacy_cookies.push(item);
-                        }
-                    }
-                    if legacy_cookies.is_empty() {
-                        done_legacy(0);
-                        return;
-                    }
-                    let owner_jar_write = owner_jar.clone();
-                    let done_owner = done_legacy.clone();
-                    let read_owner = RcBlock::new(move |owner_arr: *const AnyObject| {
-                        let mut existing = HashSet::new();
-                        if !owner_arr.is_null() {
-                            let n: usize = msg_send![owner_arr, count];
-                            for i in 0..n {
-                                let item: Retained<AnyObject> = msg_send![owner_arr, objectAtIndex: i];
-                                existing.insert(cookie_identity(&item));
-                            }
-                        }
-                        let expires_ts = future_session_expiry();
-                        let to_copy: Vec<Retained<NSHTTPCookie>> = legacy_cookies
-                            .iter()
-                            .filter(|c| !existing.contains(&cookie_identity(c)))
-                            .map(|c| persist_session_cookie(c, expires_ts).unwrap_or_else(|| c.clone()))
-                            .collect();
-                        let copied = to_copy.len();
-                        if copied == 0 {
-                            done_owner(0);
-                        } else {
-                            let done_write = done_owner.clone();
-                            set_cookies_batched(
-                                owner_jar_write.clone(),
-                                Rc::new(to_copy),
-                                0,
-                                Rc::new(move || done_write(copied)),
-                            );
-                        }
-                    });
-                    let _: () = msg_send![&*owner_jar, getAllCookies: &*read_owner];
-                });
-                let _: () = msg_send![&*legacy_jar, getAllCookies: &*read_legacy];
-            });
-            let _: () = msg_send![class!(WKWebsiteDataStore), fetchAllDataStoreIdentifiers: &*fetched];
-        }
-    }
-
-    /// Safe to call from either a worker thread (waits synchronously so cookies are ready before load)
-    /// or the main thread (runs asynchronously and reloads owner tabs if any cookies were adopted).
-    pub fn adopt_legacy_store_safe(app: &AppHandle, legacy_id: [u8; 16], owner_id: [u8; 16]) {
-        if MainThreadMarker::new().is_some() {
-            let app_reload = app.clone();
-            // SAFETY: already on the main thread.
-            unsafe {
-                adopt_legacy_store_on_main(
-                    legacy_id,
-                    owner_id,
-                    Rc::new(move |copied| {
-                        if copied > 0 {
-                            let app = app_reload.clone();
-                            tauri::async_runtime::spawn_blocking(move || reload_session(&app, OWNER_SESSION));
-                        }
-                    }),
-                );
-            }
-            return;
-        }
-        let (tx, rx) = mpsc::channel::<usize>();
-        if app
-            .run_on_main_thread(move || {
-                // SAFETY: dispatched onto the main thread.
-                unsafe {
-                    adopt_legacy_store_on_main(
-                        legacy_id,
-                        owner_id,
-                        Rc::new(move |copied| {
-                            let _ = tx.send(copied);
-                        }),
-                    );
-                }
-            })
-            .is_ok()
-        {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
-        }
-    }
-
-    pub fn store_cookie_names(app: &AppHandle, store_id: [u8; 16]) -> Result<Vec<String>, String> {
-        let (tx, rx) = mpsc::channel::<Vec<String>>();
-        app.run_on_main_thread(move || {
-            unsafe {
-                let store = store_for_id(store_id);
-                let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
-                let block = RcBlock::new(move |arr: *const AnyObject| {
-                    let mut names = Vec::new();
-                    if !arr.is_null() {
-                        let count: usize = msg_send![arr, count];
-                        for i in 0..count {
-                            let item: Retained<AnyObject> = msg_send![arr, objectAtIndex: i];
-                            let name: Retained<NSString> = msg_send![&*item, name];
-                            names.push(name.to_string());
-                        }
-                    }
-                    let _ = tx.send(names);
-                });
-                let _: () = msg_send![&*jar, getAllCookies: &*block];
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "Timed out reading cookies.".into())
-    }
-
     /// See `fill_session`. Goes to the store itself, so it needs no page, and a cookie that macOS refuses is
     /// left out (the way over the page would end the whole app).
-    pub fn fill(app: &AppHandle, store: [u8; 16], fresh: bool, cookies: Vec<Cookie<'static>>) -> Result<usize, String> {
+    pub fn fill(app: &AppHandle, store_id: [u8; 16], fresh: bool, cookies: Vec<Cookie<'static>>) -> Result<usize, String> {
         let (tx, rx) = mpsc::channel::<usize>();
         app.run_on_main_thread(move || {
             // SAFETY: on the main thread; documented calls of WKWebsiteDataStore and WKHTTPCookieStore. WebKit copies the blocks.
             unsafe {
-                let store = store_for_id(store);
+                let store = store_for_id(store_id);
                 let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
                 let put = RcBlock::new(move || {
                     let native: Vec<_> = cookies.iter().filter_map(native_cookie).collect();
@@ -2447,8 +2237,6 @@ mod tests {
         assert_ne!(store_id_for_session("bot:helper"), desk);
         assert_ne!(store_id_for_session("profile:work"), desk);
         assert_ne!(store_id_for_session("bot:helper"), store_id_for_session("profile:work"));
-        assert_ne!(legacy_store_id_for_session("session-a"), desk);
-        assert_eq!(legacy_store_id_for_session("desk"), desk);
 
         let support = Path::new("/tmp/desk-support");
         assert_eq!(data_dir_for_session(support, "desk"), support.join("native-browser").join("desk"));
