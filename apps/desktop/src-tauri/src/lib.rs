@@ -418,6 +418,30 @@ fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
 /// So long without a key or a move of the mouse means that the owner went away, and perhaps left an agent a task.
 const OWNER_LEFT_SECS: u64 = 10 * 60;
 
+/// Resolves the agent, binary name and account provider for a generic phone call (`call_start`).
+/// When an incoming call specifies an agent (e.g. `codex`, `gemini`, `agy`, `opencode`), that exact
+/// agent answers instead of silently falling back to Claude.
+fn resolve_phone_call_agent(
+    requested: Option<&str>,
+    has_agy: bool,
+) -> Result<(chat::Agent, String, &'static str), String> {
+    use chat::Agent;
+    match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("claude") => Ok((Agent::Claude, env::claude_bin().to_string(), "claude")),
+        Some("codex") => Ok((Agent::Codex, "codex".into(), "codex")),
+        Some("gemini") => Ok((Agent::Gemini, "gemini".into(), "gemini")),
+        Some("agy" | "antigravity") => {
+            if has_agy {
+                Ok((Agent::Gemini, "agy".into(), "agy"))
+            } else {
+                Err("Antigravity nie jest zainstalowane.".into())
+            }
+        }
+        Some("opencode") => Ok((Agent::Opencode, "opencode".into(), "opencode")),
+        Some(other) => Err(format!("Nieobsługiwany agent połączenia: {other}")),
+    }
+}
+
 impl remote::Bridge for AppBridge {
     fn sessions(&self) -> Vec<remote::RemoteSession> {
         build_remote_sessions(&self.app)
@@ -519,8 +543,13 @@ impl remote::Bridge for AppBridge {
             }
             None => (PathBuf::new(), Permission::Read),
         };
-        let program = agents::which(env::claude_bin()).ok_or("claude not found")?;
-        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), "claude", None)?;
+        let (agent, program_name, account_agent) = resolve_phone_call_agent(
+            ring.as_ref().map(|c| c.agent.as_str()),
+            agents::which("agy").is_some(),
+        )?;
+        let program = agents::which(&program_name)
+            .ok_or_else(|| format!("{program_name} not found"))?;
+        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), account_agent, None)?;
         let call_id = format!("call-{:016x}", rand::random::<u64>());
         let waiter = Arc::new(remote::TurnWaiter::default());
         let sink = waiter.clone();
@@ -528,12 +557,12 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
-                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read, None)?,
-                agent: Agent::Claude,
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session(account_agent, &cwd.to_string_lossy(), permission == Permission::Read, None)?,
+                agent,
                 program,
                 cwd: cwd.clone(),
                 model: None,
-                effort: Some("low".into()),
+                effort: matches!(agent, Agent::Claude | Agent::Codex).then(|| "low".into()),
                 permission,
                 env: env_vars,
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
@@ -5735,5 +5764,30 @@ mod automations_lock_tests {
         assert_eq!(why, "Brak dostępnego agenta: claude (claude-default): limit 5h wyczerpany do 23.12 18:00; claude (firma2): limit 7d wyczerpany do 25.12 23:00; codex (codex-default): wykorzystany limit konta (7d)");
         let allowed = super::routing_allowed_agents(Some(super::chat::Permission::Yolo), Some(false));
         assert_eq!(with(&allowed).unwrap().account_id, "agy-default");
+    }
+
+    #[test]
+    fn phone_call_agent_resolution_preserves_requested_agent_and_never_substitutes_claude() {
+        use super::chat::Agent;
+        assert_eq!(super::resolve_phone_call_agent(None, false).unwrap().0, Agent::Claude);
+        assert_eq!(super::resolve_phone_call_agent(Some("claude"), false).unwrap().2, "claude");
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("codex"), false).unwrap(),
+            (Agent::Codex, "codex".into(), "codex")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("gemini"), false).unwrap(),
+            (Agent::Gemini, "gemini".into(), "gemini")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("agy"), true).unwrap(),
+            (Agent::Gemini, "agy".into(), "agy")
+        );
+        assert!(super::resolve_phone_call_agent(Some("agy"), false).is_err());
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("opencode"), false).unwrap(),
+            (Agent::Opencode, "opencode".into(), "opencode")
+        );
+        assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
     }
 }

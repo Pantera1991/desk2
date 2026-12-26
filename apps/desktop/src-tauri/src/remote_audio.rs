@@ -1006,6 +1006,127 @@ mod tests {
         assert!(bridge.cancelled.load(Ordering::Acquire));
     }
 
+    #[tokio::test]
+    async fn continuous_audio_answers_exact_bot_and_session_call_without_switching_agent() {
+        struct RoutingBridge {
+            seen_calls: Mutex<Vec<(String, String)>>,
+        }
+        impl crate::remote::Bridge for RoutingBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_capabilities(&self) -> Vec<String> { vec!["progress".into(), "audio".into(), "reverb".into()] }
+            fn call_start(&self, _: Option<&str>, incoming: Option<&str>) -> Result<crate::remote::StartedCall, String> {
+                let id = incoming.expect("incoming call id").to_string();
+                Ok(crate::remote::StartedCall { call_id: id, project: None, greeting: None })
+            }
+            fn call_say(&self, call_id: &str, text: &str) -> Result<String, String> {
+                self.seen_calls.lock().unwrap().push((call_id.to_string(), text.to_string()));
+                Ok(format!("[{call_id}] {text}"))
+            }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
+            fn call_audio_transcribe(&self, _: Vec<f32>) -> Result<String, String> {
+                Ok("Jaki status?".into())
+            }
+            fn call_audio_synthesize(
+                &self,
+                _text: &str,
+                alive: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                if !alive() { return Ok(()); }
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("devices.json"));
+        store.add("Phone", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let bridge = Arc::new(RoutingBridge { seen_calls: Mutex::new(Vec::new()) });
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+
+        let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
+            .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
+            .collect();
+        let speech_adpcm = encode_adpcm(&speech_pcm);
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES]);
+
+        for incoming in ["bot-call-claude-opus", "session-call-codex-1"] {
+            let crate::remote::Response::CallStarted { call_id, .. } = core.handle(
+                "phone-1",
+                crate::remote::Request::CallStart { project: None, incoming_id: Some(incoming.into()) },
+                110,
+            ) else {
+                panic!("expected CallStarted");
+            };
+            assert_eq!(call_id, incoming);
+            let (epoch, voice, greeting) = core
+                .authorize_call_audio("phone-1", &call_id, CODEC_ADPCM, SAMPLE_RATE, 111)
+                .unwrap();
+            assert_eq!(voice, "reverb");
+
+            let (mut client_io, server_io) = tokio::io::duplex(64 * 1024);
+            let (server_r, server_w) = tokio::io::split(server_io);
+            let srv_core = core.clone();
+            let srv_cid = call_id.clone();
+            let srv = tokio::spawn(async move {
+                serve_stream(srv_core.clone(), "phone-1".into(), srv_cid.clone(), epoch, greeting, server_r, server_w).await;
+                srv_core.release_call_audio(&srv_cid);
+            });
+
+            // Drain initial listening event, send one spoken turn + silence, verify exact call_id answered.
+            let _ = read_binary_frame(&mut client_io).await.unwrap().unwrap();
+            let mut seq = 0u32;
+            for _ in 0..25 {
+                let mut p = Vec::with_capacity(4 + speech_adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&speech_adpcm);
+                write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+                seq += 1;
+            }
+            for _ in 0..45 {
+                let mut p = Vec::with_capacity(4 + silence_adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&silence_adpcm);
+                write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+                seq += 1;
+            }
+            let mut got_exact_reply = false;
+            loop {
+                let raw = tokio::time::timeout(Duration::from_secs(5), read_binary_frame(&mut client_io))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if raw[0] == TAG_EVENT {
+                    let ev: serde_json::Value = serde_json::from_slice(&raw[1..]).unwrap();
+                    if ev["kind"] == "reply" && ev["final"] == true {
+                        assert_eq!(ev["text"], format!("[{incoming}] Jaki status?"));
+                        got_exact_reply = true;
+                    }
+                } else if raw[0] == TAG_SPEECH_END {
+                    break;
+                }
+            }
+            assert!(got_exact_reply);
+            drop(client_io);
+            srv.await.unwrap();
+        }
+        assert_eq!(
+            *bridge.seen_calls.lock().unwrap(),
+            vec![
+                ("bot-call-claude-opus".into(), "Jaki status?".into()),
+                ("session-call-codex-1".into(), "Jaki status?".into()),
+            ]
+        );
+    }
+
     #[cfg(feature = "voice")]
     #[tokio::test]
     #[ignore = "real Parakeet + Reverb-TTS iroh server probe for Android emulator test"]
