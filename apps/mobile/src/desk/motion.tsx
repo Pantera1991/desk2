@@ -27,7 +27,8 @@ function nativeAnimated(): typeof AnimatedNs | null {
 
 /**
  * Native-driver entrance (`opacity` + `translateY` + optional `scale`).
- * Renders a plain `View` with zero animation cost when `active` is false (old turns, reduced motion, backgrounded app).
+ * Locks its wrapper type at mount so changing `active` (response end, background/foreground, reduced motion)
+ * never swaps `Animated.View` <-> `View`/`Fragment` and never remounts children.
  */
 export function MotionEnter({
   active,
@@ -45,34 +46,41 @@ export function MotionEnter({
   children: ReactNode;
 }) {
   const tokens = motionTokens();
-  const A = active ? nativeAnimated() : null;
-  const run = Boolean(A);
-  const [anim] = useState(() => (A ? new A.Value(0) : null));
+  const [mount] = useState(() => {
+    const A = active ? nativeAnimated() : null;
+    return { A, anim: A ? new A.Value(0) : null, duration: duration ?? tokens.enter, easing: tokens.easeOut };
+  });
 
   useEffect(() => {
+    const { A, anim } = mount;
     if (!A || !anim) return;
     const t = A.timing(anim, {
       toValue: 1,
-      duration: duration ?? tokens.enter,
-      easing: tokens.easeOut,
+      duration: mount.duration,
+      easing: mount.easing,
       useNativeDriver: true,
     });
     t.start();
     return () => { t.stop(); };
-  }, [A, anim, duration, tokens.easeOut, tokens.enter]);
+  }, [mount]);
 
-  if (!run || !A || !anim) return style ? <View style={style}>{children}</View> : <>{children}</>;
+  // If motion is turned off while an entrance is mid-flight, finish immediately without changing the wrapper.
+  useEffect(() => {
+    if (!active && mount.anim) mount.anim.setValue(1);
+  }, [active, mount]);
+
+  if (!mount.A || !mount.anim) return style ? <View style={style}>{children}</View> : <>{children}</>;
 
   const transforms: ({ translateY: AnimatedNs.AnimatedInterpolation<number> } | { scale: AnimatedNs.AnimatedInterpolation<number> })[] = [];
   if (fromY !== 0) {
-    transforms.push({ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [fromY, 0] }) });
+    transforms.push({ translateY: mount.anim.interpolate({ inputRange: [0, 1], outputRange: [fromY, 0] }) });
   }
   if (fromScale !== undefined && fromScale !== 1) {
-    transforms.push({ scale: anim.interpolate({ inputRange: [0, 1], outputRange: [fromScale, 1] }) });
+    transforms.push({ scale: mount.anim.interpolate({ inputRange: [0, 1], outputRange: [fromScale, 1] }) });
   }
-  const AnimView = A.View;
+  const AnimView = mount.A.View;
   return (
-    <AnimView style={[style, { opacity: anim, ...(transforms.length ? { transform: transforms } : null) }]}>
+    <AnimView style={[style, { opacity: mount.anim, ...(transforms.length ? { transform: transforms } : null) }]}>
       {children}
     </AnimView>
   );
@@ -80,15 +88,22 @@ export function MotionEnter({
 
 /**
  * Soft native-driver light pulse on the single active work label.
- * Stops immediately when `active` is false (reduced motion, backgrounded app, or finished).
+ * Keeps a stable wrapper across `active` toggles so background/foreground never remounts children;
+ * stops the loop immediately and resets opacity to 1 whenever `active` is false.
  */
 export function MotionPulse({ active, style, children }: { active: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
-  const A = active ? nativeAnimated() : null;
-  const run = Boolean(A && typeof A.loop === 'function' && typeof A.sequence === 'function');
-  const [anim] = useState(() => (run && A ? new A.Value(1) : null));
+  const [mount] = useState(() => {
+    const A = nativeAnimated();
+    const canLoop = Boolean(A && typeof A.loop === 'function' && typeof A.sequence === 'function');
+    return { A: canLoop ? A : null, anim: canLoop && A ? new A.Value(1) : null };
+  });
 
   useEffect(() => {
-    if (!run || !A || !anim) return;
+    const { A, anim } = mount;
+    if (!active || !A || !anim) {
+      anim?.setValue(1);
+      return;
+    }
     const loop = A.loop(
       A.sequence([
         A.timing(anim, { toValue: 0.56, duration: 820, useNativeDriver: true }),
@@ -100,11 +115,11 @@ export function MotionPulse({ active, style, children }: { active: boolean; styl
       loop.stop();
       anim.setValue(1);
     };
-  }, [A, anim, run]);
+  }, [active, mount]);
 
-  if (!run || !A || !anim) return style ? <View style={style}>{children}</View> : <>{children}</>;
-  const AnimView = A.View;
-  return <AnimView style={[style, { opacity: anim }]}>{children}</AnimView>;
+  if (!mount.A || !mount.anim) return style ? <View style={style}>{children}</View> : <>{children}</>;
+  const AnimView = mount.A.View;
+  return <AnimView style={[style, { opacity: mount.anim }]}>{children}</AnimView>;
 }
 
 /** Smoothly rolls line-count integers over `MOTION.count` only when `animate` is true and value changes live. */

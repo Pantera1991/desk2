@@ -42,14 +42,24 @@ export interface Pictures { read: (path: string) => Promise<string>; onOpen: (pi
 export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, streaming = false }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures; streaming?: boolean }) {
   const parts = useMemo(() => blocks(text), [text]);
   const motion = useChatMotion();
-  const initialCountRef = useRef<number | null>(null);
-  if (initialCountRef.current === null) initialCountRef.current = parts.length;
-  const activeStream = streaming && motion;
+  // Remember which block indices were already present on mount and which entered as fresh during streaming,
+  // so ending the response or backgrounding the app never unwraps MotionEnter and never remounts Picture/Table/Code.
+  const blocksStateRef = useRef<{ seen: Set<number>; fresh: Set<number> } | null>(null);
+  if (!blocksStateRef.current) {
+    blocksStateRef.current = { seen: new Set(parts.map((_, i) => i)), fresh: new Set() };
+  } else {
+    for (let i = 0; i < parts.length; i++) {
+      if (!blocksStateRef.current.seen.has(i)) {
+        blocksStateRef.current.seen.add(i);
+        if (streaming && motion) blocksStateRef.current.fresh.add(i);
+      }
+    }
+  }
   const dur = motionTokens().fast;
   return (
     <View>
       {parts.map((b, i) => {
-        const fresh = activeStream && i >= initialCountRef.current!;
+        const enteredFresh = blocksStateRef.current!.fresh.has(i);
         const inner = (
           b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
             : b.kind === 'table' ? <Table rows={b.rows} />
@@ -65,7 +75,7 @@ export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, stre
         );
         return (
           <View key={i} style={{ marginTop: above(b, parts[i - 1]) }}>
-            {fresh ? <MotionEnter active fromY={0} duration={dur}>{inner}</MotionEnter> : inner}
+            {enteredFresh ? <MotionEnter active={streaming && motion} fromY={0} duration={dur}>{inner}</MotionEnter> : inner}
           </View>
         );
       })}

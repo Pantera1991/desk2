@@ -58,6 +58,8 @@ function ChatTop({ w, title, bot, busy, onBack, onMenu, onTabs }: { w: Words; ti
 function Mine({ text, time, faded, fresh = false }: { text: string; time?: string; faded?: boolean; fresh?: boolean }) {
   const [open, setOpen] = useState(false);
   const motion = useChatMotion();
+  // Lock wrapper presence at mount so backgrounding/reduced motion never swaps MotionEnter <-> Pressable.
+  const [enteredFresh] = useState(() => fresh && motion);
   const said = useMemo(() => apart(text), [text]);
   const bubble = (
     <Pressable accessibilityRole={time ? 'button' : 'text'} accessibilityLabel={[text, open && time].filter(Boolean).join(', ')} disabled={!time} onPress={() => setOpen(!open)} style={[s.mine, faded && { opacity: 0.6 }]}>
@@ -67,7 +69,7 @@ function Mine({ text, time, faded, fresh = false }: { text: string; time?: strin
       {open && time ? <Txt size="xs" style={[NUMBERS, { alignSelf: 'flex-end' }]}>{time}</Txt> : null}
     </Pressable>
   );
-  return fresh && motion ? <MotionEnter active fromY={16} fromScale={0.96} duration={motionTokens().enter}>{bubble}</MotionEnter> : bubble;
+  return enteredFresh ? <MotionEnter active={motion} fromY={16} fromScale={0.96} duration={motionTokens().enter}>{bubble}</MotionEnter> : bubble;
 }
 
 /** One quiet line above an answer: who, how many steps and how long. The rest is one tap away. */
@@ -154,7 +156,9 @@ function TurnEnd({ w, turn, reported, fresh = false, onReport, onChanges, onCopy
 function PlanRow({ w, text, status }: { w: Words; text: string; status: 'pending' | 'running' | 'done' | 'failed' }) {
   const motion = useChatMotion();
   const prevStatusRef = useRef(status);
-  const justDone = prevStatusRef.current === 'running' && status === 'done';
+  const doneEnteredRef = useRef(false);
+  if (prevStatusRef.current === 'running' && status === 'done' && motion) doneEnteredRef.current = true;
+  if (status !== 'done') doneEnteredRef.current = false;
   prevStatusRef.current = status;
   const on = status === 'running';
   const mark = on
@@ -162,7 +166,7 @@ function PlanRow({ w, text, status }: { w: Words; text: string; status: 'pending
     : <Icon d={status === 'done' ? ICON.check : status === 'failed' ? ICON.close : ICON.clock} color={status === 'done' ? C.done : status === 'failed' ? C.minusText : C.muted} />;
   return (
     <View accessible accessibilityLabel={`${text}, ${w.conv.planStates[status]}`} style={{ flexDirection: 'row', gap: 12 }}>
-      {justDone && motion ? <MotionEnter active fromY={0} fromScale={0.75} duration={motionTokens().base}>{mark}</MotionEnter> : mark}
+      {doneEnteredRef.current ? <MotionEnter active={motion} fromY={0} fromScale={0.75} duration={motionTokens().base}>{mark}</MotionEnter> : mark}
       <Txt size="sm" muted={!on} strong={on} style={{ flex: 1 }}>{text}</Txt>
     </View>
   );
@@ -296,8 +300,9 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const tokens = motionTokens();
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
-  const mountedRef = useRef(false);
-  useEffect(() => { mountedRef.current = true; }, []);
+  // Only a human gesture (drag or post-release momentum) can detach auto-follow; programmatic layout jumps never do.
+  const dragging = useRef(false);
+  const momentum = useRef(false);
   // Snapshot what was already in this conversation on mount so opening an old thread never replays entrances.
   const seenRef = useRef<{ turns: Set<number>; traces: Set<number>; waiting: number; busy: boolean } | null>(null);
   if (!seenRef.current) {
@@ -325,7 +330,16 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const turns = all ? chat.turns : chat.turns.slice(-8);
   const last = turns[turns.length - 1] as PhoneTurn | undefined;
   const opened = sheet ? chat.turns.find((t) => t.started === sheet.started) : undefined;
-  const toEnd = () => { if (atEnd.current) list.current?.scrollToEnd({ animated: mountedRef.current && motion }); };
+  const readScroll = (e?: { contentSize?: { height: number }; contentOffset?: { y: number }; layoutMeasurement?: { height: number } }) => {
+    if (!e?.contentSize || !e.contentOffset || !e.layoutMeasurement) return;
+    const below = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height;
+    atEnd.current = below < 80;
+    setAway(below > 240);
+  };
+  // Always follow without animation (initial load, tab return, growing reply); only tapping "To the bottom" animates.
+  const toEnd = () => {
+    if (atEnd.current && !dragging.current && !momentum.current) list.current?.scrollToEnd({ animated: false });
+  };
   const none = !chat.turns.length && !chat.waiting.length;
   const working = chat.busy && !ask;
   const current = chat.waiting.length ? undefined : last;
@@ -339,11 +353,11 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
           <Fade height={16} style={{ top: 0 }} />
           <ScrollView
             ref={list} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
-            onScroll={({ nativeEvent: e }) => {
-              const below = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height;
-              atEnd.current = below < 80;
-              setAway(below > 240);
-            }}
+            onScrollBeginDrag={() => { dragging.current = true; }}
+            onScrollEndDrag={({ nativeEvent: e }) => { readScroll(e); dragging.current = false; }}
+            onMomentumScrollBegin={() => { momentum.current = true; }}
+            onMomentumScrollEnd={({ nativeEvent: e }) => { readScroll(e); momentum.current = false; }}
+            onScroll={({ nativeEvent: e }) => { if (dragging.current || momentum.current) readScroll(e); }}
             onContentSizeChange={toEnd} onLayout={toEnd} contentContainerStyle={s.list}
           >
             {turns.length < chat.turns.length ? <Act label={w.earlier} style={{ alignSelf: 'center' }} onPress={() => { atEnd.current = false; setAll(true); }} />
@@ -384,7 +398,16 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
           </ScrollView>
           {away ? (
             <MotionEnter active={motion} fromY={10} duration={tokens.base} style={s.toEnd}>
-              <Tap tone d={ICON.down} label={w.conv.toEnd} onPress={() => { atEnd.current = true; setAway(false); list.current?.scrollToEnd({ animated: motion }); }} />
+              <Tap
+                tone d={ICON.down} label={w.conv.toEnd}
+                onPress={() => {
+                  dragging.current = false;
+                  momentum.current = false;
+                  atEnd.current = true;
+                  setAway(false);
+                  list.current?.scrollToEnd({ animated: motion });
+                }}
+              />
             </MotionEnter>
           ) : null}
         </View>
