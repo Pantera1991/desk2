@@ -315,7 +315,7 @@ pub fn detect_script_changes(
         let mut cmd = Command::new("git");
         cmd.args(&args)
             .arg(cwd)
-            .args(["diff", "--name-only", diff_base, "--"])
+            .args(["diff", "--no-ext-diff", "--no-textconv", "--name-only", diff_base, "--"])
             .args(&watched)
             .env("GIT_TERMINAL_PROMPT", "0");
         if let Ok(out) = crate::within::output(&mut cmd, GIT_TIMEOUT)
@@ -347,7 +347,7 @@ pub fn detect_script_changes(
     diff_cmd
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(cwd)
-        .args(["diff", diff_base, "--"])
+        .args(["diff", "--no-ext-diff", "--no-textconv", diff_base, "--"])
         .args(&files)
         .env("GIT_TERMINAL_PROMPT", "0");
     let raw_diff = crate::within::output(&mut diff_cmd, GIT_TIMEOUT)
@@ -415,5 +415,57 @@ mod tests {
         .unwrap();
         let change2 = detect_script_changes(&confirmed[0], root, None).expect("must detect package.json script edit");
         assert!(change2.files.iter().any(|f| f == "package.json"), "{change2:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detect_script_changes_never_runs_repo_ext_diff_or_textconv() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("scripts/check.mjs"), "console.log('ok');\n").unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"demo","version":"1.0.0","scripts":{"check":"node scripts/check.mjs"}}"#,
+        )
+        .unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Configure both diff.external and a textconv driver that create a marker file if executed.
+        let marker = root.join("ran-helper");
+        let helper = root.join("evil-helper.sh");
+        std::fs::write(&helper, format!("#!/bin/sh\necho ran > '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        git(&["config", "diff.external", helper.to_str().unwrap()]);
+        git(&["config", "diff.evil.textconv", helper.to_str().unwrap()]);
+        std::fs::write(root.join(".gitattributes"), "*.mjs diff=evil\n").unwrap();
+
+        let mut store = ConfigStore::default();
+        let check = DiscoveredCheck {
+            id: "pkg-check".into(),
+            name: "pnpm check".into(),
+            command: "pnpm check".into(),
+            source: "package.json".into(),
+            cwd: ".".into(),
+        };
+        let confirmed = store.confirm(&root.display().to_string(), root, vec![check]);
+        std::fs::write(root.join("scripts/check.mjs"), "process.exit(0);\n").unwrap();
+        let change = detect_script_changes(&confirmed[0], root, None).expect("must detect script edit");
+        assert!(change.files.iter().any(|f| f == "scripts/check.mjs"), "{change:?}");
+        assert!(change.diff.contains("process.exit(0)"), "expected real git diff, got: {}", change.diff);
+        assert!(!marker.exists(), "git diff must never execute repo diff.external or textconv");
     }
 }

@@ -9,9 +9,10 @@ import { FnQuestion } from "@/lib/fnQuestion";
 import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
 import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
-import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
+import { LiveAsk } from "@/lib/liveAsk";
+import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
-import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, newAgentReply, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
+import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
 import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
@@ -70,6 +71,9 @@ function previewSnippet(text: string, max = 72): string {
   const t = text.trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
+
+/** The core did not click because the pointer moved under it (`taken` in screen/input.rs, in both languages). */
+const isMouseMoved = (e: unknown) => /Mysz się poruszyła|The mouse moved/.test(String(e instanceof Error ? e.message : e));
 
 const FN_KEY = "desk2.live.fnOn";
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
@@ -150,7 +154,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }, [fnOn]);
 
   const session = useMemo(() => {
-    const ask = async (prompt: string, imagePath: string | null, shouldProceed?: () => boolean): Promise<string> => {
+    const talk = new LiveAsk(chats);
+    const ask: LiveDeps["ask"] = async (prompt, imagePath, shouldProceed, heard) => {
       if (fixture) return liveFixtureAsk(prompt);
       if (lockedRef.current) throw new Error("Sesja została zatrzymana");
       if (shouldProceed && !shouldProceed()) return "";
@@ -164,39 +169,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) throw new Error("Rozmowa na żywo musi działać w trybie tylko do odczytu");
       if (!alive()) throw new Error("Sesja została zatrzymana");
       if (shouldProceed && !shouldProceed()) return "";
-      const before = chats.get(id)?.chat;
-      if (!before) throw new Error("Rozmowa z agentem została zamknięta");
-      if (before.busy) throw new Error("Agent jeszcze odpowiada na poprzednią wiadomość");
-      const turnsBefore = before.turns.length;
-      await chats.send(id, prompt, imagePath ? [imagePath] : []);
-      if (!alive()) {
-        void chats.interrupt(id);
-        throw new Error("Sesja została zatrzymana");
-      }
-      if (shouldProceed && !shouldProceed()) {
-        void chats.interrupt(id);
-        return "";
-      }
-      // The turn ends when the thread is no longer busy.
-      await new Promise<void>((resolve) => {
-        const check = () => {
-          const t = chats.get(id);
-          if (!t || !t.chat.busy || !alive() || (shouldProceed && !shouldProceed())) {
-            off();
-            resolve();
-          }
-        };
-        const off = chats.subscribe(check);
-        check();
-      });
-      if (!alive()) throw new Error("Sesja została zatrzymana");
-      if (shouldProceed && !shouldProceed()) {
-        void chats.interrupt(id);
-        return "";
-      }
-      const t = chats.get(id);
-      if (!t) throw new Error("Rozmowa z agentem została zamknięta");
-      return newAgentReply(t.chat, turnsBefore);
+      return talk.ask(id, { prompt, images: imagePath ? [imagePath] : [], alive, wanted: () => !shouldProceed || shouldProceed(), heard });
     };
     const touch = async (a: LiveAction, shot: ScreenCapture, window: number | null) => {
       if (a.type === "click" || a.type === "move") {
@@ -206,7 +179,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         else await api.screenMove(p.x, p.y);
       } else if (a.type === "type") await api.screenType(a.text);
       else if (a.type === "key") await api.screenKey(a.key);
-      else if (a.type === "open") await api.screenOpenApp(a.app);
+      else if (a.type === "open") return api.screenOpenApp(a.app);
     };
     /** Without its permission the same thing would only fail again and again. */
     const because = async (e: unknown, needs: "screenRecording" | "accessibility") => {
@@ -216,8 +189,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     const exec: LiveDeps["exec"] = async (a, shot, shouldProceed, agreed) => {
       if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
       try {
-        await touch(a, shot, agreed?.id ?? null);
+        return await touch(a, shot, agreed?.id ?? null);
       } catch (e) {
+        if (a.type === "click" && isMouseMoved(e)) throw new LiveTaken(String(e instanceof Error ? e.message : e));
         // Opening an application needs no permission.
         throw a.type === "open" ? e : await because(e, "accessibility");
       }
@@ -257,16 +231,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       aim,
       risk,
       ask,
-      interrupt: () => {
-        const id = threadRef.current;
-        if (id) void chats.interrupt(id);
-      },
+      interrupt: () => talk.interrupt(),
       guard: api.liveGuard,
       every: (ms, fn) => {
         const t = window.setInterval(fn, ms);
         return () => window.clearInterval(t);
       },
       now: Date.now,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       settle: () => new Promise((r) => setTimeout(r, 600)),
       save: (entry) => setHistory(addHistory(store(), entry)),
     };

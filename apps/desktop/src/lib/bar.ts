@@ -315,7 +315,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     else if (risk) asked = { ...asked, detail: [asked.detail, ...riskLines(risk, tr)].filter(Boolean).join("\n"), once: true };
     return show("consent", { ...asked, frame, app: target?.app ?? "" });
   }
-  if (live.phase === "paused") return show("paused");
+  if (live.phase === "paused") return show("paused", { text: live.yielded ? tr("Pauza, mysz jest Twoja") : "" });
   if (live.phase === "running" && live.status !== "listening") {
     // Words of a short command that have just gone to Claude: said so until Claude does something.
     return show("working", { text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });

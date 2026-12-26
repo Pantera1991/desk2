@@ -55,7 +55,7 @@ const terminals = new OnScreen();
 
 export const registerVisibleChat = (chat: string) => chats.add(chat);
 export const visibleChats = chats.get;
-export const useVisibleChats = () => useSyncExternalStore(chats.subscribe, chats.get);
+export const useVisibleChats = () => useSyncExternalStore(chats.subscribe, chats.get, chats.get);
 export const watchVisibleChat = (pane: Element, chat: string) => chats.watch(pane, chat);
 
 export const watchVisibleTerminal = (pane: Element, slug: string) => terminals.watch(pane, slug);

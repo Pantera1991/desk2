@@ -76,6 +76,10 @@ pub struct Activity {
     x: f64,
     y: f64,
     key_idle_secs: f64,
+    click_idle_secs: f64,
+    scroll_idle_secs: f64,
+    /// A mouse button is down.
+    held: bool,
 }
 
 /// The application in front and its window, without reading what is in it.
@@ -516,7 +520,7 @@ pub async fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
 #[tauri::command]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
-    crate::computer::require_live(&app, guard::live_task()?)?;
+    crate::computer::require_live_watch(&app)?;
     #[cfg(target_os = "macos")]
     return input::activity();
     #[cfg(not(target_os = "macos"))]
@@ -575,6 +579,22 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
         .ok_or_else(|| format!("Nieprawidłowa nazwa aplikacji: {name}"))?;
     #[cfg(target_os = "macos")]
     return act(app, move |_, _| {
+        // Told by its path, it can be recognized afterwards, whatever its name on the screen is.
+        if let Some(path) = quick::apps::find(&resolved) {
+            if !quick::apps::open(&path) {
+                return Err(format!("Nie udało się uruchomić {resolved}."));
+            }
+            let began = std::time::Instant::now();
+            loop {
+                if let Some(running) = quick::apps::at(&path).filter(|running| !running.name.is_empty()) {
+                    return Ok(running.name);
+                }
+                if began.elapsed() > std::time::Duration::from_secs(3) {
+                    return Ok(resolved);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
         let status = std::process::Command::new("/usr/bin/open")
             .args(["-a", &resolved])
             .stdin(std::process::Stdio::null())

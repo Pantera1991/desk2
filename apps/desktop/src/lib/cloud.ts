@@ -101,9 +101,11 @@ export interface CloudRun {
 /** A session in the cloud is not among the sessions of this computer. */
 export const isCloudSlug = (slug: string | null | undefined): boolean => !!slug?.startsWith("cloud:");
 
-/** The selected session, or the first one when the selected has closed. One in the cloud stays: only its closing ends it. */
-export function stillActive(active: string | null, sessions: { slug: string }[]): string | null {
-  return isCloudSlug(active) || sessions.some((s) => s.slug === active) ? active : sessions[0]?.slug ?? null;
+/** The selected session, or the first one when the selected has closed. Cloud and visible sleeping sessions stay selected. */
+export function stillActive(active: string | null, sessions: { slug: string }[], slept: { slug: string }[] = []): string | null {
+  return isCloudSlug(active) || sessions.some((s) => s.slug === active) || slept.some((s) => s.slug === active)
+    ? active
+    : sessions[0]?.slug ?? null;
 }
 
 /** An agent works in the cloud or is about to. */

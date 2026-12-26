@@ -97,23 +97,6 @@ export function parseChangelog(markdown: string): ChangelogRelease[] {
   return releases.filter((r) => r.sections.some((s) => s.items.length > 0));
 }
 
-/** Returns releases strictly newer than `lastSeenVersion`, or all releases when empty. */
-export function releasesNewerThan(
-  releases: readonly ChangelogRelease[],
-  lastSeenVersion: string | null | undefined,
-): ChangelogRelease[] {
-  const seen = lastSeenVersion?.trim();
-  if (!seen) return [...releases];
-  return releases.filter((r) => compareSemver(r.version, seen) > 0);
-}
-
-/** Highest SemVer version present in the parsed releases, or empty string. */
-export function latestChangelogVersion(releases: readonly ChangelogRelease[]): string {
-  if (releases.length === 0) return "";
-  return releases.reduce((best, r) => (compareSemver(r.version, best) > 0 ? r.version : best), releases[0].version);
-}
-
-
 /** Never move the last-seen marker backwards when an older installation is opened. */
 export async function saveSeenRelease(latest: string, lastSeen: string, save: (version: string) => Promise<void>) {
   if (latest && (!lastSeen || compareSemver(latest, lastSeen) > 0)) await save(latest);

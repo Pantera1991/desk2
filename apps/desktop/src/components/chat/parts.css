@@ -1,5 +1,5 @@
 /* The pieces of the new chat (`cx-*` of Czat.dc.html on the canvas). */
-.cx-chev { flex:none; color:var(--fg-subtle); transition:transform .16s ease }
+.cx-chev { flex:none; color:var(--fg-subtle); transition:transform var(--m-fast, 140ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)) }
 [aria-expanded="true"] > .cx-chev { transform:rotate(90deg) }
 .cx-tag { flex:none; font-family:var(--font-sans); font-size:11px; font-weight:400; line-height:18px; padding:0 var(--space-1\.5); border-radius:6px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
 
@@ -12,6 +12,13 @@
 .cx-steps { display:flex; flex-direction:column; min-width:0; font-size:13px; line-height:20px; color:var(--fg-muted) }
 .cx-step { display:flex; align-items:center; gap:var(--space-2); width:calc(100% + 16px); min-height:28px; margin-inline:-8px; padding:var(--space-1) var(--space-2); border-radius:8px; text-align:left }
 button.cx-step:hover { background:var(--cx-hover); color:var(--fg) }
+/* A row that opens and names a session: the button lies under its content, so that the name can be clicked by itself. */
+.cx-linked { position:relative }
+.cx-over { position:absolute; inset:0; border-radius:inherit; cursor:pointer }
+.cx-linked > .cx-over:focus-visible { outline-offset:-2px }
+.cx-linked[data-open] > .cx-chev { transform:rotate(90deg) }
+.cx-step.cx-linked:hover { background:var(--cx-hover); color:var(--fg) }
+.cx-head.cx-linked:hover { background:var(--cx-hover) }
 .cx-step svg { flex:none }
 .cx-verb { flex:none }
 .cx-what { font-family:var(--font-mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
@@ -133,6 +140,42 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 .cx-ctx .sbtn { justify-content:center; height:32px }
 .cx-ctx .sbtn:disabled { opacity:.45; cursor:default }
 
+/* Smooth disclosure fold, live step entrance, single active shimmer, spinner->check, rolling digits */
+.cx-fold { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows var(--m-enter, 240ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)), opacity var(--m-fast, 140ms) ease }
+.cx-fold[data-open="true"] { grid-template-rows:1fr; opacity:1 }
+.cx-fold[data-instant="true"] { transition:none }
+.cx-fold[aria-hidden="true"] { user-select:none; -webkit-user-select:none }
+.cx-fold-in { overflow:hidden; min-height:0 }
+
+.cx-part-enter { animation:cxPartIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+.cx-step-enter { animation:cxStepIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+@keyframes cxPartIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }
+@keyframes cxStepIn { from { opacity:0; transform:translateY(5px) } to { opacity:1; transform:none } }
+
+.cx-shimmer { position:relative; display:inline-block; min-width:0 }
+.cx-shimmer-glint { position:absolute; inset:0; pointer-events:none; background:linear-gradient(90deg, transparent 0%, transparent 32%, var(--fg) 50%, transparent 68%, transparent 100%); background-size:240% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; opacity:0; transition:opacity var(--m-fast, 140ms) ease }
+.cx-shimmer[data-shimmer="active"] .cx-shimmer-glint { opacity:1; animation:cxSheen 1.65s linear infinite }
+@keyframes cxSheen { from { background-position:160% 0 } to { background-position:-80% 0 } }
+
+.cx-step-ico { position:relative; width:15px; height:15px; flex:none; display:inline-grid; place-items:center }
+.cx-step-ico svg { position:absolute; inset:0 }
+.cx-step-ico .cx-ico-spin { color:var(--accent); opacity:1; transform:scale(1); transition:opacity var(--m-fast, 140ms) ease, transform var(--m-fast, 140ms) ease }
+.cx-step-ico[data-state="running"] .cx-ico-spin { animation:cxArcSpin 0.95s linear infinite }
+.cx-step-ico[data-state="done"] .cx-ico-spin { opacity:0; transform:scale(0.7) }
+.cx-step-ico .cx-ico-check { color:var(--emerald); opacity:0; transform:scale(0.75); transition:opacity var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) }
+.cx-step-ico[data-state="done"] .cx-ico-check { opacity:1; transform:scale(1) }
+@keyframes cxArcSpin { to { transform:rotate(360deg) } }
+
+.cx-clock { display:inline-flex; align-items:baseline; gap:2px; font-family:var(--font-mono); font-size:var(--text-caption); font-variant-numeric:tabular-nums; color:var(--fg-subtle) }
+.cx-dslot { position:relative; display:inline-block; width:0.65em; height:1.25em; overflow:hidden; vertical-align:-0.22em }
+.cx-dcur, .cx-dprev { position:absolute; inset:0; display:grid; place-items:center }
+.cx-dcur.is-roll { animation:cxDigitIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+.cx-dprev { animation:cxDigitOut var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+@keyframes cxDigitIn { from { opacity:0; transform:translateY(85%) } to { opacity:1; transform:translateY(0) } }
+@keyframes cxDigitOut { from { opacity:1; transform:translateY(0) } to { opacity:0; transform:translateY(-85%) } }
+
 @media (prefers-reduced-motion: reduce) {
-  .cx-chev { transition:none }
+  .cx-chev, .cx-fold, .cx-step-ico .cx-ico-spin, .cx-step-ico .cx-ico-check, .cx-shimmer-glint { transition:none }
+  .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
+  .cx-shimmer-glint, .cx-dprev { display:none }
 }

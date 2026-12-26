@@ -344,6 +344,8 @@ mod tests {
             ts: 1000,
             message: message.map(str::to_string),
             asks: None,
+            background: vec![],
+            wakes_at: None,
             session_id: None,
             cache_expires_ms: None,
         }

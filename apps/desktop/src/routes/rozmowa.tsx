@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api } from "@/lib/api";
+import { api, isTauriRuntime } from "@/lib/api";
+import { BACKGROUND_KEY, backgroundApi, wakesIn, workingIn } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
 import type { Thread } from "@/lib/chatStore";
 import { readDraft } from "@/lib/composerDrafts";
@@ -35,7 +36,7 @@ export function ConversationsView() {
   const { store, threads: all, kept, queue } = useChats();
   const { view: notices } = useNotices();
   const today = useToday();
-  const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
+  const { accounts, layout, updateLayout, home, openProjectSession, locked } = useDesk();
   const list = useSideList();
   const cards = useSyncExternalStore(kept.tabs.subscribe, kept.tabs.get);
   const activeId = cards.active;
@@ -49,6 +50,7 @@ export function ConversationsView() {
   const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
+  const { data: background } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime() && !locked, refetchInterval: 3_000, retry: false });
 
   // One the owner asked for elsewhere: in the history of sessions, by a notification, with the held Fn key.
   useEffect(() => {
@@ -137,13 +139,15 @@ export function ConversationsView() {
     const now = Date.now();
     const byId = new Map(threads.map((t) => [t.meta.id, t]));
     const goingOn = new Set(queued.split("\n"));
+    const works = workingIn(background ?? []);
+    const wakes = wakesIn(background ?? []);
     const list: RzConversation[] = rows.map((r) => ({
-      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
+      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices, works.has(r.id), wakes[r.id]), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
     }));
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
     // `today`: after midnight the same conversations fall into other days.
-  }, [rows, savedNames, threads, queued, notices, today]);
+  }, [rows, savedNames, threads, queued, notices, today, background]);
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {

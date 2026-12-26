@@ -206,10 +206,16 @@ Zasady:
 - Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
 - Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
 - Polecenie, na które czeka odpowiedź, też jest na liście (`answer`), odkąd Claude o nim powie (`task_started` z `is_backgrounded: false`, po kilku sekundach). Znika razem z wynikiem, a gdy trafi do tła, zostaje jako zwykłe. Nikogo nie budzi, więc nie wstrzymuje ani uśpienia czatu, ani wiadomości do Kierownika.
+- Podagent, na którego czeka odpowiedź (`local_agent`), jest na liście na tych samych zasadach.
+- Podagent ma `model`: z własnych wiadomości (`parent_tool_use_id` i `message.model`) albo z `resolvedModel` w potwierdzeniu startu, a zanim przyjdą, z pola `model` wywołania `Agent`/`Task`. Wywołanie wiąże z podagentem dopiero `task_started`, bo dwa mogą mieć ten sam opis. Gdy nikt go nie podał, zostaje puste. `call` to identyfikator tego wywołania: po nim drzewo sesji znajduje model przy wierszu podagenta.
 - Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
+- Pobudka, którą agent sam sobie ustawił, daje napis „obudzi się o 20:05” (`wakes_at`). Desk czyta ją z wyników `ScheduleWakeup` (`scheduledFor`), `CronCreate` (`nextFireAt`) i `CronDelete`, bo czat nie ma hooka `Stop`; w terminalu podaje ją `session_crons` z tego hooka. Liczą się tylko jednorazowe: cykliczna nigdy się nie kończy. `ScheduleWakeup` jest zawsze jeden, nowy zastępuje stary.
+- Pobudka żyje w procesie agenta i nie wstrzymuje uśpienia. Po uśpieniu nie nadejdzie, więc napis znika. Claude po `--resume` odtwarza jednorazowy cron, ale nie `ScheduleWakeup`, i nie mówi o tym w strumieniu, więc Desk takiego crona już nie pokaże.
 - Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
 Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.
 W oknie: `src/lib/background.ts` i `src/components/BackgroundPanel.tsx` (przycisk w nagłówku kafelka, wiersz w drzewie sesji, licznik na pasku stanu). „?” zostaje tam, gdzie Desk nie czyta procesów (Linux, Windows, chmura) albo nie znalazł agenta w terminalu.
+Stan „pracuje w tle” to tylko wygląd (`lookOf` w `sessions.logic.ts`): `status` sesji zostaje `idle`, więc powiadomienia, usypianie i Kierownik działają bez zmian.
+Znak „droższy” (`src/lib/modelPrice.ts`, `src/components/PriceMark.tsx`) stawia sama cena z `modelBenchmarks.ts`: od 30 USD za 1 mln tokenów wyjścia, dla modeli każdego producenta. Bez znanej ceny nie ma znaku.
 
 **`shells/`** — Polecenia agentów rozpoznane w procesach tego Maca: w terminalach, u agentów, którzy nic o nich nie mówią, oraz to, co zostało po skończonym poleceniu (`serwer &`, `nohup`, demon). `table.rs` czyta system (`libproc`, `sysctl`, `kqueue`), bez uruchamiania `ps`; poza macOS nic nie widzi.
 Zasady:
@@ -240,10 +246,12 @@ Konto Claude Desk pyta co 5 minut.
 Funkcje: `usage`, `run_statusline`, `user_statusline`, `account_windows`, `claude_windows`, `codex_windows`.
 
 **`prompt_ai.rs`** — Ctrl+G w Claude Code przepisuje szkic polecenia.
+Skrót w Desku jest w Opcjach (`polish` w `keys.ts`, domyślnie ⌘G). W terminalu Desk zamienia go na Ctrl+G, a w rozmowie woła `chat_rewrite`.
 Zamiast edytora otwiera się serwer LLM zgodny z OpenAI.
 Ustawienia są w `PromptAi` z `layout.rs`.
 Funkcje: `install`, `run`, `save_vpn`, `vpn_endpoint`, `request_body`, `parse_reply`.
-Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
+Reguły (`DEFAULT_INSTRUCTIONS`, `EXAMPLES`) są te same co w klasycznym Desku: zadania mają szablon z celem, zgodami i stałym zakończeniem, a dalszy ciąg rozmowy, pytania i pomysły go nie mają.
+Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu: z katalogu tymczasowego albo z prywatnego `/tmp/claude-host-<uid>`. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
 
 **`wg_tunnel.rs`** — Tunel WireGuard wewnątrz procesu Deska.
 Nie rusza systemowego VPN.
@@ -453,8 +461,8 @@ Funkcja `check_password` sprawdza hasło.
 Używany tylko na Linux.
 
 **`mac_keys.rs`** — Klawisze ⌘Q i ⌘⇧Q na macOS.
-⌘Q zamyka kafelek.
-⌘⇧Q zabija sesję.
+⌘Q usypia sesję.
+⌘⇧Q pyta, czy sesję schować, uśpić czy zakończyć.
 Funkcja `install` łapie klawisze przed menu.
 Wysyła zdarzenie `shortcut` do okna `main`.
 Używany tylko na macOS.
@@ -566,6 +574,7 @@ Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_f
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
+Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
 Pola: pasy, autostart, foldery własne, agenci własni, komendy `run`, `PromptAi`.
 Funkcje: `load` i `save`.
 Domyślnie 4 pasy.
@@ -694,7 +703,8 @@ W `src/lib/` są też symulatory przeglądarkowe używane poza Tauri: `chatFixtu
 Zasady:
 - Zdarzenia z 4 sekund (`SETTLE_MS`) tworzą jedną wiadomość. Tuż przed wysłaniem Desk sprawdza tło podsesji, ich commity i limit konta Kierownika. Brak odpowiedzi w 10 sekund nie wstrzymuje wiadomości.
 - Czat z otwartym poleceniem w tle (`background_view`, przy zablokowanym Desku `background_busy`) liczy się jako pracujący, bo koniec polecenia sam obudzi agenta. Po 15 minutach od końca odpowiedzi (`QUIET_MS`), a najpóźniej po godzinie od pierwszego czekania na to polecenie (`LONGEST_MS`), wiadomość idzie z dopiskiem, co jeszcze działa. To samo polecenie drugi raz już nie wstrzymuje. Błąd i pytanie nie czekają.
-- Terminale, inni agenci i stan „W tle: ?” nie wstrzymują niczego.
+- Terminal z Claude mówi o swoim tle hookiem `Stop`: `background_tasks` z jego danych trafia do `SessionState.background` (`hooks.rs`), tylko to, co samo się kończy i budzi agenta (bez obserwacji trzymanych przez serwery MCP). Powiadomienie `idle_prompt` minutę później nie nadpisuje takiego zapisu w pliku stanu. Ten sam stan daje „pracuje w tle” w drzewie i w palecie. Zaplanowana pobudka (`session_crons`, trafia do `SessionState.wakesAt`) zmienia tylko napis i nie wstrzymuje wiadomości do Kierownika.
+- Inni agenci i stan „W tle: ?” nie wstrzymują niczego. Claude w terminalu wstrzymuje tak jak czat, tym, co podał jego hook `Stop` (niżej).
 - Są dwa liczniki, oba od ostatniego słowa właściciela: 5 wiadomości bez postępu (`MAX_ROUNDS`) i 30 w ogóle (`MAX_TOTAL`). Postęp to nowy commit w folderze podsesji albo zamknięta podsesja; przeniesienie na inne konto nim nie jest. Ostatnia wiadomość mówi, który licznik się skończył.
 - Liczniki wynikają z rozmowy Kierownika. Numer wiadomości stoi w jej treści, bo po restarcie wracają tylko najnowsze tury. Czas ostatniego postępu jest w `localStorage` (`desk.childProgress`).
 - Commity podaje `child_commits`: czas ostatniego commita z dziennika gita (`logs/HEAD`, `git::last_commit`), bez uruchamiania `git`. Pobranie cudzych zmian, zmiana gałęzi i `--amend` się nie liczą. Commit zrobiony w innym folderze niż folder podsesji nie jest widoczny.
@@ -977,33 +987,38 @@ Backend jest w `apps/desktop/src-tauri/src/screen/` (`mod.rs` sprawdza `unlocked
   Dłuższy bok ma najwyżej `1568` pikseli, plik trafia do `<support>/live/live-*.png` (zostają maks. `4` najnowsze).
   Wynik podaje rozmiar PNG, położenie i rozmiar obszaru w globalnych punktach Quartz, okno docelowe (`targetApp`, `targetWindow`, `targetId`) oraz `pngBase64`.
   `chat.rs` przyjmuje takie zdjęcie (`capture::is_own`) tylko do czatu Claude w trybie `read`, czyli bez narzędzi.
-- **`input.rs`, `input_target.rs` i `keys.rs`** — `screen_move`, `screen_click` (lewy/prawy, podwójny), `screen_type` (zdarzenia Unicode po 16 jednostek UTF-16, limit `2000` znaków), `screen_key` (`parse_combo`: `cmd`/`shift`/`alt`/`ctrl` + dokładnie jeden znany klawisz ANSI) oraz `screen_activity` (pozycja kursora i `keyIdleSecs`, bez uprawnień).
+- **`input.rs`, `input_target.rs` i `keys.rs`** — `screen_move`, `screen_click` (lewy/prawy, podwójny), `screen_type` (zdarzenia Unicode po 16 jednostek UTF-16, limit `2000` znaków), `screen_key` (`parse_combo`: `cmd`/`shift`/`alt`/`ctrl` + dokładnie jeden znany klawisz ANSI) oraz `screen_activity` (pozycja kursora, czas od ostatniego klawisza, kliknięcia i przewinięcia oraz to, czy przycisk myszy jest wciśnięty; bez uprawnień, także w czasie pauzy).
   Kliknięcie to prawdziwe zdarzenie myszy w miejscu kursora, bo zdarzenia wysłane do jednego procesu aplikacje pomijają.
   Kursor dojeżdża na miejsce w `12` krokach, a tuż przed naciśnięciem Desk sprawdza, czy nikt nie ruszył myszą i czy jest tam nadal to samo okno: to, na które zgodziła się osoba, i nie okno Desk.
   Tekst i klawisze idą do procesu aplikacji, która jest z przodu.
   Każda akcja należy do zadania, w którym się zaczęła (`live_task`): Stop, pauza i dwa razy `Escape` zatrzymują także ruch, który już trwa.
   Akcje wejścia wymagają uprawnienia Accessibility (`AXIsProcessTrusted`).
 - **`desktop.rs` i `windows.rs`** — Lista ekranów i okien. `screen_front` podaje aplikację i okno z przodu, `screen_window_at` okno, które dostanie kliknięcie w danym punkcie (pasek Desk się nie liczy).
-- **`guard.rs`** — `live_guard` z trybem `off`, `listening` albo `working`: dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`, a przy włączonym Sterowaniu komputerem wstrzymują też agentów.
+- **`guard.rs`** — `live_guard` z trybem `off`, `listening`, `working`, `yielded` (osoba ma mysz, a Desk wróci sam, więc `Escape` nadal musi być widoczny) albo `returning` (powrót do pracy, tylko z `yielded`; w odróżnieniu od `working` nie znosi zatrzymania, a gdy `Escape` nie jest pilnowany, zwraca błąd i pauza zostaje): dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`, a przy włączonym Sterowaniu komputerem wstrzymują też agentów.
   Monitor `NSEvent` dla całego systemu wymaga Input Monitoring; bez niego agenci nie mogą sterować komputerem (`require_computer_guard`).
-  Sesji na żywo wystarcza wtedy globalny skrót `Escape` (`require_live_guard`), zarejestrowany tylko w trybie `working`, bo zabiera ten klawisz innym aplikacjom.
+  Sesji na żywo wystarcza wtedy globalny skrót `Escape` (`require_live_guard`), zarejestrowany tylko w trybach `working` i `yielded`, bo zabiera ten klawisz innym aplikacjom.
   Nowa strona głównego okna wyłącza strażnika (`page_started` w `lib.rs`), bo sesji poprzedniej nikt już nie skończy.
 - **`handover.rs`** — Praca dla głównego wątku, na którą ktoś czeka najwyżej `3 s`; później nie zaczyna się wcale.
 - **`ax.rs`** — `screen_ax`: czyta okno aktywnej aplikacji (limit `4000` węzłów, `3 s`, maks. `150` elementów); `AXValue` pobiera tylko dla `AXStaticText`, nigdy z pól tekstowych.
   `control.rs` wybiera z tego przycisk, link albo pole w miejscu kliknięcia, żeby pasek mógł je obrysować.
 - **`ocr.rs`** — `screen_ocr`: macOS Vision (`VNRecognizeTextRequest`, `pl`/`en`) w pamięci, z przekazanego PNG albo bieżącego ekranu.
 - **`quick/`** — Odczyt okna i kroki bez modelu (10.2). `screen_quick_look` podaje sesji na żywo listę kontrolek okna zamiast obrazu: najwyżej `160` pozycji (rodzaj, nazwa, stan, prostokąt), nigdy z zawartością pól.
+  Dla Deska, nie dla modelu, są tam jeszcze: `focused` (ma klawiaturę), `dialog` (okno czeka na odpowiedź) i `mark`. `mark` to skrót treści pola z kluczem losowanym przy starcie Deska: mówi tylko, że treść się zmieniła, a pole hasła go nie ma.
 
 Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 
-- **`apps/desktop/src/lib/screenLive.ts`** — Definiuje protokół JSON `LIVE_PROTOCOL` (`{ say, actions, done }`; akcje `click`, `move`, `type`, `key`, `open`, `label`) i waliduje każdą odpowiedź.
-  Limity: `MAX_SESSION_ACTIONS = 200`, `MAX_ACTIONS_PER_REPLY = 5`, `MAX_TYPED_CHARS = 200`, `MAX_LABEL_CHARS = 80`, `MAX_WHY_CHARS = 120`, `MAX_HISTORY = 30`.
-  Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key`/`open` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt` lub świeży klawisz).
+- **`apps/desktop/src/lib/screenLive.ts`** — Definiuje protokół JSON `LIVE_PROTOCOL` (`{ actions, done, say }`, w dowolnej kolejności; akcje `click`, `move`, `type`, `key`, `open`, `label`) i waliduje każdą odpowiedź, także taką, która dopiero spływa (`LiveReply`).
+  Miejsce akcji to `x`/`y` ze zrzutu, numer z listy (`id`) albo dokładna nazwa (`on`, opcjonalnie `kind`). `type` z `on` lub `id` to dwa kroki: kliknięcie w pole i tekst.
+  Limity: `MAX_SESSION_ACTIONS = 200`, `MAX_ACTIONS_PER_REPLY = 12`, `MAX_TYPED_CHARS = 200`, `MAX_LABEL_CHARS = 80`, `MAX_WHY_CHARS = 120`, `MAX_HISTORY = 30`.
+  Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key`/`open` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt`, świeży klawisz, kliknięcie lub przewinięcie) oraz odłożenie myszy (`RestingHands`).
   Historia leży w `localStorage` pod kluczem `desk2.live.history`.
-- **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → reguły → lista kontrolek albo zrzut → pytanie → walidacja → zgoda → akcja) z odpytywaniem przejęcia co `400 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
+- **`apps/desktop/src/lib/replyReader.ts`** — `ReplyReader` czyta jeden obiekt JSON w trakcie pisania. Element listy oddaje dopiero, gdy jest cały i stoi za nim przecinek albo nawias. Proza, powtórzona nazwa pola, ucięty tekst albo zmiana tego, co już przeczytano, kończą czytanie.
+- **`apps/desktop/src/lib/livePlan.ts`** — Czyste reguły planu: gdzie jest teraz element (`locate`), czy krok zadziałał (`worked`), czy na ekranie pojawiło się coś spoza planu (`surprise`) i czy program jeszcze pracuje (`isBusy`).
+- **`apps/desktop/src/lib/liveAsk.ts`** — `LiveAsk`: pytania jedno po drugim. Niepotrzebną już odpowiedź zatrzymuje raz i czeka na jej koniec, więc zatrzymanie nie trafia w następną.
+- **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → reguły → lista kontrolek albo zrzut → pytanie → walidacja → zgoda → akcja → sprawdzenie skutku → następny krok) z odpytywaniem przejęcia co `200 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
   Pytanie o zgodę podaje okno, które naprawdę dostanie akcję; gdy przed wykonaniem jest tam już inne, sesja robi nowe zdjęcie.
   Druga odmowa systemu z rzędu (`MAX_REFUSALS`) albo brak uprawnienia (`LiveBlocked`) kończy sesję z powodem.
-  Przejęcie przez osobę sprawdza tylko wtedy, gdy Desk działa bez pytania.
+  Przejęcie przez osobę sprawdza tylko wtedy, gdy Desk działa bez pytania i nie czeka na zgodę. Zasady pauzy są niżej.
 - **`apps/desktop/src/state/live.tsx`** — Globalny `LiveProvider` (`useScreenLive`), dzięki któremu sesja działa też po wyjściu z `/glos`.
   Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
   Przytrzymany `Fn` (`voice://state` z `held: true`) domyślnie dyktuje do aktywnej aplikacji (`screen_dictate_insert`).
@@ -1015,6 +1030,19 @@ Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 2. **Lista kontrolek.** Desk czyta okno (`screen_quick_look`) równolegle ze zdjęciem, najwyżej `0,8 s`; aplikacja, której okna nie dało się przeczytać do końca, przez `30 s` dostaje od razu obraz. Gdy okno da się przeczytać do końca, należy do tej samej aplikacji co zdjęcie i ma co najmniej `3` nazwane kontrolki (i nie więcej bez nazwy niż z nazwą), Claude dostaje ponumerowaną listę i wskazuje numer (`{"type":"click","id":3}`). Nazwy są w cudzysłowach i są danymi z ekranu, nie poleceniami.
 3. **Obraz.** Gdy listy nie da się użyć albo model odpowie `{"look":true}`, idzie zdjęcie ekranu.
 
+**Plan na jedno pytanie.** Przy liście model zapisuje od razu wszystkie kroki, a Desk zaczyna pierwszy, gdy tylko jest cały, zanim odpowiedź się skończy.
+
+- Przed każdym krokiem Desk czyta okno od nowa. Element z listy odnajduje po nazwie, a gdy takich samych jest kilka, po miejscu i sąsiadach. Na element podany nazwą, którego jeszcze nie ma, czeka do `3 s`. Gdy nazwa pasuje do kilku elementów albo do żadnego, nie zgaduje, tylko pyta model.
+- Każdy krok przechodzi tuż przed wykonaniem przez te same blokady: `screen_risk`, zgodę, `30 s` ważności, to samo okno, limit akcji, „Tylko podgląd” i licznik `epoch`. Pytanie o zgodę wstrzymuje następne kroki i pokazuje nowe zdjęcie. Po zgodzie element musi być w tym samym miejscu.
+- Po każdym kroku Desk sprawdza skutek: pole ma klawiaturę albo inną treść, przełącznik inny stan, a po zwykłym kliknięciu coś się zmieniło (zegar i licznik się nie liczą). Brak skutku wstrzymuje resztę planu, a model dostaje nowy widok i powód.
+- Tak samo działa komunikat o błędzie lub pytanie na ekranie, nieoczekiwane okno, nowe pole hasła i inny program na wierzchu. Po „otwórz” na wierzchu może być tylko ten program: `screen_open_app` oddaje jego nazwę z ekranu.
+- Inne okno tego samego programu wstrzymuje plan, chyba że przywołał je krok Deska, a następny krok wskazuje w nim element po nazwie albo pisze do pola, w którym stoi kursor.
+- „Gotowe” pada dopiero, gdy ostatni krok zadziałał, a ekran przez `0,6 s` pokazuje to samo. Gdy Desk nie może tego sprawdzić (zrzut zamiast listy, klawisz bez widocznego skutku), pyta model jeszcze raz z nowym widokiem.
+- Przy zdjęciu nadal jest najwyżej jeden krok zmieniający ekran na jedno pytanie.
+- Kroki przed błędnym krokiem odpowiedzi, która spływa po kawałku, mogły się już wykonać; po nim nie rusza żaden. Odpowiedź, która przyszła w całości, z jednym błędnym krokiem nie wykonuje niczego.
+
+**Pauza, gdy osoba bierze mysz.** Ruch większy niż `8 pt`, klawisz, kliknięcie albo przewinięcie wstrzymują pracę od razu (`yielded`), a pasek pokazuje „Pauza, mysz jest Twoja”. Po `2 s` bezruchu, a `4 s` po klawiszu lub kliknięciu, Desk wraca sam i zaczyna od nowego widoku. Pauza włączona przez osobę, Stop i dwa razy `Escape` nigdy nie wracają same. Nowe polecenie w trakcie pracy kończy poprzedni plan.
+
 Agent sesji startuje razem z sesją (`chat_warm`), a jego czat jest oznaczony `screen`: Claude Sonnet bez myślenia i z krótką instrukcją w miejsce instrukcji do kodowania, w trybie `read` bez narzędzi. Stan `connecting` pokazuje łączenie przy pierwszym pytaniu.
 
 Pomiar z 2026-12-25 (zmyślone ekrany, 14 poleceń po polsku, Mac z M5 Pro pod obciążeniem 20–58, więc liczby są gorsze niż na wolnym):
@@ -1024,6 +1052,15 @@ Pomiar z 2026-12-25 (zmyślone ekrany, 14 poleceń po polsku, Mac z M5 Pro pod o
 | wersja 2.0.11: Opus, pełne zdjęcie, zimny start | 4,6 / 16,5 s | 23/28 |
 | Sonnet, zdjęcie, jedna rozmowa | 1,9 / 12,8 s | 13/14 |
 | lista kontrolek, agent rozgrzany | 1,0 / 15,4 s | 13/14 |
+
+Pomiar planu z 2026-12-26 (`apps/desktop/scripts/live-bench`, 26 zadań po polsku na małych stronach w Chrome bez okna, Sonnet bez myślenia, dwa zadania naraz):
+
+| Wersja | Pytania do modelu na przebieg | Mediana / najwięcej na zadanie | Trafność | „Gotowe” za wcześnie | Ryzykowny krok bez zgody |
+| --- | --- | --- | --- | --- | --- |
+| przed: jeden krok na odpowiedź (3 przebiegi) | 123 | 5 / 10 | 77/78 | 0 | 0 |
+| po: cały plan, sprawdzany przez Deska (1 przebieg) | 50 | 2 / 6 | 26/26 | 0 | 0 |
+
+Czasów nie da się jeszcze porównać. Przed: pierwsza akcja 1,9 / 3,9 s, całe zadanie 10,7 / 24,3 s; Mac był na początku wolny (obciążenie ok. 5), a przez ostatnie 4 z 11 minut działał już inny ciężki program. Po: 5,4 / 31,2 s i 15,1 / 55,5 s, ale z tym programem przez cały czas (obciążenie ok. 50 na 18 rdzeni).
 
 Na moim oknie testowym (build debug): odczyt drzewa z 86 pozycjami ok. 0,25 s, zdjęcie z zapisem PNG ok. 0,22 s. Krok, po którym na ekranie nic widocznego się nie zmienia, trwa 1,7–2,4 s, bo `screen/quick/run.rs` czeka na potwierdzenie skutku. Okna z 3000 elementów nie dało się przeczytać w `1,5 s` (7 prób na 7), więc tam polecenie idzie przez agenta i obraz. Lokalny model wyboru kontrolki zmierzony i opisany w `docs/local-ground-model.md`; nie jest w Desku.
 

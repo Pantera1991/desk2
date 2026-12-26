@@ -34,6 +34,8 @@ export interface SleptSession {
   account?: string | null;
   /** Conversation of its terminal, to go on with when it wakes up. */
   sessionId?: string | null;
+  /** When the session began, Unix ms; absent in older saved layouts. */
+  born?: number | null;
 }
 
 export interface ProjectGroup {
@@ -195,6 +197,10 @@ export interface Layout {
   notifications: boolean;
   notices?: NoticeSettings;
   colors: Record<string, number>;
+  /** Colors that are not on the list, "#RRGGBB" by project path; they go before `colors`. Older versions read only numbers there. */
+  projectColors?: Record<string, string>;
+  /** Icons picked for projects, by path (ids of `projectIcons.ts`). */
+  projectIcons?: Record<string, string>;
   agents: CustomAgent[];
   projectsDir: string | null;
   runs: Record<string, string>;
@@ -372,6 +378,10 @@ export interface SessionState {
   sessionId: string | null;
   /** Until when Claude keeps the conversation in its prompt cache, Unix ms; null when it is not known. */
   cacheExpiresMs?: number | null;
+  /** What the answer that has just ended leaves at work: each wakes Claude when it ends. Only Claude in a terminal tells it. */
+  background?: { id: string; name: string }[];
+  /** When Claude in a terminal wakes by itself, Unix ms. Only a wakeup that comes once. */
+  wakesAt?: number;
 }
 
 export interface Conversation {
@@ -1408,6 +1418,11 @@ export interface ScreenActivity {
   x: number;
   y: number;
   keyIdleSecs: number;
+  /** Since a button of the mouse was last pressed, and since the last scrolling. */
+  clickIdleSecs?: number;
+  scrollIdleSecs?: number;
+  /** A button of the mouse is down now. */
+  held?: boolean;
 }
 
 export type ScreenClick = (ScreenPoint | { x?: never; y?: never }) & {
@@ -1454,7 +1469,7 @@ export interface VoiceScreenCommands {
   screen_key(args: { combo: string }): void;
   screen_activity(): ScreenActivity;
   /** On: two Escape presses within 600 ms emit live://stop. */
-  live_guard(args: { mode: "off" | "listening" | "working" }): void;
+  live_guard(args: { mode: "off" | "listening" | "working" | "yielded" | "returning" }): void;
 }
 
 /** Emitted to the main window by live_guard. */
@@ -2822,6 +2837,8 @@ export interface TranscriptionAnswer {
 export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
+export * from "./front";
+export * from "./liveBoard";
 export * from "./report";
 export interface AutomationChannels {
   smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;

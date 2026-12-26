@@ -103,6 +103,13 @@ describe("the list of conversations", () => {
     return { ...v, list: v.groups.flatMap((g) => g.rows) };
   };
 
+  it("says when a conversation wakes by itself", () => {
+    const at = new Date();
+    at.setHours(20, 5, 0, 0);
+    const [shown] = vals(new Component(makeProps({ rows: [row({ status: "wakes", wakesAt: at.getTime() })] }))).list;
+    expect([shown.status, shown.stateText, !!shown.icon]).toEqual(["wakes", "obudzi się o 20:05", true]);
+  });
+
   it("puts the conversations under their days, newest first, without empty days", () => {
     const rows = [row({ id: "a", title: "A" }), row({ id: "b", title: "B", sessionId: "s2" }), row({ id: "c", title: "C", sessionId: "s3", group: "week" }), row({ id: "d", title: "D", sessionId: "s4", group: "older" })];
     const { groups } = vals(new Component(makeProps({ rows })));

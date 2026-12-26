@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@desk2/protocol";
 import type { ThreadMeta } from "./chatStore";
+import { isExpensive, modelTitle, type ModelRef } from "./modelPrice";
 import { threadModel } from "./tileChat";
 import { fill } from "./work";
 
@@ -28,7 +29,13 @@ export interface BackgroundTask {
   unsure: boolean;
   /** Nobody tells the agent that the person stopped it. */
   deaf: boolean;
+  /** The tool call that started it. */
+  call: string | null;
+  /** Of a helper: an id, or a short name such as "opus". Null: nobody has said it. */
+  model: string | null;
 }
+/** Only Claude has helpers that Desk hears of. */
+export const helperModel = (model: string): ModelRef => ({ agent: "claude", id: model });
 export interface BackgroundView {
   chatId: string;
   tasks: BackgroundTask[];
@@ -36,6 +43,8 @@ export interface BackgroundView {
   lost: string[];
   /** Desk sees the processes of the agent, so an empty list means that nothing works. */
   seen: boolean;
+  /** When the agent wakes by itself, Unix ms. Only a wakeup that comes once. */
+  wakesAt?: number;
 }
 /** Processes of which Desk cannot tell the session. The core gives this view only where it reads processes. */
 export const NOBODY = "?";
@@ -72,6 +81,15 @@ type Tr = (text: string) => string;
 export const isOpen = (task: BackgroundTask) => task.stage === "running" || task.stage === "stopping" || task.stage === "refused";
 /** What "Stop" can ask for. */
 export const canStop = (task: BackgroundTask) => !task.unsure && (task.stage === "running" || task.stage === "refused");
+/** Something surely works that no answer waits for. */
+const worksIn = (tasks: BackgroundTask[]) => tasks.some((task) => isOpen(task) && !task.answer && !task.unsure);
+/** The chats where something does, and the sessions of those by their slug. */
+export const workingIn = (views: BackgroundView[]) =>
+  new Set(views.filter((view) => worksIn(view.tasks)).flatMap((view) => [view.chatId, view.chatId.replace(/^(seschat|tile):/, "")]));
+
+/** When the agent of a chat wakes by itself, by the chat and by the slug of its session. */
+export const wakesIn = (views: BackgroundView[]): Record<string, number> =>
+  Object.fromEntries(views.flatMap(({ chatId, wakesAt }) => (wakesAt ? [chatId, chatId.replace(/^(seschat|tile):/, "")].map((id) => [id, wakesAt]) : [])));
 
 /** A session or a conversation, and what Desk knows about its background. */
 export interface BackgroundPlace {
@@ -149,6 +167,14 @@ export function lastedText(ms: number, short = false): string {
 
 export const clockText = (ms: number, lang: string) => new Date(ms).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
 
+/** In the local time. On another day the hour alone would mislead. */
+export function wakesText(at: number, tr: Tr, now = Date.now()): string {
+  const day = new Date(at);
+  const time = day.toTimeString().slice(0, 5);
+  if (day.toDateString() === new Date(now).toDateString()) return fill(tr("obudzi się o {time}"), { time });
+  return fill(tr("obudzi się {date} o {time}"), { date: `${String(day.getDate()).padStart(2, "0")}.${String(day.getMonth() + 1).padStart(2, "0")}`, time });
+}
+
 export const kindText = ({ kind, answer, unsure }: Pick<BackgroundTask, "kind" | "answer" | "unsure">) =>
   unsure ? "Proces" : answer ? "Odpowiedź na to czeka" : kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
 
@@ -174,24 +200,36 @@ export interface SessionBackground {
   tip: string;
   alert: boolean;
   open: boolean;
+  /** Something surely works here that no answer waits for. */
+  works: boolean;
+  /** The models of its helpers, by the tool call that started each. */
+  models: Record<string, string>;
   toggle: (e: { currentTarget: EventTarget | null }) => void;
   /** The row under the session: only what works or was lost. */
-  row: { text: string; names: string; time: string; tip: string; status: string; toggle: SessionBackground["toggle"] } | null;
+  row: { text: string; names: string; model: string | null; time: string; tip: string; status: string; toggle: SessionBackground["toggle"] } | null;
 }
 
 export function sessionBackground(place: BackgroundPlace, now: number, tr: Tr, open: boolean, toggle: SessionBackground["toggle"]): SessionBackground {
   const text = countText([place], tr);
   const running = place.tasks.filter(isOpen);
   const alert = refused([place]);
-  const names = [...running.map((task) => task.name), ...place.lost];
+  // The model comes first: the end of a long name is cut off.
+  const nameOf = (task: BackgroundTask) => (task.model ? `${modelTitle(task.model)} · ${task.name}` : task.name);
+  const names = [...running.map(nameOf), ...place.lost];
+  // One name fits in the row: a helper on a pricier model has to be seen.
+  const first = running.find((task) => task.model && isExpensive(helperModel(task.model))) ?? running[0];
+  const named = first ? nameOf(first) : names[0];
   const tip = [place.blind && tr("Desk nie widzi, co ten agent robi w tle."), ...names].filter(Boolean).join("\n");
   return {
     text, alert, open, toggle, tip,
+    works: worksIn(place.tasks),
+    models: Object.fromEntries(place.tasks.flatMap((task) => (task.call && task.model ? [[task.call, task.model]] : []))),
     label: text.endsWith("?") ? tr("Desk nie wie, co działa w tle") : text,
     row: names.length === 0 ? null : {
       text, tip, toggle,
-      names: alert ? tr("nie udało się zatrzymać") : names.length > 1 ? fill(tr("{name} i inne"), { name: names[0] }) : names[0],
-      time: running[0] ? lastedText(now - running[0].since, true) : "",
+      names: alert ? tr("nie udało się zatrzymać") : names.length > 1 ? fill(tr("{name} i inne"), { name: named }) : named,
+      model: first?.model ?? null,
+      time: first ? lastedText(now - first.since, true) : "",
       status: alert ? "error" : "",
     },
   };

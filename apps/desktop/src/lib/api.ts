@@ -473,7 +473,7 @@ const FALLBACK_LAYOUT: Layout = {
   managerYolo: true,
   freeAgents: [],
   coordApprove: false,
-  lastSeenVersion: "",
+  lastSeenVersion: "2.0.12",
   guardian: {
     enabled: false,
     modelId: "qwen3.5-0.8b-q4_k_m",
@@ -1273,7 +1273,7 @@ export const api = {
       ? invoke<TileInfo[]>("tile_info", { paths })
       : paths.map((path) => ({ path, branch: "main", dirtyCount: 0 })),
   changelogText: async (): Promise<string> =>
-    isTauriRuntime() ? invoke<string>("changelog_text") : "",
+    isTauriRuntime() ? invoke<string>("changelog_text") : import.meta.env.DEV ? (await import("../../../../CHANGELOG.md?raw")).default : "",
   ptyAttach: async (
     slug: string,
     cols: number,
@@ -1925,7 +1925,7 @@ export const api = {
     if (!isTauriRuntime()) {
       const reset = Math.floor(Date.now() / 1000);
       return [
-        { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }] },
+        { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }, { label: "7d", usedPercent: 72, resetsAt: reset + 259200, group: "Fable" }] },
         { accountId: "claude-2", agent: "claude", windows: [{ label: "5h", usedPercent: 12, resetsAt: reset + 11880 }, { label: "7d", usedPercent: 7, resetsAt: reset + 259200 }] },
         { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 31, resetsAt: reset + 8100 }] },
         { accountId: "gemini-default", agent: "gemini", windows: [] },
@@ -2663,7 +2663,7 @@ export const api = {
       ? invoke("screen_ground_target", { target, preferLocal })
       : null,
   /** Esc Esc guard: while on, two Escapes within 600 ms emit live://stop. */
-  liveGuard: async (mode: "off" | "listening" | "working"): Promise<void> => {
+  liveGuard: async (mode: "off" | "listening" | "working" | "yielded" | "returning"): Promise<void> => {
     if (isTauriRuntime()) await invoke("live_guard", { mode });
   },
   onLiveStop: async (cb: () => void): Promise<() => void> =>

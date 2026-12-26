@@ -1,7 +1,7 @@
 // Every workspace screen and its route.
 export const SCREENS = [
   "start", "sesje", "rozmowa", "makiety", "boty", "pliki", "przegladarka", "workflow", "przeglad", "automaty",
-  "glos", "skille", "konta", "zdalnie", "serwery", "docker", "opcje",
+  "glos", "skille", "konta", "zdalnie", "serwery", "docker", "nowosci", "opcje",
 ] as const;
 
 export type Screen = (typeof SCREENS)[number];
@@ -23,6 +23,7 @@ export const SCREEN_ROUTE = {
   zdalnie: "/remote",
   serwery: "/serwery",
   docker: "/docker",
+  nowosci: "/whats-new",
   opcje: "/settings",
 } as const satisfies Record<Screen, string>;
 

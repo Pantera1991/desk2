@@ -20,7 +20,6 @@ interface RailProps {
   active: Screen;
   go: (s: Screen) => void;
   onSearch: () => void;
-  onNews: () => void;
   onLock: () => void;
   onDrop: () => void;
   onKawa: () => void;
@@ -37,6 +36,8 @@ interface RailProps {
   onQuit?: () => void;
   onboarding?: OnboardingSnapshot;
   onOnboarding?: () => void;
+  /** Versions with „Co nowego” that nobody has read yet: a grey dot, because nothing waits for the owner. */
+  unread?: number;
   /** Mockups that wait for the owner's review: a dot on Makiety. */
   mockupsWaiting?: number;
 }
@@ -61,7 +62,7 @@ const USAGE = [
 ];
 
 /** `pip` is the dot of the sample data in the browser preview. */
-const NAV: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[] = [
+export const NAV: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[] = [
   { id: "start", icon: I.IconHome },
   { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
   { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
@@ -78,6 +79,7 @@ const NAV: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[]
   { id: "zdalnie", icon: I.IconPhone },
   { id: "serwery", icon: I.IconServer },
   { id: "docker", icon: I.IconBox },
+  { id: "nowosci", icon: I.IconSparkles },
 ];
 
 const onResize = (cb: () => void) => {
@@ -89,7 +91,7 @@ const windowHeight = () => window.innerHeight;
 /** Narrow flat icon rail (mockup `.dock`): traffic-light space, search, nav, voice orb, bell, Więcej, onboarding, Opcje. */
 export function Rail(p: RailProps) {
   const t = useT();
-  const { windowTheme, railPins = RAIL_PINS } = usePrefs();
+  const { lang, windowTheme, railPins = RAIL_PINS } = usePrefs();
   const { shown, tight } = railScreens(useSyncExternalStore(onResize, windowHeight, () => 800), p.active, railPins);
   const [menu, setMenu] = useState<Menu>(null);
   const notices = useNotices();
@@ -137,7 +139,7 @@ export function Rail(p: RailProps) {
 
   const waitsOf = (id: Screen) => id === "makiety" && p.mockupsWaiting ? ` · ${t("nav.makietyWait", { n: p.mockupsWaiting })}` : "";
   /** The colour of a screen's dot, if it has one now. */
-  const pipOf = (n: (typeof NAV)[number]) => waitsOf(n.id) ? "var(--amber)" : fresh.has(n.id) ? "var(--fg-muted)" : preview ? n.pip : undefined;
+  const pipOf = (n: (typeof NAV)[number]) => waitsOf(n.id) ? "var(--amber)" : fresh.has(n.id) || (n.id === "nowosci" && p.unread) ? "var(--fg-muted)" : preview ? n.pip : undefined;
   // A dot of a screen that is not on the rail shows on „Więcej”.
   const hidden = NAV.filter((n) => !shown.includes(n.id) && pipOf(n));
   const moreLabel = [t("nav.more"), ...hidden.map((n) => t(`nav.${n.id}` as MessageKey) + waitsOf(n.id))].join(" · ");
@@ -250,7 +252,7 @@ export function Rail(p: RailProps) {
           aria-expanded={menu === "more"}
           aria-label={moreLabel}
         >
-          {(p.update || hidden.length > 0) && <span className="pip pip--rail" />}
+          {(p.update || hidden.length > 0) && <span className="pip pip--rail" style={p.update || hidden.some((n) => pipOf(n) !== "var(--fg-muted)") ? undefined : { background: "var(--fg-muted)" }} />}
           <I.IconGrid />
           <span className="tip">{moreLabel}</span>
         </button>
@@ -274,10 +276,10 @@ export function Rail(p: RailProps) {
                 </div>
               );
             })}
-            <button type="button" className="more-item" role="menuitem" onClick={() => { setMenu(null); p.onNews(); }}>
+            <button type="button" className="more-item" role="menuitem" aria-current={p.active === "nowosci"} onClick={() => go("nowosci")}>
               <I.IconSparkles />
-              <span className="grow">{t("nav.mapa")}</span>
-              {preview && <span className="pip" style={{ position: "static" }} />}
+              <span className="grow">{t("nav.nowosci")}</span>
+              {!!p.unread && <span className="muted" style={{ fontSize: "var(--text-ui)" }}>{t(`news.unread.${new Intl.PluralRules(lang).select(p.unread) as "one" | "few" | "many" | "other"}`, { n: p.unread })}</span>}
             </button>
             <div className="sep" />
             {p.update && (

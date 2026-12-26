@@ -1,0 +1,19 @@
+/* Shared chat motion tokens (single source of truth; matches accepted mockup czat-ruch-w-rozmowie-286b4b v1). */
+:root {
+  --m-fast: 140ms;
+  --m-base: 200ms;
+  --m-enter: 240ms;
+  --m-count: 260ms;
+  --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --m-ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --m-ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --m-fast: 0ms;
+    --m-base: 0ms;
+    --m-enter: 0ms;
+    --m-count: 0ms;
+  }
+}

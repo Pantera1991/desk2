@@ -3,6 +3,7 @@ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FONTS } from '../theme';
+import { useAnimatedCount } from './motion';
 import { C, Icon, ICON, MEDIUM, STRONG, themed } from './ui';
 
 /**
@@ -138,8 +139,14 @@ export function Meter({ percent, full, style }: { percent: number; full?: boolea
   return <View style={[s.meter, style]}><View style={{ height: 4, borderRadius: 4, width: `${used}%`, backgroundColor: full ? C.waiting : C.accent }} /></View>;
 }
 
-export const Plus = ({ n, size = 'sm' }: { n: number; size?: 'sm' | 'md' }) => <Txt size={size} color={C.plusText} style={NUMBERS}>{`+${n}`}</Txt>;
-export const Minus = ({ n, size = 'sm' }: { n: number; size?: 'sm' | 'md' }) => <Txt size={size} color={C.minusText} style={NUMBERS}>{`−${n}`}</Txt>;
+export const Plus = ({ n, size = 'sm', animate = false }: { n: number; size?: 'sm' | 'md'; animate?: boolean }) => {
+  const shown = useAnimatedCount(n, animate);
+  return <Txt size={size} color={C.plusText} style={NUMBERS}>{`+${shown}`}</Txt>;
+};
+export const Minus = ({ n, size = 'sm', animate = false }: { n: number; size?: 'sm' | 'md'; animate?: boolean }) => {
+  const shown = useAnimatedCount(n, animate);
+  return <Txt size={size} color={C.minusText} style={NUMBERS}>{`−${shown}`}</Txt>;
+};
 
 /** The page fades away under the top and above the field, instead of a line. */
 export function Fade({ up, height, color, style }: { up?: boolean; height: number; color?: string; style?: StyleProp<ViewStyle> }) {

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
@@ -15,7 +17,7 @@ import { newSimulatedCall } from "@/lib/callModel";
 import { getPrefs, setPrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
 import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo } from "@desk2/protocol";
-import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
+import { NewProjectDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
 import { SystemBar, useBarButton } from "@/state/bar";
@@ -47,6 +49,7 @@ import { useDraftNotice } from "@/routes/flow/flowData";
 import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
+import { useUnreadVersions } from "@/state/whatsNew";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
@@ -55,7 +58,7 @@ import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | null;
+type Dlg = { kind: "upd" } | { kind: "quit" } | null;
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
@@ -76,6 +79,12 @@ function initialOverlay(): string | null {
   return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov");
 }
 
+/** The palette also says which projects have something in the background; asked only while it is open. */
+function PaletteWithBackground(props: ComponentProps<typeof Palette>) {
+  const { data } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime(), retry: false });
+  return <Palette {...props} works={workingIn(data ?? [])} />;
+}
+
 function ShellInner() {
   const t = useT();
   const toast = useToast();
@@ -89,7 +98,9 @@ function ShellInner() {
     autostartNotice, clearAutostartNotice, locked, setLocked,
   } = desk;
 
-  const onboarding = useFirstRun(locked, message => toast(message));
+  const [firstRun, setFirstRun] = useState(false);
+  const onboarding = useFirstRun(locked, message => toast(message), () => setFirstRun(true));
+  const unread = useUnreadVersions(firstRun);
   useDraftNotice(locked);
   const mockupsWaiting = useArtifacts(locked).artifacts.filter((a) => a.state === "review").length;
   const notices = useNotices();
@@ -550,7 +561,7 @@ function ShellInner() {
         ctx.setNewProjectOpen(false);
         setDlg({ kind: "quit" });
       } else if (id === "close" && ctx.activeSlug) {
-        askClose({ kind: "session", slug: ctx.activeSlug });
+        askClose({ kind: "session", slug: ctx.activeSlug, sleep: true });
       } else if (id === "kill" && ctx.activeSlug) {
         askClose({ kind: "session", slug: ctx.activeSlug, ask: true });
       }
@@ -591,7 +602,7 @@ function ShellInner() {
       ["opts", displayCombo("options", keys), () => go("opcje")],
       ["keys", "", () => go("opcje")],
       ["call", "", () => { setPaletteOpen(false); setDlg(null); void callEngine.triggerIncoming(newSimulatedCall()); }],
-      ["map", "", () => { setPaletteOpen(false); setDlg({ kind: "news" }); }],
+      ["map", "", () => go("nowosci")],
     ] as [string, string, () => void][]
   ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: t(`act.${id}` as MessageKey) }));
   // The screens above have words of their own; these are found by the name they have in „Więcej”.
@@ -621,7 +632,6 @@ function ShellInner() {
           onOnboarding={() => { closeAll(); void navigate({ to: ONBOARDING_ROUTE }); }}
           go={go}
           onSearch={() => { setDlg(null); setPaletteOpen(true); }}
-          onNews={() => setDlg({ kind: "news" })}
           onLock={lock}
           onDrop={toggleDrop}
           onKawa={cycleKawa}
@@ -632,6 +642,7 @@ function ShellInner() {
           update={update}
           onUpdate={() => setDlg({ kind: "upd" })}
           mockupsWaiting={mockupsWaiting}
+          unread={unread}
           canQuit={Boolean(layout?.dropdown)}
           onQuit={() => setDlg({ kind: "quit" })}
         />
@@ -676,12 +687,13 @@ function ShellInner() {
       )}
 
       {paletteOpen && !locked && (
-        <Palette
+        <PaletteWithBackground
           projects={desk.projects}
           hiddenProjects={hiddenProjectEntries(layout)}
           sessions={desk.sessions}
           states={desk.states}
           colors={layout?.colors ?? {}}
+          projectColors={layout?.projectColors}
           autostart={layout?.autostart ?? []}
           agents={desk.agents}
           actions={actions}
@@ -714,7 +726,6 @@ function ShellInner() {
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
-      {dlg?.kind === "news" && !locked && <NewsDialog onClose={closeAll} onShow={go} />}
       {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
       {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
       {/* Always there: a native live conversation is no call, and only this shows it. */}

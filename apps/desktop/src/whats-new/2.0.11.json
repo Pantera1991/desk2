@@ -1,0 +1,165 @@
+{
+  "top": [
+    {
+      "show": "start",
+      "pl": {
+        "title": "Start zaczyna od tego, co czeka na Ciebie",
+        "text": "Na górze jest jedna sprawa z odpowiedziami do kliknięcia. Niżej widać resztę, to, co stanęło, i kto pracuje, a obok limity kont i boty."
+      },
+      "en": {
+        "title": "Start begins with what waits for you",
+        "text": "At the top is one matter with answers to click. Below are the rest, what has stopped and who works, and at the side the limits of the accounts and the bots."
+      }
+    },
+    {
+      "show": "opcje/smooth",
+      "pl": {
+        "title": "Komputer nie zwalnia przy wielu agentach",
+        "text": "Płynna praca puszcza po kilka ciężkich zadań naraz, a reszta czeka na swoją kolej. „Potrzebuję mocy” na dole okna spowalnia je na godzinę.",
+        "limit": "W kolejce czekają testy Claude i kompilacje Rusta, inni agenci zaczynają testy od razu. Desk sam dopasowuje się do obciążenia tylko na Macu."
+      },
+      "en": {
+        "title": "The computer stays quick with many agents",
+        "text": "Smooth work lets a few heavy tasks run at once and the others wait their turn. “I need the power” at the bottom of the window slows them down for an hour.",
+        "limit": "Tests of Claude and Rust builds wait in the queue, other agents start their tests at once. Desk follows the load by itself only on a Mac."
+      }
+    },
+    {
+      "show": "glos",
+      "pl": {
+        "title": "Krótkie polecenia głosem, bez AI",
+        "text": "Przytrzymaj prawy ⌘, powiedz „ciszej”, „otwórz Kalendarz” albo „Safari po lewej, Notatki po prawej” i puść.",
+        "limit": "Tylko Mac i tylko po polsku."
+      },
+      "en": {
+        "title": "Short commands by voice, without AI",
+        "text": "Hold the right ⌘, say “ciszej”, “otwórz Kalendarz” or “Safari po lewej, Notatki po prawej” and let go.",
+        "limit": "Only on a Mac and only in Polish."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Na pytania agenta odpowiadasz kliknięciem",
+        "text": "Pytanie wyrasta z pola pisania i ma zaznaczoną polecaną odpowiedź. Zgodę na coś, czego nie da się cofnąć, trzeba przytrzymać.",
+        "limit": "Na razie tylko czaty z Claude."
+      },
+      "en": {
+        "title": "Answer the questions of an agent with a click",
+        "text": "The question grows out of the message field and the recommended answer is marked. A consent to something that cannot be undone has to be held.",
+        "limit": "For now only chats with Claude."
+      }
+    },
+    {
+      "show": "przegladarka",
+      "pl": {
+        "title": "Logowania z Chrome w przeglądarce Deska",
+        "text": "Wybierz swój profil z Chrome, Brave albo Edge, a te same strony będą zalogowane także tutaj, bez wpisywania haseł.",
+        "limit": "Tylko Mac. Logowania zostają na tym komputerze."
+      },
+      "en": {
+        "title": "Sign-ins from Chrome in the browser of Desk",
+        "text": "Pick your profile from Chrome, Brave or Edge, and the same sites are signed in here too, without typing passwords.",
+        "limit": "Mac only. The sign-ins stay on this computer."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "icon": "przegladarka",
+      "pl": {
+        "title": "Podgląd strony obok czatu nie męczy procesora",
+        "text": "Wcześniej otwarta strona potrafiła zająć cały rdzeń, nawet gdy okno było schowane."
+      },
+      "en": {
+        "title": "A page beside a chat is easy on the processor",
+        "text": "Before, an open page could take a whole core, even while the window was hidden."
+      }
+    },
+    {
+      "icon": "smooth",
+      "pl": {
+        "title": "Projekty w Ruście kompilują się spokojniej",
+        "text": "Wszystkie kompilacje na komputerze czekają w jednej kolejce, a nowa kopia projektu korzysta z gotowych plików.",
+        "limit": "Kolejka działa na Macu i Linuksie, gotowe pliki tylko na Macu."
+      },
+      "en": {
+        "title": "Rust projects build more calmly",
+        "text": "All builds on the computer wait in one queue, and a new copy of a project uses finished files.",
+        "limit": "The queue works on a Mac and Linux, the finished files only on a Mac."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Nowy wygląd rozmowy",
+        "text": "Odpowiedzi są bez ramek, z kolorowym kodem i tabelami. Karta na dole mówi, co agent robi teraz, i ma zawsze pod ręką Stop."
+      },
+      "en": {
+        "title": "A new look of conversations",
+        "text": "Answers stand without frames, with coloured code and tables. The card at the bottom says what the agent does now and always has Stop at hand."
+      }
+    },
+    {
+      "pl": {
+        "title": "Plan, pomocnicy i obrazki",
+        "text": "Widać plan agenta, jego pomocników i nieudane kroki. Obrazek z odpowiedzi można powiększyć, zapisać i wysłać.",
+        "limit": "Potrzebny jest też ten Desk na komputerze."
+      },
+      "en": {
+        "title": "The plan, helpers and pictures",
+        "text": "You see the plan of the agent, its helpers and failed steps. A picture from an answer can be enlarged, saved and sent on.",
+        "limit": "Needs this Desk on the computer too."
+      }
+    },
+    {
+      "pl": {
+        "title": "„Zatrzymaj” w stałym powiadomieniu",
+        "text": "Desk przestaje działać w tle, także po ponownym uruchomieniu telefonu, aż go wznowisz.",
+        "limit": "Tylko Android."
+      },
+      "en": {
+        "title": "“Stop” in the ongoing notification",
+        "text": "Desk stops working in the background, also after a restart of the phone, until you resume it.",
+        "limit": "Android only."
+      }
+    },
+    {
+      "pl": {
+        "title": "Mniej przesyłanych danych",
+        "text": "Gdy odpowiedź powstaje, z komputera idzie tylko to, co nowe."
+      },
+      "en": {
+        "title": "Less data sent",
+        "text": "While an answer is being written, only what is new comes from the computer."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Gdy Desk steruje ekranem, zawsze pyta przed wysłaniem, publikacją, zakupem i usunięciem. Nigdy nie pisze w polu hasła.",
+      "en": "When Desk controls the screen, it always asks before it sends, publishes, buys or deletes. It never types into a password field."
+    },
+    {
+      "pl": "Limit Claude odnowiony przed czasem widać po kilku minutach, bez ponownego uruchamiania.",
+      "en": "A Claude limit renewed before its time shows within minutes, without a restart."
+    },
+    {
+      "pl": "Drugie konto Claude pokazuje swoje limity.",
+      "en": "A second Claude account shows its limits."
+    },
+    {
+      "pl": "Na Macu „Zaloguj przez Google” nie kończy się pustą stroną.",
+      "en": "On a Mac “Continue with Google” no longer ends on an empty page."
+    },
+    {
+      "pl": "Rozmowy są podzielone na dzisiejsze, wczorajsze, z ostatnich 7 dni i starsze.",
+      "en": "Conversations are split into today, yesterday, the last 7 days and older."
+    },
+    {
+      "pl": "Przed usunięciem bota Desk zawsze pyta i mówi, co zniknie razem z nim.",
+      "en": "Desk always asks before it removes a bot, and says what goes with it."
+    }
+  ]
+}

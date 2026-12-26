@@ -22,6 +22,17 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   return { logic, view, html, actions, toast };
 }
 
+it("the model button marks a pricier model, also for a screen reader", () => {
+  setPrefs({ lang: "pl" });
+  const on = (id: string, name: string) => screen(false, { selectedModel: { agent: "claude", id, name, efforts: ["high"], effort: "high" } }).html();
+  const fable = on("claude-fable-5-2", "Fable 5.2");
+  expect(fable).toMatch(/class="model-pick-name">Fable 5\.2<\/span><span class="price-mark"[^>]*wyjście 40 USD/);
+  expect(fable).toMatch(/aria-label="Model Fable 5\.2, wysiłek [^"]*, droższy"/);
+  const opus = on("claude-opus-5-6", "Opus 5.6");
+  expect(opus).toContain("Opus 5.6");
+  expect(opus).not.toMatch(/price-mark|droższy/);
+});
+
 describe("cards of what happened beside the conversation", () => {
   const user = (at: number, text: string) => ({ role: "user" as const, id: String(at), text, attachments: [], at });
   const event = (at: number, text: string) => ({ at, id: `run-${at}`, card: createElement("b", null, text) });

@@ -1,6 +1,8 @@
 // @ts-nocheck -- logic ported from Konta.dc.html (mockup runtime contract); data and actions come from props (see routes/accounts.tsx).
+import { createElement } from "react";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
+import { WeeklyLimits } from "../WeeklyLimits";
 import { accountWeek, decidingOf, fmtReset, quotaColor, switchAdvice } from "../accountsModel";
 
 // API credentials are stored by the native backend, never by the view.
@@ -67,6 +69,7 @@ export class Component extends DCLogic {
       }
     };
     const groupName = (group) => group === 'Claude and GPT' ? this.tr('Claude i GPT') : group;
+    const readNote = (a) => a.windows.length && a.checkedAt && nowSec - a.checkedAt > OLD_SECONDS ? this.tr('Stan z {when}.', { when: when(a.checkedAt, nowSec) }) : '';
     const accounts = rows.map((a,i) => {
       const source = sources[sourceIndex(a.agent, a.apiProvider)];
       const current = a.isDefault;
@@ -81,8 +84,7 @@ export class Component extends DCLogic {
           percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
         };
       }) : [{ label: source.period, value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0) }];
-      const from = a.windows.length && a.checkedAt && nowSec - a.checkedAt > OLD_SECONDS ? this.tr('Stan z {when}.', { when: when(a.checkedAt, nowSec) }) : '';
-      const note = [why(a), from].filter(Boolean).join(' ');
+      const note = [why(a), readNote(a)].filter(Boolean).join(' ');
       return {
         ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
@@ -102,6 +104,10 @@ export class Component extends DCLogic {
           catch (e) { toast(String(e)); }
         }
       };
+    });
+    const limits = createElement(WeeklyLimits, {
+      rows: rows.map((a) => ({ ...a, avatar: sources[sourceIndex(a.agent, a.apiProvider)].avatar, from: readNote(a) })),
+      activeId: active?.id, samples: this.props.history || [], now: nowSec, tr: (text) => this.tr(text)
     });
     const source = sources[s.source];
     const closeDialog = () => this.setState({ dialog: false, ...blankLogin() });
@@ -135,7 +141,7 @@ export class Component extends DCLogic {
         try { await actions.refresh?.(); toast(this.tr('Odświeżono konta i limity.')); }
         catch (e) { toast(String(e)); }
       },
-      usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), accounts, count: accounts.length, empty: !accounts.length,
+      usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), limits, accounts, count: accounts.length, empty: !accounts.length,
       chartPercent: chartWindow ? chartWindow.percent + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent, chartRow.apiProvider)].avatar : 'claude',
       days: week.map(({label,day,value},i) => {
         const readout = value === null ? this.tr('brak') : value + '%';

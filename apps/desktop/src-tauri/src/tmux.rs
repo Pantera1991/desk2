@@ -523,44 +523,12 @@ impl Tmux {
         } else {
             format!("-{}", history.min(10_000))
         };
-        let ansi = if alternate {
-            let history_ansi = if history > 0 {
-                self.run(&[
-                    "capture-pane",
-                    "-p",
-                    "-e",
-                    "-J",
-                    "-t",
-                    &pane,
-                    "-S",
-                    &start,
-                    "-E",
-                    "-1",
-                ])
-                .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            let screen = self.run(&["capture-pane", "-p", "-e", "-J", "-a", "-t", &pane])?;
-            if history_ansi.is_empty() {
-                screen
-            } else if screen.is_empty() {
-                history_ansi
-            } else {
-                format!("{history_ansi}\n{screen}")
-            }
-        } else {
-            self.run(&[
-                "capture-pane",
-                "-p",
-                "-e",
-                "-J",
-                "-t",
-                &pane,
-                "-S",
-                &start,
-            ])?
-        };
+        // Without `-a`: that is the screen a full screen program will go back to, not the one it shows.
+        let mut ansi = self.run(&["capture-pane", "-p", "-e", "-J", "-t", &pane, "-S", &start])?;
+        // The end of the last line would scroll the screen up by one, away from the cursor.
+        if ansi.ends_with('\n') {
+            ansi.pop();
+        }
         Ok(PaneRestore {
             ansi,
             cursor_x,
@@ -1986,6 +1954,32 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         assert!(restored.cols > 0 && restored.rows > 0);
 
         let _ = t.run(&["kill-server"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_full_screen_program_is_restored_as_it_is_now() {
+        let dir = tempfile::tempdir().unwrap();
+        if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+            eprintln!("skipped: no tmux");
+            return;
+        }
+        let t = Tmux::private_for_chat_test(dir.path());
+        // Agents draw on the alternate screen; what the shell showed before them is not what is on it now.
+        t.new_session("full", dir.path(), r"printf 'before\n\033[?1049h\033[Htop\033[3;1Hprompt'; sleep 60", &[], "shell", 0, "").unwrap();
+        let mut got = t.capture_restore("full").unwrap();
+        for _ in 0..100 {
+            if got.alternate && got.cursor_y == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            got = t.capture_restore("full").unwrap();
+        }
+        let _ = t.run(&["kill-server"]);
+        assert!(got.alternate && got.ansi.contains("prompt") && !got.ansi.contains("before"), "{:?}", got.ansi);
+        // One line too many would move everything a row up, away from the cursor.
+        let lines: Vec<_> = got.ansi.split('\n').collect();
+        assert!(lines.len() <= got.rows as usize && lines[got.cursor_y as usize].contains("prompt"), "{lines:?}");
     }
 
     #[cfg(unix)]

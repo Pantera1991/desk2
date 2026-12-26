@@ -637,7 +637,7 @@ export class Component extends DCLogic {
       }),
       liveStatus:
         live.phase === "paused"
-          ? this.tr("Wstrzymane — przejąłeś sterowanie")
+          ? this.tr(live.yielded ? "Pauza, mysz jest Twoja" : "Wstrzymane — przejąłeś sterowanie")
           : this.tr(
               {
                 idle: "Gotowy",

@@ -10,13 +10,15 @@ export function useOnboardingStatus(enabled = true) {
 }
 
 /** Claim before navigation; StrictMode and query refreshes cannot replay the wizard. */
-export function useFirstRun(locked: boolean, onError: (message: string) => void) {
+export function useFirstRun(locked: boolean, onError: (message: string) => void, onFirst?: () => void) {
   const query = useOnboardingStatus(isTauriRuntime() && !locked);
   const qc = useQueryClient();
   const navigate = useNavigate();
   const claiming = useRef(false);
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const firstRef = useRef(onFirst);
+  firstRef.current = onFirst;
   useEffect(() => {
     if (locked || !isTauriRuntime() || !query.data || claiming.current || query.data.state.shown) return;
     claiming.current = true;
@@ -24,7 +26,7 @@ export function useFirstRun(locked: boolean, onError: (message: string) => void)
       const state = await onboardingApi.markShown();
       qc.setQueryData<OnboardingSnapshot>(ONBOARDING_QUERY, old => old ? { ...old, state } : old);
       return state;
-    }).then(shown => { if (shown) void navigate({ to: ONBOARDING_ROUTE }); })
+    }).then(shown => { if (!shown) return; firstRef.current?.(); void navigate({ to: ONBOARDING_ROUTE }); })
       .catch(error => { errorRef.current(String(error)); })
       .finally(() => { claiming.current = false; });
   }, [locked, navigate, qc, query.data]);

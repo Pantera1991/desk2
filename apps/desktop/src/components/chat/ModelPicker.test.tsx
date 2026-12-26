@@ -161,6 +161,22 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
     await act(async () => root.unmount());
   });
 
+  it("marks a pricier model in the list by the prices it shows, and no other", async () => {
+    const root = createRoot(host);
+    const known = ([["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-6", "Opus 5.6"], ["my-own", "My own"]] as const).map(([id, name]): DiscoveredModel => ({ agent: "claude", id, name, efforts: [] }));
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ModelPicker cwd="/project" agent="claude" known={known} onPick={vi.fn()} onClose={vi.fn()} />
+        </QueryClientProvider>,
+      );
+    });
+    const marked = () => [...host.querySelectorAll(".model-row")].filter((row) => row.querySelector(".price-mark")).map((row) => row.querySelector(".choice-title")!.textContent);
+    await vi.waitFor(() => expect(host.querySelectorAll(".model-row")).toHaveLength(3));
+    expect(marked()).toEqual(["Fable 5.2"]);
+    await act(async () => root.unmount());
+  });
+
   it("displays Artificial Analysis IQ & cost/task pills, sorts models, persists sort mode, and supports force refresh", async () => {
     const fetchSpy = vi.spyOn(modelBenchmarks, "fetchModelBenchmarks").mockResolvedValue({
       source: modelBenchmarks.MODEL_BENCHMARKS_SOURCE,

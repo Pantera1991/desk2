@@ -111,13 +111,14 @@ export class ClosedRecords {
 }
 
 export const closedRecords = new ClosedRecords((() => { try { return localStorage; } catch { return null; } })());
-export const useClosedRecords = () => useSyncExternalStore(closedRecords.subscribe, closedRecords.list);
+// The third argument: the chat is also drawn without a window, in tests of its markup.
+export const useClosedRecords = () => useSyncExternalStore(closedRecords.subscribe, closedRecords.list, closedRecords.list);
 
 // --- places in the layout ---
 
 const SESSION_LISTS = ["sessionOrder", "pinned", "unread", "muted", "lensesOff"] as const;
 const PROJECT_LISTS = ["projectOrder", "autostart", "extraFolders"] as const;
-const MAPS = ["titles", "colors", "statuses", "tileLayouts", "projectLanes", "projectGroupOf", "runs", "tileAccounts", "projectAccounts"] as const;
+const MAPS = ["titles", "colors", "projectColors", "projectIcons", "statuses", "tileLayouts", "projectLanes", "projectGroupOf", "runs", "tileAccounts", "projectAccounts"] as const;
 
 const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`);
 const keysOf = (s: SessionInfo) => [s.slug, storedSessionKey(s), legacySessionKey(s)];

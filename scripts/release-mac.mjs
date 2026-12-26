@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireWhatsNew } from "./whats-new.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const desktop = path.join(root, "apps/desktop");
@@ -46,6 +47,7 @@ export function withMac(latest, { version, signature }) {
 
 const steps = {
   build() {
+    requireWhatsNew(version);
     const identity = developerId(read("security", ["find-identity", "-v", "-p", "codesigning"]));
     const config = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: identity } } };
     run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", JSON.stringify(config)], {

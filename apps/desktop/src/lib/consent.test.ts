@@ -1,5 +1,6 @@
 import { goesOut, isConsent, passesOf } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
+import { makeTr } from "@/i18n/tpl";
 import { isRefusal, letsThrough, passText } from "./attention";
 
 const ask = (question: string, options: string[] = [], details: string[] = [], header = "") => ({ question, header, options, details });
@@ -108,11 +109,29 @@ describe("which questions ask for a consent", () => {
       expect(passText(q(["Opublikuj 2.0.13"], "Wydanie"), tr)).toBe("");
       expect(letsThrough(q(["Nie teraz"]), "Nie teraz")).toBeNull();
     });
+
+    it("says it for each option when several let something through", () => {
+      const q = (options: string[]) => ({ question: "Co zrobić w me/app?", header: "Zgoda", options, details: options.map(() => ""), multi: false });
+      const tr = (text: string) => text;
+      const two = q(["Opublikuj 2.0.13 (Zalecane)", "Opublikuj 2.0.14", "Nie teraz"]);
+      expect(passText(two, tr)).toBe("Po „Opublikuj 2.0.13” Desk przepuści: publikacja (me/app, 2.0.13), przez 12 godzin. Po „Opublikuj 2.0.14” Desk przepuści: publikacja (me/app, 2.0.14), przez 12 godzin.");
+      expect(passText(two, makeTr("en"))).toBe("After “Opublikuj 2.0.13” Desk will let through: publishing (me/app, 2.0.13), for 12 hours. After “Opublikuj 2.0.14” Desk will let through: publishing (me/app, 2.0.14), for 12 hours.");
+      const kinds = q(["Opublikuj 2.0.13", "Usuń tag 2.0.12", "Nie teraz"]);
+      expect(passText(kinds, tr)).toBe("Po „Opublikuj 2.0.13” Desk przepuści: publikacja (me/app, 2.0.13), przez 12 godzin. Po „Usuń tag 2.0.12” Desk przepuści: usunięcie (me/app, 2.0.12), jeden raz w ciągu godziny.");
+      expect(passText(kinds, makeTr("en"))).toContain("After “Usuń tag 2.0.12” Desk will let through: deleting (me/app, 2.0.12), once within an hour.");
+      // A yes that lets nothing through is not named, and one pass keeps the short text.
+      expect(passText(q(["Opublikuj 2.0.13", "Usuń me/app", "Nie teraz"]), tr)).toBe("Desk przepuści: publikacja (me/app, 2.0.13), przez 12 godzin.");
+      expect(passText(q(["Usuń me/app", "Zapłać 120 zł", "Nie teraz"]), tr)).toBe("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
+    });
   });
 
   it("is no refusal when it says to do one of these", () => {
     expect(isRefusal("Nie, wdróż od razu")).toBe(false);
     expect(isRefusal("No, order it now")).toBe(false);
     expect(isRefusal("Nie teraz")).toBe(true);
+    // Still does not promise auto-pass when brake/consent.rs rejects options starting with a refusal word.
+    const q = { question: "Wydać 2.0.14 w me/app?", header: "Zgoda", options: ["Nie, opublikuj 2.0.14", "Nie teraz"], details: ["", ""], multi: false };
+    expect(letsThrough(q, "Nie, opublikuj 2.0.14")).toBeNull();
+    expect(passText(q, (t) => t)).toBe("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
   });
 });

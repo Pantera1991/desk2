@@ -41,6 +41,7 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
+    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
 }
 
@@ -379,11 +380,21 @@ pub(super) fn idle_secs() -> u64 {
     unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) }.max(0.0) as u64
 }
 
-/// Pointer position and seconds since the last key press, to notice the
-/// person taking over. Reads only; needs no permission.
+/// Where the pointer is and how long ago the person last pressed a key, clicked and scrolled, to notice them taking over
+/// and letting go. Reads only; needs no permission.
 pub(super) fn activity() -> Result<super::Activity, String> {
     let (x, y) = pointer()?;
-    // SAFETY: plain value arguments; 1 = HID system state, 10 = key down.
-    let key_idle_secs = unsafe { CGEventSourceSecondsSinceLastEventType(1, 10) };
-    Ok(super::Activity { x, y, key_idle_secs })
+    // SAFETY: plain value arguments; 1 = HID system state, then the kind of the event (CGEventType).
+    let since = |kind: Kind| unsafe { CGEventSourceSecondsSinceLastEventType(1, kind as u32) };
+    let clicks = [Kind::LeftMouseDown, Kind::LeftMouseUp, Kind::RightMouseDown, Kind::RightMouseUp, Kind::OtherMouseDown];
+    // SAFETY: plain value arguments; 0 to 2 = the left, right and middle button.
+    let held = (0..3).any(|button| unsafe { CGEventSourceButtonState(1, button) });
+    Ok(super::Activity {
+        x,
+        y,
+        key_idle_secs: since(Kind::KeyDown),
+        click_idle_secs: clicks.into_iter().map(since).fold(f64::INFINITY, f64::min),
+        scroll_idle_secs: since(Kind::ScrollWheel),
+        held,
+    })
 }

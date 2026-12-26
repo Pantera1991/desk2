@@ -36,6 +36,13 @@ describe("sessions model", () => {
     expect(worktreePathPreview("/p/crm", "auth-fix", "/Volumes/agents/crm-worktrees")).toBe("/Volumes/agents/crm-worktrees/session/_/auth-fix");
   });
 
+  it("shows a project with the color and the icon the person gave it", () => {
+    const own = { ...layout, projectColors: { [projects[0].path]: "#12AB34" }, projectIcons: { [projects[0].path]: "rocket" } } as Layout;
+    const of = (l: Layout) => buildSesModel({ projects, sessions: [], hidden: [], states: [], branches: new Map(), layout: { ...l, autostart: [projects[0].path] }, now }).projects.find((p) => p.path === projects[0].path);
+    expect(of(own)).toMatchObject({ color: "#12AB34", icon: "rocket" });
+    expect(of(layout)?.icon).toBeNull();
+  });
+
   it("groups worktree sessions under their repository", () => {
     expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
     const m = buildSesModel({

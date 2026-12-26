@@ -253,7 +253,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const hiddenSessionSlugs = bootstrap?.layout.hiddenSessionSlugs;
   const autostartList = bootstrap?.layout.autostart;
   const sleptList = bootstrap?.layout.slept;
-  const { sessions, hiddenSessions } = useMemo(() => {
+  const { sessions, hiddenSessions, visibleSlept } = useMemo(() => {
     const archived = new Set(hiddenSessionSlugs ?? []);
     const autostart = new Set(autostartList ?? []);
     const sleptSlugs = new Set((sleptList ?? []).map((item) => item.slug));
@@ -266,6 +266,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     return {
       sessions: rawSessions.filter((s) => !isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path)),
       hiddenSessions: rawSessions.filter((s) => isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path)),
+      visibleSlept: (sleptList ?? []).filter((item) => !inHiddenProject(item.path)),
     };
   }, [rawSessions, hiddenSlugs, hiddenSessionSlugs, autostartList, sleptList, hiddenProjects]);
   // Forget per-tile choices on close only after startup restore finishes so persisted chat/term views survive restarts.
@@ -387,12 +388,12 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   // Select another tab if the active session closed or ended (wait until startup restore finishes so saved tab stays intact).
   useEffect(() => {
     if (startupRestoring) return;
-    const next = stillActive(activeSlug, sessions);
+    const next = stillActive(activeSlug, sessions, visibleSlept);
     if (next !== activeSlug) {
       setActiveSlugState(next);
       if (next) writeSavedActiveSlug(next);
     }
-  }, [activeSlug, sessions, startupRestoring]);
+  }, [activeSlug, sessions, visibleSlept, startupRestoring]);
 
   // Listen to Rust hook state changes
   useEffect(() => {
@@ -569,6 +570,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
         forgetTileChat(slug);
+        if (opts.view) sessionTileViews.choose(slug, opts.view);
         // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
         const saves: Promise<void>[] = [];
         if (keepAccount) saves.push(persistLayout(keepAccount).catch(console.warn));

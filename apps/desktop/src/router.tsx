@@ -40,6 +40,7 @@ const GlosView = lazyScreen(() => import("@/routes/glos").then((m) => ({ default
 const ReviewView = lazyScreen(() => import("@/routes/review").then((m) => ({ default: m.ReviewView })));
 const RemoteView = lazyScreen(() => import("@/routes/remote").then((m) => ({ default: m.RemoteView })));
 const ServersView = lazyScreen(() => import("@/routes/servers").then((m) => ({ default: m.ServersView })));
+const WhatsNewView = lazyScreen(() => import("@/routes/whatsNew").then((m) => ({ default: m.WhatsNewView })));
 const SettingsView = lazyScreen(() => import("@/routes/settings").then((m) => ({ default: m.SettingsView })));
 const OnboardingView = lazyScreen(() => import("@/routes/onboarding").then((m) => ({ default: m.OnboardingView })));
 
@@ -153,6 +154,12 @@ const remoteRoute = createRoute({
   component: RemoteView,
 });
 
+const whatsNewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.nowosci,
+  component: WhatsNewView,
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.opcje,
@@ -182,12 +189,14 @@ const routeTree = rootRoute.addChildren([
   botsRoute,
   accountsRoute,
   remoteRoute,
+  whatsNewRoute,
   settingsRoute,
   onboardingRoute,
 ]);
 
 const LAST_ROUTE_KEY = "desk2.last-route";
-const RESTORABLE_ROUTES = new Set<string>(Object.values(SCREEN_ROUTE));
+/** Desk never opens „Co nowego” by itself, so a restart goes back to the screen before it. */
+const RESTORABLE_ROUTES = new Set<string>(Object.values(SCREEN_ROUTE).filter((route) => route !== SCREEN_ROUTE.nowosci));
 
 if (typeof window !== "undefined") {
   try {

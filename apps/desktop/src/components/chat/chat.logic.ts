@@ -5,6 +5,8 @@ import { ModelPicker } from "./ModelPicker";
 import { AnswerParts } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
+import { PriceMark } from "@/components/PriceMark";
+import { isExpensive, pricedModel } from "@/lib/modelPrice";
 import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
@@ -27,8 +29,11 @@ import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCo
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
 import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
+import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
 import { hasFileDrag } from "@/lib/dropPath";
-import type { MessageQueue } from "@/lib/messageQueue";
+import { insertNewLine, startsNewLine } from "@/lib/newLine";
+import type { MessageQueue, QueuedMessage } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
 import { flowKey } from "@/routes/flow/flowModel";
 import { artifactsOf } from "@/routes/artifacts/found";
@@ -71,6 +76,8 @@ export interface ChatPaneProps {
   view?: ChatView;
   /** The files the agent changed are open beside the conversation. */
   changesOpen?: boolean;
+  /** The shortcuts changed in Options. */
+  keys?: KeyMap;
   /** In a Sesje tile the approval bar is the frame's, not the turn's. */
   tile: boolean;
   /** Optional custom bot avatar/name override (used in Boty workspace). */
@@ -166,6 +173,8 @@ interface PaneState {
   dropping: boolean;
   /** Files being read; each has an empty tile. */
   loading: number;
+  /** The text that is being improved. Once the field says something else, its answer is of no use. */
+  improving: string | null;
   /** Claude's commands; null until it has told them. */
   commands: SlashCommand[] | null;
   /** Name of the chosen line of the "/" list; the first one when it is not there. */
@@ -184,13 +193,17 @@ const LAST_WORDS_UNSEEN_MS = 6000;
 export const INITIAL_VISIBLE_TURNS = 30;
 const LOAD_MORE_TURNS = 30;
 
+/** The field of the message grows by itself (rozmowa.css). */
+const GROWS = typeof CSS !== "undefined" && !!CSS.supports?.("field-sizing", "content");
+
 /** Rozmowa.dc.html conversation (history + composer) on a real chat thread. */
 export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private timer: number | undefined;
   private dictation: ChatDictation | undefined;
   /** Set while a message waits for the last dictated words. */
   private lastWords: number | undefined;
-  private rewriting = false;
+  /** The text that the height of the field was last set for. */
+  private grownFor = "";
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
   private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
@@ -202,6 +215,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Claude is telling its commands. */
   private listing: Promise<void> | null = null;
   private dropTimer: number | undefined;
+  /** The sent message that the arrow up put in the field. It counts only as long as nothing in the field has changed. */
+  private recalled: { turnId: string; text: string; attachments: PickedAttachment[] } | null = null;
   private flowCardsCache: {
     turns: ChatPaneProps["thread"]["chat"]["turns"];
     tile: string | null;
@@ -212,11 +227,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     value: Vals[][];
   } | null = null;
   private async rewrite() {
-    if (this.rewriting || !this.props.actions.improve) return;
-    this.rewriting = true;
-    try { await rewriteDraft(() => this.disposed ? "" : this.draft, (text) => this.setDraft(text, { menu: "" }), this.props.actions.improve); }
+    const text = this.draft;
+    if (!text.trim() || this.state.improving === text || !this.props.actions.improve) return;
+    this.setState({ improving: text });
+    try { await rewriteDraft(() => this.disposed ? "" : this.draft, (text) => {
+      this.setDraft(text, { menu: "" });
+      // The browser leaves the cursor, and so the view, at the end: a long text is read from its beginning.
+      requestAnimationFrame(() => this.field?.scrollTo({ top: 0 }));
+    }, this.props.actions.improve); }
     catch (e) { this.props.toast(String(e)); }
-    finally { this.rewriting = false; }
+    finally { this.setState((s) => (s.improving === text ? { improving: null } : {})); }
   }
 
   constructor(props: ChatPaneProps) {
@@ -234,6 +254,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       partialDraft: "",
       dropping: false,
       loading: 0,
+      improving: null,
       commands: null,
       chosen: "",
       room: 0,
@@ -387,6 +408,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   };
 
   componentDidMount() {
+    this.growField();
     this.disposed = false; // React mounts twice in development
     document.addEventListener("mousedown", this.outside);
     document.addEventListener("mousedown", this.onPointerDown, true);
@@ -398,6 +420,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.timer = window.setInterval(() => {
       if (this.props.thread.chat.busy && !document.hidden) this.setState({ tick: Date.now() });
     }, 1000);
+  }
+  /** A web view without `field-sizing` keeps the field at two lines, so its height is set here. */
+  private growField() {
+    const el = this.field;
+    if (!el || GROWS || el.value === this.grownFor) return;
+    this.grownFor = el.value;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
   }
   componentWillUnmount() {
     document.removeEventListener("mousedown", this.outside);
@@ -415,6 +445,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     void this.dictation?.dispose();
   }
   componentDidUpdate(prev: ChatPaneProps) {
+    this.growField();
     if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
@@ -568,6 +599,62 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return true;
   }
 
+  /** A message that waited goes back to the field, before what is written there. */
+  private editQueued(m: QueuedMessage) {
+    // Its images come first, so the ones already in the field get the following numbers.
+    const own = renumberMarks(this.draft, (n) => n + m.attachments.filter(isImage).length);
+    this.setState((s) => ({
+      drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
+      attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
+    }));
+  }
+
+  /**
+   * The arrow up in an empty field: the newest message that waits comes back to be changed, or else the last sent one.
+   * The next arrows go through the sent ones, until the text is changed or the cursor moved. True: the key was for this.
+   */
+  private recallKey(e: KeyboardEvent): boolean {
+    const up = e.key === "ArrowUp";
+    if ((!up && e.key !== "ArrowDown") || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false;
+    const s = this.state;
+    if (s.menu || s.listening || s.partialDraft || s.loading) return false;
+    const { thread: { chat }, actions: { queue } } = this.props;
+    const now = this.recalled;
+    const browsing = !!now && (!!this.draft || !!this.atts().length) && this.draft === now.text && this.atts() === now.attachments;
+    if (browsing) {
+      const el = this.field;
+      const atEnd = !el || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length);
+      if (!atEnd && !(up && el.selectionStart === 0 && el.selectionEnd === 0)) return false;
+    } else {
+      if (!up || this.draft || this.atts().length) return false;
+      const id = this.id;
+      const m = queue?.list(id).findLast((x) => x.mode !== "later" && x.state !== "running" && x.state !== "done");
+      if (queue && m) {
+        e.preventDefault();
+        void queue.release(id, m.id).then((free) => {
+          // In another conversation by now: it stays in its queue.
+          if (free && !this.disposed && this.id === id && queue.take(id, m.id)) this.editQueued(m);
+        });
+        return true;
+      }
+    }
+    const all = recallable(chat.turns);
+    const at = browsing ? all.findIndex((t) => t.id === now.turnId) : all.length;
+    if (at < 0 || (!up && at === all.length) || !all.length) return false;
+    e.preventDefault();
+    const turn = all[Math.max(0, at + (up ? -1 : 1))];
+    const { text, attachments } = turn ? asDraft(turn) : { text: "", attachments: [] };
+    this.recalled = turn ? { turnId: turn.id, text, attachments } : null;
+    this.setState((st) => ({ drafts: { ...st.drafts, [this.id]: text }, attachments: { ...st.attachments, [this.id]: attachments } }));
+    requestAnimationFrame(() => {
+      const el = this.field;
+      if (!el || el.value !== text) return;
+      el.setSelectionRange(text.length, text.length);
+      el.scrollTop = el.scrollHeight;
+    });
+    return true;
+  }
+
   /**
    * A message that is a command: Desk does its own ones here, and one that nobody has stays in the field instead of
    * going to the model as text. True: there is nothing to send. `asked`: Claude had its chance to tell its commands.
@@ -613,6 +700,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Now, or after the answer that is being written. */
   private deliver(text: string, attachments: PickedAttachment[]) {
     const { thread: { chat }, actions } = this.props;
+    keepSentImages(attachments);
     if (chat.busy) return actions.enqueue?.(text, attachments);
     const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
     if (hist) hist.scrollTop = 0;
@@ -734,6 +822,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       parts: t.blocks.length
         ? createElement(AnswerParts, {
             chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view: this.props.view ?? "normal", root: thread.meta.cwd, running, noText: sameAsError,
+            at: running ? undefined : t.endedAt ?? t.seen ?? t.at,
           })
         : null,
       copy: () => void this.props.actions.copy?.(copyText).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
@@ -838,6 +927,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       ? CHAT_MODELS.find((m) => m.agent === "claude" && m.id === meta.mirrorModel)?.name ?? meta.mirrorModel ?? this.tr("Model z terminala")
       : meta.autoModel ? meta.autoDecision ? "Auto · " + model.author + " · " + activeModel : "Auto"
       : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
+    const priced = pricedModel(thread);
     const effortName = meta.mirror
       ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
       : meta.selectedModel?.effort ? effortLabel(meta.selectedModel.effort) : CHAT_EFFORTS[meta.effort];
@@ -1021,13 +1111,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         void this.listCommands();
       },
       composerKey: (e: KeyboardEvent & { nativeEvent?: { isComposing?: boolean } }) => {
-        if (e.isComposing || e.nativeEvent?.isComposing || this.commandKey(e)) return;
-        if (e.key === "Enter" && !e.shiftKey) {
+        if (e.isComposing || e.nativeEvent?.isComposing) return;
+        // First: the person may have given it a chord with Enter or an arrow.
+        if (polishesPrompt(e, this.props.keys)) {
+          e.preventDefault();
+          if (!e.repeat) void this.rewrite();
+          return;
+        }
+        if (this.commandKey(e) || this.recallKey(e)) return;
+        if (startsNewLine(e) && this.field) {
+          e.preventDefault();
+          insertNewLine(this.field);
+        } else if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           this.submit();
-        } else if (e.ctrlKey && e.key.toLowerCase() === "g") {
-          e.preventDefault();
-          void this.rewrite();
         } else if (e.key === "Escape" && meta.mirror) {
           e.preventDefault();
           actions.interrupt();
@@ -1090,12 +1187,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           .catch((error) => this.props.toast(error instanceof Error ? error.message : String(error))),
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),
+      improving: s.improving !== null && s.improving === this.draft,
+      rewriteKey: displayCombo("polish", this.props.keys).replace("Spacja", this.tr("Spacja")),
       workflow: actions.workflow,
       canConfigure: !meta.mirror && !asksOnly(model.agent, effectiveProgram),
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
       routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
-      modelLabel: acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
+      modelLabel: (acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }))
+        + (priced && isExpensive(priced) ? `, ${this.tr("droższy")}` : ""),
+      priceMark: createElement(PriceMark, { model: priced }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
       perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask") && !(isGenericAcp(model.agent) && p.id === "read")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.id === "yolo" && !braked ? NO_BRAKE_NOTE : p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
@@ -1297,14 +1398,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       queueBar: actions.queue
         ? createElement(QueueBar, {
             queue: actions.queue, threadId: meta.id, root: meta.cwd, busy: chat.busy,
-            onEdit: (m) => {
-              // Its images come first, so the ones already in the field get the following numbers.
-              const own = renumberMarks(this.draft, (n) => n + m.attachments.filter(isImage).length);
-              this.setState((st) => ({
-                drafts: { ...st.drafts, [meta.id]: [m.text, own].filter(Boolean).join("\n") },
-                attachments: { ...st.attachments, [meta.id]: [...m.attachments, ...this.atts()] },
-              }));
-            },
+            onEdit: (m) => this.editQueued(m),
           })
         : null,
       send: () => this.submit(),

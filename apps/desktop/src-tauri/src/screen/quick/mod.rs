@@ -8,7 +8,7 @@
 #[cfg(any(target_os = "macos", test))]
 mod judge;
 #[cfg(target_os = "macos")]
-mod apps;
+pub(super) mod apps;
 /// It also records how a step would be taken back; nothing asks for that yet.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
@@ -242,15 +242,17 @@ mod desk {
         if unread.is_some_and(|(name, at)| name == front.name && at.elapsed() < UNREAD) {
             return Ok(Json::Null);
         }
+        let began = Instant::now();
         let tree = front.read_within(LOOK);
-        if !tree.view.complete {
+        // A window that only did not answer for a moment, while it was changing, is worth another look.
+        if !tree.view.complete && began.elapsed() >= LOOK / 2 {
             *TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((front.name.clone(), Instant::now()));
         }
         let window = judge::front_window(&tree.view);
-        let Some(title) = tree.view.windows.get(window).map(|w| w.title.clone()) else { return Ok(Json::Null) };
+        let Some((title, dialog)) = tree.view.windows.get(window).map(|w| (w.title.clone(), w.modal)) else { return Ok(Json::Null) };
         let (items, all) = judge::listed(&tree.view, window, LISTED);
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-        Ok(json!({ "app": front.name, "window": title, "complete": tree.view.complete && all, "items": items }))
+        Ok(json!({ "app": front.name, "window": title, "dialog": dialog, "complete": tree.view.complete && all, "items": items }))
     }
 
     /// What the menu bar and the Dock leave free of the screen with the keyboard.

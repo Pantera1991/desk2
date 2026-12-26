@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate, type Lang, type MessageKey } from "@/i18n";
 import { makeTr } from "@/i18n/tpl";
@@ -17,7 +16,6 @@ import skillsTemplate from "@/routes/dc/skills.tpl.html?raw";
 import workflowTemplate from "@/routes/dc/workflow.tpl.html?raw";
 import { newSimulatedCall } from "./callModel";
 import { NativeStartContent } from "@/routes/start";
-import { NewsDialog } from "@/components/dialogs";
 import { Rail } from "@/components/Rail";
 const state = vi.hoisted(() => ({ lang: "pl" as Lang }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout: {lastSeenVersion: ""}, updateLayout: vi.fn() }) }));
@@ -46,14 +44,9 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
     expect(renderToStaticMarkup(<NativeStartContent ownerName="Zofia" onNewProject={vi.fn()} />)).toMatch(/<h1[^>]*>[^<]+, Zofia<\/h1>/);
     expect(renderToStaticMarkup(<NativeStartContent onNewProject={vi.fn()} />)).not.toMatch(/<h1[^>]*>[^<]*,/);
   });
-  it("does not announce fictional news or unread events", () => {
+  it("does not announce fictional unread events", () => {
     state.lang = lang;
-    const qc = new QueryClient();
-    qc.setQueryData(["changelog-text"], "## [2.0.0] - 2026-12-20\n### Fixed\n- Fixture real release");
-    const news = renderToStaticMarkup(<QueryClientProvider client={qc}><NewsDialog onClose={vi.fn()} onShow={vi.fn()} /></QueryClientProvider>);
-    expect(news).toContain("Fixture real release");
-    expect(news).not.toContain(translate(lang, "news.1.title"));
-    const rail = renderToStaticMarkup(<Rail active="start" go={vi.fn()} onSearch={vi.fn()} onNews={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} />);
+    const rail = renderToStaticMarkup(<Rail active="start" go={vi.fn()} onSearch={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} />);
     expect(rail).not.toMatch(/3 \/ 8|3\/8|74%|class="pip"/);
   });
   it("remote shows no invented devices, terminal output or conversations", () => {

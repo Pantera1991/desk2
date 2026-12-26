@@ -19,7 +19,11 @@ vi.mock("@/state/chats", () => {
   return { useChats: () => value };
 });
 vi.mock("./flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));
-vi.mock("@/lib/programStatus", () => ({ useProgramStatuses: () => ({}) }));
+// The same object each time, as in the app: a new one would make a new model on every render.
+vi.mock("@/lib/programStatus", () => {
+  const none = {};
+  return { useProgramStatuses: () => none };
+});
 vi.mock("@/components/file-panel/FilePanel", () => ({ FilePanelLayout: ({ children }: any) => children }));
 vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: any) => <textarea data-composer={threadId} /> }));
 vi.mock("@/components/TerminalTile", () => ({
@@ -89,6 +93,26 @@ describe("shortcuts inside a tile", () => {
     expect([...host.querySelectorAll(".ftab .se-key")].map((e) => e.textContent)).toEqual(["⌘1", "⌘2"]);
     expect([...host.querySelectorAll<HTMLElement>(".se-item .se-key")].map((e) => [e.textContent, e.dataset.on]))
       .toEqual([["⌘1", "true"], ["⌘2", "true"], ["⌘1", "false"]]);
+  });
+
+  it.each([["chats", "chat", "data-composer"], ["terminals", "term", "data-term"]])("fast ⌘1 / ⌘2 always show the session of the chosen tab: %s", async (_, view, attr) => {
+    // The tile keeps its elements between sessions, so only their attributes say whose place it is.
+    desk.layout = { ...desk.layout, tileLayout: "tabs" };
+    desk.sessions = ["one", "two"].map((slug) => ({ slug, path: "/p/one", agent: view === "term" ? "shell" : "claude", instance: 0, view }));
+    const client = new QueryClient();
+    const render = () => act(async () => root.render(<QueryClientProvider client={client}><SessionsView /></QueryClientProvider>));
+    desk.setActiveSlug = vi.fn((slug: string) => { desk.activeSlug = slug; });
+    desk.activeSlug = "one";
+    await render();
+    await wait();
+    for (const [key, slug] of [["2", "two"], ["1", "one"], ["2", "two"], ["1", "one"]]) {
+      await press(host.querySelector(`[${attr}]`)!, key, `Digit${key}`);
+      await render();
+      await wait();
+      const place = host.querySelector<HTMLElement>(".se-xterm, .se-chat-host")!;
+      expect(place.dataset.xterm ?? place.dataset.chat).toBe(slug);
+      expect([...host.querySelectorAll(`[${attr}]`)].map((e) => e.getAttribute(attr)!.endsWith(slug))).toEqual([true]);
+    }
   });
 
   it("⌘← / ⌘→ go between projects and come back to the session last used there", async () => {

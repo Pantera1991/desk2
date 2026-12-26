@@ -48,6 +48,8 @@ function safeStorage(): TileViewStorage | null {
 export class TileViewChoices {
   private readonly views = new Map<string, TileView>();
   private readonly workflows = new Set<string>();
+  /** Chosen for sessions that are not on the list yet. */
+  private readonly coming = new Set<string>();
   private readonly storage: TileViewStorage | null;
 
   constructor(storage: TileViewStorage | null = null) {
@@ -105,8 +107,20 @@ export class TileViewChoices {
     this.save();
   }
 
+  /** The view the person picked for a session being opened. Call it before the session is on the list: its tile then starts with it. */
+  choose(id: string, view: TileView): void {
+    this.coming.add(id);
+    // An older run with the same slug must not turn the new session into a terminal.
+    this.workflows.add(id);
+    this.set(id, view);
+  }
+
   retain(ids: string[]): void {
     const live = new Set(ids);
+    for (const id of this.coming) {
+      if (live.has(id)) this.coming.delete(id);
+      else live.add(id);
+    }
     let changed = false;
     for (const id of this.views.keys()) {
       if (!live.has(id)) {

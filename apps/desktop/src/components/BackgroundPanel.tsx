@@ -7,13 +7,14 @@ import { ChevronDown, Terminal } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import {
-  BACKGROUND_KEY, NOBODY, backgroundApi, backgroundPlaces, canStop, clockText, countText, isOpen, kindText, lastedText, refused, sessionBackground, stageText,
+  BACKGROUND_KEY, NOBODY, backgroundApi, backgroundPlaces, canStop, clockText, countText, helperModel, isOpen, kindText, lastedText, refused, sessionBackground, stageText, wakesIn,
   type BackgroundPlace, type BackgroundTask, type SessionBackground,
 } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
 import { isCloudActive } from "@/lib/cloud";
 import { ownerOf } from "@/lib/cpu";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { modelTitle } from "@/lib/modelPrice";
 import { isTauriRuntime } from "@/lib/runtime";
 import { fill } from "@/lib/work";
 import { useChats } from "@/state/chats";
@@ -23,6 +24,7 @@ import { usePrefs } from "@/state/prefs";
 import { AgentAvatar } from "./AgentAvatar";
 import { AskFirst } from "./AskFirst";
 import { BarPanel } from "./CpuPanel";
+import { PriceMark } from "./PriceMark";
 import { useCloudRuns } from "./cloudStatus";
 import "./cpu.css";
 import "./work.css";
@@ -50,7 +52,7 @@ function usePlaces(enabled: boolean, fresh = false): BackgroundPlace[] {
 }
 
 /** What the header of each session and its row in the tree say, by slug, and the panel one of them opened. */
-export function useSessionBackground(enabled: boolean, now: number): { rows: Record<string, SessionBackground>; panel: ReactNode } {
+export function useSessionBackground(enabled: boolean, now: number): { rows: Record<string, SessionBackground>; wakes: Record<string, number>; panel: ReactNode } {
   const tr = useTr();
   const { sessions, layout } = useDesk();
   const { threads } = useChats();
@@ -69,7 +71,7 @@ export function useSessionBackground(enabled: boolean, now: number): { rows: Rec
       });
     }
   }
-  return { rows, panel: enabled && open && createPortal(<BackgroundPanel key={open.slug} anchor={open.anchor} slug={open.slug} below onClose={close} />, document.body) };
+  return { rows, wakes: wakesIn((enabled && data) || []), panel: enabled && open && createPortal(<BackgroundPanel key={open.slug} anchor={open.anchor} slug={open.slug} below onClose={close} />, document.body) };
 }
 
 /** How much works in the background of all sessions, in the status bar. Nothing at all: no button. */
@@ -315,6 +317,7 @@ function Row({ task, lines, open, small, onToggle, onStop }: { task: BackgroundT
         )}
       </div>
       <div className="bt-body">
+        {task.model && <p className="bt-stage bt-model">{modelTitle(task.model)} <PriceMark model={helperModel(task.model)} /></p>}
         {task.command && task.command !== task.name && (!small || open) && <code className={open ? undefined : "bt-cut"}>{task.command}</code>}
         {stage && <p className="bt-stage" data-bad={stage.bad} role={stage.bad && isOpen(task) ? "alert" : "status"}>{stage.text}</p>}
         {open && task.unsure && task.reason && <p className="bt-stage">{task.reason}</p>}

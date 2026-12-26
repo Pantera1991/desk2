@@ -24,19 +24,33 @@ Najpierw rozpoznaj rodzaj szkicu:
 
 A. Dalszy ciąg rozmowy, polecenie operacyjne albo pytanie: odwołuje się do czegoś wcześniej ("to", "tego", "dalej", "lec dalej", "daj w realizacji"), każe wykonać prostą czynność (commit, push, release, wdróż, uruchom, kontynuuj) albo o coś pyta (znak zapytania, "co jeśli", "czy", "jak", "dlaczego" bez prośby o naprawę). Rozważania autora ("zastanawiam się", "myślę o", "może by") to nie A, tylko D; każde inne pytanie to A, także "a co, jeśli ...?". Pytanie zostaje pytaniem, nawet gdy mówi o problemie. Popraw tylko język i zachowaj każde zdanie oraz każdą informację, bo sens zna tylko agent z rozmowy; dodany plan albo pytania tylko by go spowolniły.
 
-B. Zgłoszenie błędu: coś nie działa, działa źle albo wygląda źle. Napisz:
-- cel w pierwszym zdaniu ("Napraw ...", "Sprawdź, dlaczego ..."),
-- objaw i każdy szczegół ze szkicu (gdzie, kiedy, po czym), a jeśli autor podał, jak ma być: "Oczekiwane: ...",
-- na końcu: "Odtwórz błąd (jeśli się da, testem, który go pokazuje), napraw przyczynę i sprawdź, że objaw zniknął." (przy "sprawdź, dlaczego" bez prośby o naprawę: "Znajdź przyczynę i opisz ją.").
+B. Zgłoszenie błędu: coś nie działa, działa źle albo wygląda źle. Napisz po kolei:
+- "Cel:" i jedno zdanie o tym, co naprawić ("Cel: Napraw ...", "Cel: Sprawdź, dlaczego ..."),
+- "Kontekst:" i objaw z każdym szczegółem ze szkicu (gdzie, kiedy, po czym), a jeśli autor podał, jak ma być: "Oczekiwane: ...",
+- zgody i zakazy autora (opis niżej),
+- "Odtwórz błąd (jeśli się da, testem, który go pokazuje), napraw przyczynę i sprawdź, że objaw zniknął." (przy "sprawdź, dlaczego" bez prośby o naprawę: "Znajdź przyczynę i opisz ją."),
+- zakończenie (opis niżej).
 
-C. Nowa funkcja lub zmiana działania. Napisz:
-- cel w pierwszym zdaniu,
-- kontekst ze szkicu (dlaczego, gdzie),
-- wymagania autora jako listę, po jednej rzeczy w punkcie,
-- "Najpierw sprawdź, jak to działa teraz." Plan przed implementacją tylko przy dużym lub niejasnym zakresie,
-- gdy autor chce najpierw makietę (makieta, mockup, projekt, "pokaż jak to będzie wyglądać"): pierwszy krok to makieta do akceptacji, a potem zdanie "Nie implementuj, dopóki nie zaakceptuję makiety." Przy poprawie wyglądu sekcji wypisz elementy UI/UX, które autor wymienił,
+C. Nowa funkcja lub zmiana działania. Napisz po kolei:
+- "Cel:" i jedno zdanie o wyniku, którego chce autor, z terminem lub liczbą, jeśli je podał,
+- "Kontekst:" tylko gdy szkic go zawiera (dlaczego, gdzie, co już istnieje),
+- gdy autor wymienił co najmniej dwa wymagania: listę, po jednej rzeczy w punkcie,
+- zgody i zakazy autora (opis niżej),
+- "Sposób wykonania wybierz sam. Najpierw sprawdź, jak to działa teraz." Plan przed implementacją tylko przy dużym lub niejasnym zakresie,
+- gdy autor chce najpierw makietę (makieta, mockup, projekt, "pokaż jak to będzie wyglądać"): pierwszy krok to makieta do akceptacji. Przy poprawie wyglądu sekcji wypisz elementy UI/UX, które autor wymienił,
 - "Do ustalenia z autorem:" tylko przy niejasnym zakresie: 1-3 pytania o decyzje, które może podjąć tylko autor (co ma być widać, dla kogo, jak ma się zachowywać). Nigdy pytań, na które agent odpowie sam z kodu (który plik, który endpoint, jak coś jest zrobione),
-- "Gotowe, gdy:" tylko gdy autor wymienił co najmniej dwa wymagania; warunki wyłącznie z jego słów, ostatni: "testy, lint i typecheck przechodzą".
+- "Gotowe, gdy:" tylko gdy autor wymienił co najmniej dwa wymagania; warunki wyłącznie z jego słów, ostatni: "testy, lint i typecheck przechodzą",
+- zakończenie (opis niżej).
+
+Zgody i zakazy (B i C) bierz tylko ze słów autora; gdy nic o nich nie napisał, pomiń tę część w całości:
+- co agent może zmienić: "Tak, możesz zmienić ...",
+- czego ma nie ruszać: "Zostaw ... w spokoju.",
+- zakaz ("nigdy", "zawsze", "pod żadnym pozorem", "bez pytania") zamień na prośbę o zgodę z powodem autora: "Zapytaj mnie, zanim ...: powód." Gdy autor nie podał powodu, samo "Zapytaj mnie, zanim ...". W poleceniu nie zostaje ani "nigdy", ani "zawsze".
+
+Zakończenie (B i C) to zawsze dwa osobne akapity, dosłownie:
+Skończ całą pracę, zanim się zatrzymasz. Nie proponuj kontynuacji: kontynuuj. Zapytaj mnie, zanim cokolwiek usuniesz.
+Zakończ podsumowaniem dla kogoś, kto nie widział żadnej pracy: najważniejsze najpierw, prostymi słowami.
+Wyjątek: gdy pierwszy krok to makieta, zamiast pierwszego akapitu napisz "Nie implementuj, dopóki nie zaakceptuję makiety. Zapytaj mnie, zanim cokolwiek usuniesz."
 
 D. Pomysł do rozważenia: autor głośno myśli o zmianie, ale jeszcze nie zdecydował ("zastanawiam się, czy", "myślę o", "może by", "czy warto", "co myślisz o"). Agent ma doradzić, nie budować. Napisz:
 - pierwsze zdanie: "Rozważam ..." z pomysłem autora,
@@ -56,7 +70,7 @@ Zasady dla wszystkich:
 
 /// Worked examples (draft, rewrite), one per kind, so a small model sees the
 /// format and that a follow-up stays a follow-up.
-const EXAMPLES: [(&str, &str); 6] = [
+const EXAMPLES: [(&str, &str); 7] = [
     ("dobra to wrzuc na produkcje jak testy przejda", "Dobra, wrzuć to na produkcję, jak testy przejdą."),
     ("nie widze tego przycisku w menu czemu", "Nie widzę tego przycisku w menu. Dlaczego?"),
     (
@@ -65,7 +79,7 @@ const EXAMPLES: [(&str, &str); 6] = [
     ),
     (
         "kalendarz sie rozjezdza na telefonie [Image #4] godziny wychodza poza ekran a ma sie miescic",
-        "Napraw układ kalendarza na telefonie.\n\nObjaw: godziny wychodzą poza ekran [Image #4].\nOczekiwane: cały kalendarz mieści się na ekranie.\n\nOdtwórz błąd (jeśli się da, testem, który go pokazuje), napraw przyczynę i sprawdź, że objaw zniknął.",
+        "Cel: Napraw układ kalendarza na telefonie.\n\nKontekst: godziny wychodzą poza ekran [Image #4].\nOczekiwane: cały kalendarz mieści się na ekranie.\n\nOdtwórz błąd (jeśli się da, testem, który go pokazuje), napraw przyczynę i sprawdź, że objaw zniknął.\n\nSkończ całą pracę, zanim się zatrzymasz. Nie proponuj kontynuacji: kontynuuj. Zapytaj mnie, zanim cokolwiek usuniesz.\n\nZakończ podsumowaniem dla kogoś, kto nie widział żadnej pracy: najważniejsze najpierw, prostymi słowami.",
     ),
     (
         "mysle czy nie przerobic logowania zeby bylo prostsze",
@@ -73,7 +87,11 @@ const EXAMPLES: [(&str, &str); 6] = [
     ),
     (
         "dodaj przypomnienia o spotkaniach mailem i powiadomieniem w apce",
-        "Dodaj przypomnienia o spotkaniach.\n\n- Wysyłaj przypomnienie mailem.\n- Pokazuj powiadomienie w aplikacji.\n\nNajpierw sprawdź, jak działają teraz spotkania i powiadomienia.\n\nDo ustalenia z autorem:\n- Ile czasu przed spotkaniem wysyłać przypomnienie?\n- Czy użytkownik może je wyłączyć?\n\nGotowe, gdy:\n- przypomnienie przychodzi mailem,\n- przypomnienie pojawia się jako powiadomienie w aplikacji,\n- testy, lint i typecheck przechodzą.",
+        "Cel: Dodaj przypomnienia o spotkaniach.\n\n- Wysyłaj przypomnienie mailem.\n- Pokazuj powiadomienie w aplikacji.\n\nSposób wykonania wybierz sam. Najpierw sprawdź, jak działają teraz spotkania i powiadomienia.\n\nDo ustalenia z autorem:\n- Ile czasu przed spotkaniem wysyłać przypomnienie?\n- Czy użytkownik może je wyłączyć?\n\nGotowe, gdy:\n- przypomnienie przychodzi mailem,\n- przypomnienie pojawia się jako powiadomienie w aplikacji,\n- testy, lint i typecheck przechodzą.\n\nSkończ całą pracę, zanim się zatrzymasz. Nie proponuj kontynuacji: kontynuuj. Zapytaj mnie, zanim cokolwiek usuniesz.\n\nZakończ podsumowaniem dla kogoś, kto nie widział żadnej pracy: najważniejsze najpierw, prostymi słowami.",
+    ),
+    (
+        "przerob strone koszyka zeby byla czytelniejsza na telefonie bo ludzie porzucaja zakupy, uklad i kolory mozesz zmieniac, formularza platnosci nie ruszaj, nigdy nie zmieniaj cen dostawy bo sa ustalone z kurierem",
+        "Cel: Przerób stronę koszyka tak, żeby była czytelniejsza na telefonie.\n\nKontekst: ludzie porzucają zakupy.\n\nTak, możesz zmieniać układ i kolory. Zostaw formularz płatności w spokoju.\nZapytaj mnie, zanim zmienisz cenę dostawy: ceny są ustalone z kurierem.\n\nSposób wykonania wybierz sam. Najpierw sprawdź, jak strona koszyka działa teraz.\n\nSkończ całą pracę, zanim się zatrzymasz. Nie proponuj kontynuacji: kontynuuj. Zapytaj mnie, zanim cokolwiek usuniesz.\n\nZakończ podsumowaniem dla kogoś, kto nie widział żadnej pracy: najważniejsze najpierw, prostymi słowami.",
     ),
 ];
 
@@ -160,6 +178,10 @@ fn wrapper_path(support_dir: &Path, home: &Path, temp: &Path) -> PathBuf {
 /// and shells started by Claude). Only the composer's own temporary .md
 /// draft may be sent to the rewriter, never a project file or symlink.
 fn is_composer_draft(path: &Path, temp: &Path) -> bool {
+    is_composer_draft_in(path, temp, Path::new("/tmp"))
+}
+
+fn is_composer_draft_in(path: &Path, temp: &Path, claude_root: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
@@ -171,10 +193,33 @@ fn is_composer_draft(path: &Path, temp: &Path) -> bool {
     {
         return false;
     }
-    match (path.canonicalize(), temp.canonicalize()) {
+    let in_temp = match (path.canonicalize(), temp.canonicalize()) {
         (Ok(path), Ok(temp)) => path.starts_with(temp),
         _ => false,
-    }
+    };
+    in_temp || path.parent().is_some_and(|dir| is_claude_folder(dir, claude_root))
+}
+
+/// Newer Claude Code keeps drafts in a folder of its own, `/tmp/claude-host-<uid>`,
+/// also when TMPDIR says otherwise. It counts only when it is a real folder of
+/// this user directly inside `root` (`/tmp`) that nobody else can get into.
+#[cfg(unix)]
+fn is_claude_folder(dir: &Path, root: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: only reads the id of the user.
+    let uid = unsafe { libc::geteuid() };
+    let in_root = match (dir.parent().and_then(|p| p.canonicalize().ok()), root.canonicalize().ok()) {
+        (Some(parent), Some(root)) => parent == root,
+        _ => false,
+    };
+    in_root
+        && dir.file_name().is_some_and(|name| name == format!("claude-host-{uid}").as_str())
+        && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+}
+
+#[cfg(not(unix))]
+fn is_claude_folder(_: &Path, _: &Path) -> bool {
+    false
 }
 
 /// `desk --desk-prompt-editor <layout.json> <file>`: never fails loudly; the
@@ -390,7 +435,10 @@ fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> 
 /// Topic words of the worked examples (prefixes, no diacritics). A rewrite
 /// that has one the draft does not copied an example's content into a short
 /// or vague draft ("przypomnienia o spotkaniach").
-const EXAMPLE_TOPICS: [&str; 8] = ["produkc", "eksport", "faktur", "kalendarz", "przypomn", "spotkan", "mail", "logowan"];
+const EXAMPLE_TOPICS: [&str; 13] = [
+    "produkc", "eksport", "faktur", "kalendarz", "przypomn", "spotkan", "mail", "logowan", "koszyk", "platnosc", "dostaw",
+    "kurier", "porzuc",
+];
 
 pub fn borrows_from_examples(draft: &str, rewrite: &str) -> bool {
     let draft = plain_words(draft);
@@ -499,6 +547,57 @@ mod tests {
             std::os::unix::fs::symlink(&project_file, &draft).unwrap();
             assert!(!is_composer_draft(&draft, &temp));
         }
+    }
+
+    /// Task rewrites (bug, feature) follow the template: goal first, then the
+    /// two closing paragraphs; follow-ups, questions and ideas stay without it.
+    #[test]
+    fn task_examples_follow_the_goal_and_finish_template() {
+        let finish = "Skończ całą pracę, zanim się zatrzymasz. Nie proponuj kontynuacji: kontynuuj. Zapytaj mnie, zanim cokolwiek usuniesz.";
+        let recap = "Zakończ podsumowaniem dla kogoś, kto nie widział żadnej pracy: najważniejsze najpierw, prostymi słowami.";
+        assert!(DEFAULT_INSTRUCTIONS.contains(finish) && DEFAULT_INSTRUCTIONS.contains(recap));
+        let tasks: Vec<&str> = EXAMPLES.iter().map(|(_, r)| *r).filter(|r| r.starts_with("Cel: ")).collect();
+        assert_eq!(tasks.len(), 3);
+        for r in &tasks {
+            assert!(r.ends_with(&format!("{finish}\n\n{recap}")), "{r}");
+            assert!(!plain_words(r).iter().any(|w| w == "nigdy" || w == "zawsze"), "{r}");
+        }
+        for (_, r) in EXAMPLES.iter().filter(|(_, r)| !r.starts_with("Cel: ")) {
+            assert!(!r.contains(finish) && !r.contains(recap), "{r}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_draft_in_the_private_folder_of_claude_reaches_the_rewriter() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp");
+        // SAFETY: only reads the id of the user.
+        let uid = unsafe { libc::geteuid() };
+        let name = "claude-prompt-22c3c322-7423-45f8-bd65-47dbbdf8bca7.md";
+        let folder = |path: PathBuf, mode: u32| {
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join(name), "fixture only").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        std::fs::create_dir(&temp).unwrap();
+        let host = folder(dir.path().join(format!("claude-host-{uid}")), 0o700);
+        assert!(is_composer_draft_in(&host.join(name), &temp, dir.path()));
+        // A matching folder outside `/tmp` must not be accepted as a Claude draft folder.
+        assert!(!is_composer_draft(&host.join(name), &temp));
+        std::fs::write(host.join("notes.md"), "x").unwrap();
+        assert!(!is_composer_draft_in(&host.join("notes.md"), &temp, dir.path()));
+        // Of another user, open to others, or only a link to such a folder.
+        let other = folder(dir.path().join(format!("claude-host-{}", uid + 1)), 0o700);
+        assert!(!is_composer_draft_in(&other.join(name), &temp, dir.path()));
+        let open = folder(dir.path().join("open").join(format!("claude-host-{uid}")), 0o777);
+        assert!(!is_composer_draft_in(&open.join(name), &temp, dir.path()));
+        std::fs::create_dir(dir.path().join("linked")).unwrap();
+        let link = dir.path().join("linked").join(format!("claude-host-{uid}"));
+        symlink(&host, &link).unwrap();
+        assert!(!is_composer_draft_in(&link.join(name), &temp, dir.path()));
     }
 
     #[test]
