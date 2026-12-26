@@ -1040,8 +1040,13 @@ export class LiveSession {
           } else if (glance.whole) {
             // Another window of the same program: only after a step of Desk, and only for a thing found there by its name.
             const elsewhere = !view.opened && view.target !== null && !sameTarget(view.target, glance.target);
-            if (elsewhere && !(view.acted && placed)) return { why: OTHER_WINDOW };
-            if (view.opened) view.moved = !sameTarget(view.target, glance.target);
+            const mayMove = view.acted && placed && view.target?.app === glance.target?.app;
+            if (elsewhere && !mayMove) return { why: OTHER_WINDOW };
+            if (view.opened) {
+              view.moved = !sameTarget(view.target, glance.target);
+              // From here on the plan is about this application, and the one before it is a stranger.
+              base = glance.look;
+            }
             view.now = glance.look;
             view.at = glance.at;
             view.target = glance.target ?? view.target;

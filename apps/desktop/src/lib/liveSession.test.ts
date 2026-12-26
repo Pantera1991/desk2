@@ -1555,6 +1555,34 @@ describe("a plan carried out by Desk", () => {
     t.session.stop();
   });
 
+  it.each([
+    ["clicks in the opened program once the thing is there", false, ["open", "click"]],
+    ["does not click a thing of the same name in the old program that has come back meanwhile", true, ["open"]],
+  ])("waiting for a thing: %s", async (_, back, done) => {
+    const t = screenful(["Nowa", "Kosz", "Zapisz"], {}, {
+      exec: async (a) => {
+        t.executed.push(a);
+        if (a.type !== "open") return;
+        const before = { app: t.screen.app, window: t.screen.window, items: t.screen.items };
+        const things = ["Lista", "Szukaj", "Pomoc"].map((name, i) => ({ role: "button", name, state: "", x: 300, y: 100 + i * 50, w: 80, h: 30 }));
+        Object.assign(t.screen, { app: "Notatki", window: "Lista", items: things });
+        t.screen.waits = (now) => {
+          if (now < 300) return;
+          t.screen.waits = () => {};
+          if (back) Object.assign(t.screen, before);
+          else t.screen.show("Zapisz");
+        };
+      },
+    });
+    t.answers.push(plan([{ type: "open", app: "Notatki" }, press("Zapisz")]));
+    await t.session.start(free);
+    t.session.say("zapisz w notatkach");
+    await until(() => t.executed.length === 2 || t.screen.prompts.length === 2);
+    expect(t.executed.map((a) => a.type)).toEqual(done);
+    if (back) expect(t.screen.prompts[1]).toContain('inny program: "Poczta"');
+    t.session.stop();
+  });
+
   it("knows the opened application by the name that the Mac gave it", async () => {
     const t = screenful(["Nowa", "Kosz", "Wróć"], {}, {
       exec: async (a) => {
