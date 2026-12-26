@@ -91,7 +91,10 @@ export function FrontProblemDetail({
             {problem.places.slice(0, 5).map((pl, idx) => {
               const v = views[pl.view];
               const st = v ? states[v.state] : undefined;
-              const lbl = st ? `${st.screen} · ${v?.size === "phone" ? tr("Telefon") : tr("Komputer")}` : `#${idx + 1}`;
+              const th = v ? (v.theme === "dark" ? tr("Ciemny") : tr("Jasny")) : "";
+              const lbl = st && v
+                ? `${st.screen} · ${th} · ${v.language.toUpperCase()}`
+                : `#${idx + 1}`;
               return (
                 <button
                   key={pl.view}
