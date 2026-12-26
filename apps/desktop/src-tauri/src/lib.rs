@@ -751,6 +751,13 @@ impl remote::Bridge for AppBridge {
     fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
         #[cfg(feature = "voice")]
         {
+            if voice::native_dictate::codex_hears_calls() {
+                match voice::native_dictate::transcribe_with_codex(&self.app, &samples) {
+                    Ok(text) => return Ok(text),
+                    // The call goes on with the model on this computer.
+                    Err(e) => eprintln!("call: Codex did not hear: {e}"),
+                }
+            }
             let stt = self
                 .app
                 .try_state::<voice::stt::Stt>()
