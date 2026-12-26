@@ -1,9 +1,10 @@
-//! Embedded real `packages/front-check` visual-defect probe (Item 15 — zero stub, never
-//! searched inside the inspected user project), real source attribution via React/Vue/Svelte
-//! element metadata, definite `dead-click` reporting (Item 2), and problem lifecycle reconciliation.
+//! Embedded real `packages/front-check` visual-defect probe (zero stub, never searched in user
+//! project), separate `review` suspicion handling, `settling > 0` retry with attempt limit,
+//! `from_dead_click` parity with `packages/front-check/src/outside.ts`, and explicit logging of
+//! unknown problem kinds so nothing is silently dropped.
 
 use crate::cdp::{CdpPage, JsRuntimeError, PageNetStats};
-use crate::outside::{from_error, from_request};
+use crate::outside::{from_dead_click, from_error, from_request};
 use crate::types::{
     FrontKind, FrontProblem, FrontProblemPlace, FrontProblemStatus, FrontRect, FrontSeverity,
     FrontStep, FrontText,
@@ -14,8 +15,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Real `packages/front-check` single-file IIFE bundle compiled by `build.mjs` and embedded
-/// directly into the engine binary (Item 15).
+/// directly into the engine binary.
 pub const EMBEDDED_PROBE_JS: &str = include_str!("../assets/front-check.js");
+
+/// Maximum number of re-check attempts when `Report.settling > 0` (hard attempt limit + 3s time cap).
+pub const MAX_SETTLING_ATTEMPTS: usize = 6;
+const SETTLING_RETRY_DELAY: Duration = Duration::from_millis(180);
+const MAX_SETTLING_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Default)]
 pub struct ProbeConfig {
@@ -27,7 +33,7 @@ pub struct ProbeConfig {
 
 impl ProbeConfig {
     /// Always returns the embedded real `packages/front-check` bundle unless an explicit
-    /// override was passed — NEVER looks inside the target project's directory (Item 15).
+    /// override was passed — NEVER looks inside the target project's directory.
     pub fn resolve_js(&self, _unused_project_root: Option<&Path>) -> String {
         if let Some(ref src) = self.bundle_source {
             return src.clone();
@@ -102,16 +108,26 @@ pub struct ElementSource {
     pub line: Option<u32>,
 }
 
+/// Result of converting a `ProbeReport` + runtime/network events for one view,
+/// keeping confirmed `problems` strictly separate from `review` suspicions and recording any
+/// unknown `kind` names so nothing vanishes silently.
+#[derive(Debug, Clone, Default)]
+pub struct CollectedViewProbe {
+    pub problems: Vec<FrontProblem>,
+    pub review: Vec<FrontProblem>,
+    pub unknown_kinds: Vec<String>,
+}
+
 /// Inject the real `packages/front-check` bundle (if not yet present), temporarily hide
-/// framework dev-tool badges (Item 7), call `globalThis.__frontCheck.check({ touch, waitedMs })`,
-/// wait briefly if `settling > 0`, and enrich findings with real React/Vue/Svelte source metadata.
+/// framework dev-tool badges, call `globalThis.__frontCheck.check({ touch, waitedMs })`,
+/// re-check up to `MAX_SETTLING_ATTEMPTS` times (and at most 3s) while `report.settling > 0`,
+/// and enrich BOTH `problems` and `review` with real React/Vue/Svelte source metadata.
 pub async fn run_probe(
     page: &CdpPage,
     probe_js: &str,
     touch: bool,
 ) -> Result<(ProbeReport, u64), String> {
     let started = Instant::now();
-    // Hide dev-tool badges (Next/Vite/Nuxt/Astro) so they never trigger false overlap/contrast/off-screen.
     let _ = page
         .eval_json(
             "globalThis.__frontEngine && globalThis.__frontEngine.setDevToolsHidden(true)",
@@ -119,17 +135,24 @@ pub async fn run_probe(
         )
         .await;
 
+    let enrich_block = r#"
+  if (rep && globalThis.__frontEngine) {
+    for (const list of [rep.problems, rep.review]) {
+      if (!Array.isArray(list)) continue;
+      for (const p of list) {
+        if (!p.source && p.element && p.element.selector) {
+          p.source = globalThis.__frontEngine.sourceOf(p.element.selector);
+        }
+      }
+    }
+  }
+"#;
+
     let inject_and_check = format!(
         "(() => {{\n\
   if (!globalThis.__frontCheck) {{ {probe_js}\n }}\n\
   const rep = globalThis.__frontCheck.check({{ touch: {touch}, waitedMs: 1200 }});\n\
-  if (rep && Array.isArray(rep.problems) && globalThis.__frontEngine) {{\n\
-    for (const p of rep.problems) {{\n\
-      if (!p.source && p.element && p.element.selector) {{\n\
-        p.source = globalThis.__frontEngine.sourceOf(p.element.selector);\n\
-      }}\n\
-    }}\n\
-  }}\n\
+  {enrich_block}\n\
   return rep;\n\
 }})()"
     );
@@ -140,20 +163,17 @@ pub async fn run_probe(
             .map_err(|e| format!("Invalid Report from __frontCheck.check(): {e}"))?
     };
 
-    // Per packages/front-check README: while `settling > 0`, wait briefly and re-check (up to 1.5s).
-    let settle_deadline = Instant::now() + Duration::from_millis(1500);
-    while report.settling > 0 && Instant::now() < settle_deadline {
-        tokio::time::sleep(Duration::from_millis(120)).await;
+    // Retry when `settling > 0`, bounded by both explicit attempt limit and 3s max wait.
+    let settle_deadline = Instant::now() + MAX_SETTLING_WAIT;
+    let mut attempts = 0usize;
+    while report.settling > 0 && attempts < MAX_SETTLING_ATTEMPTS && Instant::now() < settle_deadline {
+        attempts += 1;
+        tokio::time::sleep(SETTLING_RETRY_DELAY).await;
+        let waited_ms = 1200 + (attempts as u64) * (SETTLING_RETRY_DELAY.as_millis() as u64);
         let recheck = format!(
             "(() => {{\n\
-  const rep = globalThis.__frontCheck.check({{ touch: {touch}, waitedMs: 1600 }});\n\
-  if (rep && Array.isArray(rep.problems) && globalThis.__frontEngine) {{\n\
-    for (const p of rep.problems) {{\n\
-      if (!p.source && p.element && p.element.selector) {{\n\
-        p.source = globalThis.__frontEngine.sourceOf(p.element.selector);\n\
-      }}\n\
-    }}\n\
-  }}\n\
+  const rep = globalThis.__frontCheck.check({{ touch: {touch}, waitedMs: {waited_ms} }});\n\
+  {enrich_block}\n\
   return rep;\n\
 }})()"
         );
@@ -177,10 +197,12 @@ pub async fn run_probe(
     Ok((report, ms))
 }
 
-/// Build a definite `dead-click` problem when another element covers the click point of a control (Item 2).
+/// Build a definite `dead-click` problem matching `packages/front-check/src/outside.ts::fromDeadClick`
+/// (exact same key, severity, and Polish/English sentences).
 #[allow(clippy::too_many_arguments)]
 pub fn build_covered_dead_click_problem(
     view_id: &str,
+    selector: &str,
     label: &str,
     slot: &str,
     covered_by: &str,
@@ -191,36 +213,22 @@ pub fn build_covered_dead_click_problem(
     copy_root: &Path,
     front_dir: &str,
 ) -> FrontProblem {
-    let clean_label = if label.is_empty() { "przycisk" } else { label };
-    let clean_en = if label.is_empty() { "button" } else { label };
-    let (file, line) = match source {
-        Some(s) => (
-            normalize_source_file(&s.file, project_root, copy_root, front_dir),
-            s.line,
-        ),
-        None => (None, None),
-    };
-    FrontProblem {
-        id: format!("dead-click|covered|{slot}"),
-        kind: FrontKind::DeadClick,
-        severity: FrontSeverity::High,
-        title: FrontText {
-            pl: format!(
-                "Element „{clean_label}” jest zasłonięty przez {covered_by} i nie przyjmuje kliknięć."
-            ),
-            en: format!(
-                "Control \"{clean_en}\" is covered by {covered_by} and cannot receive clicks."
-            ),
-        },
-        places: vec![FrontProblemPlace {
-            view: view_id.to_string(),
-            rects: vec![rect],
-        }],
-        file,
-        line,
-        steps: (steps.len() > 1).then(|| steps.to_vec()),
-        status: FrontProblemStatus::New,
+    let mut problem = from_dead_click(
+        selector,
+        Some(slot),
+        Some(label),
+        Some(rect),
+        Some(covered_by),
+    );
+    for place in &mut problem.places {
+        place.view = view_id.to_string();
     }
+    if let Some(s) = source {
+        problem.file = normalize_source_file(&s.file, project_root, copy_root, front_dir);
+        problem.line = s.line;
+    }
+    problem.steps = (steps.len() > 1).then(|| steps.to_vec());
+    problem
 }
 
 /// Normalize a framework debug source path (e.g. from React `_debugSource`, Vue `__file`,
@@ -263,23 +271,25 @@ pub fn normalize_source_file(
     None
 }
 
-/// Collect problems observed in a SINGLE view (real `packages/front-check` + `outside::from_error` + `outside::from_request`).
-/// File/line are set ONLY when real component metadata is known (never guessed from `state.files`).
-pub fn collect_view_findings(
+#[allow(clippy::too_many_arguments)]
+fn convert_probe_list(
     view_id: &str,
-    report: &ProbeReport,
-    net: &PageNetStats,
-    page_js_errors: &[JsRuntimeError],
-    steps: &[FrontStep],
+    list: &[ProbeProblem],
+    step_opt: &Option<Vec<FrontStep>>,
     project_root: &Path,
     copy_root: &Path,
     front_dir: &str,
-) -> Vec<FrontProblem> {
+    unknown_kinds: &mut Vec<String>,
+) -> BTreeMap<String, FrontProblem> {
     let mut by_id = BTreeMap::<String, FrontProblem>::new();
-    let step_opt = (steps.len() > 1).then(|| steps.to_vec());
-
-    for p in &report.problems {
+    for p in list {
         let Some(kind) = FrontKind::from_str_opt(&p.kind) else {
+            // Never drop an unknown kind silently — log it explicitly with its name!
+            eprintln!(
+                "[front-check] unknown problem kind {:?} (key={}, view={})",
+                p.kind, p.key, view_id
+            );
+            unknown_kinds.push(p.kind.clone());
             continue;
         };
         let id = if p.key.contains('|') {
@@ -322,6 +332,43 @@ pub fn collect_view_findings(
             rects: p.rects.clone(),
         });
     }
+    by_id
+}
+
+/// Collect BOTH confirmed `problems` and separate `review` suspicions for a SINGLE view,
+/// logging any unknown `kind` names explicitly so nothing disappears silently.
+#[allow(clippy::too_many_arguments)]
+pub fn collect_view_probe(
+    view_id: &str,
+    report: &ProbeReport,
+    net: &PageNetStats,
+    page_js_errors: &[JsRuntimeError],
+    steps: &[FrontStep],
+    project_root: &Path,
+    copy_root: &Path,
+    front_dir: &str,
+) -> CollectedViewProbe {
+    let step_opt = (steps.len() > 1).then(|| steps.to_vec());
+    let mut unknown_kinds = Vec::new();
+
+    let mut by_id = convert_probe_list(
+        view_id,
+        &report.problems,
+        &step_opt,
+        project_root,
+        copy_root,
+        front_dir,
+        &mut unknown_kinds,
+    );
+    let review_by_id = convert_probe_list(
+        view_id,
+        &report.review,
+        &step_opt,
+        project_root,
+        copy_root,
+        front_dir,
+        &mut unknown_kinds,
+    );
 
     for err in page_js_errors.iter().chain(net.js_errors.iter()) {
         if err.message.trim().is_empty() {
@@ -353,11 +400,39 @@ pub fn collect_view_findings(
         }
     }
 
-    by_id.into_values().collect()
+    CollectedViewProbe {
+        problems: by_id.into_values().collect(),
+        review: review_by_id.into_values().collect(),
+        unknown_kinds,
+    }
 }
 
-/// Reconcile newly observed problems for `checked_views` against the project's persisted
-/// `problems` store.
+/// Convenience wrapper returning only confirmed `problems` (keeping `review` separate).
+#[allow(clippy::too_many_arguments)]
+pub fn collect_view_findings(
+    view_id: &str,
+    report: &ProbeReport,
+    net: &PageNetStats,
+    page_js_errors: &[JsRuntimeError],
+    steps: &[FrontStep],
+    project_root: &Path,
+    copy_root: &Path,
+    front_dir: &str,
+) -> Vec<FrontProblem> {
+    collect_view_probe(
+        view_id,
+        report,
+        net,
+        page_js_errors,
+        steps,
+        project_root,
+        copy_root,
+        front_dir,
+    )
+    .problems
+}
+
+/// Reconcile newly observed problems for `checked_views` against a persisted store.
 pub fn reconcile_problems(
     store: &mut BTreeMap<String, FrontProblem>,
     checked_views: &BTreeSet<String>,
@@ -392,8 +467,6 @@ pub fn reconcile_problems(
     }
 
     for (id, existing) in store.iter_mut() {
-        // Dead-click problems are detected during interactive clicks, not by static DOM probe,
-        // so preserve existing dead-click records unless explicitly included in `incoming`.
         if existing.kind == FrontKind::DeadClick && !incoming.contains_key(id) {
             continue;
         }
@@ -510,8 +583,103 @@ mod tests {
         assert!(EMBEDDED_PROBE_JS.contains("__frontCheck"));
         assert!(EMBEDDED_PROBE_JS.contains("contrast"));
         assert!(EMBEDDED_PROBE_JS.contains("touch-target"));
-        let resolved = ProbeConfig::default().resolve_js(Some(Path::new("/nonexistent/user/project")));
+        let resolved =
+            ProbeConfig::default().resolve_js(Some(Path::new("/nonexistent/user/project")));
         assert_eq!(resolved.len(), EMBEDDED_PROBE_JS.len());
+    }
+
+    /// Fails immediately whenever `assets/front-check.js` drifts from `packages/front-check/src/*`.
+    #[test]
+    fn embedded_bundle_matches_built_packages_front_check_source() {
+        let pkg_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../packages/front-check");
+        assert!(
+            pkg_dir.join("build.mjs").is_file(),
+            "expected packages/front-check/build.mjs at {}",
+            pkg_dir.display()
+        );
+        let output = std::process::Command::new("node")
+            .current_dir(&pkg_dir)
+            .args([
+                "-e",
+                "import('./build.mjs').then(m => m.bundle()).then(c => process.stdout.write(c))",
+            ])
+            .output()
+            .expect("failed to execute node on packages/front-check/build.mjs");
+        assert!(
+            output.status.success(),
+            "packages/front-check/build.mjs failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let built = String::from_utf8(output.stdout).expect("built JS must be valid UTF-8");
+        assert_eq!(
+            EMBEDDED_PROBE_JS, built,
+            "assets/front-check.js is out of sync with packages/front-check source! Rebuild with `node packages/front-check/build.mjs`."
+        );
+    }
+
+    #[test]
+    fn review_is_collected_separately_from_problems_and_unknown_kind_is_logged() {
+        let rep = ProbeReport {
+            problems: vec![
+                ProbeProblem {
+                    kind: "broken-image".into(),
+                    severity: FrontSeverity::High,
+                    key: "broken-image|/a.png".into(),
+                    rects: vec![],
+                    element: None,
+                    say: FrontText {
+                        pl: "Obrazek się nie wczytał".into(),
+                        en: "Picture did not load".into(),
+                    },
+                    source: None,
+                },
+                ProbeProblem {
+                    kind: "future-unrecognized-kind".into(),
+                    severity: FrontSeverity::Low,
+                    key: "future-unrecognized-kind|x".into(),
+                    rects: vec![],
+                    element: None,
+                    say: FrontText {
+                        pl: "Nowy rodzaj".into(),
+                        en: "New kind".into(),
+                    },
+                    source: None,
+                },
+            ],
+            review: vec![ProbeProblem {
+                kind: "contrast".into(),
+                severity: FrontSeverity::Low,
+                key: "contrast|unknown|div".into(),
+                rects: vec![],
+                element: None,
+                say: FrontText {
+                    pl: "Tekst może być słabo widoczny".into(),
+                    en: "Text may be hard to read".into(),
+                },
+                source: None,
+            }],
+            ..ProbeReport::default()
+        };
+
+        let collected = collect_view_probe(
+            "v1",
+            &rep,
+            &PageNetStats::default(),
+            &[],
+            &[],
+            Path::new("/repo"),
+            Path::new("/copy"),
+            "",
+        );
+        assert_eq!(collected.problems.len(), 1);
+        assert_eq!(collected.problems[0].kind, FrontKind::BrokenImage);
+        assert_eq!(collected.review.len(), 1);
+        assert_eq!(collected.review[0].kind, FrontKind::Contrast);
+        assert_eq!(
+            collected.unknown_kinds,
+            vec!["future-unrecognized-kind".to_string()],
+            "unknown kind must be recorded/logged explicitly, never dropped silently"
+        );
     }
 
     #[test]

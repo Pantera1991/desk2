@@ -172,11 +172,12 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
             }
             let t = &outcome.map.timing_ms;
             println!(
-                "Mapped {} ({}) -> {} states, {} problems, {} skipped in {} ms (discover {}ms, copy {}ms, server {}ms, chrome {}ms, crawl {}ms, cov {}ms [cdp={}ms sm={}ms], snap {}ms, probe {}ms)",
+                "Mapped {} ({}) -> {} states, {} problems, {} review, {} skipped in {} ms (discover {}ms, copy {}ms, server {}ms, chrome {}ms, crawl {}ms, cov {}ms [cdp={}ms sm={}ms], snap {}ms, probe {}ms)",
                 outcome.map.project.label,
                 if outcome.map.project.dir.is_empty() { "." } else { &outcome.map.project.dir },
                 outcome.map.states.len(),
                 outcome.problems.len(),
+                outcome.review_count,
                 outcome.map.skipped.len(),
                 t.total_ms,
                 t.discover_ms,
@@ -348,7 +349,7 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                 last_problems = outcome.run.problems;
                 last_failed = outcome.run.phase == FrontPhase::Failed;
                 println!(
-                    "Pass {pass}/{repeat}: phase={:?} reason={:?} checked {}/{} states ({} views), {} changed, {} shots, {} open problems in {} ms (impact {}ms, replay {}ms, snap {}ms, shot {}ms, probe {}ms)",
+                    "Pass {pass}/{repeat}: phase={:?} reason={:?} checked {}/{} states ({} views), {} changed, {} shots, {} open problems, {} review in {} ms (impact {}ms, replay {}ms, snap {}ms, shot {}ms, probe {}ms)",
                     outcome.run.phase,
                     outcome.run.reason,
                     t.states_selected,
@@ -357,6 +358,7 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                     t.views_changed,
                     t.screenshots_taken,
                     outcome.run.problems,
+                    outcome.review_count,
                     t.total_ms,
                     t.impact_ms,
                     t.replay_ms,

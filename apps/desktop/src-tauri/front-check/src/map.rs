@@ -25,7 +25,7 @@ use crate::discover::{
 use crate::events::{DEFAULT_BATCH_INTERVAL, EventBatcher};
 use crate::launch::{RunningServer, classify_startup_error};
 use crate::probe::{
-    ElementSource, ProbeConfig, build_covered_dead_click_problem, collect_view_findings,
+    ElementSource, ProbeConfig, build_covered_dead_click_problem, collect_view_probe,
     reconcile_problems, run_probe, view_has_open_problem,
 };
 use crate::resources::{CancelToken, adaptive_page_concurrency};
@@ -96,6 +96,9 @@ pub struct MapOutcome {
     pub run: FrontRun,
     pub views: Vec<FrontView>,
     pub problems: Vec<FrontProblem>,
+    /// Suspicions (`Report.review`) counted and returned separately from `problems`.
+    pub review: Vec<FrontProblem>,
+    pub review_count: usize,
     pub coverage_bench: CoverageBench,
 }
 
@@ -195,6 +198,7 @@ enum WorkerMsg {
         view: FrontView,
         baseline: Option<ViewBaseline>,
         findings: Vec<FrontProblem>,
+        review_findings: Vec<FrontProblem>,
         observed_shapes: HashMap<String, Value>,
         unanswered: Vec<UnansweredRequest>,
         snapshot_ms: u64,
@@ -340,6 +344,7 @@ pub async fn map_project(
     let mut baselines: BTreeMap<String, ViewBaseline> = BTreeMap::new();
     let mut views_map: BTreeMap<String, FrontView> = BTreeMap::new();
     let mut problems_store: BTreeMap<String, FrontProblem> = BTreeMap::new();
+    let mut review_store: BTreeMap<String, FrontProblem> = BTreeMap::new();
     let mut skipped: Vec<FrontSkipped> = Vec::new();
     let mut skipped_keys: BTreeSet<String> = BTreeSet::new();
     let mut suspected_dead_clicks: Vec<SuspectedDeadClick> = Vec::new();
@@ -369,6 +374,7 @@ pub async fn map_project(
         baselines = prev.baselines;
         views_map = prev.views;
         problems_store = prev.problems;
+        review_store = prev.review;
         suspected_dead_clicks = prev.suspected_dead_clicks;
         unanswered_requests = prev.unanswered_requests;
         observed_api_shapes = prev.observed_api_shapes;
@@ -501,7 +507,7 @@ pub async fn map_project(
         meta.insert(state_id.clone(), state_meta);
         states.push(state.clone());
 
-        let (view, baseline_opt, findings, shapes, unans, sms, shms, pms) =
+        let (view, baseline_opt, findings, review_findings, shapes, unans, sms, shms, pms) =
             capture_baseline_and_probe_isolated(
                 &pages[0],
                 server.port,
@@ -531,6 +537,9 @@ pub async fn map_project(
         let obs_map: BTreeMap<String, Vec<FrontProblem>> =
             [(view.id.clone(), findings)].into_iter().collect();
         let touched = reconcile_problems(&mut problems_store, &checked_set, &obs_map);
+        let rev_map: BTreeMap<String, Vec<FrontProblem>> =
+            [(view.id.clone(), review_findings)].into_iter().collect();
+        reconcile_problems(&mut review_store, &checked_set, &rev_map);
 
         let mut view = view;
         view.status = if view_has_open_problem(&problems_store, &view.id) {
@@ -765,6 +774,7 @@ pub async fn map_project(
                                 format!("{}:{}", parent_state.id, variant.key());
                             let prob = build_covered_dead_click_problem(
                                 &parent_view_id,
+                                &action.selector,
                                 &action.label,
                                 &action.slot,
                                 &covered_by,
@@ -938,7 +948,7 @@ pub async fn map_project(
                             st.meta_by_id.insert(state_id.clone(), child_meta.clone());
                         }
 
-                        let (view, baseline, findings, shapes, unans, sms, shms, pms) =
+                        let (view, baseline, findings, review_findings, shapes, unans, sms, shms, pms) =
                             capture_baseline_and_probe_isolated(
                                 &page,
                                 server_port,
@@ -968,6 +978,7 @@ pub async fn map_project(
                             view,
                             baseline,
                             findings,
+                            review_findings,
                             observed_shapes: shapes,
                             unanswered: unans,
                             snapshot_ms: sms,
@@ -1036,6 +1047,7 @@ pub async fn map_project(
                 mut view,
                 baseline,
                 findings,
+                review_findings,
                 observed_shapes,
                 unanswered,
                 snapshot_ms,
@@ -1059,6 +1071,9 @@ pub async fn map_project(
                 let obs_map: BTreeMap<String, Vec<FrontProblem>> =
                     [(view.id.clone(), findings)].into_iter().collect();
                 let touched = reconcile_problems(&mut problems_store, &checked_set, &obs_map);
+                let rev_map: BTreeMap<String, Vec<FrontProblem>> =
+                    [(view.id.clone(), review_findings)].into_iter().collect();
+                reconcile_problems(&mut review_store, &checked_set, &rev_map);
 
                 view.status = if view_has_open_problem(&problems_store, &view.id) {
                     FrontViewStatus::Problem
@@ -1129,6 +1144,7 @@ pub async fn map_project(
                 states: states.clone(),
                 views: views_map.clone(),
                 problems: problems_store.clone(),
+                review: review_store.clone(),
                 meta: meta.clone(),
                 baselines: baselines.clone(),
                 skipped: skipped.clone(),
@@ -1209,6 +1225,16 @@ pub async fn map_project(
 
     let views: Vec<FrontView> = views_map.values().cloned().collect();
     let problems: Vec<FrontProblem> = problems_store.values().cloned().collect();
+    let review: Vec<FrontProblem> = review_store.values().cloned().collect();
+    let review_count = review
+        .iter()
+        .filter(|p| {
+            !matches!(
+                p.status,
+                crate::types::FrontProblemStatus::Fixed | crate::types::FrontProblemStatus::Kept
+            )
+        })
+        .count();
 
     run.phase = match fatal_reason {
         Some((FrontReason::Person, _)) => FrontPhase::Stopped,
@@ -1245,6 +1271,7 @@ pub async fn map_project(
         states,
         views: views_map,
         problems: problems_store,
+        review: review_store,
         meta,
         baselines,
         skipped,
@@ -1274,6 +1301,8 @@ pub async fn map_project(
         run,
         views,
         problems,
+        review,
+        review_count,
         coverage_bench: agg_bench,
     })
 }
@@ -1350,6 +1379,7 @@ async fn capture_baseline_and_probe_isolated(
     FrontView,
     Option<ViewBaseline>,
     Vec<FrontProblem>,
+    Vec<FrontProblem>,
     HashMap<String, Value>,
     Vec<UnansweredRequest>,
     u64,
@@ -1389,11 +1419,12 @@ async fn capture_baseline_and_probe_isolated(
     let unanswered = net.unanswered_requests.clone();
     let mut probe_ms = 0u64;
     let mut findings = Vec::new();
+    let mut review_findings = Vec::new();
     if run_probe_flag {
         let js_errs = take_page_js_errors(page).await;
         if let Ok((report, pms)) = run_probe(page, probe_js, variant.size == FrontSize::Phone).await {
             probe_ms = pms;
-            findings = collect_view_findings(
+            let collected = collect_view_probe(
                 &view_id,
                 &report,
                 &net,
@@ -1403,6 +1434,8 @@ async fn capture_baseline_and_probe_isolated(
                 copy_root,
                 front_dir,
             );
+            findings = collected.problems;
+            review_findings = collected.review;
         }
     }
 
@@ -1428,6 +1461,7 @@ async fn capture_baseline_and_probe_isolated(
         view,
         baseline,
         findings,
+        review_findings,
         shapes,
         unanswered,
         snapshot_ms,

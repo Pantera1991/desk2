@@ -3,8 +3,39 @@
 //! bilingual `FrontText` (`pl` + `en`) and stable credential-free keys.
 
 use crate::types::{
-    FrontKind, FrontProblem, FrontProblemStatus, FrontSeverity, FrontText,
+    FrontKind, FrontProblem, FrontProblemPlace, FrontProblemStatus, FrontRect, FrontSeverity,
+    FrontText,
 };
+
+/// Shorten visible text to fit in a single sentence (matches `packages/front-check/src/say.ts::short`).
+pub fn short(text: &str) -> String {
+    let plain = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = plain.chars();
+    let head: String = chars.by_ref().take(60).collect();
+    if chars.next().is_some() {
+        let cut: String = head.chars().take(59).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        plain
+    }
+}
+
+fn replace_digits(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_digits = false;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+                in_digits = true;
+            }
+        } else {
+            in_digits = false;
+            out.push(ch);
+        }
+    }
+    out
+}
 
 /// Numbers, long hex ids (>=8 hex chars) and quoted values differ from view to view;
 /// the underlying error stays the same.
@@ -208,6 +239,67 @@ pub fn from_request(
     })
 }
 
+/// Build a `dead-click` `FrontProblem` matching `packages/front-check/src/outside.ts::fromDeadClick`
+/// and `say.ts` (exact same key, severity, and Polish/English sentences).
+pub fn from_dead_click(
+    selector: &str,
+    slot: Option<&str>,
+    text: Option<&str>,
+    rect: Option<FrontRect>,
+    covered_by: Option<&str>,
+) -> FrontProblem {
+    let cover = covered_by.filter(|s| !s.is_empty());
+    let clean_text = short(text.unwrap_or(""));
+    let base = replace_digits(slot.filter(|s| !s.is_empty()).unwrap_or(selector));
+    let id = match cover {
+        Some(_) => format!("dead-click|covered|{base}"),
+        None => format!("dead-click|{base}"),
+    };
+    let severity = if cover.is_some() {
+        FrontSeverity::High
+    } else {
+        FrontSeverity::Medium
+    };
+    let pl_target = if clean_text.is_empty() {
+        "w ten element".to_string()
+    } else {
+        format!("„{clean_text}”")
+    };
+    let en_target = if clean_text.is_empty() {
+        "this element".to_string()
+    } else {
+        format!("“{clean_text}”")
+    };
+    let title = FrontText {
+        pl: match cover {
+            Some(c) => format!("Kliknięcie {pl_target} nic nie robi, bo leży na nim coś innego ({c})."),
+            None => format!("Kliknięcie {pl_target} nic nie robi."),
+        },
+        en: match cover {
+            Some(c) => format!("Clicking {en_target} does nothing, because something else lies on it ({c})."),
+            None => format!("Clicking {en_target} does nothing."),
+        },
+    };
+    let places = match rect {
+        Some(r) => vec![FrontProblemPlace {
+            view: String::new(),
+            rects: vec![r],
+        }],
+        None => Vec::new(),
+    };
+    FrontProblem {
+        id,
+        kind: FrontKind::DeadClick,
+        severity,
+        title,
+        places,
+        file: None,
+        line: None,
+        steps: None,
+        status: FrontProblemStatus::New,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +388,62 @@ mod tests {
         assert_eq!(problem.severity, FrontSeverity::High);
         assert!(problem.title.en.contains("no answer"));
         assert!(problem.title.pl.contains("brak odpowiedzi"));
+    }
+
+    #[test]
+    fn from_dead_click_matches_packages_front_check_keys_and_sentences() {
+        let rect = FrontRect {
+            x: 10.0,
+            y: 20.0,
+            width: 120.0,
+            height: 40.0,
+        };
+        let plain = from_dead_click(
+            "div.bar > button.save:nth-of-type(2)",
+            Some("div.bar>button.save"),
+            Some("Dodaj do koszyka"),
+            Some(rect.clone()),
+            None,
+        );
+        assert_eq!(plain.kind, FrontKind::DeadClick);
+        assert_eq!(plain.severity, FrontSeverity::Medium);
+        assert_eq!(plain.id, "dead-click|div.bar>button.save");
+        assert_eq!(plain.title.pl, "Kliknięcie „Dodaj do koszyka” nic nie robi.");
+        assert_eq!(plain.title.en, "Clicking “Dodaj do koszyka” does nothing.");
+
+        let covered = from_dead_click(
+            "div.bar > button.save:nth-of-type(2)",
+            Some("div.bar>button.save"),
+            Some("Dodaj do koszyka"),
+            Some(rect),
+            Some("div.overlay"),
+        );
+        assert_eq!(covered.severity, FrontSeverity::High);
+        assert_eq!(covered.id, "dead-click|covered|div.bar>button.save");
+        assert_eq!(
+            covered.title.pl,
+            "Kliknięcie „Dodaj do koszyka” nic nie robi, bo leży na nim coś innego (div.overlay)."
+        );
+        assert_eq!(
+            covered.title.en,
+            "Clicking “Dodaj do koszyka” does nothing, because something else lies on it (div.overlay)."
+        );
+
+        // Same list row selector with different row numbers & languages shares the key.
+        let r1 = from_dead_click("ul > li:nth-of-type(3) > button", None, Some("Remove"), None, None);
+        let r2 = from_dead_click("ul > li:nth-of-type(12) > button", None, Some("Usuń"), None, None);
+        assert_eq!(r1.id, r2.id);
+
+        // Unnamed button still gets full sentences.
+        let unnamed = from_dead_click("button.x", None, None, None, None);
+        assert_eq!(unnamed.title.pl, "Kliknięcie w ten element nic nie robi.");
+        assert_eq!(unnamed.title.en, "Clicking this element does nothing.");
+
+        // Long label shortened with ellipsis to <= 60 chars.
+        let long_lbl = format!("Read\n  {}", "more ".repeat(40));
+        let shortened = short(&long_lbl);
+        assert!(shortened.starts_with("Read more "));
+        assert!(shortened.ends_with('…'));
+        assert!(shortened.chars().count() <= 60);
     }
 }

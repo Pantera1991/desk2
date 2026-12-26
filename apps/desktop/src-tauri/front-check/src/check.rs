@@ -23,7 +23,7 @@ use crate::map::{
     take_page_js_errors,
 };
 use crate::probe::{
-    ProbeConfig, collect_view_findings, reconcile_problems, run_probe, view_has_open_problem,
+    ProbeConfig, collect_view_probe, reconcile_problems, run_probe, view_has_open_problem,
 };
 use crate::resources::{CancelToken, adaptive_page_concurrency};
 use crate::scripts::{DETECT_COMPILE_ERROR_JS, DETERMINISM_INIT_JS};
@@ -90,6 +90,9 @@ pub struct CheckOutcome {
     pub run: FrontRun,
     pub views: Vec<FrontView>,
     pub problems: Vec<FrontProblem>,
+    /// Suspicions (`Report.review`) counted and returned separately from `problems`.
+    pub review: Vec<FrontProblem>,
+    pub review_count: usize,
     pub timing: CheckTiming,
 }
 
@@ -283,6 +286,8 @@ impl WarmSession {
                 run,
                 views: map.views.values().cloned().collect(),
                 problems: map.problems.values().cloned().collect(),
+                review: map.review.values().cloned().collect(),
+                review_count: map.open_review_count(),
                 timing: CheckTiming {
                     impact_ms: impact_start.elapsed().as_millis() as u64,
                     total_ms: total_start.elapsed().as_millis() as u64,
@@ -370,6 +375,8 @@ impl WarmSession {
                                 run,
                                 views: map.views.values().cloned().collect(),
                                 problems: map.problems.values().cloned().collect(),
+                                review: map.review.values().cloned().collect(),
+                                review_count: map.open_review_count(),
                                 timing: CheckTiming {
                                     impact_ms: impact_start.elapsed().as_millis() as u64,
                                     total_ms: total_start.elapsed().as_millis() as u64,
@@ -492,6 +499,8 @@ impl WarmSession {
                         run,
                         views: map.views.values().cloned().collect(),
                         problems: map.problems.values().cloned().collect(),
+                        review: map.review.values().cloned().collect(),
+                        review_count: map.open_review_count(),
                         timing: CheckTiming {
                             impact_ms,
                             total_ms: total_start.elapsed().as_millis() as u64,
@@ -645,6 +654,8 @@ impl WarmSession {
                 run,
                 views: map.views.values().cloned().collect(),
                 problems: map.problems.values().cloned().collect(),
+                review: map.review.values().cloned().collect(),
+                review_count: map.open_review_count(),
                 timing: CheckTiming {
                     impact_ms,
                     total_ms,
@@ -796,6 +807,7 @@ impl WarmSession {
                                 baseline: None,
                                 probed: false,
                                 findings: Vec::new(),
+                                review_findings: Vec::new(),
                                 gone_state: (variant.data == FrontDataMode::Normal)
                                     .then(|| job.state.id.clone()),
                                 observed_shapes: HashMap::new(),
@@ -830,6 +842,7 @@ impl WarmSession {
                                         baseline: None,
                                         probed: false,
                                         findings: Vec::new(),
+                                        review_findings: Vec::new(),
                                         gone_state: None,
                                         observed_shapes: HashMap::new(),
                                         unanswered: Vec::new(),
@@ -912,6 +925,7 @@ impl WarmSession {
                             || probe_unchanged
                             || prev.is_none();
                         let mut findings = Vec::new();
+                        let mut review_findings = Vec::new();
                         let mut probed = false;
                         let status = if did_probe {
                             let js_errs = take_page_js_errors(&page).await;
@@ -921,7 +935,7 @@ impl WarmSession {
                                 Ok((report, pms)) => {
                                     probe_ms = pms;
                                     probed = true;
-                                    findings = collect_view_findings(
+                                    let collected = collect_view_probe(
                                         &view_id,
                                         &report,
                                         &net,
@@ -931,6 +945,8 @@ impl WarmSession {
                                         &copy_root,
                                         &front_dir,
                                     );
+                                    findings = collected.problems;
+                                    review_findings = collected.review;
                                     if findings.is_empty() {
                                         FrontViewStatus::Ok
                                     } else {
@@ -970,6 +986,7 @@ impl WarmSession {
                             )),
                             probed,
                             findings,
+                            review_findings,
                             gone_state: None,
                             observed_shapes,
                             unanswered,
@@ -1007,6 +1024,7 @@ impl WarmSession {
                     baseline,
                     probed,
                     findings,
+                    review_findings,
                     gone_state,
                     observed_shapes,
                     unanswered,
@@ -1043,6 +1061,9 @@ impl WarmSession {
                             [(view.id.clone(), findings)].into_iter().collect();
                         let touched =
                             reconcile_problems(&mut map.problems, &checked_set, &obs_map);
+                        let rev_map: BTreeMap<String, Vec<FrontProblem>> =
+                            [(view.id.clone(), review_findings)].into_iter().collect();
+                        reconcile_problems(&mut map.review, &checked_set, &rev_map);
                         if view.status != FrontViewStatus::Failed {
                             view.status = if view_has_open_problem(&map.problems, &view.id) {
                                 FrontViewStatus::Problem
@@ -1183,6 +1204,8 @@ impl WarmSession {
             run,
             views: all_views,
             problems: map.problems.values().cloned().collect(),
+            review: map.review.values().cloned().collect(),
+            review_count: map.open_review_count(),
             timing,
         })
     }
@@ -1210,6 +1233,7 @@ enum CheckWorkerEvent {
         baseline: Option<(String, ViewBaseline)>,
         probed: bool,
         findings: Vec<FrontProblem>,
+        review_findings: Vec<FrontProblem>,
         gone_state: Option<String>,
         observed_shapes: HashMap<String, Value>,
         unanswered: Vec<UnansweredRequest>,
@@ -1591,6 +1615,7 @@ mod tests {
             ],
             views: BTreeMap::new(),
             problems: BTreeMap::new(),
+            review: BTreeMap::new(),
             meta: BTreeMap::new(),
             baselines: BTreeMap::new(),
             skipped: Vec::new(),

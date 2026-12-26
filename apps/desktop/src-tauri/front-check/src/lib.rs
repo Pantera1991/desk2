@@ -26,7 +26,7 @@ pub use config::FrontConfig;
 pub use discover::discover_fronts;
 pub use fuzz::{FuzzConfig, FuzzFailure, FuzzReport, FuzzRng, plan_fuzz_stub, shrink_steps};
 pub use map::{MapOptions, MapOutcome, map_project};
-pub use outside::{from_error, from_request};
+pub use outside::{from_dead_click, from_error, from_request};
 pub use sandbox::{SandboxKind, SandboxStatus};
 pub use sync::{SyncDiff, sync_and_diff_copy};
 pub use types::*;

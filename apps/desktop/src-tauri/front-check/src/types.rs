@@ -490,6 +490,9 @@ pub struct FrontMap {
     pub views: BTreeMap<String, FrontView>,
     #[serde(default)]
     pub problems: BTreeMap<String, FrontProblem>,
+    /// Suspicions (`Report.review`) from `packages/front-check`, kept strictly separate from `problems`.
+    #[serde(default)]
+    pub review: BTreeMap<String, FrontProblem>,
     pub meta: BTreeMap<String, StateMeta>,
     pub baselines: BTreeMap<String, ViewBaseline>,
     pub skipped: Vec<FrontSkipped>,
@@ -526,6 +529,14 @@ impl FrontMap {
     /// Count open problems across the whole project (statuses other than `Fixed` and `Kept`).
     pub fn open_problem_count(&self) -> usize {
         self.problems
+            .values()
+            .filter(|p| !matches!(p.status, FrontProblemStatus::Fixed | FrontProblemStatus::Kept))
+            .count()
+    }
+
+    /// Count open review suspicions across the whole project (kept separate from `open_problem_count`).
+    pub fn open_review_count(&self) -> usize {
+        self.review
             .values()
             .filter(|p| !matches!(p.status, FrontProblemStatus::Fixed | FrontProblemStatus::Kept))
             .count()
