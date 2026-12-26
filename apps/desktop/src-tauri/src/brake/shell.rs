@@ -4,7 +4,7 @@
 //! shell: what cannot be known from the text (a variable from outside, the output of a program) stays marked as unknown.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A `$` that the shell leaves alone: it stood in single quotes or after a backslash.
 const LITERAL: char = '\u{1}';
@@ -817,23 +817,40 @@ impl<'a> Lexer<'a> {
 
 
 /// What the variables hold as far as the text tells. A `for` gives one variable several values.
+/// Variables in `guessed` hold an assumed value (such as `$TMPDIR`) whose exact runtime path the brake does not know.
 #[derive(Clone, Debug, Default)]
-pub struct Vars(HashMap<String, Vec<String>>);
+pub struct Vars {
+    values: HashMap<String, Vec<String>>,
+    guessed: HashSet<String>,
+}
 
 impl Vars {
     pub fn set(&mut self, name: &str, values: Vec<String>) {
-        self.0.insert(name.to_string(), values);
+        self.guessed.remove(name);
+        self.values.insert(name.to_string(), values);
+    }
+
+    /// Sets an assumed value whose exact runtime string is not known for certain (e.g. `$TMPDIR` or `mktemp`).
+    pub fn set_guessed(&mut self, name: &str, values: Vec<String>) {
+        self.guessed.insert(name.to_string());
+        self.values.insert(name.to_string(), values);
     }
 
     /// The value, when there is just one.
     pub fn one(&self, name: &str) -> Option<&str> {
-        self.0.get(name).filter(|v| v.len() == 1).map(|v| v[0].as_str())
+        self.values.get(name).filter(|v| v.len() == 1).map(|v| v[0].as_str())
     }
 
     /// Every value `word` can have; the parts nobody knows are `UNKNOWN`. `sub` tells what a substitution prints.
     pub fn expand(&self, word: &str, sub: &dyn Fn(usize) -> Option<String>) -> Vec<String> {
+        self.expand_exact(word, &|i| sub(i).map(|s| (s, true))).0
+    }
+
+    /// Like `expand`, and also reports whether every variable and substitution used in `word` was known for certain.
+    pub fn expand_exact(&self, word: &str, sub: &dyn Fn(usize) -> Option<(String, bool)>) -> (Vec<String>, bool) {
         let chars: Vec<char> = word.chars().collect();
         let mut done = vec![String::new()];
+        let mut exact = true;
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
@@ -843,9 +860,22 @@ impl Vars {
                 SUB => {
                     let number = chars.get(i).map(|c| (*c as u32).wrapping_sub(SUB_BASE) as usize);
                     i += 1;
-                    vec![number.and_then(sub).unwrap_or_else(|| UNKNOWN.into())]
+                    match number.and_then(sub) {
+                        Some((text, ok)) => {
+                            exact &= ok;
+                            vec![text]
+                        }
+                        None => {
+                            exact = false;
+                            vec![UNKNOWN.into()]
+                        }
+                    }
                 }
-                '$' => self.variable(&chars, &mut i, sub),
+                '$' => {
+                    let (vals, ok) = self.variable(&chars, &mut i, sub);
+                    exact &= ok;
+                    vals
+                }
                 _ => vec![c.into()],
             };
             if let [one] = values.as_slice() {
@@ -856,16 +886,17 @@ impl Vars {
                 let all = done.len() * values.len();
                 done = done.iter().flat_map(|text| values.iter().map(move |v| format!("{text}{v}"))).take(MOST).collect();
                 if all > MOST {
+                    exact = false;
                     done.push(UNKNOWN.into());
                 }
             }
         }
-        done
+        (done, exact)
     }
 
-    fn variable(&self, chars: &[char], i: &mut usize, sub: &dyn Fn(usize) -> Option<String>) -> Vec<String> {
+    fn variable(&self, chars: &[char], i: &mut usize, sub: &dyn Fn(usize) -> Option<(String, bool)>) -> (Vec<String>, bool) {
         let name_at = |from: usize| -> String { chars[from.min(chars.len())..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect() };
-        let unknown = || vec![UNKNOWN.to_string()];
+        let unknown = || (vec![UNKNOWN.to_string()], false);
         match chars.get(*i) {
             Some('{') => {
                 let (mut depth, mut end) = (1, *i + 1);
@@ -883,16 +914,17 @@ impl Vars {
                 let name = name_at(*i + 1);
                 let rest: String = chars[(*i + 1 + name.chars().count()).min(end)..end].iter().collect();
                 *i = end + 1;
-                let known = self.0.get(&name).cloned();
+                let known = self.values.get(&name).cloned();
+                let certain = !self.guessed.contains(&name);
                 let default = rest.strip_prefix(":-").or_else(|| rest.strip_prefix(":=")).or_else(|| rest.strip_prefix('-'));
                 match (known, default) {
-                    (Some(values), Some(_)) => values,
-                    (Some(values), None) if rest.is_empty() || rest.starts_with(":?") || rest.starts_with('?') => values,
+                    (Some(values), Some(_)) => (values, certain),
+                    (Some(values), None) if rest.is_empty() || rest.starts_with(":?") || rest.starts_with('?') => (values, certain),
                     // It may be set outside, so the default is one of two answers.
                     (None, Some(default)) => {
-                        let mut values = self.expand(default, sub);
+                        let (mut values, _) = self.expand_exact(default, sub);
                         values.push(UNKNOWN.into());
-                        values
+                        (values, false)
                     }
                     _ => unknown(),
                 }
@@ -905,13 +937,16 @@ impl Vars {
                     name = name_at(*i + 1);
                     *i += 1 + name.chars().count();
                 }
-                self.0.get(&name).cloned().unwrap_or_else(unknown)
+                match self.values.get(&name).cloned() {
+                    Some(values) => (values, !self.guessed.contains(&name)),
+                    None => unknown(),
+                }
             }
             Some(c) if c.is_ascii_digit() || "@*#?!$-".contains(*c) => {
                 *i += 1;
                 unknown()
             }
-            _ => vec!["$".into()],
+            _ => (vec!["$".into()], true),
         }
     }
 }

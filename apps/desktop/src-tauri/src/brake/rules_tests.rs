@@ -133,6 +133,27 @@ fn files_outside_the_project_go_to_the_trash() {
 }
 
 #[test]
+fn uncertain_variable_paths_refuse_without_a_ready_trash_command() {
+    // A path inside $TMPDIR is still allowed.
+    passes(&["rm -rf \"$TMPDIR/foo\""]);
+    // A path depending on a guessed or unknown variable is refused without fabricating a wrong trash command.
+    for cmd in [
+        "rmdir \"${TMPDIR}cos\"",
+        "X=\"${TMPDIR}cos\"; rmdir \"$X\"",
+        "export X=\"${TMPDIR}cos\"; rmdir \"$X\"",
+        "D=$(mktemp -d) && rmdir \"$D/..\"",
+        "rm -rf \"${UNKNOWN_DIR:-/etc/hosts}\"",
+    ] {
+        let Some(Stop::Refuse(why)) = run(cmd) else { panic!("{cmd}") };
+        assert!(!why.contains("/usr/bin/trash"), "{cmd}: {why}");
+        assert!(!why.contains("scratchcos") && !why.contains("tmpcos"), "{cmd}: {why}");
+    }
+    // A path built from a variable the brake knows for certain still gets the ready trash command.
+    let Some(Stop::Refuse(why)) = run("rm -rf \"$HOME/Documents/photos\"") else { panic!() };
+    assert!(why.contains("/usr/bin/trash '") && why.contains("Documents/photos'"), "{why}");
+}
+
+#[test]
 fn other_ways_to_write_it_are_the_same_command() {
     refuses(&[
         "sudo rm -rf ~/Documents",

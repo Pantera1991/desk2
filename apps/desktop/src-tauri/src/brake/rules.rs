@@ -4,6 +4,7 @@ use super::shell::{self, Cmd, Dialect, Item, UNKNOWN, Vars};
 use super::target::{self, Folder, Place, Remotes, Repo};
 use super::{Hit, Kind, Stop, Word};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Services that take a request of the person's own account and show it to nobody else. Sending there is no question; what
@@ -48,9 +49,9 @@ pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {
         vars.set(name, vec![value.display().to_string()]);
     }
     for name in ["TMPDIR", "TEMP", "TMP"] {
-        vars.set(name, vec![run.scratch()]);
+        vars.set_guessed(name, vec![run.scratch()]);
     }
-    run.walk(text, dialect, &mut Scope { cwd: Some(place.cwd.clone()), vars, on: On::Here }, 0);
+    run.walk(text, dialect, &mut Scope { cwd: Some(place.cwd.clone()), cwd_exact: true, vars, on: On::Here }, 0);
     run.end()
 }
 
@@ -66,6 +67,7 @@ enum On {
 #[derive(Clone)]
 struct Scope {
     cwd: Option<PathBuf>,
+    cwd_exact: bool,
     vars: Vars,
     on: On,
 }
@@ -73,8 +75,8 @@ struct Scope {
 struct Run<'a> {
     place: &'a Place,
     hits: Vec<Hit>,
-    /// Files outside the project a command would delete.
-    outside: Vec<String>,
+    /// Files outside the project a command would delete, and whether the path is known for certain.
+    outside: Vec<(String, bool)>,
     /// A whole folder would go, and the text does not tell which.
     unknown: bool,
     refuse: Option<String>,
@@ -97,8 +99,10 @@ struct Around<'a> {
     input: Option<&'a str>,
     /// The words of the command before it in the pipe.
     before: &'a [String],
-    /// `NAME=value` in front of it.
-    env: Vec<(String, String)>,
+    /// `NAME=value` in front of it, with whether the value depended on an uncertain variable.
+    env: Vec<(String, String, bool)>,
+    /// Expanded words of this command that depended on an uncertain variable or substitution.
+    uncertain: HashSet<String>,
     /// The unexpanded words and the commands inside them, to see the names of secrets.
     raw: String,
     depth: usize,
@@ -312,11 +316,16 @@ impl Run<'_> {
             return Some(Stop::Refuse(text));
         }
         if let Some(trash) = self.place.trash.filter(|_| !self.outside.is_empty()) {
-            let commands: Vec<String> = self.outside.iter().take(10).map(|path| trash.command(path)).collect();
-            return Some(Stop::Refuse(format!(
-                "Desk's safety brake: this would permanently delete something outside the project, or the whole project. Nothing was deleted. Move it to the Trash instead, where the owner can get it back:\n{}\nThe Trash still takes up disk space; do not empty it.",
-                commands.join("\n")
-            )));
+            let all_exact = self.outside.iter().all(|(_, exact)| *exact);
+            return Some(Stop::Refuse(if all_exact {
+                let commands: Vec<String> = self.outside.iter().take(10).map(|(path, _)| trash.command(path)).collect();
+                format!(
+                    "Desk's safety brake: this would permanently delete something outside the project, or the whole project. Nothing was deleted. Move it to the Trash instead, where the owner can get it back:\n{}\nThe Trash still takes up disk space; do not empty it.",
+                    commands.join("\n")
+                )
+            } else {
+                "Desk's safety brake: this would permanently delete something outside the project, or the whole project. Nothing was deleted. Move it to the Trash instead, where the owner can get it back. The Trash still takes up disk space; do not empty it.".into()
+            }));
         }
         if self.unknown {
             let how = self.place.trash.map(|t| format!(" or, outside the project, move it to the Trash: {}", t.command("<full path>"))).unwrap_or_default();
@@ -324,8 +333,9 @@ impl Run<'_> {
                 "Desk's safety brake: this deletes a whole folder, and the command does not show which one. Nothing was deleted. Run it again with the full path written out{how}"
             )));
         }
-        for path in std::mem::take(&mut self.outside) {
-            self.hit(Kind::Delete, tr!("Trwałe usunięcie z tego komputera", "Delete for good from this computer"), path);
+        for (path, exact) in std::mem::take(&mut self.outside) {
+            let target = if exact { path } else { UNKNOWN.into() };
+            self.hit(Kind::Delete, tr!("Trwałe usunięcie z tego komputera", "Delete for good from this computer"), target);
         }
         // Beside a known command there may stand nothing that changes what it does. A release may have several commands;
         // anything else is allowed once, so it has to be there once.
@@ -406,17 +416,29 @@ impl Run<'_> {
     fn cmd(&mut self, cmd: &Cmd, dialect: Dialect, scope: &mut Scope, before: &[String], depth: usize) -> Vec<String> {
         let here = scope.clone();
         let print = |i: usize| cmd.subs.get(i).and_then(|sub| self.printed(sub, dialect, &here));
-        let mut words: Vec<Vec<String>> = cmd.words.iter().map(|w| here.vars.expand(w, &print)).collect();
-        let files: Vec<String> = cmd.writes.iter().flat_map(|w| here.vars.expand(w, &print)).collect();
+        let expanded: Vec<(Vec<String>, bool)> = cmd.words.iter().map(|w| here.vars.expand_exact(w, &print)).collect();
+        let mut uncertain: HashSet<String> = HashSet::new();
+        for (vals, exact) in &expanded {
+            if !exact {
+                uncertain.extend(vals.iter().cloned());
+            }
+        }
+        let mut words: Vec<Vec<String>> = expanded.into_iter().map(|(vals, _)| vals).collect();
+        let files: Vec<String> = cmd.writes.iter().flat_map(|w| here.vars.expand_exact(w, &print).0).collect();
         for file in files {
             self.guard(&file, scope);
         }
         if words.first().is_some_and(|w| matches!(w[0].as_str(), "for" | "select" | "foreach")) && words.get(2).is_some_and(|w| w[0] == "in") {
             let mut values: Vec<String> = words.split_off(3).into_iter().flatten().collect();
+            let guessed = values.is_empty() || values.iter().any(|v| uncertain.contains(v));
             if values.is_empty() {
                 values.push(UNKNOWN.into());
             }
-            scope.vars.set(&words[1][0], values);
+            if guessed {
+                scope.vars.set_guessed(&words[1][0], values);
+            } else {
+                scope.vars.set(&words[1][0], values);
+            }
             self.others = true;
             return Vec::new();
         }
@@ -433,7 +455,7 @@ impl Run<'_> {
         for turn in 0..turns {
             self.count += 1;
             let of_turn: Vec<String> = words.iter().map(|w| w[turn.min(w.len() - 1)].clone()).collect();
-            let around = Around { piped: cmd.piped, input: cmd.input.as_deref(), before: if cmd.piped { before } else { &[] }, env: Vec::new(), raw: raw.clone(), depth };
+            let around = Around { piped: cmd.piped, input: cmd.input.as_deref(), before: if cmd.piped { before } else { &[] }, env: Vec::new(), uncertain: uncertain.clone(), raw: raw.clone(), depth };
             let known = self.known;
             self.simple(of_turn.clone(), around, dialect, scope);
             self.others |= depth > 0 || !cmd.writes.is_empty() || (self.known == known && !Self::harmless(&of_turn, cmd));
@@ -442,25 +464,30 @@ impl Run<'_> {
         last
     }
 
-    /// What a substitution prints, when that is plain to see.
-    fn printed(&self, sub: &str, dialect: Dialect, scope: &Scope) -> Option<String> {
+    /// What a substitution prints, when that is plain to see, and whether the string is exact.
+    fn printed(&self, sub: &str, dialect: Dialect, scope: &Scope) -> Option<(String, bool)> {
         let items = shell::parse(sub, dialect);
         let [Item::Cmd(cmd)] = items.as_slice() else { return None };
-        let words: Vec<String> = cmd.words.iter().map(|w| scope.vars.expand(w, &|_| None).swap_remove(0)).collect();
+        let mut exact = true;
+        let words: Vec<String> = cmd.words.iter().map(|w| {
+            let (mut vals, ok) = scope.vars.expand_exact(w, &|_| None);
+            exact &= ok;
+            vals.swap_remove(0)
+        }).collect();
         let last = words.last()?;
         let cwd = scope.cwd.as_deref();
-        let text = match program(words.first()?).as_str() {
-            "pwd" => cwd?.display().to_string(),
-            "mktemp" => format!("{}/mktemp", self.scratch()),
-            "echo" => words[1..].join(" "),
-            "printf" if words.len() == 3 && words[1] == "%s" => last.clone(),
-            "realpath" | "readlink" => last.clone(),
-            "dirname" => Path::new(last).parent()?.display().to_string(),
-            "basename" if words.len() == 2 => Path::new(last).file_name()?.to_str()?.to_string(),
-            "git" if words[1..] == ["rev-parse", "--show-toplevel"] => Repo::find(cwd?, &self.place.home)?.top.display().to_string(),
+        let (text, exact) = match program(words.first()?).as_str() {
+            "pwd" => (cwd?.display().to_string(), scope.cwd_exact),
+            "mktemp" => (format!("{}/mktemp", self.scratch()), false),
+            "echo" => (words[1..].join(" "), exact),
+            "printf" if words.len() == 3 && words[1] == "%s" => (last.clone(), exact),
+            "realpath" | "readlink" => (last.clone(), exact),
+            "dirname" => (Path::new(last).parent()?.display().to_string(), exact),
+            "basename" if words.len() == 2 => (Path::new(last).file_name()?.to_str()?.to_string(), exact),
+            "git" if words[1..] == ["rev-parse", "--show-toplevel"] => (Repo::find(cwd?, &self.place.home)?.top.display().to_string(), scope.cwd_exact),
             _ => return None,
         };
-        Some(text)
+        Some((text, exact))
     }
 
     /// The files of the brake are not for agents.
@@ -487,14 +514,19 @@ impl Run<'_> {
             }
             // PowerShell: `$name = value`; there the name was a variable and is lost, so its value stays unknown.
             let Some((name, value)) = first.split_once('=').filter(|(n, _)| is_name(n.trim_end_matches('+'))) else { break };
+            let guessed = name.ends_with('+') || around.uncertain.contains(first);
             let value = if name.ends_with('+') { UNKNOWN.to_string() } else { value.to_string() };
             let name = name.trim_end_matches('+').to_string();
-            around.env.push((name, value));
+            around.env.push((name, value, guessed));
             words.remove(0);
         }
         if words.is_empty() {
-            for (name, value) in around.env {
-                scope.vars.set(&name, vec![value]);
+            for (name, value, guessed) in around.env {
+                if guessed {
+                    scope.vars.set_guessed(&name, vec![value]);
+                } else {
+                    scope.vars.set(&name, vec![value]);
+                }
             }
             return;
         }
@@ -550,25 +582,38 @@ impl Run<'_> {
                 return true;
             }
             "export" | "local" | "declare" | "typeset" | "readonly" => {
-                for (name, value) in args.iter().filter_map(|a| a.split_once('=')).filter(|(n, _)| is_name(n)) {
-                    scope.vars.set(name, vec![value.into()]);
+                for arg in args {
+                    if let Some((name, value)) = arg.split_once('=').filter(|(n, _)| is_name(n)) {
+                        if around.uncertain.contains(arg) {
+                            scope.vars.set_guessed(name, vec![value.into()]);
+                        } else {
+                            scope.vars.set(name, vec![value.into()]);
+                        }
+                    }
                 }
                 return true;
             }
             "read" | "mapfile" | "readarray" | "unset" => {
-                args.iter().filter(|a| is_name(a)).for_each(|a| scope.vars.set(a, vec![UNKNOWN.into()]));
+                args.iter().filter(|a| is_name(a)).for_each(|a| scope.vars.set_guessed(a, vec![UNKNOWN.into()]));
                 return true;
             }
             "cd" | "pushd" | "chdir" | "set-location" | "sl" => {
                 let to = free(args, &[]).first().map_or("~", |w| w).to_string();
+                let to_exact = !around.uncertain.contains(&to) && (Path::new(&to).is_absolute() || to.starts_with('~') || scope.cwd_exact);
                 scope.cwd = if to == "-" { None } else { self.place.path(&to, scope.cwd.as_deref()) };
+                scope.cwd_exact = scope.cwd.is_some() && to_exact;
                 if let Some(cwd) = &scope.cwd {
-                    scope.vars.set("PWD", vec![cwd.display().to_string()]);
+                    if scope.cwd_exact {
+                        scope.vars.set("PWD", vec![cwd.display().to_string()]);
+                    } else {
+                        scope.vars.set_guessed("PWD", vec![cwd.display().to_string()]);
+                    }
                 }
                 return true;
             }
             "popd" => {
                 scope.cwd = None;
+                scope.cwd_exact = false;
                 return true;
             }
             "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => {
@@ -599,7 +644,7 @@ impl Run<'_> {
                 }
                 let text = args[at + 1..].join(" ");
                 let text = if text.is_empty() { around.input.unwrap_or_default().to_string() } else { text };
-                let mut there = Scope { cwd: None, vars: Vars::default(), on: On::Server(name) };
+                let mut there = Scope { cwd: None, cwd_exact: false, vars: Vars::default(), on: On::Server(name) };
                 there.vars.set("HOME", vec!["~".into()]);
                 self.walk(&text, Dialect::Posix, &mut there, depth);
                 return true;
@@ -610,9 +655,9 @@ impl Run<'_> {
                 // The container, then the command in it.
                 let Some(start) = words.get(at + 1).and_then(|name| args.iter().position(|a| a == name)).map(|i| i + 1) else { return true };
                 let rest = args[start..].iter().skip_while(|a| *a == "--").cloned().collect();
-                let inner = Around { piped: around.piped, input: around.input, before: around.before, env: Vec::new(), raw: std::mem::take(&mut around.raw), depth };
+                let inner = Around { piped: around.piped, input: around.input, before: around.before, env: Vec::new(), uncertain: HashSet::new(), raw: std::mem::take(&mut around.raw), depth };
                 if around.depth < DEEPEST {
-                    self.simple(rest, inner, Dialect::Posix, &mut Scope { cwd: None, vars: Vars::default(), on: On::Container });
+                    self.simple(rest, inner, Dialect::Posix, &mut Scope { cwd: None, cwd_exact: false, vars: Vars::default(), on: On::Container });
                 }
                 return true;
             }
@@ -675,7 +720,7 @@ impl Run<'_> {
         {
             first.truncate(at);
         }
-        let inner = Around { piped: around.piped, input: around.input, before: around.before, env: around.env.clone(), raw: around.raw.clone(), depth: around.depth + 1 };
+        let inner = Around { piped: around.piped, input: around.input, before: around.before, env: around.env.clone(), uncertain: around.uncertain.clone(), raw: around.raw.clone(), depth: around.depth + 1 };
         self.simple(words, inner, dialect, scope);
     }
 
@@ -752,25 +797,28 @@ impl Run<'_> {
         if paths.is_empty() && powershell && around.piped {
             paths = given(around.before);
         }
-        for word in paths.iter().flat_map(|w| shell::braces(w)) {
-            let folder = match &scope.on {
-                On::Container => continue,
-                On::Here => self.place.folder(&word, scope.cwd.as_deref()),
-                On::Server(server) => {
-                    let again = ["/tmp/", "/var/tmp/", "node_modules", "/dist/", "/build/", "/target/", "/.cache/", "__pycache__"].iter().any(|t| word.contains(t)) && !word.contains("..");
-                    if !again {
-                        self.hit(Kind::Delete, tr!("Trwałe usunięcie na serwerze", "Delete for good on a server"), format!("{server}: {word}"));
+        for raw_word in &paths {
+            let word_exact = !around.uncertain.contains(raw_word) && (Path::new(raw_word).is_absolute() || raw_word.starts_with('~') || scope.cwd_exact);
+            for word in shell::braces(raw_word) {
+                let folder = match &scope.on {
+                    On::Container => continue,
+                    On::Here => self.place.folder(&word, scope.cwd.as_deref()),
+                    On::Server(server) => {
+                        let again = ["/tmp/", "/var/tmp/", "node_modules", "/dist/", "/build/", "/target/", "/.cache/", "__pycache__"].iter().any(|t| word.contains(t)) && !word.contains("..");
+                        if !again {
+                            self.hit(Kind::Delete, tr!("Trwałe usunięcie na serwerze", "Delete for good on a server"), format!("{server}: {word}"));
+                        }
+                        continue;
                     }
-                    continue;
+                };
+                let path = self.place.path(&word, scope.cwd.as_deref()).map_or_else(|| word.clone(), |p| p.display().to_string());
+                match folder {
+                    Folder::Own => {}
+                    Folder::Trash => self.hit(Kind::Delete, tr!("Opróżnienie Kosza", "Empty the Trash"), path),
+                    Folder::Unknown => self.unknown |= whole,
+                    Folder::Foreign if path.contains(UNKNOWN) => self.unknown = true,
+                    Folder::Foreign => self.outside.push((path, word_exact)),
                 }
-            };
-            let path = self.place.path(&word, scope.cwd.as_deref()).map_or_else(|| word.clone(), |p| p.display().to_string());
-            match folder {
-                Folder::Own => {}
-                Folder::Trash => self.hit(Kind::Delete, tr!("Opróżnienie Kosza", "Empty the Trash"), path),
-                Folder::Unknown => self.unknown |= whole,
-                Folder::Foreign if path.contains(UNKNOWN) => self.unknown = true,
-                Folder::Foreign => self.outside.push(path),
             }
         }
     }
@@ -783,7 +831,7 @@ impl Run<'_> {
         let (before, rest) = args.split_at(at);
         let Some((verb, rest)) = rest.split_first() else { return };
         // From the front of the command, or exported before it.
-        let env = |name: &str| around.env.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str()).or_else(|| scope.vars.one(name));
+        let env = |name: &str| around.env.iter().find(|(n, _, _)| n == name).map(|(_, v, _)| v.as_str()).or_else(|| scope.vars.one(name));
         // As git does: every `-C` from where the one before led, and the repository from there. A work tree says nothing about it.
         let mut dir = scope.cwd.clone();
         for to in before.iter().zip(before.iter().skip(1)).filter(|(a, _)| *a == "-C").map(|(_, to)| to) {
@@ -896,7 +944,7 @@ impl Run<'_> {
         let by_address = words.iter().skip(2).find_map(|w| w.split_once("://")).map(|(_, rest)| rest.splitn(4, '/').take(3).collect::<Vec<_>>().join("/")).filter(|r| r.matches('/').count() == 2);
         let named = by_address
             .or_else(|| value(args, &["-R", "--repo"]).map(String::from))
-            .or_else(|| around.env.iter().find(|(n, _)| n == "GH_REPO").map(|(_, v)| v.clone()))
+            .or_else(|| around.env.iter().find(|(n, _, _)| n == "GH_REPO").map(|(_, v, _)| v.clone()))
             .or_else(|| scope.vars.one("GH_REPO").map(String::from));
         if let Some(repo) = named {
             let short = repo.split_once("://").map_or(repo.as_str(), |(_, r)| r);
