@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  AppWindow,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -34,9 +35,11 @@ import {
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
 import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
+import { ExtensionAskBar, ExtensionButtons, ExtensionPanel } from "@/components/links/BrowserExtensions";
 import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles";
 import { LoginBar } from "@/components/links/LoginBar";
 import { PageFailed } from "@/components/links/PageFailed";
+import { useBrowserExtensions } from "@/lib/browserExtensions";
 import { DESK_SESSION, isBotSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { usePageStage } from "@/lib/pageStage";
@@ -170,8 +173,11 @@ export function BrowserView() {
 
   // Import modal (BrowserOS-style profile importer for all installed Chromium browsers)
   const [showImport, setShowImport] = useState(false);
-  /** The choice of a profile stands in place of the page. */
-  const [picking, setPicking] = useState(false);
+  /** The choice of a profile or the list of extensions stands in place of the page. */
+  const [panel, setPanel] = useState<"profile" | "extensions" | null>(null);
+  const togglePanel = (which: "profile" | "extensions") => setPanel((cur) => (cur === which ? null : which));
+  /** The built-in browser has its own extensions, so the button of the Chromium window is not called that. */
+  const ownExtensions = Boolean(useBrowserExtensions().data?.available);
   const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
@@ -196,7 +202,7 @@ export function BrowserView() {
   usePageStage(
     "browser",
     () => stageRef.current,
-    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport && !picking,
+    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport && !panel,
   );
 
   // Keep address bar synced with active tab URL when user is not editing it.
@@ -885,10 +891,11 @@ export function BrowserView() {
             }
             title={tr("Otwórz tę sesję w natywnym oknie Chromium (pełne konto Google i rozszerzenia)")}
           >
-            <Puzzle size={12} />
-            <span>{importedProfileId ? tr("Otwórz okno") : tr("Rozszerzenia")}</span>
+            {ownExtensions ? <AppWindow size={12} /> : <Puzzle size={12} />}
+            <span>{importedProfileId || ownExtensions ? tr("Otwórz okno") : tr("Rozszerzenia")}</span>
           </button>
-          {!importedProfileId && <ProfileButton session={snapshot.activeSession} tab={activeTab} open={picking} onToggle={() => setPicking((on) => !on)} className="br-icon-btn" />}
+          {!importedProfileId && <ExtensionButtons tab={activeTab} open={panel === "extensions"} onToggle={() => togglePanel("extensions")} className="br-icon-btn" />}
+          {!importedProfileId && <ProfileButton session={snapshot.activeSession} tab={activeTab} open={panel === "profile"} onToggle={() => togglePanel("profile")} className="br-icon-btn" />}
           <button
             type="button"
             className="br-icon-btn"
@@ -973,6 +980,7 @@ export function BrowserView() {
       )}
 
       {!importedProfileId && <LoginBar tabs={snapshot.tabs} active={activeTab} />}
+      {!importedProfileId && <ExtensionAskBar tab={activeTab} />}
 
       {/* Main viewport stage — native WKWebView / WebView2 for Desk & bot sessions; native Chromium dashboard for imported profiles */}
       <div className="br-stage" ref={stageRef}>
@@ -1086,8 +1094,10 @@ export function BrowserView() {
               )}
             </div>
           </div>
-        ) : picking ? (
-          <ProfilePanel session={snapshot.activeSession} tab={activeTab} onClose={() => setPicking(false)} />
+        ) : panel === "profile" ? (
+          <ProfilePanel session={snapshot.activeSession} tab={activeTab} onClose={() => setPanel(null)} />
+        ) : panel === "extensions" ? (
+          <ExtensionPanel tab={activeTab} onClose={() => setPanel(null)} />
         ) : !activeTab ? (
           <BrowserStart session={snapshot.activeSession} onOpen={(target) => void handleNewTab(target)} />
         ) : activeTab.failed ? (

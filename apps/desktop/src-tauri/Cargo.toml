@@ -22,6 +22,10 @@ name = "browser_sign_in"
 harness = false
 
 [[test]]
+name = "browser_extensions"
+harness = false
+
+[[test]]
 name = "browser_focus"
 harness = false
 
@@ -132,8 +136,9 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 objc2-vision = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSPanel", "NSScreen", "NSColor", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "NSSpellChecker", "NSBitmapImageRep", "NSImageRep", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSFileManager", "NSEnumerator", "NSSet", "NSDate", "NSHTTPCookie", "NSUUID", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSPanel", "NSScreen", "NSColor", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "NSSpellChecker", "NSBitmapImageRep", "NSImageRep", "NSImage", "NSPopover", "objc2-core-graphics"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKWebExtension", "WKWebExtensionAction", "WKWebExtensionContext", "WKWebExtensionController", "WKWebExtensionControllerConfiguration", "WKWebExtensionControllerDelegate", "WKWebExtensionDataRecord", "WKWebExtensionDataType", "WKWebExtensionMatchPattern", "WKWebExtensionMessagePort", "WKWebExtensionPermission", "WKWebExtensionTab", "WKWebExtensionTabConfiguration", "WKWebExtensionWindow", "WKWebExtensionWindowConfiguration", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSFileManager", "NSEnumerator", "NSSet", "NSDate", "NSHTTPCookie", "NSUUID", "NSTimer", "block2"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 

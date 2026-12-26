@@ -12,6 +12,8 @@ export interface NativeTab {
   failed?: boolean;
   /** An agent works in this tab now. */
   agent?: boolean;
+  /** Extensions work on this page. */
+  extended?: boolean;
   zoom: number;
 }
 export interface NativeBrowserSnapshot {

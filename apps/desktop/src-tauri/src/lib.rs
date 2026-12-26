@@ -69,6 +69,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod native;
+pub mod browser_extensions;
 pub mod browser_tool;
 pub mod native_browser;
 pub mod stage;
@@ -4437,6 +4438,15 @@ pub fn run() {
             agent_browser::bring::browser_profiles,
             agent_browser::bring::browser_profile_use,
             agent_browser::bring::browser_sign_out,
+            browser_extensions::browser_extensions,
+            browser_extensions::browser_extension_add,
+            browser_extensions::browser_extension_set,
+            browser_extensions::browser_extension_remove,
+            browser_extensions::browser_extension_retry,
+            browser_extensions::browser_extension_folder,
+            browser_extensions::browser_extension_popup,
+            browser_extensions::browser_extension_answer,
+            browser_extensions::browser_extension_open,
             native_browser::native_browser_state,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
@@ -5266,6 +5276,15 @@ mod acl_tests {
             "browser_profiles",
             "browser_profile_use",
             "browser_sign_out",
+            "browser_extensions",
+            "browser_extension_add",
+            "browser_extension_set",
+            "browser_extension_remove",
+            "browser_extension_retry",
+            "browser_extension_folder",
+            "browser_extension_popup",
+            "browser_extension_answer",
+            "browser_extension_open",
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",

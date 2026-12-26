@@ -41,6 +41,8 @@ pub struct NativeTab {
     pub failed: bool,
     /// An agent works in this tab now.
     pub agent: bool,
+    /// Extensions work on this page.
+    pub extended: bool,
     pub zoom: f64,
 }
 
@@ -87,6 +89,14 @@ struct TabRecord {
     awake_until: Option<Instant>,
     /// True while the background timer for `awake_until` (and occlusion override) is running.
     awake_task: bool,
+    /// An agent opened it, or a page that an agent opened. Stays so for good.
+    by_agent: bool,
+    /// Extensions work on this page (browser_extensions.rs).
+    extended: bool,
+    /// The page belongs to this extension: its vault, for example. Agents never see it.
+    extension: Option<String>,
+    /// Still blank: it waits until the extensions run.
+    held: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,6 +122,18 @@ impl ManagerState {
     }
     fn active(&self, session: &str) -> Option<&TabRecord> {
         self.find(self.active_tab_by_session.get(session)?)
+    }
+    fn tab(&self, t: &TabRecord) -> Tab {
+        Tab {
+            id: t.id.clone(),
+            url: t.url.clone(),
+            title: t.title.clone(),
+            page: t.page,
+            loading: t.loading,
+            failed: t.failed,
+            opener: t.opener.clone(),
+            current: self.active_tab_by_session.get(&t.session_id) == Some(&t.id),
+        }
     }
     /// The tab the person sees.
     fn on_screen(&self) -> Option<&TabRecord> {
@@ -288,7 +310,7 @@ fn open_external_url(url: &str) {
 /// The signature of the Safari on this Mac, which has the same engine: sites turn away old and
 /// unknown browsers (Google refuses to sign in).
 #[cfg(target_os = "macos")]
-fn user_agent() -> &'static str {
+pub(crate) fn user_agent() -> &'static str {
     static AGENT: OnceLock<String> = OnceLock::new();
     AGENT.get_or_init(|| {
         let version = mac::safari_version().unwrap_or_else(|| "26.0".into());
@@ -314,6 +336,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
             loading: t.loading,
             failed: t.failed,
             agent: t.awake_until.is_some(),
+            extended: t.extended,
             zoom: t.zoom,
         })
         .collect();
@@ -329,6 +352,8 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
 fn emit_snapshot(app: &AppHandle) -> NativeBrowserSnapshot {
     let snap = snapshot_locked(&lock());
     let _ = app.emit_to("main", EVENT_STATE, snap.clone());
+    #[cfg(target_os = "macos")]
+    crate::browser_extensions::tabs_changed(app);
     snap
 }
 
@@ -399,20 +424,66 @@ struct NewTab<'a> {
     scripted: bool,
 }
 
-/// What WebKit gives for a window that a page opens. A page made from it has its `window.opener`.
-#[cfg(target_os = "macos")]
-type FromPage = mac::WindowConfig;
-#[cfg(not(target_os = "macos"))]
-type FromPage = std::convert::Infallible;
+/// What a new page is made from.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Made {
+    /// Nothing special.
+    Plain,
+    /// The same tab gets a new page, because extensions can be given to a page only when it is made.
+    Again(String),
+    /// What WebKit gives for a window that a page opens. A page made from it has its `window.opener`, and the engine
+    /// itself loads the address once the page is handed over to it.
+    #[cfg(target_os = "macos")]
+    FromPage(mac::WindowConfig),
+    /// A page of the extension with this id.
+    #[cfg(target_os = "macos")]
+    OfExtension(String, mac::WindowConfig),
+}
+
+/// Whose a new page is, and what can work on it.
+struct Kind {
+    by_agent: bool,
+    extended: bool,
+    extension: Option<String>,
+}
+
+impl Kind {
+    fn of(made: &Made, new: &NewTab) -> Self {
+        let before = |id: Option<&str>| id.and_then(|id| lock().find(id).cloned()).unwrap_or_default();
+        let plain = |by_agent: bool| {
+            let extended = crate::browser_extensions::supported() && (!by_agent || crate::browser_extensions::agents_have_them());
+            Self { by_agent, extended, extension: None }
+        };
+        match made {
+            Made::Plain => plain(new.agent),
+            Made::Again(id) => plain(before(Some(id)).by_agent),
+            // WebKit makes both pages the same way, so the new one is like the one that opens it.
+            #[cfg(target_os = "macos")]
+            Made::FromPage(_) => {
+                let opener = before(new.opener.as_deref());
+                Self { by_agent: opener.by_agent, extended: opener.extended, extension: opener.extension }
+            }
+            #[cfg(target_os = "macos")]
+            Made::OfExtension(id, _) => Self { by_agent: false, extended: true, extension: Some(id.clone()) },
+        }
+    }
+}
 
 fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     let url = normalize_url_or_search(new.url)?;
-    open_tab(app, new, url, None)
+    open_tab(app, new, url, Made::Plain)
 }
 
-/// With `from_page` the engine itself loads `url`, once the new page is handed over to it.
-fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>) -> Result<String, String> {
+fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String, String> {
     let blank = url.scheme() == "about";
+    let kind = Kind::of(&made, &new);
+    #[cfg(target_os = "macos")]
+    let from_page = matches!(made, Made::FromPage(_));
+    #[cfg(not(target_os = "macos"))]
+    let from_page = false;
+    let of_web = matches!(made, Made::Plain | Made::Again(_));
+    // Extensions do not work on a page that was there before them, so the first page waits.
+    let held = of_web && !blank && kind.extended && crate::browser_extensions::starting(app);
     let session = sanitize_session_id(Some(new.session));
     let window = app
         .get_window("main")
@@ -422,9 +493,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
         let mut st = lock();
         let n = st.next_id;
         st.next_id = st.next_id.saturating_add(1);
-        let tab_id = format!("t{n}");
         let label = format!("desk-browser-tab-{n}");
-        st.tabs.push(TabRecord {
+        let tab_id = if let Made::Again(id) = &made { id.clone() } else { format!("t{n}") };
+        let record = TabRecord {
             id: tab_id.clone(),
             label: label.clone(),
             session_id: session.clone(),
@@ -437,8 +508,19 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             opener: new.opener.clone(),
             scripted: new.scripted,
             awake_until: new.agent.then(|| Instant::now() + AWAKE),
+            by_agent: kind.by_agent,
+            extended: kind.extended,
+            extension: kind.extension.clone(),
+            held,
             ..Default::default()
-        });
+        };
+        match st.find_mut(&tab_id) {
+            // The tab stays where it is, and an agent goes on working in it.
+            Some(tab) => {
+                *tab = TabRecord { title: tab.title.clone(), page: tab.page, awake_until: tab.awake_until, awake_task: tab.awake_task, ..record };
+            }
+            None => st.tabs.push(record),
+        }
         if new.activate || !st.active_tab_by_session.contains_key(&session) {
             st.active_tab_by_session.insert(session.clone(), tab_id.clone());
         }
@@ -456,7 +538,9 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     let tab_id_file = tab_id.clone();
     let session_file = session.clone();
 
-    let first = if from_page.is_some() { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
+    let later = held.then(|| url.clone());
+    let first = if from_page || held { Url::parse("about:blank").map_err(|e| e.to_string())? } else { url };
+    let extended = kind.extended;
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(first))
         // Never activate the app or steal focus on creation (wry defaults to focused: true).
         // Explicit user opens/activations focus the tab below via `focus_tab`.
@@ -467,7 +551,8 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
         .disable_drag_drop_handler()
         // Frames ask here too (ads, consent windows), so the address of the tab is not taken from it.
         .on_navigation(move |u| {
-            if is_allowed_in_webview(u) {
+            // WebKit itself says which pages of an extension a site may show in a frame.
+            if is_allowed_in_webview(u) || (extended && u.scheme() == crate::browser_extensions::SCHEME) {
                 true
             } else {
                 if should_open_externally(u) {
@@ -553,7 +638,12 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     #[cfg(target_os = "macos")]
     {
         builder = builder.user_agent(user_agent());
-        if let Some(config) = from_page {
+        let config = match made {
+            Made::FromPage(config) | Made::OfExtension(_, config) => Some(config),
+            _ if extended => crate::browser_extensions::configuration(app, store_id_for_session(&session)),
+            _ => None,
+        };
+        if let Some(config) = config {
             builder = builder.with_webview_configuration(config.into_inner());
         }
     }
@@ -561,7 +651,6 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     // On a Mac `mac::watch_windows` answers instead.
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = from_page;
         let (app, session, opener) = (app.clone(), session.clone(), tab_id.clone());
         builder = builder.on_new_window(move |target_url, _features| {
             if matches!(target_url.scheme(), "http" | "https") {
@@ -603,10 +692,17 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
     #[cfg(target_os = "macos")]
-    mac::watch_windows(app, &child, &tab_id);
+    {
+        mac::watch_windows(app, &child, &tab_id);
+        if extended {
+            crate::browser_extensions::opened(app, &child, &tab_id);
+        }
+    }
 
     apply_places(app);
-    if !blank {
+    if let Some(url) = later {
+        load_later(app, &tab_id, url);
+    } else if !blank {
         watch_load(app, &tab_id);
     }
     let opener_label = new.opener.as_deref().and_then(|id| lock().find(id).map(|t| t.label.clone()));
@@ -617,6 +713,26 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
     }
     emit_snapshot(app);
     Ok(tab_id)
+}
+
+/// Opens `url` in a tab that is `held`, once the extensions run. Late ones do not keep the page away.
+fn load_later(app: &AppHandle, tab_id: &str, url: Url) {
+    let (app, id) = (app.clone(), tab_id.to_string());
+    std::thread::spawn(move || {
+        crate::browser_extensions::wait_for_start(Duration::from_secs(5));
+        let label = {
+            let mut st = lock();
+            // The person may have typed another address meanwhile.
+            let Some(tab) = st.find_mut(&id).filter(|t| t.held) else { return };
+            tab.held = false;
+            tab.label.clone()
+        };
+        // Tauri loads nothing for "about:blank", so this is the first page of the tab and "back" leads nowhere.
+        if let Some(view) = app.get_webview(&label) {
+            let _ = view.navigate(url);
+            watch_load(&app, &id);
+        }
+    });
 }
 
 fn focus_tab(page: &tauri::Webview) {
@@ -703,6 +819,7 @@ fn go(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), String> {
         tab.loading = true;
         tab.failed = false;
         tab.asked = true;
+        tab.held = false;
         tab.label.clone()
     };
     app.get_webview(&label)
@@ -752,6 +869,69 @@ pub fn reload_session(app: &AppHandle, session: &str) {
     emit_snapshot(app);
 }
 
+// ── For the extensions (browser_extensions.rs) ──────────────────────────────
+
+/// The pages with extensions, and the one of them that the person looks at.
+#[cfg(target_os = "macos")]
+pub(crate) fn extended_tabs() -> (Vec<Tab>, Option<String>) {
+    let st = lock();
+    let current = st.active(&st.active_session).filter(|t| t.extended).map(|t| t.id.clone());
+    (st.tabs.iter().filter(|t| t.extended).map(|t| st.tab(t)).collect(), current)
+}
+
+/// The extension that a page belongs to.
+#[cfg(target_os = "macos")]
+pub(crate) fn extension_of(tab_id: &str) -> Option<String> {
+    lock().find(tab_id)?.extension.clone()
+}
+
+/// Pages that agents opened get extensions, or lose them. Such a page loads again, because WebKit decides this
+/// only when a page is made.
+pub(crate) fn extend_agent_tabs(app: &AppHandle, on: bool) {
+    let other: Vec<TabRecord> = lock().tabs.iter().filter(|t| t.by_agent && t.extended != on && t.extension.is_none()).cloned().collect();
+    for old in other {
+        let Ok(url) = Url::parse(&old.url) else { continue };
+        #[cfg(target_os = "macos")]
+        {
+            mac::cancel_open_panels(app, &old.id);
+            crate::browser_extensions::closed(app, &old.id);
+        }
+        let new = NewTab { session: &old.session_id, url: &old.url, activate: false, foreground: false, agent: old.awake_until.is_some(), opener: old.opener.clone(), scripted: old.scripted };
+        // When the new page cannot be made, the tab closes: a page with the wrong extensions must not stay.
+        let _ = open_tab(app, new, url, Made::Again(old.id.clone()));
+        #[cfg(target_os = "macos")]
+        {
+            // On its own line: the lock must be free before the main thread is asked.
+            let awake = lock().find(&old.id).filter(|t| t.awake_task).map(|t| t.label.clone());
+            if let Some(label) = awake {
+                mac::watch_occlusion(app, &label, false);
+            }
+        }
+        if let Some(view) = app.get_webview(&old.label) {
+            let _ = view.close();
+        }
+        apply_places(app);
+        emit_snapshot(app);
+    }
+}
+
+/// An extension opens a page of the web, or with `own` one of its own. On the main thread the tab is there at once.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_for_extension(app: &AppHandle, url: &str, own: Option<(String, WindowConfig)>, front: bool) -> Result<String, String> {
+    let session = lock().active_session.clone();
+    let new = NewTab { session: &session, url, activate: front, foreground: front, agent: false, opener: None, scripted: false };
+    match own {
+        Some((id, config)) => open_tab(app, new, Url::parse(url).map_err(|e| e.to_string())?, Made::OfExtension(id, config)),
+        None => open_tab_internal(app, new),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn close_extension_tabs(app: &AppHandle, extension: &str) {
+    let own: Vec<String> = lock().tabs.iter().filter(|t| t.extension.as_deref() == Some(extension)).map(|t| t.id.clone()).collect();
+    own.iter().for_each(|id| close(app, id));
+}
+
 // ── For the agents (browser_tool.rs) ────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -768,21 +948,8 @@ pub(crate) struct Tab {
 
 pub(crate) fn tabs(session: &str) -> Vec<Tab> {
     let st = lock();
-    let current = st.active_tab_by_session.get(session);
-    st.tabs
-        .iter()
-        .filter(|t| t.session_id == session)
-        .map(|t| Tab {
-            id: t.id.clone(),
-            url: t.url.clone(),
-            title: t.title.clone(),
-            page: t.page,
-            loading: t.loading,
-            failed: t.failed,
-            opener: t.opener.clone(),
-            current: current == Some(&t.id),
-        })
-        .collect()
+    // An extension's own page can be an open vault.
+    st.tabs.iter().filter(|t| t.session_id == session && t.extension.is_none()).map(|t| st.tab(t)).collect()
 }
 
 /// A tab of `session` without changing which session is on screen.
@@ -834,7 +1001,10 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
         removed
     };
     #[cfg(target_os = "macos")]
-    mac::cancel_open_panels(app, tab_id);
+    {
+        mac::cancel_open_panels(app, tab_id);
+        crate::browser_extensions::closed(app, tab_id);
+    }
     if let Some(wv) = app.get_webview(&removed.label) {
         let _ = wv.close();
     }
@@ -903,8 +1073,14 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
             }
             tokio::time::sleep(left).await;
         }
+        // Not the label from before: `extend_agent_tabs` gives a tab a new page.
         #[cfg(target_os = "macos")]
-        mac::watch_occlusion(&app, &label, true);
+        {
+            let label = lock().find(&id).map(|t| t.label.clone());
+            if let Some(label) = label {
+                mac::watch_occlusion(&app, &label, true);
+            }
+        }
         apply_places(&app);
         emit_snapshot(&app);
     });
@@ -927,6 +1103,8 @@ pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use mac::{OpenPanelDriver, OpenPanelRequest, set_open_panel_driver};
+#[cfg(target_os = "macos")]
+pub(crate) use mac::WindowConfig;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -1219,10 +1397,13 @@ mod mac {
         .unwrap_or(false)
     }
 
-    /// The `WKWebViewConfiguration` of a window that a page opens.
+    /// The `WKWebViewConfiguration` of a window that a page opens, or of a page with extensions.
     pub struct WindowConfig(Retained<AnyObject>);
 
     impl WindowConfig {
+        pub fn new(config: Retained<AnyObject>) -> Self {
+            Self(config)
+        }
         pub fn into_inner<T: Message>(self) -> Retained<T> {
             // SAFETY: Tauri asks for its type of the same class, which this always is.
             unsafe { Retained::cast_unchecked(self.0) }
@@ -1377,7 +1558,7 @@ mod mac {
             (t.session_id.clone(), t.awake_until.is_some())
         };
         let new = NewTab { session: &session, url: address, activate: true, foreground: false, agent, opener: Some(tab.into()), scripted };
-        let id = open_tab(app, new, url, Some(config)).ok()?;
+        let id = open_tab(app, new, url, Made::FromPage(config)).ok()?;
         let label = lock().find(&id)?.label.clone();
         let (tx, rx) = mpsc::channel();
         // On the main thread Tauri runs this at once.
@@ -1695,6 +1876,13 @@ pub fn native_browser_navigate(
     tab_id: String,
     url: String,
 ) -> Result<NativeBrowserSnapshot, String> {
+    let own = lock().find(&tab_id).filter(|t| t.extension.is_some()).map(|t| t.session_id.clone());
+    if let Some(session) = own {
+        // The page of an extension is made for it alone: a site gets a page of its own.
+        open_tab_internal(&app, NewTab { session: &session, url: &url, activate: true, foreground: true, agent: false, opener: None, scripted: false })?;
+        close(&app, &tab_id);
+        return Ok(emit_snapshot(&app));
+    }
     go(&app, &tab_id, &url)?;
     Ok(emit_snapshot(&app))
 }

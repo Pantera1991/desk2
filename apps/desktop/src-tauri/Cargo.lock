@@ -1365,6 +1365,7 @@ dependencies = [
  "objc2-local-authentication",
  "objc2-user-notifications",
  "objc2-vision",
+ "objc2-web-kit",
  "onetun",
  "percent-encoding",
  "portable-pty",
