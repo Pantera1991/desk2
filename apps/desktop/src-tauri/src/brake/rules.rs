@@ -412,7 +412,10 @@ impl Run<'_> {
             self.guard(&file, scope);
         }
         if words.first().is_some_and(|w| matches!(w[0].as_str(), "for" | "select" | "foreach")) && words.get(2).is_some_and(|w| w[0] == "in") {
-            let values = words.split_off(3).into_iter().flatten().collect();
+            let mut values: Vec<String> = words.split_off(3).into_iter().flatten().collect();
+            if values.is_empty() {
+                values.push(UNKNOWN.into());
+            }
             scope.vars.set(&words[1][0], values);
             self.others = true;
             return Vec::new();

@@ -96,6 +96,7 @@ fn things_of_the_project_may_be_deleted() {
         "D=$(mktemp -d) && cd $D && touch a && rm -rf $D/a \"$D\"",
         "rm -rf ~/scratch/x",
         "for d in a b; do rm -rf \"src/$d\"; done",
+        "for d in; do echo $d; done",
         "find . -name '*.log' -delete",
         "find src -name x | xargs rm -f",
         "rm -rf ~/other/node_modules",
@@ -215,6 +216,15 @@ fn arithmetic_hides_no_command() {
         "echo $((ls # it's\n) ; rm -rf ~/Documents; echo ' )) ')",
         "cat <((rm -rf ~/Documents))",
         "cat =((rm -rf ~/Documents))",
+        // A plain `sh`, here or on a server, may know no arithmetic.
+        "((rm -rf ~/Documents))",
+        "((ls; rm -rf ~/Documents))",
+        "echo $[1; rm -rf ~/Documents ; b ]",
+        "'a'[1; rm -rf ~/Documents ; b ]=x",
+        "1a[1; rm -rf ~/Documents ; b ]=x",
+        "a[1 || rm -rf ~/Documents ]=x",
+        "echo ${x:-<(rm -rf ~/Documents)}",
+        "echo ${x:-=(rm -rf ~/Documents)}",
     ]);
     passes(&[
         "((1<<2)); ls",
@@ -292,6 +302,17 @@ fn the_patterns_of_a_case_close_no_bracket() {
         "echo \"$(case a in a) echo ')';; esac)\" && rm -rf ~/Documents",
         "case ab in (a|b)*) rm -rf ~/Documents;; esac",
         "case $(rm -rf ~/Documents) in a) ls;; esac",
+        // In quotes, or as a name in a loop, it is a word like any other.
+        "'case' x\nrm -rf ~/Documents",
+        "\\case x\nrm -rf ~/Documents",
+        "'case' x in\nls\nrm -rf ~/Documents",
+        "'if' case x in\nrm -rf ~/Documents",
+        "for case in in\nrm -rf ~/Documents",
+        "echo \"$(ca\\\nse a in a) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case a in a) 'esac' ;; b) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case esac in (esac) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(x=(case a in); echo hi)\" && rm -rf ~/Documents",
+        "echo \"$(x+=(a\ncase b in); echo hi)\" && rm -rf ~/Documents",
         // It ends no subshell either, so the folder stays the one of the `cd`.
         "(cd ~; case a in a) rm -rf Documents;; esac)",
     ]);
@@ -316,9 +337,10 @@ fn letters_written_as_numbers_are_read() {
         "zsh -c $'ls\\C-jrm -rf ~/Documents'",
         "$'rm\\0x' -rf ~/Documents",
         "$'r\\m' -rf ~/Documents",
+        "eval $'ls\\0; rm -rf ~/Documents'",
         "$\"rm\" -rf ~/Documents",
     ]);
-    passes(&["printf $'\\e[1mrm -rf ~/Documents\\e[0m\\a\\n'", "printf $'\\U0001F600 \\x{41} \\cA'"]);
+    passes(&["while IFS= read -r -d $'\\0' f; do echo \"$f\"; done < list", "printf $'\\e[1mrm -rf ~/Documents\\e[0m\\a\\n'", "printf $'\\U0001F600 \\x{41} \\cA'"]);
 }
 
 #[test]
