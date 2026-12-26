@@ -267,6 +267,8 @@ export function ProofCard({
   const view = initialView ?? hook.view;
   const [selected, setSelected] = useState<string[]>([]);
   const autoTriggeredFor = useRef<string | null>(null);
+  /** Whether this card slides in: decided once, when its first proof comes. */
+  const freshCardRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     if (!view) return;
@@ -317,7 +319,6 @@ export function ProofCard({
   };
 
   const finishedAt = view.run?.finishedAtMs ?? view.run?.startedAtMs;
-  const freshCardRef = useRef<boolean | null>(null);
   if (freshCardRef.current === null) {
     const recent = typeof finishedAt === "number" && Date.now() - finishedAt < 4000;
     freshCardRef.current = Boolean(inChat && !prefersReducedMotion() && (view.overall === "running" || recent));
