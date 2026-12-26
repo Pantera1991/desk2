@@ -23,7 +23,7 @@ import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
 import { unhideProject } from "@/state/hiddenProjects";
 import { rememberAccount } from "@/lib/lastChoice";
 import { chooseNewSessionAccount, currentClaudeAccount, pickedAccountLayout } from "@/state/accountPick";
-import type { Account, AgentInfo, Bootstrap, Layout, Project, RestoredSession, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
+import type { Account, AgentInfo, Bootstrap, Layout, Project, RestoredSession, SessionInfo, SessionState, SleptSession, TileInfo } from "@desk2/protocol";
 
 export interface OpenOptions {
   model?:string;
@@ -43,6 +43,8 @@ export interface OpenOptions {
   task?: string;
   /** What to call the branch with a result from the cloud. */
   branch?: string;
+  /** This sleeping session wakes up: it gets its number back, and its kept chat stays. */
+  wake?: SleptSession;
 }
 
 export interface AccountAsk {
@@ -553,9 +555,13 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       }
       const nextInstance = reserveNextInstance(
         inFlightInstancesRef.current,
-        qc.getQueryData<SessionInfo[]>(["sessions"]) ?? rawSessionsRef.current,
+        [
+          ...qc.getQueryData<SessionInfo[]>(["sessions"]) ?? rawSessionsRef.current,
+          ...(qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept ?? []).filter((item) => item.slug !== opts.wake?.slug),
+        ],
         path,
         agent,
+        opts.wake?.instance,
       );
       try {
         const slug = await api.openSession(
@@ -569,7 +575,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
           opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
-        forgetTileChat(slug);
+        if (slug !== opts.wake?.slug) forgetTileChat(slug);
         if (opts.view) sessionTileViews.choose(slug, opts.view);
         // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
         const saves: Promise<void>[] = [];

@@ -7,10 +7,11 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { isReport } from "@/lib/childReports";
 import { clearClose, closeFacts, connectRestore, needsQuestion, useClosing, type CloseFacts, type CloseRequest, type CloseView } from "@/lib/closing";
 import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, withConversation, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
-import { applyRemoveProject, belongsToProject, withSlept } from "@/lib/contextMenu";
+import { applyRemoveProject, belongsToProject, withoutSlept, withSlept } from "@/lib/contextMenu";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
+import { whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
@@ -182,7 +183,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     await Promise.all(views.filter((s) => s.manager).map(sleepOne));
     await Promise.all(views.filter((s) => !s.manager).map(sleepOne));
     if (failed.length) {
-      await desk.updateLayout((now) => ({ slept: (now.slept ?? []).filter((s) => !failed.some((f) => f.slug === s.slug)) }));
+      await desk.updateLayout((now) => withoutSlept(now, failed.map((f) => f.slug)));
       for (const { slug } of failed) kept.revive(slug);
       toast(t("close.notSlept", { list: failed.map((f) => f.title).join(", "), e: failed[0].error }));
       return;
@@ -199,6 +200,8 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     toast(req.kind === "project" ? t("close.sleptProject", { name, n: own.length }) : t("close.sleptSession", { name }));
   };
 
+  const sleepNow = (req: CloseRequest) => whileMoving(ownOf(req).map((s) => s.slug), () => sleep(req));
+
   const show = async (r: ClosedRecord, slugs: string[]) => {
     const active = r.active && slugs.includes(r.active) ? r.active : slugs[0];
     if (slugs.length) await desk.restoreSessionTiles([active, ...slugs.filter((s) => s !== active)]);
@@ -214,6 +217,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     toast(t("close.restoring", { name: r.name }));
     const { slugs, elsewhere, failed } = await reopenSessions(r.sessions, {
       live: api.listSessions,
+      asleep: () => (layout?.slept ?? []).map((s) => s.slug),
       reopen: (s, depth, resume, command) => api.reopenSession(s, depth, resume, command),
       place: api.placeSession,
       holder: api.conversationTile,
@@ -273,7 +277,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     if (locked) return clearClose();
     if (request.kind === "session" && request.sleep) {
       clearClose();
-      return run(sleep(request));
+      return run(sleepNow(request));
     }
     const req = whole(request);
     if (needsQuestion(req, factsOf(req)) || sleptOf(req)) setAsked(req);
@@ -296,7 +300,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   return (
     <CloseDialog key={String(asked.kind === "project" && !!asked.remove)} request={asked} name={nameOf(asked)} facts={factsOf(asked)} slept={sleptOf(asked)}
       onHide={() => { clearClose(); run(hide(asked)); }}
-      onSleep={() => { clearClose(); run(sleep(asked)); }}
+      onSleep={() => { clearClose(); run(sleepNow(asked)); }}
       onEnd={() => { clearClose(); run(end(asked)); }}
       onRemove={() => remove(asked)} />
   );

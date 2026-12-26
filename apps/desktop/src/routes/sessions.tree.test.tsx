@@ -10,15 +10,16 @@ import { setPrefs } from "@/state/prefs";
 import { SessionsView } from "./sessions";
 
 const desk = vi.hoisted(() => ({}) as Record<string, any>);
-const chats = vi.hoisted(() => ({ threads: [] as any[] }));
+const chats = vi.hoisted(() => ({ threads: [] as any[], put: [] as string[] }));
+const toast = vi.hoisted(() => vi.fn());
 const background = vi.hoisted(() => ({ rows: {} as Record<string, any>, wakes: {} as Record<string, number> }));
 vi.mock("@/components/BackgroundPanel", () => ({ useSessionBackground: () => ({ rows: background.rows, wakes: background.wakes, panel: null }) }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => desk }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const kept = { open: () => true, carry: () => () => {} };
+  const kept = { open: () => true, revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
   return { useChats: () => ({ store, threads: chats.threads.map((t) => ({ meta: {}, ...t })), kept }) };
 });
 vi.mock("@/lib/sessionOverrides", () => ({ sessionOverrides: (threads: any[]) => new Map(threads.map((t) => [t.slug, t])) }));
@@ -75,6 +76,8 @@ beforeEach(async () => {
   const boot = await api.bootstrap();
   const session = (slug: string, path: string, parent?: string) => ({ slug, path, agent: "claude", instance: 0, view: "chat", parent });
   chats.threads = [];
+  chats.put = [];
+  toast.mockClear();
   background.rows = {};
   Object.assign(desk, {
     home: "/p", layout: { ...boot.layout, keys: {}, lanes: [[]], slept: [], hiddenProjects: [], unread: [] },
@@ -409,5 +412,83 @@ describe("+ of a project", () => {
     expect((document.activeElement as HTMLElement).dataset.view).toBe("term");
     await pick("term");
     expect(opened()).toEqual([["/p/one", "term"]]);
+  });
+});
+
+describe("waking up", () => {
+  const slept = (slug: string, instance: number, more = {}) => ({ slug, path: "/p/two", agent: "claude", instance, account: "claude-default", sessionId: null, ...more });
+  const left = () => desk.layout.slept.map((s: any) => s.slug);
+  const start = async (list: any[]) => {
+    desk.layout = { ...desk.layout, slept: list };
+    desk.sessions = desk.sessions.filter((s: any) => s.slug !== "two");
+    desk.updateLayout = vi.fn(async (patch: any) => { desk.layout = { ...desk.layout, ...(typeof patch === "function" ? patch(desk.layout) : patch) }; });
+    vi.spyOn(api, "listSessions").mockResolvedValue([]);
+    await render();
+  };
+  const wake = async (row: string, clicks = 1) => {
+    await act(async () => { $(row).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Obudź")!;
+    await act(async () => { for (let i = 0; i < clicks; i++) button.click(); });
+    await settle();
+  };
+  const ONE = '.se-item-row[data-ctx-slug="s1"]';
+  const PROJECT = '.se-proj[data-ctx-id="/p/two"]';
+
+  it("a session leaves the sleeping ones only after it opened and its chat is back", async () => {
+    await start([slept("s1", 1)]);
+    const seen: unknown[] = [];
+    desk.openProjectSession = vi.fn(async () => { seen.push(left()); return "s1"; });
+    await wake(ONE);
+    expect(seen).toEqual([["s1"]]);
+    expect(chats.put).toEqual(["s1>s1"]);
+    expect(left()).toEqual([]);
+    expect(toast.mock.calls).toEqual([["Obudzono"]]);
+  });
+
+  it("the account question closed without an answer leaves the session asleep and does not say it woke up", async () => {
+    await start([slept("s1", 1, { account: null })]);
+    desk.openProjectSession = vi.fn(async () => "");
+    await wake(ONE);
+    expect(left()).toEqual(["s1"]);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("one session of a project that fails stays asleep, the others wake up, and the person hears which one", async () => {
+    await start([slept("s1", 1), slept("s2", 2), slept("s3", 3)]);
+    desk.layout = { ...desk.layout, titles: { s1: "Koszyk" } };
+    await render();
+    desk.openProjectSession = vi.fn(async (_path: string, _agent: string, opts: any) => {
+      if (desk.openProjectSession.mock.calls.length === 1) throw new Error("tmux");
+      return opts.wake?.slug ?? "x";
+    });
+    await wake(PROJECT);
+    expect(desk.openProjectSession).toHaveBeenCalledTimes(3);
+    expect(left()).toEqual(["s1"]);
+    const said = toast.mock.calls.map(([text]) => text).join("\n");
+    expect(said).toContain("Koszyk");
+    expect(said).toContain("tmux");
+    expect(said).not.toMatch(/^Obudzono$/m);
+  });
+
+  it("two quick clicks open it once", async () => {
+    await start([slept("s1", 1)]);
+    let done = () => {};
+    desk.openProjectSession = vi.fn(() => new Promise((r) => { done = () => r("s1"); }));
+    await wake(ONE, 2);
+    await wake(PROJECT);
+    expect(desk.openProjectSession).toHaveBeenCalledTimes(1);
+    await act(async () => done());
+    await settle();
+    expect(left()).toEqual([]);
+  });
+
+  it("a run gets its command back, and one that an older Desk put to sleep without it stays with an explanation", async () => {
+    await start([slept("s1", 1, { agent: "run", command: "pnpm dev" }), slept("s2", 2, { agent: "run" })]);
+    desk.openProjectSession = vi.fn(async () => "s1");
+    await wake(PROJECT);
+    expect(desk.openProjectSession.mock.calls).toHaveLength(1);
+    expect(desk.openProjectSession.mock.calls[0]).toMatchObject(["/p/two", "run", { command: "pnpm dev" }]);
+    expect(left()).toEqual(["s2"]);
+    expect(toast.mock.calls.map(([text]) => text).join("\n")).toContain("nie zapisała jej polecenia");
   });
 });

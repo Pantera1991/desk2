@@ -610,6 +610,45 @@ describe("ChildReports", () => {
       expect(d.told()[2]).not.toContain("err-5");
     });
 
+    it("still tells of the sessions that ended or ask, while the error of another one repeats", async () => {
+      const d = await mk(["a", "b", "c", "e"]);
+      const fail = async (slug: string, message: string) => {
+        await d.store.send(tileChatId(slug), "popraw");
+        d.emit(slug, { type: "turn_start" });
+        d.emit(slug, { type: "error", message });
+        d.emit(slug, { type: "turn_end", sessionId: `s-${slug}`, interrupted: false });
+      };
+      const round = async (more: () => Promise<unknown> = async () => {}) => {
+        await fail("a", "SameError: boom");
+        await more();
+        await d.settle();
+        d.end("lead");
+      };
+      await round();
+      await round();
+      await round(async () => {
+        await d.work("b", "Koszyk gotowy");
+        await d.store.send(tileChatId("c"), "zadanie");
+        d.emit("c", { type: "permission_request", id: "p1", tool: "Bash", summary: "rm -rf build" });
+        await fail("e", "NewError: first time");
+      });
+      const plan = d.told()[2];
+      expect(plan).toContain("zmień plan");
+      expect(plan).toContain('- b: skończyła. Początek odpowiedzi: "Koszyk gotowy"');
+      expect(plan).toContain('- c: czeka na odpowiedź właściciela. Pyta o: "rm -rf build"');
+      expect(plan).toContain("NewError: first time");
+      expect(plan).toContain("- a: kolejna nieudana próba bez postępu");
+      expect(plan).not.toContain("SameError");
+      await round(async () => {
+        await fail("e", "NewError: first time");
+        await d.work("b", "Stopka gotowa");
+      });
+      const stop = d.told()[3];
+      expect(stop).toContain("Zatrzymaj się teraz: zmiana planu");
+      expect(stop).toContain("Stopka gotowa");
+      expect(stop).not.toMatch(/SameError|NewError/);
+    });
+
     it("does not double-count stagnation or total rounds when a queued report is coalesced before delivery", async () => {
       const d = await mk(["a", "b"]);
       // Keep the lead busy so the first report stays queued and gets taken back when "b" finishes.

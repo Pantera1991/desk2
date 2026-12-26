@@ -27,17 +27,19 @@ import {
   applySleep,
   applyStatus,
   applyUnread,
-  applyWake,
   belongsToProject,
   CONTEXT_STATUSES,
   isDestructiveAction,
   targetFromDataset,
+  toWake,
+  withoutSlept,
   type ContextTarget,
 } from "@/lib/contextMenu";
 import type { Bot } from "@desk2/protocol";
 import { TerminalTile } from "@/components/TerminalTile";
 import { disposeAllLiveTerminals, retainLiveTerminals, setLiveTerminalsDocumentVisible } from "@/lib/liveTerminal";
 import {ChatLauncher,type LaunchChoice} from "@/components/chat/ChatLauncher";
+import { wakeSlept, whileMoving } from "@/lib/wakeSlept";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
@@ -553,7 +555,7 @@ export function SessionsView() {
       if (id === "sleep") {
         const next = applySleep(layout, target, [...sessions, ...hiddenSessions]);
         await updateLayout({ slept: next.layout.slept });
-        for (const slug of next.kill) await killSession(slug);
+        await whileMoving(next.kill, async () => { for (const slug of next.kill) await killSession(slug); });
         if (activeSlug && next.kill.includes(activeSlug)) {
           const sleptNow = new Set(next.kill);
           const nextAwake =
@@ -565,15 +567,23 @@ export function SessionsView() {
         return;
       }
       if (id === "wake") {
-        const next = applyWake(layout, target);
-        await updateLayout({ slept: next.slept });
-        for (const item of next.wake) {
-          // It may get another slug. Its terminal and its chat are two conversations: both go on.
-          const putChat = kept.carry(item.slug);
-          const slug = await openProjectSession(item.path, item.agent, { account: item.account ?? undefined, resume: item.sessionId ?? undefined });
-          if (slug) putChat(slug);
+        const awake = (slugs: string[]) => updateLayout((now) => withoutSlept(now, slugs));
+        // It may get another slug. Its terminal and its chat are two conversations: both go on.
+        const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
+          live: api.listSessions,
+          open: (item) => openProjectSession(item.path, item.agent, {
+            account: item.account ?? undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
+          }),
+          carry: (slug) => kept.carry(slug),
+          show: (slug) => { kept.revive(slug); setActiveSlug(slug); },
+          awake: (slug) => awake([slug]),
+        });
+        const names = (items: { slug: string }[]) => items.map(({ slug }) => model.sessions.find((s) => s.slug === slug)?.title ?? slug).join(", ");
+        if (woken.length) toast(cancelled.length + noCommand.length + failed.length ? t("ctx.wokeSome", { n: woken.length }) : t("ctx.woke"));
+        if (failed.length) toast(t("ctx.notWoke", { list: names(failed.map((f) => f.item)), e: failed[0].error }));
+        if (noCommand.length) {
+          toast(t("ctx.wakeNoCommand", { list: names(noCommand) }), t("ctx.wakeForget"), () => void awake(noCommand.map((s) => s.slug)).catch(fail));
         }
-        toast(t("ctx.woke"));
         return;
       }
       if (id === "unread" || id === "read") {

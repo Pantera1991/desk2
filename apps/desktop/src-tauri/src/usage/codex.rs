@@ -128,15 +128,22 @@ impl Answer {
     }
 }
 
-/// Newest rollout with a `rate_limits` event, and its timestamp (event timestamp if present, else file mtime).
+/// The newest `rate_limits` event of the last rollouts, and its timestamp (event timestamp if present, else file mtime).
+/// A session writes other things too, so the file written last may hold an older reading than another one.
 pub(super) fn rollout(sessions: &Path, now: u64) -> Option<(Vec<Window>, u64)> {
     let mut files = Vec::new();
     collect_rollouts(sessions, 3, &mut files);
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.iter().take(10).find_map(|(written, p)| {
+    let mut newest: Option<(Vec<Window>, u64)> = None;
+    for (written, p) in files.iter().take(10) {
         let file_at = written.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let text = std::fs::read_to_string(p).ok()?;
-        text.lines()
+        // No event is newer than its file: the rest, which can be long, need not be read.
+        if newest.as_ref().is_some_and(|(_, at)| *at > file_at) {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(p) else { continue };
+        let found = text
+            .lines()
             .rev()
             .filter(|l| l.contains("\"rate_limits\""))
             .find_map(|l| {
@@ -148,8 +155,14 @@ pub(super) fn rollout(sessions: &Path, now: u64) -> Option<(Vec<Window>, u64)> {
                     .and_then(iso_seconds)
                     .unwrap_or(file_at);
                 Some((windows, at))
-            })
-    })
+            });
+        if let Some(found) = found
+            && newest.as_ref().is_none_or(|(_, at)| found.1 > *at)
+        {
+            newest = Some(found);
+        }
+    }
+    newest
 }
 
 /// Walk YYYY/MM/DD newest first, collecting rollout files from at most a few days.
@@ -401,6 +414,30 @@ mod tests {
         .unwrap();
         assert!(!blocked.has_any_room());
         assert!(!blocked.has_room("5h", None));
+    }
+
+    #[test]
+    fn newest_event_wins_over_a_file_written_later() {
+        let now = 1_798_000_000;
+        let tmp = tempfile::tempdir().unwrap();
+        let day = tmp.path().join("2026/12/22");
+        std::fs::create_dir_all(&day).unwrap();
+        // `event`: seconds after 10:00 of its reading, `written`: of the last line of the file.
+        let session = |name: &str, used: f64, event: u64, written: u64| {
+            let line = json!({"timestamp": format!("2026-12-22T10:{:02}:{:02}.120Z", event / 60, event % 60), "payload": {"rate_limits": {
+                "primary": {"used_percent": used, "window_minutes": 300, "resets_at": now + 90_000}
+            }}});
+            let path = day.join(name);
+            std::fs::write(&path, format!("{line}\n{{\"type\":\"other\"}}\n")).unwrap();
+            let at = iso_seconds("2026-12-22T10:00:00Z").unwrap() + written;
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + std::time::Duration::from_secs(at)).unwrap();
+        };
+        session("rollout-a.jsonl", 20.0, 60, 900);
+        session("rollout-b.jsonl", 55.0, 600, 601);
+        session("rollout-c.jsonl", 40.0, 300, 300);
+        let (windows, at) = rollout(tmp.path(), now).unwrap();
+        assert_eq!(windows[0].used_percent, 55.0);
+        assert_eq!(Some(at), iso_seconds("2026-12-22T10:10:00Z"));
     }
 
     #[test]

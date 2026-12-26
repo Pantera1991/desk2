@@ -1221,7 +1221,7 @@ fn open_session_selected(
         }
         // Never reuse an existing run session (that would silently drop the second command).
         let existing = app.sessions.list();
-        let chosen = next_free_run_instance(&existing, &path, instance, |cand| {
+        let chosen = next_free_run_instance(&existing, &saved_layout, &path, instance, |cand| {
             let s = tmux::session_slug_for_account(dir, &agent, cand, effective_account.as_deref());
             app.sessions.has(&s)
         })?;
@@ -1545,7 +1545,8 @@ fn reopen_session(
     let account = account.filter(|a| !a.is_empty());
     let own = |a: Option<&str>| a.filter(|a| !a.is_empty() && *a != format!("{agent}-default")).map(str::to_string);
     let tiles = app.tiles(&handle.state::<chat::Chats>());
-    let taken = |n: u32| tiles.iter().any(|t| {
+    let saved = layout::load(&app.layout_path);
+    let taken = |n: u32| saved.sleeps(&path, &agent, n) || tiles.iter().any(|t| {
         t.info.path == path && t.info.agent == agent && t.info.instance == n && own(Some(&t.info.account)) == own(account.as_deref())
     });
     let free = (instance..=instance.saturating_add(64)).find(|n| !taken(*n))
@@ -2605,9 +2606,11 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
 const RUN_AGENT: &str = "run";
 
 /// Picks the first free instance number for a `run` session at or above `requested`
-/// so concurrent launches never silently drop a command.
+/// so concurrent launches never silently drop a command. The numbers of sleeping runs are passed over, except the
+/// requested one: the window asks for it only to wake that run up.
 pub(crate) fn next_free_run_instance(
     existing: &[tmux::SessionInfo],
+    layout: &layout::Layout,
     path: &str,
     requested: u32,
     is_taken: impl Fn(u32) -> bool,
@@ -2619,6 +2622,7 @@ pub(crate) fn next_free_run_instance(
         let used = existing
             .iter()
             .any(|s| s.path == path && s.agent == RUN_AGENT && s.instance == candidate)
+            || (offset > 0 && layout.sleeps(path, RUN_AGENT, candidate))
             || is_taken(candidate);
         if !used {
             return Ok(candidate);
@@ -3490,16 +3494,13 @@ impl mcp::McpHost for DesktopMcpHost {
         if let Some(slug) = open_in_cloud(&self.app, req.place, &req.agent, ask)? {
             return Ok(slug);
         }
-        let mut instance = req.instance;
-        if req.resume.is_none() {
-            let live = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>());
-            while live.iter().map(|tile| &tile.info).any(|s| {
-                s.path == req.project_path && s.agent == req.agent && s.instance == instance
-            }) && instance < 64
-            {
-                instance += 1;
-            }
-        }
+        let live = || -> Vec<tmux::SessionInfo> {
+            self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).into_iter().map(|tile| tile.info).collect()
+        };
+        let saved = layout::load(&self.app.state::<App>().layout_path);
+        // A conversation to go on with may be open in the very session asked for, but never in one that sleeps.
+        let open = if req.resume.is_none() { live() } else { Vec::new() };
+        let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
         let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
@@ -3516,13 +3517,9 @@ impl mcp::McpHost for DesktopMcpHost {
                 let (_, env) = accounts::resolve_env(&env::support_dir(), &env::home(), &req.agent, req.account.as_deref())?;
                 task.splice(..0, flow::host::delegated_arguments(&req.agent, &env::home(), &env, Path::new(&lead.info.path), &req.project_path));
             }
-            let taken = |instance| self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).iter().any(|t| {
-                t.info.path == req.project_path && t.info.agent == req.agent && t.info.instance == instance
-            });
-            while taken(instance) && instance < 64 {
-                instance += 1;
-            }
-            if taken(instance) {
+            let open = live();
+            instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, instance, 64);
+            if chat_mcp::instance_taken(&open, &saved, &req.project_path, &req.agent, instance) {
                 return Err("no free session slot for this agent in the project".into());
             }
         }
@@ -5665,13 +5662,32 @@ mod run_instance_tests {
             sess("/p/app", "claude", 2),
             sess("/p/other", "run", 2),
         ];
-        assert_eq!(next_free_run_instance(&existing, "/p/app", 1, |_| false), Ok(2));
+        let none = layout::Layout::default();
+        assert_eq!(next_free_run_instance(&existing, &none, "/p/app", 1, |_| false), Ok(2));
         assert_eq!(
-            next_free_run_instance(&existing, "/p/app", 1, |n| n == 2),
+            next_free_run_instance(&existing, &none, "/p/app", 1, |n| n == 2),
             Ok(3)
         );
-        assert_eq!(next_free_run_instance(&existing, "/p/app", 5, |_| false), Ok(5));
-        assert_eq!(next_free_run_instance(&existing, "/p/other", 1, |_| false), Ok(1));
+        assert_eq!(next_free_run_instance(&existing, &none, "/p/app", 5, |_| false), Ok(5));
+        assert_eq!(next_free_run_instance(&existing, &none, "/p/other", 1, |_| false), Ok(1));
+    }
+
+    #[test]
+    fn sessions_that_sleep_keep_their_numbers() {
+        let slept = |agent: &str, instance| layout::SleptSession { slug: format!("{agent}-{instance}"), path: "/p/app".into(), agent: agent.into(), instance, ..Default::default() };
+        let layout = layout::Layout { slept: vec![slept("claude", 0), slept("claude", 2), slept("run", 2)], ..Default::default() };
+        let live = vec![sess("/p/app", "claude", 1), sess("/p/app", "run", 1)];
+        // What a Manager, the phone, a workflow and a handoff get.
+        assert_eq!(chat_mcp::free_instance(&live, &layout, "/p/app", "claude", 0, 65), 3);
+        assert_eq!(chat_mcp::free_instance(&live, &layout, "/p/app", "codex", 0, 65), 0);
+        assert_eq!(chat_mcp::free_instance(&live, &layout, "/p/other", "claude", 0, 65), 0);
+        // Going on with a conversation in the session asked for, unless that one sleeps.
+        assert_eq!(chat_mcp::free_instance(&[], &layout, "/p/app", "claude", 1, 64), 1);
+        assert_eq!(chat_mcp::free_instance(&[], &layout, "/p/app", "claude", 2, 64), 3);
+        assert!(chat_mcp::instance_taken(&[], &layout, "/p/app", "claude", 2));
+        // A run asked for by its number wakes up; a new one passes over it.
+        assert_eq!(next_free_run_instance(&live, &layout, "/p/app", 2, |_| false), Ok(2));
+        assert_eq!(next_free_run_instance(&live, &layout, "/p/app", 1, |_| false), Ok(3));
     }
 }
 

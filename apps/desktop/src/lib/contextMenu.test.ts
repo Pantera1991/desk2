@@ -11,7 +11,8 @@ import {
   applySleep,
   applyStatus,
   applyUnread,
-  applyWake,
+  toWake,
+  withoutSlept,
   contextMenuItems,
   isDestructiveAction,
   notificationsAllowed,
@@ -204,11 +205,17 @@ describe("context menu actions", () => {
     expect(timed.layout.slept![0].born).toBe(123_456);
   });
 
-  it("wake removes the slept record so the session can start again", () => {
-    const slept = applySleep(layout(), sessionTarget(), [session("crm-claude-0")]).layout;
-    const next = applyWake(slept, sessionTarget({ live: false, slept: true }));
-    expect(next.slept).toEqual([]);
-    expect(next.wake).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null, sessionId: null }]);
+  it("a run that sleeps keeps its command", () => {
+    const run = { ...session("crm-run"), agent: "run", instance: 2 };
+    const next = applySleep(layout({ runs: { "run#2:/p/crm": "pnpm dev" } }), sessionTarget({ slug: "crm-run" }), [run]);
+    expect(next.layout.slept![0]).toMatchObject({ slug: "crm-run", command: "pnpm dev" });
+  });
+
+  it("wake is about the slept sessions of the target, and takes off the list only those that are open again", () => {
+    const slept = applySleep(layout(), projectTarget(), [session("crm-claude-0"), session("crm-claude-1")]).layout;
+    expect(toWake(slept, projectTarget({ live: false, slept: true })).map((s) => s.slug)).toEqual(["crm-claude-0", "crm-claude-1"]);
+    expect(toWake(slept, sessionTarget({ live: false, slept: true }))).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null, sessionId: null }]);
+    expect(withoutSlept(slept, ["crm-claude-0"]).slept!.map((s) => s.slug)).toEqual(["crm-claude-1"]);
   });
 
   it("marks a target unread and read again", () => {
