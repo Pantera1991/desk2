@@ -14,7 +14,7 @@ Options: `--only <regular expression>`, `--full` (12 combinations instead of 6),
 
 `screens:diff` prints a short list and writes `index.html` with before, after and the difference. The list names a cut-out picture for every change, so an agent can open only those. The same change on many screens is described once. Exit codes: `0` nothing changed, `1` something changed, `2` the check did not succeed.
 
-One pass is 300 states and 1800 pictures. It took 62 to 110 s on a Mac that other programs kept busy and 74 s on a rented machine with 8 slow cores. When the computer has no time left for it, it can take ten minutes. A commit is photographed once, later comparisons use the kept pictures.
+One pass is 300 states and 1800 pictures. It took 62 to 110 s on a Mac that other programs kept busy and 74 to 82 s on a rented machine with 8 slow cores. When the computer has no time left for it, it can take ten minutes. A commit is photographed once, later comparisons use the kept pictures.
 
 You need Google Chrome. The tool starts it without a window and with an empty profile of its own.
 

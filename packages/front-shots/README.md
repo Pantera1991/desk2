@@ -55,10 +55,10 @@ Many views side by side in frames of one big page (each on its own address, so i
 | --- | --- |
 | a picture for each view, 4 pages | 20 |
 | a picture for each view, 8 pages | 23 |
-| a sheet of 4, 8 or 12 frames | 8 to 9 |
+| a sheet of 4, 8, 12 or 24 frames | 8 to 9 |
 | the same without the time for cutting | 12 to 14 |
 
-It is slower because one process draws and packs the whole sheet, and then it has to be unpacked again, while separate pages do this side by side. It is also not faithful: a frame of another process comes into the sheet late, so after the first change of the variant most frames were still blank, even when two pictures in a row were equal. And a sheet has one mouse, one focus and one text cursor, so steps could not run in many frames at once.
+It is slower because one process draws and packs the whole sheet, and then it has to be unpacked again, while separate pages do this side by side. It is also not faithful: a frame of another process comes into the sheet late, so 27 to 30 of the 144 views were wrong, many of them blank or half drawn, even when two pictures in a row were equal. Separate pictures were the same to the byte in every repetition. And a sheet has one mouse, one focus and one text cursor, so steps could not run in many frames at once.
 
 ## Rules
 
