@@ -3,10 +3,16 @@
 
 pub mod cdp;
 pub mod chrome;
+pub mod coverage;
 pub mod discover;
 pub mod launch;
+pub mod map;
+pub mod probe;
 pub mod resources;
+pub mod scripts;
+pub mod snapshot;
 pub mod types;
 
 pub use discover::discover_fronts;
+pub use map::{MapOptions, MapOutcome, map_project};
 pub use types::*;
