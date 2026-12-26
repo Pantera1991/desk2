@@ -70,7 +70,7 @@ class Browser {
   static async open() {
     const child = start(args.chrome, [
       "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${path.join(scratch, "chrome")}`, "--no-first-run",
-      "--no-default-browser-check", "--mute-audio", "--use-mock-keychain", "--password-store=basic", `--window-size=${SIZE.width},${SIZE.height}`, "about:blank",
+      "--no-default-browser-check", "--mute-audio", "--disable-features=MacAppCodeSignClone", "--use-mock-keychain", "--password-store=basic", `--window-size=${SIZE.width},${SIZE.height}`, "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe"] });
     const address = await new Promise((resolve, reject) => {
       let said = "";
