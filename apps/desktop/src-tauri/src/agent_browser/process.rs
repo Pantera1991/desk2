@@ -59,6 +59,9 @@ fn command_with_mode(
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-mode",
+            // On macOS Chrome copies its whole bundle at every start and a hidden one leaves the copy behind.
+            // Chrome reads only the last flag of this name: add further features to this list, comma separated.
+            "--disable-features=MacAppCodeSignClone",
         ]);
     if headless {
         cmd.args([
@@ -626,6 +629,24 @@ mod tests {
             .collect();
         assert!(copy_args.iter().any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND"));
         assert!(copy_args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:9"));
+    }
+
+    #[test]
+    fn every_launch_keeps_chrome_from_leaving_copies_of_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let browser = Browser {
+            name: "Chrome",
+            path: root.path().join("Google Chrome.app"),
+        };
+        for cmd in [
+            command(&browser, root.path(), "Default", None),
+            copy_command(&browser, root.path(), 43111),
+            read_command(&browser, root.path(), 43112),
+        ] {
+            let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            let off: Vec<&String> = args.iter().filter(|a| a.starts_with("--disable-features=")).collect();
+            assert_eq!(off, ["--disable-features=MacAppCodeSignClone"], "Chrome reads only the last one: {args:?}");
+        }
     }
 
     #[test]

@@ -20,11 +20,11 @@ export function Icon({ d, size = 20, color = C.text, width = 1.75, fill }: { d: 
   );
 }
 
-/** 0 to 1 again and again while `on`; still where the phone asks for less movement. */
+/** 0 to 1 again and again while `on`; still where the phone asks for less movement or sits in the background. */
 function useLoop(on: boolean, duration: number, back?: boolean): Animated.Value {
-  const { reducedMotion } = useTheme();
+  const { reducedMotion, appActive = true } = useTheme();
   const [value] = useState(() => new Animated.Value(0));
-  const runs = on && !reducedMotion;
+  const runs = on && !reducedMotion && appActive;
   useEffect(() => {
     if (!runs) return;
     const to = (toValue: number, time: number) => Animated.timing(value, { toValue, duration: time, easing: back ? Easing.inOut(Easing.ease) : Easing.linear, useNativeDriver: true });
