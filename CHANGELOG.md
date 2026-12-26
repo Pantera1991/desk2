@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - A session of Mistral Vibe or another agent from the catalog shows its chat, where a delegated task goes, and not an empty terminal.
+- In its conversation a bot that works with Mistral Vibe, OpenCode or another agent from the catalog can call you when you ask it to. Before, only bots with Claude, Codex or Gemini could.
 
 ## [2.0.14] - 2026-12-26
 
