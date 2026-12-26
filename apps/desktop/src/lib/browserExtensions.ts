@@ -122,7 +122,9 @@ async function run(busy: string, command: string, args: Record<string, unknown>)
 }
 
 export const browserExtensions = {
-  add: (path: string, everywhere: boolean) => run(path, "browser_extension_add", { path, everywhere }),
+  /** `shown` is what the person read before saying yes; nothing more is allowed. */
+  add: (shown: FoundExtension, everywhere: boolean) =>
+    run(shown.path, "browser_extension_add", { path: shown.path, everywhere, agreed: { permissions: shown.permissions, sites: shown.sites } }),
   set: (id: string, wish: Partial<Pick<AddedExtension, "enabled" | "pinned" | "agentPages">>) => run(id, "browser_extension_set", { id, wish }),
   remove: (id: string) => run(id, "browser_extension_remove", { id }),
   retry: (id: string) => run(id, "browser_extension_retry", { id }),

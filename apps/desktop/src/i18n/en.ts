@@ -212,7 +212,7 @@ export const en: Record<MessageKey, string> = {
   "link.ext": "Extensions",
   "link.extHint": "Desk uses the Safari extensions of the apps installed on this Mac.",
   "link.extUpdates": "The App Store updates them together with their app.",
-  "link.extAway": "An agent opened this page, so the extension does not work here.",
+  "link.extAway": "This page belongs to an agent, so the extension does not work here.",
   "link.extMissing": "Passwords. Not on this Mac yet.",
   "link.extMissingHint": "Once installed, the extension shows up here by itself. You do not have to turn it on in Safari.",
   "link.extStore": "Show in the App Store",

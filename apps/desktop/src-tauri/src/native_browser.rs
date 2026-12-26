@@ -46,6 +46,13 @@ pub struct NativeTab {
     pub zoom: f64,
 }
 
+impl TabRecord {
+    /// WebKit does not load a page of an extension in a tab of the web. Should it ever, the address tells.
+    fn hidden_from_agents(&self) -> bool {
+        self.extension.is_some() || Url::parse(&self.url).is_ok_and(|u| u.scheme() == crate::browser_extensions::SCHEME)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeBrowserSnapshot {
@@ -89,7 +96,7 @@ struct TabRecord {
     awake_until: Option<Instant>,
     /// True while the background timer for `awake_until` (and occlusion override) is running.
     awake_task: bool,
-    /// An agent opened it, or a page that an agent opened. Stays so for good.
+    /// An agent opened it, or a page that an agent opened, or it is in the browser of a bot. Stays so for good.
     by_agent: bool,
     /// Extensions work on this page (browser_extensions.rs).
     extended: bool,
@@ -455,7 +462,8 @@ impl Kind {
             Self { by_agent, extended, extension: None }
         };
         match made {
-            Made::Plain => plain(new.agent),
+            // Everything in the browser of a bot is there for the bot.
+            Made::Plain => plain(new.agent || new.session.starts_with("bot:")),
             Made::Again(id) => plain(before(Some(id)).by_agent),
             // WebKit makes both pages the same way, so the new one is like the one that opens it.
             #[cfg(target_os = "macos")]
@@ -608,7 +616,7 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String
                     if started {
                         tab.page += 1;
                     }
-                    if matches!(payload.url().scheme(), "http" | "https") {
+                    if matches!(payload.url().scheme(), "http" | "https" | crate::browser_extensions::SCHEME) {
                         tab.url = payload.url().to_string();
                         if started {
                             tab.title = title_from_url(payload.url());
@@ -949,7 +957,7 @@ pub(crate) struct Tab {
 pub(crate) fn tabs(session: &str) -> Vec<Tab> {
     let st = lock();
     // An extension's own page can be an open vault.
-    st.tabs.iter().filter(|t| t.session_id == session && t.extension.is_none()).map(|t| st.tab(t)).collect()
+    st.tabs.iter().filter(|t| t.session_id == session && !t.hidden_from_agents()).map(|t| st.tab(t)).collect()
 }
 
 /// A tab of `session` without changing which session is on screen.
@@ -1014,7 +1022,7 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
 
 /// Run a script and return the text it evaluates to.
 pub(crate) fn evaluate(app: &AppHandle, tab_id: &str, script: String, timeout: Duration) -> Result<String, String> {
-    let label = lock().find(tab_id).filter(|t| t.page > 0).map(|t| t.label.clone()).ok_or("The page is not open yet.")?;
+    let label = lock().find(tab_id).filter(|t| t.page > 0 && !t.hidden_from_agents()).map(|t| t.label.clone()).ok_or("The page is not open yet.")?;
     let wv = app.get_webview(&label).ok_or_else(no_tab)?;
     let (tx, rx) = mpsc::channel();
     wv.eval_with_callback(script, move |out| {
@@ -1090,7 +1098,7 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
 pub(crate) fn picture(app: &AppHandle, tab_id: &str, width: f64) -> Result<Vec<u8>, String> {
     #[cfg(target_os = "macos")]
     {
-        let label = lock().find(tab_id).map(|t| t.label.clone()).ok_or_else(no_tab)?;
+        let label = lock().find(tab_id).filter(|t| !t.hidden_from_agents()).map(|t| t.label.clone()).ok_or_else(no_tab)?;
         mac::picture(app, &label, width)
     }
     #[cfg(not(target_os = "macos"))]

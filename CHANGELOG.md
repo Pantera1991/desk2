@@ -11,6 +11,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
   - What Desk cannot recognize or tie to a session is shown without "Stop", with its folder when that is known. That includes most of what was started before Desk.
   - The output of these is not shown, and an agent in a terminal is not told that you stopped something. Containers and other computers are not seen. On Linux and Windows nothing changes.
+- On macOS 15.4 and later the built-in browser runs Safari extensions, for example Bitwarden. The new "Extensions" button lists those that came with the apps on this Mac; "Load from a folder…" takes an unpacked one. Desk brings none itself.
+  - Before anything is added, Desk shows who signed it and what it will be able to do, and you choose between all pages and a question on every new site. Later requests for more wait for your answer in a strip above the page.
+  - The icon of an extension stands on the bar and opens its own window. In the list you can turn an extension off, hide its icon or remove it together with its data.
+  - Pages opened by agents, and all pages in the browser of a bot, have no extensions until you turn that on, because an agent can read what is on its page. Agents never see the pages of an extension itself, such as an open vault.
+  - Touch ID and other things that need the app of the password manager do not work. Where extensions are available, the button that opens the page in a Chromium window is now called "Open window".
 
 ### Changed
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.

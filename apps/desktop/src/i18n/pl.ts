@@ -212,7 +212,7 @@ export const pl = {
   "link.ext": "Rozszerzenia",
   "link.extHint": "Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.",
   "link.extUpdates": "Aktualizuje je App Store razem z aplikacją.",
-  "link.extAway": "Tę stronę otworzył agent, więc rozszerzenie tu nie działa.",
+  "link.extAway": "To strona agenta, więc rozszerzenie tu nie działa.",
   "link.extMissing": "Hasła. Nie ma go jeszcze na tym Macu.",
   "link.extMissingHint": "Po instalacji rozszerzenie pojawi się tutaj samo. Nie trzeba włączać go w Safari.",
   "link.extStore": "Pokaż w App Store",

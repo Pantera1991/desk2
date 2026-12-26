@@ -74,7 +74,7 @@ it("asks before it adds, and names what else the extension can do", async () => 
   expect(invoke).not.toHaveBeenCalledWith("browser_extension_add", expect.anything());
   answer = { ...answer, found: [], added: [ADDED] };
   await click("Dodaj rozszerzenie");
-  expect(invoke).toHaveBeenLastCalledWith("browser_extension_add", { path: VAULT.path, everywhere: true });
+  expect(invoke).toHaveBeenLastCalledWith("browser_extension_add", { path: VAULT.path, everywhere: true, agreed: { permissions: VAULT.permissions, sites: null } });
   expect(onBar()).toEqual(["Vault", "Rozszerzenia"]);
   expect(host.querySelector(".extension-row small")!.textContent).toBe("Włączone na wszystkich stronach");
 });
@@ -87,7 +87,7 @@ it("says that a folder is not signed, on which sites it works, and keeps the cho
   await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1].click());
   invoke.mockImplementation(async () => { throw "brakuje pliku"; });
   await click("Dodaj rozszerzenie");
-  expect(invoke).toHaveBeenLastCalledWith("browser_extension_add", { path: FOLDER.path, everywhere: false });
+  expect(invoke).toHaveBeenLastCalledWith("browser_extension_add", { path: FOLDER.path, everywhere: false, agreed: { permissions: [], sites: FOLDER.sites } });
   expect(host.querySelector("[role=alert]")!.textContent).toBe("brakuje pliku");
 });
 
@@ -114,7 +114,7 @@ it("opens the popup under its icon, and says why it does not work on a page of a
   await click("Vault");
   expect(invoke).toHaveBeenLastCalledWith("browser_extension_popup", { id: ADDED.id, at: { x: 0, y: 0, width: 0, height: 0 }, width: window.innerWidth });
   await draw({ ...page, extended: false }, false);
-  expect(onBar()[0]).toBe("Vault. Tę stronę otworzył agent, więc rozszerzenie tu nie działa.");
+  expect(onBar()[0]).toBe("Vault. To strona agenta, więc rozszerzenie tu nie działa.");
 });
 
 it("shows what went wrong and tries again", async () => {

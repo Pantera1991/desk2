@@ -27,6 +27,8 @@ pub(crate) const SCHEME: &str = "webkit-extension";
 const EVENT: &str = "browser-extensions";
 /// The one that Desk knows by name: the panel offers it, and says "passwords" and "vault" about it.
 const BITWARDEN: &str = "com.bitwarden.desktop.safari";
+/// Who signs it. Anybody can give an extension the same name.
+const BITWARDEN_TEAM: &str = "LTZ2PFU5D6";
 const BITWARDEN_STORE: &str = "macappstore://apps.apple.com/app/bitwarden/id1352778147";
 const SYSTEM_UPDATE: &str = "x-apple.systempreferences:com.apple.Software-Update-Settings.extension";
 
@@ -145,6 +147,10 @@ fn change_one(id: &str, edit: impl FnOnce(&mut Record)) -> Result<(), String> {
             edit(record);
         }
     })
+}
+
+fn is_bitwarden(id: &str, team: Option<&str>) -> bool {
+    id == BITWARDEN && team == Some(BITWARDEN_TEAM)
 }
 
 /// WebKit gives a page all extensions that run, or none. So a page of an agent has them only when the person
@@ -395,7 +401,7 @@ fn found(path: PathBuf, look: Look) -> Found {
         maker: look.maker,
         signed: look.team.is_some(),
         icon: look.icon,
-        passwords: look.id == BITWARDEN,
+        passwords: is_bitwarden(&look.id, look.team.as_deref()),
         permissions: look.permissions,
         sites: (!look.all_sites).then_some(look.patterns),
     }
@@ -414,7 +420,7 @@ fn added(record: &Record, all: &[Record], icon: Option<String>, error: Option<St
         held_by: if record.enabled && record.agent_pages { held_by.collect() } else { Vec::new() },
         error,
         folder: record.team.is_none(),
-        passwords: record.id == BITWARDEN,
+        passwords: is_bitwarden(&record.id, record.team.as_deref()),
     }
 }
 
@@ -470,11 +476,29 @@ pub(crate) async fn browser_extensions(app: AppHandle) -> Result<Extensions, Str
     tauri::async_runtime::spawn_blocking(move || state(&app)).await.map_err(|e| e.to_string())
 }
 
+/// What the panel showed when the person said yes: the same fields as in `Found`.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Agreed {
+    permissions: Vec<String>,
+    sites: Option<Vec<String>>,
+}
+
+impl Agreed {
+    /// The files may have changed since the panel read them. What they want on top of it is asked about later.
+    fn limit(&self, look: &mut Look) {
+        look.permissions.retain(|p| self.permissions.contains(p));
+        if let Some(sites) = &self.sites {
+            look.patterns.retain(|p| sites.contains(p));
+        }
+    }
+}
+
 /// The person agreed to what the panel said about the extension at `path`.
 #[tauri::command]
-pub(crate) async fn browser_extension_add(app: AppHandle, path: PathBuf, everywhere: bool) -> Result<Extensions, String> {
+pub(crate) async fn browser_extension_add(app: AppHandle, path: PathBuf, everywhere: bool, agreed: Agreed) -> Result<Extensions, String> {
     then_state(app, move |app| {
-        let look = look(app, &path)?;
+        let mut look = look(app, &path)?;
+        agreed.limit(&mut look);
         let record = Record {
             id: look.id,
             path,
@@ -659,7 +683,8 @@ pub mod trial {
         text(block_on(browser_extensions(app.clone())))
     }
     pub fn add(app: &AppHandle, path: &str, everywhere: bool) -> Result<String, String> {
-        text(block_on(browser_extension_add(app.clone(), path.into(), everywhere)))
+        let agreed = Agreed { permissions: look(app, Path::new(path))?.permissions, sites: None };
+        text(block_on(browser_extension_add(app.clone(), path.into(), everywhere, agreed)))
     }
     pub fn set(app: &AppHandle, id: &str, wish: &str) -> Result<String, String> {
         text(block_on(browser_extension_set(app.clone(), id.into(), serde_json::from_str(wish).map_err(|e| e.to_string())?)))
@@ -710,6 +735,26 @@ mod tests {
         let all = [of("a", true, true), of("b", true, false), of("c", false, false)];
         assert_eq!(added(&all[0], &all, None, None).held_by, ["B"]);
         assert!(added(&all[1], &all, None, None).held_by.is_empty());
+    }
+
+    #[test]
+    fn only_the_signed_bitwarden_counts_as_bitwarden() {
+        assert!(is_bitwarden(BITWARDEN, Some(BITWARDEN_TEAM)));
+        assert!(!is_bitwarden(BITWARDEN, Some("ABCDE12345")));
+        assert!(!is_bitwarden(BITWARDEN, None));
+        assert!(!is_bitwarden("folder.1", Some(BITWARDEN_TEAM)));
+    }
+
+    #[test]
+    fn a_yes_covers_only_what_was_shown() {
+        let words = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let now = Look { permissions: words(&["cookies", "storage"]), patterns: words(&["*://*/*", "https://a.example/*"]), ..Default::default() };
+        let mut some = now.clone();
+        Agreed { permissions: words(&["storage", "tabs"]), sites: Some(words(&["https://a.example/*"])) }.limit(&mut some);
+        assert_eq!((some.permissions, some.patterns), (words(&["storage"]), words(&["https://a.example/*"])));
+        let mut all = now.clone();
+        Agreed { permissions: now.permissions.clone(), sites: None }.limit(&mut all);
+        assert_eq!((all.permissions, all.patterns), (now.permissions, now.patterns), "all sites were shown as all sites");
     }
 
     #[test]

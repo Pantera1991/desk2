@@ -116,7 +116,7 @@ function Consent({ of, onDone }: { of: FoundExtension; onDone: () => void }) {
       {error && <p className="profile-note" role="alert">{error}</p>}
       <div className="extension-end">
         <button type="button" className="extension-quiet" disabled={!!busy} onClick={onDone}>{t("link.extCancel")}</button>
-        <button type="button" className="profile-use" disabled={!!busy} onClick={() => void extensions.add(of.path, everywhere).then((done) => done && onDone())}>
+        <button type="button" className="profile-use" disabled={!!busy} onClick={() => void extensions.add(of, everywhere).then((done) => done && onDone())}>
           {busy === of.path ? <Loader2 size={14} className="session-browser-spin" /> : t("link.extAdd")}</button>
       </div>
     </section>

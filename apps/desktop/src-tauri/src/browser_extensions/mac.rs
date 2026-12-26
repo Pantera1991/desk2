@@ -406,7 +406,9 @@ define_class!(
             context: &WKWebExtensionContext,
             reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>,
         ) {
-            if to.is_none_or(|to| to.to_string() != "com.bitwarden.desktop") {
+            // Only the real one: it gets back a password that it copied.
+            let real = super::record(&id_of(context)).is_ok_and(|r| super::is_bitwarden(&r.id, r.team.as_deref()));
+            if !real || to.is_none_or(|to| to.to_string() != "com.bitwarden.desktop") {
                 let refused = failed("Desk cannot reach the app of this extension.");
                 return reply.call((null_mut(), Retained::as_ptr(&refused).cast_mut()));
             }

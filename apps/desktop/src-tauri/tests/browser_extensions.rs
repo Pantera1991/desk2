@@ -82,7 +82,8 @@ mod mac {
         let tab = || pages::native_browser_state().active_tab_id.ok_or_else(|| "no tab".to_string());
         match order {
             "open" => pages::native_browser_open_tab(app.clone(), Some(SESSION.into()), Some(rest.into()), Some(true)).map(|_| rest.into()),
-            "go" => pages::native_browser_navigate(app.clone(), tab()?, rest.into()).map(|_| rest.into()),
+            "open-bot" => pages::native_browser_open_tab(app.clone(), Some("bot:trial".into()), Some(rest.into()), Some(true)).map(|_| rest.into()),
+            "go" =>pages::native_browser_navigate(app.clone(), tab()?, rest.into()).map(|_| rest.into()),
             "back" => pages::native_browser_action(app.clone(), tab()?, "back".into()).map(|_| String::new()),
             "agent" => trial::agent_opens(app, SESSION, rest),
             "sees" => Ok(trial::agent_sees(SESSION).join(" ")),
@@ -159,7 +160,7 @@ mod mac {
             r#"{ "manifest_version": 3, "name": "Trial", "version": "1.0", "description": "Marks pages.",
                 "background": { "service_worker": "background.js" },
                 "action": { "default_title": "Trial", "default_popup": "popup.html" },
-                "permissions": ["storage", "tabs"], "host_permissions": ["http://127.0.0.1/*"],
+                "permissions": ["storage", "tabs", "nativeMessaging"], "host_permissions": ["http://127.0.0.1/*"],
                 "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_start" }] }"#,
         );
         file(
@@ -309,6 +310,9 @@ mod mac {
             assert!(start.elapsed() < PATIENCE, "the popup does not know the page.\n{}", app.log.all().join("\n"));
             std::thread::sleep(Duration::from_millis(200));
         }
+        // Another extension cannot pass for Bitwarden, whose copied password Desk would hand back.
+        let pretend = "return await chrome.runtime.sendNativeMessage('com.bitwarden.desktop', { command: 'readFromClipboard' }).then(() => 'answered', () => 'refused');";
+        app.tell(&format!("in-popup {pretend}")).expect("in-popup: refused");
         app.tell("in-popup const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('own.html') }); return String(!!tab);").expect("in-popup: true");
         app.expect("tabs ").expect("/own.html+");
         let seen = app.tell("sees").line("what agents see", |l| l.starts_with("sees: "));
@@ -316,6 +320,29 @@ mod mac {
         // An address typed there gets a page of the web, and the page of the extension is gone.
         app.tell(&format!("go {site}/typed")).expect("/typed extension: true");
         app.expect_last_tabs(&format!("tabs {site}/shop+ {site}/typed+"));
+        // WebKit does not load its page in a tab of the web, where agents could look at it.
+        app.tell("popup").expect("popup: open");
+        let turn = "const active = async () => (await chrome.tabs.query({ active: true, currentWindow: true }))[0]; const { id } = await active(); await chrome.tabs.update(id, { url: chrome.runtime.getURL('own.html') }).catch(() => {}); await new Promise((done) => setTimeout(done, 1000)); return 'shows ' + (await active()).url;";
+        let shows = loop {
+            let line = app.tell(&format!("in-popup {turn}")).line("the popup", |l| l.starts_with("in-popup"));
+            if line.contains("shows") {
+                break line;
+            }
+            assert!(start.elapsed() < PATIENCE, "the popup does not open again.\n{}", app.log.all().join("\n"));
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert_eq!(shows, format!("in-popup: shows {site}/typed"));
+        app.expect_last_tabs(&format!("tabs {site}/shop+ {site}/typed+"));
+        let seen = app.tell("sees").line("what agents see", |l| l.starts_with("sees: "));
+        assert_eq!(seen, format!("sees: {site}/shop {site}/typed"));
+        app.quit();
+    }
+
+    /// Whatever is open in the browser of a bot is there for the bot, also when the person opened it.
+    fn not_in_the_browser_of_a_bot() {
+        let (_home, site, _, mut app) = with_extension("add");
+        app.tell(&format!("open-bot {site}/bot")).expect("/bot extension: false");
+        app.tell("set {\"agentPages\":true}").expect("/bot extension: true");
         app.quit();
     }
 
@@ -394,9 +421,10 @@ mod mac {
         if objc2::runtime::AnyClass::get(c"WKWebExtensionController").is_none() {
             return eprintln!("NOT RUN: this macOS has no extensions (15.4 is the first)");
         }
-        let cases: [(&str, fn()); 5] = [
+        let cases: [(&str, fn()); 6] = [
             ("pages of the person", on_pages_of_the_person),
             ("pages of agents", not_on_pages_of_agents),
+            ("the browser of a bot", not_in_the_browser_of_a_bot),
             ("the popup and a page of its own", popup_and_own_page),
             ("asking on every site", asks_first),
             ("removing", forgets_its_data),
