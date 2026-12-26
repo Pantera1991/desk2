@@ -243,6 +243,8 @@ export const screensEn: Record<string, string> = {
   "Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.": "The safety brake will still ask before it is done.",
   "Desk przepuści: {what} ({targets}), przez 12 godzin.": "Desk will let through: {what} ({targets}), for 12 hours.",
   "Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.": "Desk will let through: {what} ({targets}), once within an hour.",
+  "Po „{option}” Desk przepuści: {what} ({targets}), przez 12 godzin.": "After “{option}” Desk will let through: {what} ({targets}), for 12 hours.",
+  "Po „{option}” Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.": "After “{option}” Desk will let through: {what} ({targets}), once within an hour.",
   "wysłanie": "sending",
   "płatność": "payment",
   "publikacja": "publishing",

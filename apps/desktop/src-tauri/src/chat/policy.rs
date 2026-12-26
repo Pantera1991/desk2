@@ -30,15 +30,16 @@ fn is_vibe(cfg: &Config) -> bool {
     cfg.acp.as_ref().is_some_and(|acp| acp.id == "mistral-vibe")
 }
 
-/// Commands Vibe itself runs without a question. Its own list is longer, and a yes for ever in its terminal adds to it.
-const VIBE_READS: &str = r#"["cat","date","diff","du","echo","file","git diff","git log","git status","grep","head","ls","pwd","rg","stat","tail","uname","wc","whoami"]"#;
+/// Commands Vibe runs without a question: none, and no reader belongs here, not even `echo` or `cat`.
+/// Vibe looks at how a command begins, and 2.25.0 to 2.25.3 let `echo x > file` through that way. Up to 3.1 it also
+/// passes `rg --pre`, which runs a program. Desk starts any version with an "ask" mode, so each command has to ask.
+const VIBE_UNASKED: &str = "[]";
 
 pub(super) fn acp_command<'a>(cmd: &'a mut std::process::Command, cfg: &Config) -> &'a mut std::process::Command {
     cmd.args(cfg.acp.iter().flat_map(|a| a.args.iter()));
     if is_vibe(cfg) {
         // For this start only, whatever its settings allow: a command nobody asks about would pass the safety brake.
-        let reads = if cfg.permission == Permission::Yolo { "[]" } else { VIBE_READS };
-        cmd.env("VIBE_TOOLS__BASH__PERMISSION", "ask").env("VIBE_TOOLS__BASH__ALLOWLIST", reads);
+        cmd.env("VIBE_TOOLS__BASH__PERMISSION", "ask").env("VIBE_TOOLS__BASH__ALLOWLIST", VIBE_UNASKED);
     }
     cmd
 }
@@ -184,6 +185,23 @@ impl AskPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vibe_asks_about_every_command_in_every_mode() {
+        for permission in [Permission::Ask, Permission::Read, Permission::Edit, Permission::Yolo] {
+            let cfg = Config {
+                computer: None, agent: Agent::Acp, program: "vibe-acp".into(), cwd: ".".into(),
+                model: None, effort: None, permission, env: vec![], disabled_mcp: vec![], mcp: Default::default(),
+                acp: Some(super::super::generic::AcpAgent { id: "mistral-vibe".into(), args: vec![] }),
+            };
+            let mut cmd = std::process::Command::new("vibe-acp");
+            acp_command(&mut cmd, &cfg);
+            let env = |name: &str| cmd.get_envs().find(|(key, _)| *key == name)
+                .and_then(|(_, value)| value?.to_str()).unwrap_or_default().to_string();
+            assert_eq!(env("VIBE_TOOLS__BASH__PERMISSION"), "ask", "{permission:?}");
+            let unasked: Vec<String> = serde_json::from_str(&env("VIBE_TOOLS__BASH__ALLOWLIST")).unwrap();
+            assert!(unasked.is_empty(), "{permission:?}: Vibe would run these without a question: {unasked:?}");
+        }
+    }
     #[test]
     fn opencode_must_advertise_the_configured_ask_agent() {
         assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"1.19.3"}})).is_ok());
