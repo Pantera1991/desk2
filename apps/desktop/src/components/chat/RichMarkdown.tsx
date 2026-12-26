@@ -171,6 +171,8 @@ export function rehypeStreamFresh(getSplit: () => { settled: number; wave: numbe
       if (node.type === "element" && ((node.tagName && SKIP_STREAM_TAGS.has(node.tagName)) || hasKatexClass(node))) {
         return;
       }
+      // Keep sibling indices stable when an inline image shares a paragraph so ChatImage never remounts on stream end.
+      const hasInlineImg = node.children.some((c) => c.type === "element" && c.tagName === "img");
       const next: HastNode[] = [];
       for (const child of node.children) {
         if (child.type !== "text" || typeof child.value !== "string" || !child.value.length) {
@@ -182,7 +184,7 @@ export function rehypeStreamFresh(getSplit: () => { settled: number; wave: numbe
         const start = pos;
         const end = start + text.length;
         pos = end;
-        if (end <= settled) {
+        if (hasInlineImg || end <= settled) {
           next.push(child);
           continue;
         }

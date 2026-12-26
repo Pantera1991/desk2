@@ -264,8 +264,17 @@ function Quiet({
   const icon = D[first.kind];
   const everRanRef = useRef(running);
   if (running) everRanRef.current = true;
-  const seenStepKeysRef = useRef<Set<string> | null>(null);
-  if (!seenStepKeysRef.current) seenStepKeysRef.current = new Set(steps.map((s) => s.key));
+  const stepKeysRef = useRef<{ seen: Set<string>; entered: Set<string> } | null>(null);
+  if (!stepKeysRef.current) {
+    stepKeysRef.current = { seen: new Set(steps.map((s) => s.key)), entered: new Set() };
+  } else {
+    for (const s of steps) {
+      if (!stepKeysRef.current.seen.has(s.key)) {
+        stepKeysRef.current.seen.add(s.key);
+        if (motionActive && running) stepKeysRef.current.entered.add(s.key);
+      }
+    }
+  }
 
   if (view === "full") {
     const told = first.output.trim() || (first.kind === "mcp" || first.kind === "other" || first.kind === "denied" ? first.input.trim() : "");
@@ -295,8 +304,7 @@ function Quiet({
       enter={enter}
     >
       {steps.map((step) => {
-        const isFresh = motionActive && running && !seenStepKeysRef.current!.has(step.key);
-        if (isFresh) seenStepKeysRef.current!.add(step.key);
+        const isFresh = stepKeysRef.current!.entered.has(step.key);
         return (
           <div key={step.key} className={isFresh ? "cx-step cx-step-enter" : "cx-step"}>
             <StepText step={step} shimmer={shimmer && activeStep?.key === step.key} />
@@ -559,17 +567,25 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   const tooShort = blocks.some((b) => b.kind === "text" && b.text.trim() === TOO_SHORT);
   const ids = { chatId, turnId };
 
-  // Record keys present on mount for this turnId: old conversations and switched sessions never replay entrances.
+  // Record keys present on mount and lock which later parts entered with motion so hiding/showing a tile
+  // or minimizing/restoring the window never toggles `cx-part-enter` back on or remounts parts.
   const turnKey = `${chatId}:${turnId}`;
-  const mountRef = useRef<{ turnKey: string; initial: Set<string>; wasRunning: boolean } | null>(null);
+  const mountRef = useRef<{ turnKey: string; seen: Set<string>; entered: Set<string>; wasRunning: boolean } | null>(null);
   if (!mountRef.current || mountRef.current.turnKey !== turnKey) {
-    mountRef.current = { turnKey, initial: new Set(parts.map((p) => p.key)), wasRunning: running };
+    mountRef.current = { turnKey, seen: new Set(parts.map((p) => p.key)), entered: new Set(), wasRunning: running };
+  } else {
+    if (running) mountRef.current.wasRunning = true;
+    for (const p of parts) {
+      if (!mountRef.current.seen.has(p.key)) {
+        mountRef.current.seen.add(p.key);
+        if (motionActive && mountRef.current.wasRunning) mountRef.current.entered.add(p.key);
+      }
+    }
   }
-  if (running) mountRef.current.wasRunning = true;
 
   const shimmerKey = activeShimmerKey(parts, running, motionActive);
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
-  const isFreshPart = (key: string) => motionActive && mountRef.current!.wasRunning && !mountRef.current!.initial.has(key);
+  const isFreshPart = (key: string) => mountRef.current!.entered.has(key);
 
   const draw = (part: AnswerPart): ReactNode => {
     const enter = isFreshPart(part.key);
