@@ -54,10 +54,10 @@ internal class CallTts(
           engine.setAudioAttributes(commAttributes)
           engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) {}
-            override fun onDone(utteranceId: String) = onDone(utteranceId)
-            override fun onStop(utteranceId: String, interrupted: Boolean) = onStopped(utteranceId)
+            override fun onDone(utteranceId: String) { this@CallTts.onDone(utteranceId) }
+            override fun onStop(utteranceId: String, interrupted: Boolean) { this@CallTts.onStopped(utteranceId) }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String) = onError(utteranceId)
+            override fun onError(utteranceId: String) { this@CallTts.onError(utteranceId) }
           })
           while (pendingVoiceQueries.isNotEmpty()) {
             pendingVoiceQueries.poll()?.resolve(readVoicesLocked(engine))
