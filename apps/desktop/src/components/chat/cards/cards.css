@@ -4,6 +4,7 @@
   --gt: 13px;
   --gm: 12px;
   container: gk / inline-size;
+  flex: none;
   margin: 8px 0 2px;
   padding: 12px;
   border: 1px solid var(--hairline);
@@ -189,7 +190,7 @@
   touch-action: pan-y;
   border-radius: 6px;
 }
-.gwy svg { display: block; width: 100%; height: auto; }
+.gwy svg { display: block; width: 100%; height: auto; aspect-ratio: 640 / 210; }
 .gwy text { fill: var(--fg-muted); font: 400 11px var(--font-sans); font-variant-numeric: tabular-nums; }
 .gwy .gna { fill: var(--fg); font-size: 12px; font-weight: 500; }
 .gsi { stroke: var(--hairline); }

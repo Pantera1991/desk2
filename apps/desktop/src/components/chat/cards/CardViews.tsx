@@ -237,7 +237,7 @@ export function WykresView({ card }: { card: WykresCard }) {
   const n = card.os.length;
   const padL = 36;
   const padR = 88;
-  const padT = 16;
+  const padT = 24;
   const padB = 24;
   const h = 210;
   const plotW = Math.max(80, width - padL - padR - 8);
@@ -304,7 +304,7 @@ export function WykresView({ card }: { card: WykresCard }) {
         onFocus={() => { if (active === null && n > 0) setActive(n - 1); }}
         onKeyDown={onKeyDown}
       >
-        <svg viewBox={`0 0 ${width} ${h}`} aria-hidden="true">
+        <svg viewBox={`0 0 ${width} ${h}`} width={width} height={h} aria-hidden="true">
           {scale.ticks.map((v) => (
             <g key={v}>
               <line x1={padL} x2={width - padR} y1={yAt(v)} y2={yAt(v)} className="gsi" />
@@ -744,6 +744,9 @@ export function RysunekView({
           ref={svgRef}
           className={`gry${shouldAnimate ? ` rusza${started ? " start" : ""}` : ""}`}
           viewBox={`0 0 ${card.w} ${card.h}`}
+          width={card.w}
+          height={card.h}
+          style={{ aspectRatio: `${card.w} / ${card.h}` }}
           role="img"
           aria-label={card.opis}
           onPointerDown={onPointerDown}
