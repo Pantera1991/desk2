@@ -1,0 +1,63 @@
+// `pnpm --filter @desk2/desktop screens:test`: breaks the page on purpose and checks that this is found, and that nothing else is.
+// It needs Chrome and a built page, so it is not one of the unit tests.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { build, cacheDir, find } from "./lib/build.mjs";
+import { compare } from "./lib/compare.mjs";
+import { shoot } from "./lib/shoot.mjs";
+import { SCENES } from "./scenes/index.mjs";
+
+const work = fs.mkdtempSync(path.join(cacheDir(), "selftest-"));
+const images = path.join(work, "images");
+const scenes = SCENES.filter((s) => ["docker", "skille", "ścieżka: zatrzymanie agenta"].includes(s.id));
+const pass = (dir) => shoot({ dir, scenes, images });
+let page;
+let good;
+
+/** The same page with one more rule at the end of its styles. */
+function spoiled(name, rule) {
+  const dir = path.join(work, name);
+  fs.cpSync(page, dir, { recursive: true });
+  const styles = fs.readdirSync(path.join(dir, "assets")).filter((f) => f.endsWith(".css"));
+  assert.ok(styles.length, "the built page has a style sheet");
+  for (const f of styles) fs.appendFileSync(path.join(dir, "assets", f), `\n${rule}\n`);
+  return dir;
+}
+
+before(async () => {
+  page = await build(find("."));
+  good = await pass(page);
+});
+after(() => fs.rmSync(work, { recursive: true, force: true }));
+
+test("every step can be done and nothing breaks", () => {
+  assert.deepEqual(good.problems, []);
+  assert.deepEqual(good.errors, []);
+  assert.deepEqual(Object.entries(good.states).filter(([, s]) => s.failed).map(([name, s]) => `${name}: ${s.failed}`), []);
+});
+
+test("the same page twice gives the same pictures", async () => {
+  const found = await compare(good, await pass(page), images);
+  assert.deepEqual(found.states.map((s) => s.name), []);
+});
+
+test("a gap that is 3 px too big is found, and only where it is", async () => {
+  const found = await compare(good, await pass(spoiled("gap", ".sk-name{margin-left:3px!important}")), images);
+  const names = found.states.map((s) => s.name);
+  assert.ok(names.includes("skille / główny"), `changed: ${names}`);
+  assert.deepEqual(names.filter((n) => !n.startsWith("skille")), []);
+});
+
+test("a hidden button is found, and so is the step that needs it", async () => {
+  const found = await compare(good, await pass(spoiled("button", "[aria-label='Menu silnika Docker'],[aria-label='Zatrzymaj odpowiedź']{visibility:hidden!important}")), images);
+  const docker = found.states.find((s) => s.name === "docker / główny");
+  assert.equal(docker?.change, "changed");
+  const usual = docker.seen.find((v) => v.variant === "normal-pl-dark");
+  assert.equal(usual.pair.boxes.length, 1, "one place, the button");
+  assert.ok(usual.pair.boxes[0].w < 80 && usual.pair.boxes[0].h < 80, "no more than the button");
+  const step = found.states.find((s) => s.name === "ścieżka: zatrzymanie agenta / 2. zatrzymany");
+  assert.equal(step?.change, "gone");
+  assert.match(step.why, /there is no "Zatrzymaj odpowiedź"/);
+});

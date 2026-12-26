@@ -12,7 +12,9 @@
     "test": "pnpm -r test",
     "check:versions": "node scripts/check-versions.mjs",
     "check:rust": "cd apps/desktop/src-tauri && cargo check && cargo test",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "screens": "pnpm --silent --filter @desk2/desktop screens",
+    "screens:diff": "pnpm --silent --filter @desk2/desktop screens:diff"
   },
   "license": "MIT",
   "devDependencies": {

@@ -12,7 +12,10 @@
     "tauri": "node scripts/tauri.mjs",
     "tauri:dev": "node scripts/tauri.mjs dev --config src-tauri/tauri.dev.conf.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests && node --test ../../scripts/check-manager.mjs"
+    "test": "vitest run --passWithNoTests && node --test ../../scripts/check-manager.mjs",
+    "screens": "node screens/cli.mjs shoot",
+    "screens:diff": "node screens/cli.mjs diff",
+    "screens:test": "node --test screens/selftest.mjs"
   },
   "dependencies": {
     "@desk2/protocol": "workspace:*",
@@ -57,6 +60,7 @@
     "@vitejs/plugin-react": "^4.4.1",
     "happy-dom": "^21.0.4",
     "mermaid": "^11.17.2",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
