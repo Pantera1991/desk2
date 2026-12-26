@@ -2223,6 +2223,7 @@ fn automations_run_now(
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
+    run: Option<String>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
@@ -2230,21 +2231,20 @@ fn automations_run_now(
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(err) = engine.run_blocking(&id, "manual", false) {
+        if let Err(err) = engine.run_now(&id, run) {
             let _ = handle.emit_to("main", "automations://error", err);
         }
     });
     Ok(())
 }
 
-/// Wakes a bot now with what waits for it. `run`: once more what that run had. `sample`: a try on the newest file.
+/// Wakes a bot now with what waits for it. `sample`: a try on the newest file.
 #[tauri::command]
 fn automations_wake(
     handle: AppHandle,
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
-    run: Option<String>,
     sample: bool,
 ) -> Result<(), String> {
     unlocked(&lock)?;
@@ -2253,7 +2253,7 @@ fn automations_wake(
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(err) = if sample { engine.wake_try(&id) } else { engine.wake_now(&id, run) } {
+        if let Err(err) = if sample { engine.wake_try(&id) } else { engine.wake_now(&id, None) } {
             let _ = handle.emit_to("main", "automations://error", err);
         }
     });

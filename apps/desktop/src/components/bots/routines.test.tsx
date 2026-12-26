@@ -153,6 +153,8 @@ it("offers a try to a bot that has not been woken yet", async () => {
   expect(host.textContent).toContain("Jeszcze ani razu. Desk sprawdził 12 razy i nic nie przyszło.");
   await click("Próba na ostatnim pliku");
   expect(calls.sample).toHaveBeenCalled();
+  await show(bot({ wakes: sleep({ hold: "merging", waiting: 3, woken: 0, checks: 12 }) }));
+  expect(host.textContent).toContain("Jeszcze ani razu. 3 pliki czekają.");
 });
 
 it("says why a run started", () => {

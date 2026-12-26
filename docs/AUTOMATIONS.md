@@ -36,7 +36,7 @@ Kod: `automations/wakes.rs` (kiedy bot rusza), `automations/folder.rs` (pliki), 
 - **Zmiany samego bota**: Desk nie odróżni ich od plików właściciela. Plik, który przyszedł w trakcie pracy, budzi bota jeszcze raz, a to, co przyjdzie podczas tej drugiej pracy, czeka na następne obudzenie.
 - **Źródło nie działa**: stan widać od razu, powiadomienie jest raz (po trzeciej próbie), kolejne próby są co minutę i coraz rzadziej, najwyżej co godzinę. „Sprawdź ponownie” pyta od razu.
 - **„Obudź teraz”** i **„Spróbuj teraz”** omijają noc, limit i przerwę po błędach. Po błędach oddają botowi też to, co miały nieudane prace.
-- **Czego nie ma**: czytania plików od obcych osób bez narzędzi i haseł. Dlatego formularz nie zapisze folderu, do którego wkładają pliki inni.
+- **Czego nie ma**: czytania plików od obcych osób bez narzędzi i haseł. Dlatego formularz nie zapisze folderu, do którego wkładają pliki inni, a agent (`create_bot`, `update_bot`) wskaże tylko folder wewnątrz znanego projektu. Folder spoza projektu dodaje właściciel w Rutynach.
 
 ## Weryfikacja
 

@@ -6,8 +6,8 @@ import { extractRoutineTask, formatNextCronRun } from "@/lib/botMemory";
 import { describeCron } from "@/lib/routineParser";
 import { fmtRunTime } from "@/routes/automationsModel";
 import { RoutineForm } from "./RoutineForm";
-import { readRun, runTitle } from "./runView";
-import { USUAL_WAKE, fill, isEvent, routineName, times, wakeLine, wokeTitle, type EventTrigger } from "./wakeWords";
+import { readRun, runLead, runTitle } from "./runView";
+import { USUAL_WAKE, fill, isEvent, routineName, thingsWait, times, wakeLine, wokeTitle, type EventTrigger } from "./wakeWords";
 import "./wake.css";
 
 /** What the panel is asked to open: the form with one field ready. */
@@ -60,7 +60,9 @@ function Today({ bot, tr }: { bot: Bot; tr: (s: string) => string }) {
 function LastWoken({ bot, runs, onOpenRun, onAll, onSample, busy, tr }: Pick<RoutinesProps, "bot" | "runs" | "onOpenRun" | "onAll" | "onSample" | "busy" | "tr">) {
   const woken = runs.filter((r) => r.woke).sort((a, b) => b.startedMs - a.startedMs).slice(0, 3);
   const now = Date.now();
-  const checks = bot.wakes!.checks;
+  const { checks, waiting } = bot.wakes!;
+  const never = waiting ? `${tr("Jeszcze ani razu.")} ${thingsWait(bot, waiting, tr)}.`
+    : checks ? fill(tr("Jeszcze ani razu. Desk sprawdził {times} i nic nie przyszło."), { times: times(checks, tr) }) : tr("Jeszcze ani razu.");
   return (
     <div className="bots-insp-section">
       <div className="between">
@@ -80,7 +82,7 @@ function LastWoken({ bot, runs, onOpenRun, onAll, onSample, busy, tr }: Pick<Rou
                     <span className="br-item-title clip">{wokeTitle(run.woke!, tr)}</span>
                     <span className="br-item-time">{time.startsWith(tr("Dziś")) ? time.slice(-5) : time}</span>
                   </span>
-                  <span className="br-item-lead">{runTitle(run, view, now, tr)}</span>
+                  <span className="br-item-lead">{(view.state === "report" && !view.report.title && runLead(view)) || runTitle(run, view, now, tr)}</span>
                 </span>
               </button>
             );
@@ -88,8 +90,8 @@ function LastWoken({ bot, runs, onOpenRun, onAll, onSample, busy, tr }: Pick<Rou
         </div>
       ) : (
         <div className="bots-insp-card bots-routine-empty bz-nic">
-          <span>{checks ? fill(tr("Jeszcze ani razu. Desk sprawdził {times} i nic nie przyszło."), { times: times(checks, tr) }) : tr("Jeszcze ani razu.")}</span>
-          {bot.triggers.some((t) => t.kind === "fileChange") && (
+          <span>{never}</span>
+          {!waiting && bot.triggers.some((t) => t.kind === "fileChange") && (
             <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => onSample(bot)}><Play size={12} aria-hidden="true" /> {tr("Próba na ostatnim pliku")}</button>
           )}
         </div>

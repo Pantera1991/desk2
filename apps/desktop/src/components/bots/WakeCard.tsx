@@ -2,10 +2,9 @@
 import { CircleX, Lock, Moon, SkipForward, type LucideIcon } from "lucide-react";
 import type { Bot } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
-import { plural } from "@/lib/answerParts";
 import { baseName, fmtRunTime } from "@/routes/automationsModel";
 import type { AskRoutine } from "./Routines";
-import { fill, folderOf, hour, stateOf, things, times, troubled, type StateKind } from "./wakeWords";
+import { fill, folderOf, hour, stateOf, thingsWait, times, troubled, type StateKind } from "./wakeWords";
 import "./report.css";
 
 const SIGNS: Record<StateKind, { state: string; Icon: LucideIcon }> = {
@@ -34,7 +33,7 @@ export function WakeCard({ bot, now, busy, onWake, onLook, onRoutine, onEdit }: 
   const { state, Icon } = SIGNS[kind];
   const at = troubled(bot);
   const files = at?.kind === "fileChange" ? at : null;
-  const wait = `${things(bot, s.waiting, tr)} ${plural(s.waiting, tr("czeka"), tr("czekają"), tr("czeka"))}`;
+  const wait = thingsWait(bot, s.waiting, tr);
 
   const words: Record<StateKind, { title: string; meta: string; at: number | null; text: string[] }> = {
     trouble: {

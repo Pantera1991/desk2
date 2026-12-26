@@ -749,8 +749,8 @@ export function BotsView() {
     }
   };
 
-  const runBotNow = (bot: Bot) => startBot(bot, () => api.automationsRunNow(bot.id));
-  const wakeBot = (bot: Bot, what?: { run?: string; sample?: boolean }) => startBot(bot, () => api.automationsWake(bot.id, what));
+  const runBotNow = (bot: Bot, run?: BotRun) => startBot(bot, () => api.automationsRunNow(bot.id, run?.id));
+  const wakeBot = (bot: Bot, sample = false) => startBot(bot, () => api.automationsWake(bot.id, sample));
   const startBot = async (bot: Bot, start: () => Promise<void>) => {
     if (runningBot) return;
     setRunningBot(true);
@@ -798,9 +798,6 @@ export function BotsView() {
     void store.send(activeThread.meta.id, `${tr("Omówmy tę sprawę z raportu:")} ${what}`);
   };
 
-  // A run that something had woken gets the same things once more.
-  const runAgain = (bot: Bot, run: BotRun) => void (run.woke ? wakeBot(bot, { run: run.id }) : runBotNow(bot));
-
   const openRoutine = (ask: AskRoutine) => {
     setInspectorTab("routines");
     setInspectorOpen(true);
@@ -811,7 +808,7 @@ export function BotsView() {
   const runEvents = activeBot
     ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at).map((run) => ({
         at: run.startedMs,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => runAgain(activeBot, run)}
+        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
           fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onRead={(section) => readReport(run, section)} onDiscuss={discussCase} />,
       }))
     : [];
@@ -1422,7 +1419,7 @@ export function BotsView() {
                 )}
                 {readingRun && (
                   <RunReader key={readingRun.id} run={readingRun} now={Date.now()} section={reading?.section} onClose={() => setReading(null)}
-                    busy={runningBot || activeBotRunning} fullAccess={activeBot.permissions?.mode === "yolo"} onRun={() => runAgain(activeBot, readingRun)}
+                    busy={runningBot || activeBotRunning} fullAccess={activeBot.permissions?.mode === "yolo"} onRun={() => void runBotNow(activeBot, readingRun)}
                     onEdit={() => openEdit(activeBot)} onDiscuss={discussCase} onDiscussRun={() => discussRunInChat(readingRun)} />
                 )}
               </div>
@@ -1460,7 +1457,7 @@ export function BotsView() {
                   openRunId={readingRun?.id}
                   askRoutine={askRoutine}
                   onAskedRoutine={askedRoutine}
-                  onSample={(b) => void wakeBot(b, { sample: true })}
+                  onSample={(b) => void wakeBot(b, true)}
                   tr={tr}
                   toast={toast}
                 />

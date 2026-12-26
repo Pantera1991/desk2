@@ -85,6 +85,9 @@ export function things(bot: Bot, n: number, tr: Tr): string {
   return `${n} ${files ? plural(n, tr("plik"), tr("pliki"), tr("plików")) : plural(n, tr("zdarzenie"), tr("zdarzenia"), tr("zdarzeń"))}`;
 }
 
+/** "3 pliki czekają". */
+export const thingsWait = (bot: Bot, n: number, tr: Tr) => `${things(bot, n, tr)} ${plural(n, tr("czeka"), tr("czekają"), tr("czeka"))}`;
+
 const waits = (n: number, tr: Tr) => `${n} ${plural(n, tr("czeka"), tr("czekają"), tr("czeka"))}`;
 
 export interface WakeLine {

@@ -27,7 +27,7 @@
 .bz-zdanie span { color: var(--fg-muted); }
 .bz-przyciski { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .bz-usun { margin-right: auto; }
-.bz-rutyna { align-items: flex-start; }
+.bots-routine-row.bz-rutyna { align-items: flex-start; }
 .bz-rutyna > svg { flex: none; margin-top: var(--space-0\.5); color: var(--amber); }
 .bz-rutyna > .bots-routine-meta { gap: var(--space-1); align-items: flex-start; }
 .bz-tytul { align-items: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font-family: var(--font-sans); text-align: left; overflow-wrap: anywhere; cursor: pointer; }

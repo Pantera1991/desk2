@@ -566,6 +566,14 @@ impl Automations {
         self.wake(bot_id, Ask { forced: true, again })
     }
 
+    /// "Run now", also at a run that failed: if things had woken that one, the bot gets them again.
+    pub fn run_now(&self, bot_id: &str, again: Option<String>) -> Result<Run, String> {
+        match again.filter(|id| self.runs(bot_id).iter().any(|r| &r.id == id && r.woke.is_some())) {
+            Some(id) => self.wake_now(bot_id, Some(id)),
+            None => self.run_blocking(bot_id, "manual", false),
+        }
+    }
+
     /// A try on the newest file that is already there.
     pub fn wake_try(&self, bot_id: &str) -> Result<Run, String> {
         let bot = self.list().into_iter().find(|b| b.id == bot_id).ok_or("no such bot")?;
@@ -784,7 +792,9 @@ mod tests {
         let run = e.wake_now(&bot.id, None).unwrap();
         assert_eq!(names(&run).into_iter().collect::<BTreeSet<_>>(), BTreeSet::from(["a.pdf", "b.pdf", "c.pdf", "d.pdf"]));
         assert_eq!(e.wake_view(&bot).unwrap().hold, Hold::Nothing);
-        assert_eq!(names(&e.wake_now(&bot.id, Some(run.id)).unwrap()).len(), 4, "a run can be repeated with what it had");
+        assert_eq!(names(&e.run_now(&bot.id, Some(run.id)).unwrap()).len(), 4, "a run can be repeated with what it had");
+        assert!(e.run_now(&bot.id, None).unwrap().woke.is_none());
+        assert!(e.run_now(&bot.id, Some("run-gone".into())).unwrap().woke.is_none());
     }
 
     #[test]

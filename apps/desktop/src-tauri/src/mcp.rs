@@ -3246,6 +3246,23 @@ impl McpEngine {
         Ok(norm)
     }
 
+    /// What lies in a watched folder is read by a bot that asks nobody. Who puts files there only the owner can say, so
+    /// an agent can choose a folder of a known project, or leave one that the owner has chosen.
+    fn refuse_foreign_folders(&self, triggers: &[Trigger], before: &[Trigger]) -> Result<(), String> {
+        let folder = |t: &Trigger| match t {
+            Trigger::FileChange { folder, .. } if !folder.is_empty() => Some(folder.clone()),
+            _ => None,
+        };
+        let chosen: Vec<_> = before.iter().filter_map(folder).collect();
+        for path in triggers.iter().filter_map(folder).filter(|path| !chosen.contains(path)) {
+            let real = Path::new(&path).canonicalize().map_err(|_| format!("no such folder: {path}"))?;
+            if !real.ancestors().any(|dir| self.host.is_known_project(&dir.to_string_lossy())) {
+                return Err(format!("a bot can watch a folder outside the projects of Desk only when the owner adds it: bot, tab Rutyny, Dodaj. Not added: {path}"));
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_write_tool(
         &self,
         session: &ActiveSession,
@@ -3377,6 +3394,7 @@ impl McpEngine {
                     ..BotSpec::default()
                 };
                 automations::validate_spec(&spec)?;
+                self.refuse_foreign_folders(&spec.triggers, &[])?;
                 let details = format!(
                     "Create bot: {}\nagent: {}\nproject: {}\npermissions: yolo (full access, works without asking)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
                     line(&name),
@@ -3463,6 +3481,7 @@ impl McpEngine {
                 };
                 let preview = apply_bot_patch(&existing.spec, &patch);
                 automations::validate_spec(&preview)?;
+                self.refuse_foreign_folders(&preview.triggers, &existing.spec.triggers)?;
                 let mut changes = Vec::new();
                 if preview.name != existing.spec.name {
                     changes.push(format!("name: \"{}\" -> \"{}\"", line(&existing.spec.name), line(&preview.name)));
@@ -4062,7 +4081,7 @@ fn parse_agent_bot_replies(value: &Value) -> Result<Vec<Reply>, String> {
 
 /// Applies a validated [`BotPatch`] without changing protected settings.
 /// What an agent may give as the triggers of a bot.
-const TRIGGERS: &str = "All triggers of the bot, each an object with \"kind\": {kind:\"schedule\",cron} (5 fields); {kind:\"fileChange\",glob,folder?,added?,task?}: files in a folder (absolute path, without it the project), glob relative to it, added:true only for files that come, task is what the bot does with them; {kind:\"gitPush\",branch|null}; {kind:\"gitPr\"}; {kind:\"webhook\",path}; {kind:\"manual\"}. Use fileChange only for a folder where the owner alone puts files.";
+const TRIGGERS: &str = "All triggers of the bot, each an object with \"kind\": {kind:\"schedule\",cron} (5 fields); {kind:\"fileChange\",glob,folder?,added?,task?}: files in a folder (absolute path inside a known project, without it the project; the owner adds other folders in the tab Rutyny), glob relative to it, added:true only for files that come, task is what the bot does with them; {kind:\"gitPush\",branch|null}; {kind:\"gitPr\"}; {kind:\"webhook\",path}; {kind:\"manual\"}. Use fileChange only for a folder where the owner alone puts files.";
 
 pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
     let replies = patch.replies.as_ref().map_or_else(
@@ -6322,6 +6341,31 @@ mod tests {
         assert!(sent[0].contains("połączony z tym Makiem") && sent[0].contains("kopii z chmury"), "{}", sent[0]);
         assert!(sent[0].contains("git commit") && sent[0].contains("git push"), "{}", sent[0]);
         assert_eq!(sent[1], plain_task);
+    }
+
+    #[test]
+    fn an_agent_cannot_make_a_bot_read_a_folder_outside_the_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let session = consent_session(&engine, "one", "fixture-one");
+        let project = PathBuf::from(host.project_path());
+        let (inside, outside, link) = (project.join("invoices"), tmp.path().join("downloads"), project.join("link"));
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let watch = |folder: &Path| json!([{ "kind": "fileChange", "glob": "**/*", "folder": folder, "added": true, "task": "read" }]);
+        let create = |folder: &Path| engine.prepare_write_tool(&session, "create_bot", &json!({
+            "name": "B", "prompt": "p", "projectPath": host.project_path(), "triggers": watch(folder),
+        }));
+        assert!(create(&inside).is_ok());
+        for foreign in [&outside, &link, &tmp.path().join("missing")] {
+            assert!(create(foreign).is_err(), "{}", foreign.display());
+        }
+        let update = |triggers: Value, name: &str| engine.prepare_write_tool(&session, "update_bot", &json!({ "id": "bot-1", "name": name, "triggers": triggers }));
+        assert!(update(watch(&outside), "B").is_err());
+        // The owner has chosen it before, so the agent may leave it and change something else.
+        host.bots.lock().unwrap()[0].spec.triggers = serde_json::from_value(watch(&outside)).unwrap();
+        assert!(update(watch(&outside), "other").is_ok());
     }
 
     #[test]
