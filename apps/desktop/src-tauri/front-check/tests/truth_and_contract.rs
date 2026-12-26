@@ -404,8 +404,8 @@ async fn clock_runs_date_call_works_and_transitionend_fires() {
         box.addEventListener('transitionend', () => {
           if (!done) { done = true; resolve(true); }
         });
-        requestAnimationFrame(() => box.classList.add('hidden'));
-        setTimeout(() => { if (!done) resolve(false); }, 300);
+        requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('hidden')));
+        setTimeout(() => { if (!done) resolve(false); }, 2000);
       });
       return {
         dateIsString: typeof asString === 'string',

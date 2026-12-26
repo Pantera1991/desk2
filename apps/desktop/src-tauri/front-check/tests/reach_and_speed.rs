@@ -75,13 +75,13 @@ async fn tricky_app_proves_cdp_clicks_dead_clicks_list_grouping_and_skipped() {
         map.states.iter().any(|s| s.name == "Search items"),
         "debounced search input must produce a discovered state via Input.insertText"
     );
-    // 6) Covered button reported as definite `dead-click` problem!
+    // 6) Covered button reported as definite `dead-click` problem matching `fromDeadClick` sentences!
     assert!(
-        map.problems
-            .values()
-            .any(|p| p.kind == FrontKind::DeadClick && p.title.en.contains("Covered Action")),
-        "covered button must produce definite FrontKind::DeadClick problem; got {:?}",
-        map.problems.values().map(|p| (&p.kind, &p.title.en)).collect::<Vec<_>>()
+        map.problems.values().any(|p| p.kind == FrontKind::DeadClick
+            && p.title.en.contains("Clicking “Covered Action” does nothing, because something else lies on it")
+            && p.title.pl.contains("Kliknięcie „Covered Action” nic nie robi, bo leży na nim coś innego")),
+        "covered button must produce definite FrontKind::DeadClick matching fromDeadClick; got {:?}",
+        map.problems.values().map(|p| (&p.kind, &p.title.en, &p.title.pl)).collect::<Vec<_>>()
     );
     // 7) Silent no-op button is in `suspected_dead_clicks`, NOT in `problems`!
     assert!(
@@ -589,4 +589,131 @@ async fn embedded_real_front_check_detects_contrast_and_no_name_without_stub() {
         "embedded real packages/front-check must detect unnamed button (`no-name`); got {:?}",
         out.problems.iter().map(|p| (&p.kind, &p.title.en)).collect::<Vec<_>>()
     );
+}
+
+/// Items 2 & 3 (merge dopisek):
+/// - `Report.review` suspicions (e.g., pale text with `aria-hidden="true"` or text on background image)
+///   are counted and returned separately in `outcome.review` / `outcome.review_count`, NEVER mixed into `problems`!
+/// - `Report.settling > 0` triggers bounded re-checks (retrying until settled, and capping at `MAX_SETTLING_ATTEMPTS`).
+#[tokio::test]
+async fn review_list_kept_separate_and_settling_retries_with_attempt_limit() {
+    let app_dir = create_temp_dir("test-review-settling-").unwrap();
+    fs::write(
+        app_dir.path().join("index.html"),
+        r#"<!doctype html>
+<html><body style="background:#ffffff;padding:24px;font-family:sans-serif">
+  <h1>Review Separation</h1>
+  <p aria-hidden="true" style="color:#d4d4d4;background:#ffffff;font-size:14px">Decorative pale hidden copy</p>
+</body></html>"#,
+    )
+    .unwrap();
+
+    // 1) Real packages/front-check puts pale `aria-hidden` text into `review`, NOT `problems`.
+    let mapped = map_project(app_dir.path(), MapOptions::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        mapped.problems.len(),
+        0,
+        "aria-hidden pale text suspicion must NOT be mixed into problems; got {:?}",
+        mapped.problems
+    );
+    assert!(
+        mapped.review_count >= 1 && !mapped.review.is_empty(),
+        "aria-hidden pale text must be counted & returned in review; got review={:?}",
+        mapped.review
+    );
+    assert_eq!(mapped.run.problems, 0);
+
+    // 2) Verify `settling > 0` retries in `run_probe` and respects `MAX_SETTLING_ATTEMPTS`.
+    let project = FrontProject {
+        root: app_dir.path().to_string_lossy().into(),
+        dir: "".into(),
+        label: "HTML".into(),
+        start: "builtin:static".into(),
+        screens: 1,
+        sizes: vec![FrontSize::Desktop],
+        themes: vec!["light".into()],
+        languages: vec!["en".into()],
+        data_modes: FrontDataMode::all(),
+        allowed: true,
+    };
+    let (server, _, _) = RunningServer::start(&project, Duration::from_secs(10))
+        .await
+        .unwrap();
+    let (chrome, _) = HeadlessChrome::launch(server.port).await.unwrap();
+    let cdp = CdpBrowser::connect(&chrome.browser_ws_url).await.unwrap();
+    let page = cdp
+        .new_page(
+            server.port,
+            Arc::new(FrontConfig::default()),
+            Arc::new(RwLock::new(FrontDataMode::Normal)),
+        )
+        .await
+        .unwrap();
+    page.call(
+        "Page.navigate",
+        serde_json::json!({ "url": format!("{}/", server.base_url) }),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Case A: settling drops 2 -> 1 -> 0 across 3 calls.
+    let settling_then_ready_js = r#"
+      globalThis.__calls = 0;
+      globalThis.__frontCheck = {
+        check() {
+          globalThis.__calls++;
+          const remaining = Math.max(0, 3 - globalThis.__calls);
+          return { problems: [], review: [], settling: remaining, ms: 1, view: { width: 1280, height: 820, pageWidth: 1280, pageHeight: 820 } };
+        }
+      };
+    "#;
+    let (rep_a, _) = front_check::probe::run_probe(&page, settling_then_ready_js, false)
+        .await
+        .unwrap();
+    assert_eq!(rep_a.settling, 0, "run_probe must retry until settling reaches 0");
+    let calls_a = page
+        .eval_json("globalThis.__calls", Duration::from_secs(2))
+        .await
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    assert_eq!(calls_a, 3);
+
+    // Case B: settling stays > 0 forever -> must stop after MAX_SETTLING_ATTEMPTS retries!
+    page.eval_json("delete globalThis.__frontCheck; globalThis.__calls = 0;", Duration::from_secs(2))
+        .await
+        .unwrap();
+    let always_settling_js = r#"
+      globalThis.__calls = 0;
+      globalThis.__frontCheck = {
+        check() {
+          globalThis.__calls++;
+          return { problems: [], review: [], settling: 2, ms: 1, view: { width: 1280, height: 820, pageWidth: 1280, pageHeight: 820 } };
+        }
+      };
+    "#;
+    let (rep_b, _) = front_check::probe::run_probe(&page, always_settling_js, false)
+        .await
+        .unwrap();
+    assert_eq!(rep_b.settling, 2);
+    let calls_b = page
+        .eval_json("globalThis.__calls", Duration::from_secs(2))
+        .await
+        .unwrap()
+        .as_u64()
+        .unwrap() as usize;
+    assert_eq!(
+        calls_b,
+        1 + front_check::probe::MAX_SETTLING_ATTEMPTS,
+        "run_probe must cap settling retries at MAX_SETTLING_ATTEMPTS"
+    );
+
+    page.close().await;
+    cdp.close().await;
+    drop(chrome);
+    drop(server);
 }
