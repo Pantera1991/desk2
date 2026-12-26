@@ -1,0 +1,53 @@
+// What only the one who drives the page can see: errors of its scripts and failed requests.
+// These functions do not touch the page, so they work in Node, in a webview and next to CDP.
+import { say } from "./say";
+import type { Problem } from "./types";
+
+const nobody = { text: "", what: "element" } as const;
+
+/** Numbers, ids and quoted values differ from view to view; the error stays the same. */
+const steady = (text: string) => text.replace(/["'`][^"'`]*["'`]/g, "…").replace(/\b[0-9a-f]{8,}\b|\d+/gi, "#").slice(0, 160);
+
+export function fromError(error: { message: string; source?: string; line?: number }): Problem {
+  const message = error.message.split("\n")[0].replace(/^Uncaught (\(in promise\) )?/, "").slice(0, 200);
+  const numbers = { message, ...(error.source ? { source: error.source } : {}), ...(error.line ? { line: error.line } : {}) };
+  return { kind: "js-error", severity: "high", key: `js-error|${steady(message)}`, rects: [], element: null, numbers, say: say("js-error", undefined, numbers, nobody) };
+}
+
+/** Null when nothing is wrong: the page itself gave the request up, or the answer was fine. */
+export function fromRequest(request: { url: string; method?: string; status?: number; error?: string; type?: string }): Problem | null {
+  const status = request.status ?? 0;
+  if (/ERR_ABORTED|cancel/i.test(request.error ?? "") || (status > 0 && status < 400)) return null;
+  // A missing picture is reported where it shows; an icon of the tab nobody sees.
+  if (/^image$/i.test(request.type ?? "") || /favicon/i.test(request.url)) return null;
+  const url = URL.canParse(request.url) ? new URL(request.url) : null;
+  // Addresses may carry keys and personal data after the question mark.
+  const address = url ? `${url.host}${url.pathname}` : request.url.split(/[?#]/)[0];
+  const method = request.method ?? "GET";
+  const numbers = { address: address.slice(0, 160), method, ...(status ? { status } : {}) };
+  return {
+    kind: "request-failed",
+    severity: status >= 500 || status === 0 ? "high" : "medium",
+    key: `request-failed|${method}|${steady(address)}|${status}`,
+    rects: [], element: null, numbers,
+    say: say("request-failed", undefined, numbers, nobody),
+  };
+}
+
+export interface Seen<View> {
+  problem: Problem;
+  views: View[];
+}
+
+/** One defect on 24 views is one problem that knows its 24 views. */
+export function acrossViews<View>(list: Iterable<{ view: View; problems: Problem[] }>): Seen<View>[] {
+  const seen = new Map<string, Seen<View>>();
+  for (const { view, problems } of list) {
+    for (const problem of problems) {
+      const known = seen.get(problem.key);
+      if (known) known.views.push(view);
+      else seen.set(problem.key, { problem, views: [view] });
+    }
+  }
+  return [...seen.values()];
+}
