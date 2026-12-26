@@ -188,6 +188,8 @@ export function restoredLayout(layout: Layout, record: ClosedRecord, opened: Map
 
 export interface RestoreBackend {
   live: () => Promise<SessionInfo[]>;
+  /** The slugs of those that sleep: their kept chats are not to be written over. */
+  asleep?: () => string[];
   /** Opens the session; without `resume` its terminal starts a new conversation. */
   reopen: (session: SessionInfo, depth: number, resume?: string, command?: string) => Promise<string>;
   /** Leaves it without a parent when the slug of `parent` belongs to another session now. */
@@ -233,7 +235,7 @@ export async function reopenSessions(sessions: ClosedSession[], backend: Restore
         continue;
       }
       // Before the tile is there: it would start an empty chat.
-      const free = !(await backend.live()).some((s) => s.slug === info.slug);
+      const free = !backend.asleep?.().includes(info.slug) && !(await backend.live()).some((s) => s.slug === info.slug);
       if (free && chat) backend.keepChat(info.slug, chat);
       let resume = info.sessionId ?? undefined;
       const inTerminal = resume && resume !== conversation ? await backend.holder(resume) : null;

@@ -278,6 +278,9 @@ pub struct SleptSession {
     /// When the session began, Unix ms; absent in older saved layouts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub born: Option<u64>,
+    /// Command of a run; absent in layouts saved by 2.0.14 and older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -475,6 +478,11 @@ impl Layout {
             .get(&agent.trim().to_ascii_lowercase())
             .map(String::as_str)
             .unwrap_or(self.perm_default.as_str())
+    }
+
+    /// A session with this number sleeps. Its slug keeps its chat and hides it, so no other session may get the number.
+    pub fn sleeps(&self, path: &str, agent: &str, instance: u32) -> bool {
+        self.slept.iter().any(|s| s.path == path && s.agent == agent && s.instance == instance)
     }
 
     /// At least one lane, and no project in two places.
@@ -997,6 +1005,14 @@ mod tests {
                 account: None,
                 session_id: Some("sess-1".into()),
                 born: Some(1_700_000_000_000),
+                command: None,
+            }, SleptSession {
+                slug: "crm-run-1".into(),
+                path: "/p/crm".into(),
+                agent: "run".into(),
+                instance: 1,
+                command: Some("pnpm dev".into()),
+                ..Default::default()
             }],
             hidden_projects: vec!["/p/old".into()],
             statuses: [("/p/crm".to_string(), "doing".to_string())].into(),
@@ -1016,13 +1032,13 @@ mod tests {
         assert_eq!(round_tripped.project_groups[0].name, "Sklep");
         assert_eq!(round_tripped.project_group_of["/p/crm"], "shop");
 
-        // Older saved layouts without `born` still deserialize cleanly with `born: None`.
+        // Older saved layouts without `born` and `command` still deserialize cleanly.
         let legacy: Layout = serde_json::from_str(
             r#"{"slept":[{"slug":"s-1","path":"/p/a","agent":"claude","instance":0,"account":null,"sessionId":"c-1"}]}"#,
         )
         .unwrap();
         assert_eq!(legacy.slept.len(), 1);
-        assert_eq!(legacy.slept[0].born, None);
+        assert_eq!((legacy.slept[0].born, legacy.slept[0].command.as_deref()), (None, None));
     }
     #[test]
     fn each_kind_of_news_has_a_switch_for_each_place() {

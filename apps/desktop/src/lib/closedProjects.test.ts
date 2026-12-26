@@ -125,6 +125,13 @@ describe("opening closed sessions again", () => {
     ]);
   });
 
+  it("leaves the kept chat of a session that fell asleep under the slug meanwhile", async () => {
+    const backend = { ...setup(), asleep: () => ["lead"] };
+    backend.reopen.mockResolvedValueOnce("lead-new");
+    await reopenSessions([closed(lead)], backend);
+    expect(backend.keepChat.mock.calls.map(([slug]) => slug)).toEqual(["lead-new"]);
+  });
+
   it("asks for the Manager it had, not for whoever has the slug of that one now", async () => {
     const backend = setup([info("lead", { born: 9 })]);
     await reopenSessions([closed(kid, { lead: { slug: "lead", born: 1 } })], backend);

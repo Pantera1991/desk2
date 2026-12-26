@@ -140,19 +140,22 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
 
 pub(crate) fn next_instance(app: &AppHandle, project_path: &str, agent: &str) -> u32 {
     // Also a session whose terminal is gone while its agent still works.
-    let live = app.state::<crate::App>().tiles(&app.state::<crate::chat::Chats>());
-    let mut instance = 0u32;
-    while live
-        .iter()
-        .map(|tile| &tile.info)
-        .any(|s| s.path == project_path && s.agent == agent && s.instance == instance)
-    {
-        instance = instance.saturating_add(1);
-        if instance > 64 {
-            break;
-        }
+    let state = app.state::<crate::App>();
+    let live: Vec<_> = state.tiles(&app.state::<crate::chat::Chats>()).into_iter().map(|tile| tile.info).collect();
+    free_instance(&live, &crate::layout::load(&state.layout_path), project_path, agent, 0, 65)
+}
+
+/// The first number from `from` that no open and no sleeping session has. `limit`: the last one tried, which may be taken.
+pub(crate) fn free_instance(live: &[crate::tmux::SessionInfo], layout: &crate::layout::Layout, path: &str, agent: &str, from: u32, limit: u32) -> u32 {
+    let mut instance = from;
+    while instance < limit && instance_taken(live, layout, path, agent, instance) {
+        instance += 1;
     }
     instance
+}
+
+pub(crate) fn instance_taken(live: &[crate::tmux::SessionInfo], layout: &crate::layout::Layout, path: &str, agent: &str, instance: u32) -> bool {
+    layout.sleeps(path, agent, instance) || live.iter().any(|s| s.path == path && s.agent == agent && s.instance == instance)
 }
 
 fn paste_when_ready(app: &AppHandle, slug: &str, prompt: &str) {

@@ -1,4 +1,4 @@
-import { projectTitleKey, renamedProject } from "@/state/sessionParity";
+import { projectTitleKey, renamedProject, storedSessionKey } from "@/state/sessionParity";
 import type { Bot, Layout, ProjectGroup, SessionInfo, SleptSession } from "@desk2/protocol";
 
 export const CONTEXT_STATUSES = ["todo", "doing", "review", "done"] as const;
@@ -114,6 +114,7 @@ export function withSlept(layout: Layout, sessions: SessionInfo[]): SleptSession
   const slept: SleptSession[] = [...(layout.slept ?? [])];
   for (const session of sessions) {
     if (!slept.some((item) => item.slug === session.slug)) {
+      const command = session.agent === "run" ? layout.runs?.[storedSessionKey(session)] : undefined;
       slept.push({
         slug: session.slug,
         path: session.path,
@@ -123,6 +124,7 @@ export function withSlept(layout: Layout, sessions: SessionInfo[]): SleptSession
         // Only these two can go on with a named conversation (`restore_command` in agents.rs).
         sessionId: session.agent === "claude" || session.agent === "codex" ? session.sessionId ?? null : null,
         ...(session.born ? { born: session.born } : {}),
+        ...(command ? { command } : {}),
       });
     }
   }
@@ -136,12 +138,15 @@ export function applySleep(layout: Layout, target: ContextTarget, sessions: Sess
   return { kill: mine.map((session) => session.slug), layout: { ...layout, slept: withSlept(layout, mine) } };
 }
 
-export function applyWake(layout: Layout, target: ContextTarget): Layout & { wake: SleptSession[] } {
-  const wake = (layout.slept ?? []).filter((item) =>
+/** The sessions that "Wake" of this target is about. Each leaves `layout.slept` only once it is open (`wakeSlept`). */
+export function toWake(layout: Layout, target: ContextTarget): SleptSession[] {
+  return (layout.slept ?? []).filter((item) =>
     target.kind === "session" ? item.slug === target.slug : belongsToProject(item.path, target.projectPath),
   );
-  const gone = new Set(wake.map((item) => item.slug));
-  return { ...layout, slept: (layout.slept ?? []).filter((item) => !gone.has(item.slug)), wake };
+}
+
+export function withoutSlept(layout: Layout, slugs: string[]): Pick<Layout, "slept"> {
+  return { slept: (layout.slept ?? []).filter((item) => !slugs.includes(item.slug)) };
 }
 
 export function applyUnread(layout: Layout, target: ContextTarget, unread: boolean): Layout {

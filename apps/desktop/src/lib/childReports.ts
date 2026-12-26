@@ -46,6 +46,8 @@ interface Stagnation {
   ownerTurnId: string | null;
   lastSig: string;
   lastFailed: number;
+  /** Those that failed in the round before. */
+  lastSlugs: string[];
   noProgress: number;
   planAsked: boolean;
   escalated: boolean;
@@ -364,7 +366,7 @@ export class ChildReports {
     const ownerTurnId = this.ownerTurnId(lead);
     const cur = this.stagnation.get(slug);
     if (cur && cur.ownerTurnId === ownerTurnId) return cur;
-    const fresh: Stagnation = { ownerTurnId, lastSig: "", lastFailed: 0, noProgress: 0, planAsked: false, escalated: false };
+    const fresh: Stagnation = { ownerTurnId, lastSig: "", lastFailed: 0, lastSlugs: [], noProgress: 0, planAsked: false, escalated: false };
     this.stagnation.set(slug, fresh);
     return fresh;
   }
@@ -418,7 +420,7 @@ export class ChildReports {
     const about = [...new Set([...this.takeBack(slug), ...this.news.get(slug)!])];
     this.news.delete(slug);
     const slugs: string[] = [];
-    const lines: string[] = [];
+    const lines: { child: string; line: string }[] = [];
     const failedSlugs: string[] = [];
     const failedSigs: string[] = [];
     for (const child of about) {
@@ -437,7 +439,7 @@ export class ChildReports {
           : now.kind === "asks" ? `czeka na odpowiedź właściciela. Pyta o: ${text}` : "";
       if (!line) continue;
       slugs.push(child);
-      lines.push(`- ${child}: ${line}`);
+      lines.push({ child, line });
       // Account limits are handled by account switching, not code-fix stagnation.
       if (failed && limit === undefined) {
         failedSlugs.push(child);
@@ -449,6 +451,8 @@ export class ChildReports {
     const { quiet, total } = this.rounds(slug, leadThread);
     const st = this.stagnationFor(slug, leadThread);
     const prevStagnation: Stagnation = { ...st };
+    // Its raw error was told already. One that fails for the first time is news.
+    const again = new Set(failedSlugs.filter((child) => st.lastSlugs.includes(child)));
     let stopMode: "none" | "changePlan" | "escalate" = "none";
     if (failedSlugs.length > 0) {
       const sig = [...failedSigs].sort().join("|");
@@ -468,9 +472,11 @@ export class ChildReports {
       }
       st.lastSig = sig;
       st.lastFailed = failedSlugs.length;
+      st.lastSlugs = failedSlugs;
     } else {
       st.lastSig = "";
       st.lastFailed = 0;
+      st.lastSlugs = [];
       st.noProgress = 0;
       st.planAsked = false;
     }
@@ -483,11 +489,9 @@ export class ChildReports {
           : quiet === MAX_ROUNDS - 1
             ? LAST.quiet
             : "";
-    // When stopping on no-progress or escalating, Desk stops forwarding raw error lines.
-    const bodyLines =
-      stopMode === "none"
-        ? lines
-        : failedSlugs.map((child) => `- ${child}: kolejna nieudana próba bez postępu (surowy błąd pominięty).`);
+    // When stopping on no-progress or escalating, Desk stops forwarding the errors that repeat; the rest is told as always.
+    const bodyLines = lines.map(({ child, line }) =>
+      `- ${child}: ${stopMode !== "none" && again.has(child) ? "kolejna nieudana próba bez postępu (surowy błąd pominięty)." : line}`);
     const advice = stopMode === "changePlan" ? [CHANGE_PLAN] : [];
     const text = [HEADER, ...(late ? [FULL] : []), ...bodyLines, ...advice, RULES, count(total + 1), ...(last ? [last] : [])].join("\n");
     const item = this.queue.add(tileChatId(slug), text, [], "after");

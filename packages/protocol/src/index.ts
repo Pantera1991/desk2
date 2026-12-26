@@ -36,6 +36,8 @@ export interface SleptSession {
   sessionId?: string | null;
   /** When the session began, Unix ms; absent in older saved layouts. */
   born?: number | null;
+  /** Command of a run (`agent === "run"`); absent in layouts saved by 2.0.14 and older. */
+  command?: string | null;
 }
 
 export interface ProjectGroup {
