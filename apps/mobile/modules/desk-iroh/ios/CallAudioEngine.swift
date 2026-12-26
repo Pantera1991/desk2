@@ -29,10 +29,11 @@ final class CallAudioEngine {
     10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
   ]
 
-  static func encodeAdpcm(_ samples: [Int16]) -> Data {
+  /// `carried` is the step index from frame to frame; starting each at zero gives a click 50 times a second.
+  static func encodeAdpcm(_ samples: [Int16], carried: inout Int) -> Data {
     guard !samples.isEmpty else { return Data() }
     var predictor = Int(samples[0])
-    var index = 0
+    var index = max(0, min(88, carried))
     let rest = samples.count - 1
     let oddFlag: UInt8 = (rest & 1) == 1 ? 1 : 0
     var out = Data(capacity: 4 + (rest + 1) / 2)
@@ -64,6 +65,7 @@ final class CallAudioEngine {
       }
     }
     if let lo = pending { out.append(lo) }
+    carried = index
     return out
   }
 
@@ -112,6 +114,7 @@ final class CallAudioEngine {
   private var seq: UInt32 = 0
   private var highRttCount = 0
   private var pcmBuffer: [Int16] = []
+  private var encoderStep = 0
   private var lastLevelAt: TimeInterval = 0
 
   private let engine = AVAudioEngine()
@@ -232,7 +235,7 @@ final class CallAudioEngine {
       while self.pcmBuffer.count >= Self.frameSamples {
         let slice = Array(self.pcmBuffer.prefix(Self.frameSamples))
         self.pcmBuffer.removeFirst(Self.frameSamples)
-        let adpcm = Self.encodeAdpcm(slice)
+        let adpcm = Self.encodeAdpcm(slice, carried: &self.encoderStep)
         var frameSeq = self.lock.withLock { () -> UInt32 in
           let s = self.seq
           self.seq &+= 1

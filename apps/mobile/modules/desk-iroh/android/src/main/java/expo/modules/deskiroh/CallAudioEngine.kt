@@ -57,11 +57,14 @@ internal class CallAudioEngine(
       10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
     )
 
-    /** Bit-exact IMA ADPCM encoder matching desktop `remote_audio.rs`. */
-    fun encodeAdpcm(samples: ShortArray, count: Int = samples.size): ByteArray {
+    /**
+     * Bit-exact IMA ADPCM encoder matching desktop `remote_audio.rs`. `step[0]` carries the step index
+     * from frame to frame; starting each at zero gives a click 50 times a second.
+     */
+    fun encodeAdpcm(samples: ShortArray, count: Int, step: IntArray): ByteArray {
       if (count <= 0) return ByteArray(0)
       var predictor = samples[0].toInt()
-      var index = 0
+      var index = step[0].coerceIn(0, 88)
       val rest = count - 1
       val oddFlag = if ((rest and 1) == 1) 1 else 0
       val out = ByteArray(4 + (rest + 1) / 2)
@@ -72,27 +75,27 @@ internal class CallAudioEngine(
       var outPos = 4
       var pending = -1
       for (i in 1 until count) {
-        val step = STEP_TABLE[index]
+        val size = STEP_TABLE[index]
         var diff = samples[i].toInt() - predictor
         var nibble = 0
         if (diff < 0) {
           nibble = 8
           diff = -diff
         }
-        var delta = step shr 3
-        if (diff >= step) {
+        var delta = size shr 3
+        if (diff >= size) {
           nibble = nibble or 4
-          diff -= step
-          delta += step
+          diff -= size
+          delta += size
         }
-        if (diff >= (step shr 1)) {
+        if (diff >= (size shr 1)) {
           nibble = nibble or 2
-          diff -= (step shr 1)
-          delta += (step shr 1)
+          diff -= (size shr 1)
+          delta += (size shr 1)
         }
-        if (diff >= (step shr 2)) {
+        if (diff >= (size shr 2)) {
           nibble = nibble or 1
-          delta += (step shr 2)
+          delta += (size shr 2)
         }
         predictor = if ((nibble and 8) != 0) predictor - delta else predictor + delta
         if (predictor > 32767) predictor = 32767 else if (predictor < -32768) predictor = -32768
@@ -107,6 +110,7 @@ internal class CallAudioEngine(
         }
       }
       if (pending >= 0) out[outPos] = pending.toByte()
+      step[0] = index
       return out
     }
 
@@ -319,6 +323,7 @@ internal class CallAudioEngine(
 
   private fun captureLoop() {
     val pcm = ShortArray(FRAME_SAMPLES)
+    val step = IntArray(1)
     var seq = 0
     var lastLevelAt = 0L
     while (running.get()) {
@@ -352,7 +357,7 @@ internal class CallAudioEngine(
         val rms = sqrt(sumSq / read)
         onLevel(min(1.0, rms / 0.08))
       }
-      val adpcm = encodeAdpcm(pcm, read)
+      val adpcm = encodeAdpcm(pcm, read, step)
       val payload = ByteArray(4 + adpcm.size)
       ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(seq++)
       System.arraycopy(adpcm, 0, payload, 4, adpcm.size)
