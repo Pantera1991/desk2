@@ -9,6 +9,9 @@
 
 export type FrontSize = "phone" | "tablet" | "desktop";
 
+/** Deterministic data modes tested without AI: normal, empty lists, server 500 error, very long text. */
+export type FrontDataMode = "normal" | "empty" | "error" | "long";
+
 /** What Desk recognised in a folder before it started anything. A project can have a few fronts. */
 export interface FrontProject {
   root: string;
@@ -22,6 +25,8 @@ export interface FrontProject {
   sizes: FrontSize[];
   themes: string[];
   languages: string[];
+  /** Data variants available for this front (defaults to normal, empty, error, long). */
+  dataModes?: FrontDataMode[];
   /** The person agreed that Desk may start this project and check it by itself. */
   allowed: boolean;
 }
@@ -35,6 +40,8 @@ export interface FrontStep {
 
 export interface FrontState {
   id: string;
+  /** Parent state id in the shortest-path tree, if reached from another state. */
+  parent?: string;
   /** For example "Koszyk". */
   screen: string;
   /** For example "z jednym produktem". */
@@ -51,6 +58,8 @@ export interface FrontView {
   size: FrontSize;
   theme: string;
   language: string;
+  /** Data mode used for this view; omitted means "normal". */
+  data?: FrontDataMode;
   status: "waiting" | "checking" | "ok" | "problem" | "failed";
   /** It looks different than before the change. Then there is also a picture from before. */
   changed: boolean;
