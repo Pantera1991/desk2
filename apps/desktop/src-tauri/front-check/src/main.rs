@@ -117,6 +117,26 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                 }
                 i += 2;
             }
+            "--pages" if i + 1 < args.len() => {
+                if let Ok(n) = args[i + 1].parse() {
+                    opts.concurrency = Some(n);
+                }
+                i += 2;
+            }
+            "--resume" if i + 1 < args.len() => {
+                let p = PathBuf::from(&args[i + 1]);
+                match FrontMap::load(&p) {
+                    Ok(prev) => {
+                        opts.resume_from = Some(prev);
+                        opts.checkpoint_path = Some(p);
+                    }
+                    Err(e) => {
+                        eprintln!("Cannot resume from {}: {e}", p.display());
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
+            }
             "--probe" if i + 1 < args.len() => {
                 opts.probe.bundle_path = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
@@ -131,6 +151,12 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    if opts.checkpoint_path.is_none()
+        && let Some(ref o) = out_path
+    {
+        opts.checkpoint_path = Some(o.clone());
     }
 
     match map_project(&dir, opts, None).await {
@@ -404,7 +430,7 @@ fn print_help() {
          \n\
          Usage:\n\
          \x20 front-check discover <dir>\n\
-         \x20 front-check map <dir> [--front <subdir>] [--config <file>] [--out <map.json>] [--shots <dir>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
+         \x20 front-check map <dir> [--front <subdir>] [--config <file>] [--out <map.json>] [--resume <map.json>] [--pages N] [--shots <dir>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
          \x20 front-check check <dir> [--map <map.json>] [--config <file>] [--changed f1,f2] [--all] [--variants single|usual|full|data] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]\n\
          \x20 front-check snapshot <map.json>\n\
          \x20 front-check fuzz <dir> [--seed N] [--duration S]"

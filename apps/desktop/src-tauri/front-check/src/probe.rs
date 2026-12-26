@@ -1,7 +1,6 @@
-//! Injection hook for the page problem-finder JS bundle (`packages/front-check/dist/front-check.js`),
-//! real source attribution via React/Vue/Svelte element metadata (never guessing `state.files[0]`),
-//! and problem lifecycle reconciliation across runs (`new` -> `fixed` -> `back`, preserving `kept`
-//! and preserving problems on unchanged views).
+//! Embedded real `packages/front-check` visual-defect probe (Item 15 — zero stub, never
+//! searched inside the inspected user project), real source attribution via React/Vue/Svelte
+//! element metadata, definite `dead-click` reporting (Item 2), and problem lifecycle reconciliation.
 
 use crate::cdp::{CdpPage, JsRuntimeError, PageNetStats};
 use crate::outside::{from_error, from_request};
@@ -14,16 +13,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Real `packages/front-check` single-file IIFE bundle compiled by `build.mjs` and embedded
+/// directly into the engine binary (Item 15).
+pub const EMBEDDED_PROBE_JS: &str = include_str!("../assets/front-check.js");
+
 #[derive(Debug, Clone, Default)]
 pub struct ProbeConfig {
-    /// Optional path to external `dist/front-check.js` bundle.
+    /// Optional override path to a custom `front-check.js` bundle (for testing/CLI override).
     pub bundle_path: Option<PathBuf>,
-    /// Optional raw JS source overriding `bundle_path` and built-in stub.
+    /// Optional raw JS source override.
     pub bundle_source: Option<String>,
 }
 
 impl ProbeConfig {
-    pub fn resolve_js(&self, workspace_root: Option<&Path>) -> String {
+    /// Always returns the embedded real `packages/front-check` bundle unless an explicit
+    /// override was passed — NEVER looks inside the target project's directory (Item 15).
+    pub fn resolve_js(&self, _unused_project_root: Option<&Path>) -> String {
         if let Some(ref src) = self.bundle_source {
             return src.clone();
         }
@@ -32,13 +37,7 @@ impl ProbeConfig {
         {
             return text;
         }
-        if let Some(root) = workspace_root {
-            let candidate = root.join("packages/front-check/dist/front-check.js");
-            if let Ok(text) = std::fs::read_to_string(candidate) {
-                return text;
-            }
-        }
-        STUB_PROBE_JS.to_string()
+        EMBEDDED_PROBE_JS.to_string()
     }
 }
 
@@ -50,6 +49,8 @@ pub struct ProbeReport {
     pub problems: Vec<ProbeProblem>,
     #[serde(default)]
     pub review: Vec<ProbeProblem>,
+    #[serde(default)]
+    pub settling: u32,
     #[serde(default)]
     pub ms: f64,
     #[serde(default)]
@@ -101,19 +102,27 @@ pub struct ElementSource {
     pub line: Option<u32>,
 }
 
-/// Inject the problem-finder JS (if not yet present on the page), call
-/// `globalThis.__frontCheck.check({ touch })`, and enrich elements with real React/Vue/Svelte
-/// debug source metadata (leaving `source: null` when unavailable — never guessing).
+/// Inject the real `packages/front-check` bundle (if not yet present), temporarily hide
+/// framework dev-tool badges (Item 7), call `globalThis.__frontCheck.check({ touch, waitedMs })`,
+/// wait briefly if `settling > 0`, and enrich findings with real React/Vue/Svelte source metadata.
 pub async fn run_probe(
     page: &CdpPage,
     probe_js: &str,
     touch: bool,
 ) -> Result<(ProbeReport, u64), String> {
     let started = Instant::now();
-    let wrapped = format!(
+    // Hide dev-tool badges (Next/Vite/Nuxt/Astro) so they never trigger false overlap/contrast/off-screen.
+    let _ = page
+        .eval_json(
+            "globalThis.__frontEngine && globalThis.__frontEngine.setDevToolsHidden(true)",
+            Duration::from_secs(1),
+        )
+        .await;
+
+    let inject_and_check = format!(
         "(() => {{\n\
   if (!globalThis.__frontCheck) {{ {probe_js}\n }}\n\
-  const rep = globalThis.__frontCheck.check({{ touch: {touch} }});\n\
+  const rep = globalThis.__frontCheck.check({{ touch: {touch}, waitedMs: 1200 }});\n\
   if (rep && Array.isArray(rep.problems) && globalThis.__frontEngine) {{\n\
     for (const p of rep.problems) {{\n\
       if (!p.source && p.element && p.element.selector) {{\n\
@@ -124,11 +133,94 @@ pub async fn run_probe(
   return rep;\n\
 }})()"
     );
-    let val = page.eval_json(&wrapped, Duration::from_secs(5)).await?;
-    let report: ProbeReport = serde_json::from_value(val)
-        .map_err(|e| format!("Invalid Report from __frontCheck.check(): {e}"))?;
+
+    let mut report: ProbeReport = {
+        let val = page.eval_json(&inject_and_check, Duration::from_secs(6)).await?;
+        serde_json::from_value(val)
+            .map_err(|e| format!("Invalid Report from __frontCheck.check(): {e}"))?
+    };
+
+    // Per packages/front-check README: while `settling > 0`, wait briefly and re-check (up to 1.5s).
+    let settle_deadline = Instant::now() + Duration::from_millis(1500);
+    while report.settling > 0 && Instant::now() < settle_deadline {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let recheck = format!(
+            "(() => {{\n\
+  const rep = globalThis.__frontCheck.check({{ touch: {touch}, waitedMs: 1600 }});\n\
+  if (rep && Array.isArray(rep.problems) && globalThis.__frontEngine) {{\n\
+    for (const p of rep.problems) {{\n\
+      if (!p.source && p.element && p.element.selector) {{\n\
+        p.source = globalThis.__frontEngine.sourceOf(p.element.selector);\n\
+      }}\n\
+    }}\n\
+  }}\n\
+  return rep;\n\
+}})()"
+        );
+        if let Ok(val) = page.eval_json(&recheck, Duration::from_secs(5)).await
+            && let Ok(next_rep) = serde_json::from_value::<ProbeReport>(val)
+        {
+            report = next_rep;
+        } else {
+            break;
+        }
+    }
+
+    let _ = page
+        .eval_json(
+            "globalThis.__frontEngine && globalThis.__frontEngine.setDevToolsHidden(false)",
+            Duration::from_secs(1),
+        )
+        .await;
+
     let ms = started.elapsed().as_millis() as u64;
     Ok((report, ms))
+}
+
+/// Build a definite `dead-click` problem when another element covers the click point of a control (Item 2).
+#[allow(clippy::too_many_arguments)]
+pub fn build_covered_dead_click_problem(
+    view_id: &str,
+    label: &str,
+    slot: &str,
+    covered_by: &str,
+    rect: FrontRect,
+    source: Option<&ElementSource>,
+    steps: &[FrontStep],
+    project_root: &Path,
+    copy_root: &Path,
+    front_dir: &str,
+) -> FrontProblem {
+    let clean_label = if label.is_empty() { "przycisk" } else { label };
+    let clean_en = if label.is_empty() { "button" } else { label };
+    let (file, line) = match source {
+        Some(s) => (
+            normalize_source_file(&s.file, project_root, copy_root, front_dir),
+            s.line,
+        ),
+        None => (None, None),
+    };
+    FrontProblem {
+        id: format!("dead-click|covered|{slot}"),
+        kind: FrontKind::DeadClick,
+        severity: FrontSeverity::High,
+        title: FrontText {
+            pl: format!(
+                "Element „{clean_label}” jest zasłonięty przez {covered_by} i nie przyjmuje kliknięć."
+            ),
+            en: format!(
+                "Control \"{clean_en}\" is covered by {covered_by} and cannot receive clicks."
+            ),
+        },
+        places: vec![FrontProblemPlace {
+            view: view_id.to_string(),
+            rects: vec![rect],
+        }],
+        file,
+        line,
+        steps: (steps.len() > 1).then(|| steps.to_vec()),
+        status: FrontProblemStatus::New,
+    }
 }
 
 /// Normalize a framework debug source path (e.g. from React `_debugSource`, Vue `__file`,
@@ -171,7 +263,7 @@ pub fn normalize_source_file(
     None
 }
 
-/// Collect problems observed in a SINGLE view (DOM probe + `outside::from_error` + `outside::from_request`).
+/// Collect problems observed in a SINGLE view (real `packages/front-check` + `outside::from_error` + `outside::from_request`).
 /// File/line are set ONLY when real component metadata is known (never guessed from `state.files`).
 pub fn collect_view_findings(
     view_id: &str,
@@ -265,19 +357,7 @@ pub fn collect_view_findings(
 }
 
 /// Reconcile newly observed problems for `checked_views` against the project's persisted
-/// `problems` store:
-/// - Problems in UNCHECKED views are untouched (never falsely cleared!).
-/// - For each checked view `v`:
-///   - Any existing problem NOT observed in `v` loses `v` from its `places`.
-///   - If a problem loses its last active place:
-///     - `Kept` stays `Kept` (preserving its places).
-///     - Any open status (`New`, `Fixing`, `Checking`, `Back`) becomes `Fixed`, keeping the
-///       places it had before disappearing (matching `front.ts` contract!).
-///   - Any problem observed in `v`:
-///     - If previously `Fixed` -> transitions to `Back` (replacing old fixed places with active places).
-///     - If previously `Kept` -> stays `Kept` (updating `places`).
-///     - Otherwise merges `v` into `places`.
-/// Returns the IDs of all problems whose record was created or updated.
+/// `problems` store.
 pub fn reconcile_problems(
     store: &mut BTreeMap<String, FrontProblem>,
     checked_views: &BTreeSet<String>,
@@ -285,7 +365,6 @@ pub fn reconcile_problems(
 ) -> Vec<String> {
     let mut touched = BTreeSet::<String>::new();
 
-    // Index all observed findings by problem id -> list of places from this run.
     let mut incoming = BTreeMap::<String, FrontProblem>::new();
     for findings in observed_per_view.values() {
         for f in findings {
@@ -312,8 +391,12 @@ pub fn reconcile_problems(
         }
     }
 
-    // 1. Update existing problems for checked views that no longer exhibit them.
     for (id, existing) in store.iter_mut() {
+        // Dead-click problems are detected during interactive clicks, not by static DOM probe,
+        // so preserve existing dead-click records unless explicitly included in `incoming`.
+        if existing.kind == FrontKind::DeadClick && !incoming.contains_key(id) {
+            continue;
+        }
         let had_checked = existing
             .places
             .iter()
@@ -336,11 +419,9 @@ pub fn reconcile_problems(
             .collect();
 
         if remaining.is_empty() && observed_views.is_empty() {
-            // Lost all active places!
             if existing.status != FrontProblemStatus::Kept
                 && existing.status != FrontProblemStatus::Fixed
             {
-                // Keep the places it had (per front.ts: "A fixed one keeps the places it had").
                 existing.status = FrontProblemStatus::Fixed;
                 touched.insert(id.clone());
             }
@@ -350,7 +431,6 @@ pub fn reconcile_problems(
         }
     }
 
-    // 2. Insert or merge newly observed problems.
     for (id, inc) in incoming {
         match store.get_mut(&id) {
             Some(existing) => {
@@ -396,140 +476,6 @@ pub fn view_has_open_problem(store: &BTreeMap<String, FrontProblem>, view_id: &s
     })
 }
 
-/// Built-in lightweight stub matching `packages/front-check`'s `globalThis.__frontCheck.check(options)` API.
-pub const STUB_PROBE_JS: &str = r#"globalThis.__frontCheck = {
-  check(options = {}) {
-    const t0 = performance.now();
-    const skip = new Set(options.skip || []);
-    const problems = [];
-    const doc = document.documentElement;
-    const body = document.body;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const pw = Math.max(doc.scrollWidth, body ? body.scrollWidth : 0);
-    const ph = Math.max(doc.scrollHeight, body ? body.scrollHeight : 0);
-
-    const rectOf = (el) => {
-      const r = el.getBoundingClientRect();
-      return {
-        x: Math.round(r.left + window.scrollX),
-        y: Math.round(r.top + window.scrollY),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
-      };
-    };
-
-    const selOf = (el) => {
-      if (!el) return "";
-      if (el.id) return `#${el.id}`;
-      const cls = typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".") : "";
-      return cls ? `${el.tagName.toLowerCase()}.${cls}` : el.tagName.toLowerCase();
-    };
-
-    const srcOf = (el) => (el && globalThis.__frontEngine ? globalThis.__frontEngine.sourceFromElement(el) : null);
-
-    if (!skip.has("page-wide") && pw > vw + 2) {
-      let culprit = null;
-      for (const el of document.querySelectorAll("body *")) {
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.right > vw + 4) { culprit = el; break; }
-      }
-      problems.push({
-        kind: "page-wide",
-        severity: "high",
-        key: `page-wide|${culprit ? selOf(culprit) : "document"}`,
-        rects: culprit ? [rectOf(culprit)] : [{ x: 0, y: 0, width: pw, height: vh }],
-        element: culprit ? { selector: selOf(culprit), text: (culprit.innerText || "").trim().slice(0, 40) } : null,
-        source: srcOf(culprit),
-        numbers: { pageWidth: pw, viewportWidth: vw },
-        say: {
-          pl: `Strona jest szersza niż okno (${pw} px zamiast ${vw} px).`,
-          en: `The page is wider than the window (${pw} px instead of ${vw} px).`,
-        },
-      });
-    }
-
-    if (!skip.has("broken-image")) {
-      for (const img of document.images) {
-        const st = getComputedStyle(img);
-        if (st.display === "none" || st.visibility === "hidden") continue;
-        if (img.complete && img.naturalWidth === 0) {
-          const src = img.getAttribute("src") || "";
-          problems.push({
-            kind: "broken-image",
-            severity: "high",
-            key: `broken-image|${src}`,
-            rects: [rectOf(img)],
-            element: { selector: selOf(img), text: img.alt || src },
-            source: srcOf(img),
-            numbers: { file: src },
-            say: {
-              pl: `Obraz się nie wczytał (${src}).`,
-              en: `Image did not load (${src}).`,
-            },
-          });
-        }
-      }
-    }
-
-    if (!skip.has("text-cut")) {
-      let cutCount = 0;
-      for (const el of document.querySelectorAll("h1,h2,h3,p,button,a,span,div")) {
-        if (cutCount >= 5) break;
-        if (el.children.length > 0) continue;
-        if (el.classList && el.classList.contains("sr-only")) continue;
-        if (el.closest("details:not([open])") && !el.closest("summary")) continue;
-        const txt = (el.textContent || "").trim();
-        if (txt.length < 6) continue;
-        const st = getComputedStyle(el);
-        if (st.display === "none" || st.visibility === "hidden" || el.clientWidth <= 2 || el.clientHeight <= 2) continue;
-        if ((st.overflowX === "hidden" || st.overflow === "hidden") && st.textOverflow !== "ellipsis") {
-          if (el.scrollWidth > el.clientWidth + 6 && el.clientWidth > 0) {
-            cutCount++;
-            problems.push({
-              kind: "text-cut",
-              severity: "medium",
-              key: `text-cut|${selOf(el)}|${txt.slice(0, 20)}`,
-              rects: [rectOf(el)],
-              element: { selector: selOf(el), text: txt.slice(0, 40) },
-              source: srcOf(el),
-              numbers: { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth },
-              say: {
-                pl: `Tekst jest ucięty w elemencie ${selOf(el)}.`,
-                en: `Text is clipped inside ${selOf(el)}.`,
-              },
-            });
-          }
-        }
-      }
-    }
-
-    if (!skip.has("blank")) {
-      const text = (body?.innerText || "").trim();
-      const media = document.querySelector("img, svg, canvas, video, iframe");
-      if (!text && !media) {
-        problems.push({
-          kind: "blank",
-          severity: "high",
-          key: "blank|page",
-          rects: [{ x: 0, y: 0, width: vw, height: vh }],
-          element: null,
-          source: null,
-          numbers: {},
-          say: { pl: "Ekran jest pusty.", en: "The screen is empty." },
-        });
-      }
-    }
-
-    return {
-      problems,
-      review: [],
-      ms: Math.round(performance.now() - t0),
-      view: { width: vw, height: vh, pageWidth: pw, pageHeight: ph },
-    };
-  },
-};"#;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,16 +501,26 @@ mod tests {
     }
 
     #[test]
+    fn embedded_real_front_check_bundle_is_loaded_without_project_lookup() {
+        assert!(
+            EMBEDDED_PROBE_JS.len() > 20_000,
+            "expected real minified packages/front-check bundle (>20KB), got {} bytes",
+            EMBEDDED_PROBE_JS.len()
+        );
+        assert!(EMBEDDED_PROBE_JS.contains("__frontCheck"));
+        assert!(EMBEDDED_PROBE_JS.contains("contrast"));
+        assert!(EMBEDDED_PROBE_JS.contains("touch-target"));
+        let resolved = ProbeConfig::default().resolve_js(Some(Path::new("/nonexistent/user/project")));
+        assert_eq!(resolved.len(), EMBEDDED_PROBE_JS.len());
+    }
+
+    #[test]
     fn unchanged_view_preserves_problems_and_lifecycle_transitions_fixed_back_kept() {
         let mut store = BTreeMap::new();
         store.insert("p1".into(), mk_problem("p1", "v1", FrontProblemStatus::New));
         store.insert("p2".into(), mk_problem("p2", "v2", FrontProblemStatus::New));
         store.insert("p3".into(), mk_problem("p3", "v1", FrontProblemStatus::Kept));
 
-        // Check ONLY v1 with 0 findings:
-        // - p1 (only in v1) becomes Fixed (keeping its place v1)
-        // - p2 (in unchecked v2) stays New & open!
-        // - p3 (Kept in v1) stays Kept!
         let checked: BTreeSet<String> = ["v1".to_string()].into_iter().collect();
         let observed: BTreeMap<String, Vec<FrontProblem>> =
             [("v1".to_string(), Vec::new())].into_iter().collect();
@@ -574,7 +530,7 @@ mod tests {
         assert_eq!(store["p1"].places.len(), 1, "fixed problem keeps its places");
         assert_eq!(store["p2"].status, FrontProblemStatus::New);
         assert!(view_has_open_problem(&store, "v2"));
-        assert!(!view_has_open_problem(&store, "v1")); // wait: p3 is Kept, still open!
+        assert!(!view_has_open_problem(&store, "v1"));
     }
 
     #[test]
@@ -584,14 +540,12 @@ mod tests {
         store.insert("p_kept".into(), mk_problem("p_kept", "v1", FrontProblemStatus::Kept));
 
         let checked: BTreeSet<String> = ["v1".to_string()].into_iter().collect();
-        // Run 1: p1 disappears -> Fixed; p_kept stays Kept.
         let empty_obs: BTreeMap<String, Vec<FrontProblem>> =
             [("v1".to_string(), Vec::new())].into_iter().collect();
         reconcile_problems(&mut store, &checked, &empty_obs);
         assert_eq!(store["p1"].status, FrontProblemStatus::Fixed);
         assert_eq!(store["p_kept"].status, FrontProblemStatus::Kept);
 
-        // Run 2: p1 comes back -> Back! p_kept comes back -> stays Kept!
         let back_obs: BTreeMap<String, Vec<FrontProblem>> = [(
             "v1".to_string(),
             vec![

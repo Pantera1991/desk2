@@ -1,44 +1,48 @@
-//! Fast incremental checker with warm server & isolated-context page pool:
-//! - Item 7: Preserves existing problems on unchanged views; reconciles `new` -> `fixed` -> `back` & `kept`.
-//! - Item 8: Diffs real project directory against `copy_root` (no `git status` blindness); restarts
-//!   the server automatically when `package.json` or lockfiles change.
-//! - Item 9: Re-discovers new static routes and new action slots on affected states; removes
-//!   unreachable states and emits `FrontEvent::Gone`.
-//! - Item 10: Never turns worker panics, dead servers, missing pages, or incomplete checks into
-//!   `done`; detects Vite/Next compile error overlays as `FrontReason::Code` + log.
-//! - Item 13: Dedicated `BrowserContext` per page tab + `clear_browser_state` before every path.
-//! - Item 15/18: Full `front.ts` contract (`FrontShot` versioned names + `before`, `FrontSnapshot`,
-//!   `FrontConfig` loaded from external path with zero project-specific logic).
+//! Fast incremental checker with warm server & isolated-context page pool (Part A + Part B):
+//! - Item 7 (A): Preserves existing problems on unchanged views; reconciles `new` -> `fixed` -> `back` & `kept`.
+//! - Item 8 (A): Diffs real project directory against `copy_root`; auto-restarts on `package.json`/lockfile edits.
+//! - Item 9 (A): Re-discovers new static routes & new action slots; emits `FrontEvent::Gone` on removed routes.
+//! - Item 10 (A): Fails honestly on worker panics, dead server, incomplete runs, and compile error overlays.
+//! - Item 8 (B): Confirms non-baseline themes & languages on the first few states; prunes unsupported variants.
+//! - Item 9 (B): Seeds observed normal-mode JSON API shapes on every tab before running empty/error/long modes.
+//! - Item 10 (B): Streams completed views and problems live in ~200ms batches via `EventBatcher`.
+//! - Item 12 (B): Forces screenshot & pixel-hash comparison when a state's changed file is an image/font/JSON asset.
+//! - Item 14 (B): Full-page WebP + small thumbnail WebP with automatic retention cleanup (newest + previous).
+//! - Item 15 (B): Embedded real `packages/front-check` visual defect probe.
 
 use crate::cdp::{CdpBrowser, CdpPage};
 use crate::chrome::HeadlessChrome;
 use crate::config::FrontConfig;
-use crate::coverage::{CoverageCollector, is_shared_affecting_file};
+use crate::coverage::{CoverageCollector, is_binary_or_data_asset, is_shared_affecting_file};
 use crate::discover::discover_static_routes;
+use crate::events::{DEFAULT_BATCH_INTERVAL, EventBatcher};
 use crate::launch::RunningServer;
 use crate::map::{
     apply_viewport, execute_action, inspect_page, join_route_url, navigate_and_settle,
-    replay_steps, reset_coverage, settle_page, take_page_js_errors,
+    push_unique_unanswered, read_visible_text_digest, replay_steps, reset_coverage, settle_page,
+    take_page_js_errors,
 };
 use crate::probe::{
     ProbeConfig, collect_view_findings, reconcile_problems, run_probe, view_has_open_problem,
 };
 use crate::resources::{CancelToken, adaptive_page_concurrency};
 use crate::scripts::{DETECT_COMPILE_ERROR_JS, DETERMINISM_INIT_JS};
-use crate::snapshot::{capture_dom_snapshot_hash, capture_screenshot, state_fingerprint};
+use crate::snapshot::{
+    capture_dom_snapshot_hash, capture_full_page_shot, state_fingerprint, write_shot_and_prune,
+};
 use crate::sync::sync_and_diff_copy;
 use crate::types::{
     CheckTiming, FrontDataMode, FrontEvent, FrontMap, FrontPhase, FrontProblem, FrontProject,
     FrontReason, FrontRun, FrontRunScope, FrontShot, FrontSize, FrontState, FrontStep,
-    FrontStepAct, FrontView, FrontViewStatus, StateMeta, VariantSpec, ViewBaseline, now_unix_ms,
-    stable_state_id,
+    FrontStepAct, FrontView, FrontViewStatus, StateMeta, UnansweredRequest, VariantSpec,
+    ViewBaseline, now_unix_ms, stable_state_id,
 };
-use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, mpsc};
 
 #[derive(Debug, Clone)]
 pub struct CheckOptions {
@@ -46,6 +50,8 @@ pub struct CheckOptions {
     pub changed_files: Vec<String>,
     pub all_states: bool,
     pub variants: Vec<VariantSpec>,
+    /// Confirm non-baseline themes and languages on the first 3 states and prune no-op variants (Item 8).
+    pub confirm_variants: bool,
     pub config_path: Option<PathBuf>,
     pub step_timeout: Duration,
     pub server_timeout: Duration,
@@ -64,6 +70,7 @@ impl Default for CheckOptions {
             changed_files: Vec::new(),
             all_states: false,
             variants: Vec::new(),
+            confirm_variants: true,
             config_path: None,
             step_timeout: Duration::from_secs(8),
             server_timeout: Duration::from_secs(75),
@@ -185,11 +192,12 @@ impl WarmSession {
         &mut self,
         map: &mut FrontMap,
         opts: &CheckOptions,
-        mut on_event: Option<&mut dyn FnMut(FrontEvent)>,
+        on_event: Option<&mut dyn FnMut(FrontEvent)>,
     ) -> Result<CheckOutcome, String> {
         let total_start = Instant::now();
         let run_id = format!("check-{}", now_unix_ms());
         let started_at = now_unix_ms();
+        let mut batcher = EventBatcher::new(run_id.clone(), DEFAULT_BATCH_INTERVAL, on_event);
 
         // Reload external/project config if explicitly specified.
         if opts.config_path.is_some()
@@ -201,7 +209,14 @@ impl WarmSession {
             self.config = Arc::new(cfg);
         }
 
-        // Item 8: Compare real project directory against `copy_root` (works after commits & branch switches!).
+        // Seed observed normal-mode JSON API shapes on every page tab (Item 9).
+        if !map.observed_api_shapes.is_empty() {
+            for p in &self.pages {
+                p.seed_known_shapes(&map.observed_api_shapes).await;
+            }
+        }
+
+        // Item 8 (A): Compare real project directory against `copy_root`.
         let impact_start = Instant::now();
         let sync_diff = sync_and_diff_copy(
             Path::new(&map.project.root),
@@ -210,10 +225,12 @@ impl WarmSession {
         )?;
         if sync_diff.needs_restart {
             self.restart(opts.server_timeout, opts.concurrency).await?;
+            for p in &self.pages {
+                p.seed_known_shapes(&map.observed_api_shapes).await;
+            }
         }
 
         let changed_files = if !opts.changed_files.is_empty() {
-            // Also ensure explicitly passed files are synced.
             let root = Path::new(&map.project.root);
             for rel in &opts.changed_files {
                 let _ = self.server.sync_changed_file(root, rel);
@@ -254,14 +271,14 @@ impl WarmSession {
             skipped: map.skipped.clone(),
         };
 
-        // Fail loudly if server died or no pages are available (Item 10).
+        // Fail loudly if server died or no pages are available.
         if !self.server.alive() || self.pages.is_empty() {
             run.phase = FrontPhase::Failed;
             run.reason = Some(FrontReason::Lost);
             run.log = Some(self.server.log_tail());
             run.ms = total_start.elapsed().as_millis() as u64;
             map.last_run = Some(run.clone());
-            emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+            batcher.emit_run(run.clone());
             return Ok(CheckOutcome {
                 run,
                 views: map.views.values().cloned().collect(),
@@ -275,7 +292,7 @@ impl WarmSession {
             });
         }
 
-        // Item 9: Discover any NEW static routes added since the last map/check!
+        // Discover any NEW static routes added since the last map/check.
         let mut newly_added_states = Vec::<FrontState>::new();
         let default_variant = opts
             .variants
@@ -332,6 +349,7 @@ impl WarmSession {
             cov.enable(&self.pages[0]).await;
             for route in new_routes {
                 self.pages[0].clear_browser_state(&self.server.base_url).await;
+                self.pages[0].clear_loaded_assets().await;
                 let url = join_route_url(&self.server.base_url, &route);
                 reset_coverage(&self.pages[0]).await;
                 if navigate_and_settle(&self.pages[0], &url, step_timeout)
@@ -347,7 +365,7 @@ impl WarmSession {
                             run.log = Some(compile_err);
                             run.ms = total_start.elapsed().as_millis() as u64;
                             map.last_run = Some(run.clone());
-                            emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+                            batcher.emit_run(run.clone());
                             return Ok(CheckOutcome {
                                 run,
                                 views: map.views.values().cloned().collect(),
@@ -429,7 +447,7 @@ impl WarmSession {
         let selected_indices: Vec<usize> = selected_set.into_iter().collect();
         let impact_ms = impact_start.elapsed().as_millis() as u64;
 
-        // Item 9: Discover NEW interactive actions on affected states (e.g. a newly added button!).
+        // Discover NEW interactive actions on affected states (e.g. newly added button).
         if !selected_indices.is_empty() && !self.pages.is_empty() && !changed_files.is_empty() {
             let mut cov = CoverageCollector::new(
                 Path::new(&map.project.root),
@@ -438,9 +456,8 @@ impl WarmSession {
                 self.server.port,
             );
             cov.enable(&self.pages[0]).await;
-            let known_fps: BTreeSet<String> =
+            let mut seen_fps: BTreeSet<String> =
                 map.meta.values().map(|m| m.fingerprint.clone()).collect();
-            let mut seen_fps = known_fps;
 
             for &idx in &selected_indices {
                 let st = map.states[idx].clone();
@@ -470,7 +487,7 @@ impl WarmSession {
                     run.log = Some(compile_err);
                     run.ms = total_start.elapsed().as_millis() as u64;
                     map.last_run = Some(run.clone());
-                    emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+                    batcher.emit_run(run.clone());
                     return Ok(CheckOutcome {
                         run,
                         views: map.views.values().cloned().collect(),
@@ -510,6 +527,7 @@ impl WarmSession {
                     {
                         continue;
                     }
+                    self.pages[0].clear_loaded_assets().await;
                     reset_coverage(&self.pages[0]).await;
                     if execute_action(
                         &self.pages[0],
@@ -578,17 +596,11 @@ impl WarmSession {
             }
         }
 
-        if !newly_added_states.is_empty() {
-            emit(
-                &mut on_event,
-                FrontEvent::States {
-                    run: run_id.clone(),
-                    states: newly_added_states.clone(),
-                },
-            );
+        for st in &newly_added_states {
+            batcher.push_state(st.clone());
         }
+        batcher.flush();
 
-        // Include newly discovered child states in selected indices.
         let mut final_selected: BTreeSet<usize> = selected_indices.into_iter().collect();
         for st in &newly_added_states {
             if let Some(pos) = map.states.iter().position(|s| s.id == st.id) {
@@ -597,23 +609,38 @@ impl WarmSession {
         }
         let selected_indices: Vec<usize> = final_selected.into_iter().collect();
 
-        let variants = if opts.variants.is_empty() {
-            vec![default_variant]
+        let mut variants = if opts.variants.is_empty() {
+            vec![default_variant.clone()]
         } else {
             opts.variants.clone()
         };
 
+        // Item 8 (B): Confirm non-baseline themes & languages on the first up to 3 states;
+        // if switching theme/language leaves all probed states identical, prune it from variants & project!
+        if opts.confirm_variants && variants.len() > 1 && !selected_indices.is_empty() && !self.pages.is_empty() {
+            variants = confirm_effective_variants(
+                &self.pages[0],
+                &self.server.base_url,
+                map,
+                &selected_indices,
+                variants,
+                &self.config,
+                step_timeout,
+            )
+            .await;
+        }
+
         let expected_views = selected_indices.len() * variants.len();
         run.states = map.states.len();
         run.views = expected_views;
-        emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+        batcher.emit_run(run.clone());
 
         if selected_indices.is_empty() {
             let total_ms = total_start.elapsed().as_millis() as u64;
             run.phase = FrontPhase::Done;
             run.ms = total_ms;
             map.last_run = Some(run.clone());
-            emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+            batcher.emit_run(run.clone());
             return Ok(CheckOutcome {
                 run,
                 views: map.views.values().cloned().collect(),
@@ -628,7 +655,14 @@ impl WarmSession {
             });
         }
 
-        let probe_js = Arc::new(opts.probe.resolve_js(Some(Path::new(&map.project.root))));
+        // Item 12 (B): Identify binary/data assets among changed files (image/font/JSON replaced under same URL).
+        let changed_assets: Vec<String> = changed_files
+            .iter()
+            .filter(|f| is_binary_or_data_asset(f))
+            .map(|f| f.trim().trim_start_matches("./").replace('\\', "/"))
+            .collect();
+
+        let probe_js = Arc::new(opts.probe.resolve_js(None));
         let jobs: VecDeque<CheckJob> = selected_indices
             .iter()
             .map(|&idx| {
@@ -638,9 +672,19 @@ impl WarmSession {
                     .get(&st.id)
                     .map(|m| m.selectors.clone())
                     .unwrap_or_default();
+                let asset_changed = !changed_assets.is_empty()
+                    && st.files.iter().any(|sf| {
+                        let sf_norm = sf.trim_start_matches("./");
+                        changed_assets.iter().any(|ca| {
+                            sf_norm == ca
+                                || sf_norm.ends_with(&format!("/{ca}"))
+                                || ca.ends_with(&format!("/{sf_norm}"))
+                        })
+                    });
                 CheckJob {
                     state: st,
                     selectors,
+                    asset_changed,
                 }
             })
             .collect();
@@ -649,7 +693,9 @@ impl WarmSession {
         let baselines_snapshot = Arc::new(map.baselines.clone());
         let existing_views = Arc::new(map.views.clone());
         let existing_problems = Arc::new(map.problems.clone());
-        let results = Arc::new(Mutex::new(WorkerAggregate::default()));
+        let compile_err_flag = Arc::new(Mutex::new(Option::<String>::None));
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<CheckWorkerEvent>();
 
         let base_url = self.server.base_url.clone();
         let server_port = self.server.port;
@@ -671,7 +717,8 @@ impl WarmSession {
             let baselines = baselines_snapshot.clone();
             let existing_views = existing_views.clone();
             let existing_problems = existing_problems.clone();
-            let results = results.clone();
+            let compile_err_flag = compile_err_flag.clone();
+            let tx = tx.clone();
             let base_url = base_url.clone();
             let project_root = project_root_arc.clone();
             let copy_root = copy_root_arc.clone();
@@ -685,22 +732,14 @@ impl WarmSession {
             handles.push(tokio::spawn(async move {
                 let mut active_variant: Option<VariantSpec> = None;
                 loop {
-                    if cancel.is_cancelled() {
+                    if cancel.is_cancelled() || compile_err_flag.lock().await.is_some() {
                         break;
-                    }
-                    {
-                        if results.lock().await.compile_error.is_some() {
-                            break;
-                        }
                     }
                     let job = { queue.lock().await.pop_front() };
                     let Some(job) = job else { break };
 
                     for variant in variants.iter() {
-                        if cancel.is_cancelled() {
-                            break;
-                        }
-                        if results.lock().await.compile_error.is_some() {
+                        if cancel.is_cancelled() || compile_err_flag.lock().await.is_some() {
                             break;
                         }
 
@@ -726,59 +765,79 @@ impl WarmSession {
                         .await;
                         let replay_ms = t_replay.elapsed().as_millis() as u64;
 
-                        // Check for Vite / Next.js compile-error overlay immediately (Item 10)!
+                        // Check for Vite / Next.js compile-error overlay immediately!
                         if let Ok(val) = page
                             .eval_json(DETECT_COMPILE_ERROR_JS, Duration::from_secs(2))
                             .await
                             && let Some(err_txt) = val.as_str()
                             && !err_txt.trim().is_empty()
                         {
-                            let mut agg = results.lock().await;
-                            agg.compile_error = Some(err_txt.to_string());
+                            *compile_err_flag.lock().await = Some(err_txt.to_string());
+                            let _ = tx.send(CheckWorkerEvent::CompileError(err_txt.to_string()));
                             break;
                         }
 
-                        // Check if route is gone (HTTP 404 or step target missing -> Item 9).
+                        // Check if route is gone (HTTP 404 or step target missing).
                         let page_404 = is_not_found_page(&page).await;
                         if replay_res.is_err() || page_404 {
-                            let mut agg = results.lock().await;
-                            agg.replay_ms += replay_ms;
-                            if variant.data == FrontDataMode::Normal {
-                                agg.gone_states.insert(job.state.id.clone());
-                            }
-                            agg.views.push(FrontView {
-                                id: view_id,
-                                state: job.state.id.clone(),
-                                size: variant.size,
-                                theme: variant.theme.clone(),
-                                language: variant.language.clone(),
-                                data: variant.data,
-                                status: FrontViewStatus::Failed,
-                                changed: false,
-                                shot: None,
-                                before: None,
+                            let _ = tx.send(CheckWorkerEvent::ViewDone {
+                                view: FrontView {
+                                    id: view_id,
+                                    state: job.state.id.clone(),
+                                    size: variant.size,
+                                    theme: variant.theme.clone(),
+                                    language: variant.language.clone(),
+                                    data: variant.data,
+                                    status: FrontViewStatus::Failed,
+                                    changed: false,
+                                    shot: None,
+                                    before: None,
+                                },
+                                baseline: None,
+                                probed: false,
+                                findings: Vec::new(),
+                                gone_state: (variant.data == FrontDataMode::Normal)
+                                    .then(|| job.state.id.clone()),
+                                observed_shapes: HashMap::new(),
+                                unanswered: Vec::new(),
+                                replay_ms,
+                                snapshot_ms: 0,
+                                screenshot_ms: 0,
+                                probe_ms: 0,
+                                took_shot: false,
                             });
                             continue;
                         }
 
-                        // Stage 1: Fast canonical DOMSnapshot hash comparison.
+                        // Stage 1: Fast rich DOMSnapshot hash comparison (Item 13).
                         let (snap_hash, snap_ms) =
                             match capture_dom_snapshot_hash(&page, server_port).await {
                                 Ok(v) => v,
                                 Err(_) => {
-                                    let mut agg = results.lock().await;
-                                    agg.replay_ms += replay_ms;
-                                    agg.views.push(FrontView {
-                                        id: view_id,
-                                        state: job.state.id.clone(),
-                                        size: variant.size,
-                                        theme: variant.theme.clone(),
-                                        language: variant.language.clone(),
-                                        data: variant.data,
-                                        status: FrontViewStatus::Failed,
-                                        changed: false,
-                                        shot: None,
-                                        before: None,
+                                    let _ = tx.send(CheckWorkerEvent::ViewDone {
+                                        view: FrontView {
+                                            id: view_id,
+                                            state: job.state.id.clone(),
+                                            size: variant.size,
+                                            theme: variant.theme.clone(),
+                                            language: variant.language.clone(),
+                                            data: variant.data,
+                                            status: FrontViewStatus::Failed,
+                                            changed: false,
+                                            shot: None,
+                                            before: None,
+                                        },
+                                        baseline: None,
+                                        probed: false,
+                                        findings: Vec::new(),
+                                        gone_state: None,
+                                        observed_shapes: HashMap::new(),
+                                        unanswered: Vec::new(),
+                                        replay_ms,
+                                        snapshot_ms: 0,
+                                        screenshot_ms: 0,
+                                        probe_ms: 0,
+                                        took_shot: false,
                                     });
                                     continue;
                                 }
@@ -799,49 +858,70 @@ impl WarmSession {
                         let mut took_shot = false;
                         let mut changed = prev.is_some() && snapshot_changed;
 
-                        // Stage 2: Screenshot & probe ONLY if snapshot changed, missing baseline, or forced.
-                        if snapshot_changed || force_shots {
-                            if let Ok((png_bytes, png_hash, sms)) = capture_screenshot(&page).await
-                            {
-                                screenshot_ms = sms;
-                                took_shot = true;
-                                if let Some(prev_b) = prev {
-                                    if let Some(ref prev_png) = prev_b.screenshot_hash {
-                                        changed = prev_png != &png_hash || snapshot_changed;
-                                    } else {
-                                        changed = snapshot_changed;
-                                    }
-                                    if changed {
-                                        before_shot = prev_b.shot.clone();
-                                    }
+                        // Stage 2: Full-page WebP screenshot & probe if snapshot changed,
+                        // binary/data asset used by this state changed (Item 12), or forced!
+                        let need_shot = snapshot_changed || job.asset_changed || force_shots;
+                        if need_shot
+                            && let Ok(captured) = capture_full_page_shot(&page, vw, vh).await
+                        {
+                            screenshot_ms = captured.ms;
+                            took_shot = true;
+                            let prev_shot_name = prev
+                                .and_then(|b| b.shot.as_ref())
+                                .map(|s| s.name.clone());
+                            if let Some(prev_b) = prev {
+                                if let Some(ref prev_hash) = prev_b.screenshot_hash {
+                                    changed = prev_hash != &captured.hash || snapshot_changed;
+                                } else {
+                                    changed = snapshot_changed || job.asset_changed;
                                 }
-                                let safe = view_id.replace(':', "_");
-                                let shot_name = format!("{safe}-{}.png", &png_hash[..12]);
-                                if let Some(ref dir) = shots_dir {
-                                    let _ = std::fs::create_dir_all(dir);
-                                    let _ = std::fs::write(dir.join(&shot_name), &png_bytes);
+                                if changed {
+                                    before_shot = prev_b.shot.clone();
                                 }
-                                current_shot = Some(FrontShot {
-                                    name: shot_name,
-                                    width: vw,
-                                    height: vh,
-                                });
-                                screenshot_hash = Some(png_hash);
                             }
+                            let keep_prev = if changed {
+                                prev_shot_name.as_deref()
+                            } else {
+                                None
+                            };
+                            current_shot = Some(if let Some(ref dir) = shots_dir {
+                                write_shot_and_prune(dir, &view_id, &captured, keep_prev)
+                            } else {
+                                let safe = view_id.replace(':', "_");
+                                FrontShot {
+                                    name: format!("{safe}-{}.webp", &captured.hash[..12]),
+                                    width: captured.width,
+                                    height: captured.height,
+                                }
+                            });
+                            screenshot_hash = Some(captured.hash);
                         }
 
+                        let observed_shapes = if variant.data == FrontDataMode::Normal {
+                            page.harvest_observed_shapes().await
+                        } else {
+                            HashMap::new()
+                        };
+                        let net = page.take_stats().await;
+                        let unanswered = net.unanswered_requests.clone();
+
                         let mut probe_ms = 0u64;
-                        let did_probe =
-                            snapshot_changed || force_shots || probe_unchanged || prev.is_none();
+                        let did_probe = snapshot_changed
+                            || job.asset_changed
+                            || force_shots
+                            || probe_unchanged
+                            || prev.is_none();
+                        let mut findings = Vec::new();
+                        let mut probed = false;
                         let status = if did_probe {
-                            let net = page.take_stats().await;
                             let js_errs = take_page_js_errors(&page).await;
                             match run_probe(&page, &probe_js, variant.size == FrontSize::Phone)
                                 .await
                             {
                                 Ok((report, pms)) => {
                                     probe_ms = pms;
-                                    let findings = collect_view_findings(
+                                    probed = true;
+                                    findings = collect_view_findings(
                                         &view_id,
                                         &report,
                                         &net,
@@ -851,64 +931,146 @@ impl WarmSession {
                                         &copy_root,
                                         &front_dir,
                                     );
-                                    let has_prob = !findings.is_empty();
-                                    let mut agg = results.lock().await;
-                                    agg.probed_views.insert(view_id.clone());
-                                    agg.observed_per_view.insert(view_id.clone(), findings);
-                                    if has_prob {
-                                        FrontViewStatus::Problem
-                                    } else {
+                                    if findings.is_empty() {
                                         FrontViewStatus::Ok
+                                    } else {
+                                        FrontViewStatus::Problem
                                     }
                                 }
                                 Err(_) => FrontViewStatus::Failed,
                             }
+                        } else if view_has_open_problem(&existing_problems, &view_id) {
+                            FrontViewStatus::Problem
                         } else {
-                            // Item 7: Unchanged view MUST keep its previous problem status!
-                            if view_has_open_problem(&existing_problems, &view_id) {
-                                FrontViewStatus::Problem
-                            } else {
-                                prev_view
-                                    .map(|v| v.status)
-                                    .unwrap_or(FrontViewStatus::Ok)
-                            }
+                            prev_view
+                                .map(|v| v.status)
+                                .unwrap_or(FrontViewStatus::Ok)
                         };
 
-                        let mut agg = results.lock().await;
-                        agg.replay_ms += replay_ms;
-                        agg.snapshot_ms += snap_ms;
-                        agg.screenshot_ms += screenshot_ms;
-                        agg.probe_ms += probe_ms;
-                        if took_shot {
-                            agg.screenshots_taken += 1;
-                        }
-                        agg.new_baselines.insert(
-                            view_id.clone(),
-                            ViewBaseline {
-                                snapshot_hash: snap_hash,
-                                screenshot_hash,
+                        let _ = tx.send(CheckWorkerEvent::ViewDone {
+                            view: FrontView {
+                                id: view_id.clone(),
+                                state: job.state.id.clone(),
+                                size: variant.size,
+                                theme: variant.theme.clone(),
+                                language: variant.language.clone(),
+                                data: variant.data,
+                                status,
+                                changed,
                                 shot: current_shot.clone(),
+                                before: before_shot,
                             },
-                        );
-                        agg.views.push(FrontView {
-                            id: view_id,
-                            state: job.state.id.clone(),
-                            size: variant.size,
-                            theme: variant.theme.clone(),
-                            language: variant.language.clone(),
-                            data: variant.data,
-                            status,
-                            changed,
-                            shot: current_shot,
-                            before: before_shot,
+                            baseline: Some((
+                                view_id,
+                                ViewBaseline {
+                                    snapshot_hash: snap_hash,
+                                    screenshot_hash,
+                                    shot: current_shot,
+                                },
+                            )),
+                            probed,
+                            findings,
+                            gone_state: None,
+                            observed_shapes,
+                            unanswered,
+                            replay_ms,
+                            snapshot_ms: snap_ms,
+                            screenshot_ms,
+                            probe_ms,
+                            took_shot,
                         });
                     }
                 }
                 page
             }));
         }
+        drop(tx);
 
-        // Item 10: Explicitly detect worker panics or dropped tasks — NEVER unwrap_or_default!
+        // Item 10 (B): Receive worker completions live and stream Views/Problems in ~200ms batches!
+        let mut all_views = Vec::<FrontView>::new();
+        let mut new_baselines = BTreeMap::<String, ViewBaseline>::new();
+        let mut gone_states_set = BTreeSet::<String>::new();
+        let mut compile_error: Option<String> = None;
+        let mut replay_ms_total = 0u64;
+        let mut snapshot_ms_total = 0u64;
+        let mut screenshot_ms_total = 0u64;
+        let mut probe_ms_total = 0u64;
+        let mut screenshots_taken = 0usize;
+
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                CheckWorkerEvent::CompileError(err) => {
+                    compile_error = Some(err);
+                }
+                CheckWorkerEvent::ViewDone {
+                    mut view,
+                    baseline,
+                    probed,
+                    findings,
+                    gone_state,
+                    observed_shapes,
+                    unanswered,
+                    replay_ms,
+                    snapshot_ms,
+                    screenshot_ms,
+                    probe_ms,
+                    took_shot,
+                } => {
+                    replay_ms_total += replay_ms;
+                    snapshot_ms_total += snapshot_ms;
+                    screenshot_ms_total += screenshot_ms;
+                    probe_ms_total += probe_ms;
+                    if took_shot {
+                        screenshots_taken += 1;
+                    }
+                    for (k, v) in observed_shapes {
+                        map.observed_api_shapes.insert(k, v);
+                    }
+                    push_unique_unanswered(&mut map.unanswered_requests, unanswered);
+                    if let Some((k, b)) = baseline {
+                        new_baselines.insert(k, b);
+                    }
+                    if let Some(gs) = gone_state {
+                        gone_states_set.insert(gs);
+                        all_views.push(view);
+                        continue;
+                    }
+
+                    if probed {
+                        let checked_set: BTreeSet<String> =
+                            [view.id.clone()].into_iter().collect();
+                        let obs_map: BTreeMap<String, Vec<FrontProblem>> =
+                            [(view.id.clone(), findings)].into_iter().collect();
+                        let touched =
+                            reconcile_problems(&mut map.problems, &checked_set, &obs_map);
+                        if view.status != FrontViewStatus::Failed {
+                            view.status = if view_has_open_problem(&map.problems, &view.id) {
+                                FrontViewStatus::Problem
+                            } else {
+                                FrontViewStatus::Ok
+                            };
+                        }
+                        batcher.push_problems(
+                            touched
+                                .iter()
+                                .filter_map(|id| map.problems.get(id).cloned()),
+                        );
+                    } else if view.status != FrontViewStatus::Failed {
+                        view.status = if view_has_open_problem(&map.problems, &view.id) {
+                            FrontViewStatus::Problem
+                        } else {
+                            FrontViewStatus::Ok
+                        };
+                    }
+
+                    map.views.insert(view.id.clone(), view.clone());
+                    batcher.push_view(view.clone());
+                    all_views.push(view);
+                }
+            }
+        }
+
+        // Explicitly detect worker panics or dropped tasks — NEVER unwrap_or_default!
         let mut worker_failed: Option<String> = None;
         for h in handles {
             match h.await {
@@ -919,21 +1081,12 @@ impl WarmSession {
             }
         }
 
-        let mut agg = match Arc::try_unwrap(results) {
-            Ok(m) => m.into_inner(),
-            Err(arc) => {
-                worker_failed.get_or_insert_with(|| {
-                    "worker aggregate still referenced after join".to_string()
-                });
-                arc.lock().await.clone()
-            }
-        };
-        agg.views.sort_by(|a, b| a.id.cmp(&b.id));
-        let views_checked = agg.views.len();
+        all_views.sort_by(|a, b| a.id.cmp(&b.id));
+        let views_checked = all_views.len();
 
-        // Item 9: Handle gone states (states whose route returned 404 or steps disappeared).
-        let mut gone_states: Vec<String> = agg.gone_states.iter().cloned().collect();
-        if !gone_states.is_empty() && agg.compile_error.is_none() && self.server.alive() {
+        // Handle gone states (states whose route returned 404 or steps disappeared).
+        let mut gone_states: Vec<String> = gone_states_set.into_iter().collect();
+        if !gone_states.is_empty() && compile_error.is_none() && self.server.alive() {
             gone_states.sort();
             let gone_set: BTreeSet<String> = gone_states.iter().cloned().collect();
             map.states.retain(|s| !gone_set.contains(&s.id));
@@ -961,46 +1114,21 @@ impl WarmSession {
             for pid in &gone_problems {
                 map.problems.remove(pid);
             }
-            agg.views.retain(|v| !gone_set.contains(&v.state));
-            emit(
-                &mut on_event,
-                FrontEvent::Gone {
-                    run: run_id.clone(),
-                    states: gone_states,
-                    views: gone_views,
-                    problems: gone_problems,
-                },
-            );
-        }
-
-        // Item 7: Reconcile probed views against persisted `map.problems` store.
-        let touched_problem_ids =
-            reconcile_problems(&mut map.problems, &agg.probed_views, &agg.observed_per_view);
-
-        // Update persisted `map.views` (keeping unchecked views untouched!).
-        for v in &mut agg.views {
-            if v.status != FrontViewStatus::Failed {
-                v.status = if view_has_open_problem(&map.problems, &v.id) {
-                    FrontViewStatus::Problem
-                } else {
-                    FrontViewStatus::Ok
-                };
-            }
-            map.views.insert(v.id.clone(), v.clone());
+            all_views.retain(|v| !gone_set.contains(&v.state));
+            batcher.emit_gone(gone_states, gone_views, gone_problems);
         }
 
         if opts.update_baseline {
-            for (k, v) in agg.new_baselines {
+            for (k, v) in new_baselines {
                 map.baselines.insert(k, v);
             }
         }
 
-        let views_changed = agg.views.iter().filter(|v| v.changed).count();
+        let views_changed = all_views.iter().filter(|v| v.changed).count();
         let total_ms = total_start.elapsed().as_millis() as u64;
 
-        // Item 10: Determine honest final phase & reason — NEVER report `done` on failure!
-        let (phase, reason, log) = if let Some(compile_err) = agg.compile_error {
-            (FrontPhase::Failed, Some(FrontReason::Code), Some(compile_err))
+        let (phase, reason, log) = if let Some(ce) = compile_error {
+            (FrontPhase::Failed, Some(FrontReason::Code), Some(ce))
         } else if opts.cancel.is_cancelled() {
             (FrontPhase::Stopped, Some(FrontReason::Person), None)
         } else if let Some(werr) = worker_failed {
@@ -1034,47 +1162,26 @@ impl WarmSession {
         run.problems = map.open_problem_count();
         map.last_run = Some(run.clone());
 
-        if !agg.views.is_empty() {
-            emit(
-                &mut on_event,
-                FrontEvent::Views {
-                    run: run_id.clone(),
-                    views: agg.views.clone(),
-                },
-            );
-        }
-        let updated_problems: Vec<FrontProblem> = touched_problem_ids
-            .iter()
-            .filter_map(|id| map.problems.get(id).cloned())
-            .collect();
-        if !updated_problems.is_empty() {
-            emit(
-                &mut on_event,
-                FrontEvent::Problems {
-                    run: run_id.clone(),
-                    problems: updated_problems,
-                },
-            );
-        }
-        emit(&mut on_event, FrontEvent::Run { run: run.clone() });
+        batcher.flush();
+        batcher.emit_run(run.clone());
 
         let timing = CheckTiming {
             impact_ms,
-            replay_ms: agg.replay_ms,
-            snapshot_ms: agg.snapshot_ms,
-            screenshot_ms: agg.screenshot_ms,
-            probe_ms: agg.probe_ms,
+            replay_ms: replay_ms_total,
+            snapshot_ms: snapshot_ms_total,
+            screenshot_ms: screenshot_ms_total,
+            probe_ms: probe_ms_total,
             total_ms,
             states_total: map.states.len(),
             states_selected: selected_indices.len(),
             views_checked,
             views_changed,
-            screenshots_taken: agg.screenshots_taken,
+            screenshots_taken,
         };
 
         Ok(CheckOutcome {
             run,
-            views: agg.views,
+            views: all_views,
             problems: map.problems.values().cloned().collect(),
             timing,
         })
@@ -1093,21 +1200,196 @@ impl WarmSession {
 struct CheckJob {
     state: FrontState,
     selectors: Vec<String>,
+    asset_changed: bool,
 }
 
-#[derive(Default, Clone)]
-struct WorkerAggregate {
-    views: Vec<FrontView>,
-    probed_views: BTreeSet<String>,
-    observed_per_view: BTreeMap<String, Vec<FrontProblem>>,
-    new_baselines: BTreeMap<String, ViewBaseline>,
-    gone_states: BTreeSet<String>,
-    compile_error: Option<String>,
-    replay_ms: u64,
-    snapshot_ms: u64,
-    screenshot_ms: u64,
-    probe_ms: u64,
-    screenshots_taken: usize,
+enum CheckWorkerEvent {
+    CompileError(String),
+    ViewDone {
+        view: FrontView,
+        baseline: Option<(String, ViewBaseline)>,
+        probed: bool,
+        findings: Vec<FrontProblem>,
+        gone_state: Option<String>,
+        observed_shapes: HashMap<String, Value>,
+        unanswered: Vec<UnansweredRequest>,
+        replay_ms: u64,
+        snapshot_ms: u64,
+        screenshot_ms: u64,
+        probe_ms: u64,
+        took_shot: bool,
+    },
+}
+
+/// Item 8 (B): Confirm non-baseline themes and languages by probing up to the first 3 states.
+/// If switching theme leaves `DOMSnapshot` identical across all probed states, or switching
+/// language leaves visible text identical across all probed states, prune that theme/language
+/// from `variants` and `map.project` so we never double-count unsupported variants.
+#[allow(clippy::too_many_arguments)]
+async fn confirm_effective_variants(
+    page: &CdpPage,
+    base_url: &str,
+    map: &mut FrontMap,
+    selected_indices: &[usize],
+    variants: Vec<VariantSpec>,
+    config: &FrontConfig,
+    step_timeout: Duration,
+) -> Vec<VariantSpec> {
+    let base_theme = variants[0].theme.clone();
+    let base_lang = variants[0].language.clone();
+
+    let extra_themes: BTreeSet<String> = variants
+        .iter()
+        .map(|v| v.theme.clone())
+        .filter(|t| t != &base_theme)
+        .collect();
+    let extra_langs: BTreeSet<String> = variants
+        .iter()
+        .map(|v| v.language.clone())
+        .filter(|l| l != &base_lang)
+        .collect();
+
+    if extra_themes.is_empty() && extra_langs.is_empty() {
+        return variants;
+    }
+
+    let sample_indices: Vec<usize> = selected_indices.iter().copied().take(3).collect();
+    let base_variant = VariantSpec {
+        size: FrontSize::Desktop,
+        theme: base_theme.clone(),
+        language: base_lang.clone(),
+        data: FrontDataMode::Normal,
+    };
+
+    // Capture baseline theme visual digests & visible text digests for up to 3 sample states.
+    let _ = apply_variant_pre_nav(page, &base_variant).await;
+    let mut base_themes = Vec::with_capacity(sample_indices.len());
+    let mut base_texts = Vec::with_capacity(sample_indices.len());
+    for &idx in &sample_indices {
+        let st = &map.states[idx];
+        let sels = map
+            .meta
+            .get(&st.id)
+            .map(|m| m.selectors.as_slice())
+            .unwrap_or(&[]);
+        if replay_steps(page, base_url, &st.steps, sels, step_timeout, &base_variant, config)
+            .await
+            .is_ok()
+        {
+            let vis = read_theme_visual_digest(page).await;
+            let txt = read_visible_text_digest(page).await;
+            base_themes.push((idx, vis));
+            base_texts.push((idx, txt));
+        }
+    }
+    if base_themes.is_empty() {
+        return variants;
+    }
+
+    let mut unsupported_themes = BTreeSet::new();
+    for theme in extra_themes {
+        let test_v = VariantSpec {
+            size: FrontSize::Desktop,
+            theme: theme.clone(),
+            language: base_lang.clone(),
+            data: FrontDataMode::Normal,
+        };
+        let _ = apply_variant_pre_nav(page, &test_v).await;
+        let mut any_diff = false;
+        for (idx, base_vis) in &base_themes {
+            let st = &map.states[*idx];
+            let sels = map
+                .meta
+                .get(&st.id)
+                .map(|m| m.selectors.as_slice())
+                .unwrap_or(&[]);
+            if replay_steps(page, base_url, &st.steps, sels, step_timeout, &test_v, config)
+                .await
+                .is_ok()
+            {
+                let vis = read_theme_visual_digest(page).await;
+                if &vis != base_vis {
+                    any_diff = true;
+                    break;
+                }
+            }
+        }
+        if !any_diff {
+            unsupported_themes.insert(theme);
+        }
+    }
+
+    let mut unsupported_langs = BTreeSet::new();
+    for lang in extra_langs {
+        let test_v = VariantSpec {
+            size: FrontSize::Desktop,
+            theme: base_theme.clone(),
+            language: lang.clone(),
+            data: FrontDataMode::Normal,
+        };
+        let _ = apply_variant_pre_nav(page, &test_v).await;
+        let mut any_diff = false;
+        for (idx, base_txt) in &base_texts {
+            let st = &map.states[*idx];
+            let sels = map
+                .meta
+                .get(&st.id)
+                .map(|m| m.selectors.as_slice())
+                .unwrap_or(&[]);
+            if replay_steps(page, base_url, &st.steps, sels, step_timeout, &test_v, config)
+                .await
+                .is_ok()
+            {
+                let txt = read_visible_text_digest(page).await;
+                if &txt != base_txt {
+                    any_diff = true;
+                    break;
+                }
+            }
+        }
+        if !any_diff {
+            unsupported_langs.insert(lang);
+        }
+    }
+
+    if !unsupported_themes.is_empty() {
+        map.project
+            .themes
+            .retain(|t| !unsupported_themes.contains(t));
+    }
+    if !unsupported_langs.is_empty() {
+        map.project
+            .languages
+            .retain(|l| !unsupported_langs.contains(l));
+    }
+
+    // Rewrite unsupported themes/languages on remaining variants back to baseline, then deduplicate!
+    let mut seen = BTreeSet::new();
+    let mut filtered = Vec::new();
+    for mut v in variants {
+        if unsupported_themes.contains(&v.theme) {
+            v.theme = base_theme.clone();
+        }
+        if unsupported_langs.contains(&v.language) {
+            v.language = base_lang.clone();
+        }
+        let key = v.key();
+        if seen.insert(key) {
+            filtered.push(v);
+        }
+    }
+    filtered
+}
+
+async fn read_theme_visual_digest(page: &CdpPage) -> String {
+    page.eval_json(
+        "globalThis.__frontEngine ? globalThis.__frontEngine.themeVisualDigest() : ''",
+        Duration::from_secs(2),
+    )
+    .await
+    .ok()
+    .and_then(|v| v.as_str().map(str::to_string))
+    .unwrap_or_default()
 }
 
 async fn is_not_found_page(page: &CdpPage) -> bool {
@@ -1172,7 +1454,7 @@ pub async fn apply_variant_pre_nav(page: &CdpPage, variant: &VariantSpec) -> Res
     let _ = page
         .call(
             "Emulation.setEmulatedMedia",
-            json!({
+            serde_json::json!({
                 "features": [
                     { "name": "prefers-color-scheme", "value": scheme },
                     { "name": "prefers-reduced-motion", "value": "reduce" }
@@ -1192,14 +1474,14 @@ pub async fn apply_variant_pre_nav(page: &CdpPage, variant: &VariantSpec) -> Res
     let _ = page
         .call(
             "Emulation.setLocaleOverride",
-            json!({ "locale": locale }),
+            serde_json::json!({ "locale": locale }),
             Duration::from_secs(2),
         )
         .await;
     let _ = page
         .call(
             "Network.setExtraHTTPHeaders",
-            json!({ "headers": { "Accept-Language": format!("{locale},{};q=0.9", variant.language) } }),
+            serde_json::json!({ "headers": { "Accept-Language": format!("{locale},{};q=0.9", variant.language) } }),
             Duration::from_secs(2),
         )
         .await;
@@ -1207,8 +1489,8 @@ pub async fn apply_variant_pre_nav(page: &CdpPage, variant: &VariantSpec) -> Res
     Ok(())
 }
 
-/// Apply standard DOM theme/language attributes, declarative `FrontConfig` localStorage hooks
-/// (NO hardcoded project-specific keys!), and `long` text stress AFTER the page renders.
+/// Apply standard DOM theme/language attributes, declarative `FrontConfig` localStorage hooks,
+/// and `long` text stress AFTER the page renders.
 pub async fn apply_variant_post_nav(
     page: &CdpPage,
     variant: &VariantSpec,
@@ -1262,12 +1544,6 @@ pub async fn check_project(
     outcome
 }
 
-fn emit(cb: &mut Option<&mut dyn FnMut(FrontEvent)>, event: FrontEvent) {
-    if let Some(f) = cb.as_deref_mut() {
-        f(event);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1296,7 +1572,10 @@ mod tests {
                     screen: "Home".into(),
                     name: "".into(),
                     steps: vec![],
-                    files: vec!["apps/web/src/Home.tsx".into(), "apps/web/src/index.css".into()],
+                    files: vec![
+                        "apps/web/src/Home.tsx".into(),
+                        "apps/web/src/index.css".into(),
+                    ],
                 },
                 FrontState {
                     id: "st_cart".into(),
@@ -1304,7 +1583,10 @@ mod tests {
                     screen: "Cart".into(),
                     name: "".into(),
                     steps: vec![],
-                    files: vec!["apps/web/src/Cart.tsx".into(), "apps/web/src/index.css".into()],
+                    files: vec![
+                        "apps/web/src/Cart.tsx".into(),
+                        "apps/web/src/index.css".into(),
+                    ],
                 },
             ],
             views: BTreeMap::new(),
@@ -1313,6 +1595,10 @@ mod tests {
             baselines: BTreeMap::new(),
             skipped: Vec::new(),
             shared_files: vec!["apps/web/src/index.css".into()],
+            suspected_dead_clicks: Vec::new(),
+            unanswered_requests: Vec::new(),
+            observed_api_shapes: BTreeMap::new(),
+            pending_frontier: Vec::new(),
             mapped_at: 0,
             timing_ms: MapTiming::default(),
         }

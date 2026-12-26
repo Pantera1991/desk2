@@ -460,6 +460,186 @@ pub fn discover_static_routes(dir: &Path) -> Vec<String> {
     routes.into_iter().collect()
 }
 
+/// Discover parameterized / dynamic routes (`[slug]`, `[id]`, `:id`, `$id`) that cannot be
+/// opened directly without a concrete link — reported in `skipped` when no link reaches them.
+pub fn discover_dynamic_routes(dir: &Path) -> Vec<String> {
+    let mut dynamic = BTreeSet::new();
+
+    for app_dir in [dir.join("app"), dir.join("src/app")] {
+        if app_dir.is_dir() {
+            collect_next_dynamic_app_routes(&app_dir, &app_dir, 0, &mut dynamic);
+        }
+    }
+    for pages_dir in [dir.join("pages"), dir.join("src/pages")] {
+        if pages_dir.is_dir() {
+            collect_dynamic_pages_routes(&pages_dir, &pages_dir, 0, &mut dynamic);
+        }
+    }
+
+    let mut source_files = Vec::new();
+    collect_source_files(dir, 0, &mut source_files);
+    for file in source_files {
+        let name = file
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !(name.contains("router")
+            || name.contains("routes")
+            || name == "app.tsx"
+            || name == "app.jsx"
+            || name == "app.vue"
+            || name == "main.tsx"
+            || name == "main.ts")
+        {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(&file) {
+            extract_dynamic_route_literals(&content, &mut dynamic);
+        }
+    }
+
+    dynamic.into_iter().collect()
+}
+
+fn collect_next_dynamic_app_routes(
+    base: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if name == "api" || name.starts_with('_') || name.starts_with('.') {
+                continue;
+            }
+            collect_next_dynamic_app_routes(base, &path, depth + 1, out);
+        } else if matches!(
+            name.as_str(),
+            "page.tsx" | "page.jsx" | "page.ts" | "page.js"
+        ) {
+            let rel = dir.strip_prefix(base).unwrap_or(Path::new(""));
+            let mut segs = Vec::new();
+            let mut has_dynamic = false;
+            for comp in rel.components() {
+                let s = comp.as_os_str().to_string_lossy();
+                if s.starts_with('(') && s.ends_with(')') {
+                    continue;
+                }
+                if s.contains('[') {
+                    has_dynamic = true;
+                }
+                segs.push(s.to_string());
+            }
+            if has_dynamic && !segs.is_empty() {
+                out.insert(format!("/{}", segs.join("/")));
+            }
+        }
+    }
+}
+
+fn collect_dynamic_pages_routes(
+    base: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if name == "api" || name.starts_with('_') || name.starts_with('.') {
+                continue;
+            }
+            collect_dynamic_pages_routes(base, &path, depth + 1, out);
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && matches!(ext, "tsx" | "jsx" | "ts" | "js" | "vue")
+        {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if stem.starts_with('_') || matches!(stem, "404" | "500") {
+                continue;
+            }
+            let rel_dir = dir.strip_prefix(base).unwrap_or(Path::new(""));
+            let mut segs: Vec<String> = rel_dir
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect();
+            if stem != "index" {
+                segs.push(stem.to_string());
+            }
+            if segs.iter().any(|s| s.contains('[')) {
+                out.insert(format!("/{}", segs.join("/")));
+            }
+        }
+    }
+}
+
+fn extract_dynamic_route_literals(content: &str, out: &mut BTreeSet<String>) {
+    for line in content.lines() {
+        for needle in ["path: \"/", "path: '/", "path=\"/", "path='/"] {
+            let mut rest = line;
+            while let Some(pos) = rest.find(needle) {
+                let start = pos + needle.len() - 1;
+                let quote = if needle.ends_with("\"/") { '"' } else { '\'' };
+                if let Some(end) = rest[start + 1..].find(quote) {
+                    let route = &rest[start..start + 1 + end];
+                    if route.starts_with('/')
+                        && route.len() <= 80
+                        && !route.contains(' ')
+                        && !route.contains('*')
+                        && (route.contains(':') || route.contains('[') || route.contains('$'))
+                    {
+                        out.insert(route.to_string());
+                    }
+                    rest = &rest[start + 1 + end + 1..];
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Checks whether a concrete URL pathname (e.g. `"/products/42"`) matches a parameterized
+/// route pattern (e.g. `"/products/[slug]"` or `"/products/:id"`).
+pub fn concrete_route_matches_dynamic(pattern: &str, concrete: &str) -> bool {
+    let p_segs: Vec<&str> = pattern.trim_matches('/').split('/').collect();
+    let c_segs: Vec<&str> = concrete
+        .split('#')
+        .next()
+        .unwrap_or(concrete)
+        .split('?')
+        .next()
+        .unwrap_or(concrete)
+        .trim_matches('/')
+        .split('/')
+        .collect();
+    if p_segs.len() != c_segs.len() {
+        return false;
+    }
+    p_segs.iter().zip(c_segs.iter()).all(|(p, c)| {
+        if p.starts_with('[') || p.starts_with(':') || p.starts_with('$') {
+            !c.is_empty()
+        } else {
+            p == c
+        }
+    })
+}
+
 fn collect_next_app_routes(base: &Path, dir: &Path, depth: usize, out: &mut BTreeSet<String>) {
     if depth > 6 {
         return;

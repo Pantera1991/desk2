@@ -154,7 +154,14 @@ impl CoverageCollector {
             self.bench.sourcemap_samples += 1;
         }
 
-        // 5. Static SSR route attribution for file-system routers (e.g. Next.js Server Components
+        // 5. Loaded local assets (images, fonts, JSON, media, CSS) via CDP Network (Item 12).
+        for asset_url in page.take_loaded_assets().await {
+            if let Some(rel) = self.normalize_url_to_project_file(&asset_url) {
+                files.insert(rel);
+            }
+        }
+
+        // 6. Static SSR route attribution for file-system routers (e.g. Next.js Server Components
         //    whose code runs only on Node and never ships JS to the browser).
         if let Ok(href_val) = page.eval_json("location.pathname", Duration::from_secs(1)).await
             && let Some(pathname) = href_val.as_str()
@@ -250,13 +257,47 @@ impl CoverageCollector {
         if trimmed.is_empty() {
             return Some(self.prefix_front_dir("index.html"));
         }
-        // Only count real source/asset extensions.
-        let ext = Path::new(trimmed).extension().and_then(|e| e.to_str())?;
+        // Only count real source and asset extensions (Item 12: images, fonts, JSON too!).
+        let ext = Path::new(trimmed)
+            .extension()
+            .and_then(|e| e.to_str())?
+            .to_ascii_lowercase();
         if !matches!(
-            ext,
-            "ts" | "tsx" | "js" | "jsx" | "mjs" | "vue" | "svelte" | "css" | "scss" | "html"
+            ext.as_str(),
+            "ts" | "tsx"
+                | "js"
+                | "jsx"
+                | "mjs"
+                | "vue"
+                | "svelte"
+                | "css"
+                | "scss"
+                | "html"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "webp"
+                | "svg"
+                | "gif"
+                | "ico"
+                | "avif"
+                | "woff"
+                | "woff2"
+                | "ttf"
+                | "otf"
+                | "eot"
+                | "json"
         ) {
             return None;
+        }
+        // Resolve Vite/Next `public/<rel>` assets to their real path on disk when present.
+        let front_abs = if self.front_dir.is_empty() {
+            Path::new(&self.project_root).to_path_buf()
+        } else {
+            Path::new(&self.project_root).join(&self.front_dir)
+        };
+        if !front_abs.join(trimmed).is_file() && front_abs.join("public").join(trimmed).is_file() {
+            return Some(self.prefix_front_dir(&format!("public/{trimmed}")));
         }
         Some(self.prefix_front_dir(trimmed))
     }
@@ -389,6 +430,33 @@ async fn fetch_local_json(port: u16, path: &str) -> Option<Value> {
     }
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     serde_json::from_slice(&raw[split + 4..]).ok()
+}
+
+/// Returns `true` if a changed file is a binary/visual asset or JSON data file whose
+/// replacement under the same URL won't show up in `DOMSnapshot` text/style diffs (Item 12).
+pub fn is_binary_or_data_asset(rel: &str) -> bool {
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "svg"
+            | "gif"
+            | "ico"
+            | "avif"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "eot"
+            | "json"
+    )
 }
 
 /// Returns `true` if a changed file is a shared/global style, config, or entrypoint

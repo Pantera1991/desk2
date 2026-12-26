@@ -5,11 +5,11 @@
 //! - Enforces CDP `Fetch` interception + `Network.setBypassServiceWorker` using `FrontConfig`.
 
 use crate::config::FrontConfig;
-use crate::types::FrontDataMode;
+use crate::types::{FrontDataMode, UnansweredRequest};
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -230,6 +230,8 @@ impl CdpBrowser {
         let stats = Arc::new(Mutex::new(PageNetStats::default()));
         let scripts = Arc::new(Mutex::new(HashMap::<String, ScriptInfo>::new()));
         let stylesheets = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+        let loaded_assets = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+        let known_shapes = Arc::new(RwLock::new(HashMap::<String, Value>::new()));
         let in_flight = Arc::new(Mutex::new(HashMap::<String, Instant>::new()));
         let req_meta = Arc::new(Mutex::new(HashMap::<String, (String, String, Option<String>)>::new()));
 
@@ -238,6 +240,8 @@ impl CdpBrowser {
         let stats_bg = stats.clone();
         let scripts_bg = scripts.clone();
         let styles_bg = stylesheets.clone();
+        let assets_bg = loaded_assets.clone();
+        let shapes_bg = known_shapes.clone();
         let in_flight_bg = in_flight.clone();
         let req_meta_bg = req_meta.clone();
         let config_bg = config.clone();
@@ -253,6 +257,7 @@ impl CdpBrowser {
                         let config_c = config_bg.clone();
                         let mode_c = *data_mode_bg.read().await;
                         let stats_c = stats_bg.clone();
+                        let shapes_c = shapes_bg.clone();
                         let in_flight_c = in_flight_bg.clone();
                         tokio::spawn(async move {
                             let net_id = params_c
@@ -266,6 +271,7 @@ impl CdpBrowser {
                                 allowed_port,
                                 &config_c,
                                 mode_c,
+                                &shapes_c,
                                 &stats_c,
                             )
                             .await;
@@ -304,6 +310,14 @@ impl CdpBrowser {
                                     .lock()
                                     .await
                                     .insert(rid.to_string(), Instant::now());
+                                // Item 12: Record loaded local images, fonts, JSON, media, CSS assets.
+                                if matches!(
+                                    rtype.as_deref(),
+                                    Some("Image" | "Font" | "Media" | "Fetch" | "XHR" | "Stylesheet" | "Other")
+                                ) || is_trackable_asset_url(&req_url)
+                                {
+                                    assets_bg.lock().await.insert(req_url);
+                                }
                             }
                         }
                     }
@@ -319,7 +333,16 @@ impl CdpBrowser {
                             if let Some((url, method, rtype)) = meta
                                 && is_local_project_url(&url, allowed_port)
                             {
-                                stats_bg.lock().await.failed_requests.push(FailedRequest {
+                                let mut sg = stats_bg.lock().await;
+                                if is_api_path(&url) {
+                                    sg.unanswered_requests.push(UnansweredRequest {
+                                        method: method.clone(),
+                                        url: url.clone(),
+                                        status: Some(status as u16),
+                                        reason: format!("http-{status}"),
+                                    });
+                                }
+                                sg.failed_requests.push(FailedRequest {
                                     url,
                                     method,
                                     status: Some(status as u16),
@@ -439,29 +462,31 @@ impl CdpBrowser {
             stats,
             scripts,
             stylesheets,
+            loaded_assets,
+            known_shapes,
             in_flight,
             data_mode,
             bg_task,
         };
 
-        page.call("Page.enable", json!({}), Duration::from_secs(4))
+        page.call("Page.enable", json!({}), Duration::from_secs(12))
             .await?;
-        page.call("Runtime.enable", json!({}), Duration::from_secs(4))
+        page.call("Runtime.enable", json!({}), Duration::from_secs(12))
             .await?;
-        page.call("DOM.enable", json!({}), Duration::from_secs(4))
+        page.call("DOM.enable", json!({}), Duration::from_secs(12))
             .await?;
-        page.call("Network.enable", json!({}), Duration::from_secs(4))
+        page.call("Network.enable", json!({}), Duration::from_secs(12))
             .await?;
         page.call(
             "Network.setBypassServiceWorker",
             json!({ "bypass": true }),
-            Duration::from_secs(3),
+            Duration::from_secs(10),
         )
         .await?;
         page.call(
             "Fetch.enable",
             json!({ "patterns": [{ "urlPattern": "*" }] }),
-            Duration::from_secs(4),
+            Duration::from_secs(12),
         )
         .await?;
 
@@ -486,6 +511,7 @@ pub struct PageNetStats {
     pub blocked_external: Vec<String>,
     pub mocked_requests: Vec<String>,
     pub failed_requests: Vec<FailedRequest>,
+    pub unanswered_requests: Vec<UnansweredRequest>,
     pub js_errors: Vec<JsRuntimeError>,
 }
 
@@ -498,6 +524,8 @@ pub struct CdpPage {
     pub stats: Arc<Mutex<PageNetStats>>,
     pub scripts: Arc<Mutex<HashMap<String, ScriptInfo>>>,
     pub stylesheets: Arc<Mutex<HashMap<String, String>>>,
+    pub loaded_assets: Arc<Mutex<BTreeSet<String>>>,
+    pub known_shapes: Arc<RwLock<HashMap<String, Value>>>,
     pub in_flight: Arc<Mutex<HashMap<String, Instant>>>,
     pub data_mode: Arc<RwLock<FrontDataMode>>,
     bg_task: tokio::task::JoinHandle<()>,
@@ -606,6 +634,44 @@ impl CdpPage {
         std::mem::take(&mut *g)
     }
 
+    pub async fn take_loaded_assets(&self) -> Vec<String> {
+        let mut g = self.loaded_assets.lock().await;
+        std::mem::take(&mut *g).into_iter().collect()
+    }
+
+    pub async fn clear_loaded_assets(&self) {
+        self.loaded_assets.lock().await.clear();
+    }
+
+    /// Seed known normal-mode JSON API shapes so `empty`/`error`/`long` transform real shapes
+    /// instead of fabricating crashing schemas (Item 9).
+    pub async fn seed_known_shapes(&self, shapes: &std::collections::BTreeMap<String, Value>) {
+        let mut g = self.known_shapes.write().await;
+        for (k, v) in shapes {
+            g.insert(k.clone(), v.clone());
+        }
+    }
+
+    /// Harvest newly observed normal-mode JSON shapes from the page's fetch wrapper.
+    pub async fn harvest_observed_shapes(&self) -> HashMap<String, Value> {
+        let val = self
+            .eval_json(
+                "globalThis.__frontEngine ? globalThis.__frontEngine.takeObservedShapes() : {}",
+                Duration::from_secs(1),
+            )
+            .await
+            .ok();
+        let mut out = HashMap::new();
+        if let Some(Value::Object(map)) = val {
+            let mut g = self.known_shapes.write().await;
+            for (k, v) in map {
+                g.insert(k.clone(), v.clone());
+                out.insert(k, v);
+            }
+        }
+        out
+    }
+
     pub async fn close(self) {
         self.bg_task.abort();
         self.browser
@@ -656,6 +722,25 @@ fn is_api_path(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn is_trackable_asset_url(raw_url: &str) -> bool {
+    url::Url::parse(raw_url)
+        .map(|u| {
+            let p = u.path().to_ascii_lowercase();
+            [
+                ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".ico", ".avif", ".woff",
+                ".woff2", ".ttf", ".otf", ".eot", ".json",
+            ]
+            .iter()
+            .any(|ext| p.ends_with(ext))
+        })
+        .unwrap_or(false)
+}
+
+fn shape_key(method: &str, raw_url: &str) -> Option<String> {
+    let u = url::Url::parse(raw_url).ok()?;
+    Some(format!("{} {}", method.to_ascii_uppercase(), u.path()))
+}
+
 async fn handle_fetch_paused(
     browser: &CdpBrowser,
     session_id: &str,
@@ -663,6 +748,7 @@ async fn handle_fetch_paused(
     allowed_port: u16,
     config: &FrontConfig,
     data_mode: FrontDataMode,
+    known_shapes: &Arc<RwLock<HashMap<String, Value>>>,
     stats: &Arc<Mutex<PageNetStats>>,
 ) -> bool {
     let Some(request_id) = params.get("requestId").and_then(Value::as_str) else {
@@ -710,13 +796,18 @@ async fn handle_fetch_paused(
         return true;
     }
 
-    // 2. External origin without mock -> block completely!
+    // 2. External origin without mock -> block completely & record in unanswered_requests (Item 9).
     if !is_local_project_url(url, allowed_port) {
-        stats
-            .lock()
-            .await
-            .blocked_external
-            .push(format!("{method} {url}"));
+        {
+            let mut sg = stats.lock().await;
+            sg.blocked_external.push(format!("{method} {url}"));
+            sg.unanswered_requests.push(UnansweredRequest {
+                method: method.to_string(),
+                url: url.to_string(),
+                status: None,
+                reason: "external-blocked".into(),
+            });
+        }
         let _ = browser
             .call(
                 Some(session_id),
@@ -733,19 +824,24 @@ async fn handle_fetch_paused(
     if is_mutation {
         let base = json!({ "ok": true, "mocked": true });
         let (status, body_str) = apply_data_mode(200, &base, data_mode);
-        stats
-            .lock()
-            .await
-            .mocked_requests
-            .push(format!("{method} {url}"));
-        if status >= 400 {
-            stats.lock().await.failed_requests.push(FailedRequest {
-                url: url.to_string(),
+        {
+            let mut sg = stats.lock().await;
+            sg.mocked_requests.push(format!("{method} {url}"));
+            sg.unanswered_requests.push(UnansweredRequest {
                 method: method.to_string(),
+                url: url.to_string(),
                 status: Some(status),
-                error: None,
-                resource_type,
+                reason: "mutation-intercepted".into(),
             });
+            if status >= 400 {
+                sg.failed_requests.push(FailedRequest {
+                    url: url.to_string(),
+                    method: method.to_string(),
+                    status: Some(status),
+                    error: None,
+                    resource_type,
+                });
+            }
         }
         fulfill_fetch(
             browser,
@@ -759,52 +855,50 @@ async fn handle_fetch_paused(
         return true;
     }
 
-    // 4. Local `/api/*` GET requests under non-normal data modes (`empty`, `error`, `long`).
+    // 4. Item 9: Local `/api/*` or `.json` GET requests under non-normal data modes:
+    // ONLY transform when we know the endpoint's real JSON shape (observed in `normal` mode)!
+    // Never invent a blind `{"items":[]}` that crashes an app expecting an array or custom schema.
     if is_api_path(url) && data_mode != FrontDataMode::Normal {
-        let synthetic = match data_mode {
-            FrontDataMode::Empty => (200, r#"{"items":[],"data":[]}"#.to_string()),
-            FrontDataMode::Error => (
-                500,
-                r#"{"error":"Simulated server error"}"#.to_string(),
-            ),
-            FrontDataMode::Long => (
-                200,
-                json!({
-                    "items": [{
-                        "id": "long-1",
-                        "title": "VeryLongSyntheticTitleWithoutSpacesCheckingHorizontalOverflowAndWrappingOnPhoneAndDesktop",
-                        "description": "Repeated long synthetic description testing clipping and overlap across layouts. ".repeat(4),
-                        "price": 99999999
-                    }]
-                })
-                .to_string(),
-            ),
-            FrontDataMode::Normal => unreachable!(),
-        };
-        if synthetic.0 >= 400 {
-            stats.lock().await.failed_requests.push(FailedRequest {
-                url: url.to_string(),
-                method: method.to_string(),
-                status: Some(synthetic.0),
-                error: None,
-                resource_type,
-            });
+        let known_body = shape_key(method, url)
+            .and_then(|k| known_shapes.try_read().ok().and_then(|g| g.get(&k).cloned()));
+        if let Some(real_shape) = known_body {
+            let (status, body_str) = apply_data_mode(200, &real_shape, data_mode);
+            if status >= 400 {
+                stats.lock().await.failed_requests.push(FailedRequest {
+                    url: url.to_string(),
+                    method: method.to_string(),
+                    status: Some(status),
+                    error: None,
+                    resource_type,
+                });
+            }
+            stats
+                .lock()
+                .await
+                .mocked_requests
+                .push(format!("{method} {url} ({})", data_mode.as_str()));
+            fulfill_fetch(
+                browser,
+                session_id,
+                request_id,
+                status,
+                "application/json; charset=utf-8",
+                &body_str,
+            )
+            .await;
+            return true;
         }
+        // Unknown shape: record in unanswered_requests and let the request pass through safely!
         stats
             .lock()
             .await
-            .mocked_requests
-            .push(format!("{method} {url} ({})", data_mode.as_str()));
-        fulfill_fetch(
-            browser,
-            session_id,
-            request_id,
-            synthetic.0,
-            "application/json; charset=utf-8",
-            &synthetic.1,
-        )
-        .await;
-        return true;
+            .unanswered_requests
+            .push(UnansweredRequest {
+                method: method.to_string(),
+                url: url.to_string(),
+                status: None,
+                reason: "unknown-shape".into(),
+            });
     }
 
     // 5. Regular local dev asset / page -> continue normally.

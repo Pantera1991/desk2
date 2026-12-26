@@ -291,7 +291,7 @@ impl FrontKind {
             "loading" => Some(Self::Loading),
             "leak" => Some(Self::Leak),
             "no-name" => Some(Self::NoName),
-            "odd-one" => Some(Self::OddOne),
+            "odd-one" | "squashed" => Some(Self::OddOne),
             "js-error" => Some(Self::JsError),
             "request-failed" => Some(Self::RequestFailed),
             "dead-click" => Some(Self::DeadClick),
@@ -427,6 +427,55 @@ pub struct StateMeta {
     pub known_actions: Vec<String>,
 }
 
+/// Suspected dead-click (no observable DOM/URL/storage/network/focus/clipboard/download/print/popup
+/// side effect after a real CDP click). Kept separately from `FrontMap.problems` per spec item 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuspectedDeadClick {
+    pub state_id: String,
+    pub label: String,
+    pub selector: String,
+    pub slot: String,
+}
+
+/// Request that had no mock or failed/blocked while exploring, recorded so AI can prepare mocks later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnansweredRequest {
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    pub reason: String,
+}
+
+/// Serializable frontier action saved in `FrontMap.pending_frontier` so interrupted/limited maps resume cleanly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontierAction {
+    pub act: String,
+    pub label: String,
+    pub selector: String,
+    pub slot: String,
+    #[serde(default)]
+    pub group_key: String,
+    #[serde(default)]
+    pub href: Option<String>,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub is_link: bool,
+}
+
+/// Pending BFS exploration node saved on disk for resumable mapping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontierNode {
+    pub state_id: String,
+    pub depth: usize,
+    pub actions: Vec<FrontierAction>,
+}
+
 /// Persisted project state written by `map` and updated by `check`.
 /// Keeps the full latest views, problems, and newest run so `FrontSnapshot` works across restarts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -446,6 +495,18 @@ pub struct FrontMap {
     pub skipped: Vec<FrontSkipped>,
     #[serde(default)]
     pub shared_files: Vec<String>,
+    /// Suspected dead clicks kept separately from confirmed `problems`.
+    #[serde(default)]
+    pub suspected_dead_clicks: Vec<SuspectedDeadClick>,
+    /// Unanswered / blocked API requests recorded so AI can later build mocks.
+    #[serde(default)]
+    pub unanswered_requests: Vec<UnansweredRequest>,
+    /// Observed JSON response shapes from `normal` mode (keyed by `"METHOD /path"`).
+    #[serde(default)]
+    pub observed_api_shapes: BTreeMap<String, serde_json::Value>,
+    /// Unexplored BFS frontier persisted so the next map run resumes where the last one stopped.
+    #[serde(default)]
+    pub pending_frontier: Vec<FrontierNode>,
     pub mapped_at: u64,
     pub timing_ms: MapTiming,
 }

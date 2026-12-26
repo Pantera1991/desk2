@@ -7,6 +7,7 @@ pub mod chrome;
 pub mod config;
 pub mod coverage;
 pub mod discover;
+pub mod events;
 pub mod fuzz;
 pub mod launch;
 pub mod map;

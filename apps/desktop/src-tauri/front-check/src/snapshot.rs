@@ -1,11 +1,18 @@
-//! Deterministic hashing for layout fingerprints, CDP `DOMSnapshot` layout+style
-//! comparisons, and PNG screenshots.
+//! Deterministic hashing for layout fingerprints, rich CDP `DOMSnapshot` layout+style+paintOrder
+//! comparisons (Item 13), and full-page WebP + thumbnail screenshots with retention cleanup (Item 14).
 
 use crate::cdp::CdpPage;
+use crate::types::FrontShot;
 use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::path::Path;
 use std::time::{Duration, Instant};
+
+/// Sensible maximum full-page screenshot height (CSS px) to prevent OOM on infinite scroll pages.
+pub const MAX_SHOT_HEIGHT: u32 = 6000;
+/// Thumbnail target width (CSS px) for Desk's wall grid.
+pub const THUMB_WIDTH: u32 = 320;
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -25,10 +32,47 @@ pub fn state_fingerprint(route_key: &str, skeleton: &str) -> String {
     full[..16].to_string()
 }
 
-/// Capture a deterministic `DOMSnapshot` hash covering layout boxes, computed styles,
-/// and DOM structure — much cheaper than encoding a PNG screenshot!
-/// Volatile local port strings (`127.0.0.1:<port>`) are normalized so two runs on
-/// different random ports produce the exact same hash.
+/// Computed styles tracked in `DOMSnapshot` (Item 13): covers layout, typography, borders,
+/// radii, shadows, background images, transforms, stacking order, and SVG fill/stroke.
+pub const SNAPSHOT_COMPUTED_STYLES: &[&str] = &[
+    "display",
+    "visibility",
+    "opacity",
+    "color",
+    "background-color",
+    "background-image",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "letter-spacing",
+    "line-height",
+    "position",
+    "overflow",
+    "z-index",
+    "transform",
+    "box-shadow",
+    "border-top-width",
+    "border-right-width",
+    "border-bottom-width",
+    "border-left-width",
+    "border-top-color",
+    "border-right-color",
+    "border-bottom-color",
+    "border-left-color",
+    "border-top-style",
+    "border-right-style",
+    "border-bottom-style",
+    "border-left-style",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-bottom-right-radius",
+    "border-bottom-left-radius",
+    "fill",
+    "stroke",
+];
+
+/// Capture a deterministic `DOMSnapshot` hash covering layout boxes, rich computed styles,
+/// paint order, and DOM structure.
 pub async fn capture_dom_snapshot_hash(
     page: &CdpPage,
     server_port: u16,
@@ -38,19 +82,9 @@ pub async fn capture_dom_snapshot_hash(
         .call(
             "DOMSnapshot.captureSnapshot",
             json!({
-                "computedStyles": [
-                    "display",
-                    "visibility",
-                    "opacity",
-                    "color",
-                    "background-color",
-                    "font-size",
-                    "font-weight",
-                    "position",
-                    "overflow"
-                ],
+                "computedStyles": SNAPSHOT_COMPUTED_STYLES,
                 "includeDOMRects": true,
-                "includePaintOrder": false
+                "includePaintOrder": true
             }),
             Duration::from_secs(6),
         )
@@ -62,9 +96,8 @@ pub async fn capture_dom_snapshot_hash(
     Ok((hash, ms))
 }
 
-/// Extract only deterministic structural, text, style, and layout fields from a CDP
-/// `DOMSnapshot`, explicitly dropping volatile Chrome-assigned `frameId`, `backendNodeId`,
-/// raw string-table indices, dynamic localhost ports, and Vite `?t=` cache-busters.
+/// Extract deterministic structural, text, style, paint-order, and layout fields from a CDP
+/// `DOMSnapshot`, dropping volatile `frameId`, `backendNodeId`, string indices, ports, and `?t=`.
 fn canonicalize_dom_snapshot(snap: &Value, server_port: u16) -> String {
     let strings: Vec<&str> = snap
         .get("strings")
@@ -80,7 +113,7 @@ fn canonicalize_dom_snapshot(snap: &Value, server_port: u16) -> String {
         normalize_text(raw, server_port)
     };
 
-    let mut out = String::with_capacity(8192);
+    let mut out = String::with_capacity(12288);
     let Some(docs) = snap.get("documents").and_then(Value::as_array) else {
         return normalize_text(&snap.to_string(), server_port);
     };
@@ -130,10 +163,22 @@ fn canonicalize_dom_snapshot(snap: &Value, server_port: u16) -> String {
                 }
 
                 let idx = i as i64;
+                let is_devtool_id = pairs.iter().any(|(k, v)| {
+                    k == "id"
+                        && matches!(
+                            v.as_str(),
+                            "__nuxt-devtools-container"
+                                | "nuxt-devtools-container"
+                                | "__vue-devtools-container__"
+                                | "__front_engine_hide_devtools"
+                        )
+                });
                 if name.eq_ignore_ascii_case("SCRIPT")
                     || name.eq_ignore_ascii_case("NOSCRIPT")
                     || name.eq_ignore_ascii_case("NEXTJS-PORTAL")
                     || name.eq_ignore_ascii_case("NEXT-ROUTE-ANNOUNCER")
+                    || name.eq_ignore_ascii_case("ASTRO-DEV-TOOLBAR")
+                    || is_devtool_id
                     || ignored_non_visual.contains(&parent)
                 {
                     ignored_non_visual.insert(idx);
@@ -164,6 +209,7 @@ fn canonicalize_dom_snapshot(snap: &Value, server_port: u16) -> String {
             let styles = layout.get("styles").and_then(Value::as_array);
             let bounds = layout.get("bounds").and_then(Value::as_array);
             let texts = layout.get("text").and_then(Value::as_array);
+            let paint_orders = layout.get("paintOrders").and_then(Value::as_array);
             let count = node_idx.map(Vec::len).unwrap_or(0);
 
             for i in 0..count {
@@ -171,7 +217,11 @@ fn canonicalize_dom_snapshot(snap: &Value, server_port: u16) -> String {
                 if hidden_details_nodes.contains(&ni) || ignored_non_visual.contains(&ni) {
                     continue;
                 }
-                let _ = write!(out, "L:{ni}|");
+                let po = paint_orders
+                    .and_then(|a| a.get(i))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let _ = write!(out, "L:{ni}|p{po}|");
                 if let Some(b) = bounds.and_then(|a| a.get(i)).and_then(Value::as_array) {
                     for coord in b {
                         let rounded = coord.as_f64().unwrap_or(0.0).round() as i64;
@@ -229,35 +279,183 @@ fn strip_query_timestamps(s: &str) -> String {
     out
 }
 
-/// Capture a PNG screenshot using software-rendered Chromium and return `(png_bytes, sha256_hex, ms)`.
-pub async fn capture_screenshot(page: &CdpPage) -> Result<(Vec<u8>, String, u64), String> {
+/// Full-page WebP capture + small thumbnail WebP (Item 14).
+#[derive(Debug, Clone)]
+pub struct CapturedShot {
+    pub full_webp: Vec<u8>,
+    pub thumb_webp: Vec<u8>,
+    pub hash: String,
+    pub width: u32,
+    pub height: u32,
+    pub ms: u64,
+}
+
+/// Capture a full-page WebP screenshot (`captureBeyondViewport: true`, height clamped to
+/// `MAX_SHOT_HEIGHT`) plus a compact thumbnail WebP, hiding framework dev-tool overlays (Item 7 & 14).
+pub async fn capture_full_page_shot(
+    page: &CdpPage,
+    viewport_width: u32,
+    viewport_height: u32,
+) -> Result<CapturedShot, String> {
     let started = Instant::now();
-    let res = page
+    // Hide dev-tool overlays (Next/Vite/Nuxt/Astro) before capturing pixels.
+    let _ = page
+        .eval_json(
+            "globalThis.__frontEngine && globalThis.__frontEngine.setDevToolsHidden(true)",
+            Duration::from_secs(1),
+        )
+        .await;
+
+    let dims = page
+        .eval_json(
+            "(() => { const d = document.documentElement, b = document.body; return { w: Math.max(window.innerWidth, d?.scrollWidth || 0), h: Math.max(window.innerHeight, d?.scrollHeight || 0, b?.scrollHeight || 0) }; })()",
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_or_else(|_| json!({ "w": viewport_width, "h": viewport_height }));
+
+    let shot_w = viewport_width.max(1);
+    let page_h = dims
+        .get("h")
+        .and_then(Value::as_u64)
+        .unwrap_or(viewport_height as u64) as u32;
+    let shot_h = page_h.clamp(viewport_height.max(1), MAX_SHOT_HEIGHT);
+
+    // 1. Full-page WebP (`captureBeyondViewport: true`)
+    let full_res = page
         .call(
             "Page.captureScreenshot",
             json!({
-                "format": "png",
-                "optimizeForSpeed": true,
-                "fromSurface": true
+                "format": "webp",
+                "quality": 80,
+                "fromSurface": true,
+                "captureBeyondViewport": true,
+                "clip": {
+                    "x": 0,
+                    "y": 0,
+                    "width": shot_w,
+                    "height": shot_h,
+                    "scale": 1
+                }
+            }),
+            Duration::from_secs(10),
+        )
+        .await;
+
+    // 2. Small thumbnail WebP for the wall grid (~320px wide, capped to 2x viewport height)
+    let thumb_scale = (THUMB_WIDTH as f64 / shot_w as f64).min(1.0);
+    let thumb_h = shot_h.min(viewport_height.saturating_mul(2).max(900));
+    let thumb_res = page
+        .call(
+            "Page.captureScreenshot",
+            json!({
+                "format": "webp",
+                "quality": 65,
+                "fromSurface": true,
+                "captureBeyondViewport": true,
+                "clip": {
+                    "x": 0,
+                    "y": 0,
+                    "width": shot_w,
+                    "height": thumb_h,
+                    "scale": thumb_scale
+                }
             }),
             Duration::from_secs(8),
         )
-        .await?;
-    let b64 = res
+        .await;
+
+    let _ = page
+        .eval_json(
+            "globalThis.__frontEngine && globalThis.__frontEngine.setDevToolsHidden(false)",
+            Duration::from_secs(1),
+        )
+        .await;
+
+    let full_b64 = full_res?
         .get("data")
         .and_then(Value::as_str)
-        .ok_or("Page.captureScreenshot returned no image data")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| format!("Invalid screenshot base64: {e}"))?;
-    let hash = sha256_hex(&bytes);
+        .ok_or("Page.captureScreenshot returned no image data")?
+        .to_string();
+    let full_webp = base64::engine::general_purpose::STANDARD
+        .decode(&full_b64)
+        .map_err(|e| format!("Invalid WebP screenshot base64: {e}"))?;
+
+    let thumb_webp = match thumb_res {
+        Ok(val) => val
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+            .unwrap_or_else(|| full_webp.clone()),
+        Err(_) => full_webp.clone(),
+    };
+
+    let hash = sha256_hex(&full_webp);
     let ms = started.elapsed().as_millis() as u64;
-    Ok((bytes, hash, ms))
+    Ok(CapturedShot {
+        full_webp,
+        thumb_webp,
+        hash,
+        width: shot_w,
+        height: shot_h,
+        ms,
+    })
+}
+
+/// Thumbnail filename paired with a full screenshot name (e.g. `foo-abc123.webp` -> `foo-abc123.thumb.webp`).
+pub fn thumb_name_for(shot_name: &str) -> String {
+    if let Some(stem) = shot_name.strip_suffix(".webp") {
+        format!("{stem}.thumb.webp")
+    } else {
+        format!("{shot_name}.thumb.webp")
+    }
+}
+
+/// Write full-page WebP + thumbnail WebP to `dir`, and prune any older screenshot versions for
+/// `view_id`, retaining ONLY the newest shot and `keep_previous_name` (and their thumbnails).
+pub fn write_shot_and_prune(
+    dir: &Path,
+    view_id: &str,
+    captured: &CapturedShot,
+    keep_previous_name: Option<&str>,
+) -> FrontShot {
+    let safe = view_id.replace(':', "_");
+    let shot_name = format!("{safe}-{}.webp", &captured.hash[..12]);
+    let thumb_name = thumb_name_for(&shot_name);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(dir.join(&shot_name), &captured.full_webp);
+    let _ = std::fs::write(dir.join(&thumb_name), &captured.thumb_webp);
+
+    // Retention cleanup: keep newest + previous (and their thumbnails), delete older files for this view.
+    let prefix = format!("{safe}-");
+    let keep_prev_thumb = keep_previous_name.map(thumb_name_for);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if !fname.starts_with(&prefix) {
+                continue;
+            }
+            let keep = fname == shot_name
+                || fname == thumb_name
+                || keep_previous_name.is_some_and(|p| p == fname)
+                || keep_prev_thumb.as_deref().is_some_and(|t| t == fname);
+            if !keep {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    FrontShot {
+        name: shot_name,
+        width: captured.width,
+        height: captured.height,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::create_temp_dir;
 
     #[test]
     fn normalizes_ports_and_vite_timestamps() {
@@ -266,7 +464,7 @@ mod tests {
             "documents": [{
                 "frameId": 3,
                 "nodes": { "parentIndex": [-1], "nodeType": [1], "nodeName": [1], "nodeValue": [2], "backendNodeId": [10] },
-                "layout": { "nodeIndex": [0], "bounds": [[0.1, 0.2, 100.0, 40.0]], "styles": [[]], "text": [2] }
+                "layout": { "nodeIndex": [0], "bounds": [[0.1, 0.2, 100.0, 40.0]], "styles": [[]], "text": [2], "paintOrders": [1] }
             }]
         });
         let b = json!({
@@ -274,12 +472,70 @@ mod tests {
             "documents": [{
                 "frameId": 0,
                 "nodes": { "parentIndex": [-1], "nodeType": [1], "nodeName": [2], "nodeValue": [1], "backendNodeId": [999] },
-                "layout": { "nodeIndex": [0], "bounds": [[0.2, 0.1, 100.0, 40.0]], "styles": [[]], "text": [1] }
+                "layout": { "nodeIndex": [0], "bounds": [[0.2, 0.1, 100.0, 40.0]], "styles": [[]], "text": [1], "paintOrders": [1] }
             }]
         });
         assert_eq!(
             canonicalize_dom_snapshot(&a, 41001),
             canonicalize_dom_snapshot(&b, 49999)
         );
+    }
+
+    #[test]
+    fn snapshot_detects_paint_order_and_rich_style_changes() {
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"border-top-color"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"border-top-left-radius"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"box-shadow"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"background-image"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"transform"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"font-family"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"letter-spacing"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"line-height"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"fill"));
+        assert!(SNAPSHOT_COMPUTED_STYLES.contains(&"stroke"));
+
+        let a = json!({
+            "strings": ["DIV", "rgb(255, 0, 0)"],
+            "documents": [{
+                "nodes": { "parentIndex": [-1], "nodeType": [1], "nodeName": [0], "nodeValue": [-1] },
+                "layout": { "nodeIndex": [0], "bounds": [[0,0,10,10]], "styles": [[1]], "paintOrders": [1] }
+            }]
+        });
+        let b = json!({
+            "strings": ["DIV", "rgb(255, 0, 0)"],
+            "documents": [{
+                "nodes": { "parentIndex": [-1], "nodeType": [1], "nodeName": [0], "nodeValue": [-1] },
+                "layout": { "nodeIndex": [0], "bounds": [[0,0,10,10]], "styles": [[1]], "paintOrders": [2] }
+            }]
+        });
+        assert_ne!(
+            canonicalize_dom_snapshot(&a, 3000),
+            canonicalize_dom_snapshot(&b, 3000),
+            "paintOrder difference must change DOMSnapshot hash"
+        );
+    }
+
+    #[test]
+    fn write_shot_and_prune_keeps_only_newest_and_previous_with_thumbnails() {
+        let dir = create_temp_dir("test-shots-prune-").unwrap();
+        let make = |tag: &[u8]| CapturedShot {
+            full_webp: tag.to_vec(),
+            thumb_webp: tag.to_vec(),
+            hash: sha256_hex(tag),
+            width: 1280,
+            height: 2400,
+            ms: 10,
+        };
+        let s1 = write_shot_and_prune(dir.path(), "st_a:v1", &make(b"v1"), None);
+        let s2 = write_shot_and_prune(dir.path(), "st_a:v1", &make(b"v2"), Some(&s1.name));
+        let s3 = write_shot_and_prune(dir.path(), "st_a:v1", &make(b"v3"), Some(&s2.name));
+
+        // v1 and v1.thumb must be deleted; v2 + v2.thumb + v3 + v3.thumb must exist!
+        assert!(!dir.path().join(&s1.name).exists());
+        assert!(!dir.path().join(thumb_name_for(&s1.name)).exists());
+        assert!(dir.path().join(&s2.name).exists());
+        assert!(dir.path().join(thumb_name_for(&s2.name)).exists());
+        assert!(dir.path().join(&s3.name).exists());
+        assert!(dir.path().join(thumb_name_for(&s3.name)).exists());
     }
 }

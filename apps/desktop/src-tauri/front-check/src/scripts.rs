@@ -4,13 +4,22 @@
 //!      `Proxy(Date)` so `Date()` without `new` returns a string and `lodash.debounce`/timers work.
 //!    - Deterministic PRNG (`Math.random`, `crypto.getRandomValues`, `crypto.randomUUID`).
 //!    - 1ms CSS animation/transition durations so `transitionend` / `animationend` still fire.
-//!    - Safe stubs for `alert`/`confirm`/`prompt`/`open`.
-//!    - Storage digest (`storageDigest()`), framework element source lookup (`sourceOf()`),
-//!      compile error overlay detection, and `settle()`.
+//!    - Activity counters (`mutations`, `fetches`, `opens`, `prints`, `clipboard`, `downloads`)
+//!      for suspected dead-click detection (Item 2).
+//!    - Normal-mode JSON API response shape observer (`takeObservedShapes()`) for Item 9.
+//!    - Dev-tool overlay hiding (`setDevToolsHidden(bool)`) for Next/Vite/Nuxt/Astro (Item 7).
+//!    - Storage digest (`storageDigest()`), visible text digest (`visibleTextDigest()`), and
+//!      framework element source lookup (`sourceOf()` / `sourceFromElement()`).
 //! 2. `INSPECT_STATE_JS`:
-//!    - Structural layout fingerprint without texts/numbers (collapsing repeated sibling rows).
-//!    - Deduplicated interactive actions scoped to topmost modal when a modal is open.
-//!    - Compile-error overlay detection (Vite & Next.js) -> `FrontReason::Code`.
+//!    - Deep structural layout fingerprint: single-child wrappers do not count toward depth,
+//!      up to 6000 nodes & 24 effective depth, repeated rows compared as a set of distinct
+//!      patterns (Item 3).
+//!    - Round-robin grouped actions so long product lists never starve footer/nav buttons (Item 4).
+//!    - Explicit reporting of truncated actions and below-4000px elements for `skipped` (Item 6).
+//!    - Accurate Next.js 15 error detection (never treats bare `<nextjs-portal>` badge as error, Item 7).
+//! 3. `prepare_action_target_js`:
+//!    - Scrolls target into view, computes visible-intersection center `(x, y)` for real CDP mouse
+//!      clicks & `Input.insertText` (Item 1), and checks element occlusion for definite `dead-click` (Item 2).
 
 /// Injected via `Page.addScriptToEvaluateOnNewDocument` before any page code runs.
 pub const DETERMINISM_INIT_JS: &str = r##"(() => {
@@ -18,8 +27,6 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
   globalThis.__frontEngineInstalled = true;
 
   // --- Running deterministic clock (fixed start + elapsed performance.now()) via Proxy ---
-  // Starts at a fixed instant so timestamps are predictable, keeps ticking so debounce/timers
-  // work, and handles both `new Date(...)` AND `Date()` without `new` (returning a string).
   const FIXED_EPOCH = Date.UTC(2026, 9, 14, 8, 30, 0);
   const RealDate = Date;
   const realPerfNow = performance.now.bind(performance);
@@ -65,11 +72,46 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
     }
   } catch {}
 
+  // --- Activity counters for dead-click side-effect verification (Item 2) ---
+  let mutations = 0;
+  let totalFetches = 0;
+  let openCalls = 0;
+  let printCalls = 0;
+  let clipboardCalls = 0;
+  let downloadCalls = 0;
+
   // --- Safe dialog & popup stubs so clicking "Delete" or "Pay" never hangs or opens windows ---
   window.alert = () => {};
   window.confirm = () => true;
   window.prompt = () => "";
-  window.open = () => null;
+  window.open = () => { openCalls++; return null; };
+  try { window.print = () => { printCalls++; }; } catch {}
+
+  // Track clipboard writes without breaking functionality.
+  try {
+    if (navigator.clipboard) {
+      const origWriteText = navigator.clipboard.writeText?.bind(navigator.clipboard);
+      if (origWriteText) {
+        navigator.clipboard.writeText = (...args) => {
+          clipboardCalls++;
+          return Promise.resolve(origWriteText(...args)).catch(() => {});
+        };
+      }
+      const origWrite = navigator.clipboard.write?.bind(navigator.clipboard);
+      if (origWrite) {
+        navigator.clipboard.write = (...args) => {
+          clipboardCalls++;
+          return Promise.resolve(origWrite(...args)).catch(() => {});
+        };
+      }
+    }
+  } catch {}
+
+  // Track <a download> clicks.
+  document.addEventListener("click", (e) => {
+    const a = e.target && e.target.closest ? e.target.closest("a[download]") : null;
+    if (a) downloadCalls++;
+  }, true);
 
   // --- Near-instant CSS transitions/animations (1ms, NOT 0s!) so transitionend/animationend still fire ---
   const injectStillStyle = () => {
@@ -92,6 +134,34 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
   if (document.documentElement) injectStillStyle();
   document.addEventListener("DOMContentLoaded", injectStillStyle, { once: true });
 
+  // --- Hide framework dev-tool badges/overlays during screenshots & probe (Item 7) ---
+  const setDevToolsHidden = (hidden) => {
+    const id = "__front_engine_hide_devtools";
+    const existing = document.getElementById(id);
+    if (!hidden) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+    const style = document.createElement("style");
+    style.id = id;
+    style.textContent = `
+      nextjs-portal,
+      next-route-announcer,
+      astro-dev-toolbar,
+      #__nuxt-devtools-container,
+      #nuxt-devtools-container,
+      #__vue-devtools-container__,
+      vite-plugin-checker-error-overlay {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    `;
+    (document.head || document.documentElement)?.appendChild(style);
+  };
+
   // --- Error collector ---
   const errors = [];
   window.addEventListener("error", (e) => {
@@ -108,20 +178,39 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
     errors.push({ message: reason, source: null, line: null });
   });
 
-  // --- Track in-flight fetch() calls so settle() waits for async API/mock responses ---
+  // --- Track in-flight fetch() calls & observe real JSON shapes in normal mode (Item 9) ---
   let inFlightFetches = 0;
+  const observedShapes = {};
   if (typeof window.fetch === "function") {
     const realFetch = window.fetch.bind(window);
     window.fetch = (...args) => {
       inFlightFetches++;
-      return realFetch(...args).finally(() => {
+      totalFetches++;
+      const req = args[0];
+      const init = args[1] || {};
+      const method = String((init && init.method) || (req && req.method) || "GET").toUpperCase();
+      const rawUrl = typeof req === "string" ? req : (req && req.url ? req.url : "");
+      return realFetch(...args).then((res) => {
+        try {
+          const ct = (res.headers && res.headers.get("content-type")) || "";
+          if (res.ok && ct.includes("json") && rawUrl) {
+            const u = new URL(rawUrl, location.href);
+            if (u.origin === location.origin) {
+              const key = `${method} ${u.pathname}`;
+              res.clone().json().then((parsed) => {
+                if (parsed !== undefined) observedShapes[key] = parsed;
+              }).catch(() => {});
+            }
+          }
+        } catch {}
+        return res;
+      }).finally(() => {
         inFlightFetches = Math.max(0, inFlightFetches - 1);
       });
     };
   }
 
   // --- Mutation quiescence helper ---
-  let mutations = 0;
   let observer = null;
   const ensureObserver = () => {
     if (observer || !document.documentElement) return;
@@ -171,21 +260,63 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
     }
   };
 
+  const visibleTextDigest = () => {
+    try {
+      return (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 4000);
+    } catch {
+      return "";
+    }
+  };
+
+  // Computed visual style digest (colors, backgrounds, borders, shadows) ignoring raw `html`
+  // attributes like `data-theme`/`class`, so theme confirmation only succeeds when pixels actually change!
+  const themeVisualDigest = () => {
+    try {
+      const els = [document.documentElement, document.body];
+      if (document.body) {
+        for (const el of document.body.querySelectorAll("h1,h2,h3,p,a,button,main,nav,header,footer,section,article,div,input")) {
+          if (els.length >= 48) break;
+          const r = el.getBoundingClientRect();
+          if (r.width > 1 && r.height > 1) els.push(el);
+        }
+      }
+      return els.filter(Boolean).map((el) => {
+        const s = getComputedStyle(el);
+        return `${el.tagName}:${s.color}|${s.backgroundColor}|${s.borderTopColor}|${s.boxShadow}|${s.backgroundImage}`;
+      }).join("\n");
+    } catch {
+      return "";
+    }
+  };
+
+  const activitySnapshot = () => {
+    const ae = document.activeElement;
+    const activeSig = ae ? `${ae.tagName}#${ae.id || ""}` : "";
+    return {
+      mutations,
+      fetches: totalFetches,
+      opens: openCalls,
+      prints: printCalls,
+      clipboard: clipboardCalls,
+      downloads: downloadCalls,
+      url: location.href,
+      activeSig,
+      storage: storageDigest(),
+    };
+  };
+
   // --- Extract genuine component source file & line from React / Vue / Svelte dev metadata ---
-  // Returns `{ file, line }` ONLY when framework debug metadata exists; otherwise `null`.
   const sourceFromElement = (el) => {
     let cur = el;
     let steps = 0;
     while (cur && cur.nodeType === 1 && steps < 8) {
       steps++;
-      // 1. Svelte (`__svelte_meta.loc`)
       if (cur.__svelte_meta && cur.__svelte_meta.loc && cur.__svelte_meta.loc.file) {
         return {
           file: String(cur.__svelte_meta.loc.file),
           line: Number(cur.__svelte_meta.loc.line) || null,
         };
       }
-      // 2. Vue 3 (`__vueParentComponent.type.__file`)
       let vcomp = cur.__vueParentComponent;
       let vDepth = 0;
       while (vcomp && vDepth < 8) {
@@ -194,7 +325,6 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
         if (vf) return { file: String(vf), line: null };
         vcomp = vcomp.parent;
       }
-      // 3. React 18/19 (`__reactFiber$...` -> `_debugSource` or `_debugStack`)
       const fiberKey = Object.keys(cur).find(
         (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
       );
@@ -264,7 +394,16 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
     settle,
     errors,
     takeErrors: () => errors.splice(0, errors.length),
+    takeObservedShapes: () => {
+      const copy = { ...observedShapes };
+      for (const k of Object.keys(observedShapes)) delete observedShapes[k];
+      return copy;
+    },
     storageDigest,
+    visibleTextDigest,
+    themeVisualDigest,
+    activitySnapshot,
+    setDevToolsHidden,
     sourceOf,
     sourceFromElement,
     applyLongTextStress,
@@ -273,13 +412,11 @@ pub const DETERMINISM_INIT_JS: &str = r##"(() => {
 
 /// Detect Vite or Next.js compile-error overlay in the current document.
 pub const DETECT_COMPILE_ERROR_JS: &str = r##"(() => {
-  // 1. Vite error overlay (`<vite-error-overlay>` custom element with shadow DOM)
   const viteOverlay = document.querySelector("vite-error-overlay");
   if (viteOverlay) {
     const text = (viteOverlay.shadowRoot ? viteOverlay.shadowRoot.textContent : viteOverlay.textContent) || "Vite compile error";
     return text.trim().slice(0, 1200);
   }
-  // 2. Next.js compile/build error overlay inside `<nextjs-portal>` shadow DOM or error page
   const nextPortal = document.querySelector("nextjs-portal");
   if (nextPortal && nextPortal.shadowRoot) {
     const txt = (nextPortal.shadowRoot.textContent || "").trim();
@@ -295,17 +432,28 @@ pub const DETECT_COMPILE_ERROR_JS: &str = r##"(() => {
 })()"##;
 
 /// Evaluates inside the current page to produce:
-/// - `skeleton`: layout fingerprint without texts/numbers, collapsing repeated sibling rows to 1
-/// - `routeKey`: normalized URL path/hash with numeric/UUID segments replaced by `:id`
-/// - `screen`: human-readable screen heading or route address (in the project's own words)
-/// - `loginDetected`: whether this view looks like an auth/login wall
-/// - `serverError`: whether this view shows a 500/SSR error screen
-/// - `compileError`: Vite/Next compile error overlay text if present
-/// - `viteCss`: list of Vite `<style data-vite-dev-id>` paths
-/// - `actions`: deduplicated visible interactive targets with human-readable labels & selectors
+/// - `skeleton`: full-page structural fingerprint (single-child wrappers do NOT count toward depth;
+///   repeated rows compared as a set of distinct patterns so badge/non-badge rows don't explode states)
+/// - `routeKey`, `url`, `screen`, `loginDetected`, `serverError`, `compileError`, `viteCss`
+/// - `actions`: grouped round-robin interactive actions (first 1 per repeated group, then 2nd, etc.)
+/// - `truncatedActions` & `belowFoldActions`: explicit skipped items so nothing vanishes silently
 pub const INSPECT_STATE_JS: &str = r##"(() => {
-  const MAX_NODES = 650;
+  const MAX_NODES = 6000;
+  const MAX_EFFECTIVE_DEPTH = 24;
+  const MAX_ACTIONS = 60;
   let visited = 0;
+
+  const IGNORED_TAGS = new Set([
+    "SCRIPT", "STYLE", "NOSCRIPT", "META", "LINK", "HEAD",
+    "NEXTJS-PORTAL", "NEXT-ROUTE-ANNOUNCER", "VITE-ERROR-OVERLAY",
+    "ASTRO-DEV-TOOLBAR", "VITE-PLUGIN-CHECKER-ERROR-OVERLAY"
+  ]);
+  const IGNORED_IDS = new Set([
+    "__nuxt-devtools-container",
+    "nuxt-devtools-container",
+    "__vue-devtools-container__"
+  ]);
+  const WRAPPER_TAGS = new Set(["div", "span", "section", "article", "main", "aside", "header", "footer"]);
 
   const normalizeRoute = () => {
     const u = new URL(location.href);
@@ -325,16 +473,15 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
 
   const isVisible = (el) => {
     if (!el || el.nodeType !== 1) return false;
-    const tag = el.tagName;
-    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "HEAD" || tag === "NEXTJS-PORTAL" || tag === "NEXT-ROUTE-ANNOUNCER" || tag === "VITE-ERROR-OVERLAY") return false;
+    if (IGNORED_TAGS.has(el.tagName) || IGNORED_IDS.has(el.id)) return false;
     const style = getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.01) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0.5 && r.height > 0.5;
   };
 
-  const structuralSig = (el, depth) => {
-    if (visited >= MAX_NODES || depth > 9) return "";
+  const structuralSig = (el, effDepth) => {
+    if (visited >= MAX_NODES || effDepth > MAX_EFFECTIVE_DEPTH) return "";
     visited++;
     const tag = el.tagName.toLowerCase();
     const role = el.getAttribute("role") || "";
@@ -345,31 +492,53 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       if (v !== null && v !== "" && v !== "false") stateFlags.push(`${attr}=${v}`);
     }
     if (el.disabled) stateFlags.push("disabled");
+
+    const closedDetails = tag === "details" && !el.open;
+    const visChildren = [];
+    for (const ch of el.children) {
+      if (closedDetails && ch.tagName !== "SUMMARY") continue;
+      if (!isVisible(ch)) continue;
+      visChildren.push(ch);
+    }
+
+    // Item 3: Plain single-child wrapper containers do NOT count toward effective depth!
+    const isPlainSingleWrapper =
+      visChildren.length === 1 &&
+      WRAPPER_TAGS.has(tag) &&
+      !role &&
+      stateFlags.length === 0;
+    const nextDepth = isPlainSingleWrapper ? effDepth : effDepth + 1;
+
+    // Only emit coarse box coordinates on overlay/landmark panels (never on body, lists, or rows,
+    // so identical rows at different Y positions or lists with 3 vs 4 items share the exact same fingerprint!).
     let box = "";
-    if (depth <= 3 || role === "dialog" || tag === "dialog" || tag === "nav" || tag === "main" || tag === "aside" || tag === "form") {
+    if (!isPlainSingleWrapper && (role === "dialog" || tag === "dialog" || tag === "nav" || tag === "aside")) {
       const r = el.getBoundingClientRect();
       box = `@${Math.round(r.left / 128)},${Math.round(r.top / 128)},${Math.round(r.width / 128)},${Math.round(r.height / 128)}`;
     }
 
     const childSigs = [];
-    const closedDetails = tag === "details" && !el.open;
-    for (const ch of el.children) {
-      if (closedDetails && ch.tagName !== "SUMMARY") continue;
-      if (!isVisible(ch)) continue;
-      const s = structuralSig(ch, depth + 1);
+    for (const ch of visChildren) {
+      const s = structuralSig(ch, nextDepth);
       if (s) childSigs.push(s);
     }
 
-    const collapsed = [];
-    for (let i = 0; i < childSigs.length; i++) {
-      const cur = childSigs[i];
-      if (collapsed.length > 0 && collapsed[collapsed.length - 1].sig === cur) {
-        collapsed[collapsed.length - 1].rep = true;
+    // Item 3: Repeated rows compared as a pure SET of distinct patterns (without per-pattern count),
+    // so e.g. [row, row+badge, row, row+badge] and [row, row, row+badge] produce the exact same fingerprint!
+    let inner = "";
+    if (childSigs.length > 0) {
+      const counts = new Map();
+      for (const s of childSigs) counts.set(s, (counts.get(s) || 0) + 1);
+      const hasRepetition = Array.from(counts.values()).some((c) => c >= 2);
+      if (hasRepetition && childSigs.length >= 3) {
+        const distinct = Array.from(counts.keys()).sort();
+        inner = `set(${distinct.join("|")})`;
       } else {
-        collapsed.push({ sig: cur, rep: false });
+        inner = childSigs.join(",");
       }
     }
-    const inner = collapsed.map((c) => (c.rep ? `${c.sig}*` : c.sig)).join(",");
+
+    if (isPlainSingleWrapper && inner) return inner;
     const head = `${tag}${role ? `[r=${role}]` : ""}${type ? `[t=${type}]` : ""}${stateFlags.length ? `[${stateFlags.join(";")}]` : ""}${box}`;
     return inner ? `${head}(${inner})` : head;
   };
@@ -387,13 +556,12 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   const routeLooksLogin = /\/(login|signin|sign-in|auth|logowanie)\b/i.test(routeKey);
   const loginDetected = hasPasswordInput || routeLooksLogin;
 
-  const bodyTextSample = (body?.innerText || "").slice(0, 1000);
-  const serverError =
-    /\b(500\s*Internal Server Error|Application error: a server-side exception|__next_error__|Unhandled Runtime Error)\b/i.test(bodyTextSample)
-    || Boolean(document.querySelector(".next-error-h1"));
-
-  // Compile error overlay check (Vite / Next.js)
+  // Item 7: Never treat bare `<nextjs-portal>` dev badge as a server error!
+  // Only recognize real error messages or Next.js runtime/compile error text.
+  const bodyTextSample = (body?.innerText || "").slice(0, 1200);
+  let nextPortalRuntimeError = false;
   let compileError = null;
+
   const viteOverlay = document.querySelector("vite-error-overlay");
   if (viteOverlay) {
     const txt = (viteOverlay.shadowRoot ? viteOverlay.shadowRoot.textContent : viteOverlay.textContent) || "Vite compile error";
@@ -404,12 +572,19 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       const txt = (nextPortal.shadowRoot.textContent || "").trim();
       if (/Failed to compile|Build Error|Module not found|SyntaxError|Parsing ecmascript source code/i.test(txt)) {
         compileError = txt.slice(0, 1200);
+      } else if (/Unhandled Runtime Error|Server Error|Runtime TypeError|Runtime ReferenceError/i.test(txt)) {
+        nextPortalRuntimeError = true;
       }
     }
   }
   if (!compileError && /^\s*(Failed to compile|Build Error|\[plugin:vite:|Internal server error:)/im.test(bodyTextSample)) {
     compileError = bodyTextSample.trim();
   }
+
+  const serverError =
+    nextPortalRuntimeError ||
+    /\b(500\s*Internal Server Error|Application error: a server-side exception|__next_error__|Unhandled Runtime Error)\b/i.test(bodyTextSample) ||
+    Boolean(document.querySelector(".next-error-h1"));
 
   const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/([^\w-])/g, "\\$1"));
   const selectorFor = (el) => {
@@ -418,7 +593,7 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     if (testId) return `[data-testid="${testId.replace(/"/g, '\\"')}"]`;
     const parts = [];
     let cur = el;
-    while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 5) {
+    while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 6) {
       let part = cur.tagName.toLowerCase();
       if (cur.id) {
         parts.unshift(`#${cssEscape(cur.id)}`);
@@ -448,18 +623,28 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     return String(val).slice(0, 60);
   };
 
-  const slotKeyFor = (el) => {
+  // Structural group key WITHOUT text or href (Item 4): repeated product cards/list rows share one groupKey!
+  const groupKeyFor = (el) => {
     const parts = [];
     let cur = el;
     while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 6) {
       const tag = cur.tagName.toLowerCase();
       const role = cur.getAttribute("role") || "";
-      parts.unshift(`${tag}${role ? `[${role}]` : ""}`);
+      // Include stable container id only for landmarks/nav/footer/header, not per-item ids like `product-12`.
+      const id = cur.id && !/\d/.test(cur.id) && (tag === "nav" || tag === "footer" || tag === "header" || tag === "aside" || tag === "main")
+        ? `#${cur.id}`
+        : "";
+      parts.unshift(`${tag}${id}${role ? `[${role}]` : ""}`);
       cur = cur.parentElement;
     }
+    return parts.join(">");
+  };
+
+  const slotKeyFor = (el) => {
+    const grp = groupKeyFor(el);
     const txt = (el.getAttribute("aria-label") || el.innerText || "").trim().replace(/\d+/g, "#").slice(0, 32);
     const href = el.tagName === "A" ? (el.getAttribute("href") || "").replace(/\d+/g, "#") : "";
-    return `${parts.join(">")}|${txt}|${href}`;
+    return `${grp}|${txt}|${href}`;
   };
 
   const interactiveSelector = [
@@ -478,55 +663,101 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     "input[type='radio']",
   ].join(",");
 
-  const seenSlots = new Set();
-  const actions = [];
   const dialogs = Array.from(document.querySelectorAll("dialog[open], [role='dialog'], [aria-modal='true']")).filter(isVisible);
   const scopeRoot = dialogs.length > 0 ? dialogs[dialogs.length - 1] : document;
   const rawEls = Array.from(scopeRoot.querySelectorAll(interactiveSelector));
 
+  const seenSlots = new Set();
+  const groupBuckets = new Map();
+  const belowFoldActions = [];
+
   for (const el of rawEls) {
-    if (actions.length >= 28) break;
     if (!isVisible(el)) continue;
     if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+
+    let resolvedHref = null;
     if (el.tagName === "A") {
       const href = (el.getAttribute("href") || "").trim();
       if (!href || href.startsWith("mailto:") || href.startsWith("tel:") || href.startsWith("javascript:")) continue;
       try {
         const resolved = new URL(href, location.href);
         if (resolved.origin !== location.origin) continue;
+        resolvedHref = resolved.pathname + resolved.search + resolved.hash;
       } catch {
         continue;
       }
     }
+
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) continue;
-    if (r.bottom < -50 || r.right < -50 || r.top > 4000) continue;
+    if (r.bottom < -50 || r.right < -50) continue;
+
+    const lbl = labelFor(el);
+    // Item 6: Elements below 4000px are explicitly reported in `belowFoldActions` (never silently dropped!).
+    const docTop = r.top + window.scrollY;
+    if (docTop > 4000) {
+      if (belowFoldActions.length < 30 && lbl) belowFoldActions.push(lbl);
+      continue;
+    }
 
     const slot = slotKeyFor(el);
     if (seenSlots.has(slot)) continue;
     seenSlots.add(slot);
 
-    actions.push({
+    const groupKey = groupKeyFor(el);
+    const action = {
       act: "click",
-      label: labelFor(el),
+      label: lbl,
       selector: selectorFor(el),
       slot,
+      groupKey,
+      href: resolvedHref,
       isLink: el.tagName === "A",
-    });
+    };
+    if (!groupBuckets.has(groupKey)) groupBuckets.set(groupKey, []);
+    groupBuckets.get(groupKey).push(action);
+  }
+
+  // Item 4: Interleave round-robin across groups!
+  // Round 0 takes 1 representative from EVERY group (so 30 products NEVER starve the footer below!),
+  // Round 1 takes the 2nd item from each group (so map.rs can test if 2 items give the same fingerprint),
+  // Subsequent rounds take remaining items up to MAX_ACTIONS.
+  const actions = [];
+  const truncatedActions = [];
+  const buckets = Array.from(groupBuckets.values());
+  const maxLen = buckets.reduce((m, b) => Math.max(m, b.length), 0);
+  for (let round = 0; round < maxLen; round++) {
+    for (const bucket of buckets) {
+      if (round < bucket.length) {
+        if (actions.length < MAX_ACTIONS) {
+          actions.push(bucket[round]);
+        } else if (truncatedActions.length < 30) {
+          truncatedActions.push(bucket[round].label);
+        }
+      }
+    }
   }
 
   const inputs = Array.from(scopeRoot.querySelectorAll("input[type='text'], input[type='search'], input:not([type]), textarea"));
   let addedInputs = 0;
   for (const el of inputs) {
-    if (addedInputs >= 2) break;
+    if (addedInputs >= 3) break;
     if (!isVisible(el) || el.disabled || el.readOnly) continue;
     if (el.value && el.value.trim().length > 0) continue;
+    const r = el.getBoundingClientRect();
+    if (r.top + window.scrollY > 4000) {
+      const lbl = labelFor(el);
+      if (belowFoldActions.length < 30 && lbl) belowFoldActions.push(lbl);
+      continue;
+    }
     actions.push({
       act: "type",
       label: labelFor(el),
       selector: selectorFor(el),
       value: "test",
       slot: slotKeyFor(el),
+      groupKey: groupKeyFor(el),
+      href: null,
       isLink: false,
     });
     addedInputs++;
@@ -546,26 +777,28 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     compileError,
     viteCss,
     actions,
+    truncatedActions,
+    belowFoldActions,
   };
 })()"##;
 
-/// Click or type on a target inside the page using its CSS selector (with fallback by accessible text).
-pub fn perform_action_js(act: &str, selector: &str, label: &str, value: Option<&str>) -> String {
+/// Locate an interactive element, scroll it into view, compute the center `(x, y)` of its
+/// visible portion for real CDP `Input.dispatchMouseEvent` / `Input.insertText` (Item 1),
+/// and inspect `document.elementFromPoint(x, y)` for definite occlusion `dead-click` (Item 2).
+pub fn prepare_action_target_js(act: &str, selector: &str, label: &str) -> String {
     let sel_json = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".into());
     let lbl_json = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into());
-    let val_json = serde_json::to_string(value.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
     let act_json = serde_json::to_string(act).unwrap_or_else(|_| "\"click\"".into());
     format!(
         r#"(() => {{
   const act = {act_json};
   const selector = {sel_json};
   const label = {lbl_json};
-  const value = {val_json};
 
   const isVisible = (el) => {{
-    if (!el) return false;
+    if (!el || el.nodeType !== 1) return false;
     const st = getComputedStyle(el);
-    if (st.display === "none" || st.visibility === "hidden") return false;
+    if (st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity || "1") <= 0.01) return false;
     const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1;
   }};
@@ -578,7 +811,7 @@ pub fn perform_action_js(act: &str, selector: &str, label: &str, value: Option<&
     }} catch {{}}
   }}
   if (!el && label) {{
-    const all = Array.from(document.querySelectorAll("a, button, [role='button'], [role='tab'], [role='menuitem'], summary, input, textarea"));
+    const all = Array.from(document.querySelectorAll("a, button, [role='button'], [role='tab'], [role='menuitem'], [role='switch'], [role='checkbox'], [role='option'], summary, input, textarea"));
     el = all.find((c) => {{
       if (!isVisible(c)) return false;
       const t = (c.getAttribute("aria-label") || c.getAttribute("title") || c.getAttribute("placeholder") || c.innerText || c.textContent || "").trim().replace(/\s+/g, " ");
@@ -589,29 +822,73 @@ pub fn perform_action_js(act: &str, selector: &str, label: &str, value: Option<&
 
   try {{ el.scrollIntoView({{ block: "center", inline: "nearest", behavior: "instant" }}); }} catch {{}}
 
+  const r = el.getBoundingClientRect();
+  const vw = window.innerWidth || 1;
+  const vh = window.innerHeight || 1;
+  // Center of the VISIBLE portion intersected with viewport!
+  const left = Math.max(0, r.left);
+  const right = Math.min(vw, r.right);
+  const top = Math.max(0, r.top);
+  const bottom = Math.min(vh, r.bottom);
+  if (right - left < 1 || bottom - top < 1) {{
+    return {{ ok: false, error: "target outside viewport: " + (label || selector) }};
+  }}
+  const x = (left + right) / 2;
+  const y = (top + bottom) / 2;
+
+  // Check exemptions from dead-click reporting: disabled, already selected, or link to current page.
+  let isCurrentPageLink = false;
+  if (el.tagName === "A") {{
+    const href = el.getAttribute("href");
+    if (href) {{
+      try {{
+        const resolved = new URL(href, location.href);
+        if (resolved.pathname === location.pathname && resolved.search === location.search && resolved.hash === location.hash) {{
+          isCurrentPageLink = true;
+        }}
+      }} catch {{}}
+    }}
+  }}
+  const isDisabled = Boolean(el.disabled || el.getAttribute("aria-disabled") === "true");
+  const isAlreadySelected =
+    el.getAttribute("aria-selected") === "true" ||
+    el.getAttribute("aria-current") === "page" ||
+    el.getAttribute("aria-current") === "true" ||
+    el.getAttribute("aria-pressed") === "true" ||
+    (el.tagName === "INPUT" && el.type === "radio" && el.checked);
+  const skipDeadCheck = isDisabled || isAlreadySelected || isCurrentPageLink;
+
+  // Item 2: Definite occlusion check — if elementFromPoint(x, y) is neither el, inside el, nor an ancestor of el!
+  let coveredBy = null;
+  const topEl = document.elementFromPoint(x, y);
+  if (topEl && topEl !== el && !el.contains(topEl) && !topEl.contains(el)) {{
+    const cls = typeof topEl.className === "string" ? topEl.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(".") : "";
+    coveredBy = topEl.id ? `#${{topEl.id}}` : (cls ? `${{topEl.tagName.toLowerCase()}}.${{cls}}` : topEl.tagName.toLowerCase());
+  }}
+
+  const pageRect = {{
+    x: Math.round(r.left + window.scrollX),
+    y: Math.round(r.top + window.scrollY),
+    width: Math.round(r.width),
+    height: Math.round(r.height),
+  }};
+  const source = globalThis.__frontEngine ? globalThis.__frontEngine.sourceFromElement(el) : null;
+
+  const targetSig = `${{el.tagName}}#${{el.id || ""}}`;
   if (act === "type") {{
-    el.focus();
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-    if (setter) setter.call(el, value);
-    else el.value = value;
-    el.dispatchEvent(new Event("input", {{ bubbles: true }}));
-    el.dispatchEvent(new Event("change", {{ bubbles: true }}));
-    return {{ ok: true }};
+    try {{ el.focus(); el.select?.(); }} catch {{}}
   }}
 
-  if (act === "key") {{
-    const target = document.activeElement || document.body;
-    target.dispatchEvent(new KeyboardEvent("keydown", {{ key: value || label, bubbles: true }}));
-    target.dispatchEvent(new KeyboardEvent("keyup", {{ key: value || label, bubbles: true }}));
-    return {{ ok: true }};
-  }}
-
-  el.click();
-  if (document.activeElement && document.activeElement !== document.body && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {{
-    try {{ document.activeElement.blur(); }} catch {{}}
-  }}
-  return {{ ok: true }};
+  return {{
+    ok: true,
+    x,
+    y,
+    rect: pageRect,
+    source,
+    skipDeadCheck,
+    coveredBy,
+    targetSig,
+  }};
 }})()"#
     )
 }
