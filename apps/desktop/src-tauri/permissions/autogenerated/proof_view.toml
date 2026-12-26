@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-proof-view"
+description = "Enables the proof_view command without any pre-configured scope."
+commands.allow = ["proof_view"]
+
+[[permission]]
+identifier = "deny-proof-view"
+description = "Denies the proof_view command without any pre-configured scope."
+commands.deny = ["proof_view"]

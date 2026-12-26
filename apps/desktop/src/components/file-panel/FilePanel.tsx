@@ -43,6 +43,8 @@ import {
   subscribeProjectMemory,
   type ProjectMemoryState,
 } from "@/lib/projectMemory";
+import { ensureRejectedSync, getRejectedIdeas, subscribeRejectedIdeas } from "@/lib/rejectedIdeas";
+import { RejectedIdeasSection } from "./RejectedIdeasSection";
 import { filesBackend } from "./backend";
 import { GitPane } from "./GitPane";
 import { SessionNote } from "./SessionNote";
@@ -465,12 +467,21 @@ function FilePanel({
   const [tab, setTab] = useState<"all" | "artifacts" | "changes">("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [memState, setMemState] = useState<ProjectMemoryState>(() => getProjectMemory(root));
+  const [rejectedCount, setRejectedCount] = useState<number>(() => getRejectedIdeas(root, sessionKey).length);
   const [memDraft, setMemDraft] = useState("");
 
   useEffect(() => {
     setMemState(getProjectMemory(root));
     return subscribeProjectMemory(() => setMemState(getProjectMemory(root)));
   }, [root]);
+
+  useEffect(() => {
+    ensureRejectedSync();
+    setRejectedCount(getRejectedIdeas(root, sessionKey).length);
+    return subscribeRejectedIdeas(() => setRejectedCount(getRejectedIdeas(root, sessionKey).length));
+  }, [root, sessionKey]);
+
+  const totalMemoryCount = memState.items.length + rejectedCount;
 
   const open = settings.open && Boolean(root) && !blocked;
   const patch = (p: Partial<PanelSettings>) => setSettings((s) => panelSettings({ ...s, ...p }));
@@ -566,10 +577,10 @@ function FilePanel({
         {root && (
           <button
             className="icon-btn fp-mem-rail-btn"
-            title={`Pamięć projektu (${memState.items.length})`}
+            title={`Pamięć projektu (${totalMemoryCount})`}
             aria-label="Pamięć projektu"
             disabled={blocked}
-            data-has-items={memState.items.length > 0 && memState.enabled}
+            data-has-items={(memState.items.length > 0 && memState.enabled) || rejectedCount > 0}
             onClick={() => {
               setDrawerMode("memory");
               patch({ open: true });
@@ -651,7 +662,7 @@ function FilePanel({
           >
             <Brain size={13} aria-hidden="true" />
             <span>Pamięć</span>
-            {memState.items.length > 0 && <span className="fp-mem-count mono">{memState.items.length}</span>}
+            {totalMemoryCount > 0 && <span className="fp-mem-count mono">{totalMemoryCount}</span>}
           </button>
           {showSessionTools && review && onReview && (
             <button
@@ -766,6 +777,7 @@ function FilePanel({
         <GitPane root={root} onReview={onReview} />
       ) : (
         <div className="fp-memory">
+          <RejectedIdeasSection root={root} sessionKey={sessionKey} />
           <div className="fp-mem-toggle-row">
             <div className="stack" style={{ gap: 2 }}>
               <strong style={{ fontSize: 12}}>Pamiętaj ten projekt</strong>

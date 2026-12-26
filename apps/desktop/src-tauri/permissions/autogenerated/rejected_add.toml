@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rejected-add"
+description = "Enables the rejected_add command without any pre-configured scope."
+commands.allow = ["rejected_add"]
+
+[[permission]]
+identifier = "deny-rejected-add"
+description = "Denies the rejected_add command without any pre-configured scope."
+commands.deny = ["rejected_add"]

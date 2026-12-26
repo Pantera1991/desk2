@@ -8,6 +8,7 @@ import { isDiskNote } from "./diskPauses";
 import { isUpdateNote } from "./updateNote";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
+import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
 import { parseCommand } from "./slashCommands";
 import { asksOnly, freePeers, isAcp, threadModel } from "./tileChat";
 
@@ -563,6 +564,7 @@ export class ChatStore {
       // The new agent knows neither who it is nor the project.
       this.injectedBotContext.delete(id);
       this.memoryInjected.delete(id);
+      this.rejectedInjected.delete(id);
       const unread = stopped ? null : this.unread(id, t);
       // Busy at once: a message that waits must not slip in before this one.
       const chat = unread ? { ...t.chat, sessionId: null, turns: t.chat.turns.slice(0, -1), busy: true, error: null } : { ...t.chat, sessionId: null };
@@ -634,6 +636,11 @@ export class ChatStore {
       return;
     }
     if (e.type === "error" && NO_CONVERSATION.test(e.message)) this.gone.add(e.chatId);
+    // After compaction completes, force re-injection of rejected ideas and project memory on the next turn.
+    if (e.type === "compaction" && e.state === "done") {
+      this.rejectedInjected.delete(e.chatId);
+      this.memoryInjected.delete(e.chatId);
+    }
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
     if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
       void this.activateFallback(e.chatId, e.resetsAt);
@@ -769,6 +776,7 @@ export class ChatStore {
       failoverRoute: true,
     };
     this.memoryInjected.delete(id);
+    this.rejectedInjected.delete(id);
     this.injectedBotContext.delete(id);
     this.autoAttempt.set(id, nextAttempt);
     this.threads.set(id, {
@@ -871,6 +879,7 @@ export class ChatStore {
   /** Whose the session of a conversation is, to be kept with it. */
   sessionOwner = (id: string): SessionOwner | undefined => (this.threads.get(id)?.chat.sessionId ? this.owners.get(id) : undefined);
   private memoryInjected=new Set<string>();
+  private rejectedInjected = new Map<string, string>();
   private injectedBotContext = new Map<string, string>();
   private notes = new Map<string, string>();
 
@@ -1648,8 +1657,9 @@ export class ChatStore {
     }
   }
 
-  /** The project's memory (once in a conversation) and the modes that are on. */
+  /** The project's memory (once in a conversation), rejected ideas (re-injected on change/restart/compaction), and active modes. */
   private deskNotes(id: string, meta: ThreadMeta, text: string): string[] {
+    ensureRejectedSync();
     const notes: string[] = [];
     if (meta.projectPath) {
       const explicitNote = parseExplicitMemoryNote(text);
@@ -1659,6 +1669,15 @@ export class ChatStore {
         if (memPrompt) notes.push(memPrompt);
         this.memoryInjected.add(id);
       }
+    }
+    const explicitReject = parseExplicitRejection(text);
+    if (explicitReject) {
+      addRejectedIdea(meta.projectPath, "task", meta.title || "Rozmowa", explicitReject, id);
+    }
+    const rejected = formatRejectedPrompt(meta.projectPath, id);
+    if (rejected && this.rejectedInjected.get(id) !== rejected.digest) {
+      notes.push(rejected.text);
+      this.rejectedInjected.set(id, rejected.digest);
     }
     if (meta.managerMode) {
       const peers = (meta.availableAgents ?? []).filter(Boolean);
@@ -1742,6 +1761,11 @@ export class ChatStore {
     try {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);
       else await this.backend.answer(id, requestId, allow, always);
+      if (!allow) {
+        const meta = this.threads.get(id)?.meta;
+        const summary = pending.summary?.trim() || pending.tool;
+        if (summary) addRejectedIdea(meta?.projectPath, "task", pending.tool, summary, id);
+      }
       this.enqueue(id, { type: "permission_answered", id: requestId, allow, at: this.now() });
       this.onAnswer.forEach((fn) => fn(id, requestId, { allow }));
       return true;

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Proof without photos at "Done": Desk itself discovers project checks from repository files, asks you to confirm them once per project, and runs them on the exact code state an agent handed back. Agents have no tool to write or change the result.
+  - Checks go through the safety brake and the "Smooth work" heavy-work test limit, run without secrets in the environment or captured output, support timeouts and cancellation, deduplicate on the same code state, and turn stale (never green) after any edit.
+  - A test script or config edited in the branch is never run automatically until you review the diff and confirm it again. Missing checks never look like success.
+- Informational test-audit warning computed from the real git diff whenever an agent modifies, removes, or disables an existing test (including edits via shell). New test files and additive tests never warn, and the notice never blocks completion.
+- Persistent rejected-ideas list for mockup revisions and denied task steps that survives conversation compaction and restarts, is automatically re-injected to agents, and can be reviewed and cleaned up in the side panel ("Pamięć" tab).
 - Bots that wake up when something happens. In the panel of a bot, "Routines" now asks when it works: at a set time, or when a file comes to a folder, a push or a new PR is there, or a webhook is called. Any folder of this Mac can be chosen, and one sentence says what comes out of the choice and how often it would have woken the bot in the last week.
   - Desk itself compares names, sizes and dates, so while nothing happens no agent starts and no limit is used. "Today" shows how often the bot woke up and how often Desk checked without it.
   - Things that come within two minutes are one run. At most 10 wakings a day (5 or 20 on choice), at once, once an hour or once in the morning. At night, and after "Done for today", Desk collects and wakes the bot once in the morning. What waits is kept on the disk, also when Desk is closed, and nothing is given to the bot twice.
@@ -38,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Touch ID and other things that need the app of the password manager do not work. Where extensions are available, the button that opens the page in a Chromium window is now called "Open window".
 
 ### Changed
+- CI test return and Manager auto-wake stop forwarding raw errors after two consecutive fix rounds with the same failure or non-decreasing failing check count, tell the agent to change its plan, and escalate to you if the next round still makes no progress. Every automatic message counts toward the upper round cap.
 - Bot run cards on the computer and the phone now show the whole report directly in the conversation — lead, all case groups expanded, and all sections — without a separate "Read the whole report" view or truncated partial output. Opening a run from a notice or the run list scrolls the conversation to that run's card.
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.

@@ -60,6 +60,8 @@ export interface ChatPaneProps {
   flowCard?: (draft: FlowDraft) => ReactNode;
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
   artifactCard?: (id: string) => ReactNode;
+  /** Desk-verified proof card rendered at the end of a completed turn in a project. */
+  proofCard?: (cwd: string, baseRef?: string | null) => ReactNode;
   artifacts?: Artifact[];
   /** What happened beside the conversation (the runs of a bot), each card where it falls in time. Oldest first. */
   events?: { at: number; id: string; card: ReactNode }[];
@@ -757,6 +759,26 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       askDeny: () => pend && actions.answer(pend.id, false, false),
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
+      hasProofCard:
+        last &&
+        !running &&
+        !t.interrupted &&
+        !t.error &&
+        !thread.meta.screen &&
+        !thread.meta.temporary &&
+        Boolean(thread.meta.projectPath && thread.meta.cwd && this.props.proofCard),
+      proofCard:
+        last &&
+        !running &&
+        !t.interrupted &&
+        !t.error &&
+        !thread.meta.screen &&
+        !thread.meta.temporary &&
+        thread.meta.projectPath &&
+        thread.meta.cwd &&
+        this.props.proofCard
+          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase)
+          : null,
     };
   }
 

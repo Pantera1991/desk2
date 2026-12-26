@@ -99,6 +99,8 @@ pub(super) trait Host: Send + Sync {
 pub(super) enum Why {
     /// All tries are used up.
     Tried,
+    /// Two consecutive fix rounds made no progress and changing the plan did not help.
+    NoProgress,
     /// The same tests fail on the branch it goes to.
     Goal,
     /// Cancelled, or GitHub had no machine, twice.
@@ -116,7 +118,14 @@ pub(super) enum Why {
 pub(super) enum Phase {
     Watching,
     /// The failure waits until the session can take it.
-    Ready { new: Vec<Check>, known: Vec<String>, goal: String, read: u64 },
+    Ready {
+        new: Vec<Check>,
+        known: Vec<String>,
+        goal: String,
+        read: u64,
+        #[serde(default)]
+        change_plan: bool,
+    },
     #[serde(rename_all = "camelCase")]
     Sent { attempt: u32, names: Vec<String>, rests_since: Option<u64> },
     Passed,
@@ -141,6 +150,15 @@ pub(super) struct Case {
     attempts: u32,
     /// The titles of the changes that did not help.
     tried: Vec<String>,
+    /// Sorted failing check names from the previous round, for no-progress detection.
+    #[serde(default)]
+    last_failed: Vec<String>,
+    /// Consecutive fix rounds with the same error set or non-decreasing failure count.
+    #[serde(default)]
+    no_progress: u32,
+    /// Desk has already stopped sending raw errors and told the agent to change its plan.
+    #[serde(default)]
+    plan_asked: bool,
     /// A person has stopped it for this branch.
     stopped: bool,
     /// The session that has the failure, or whose matter it is.
@@ -156,13 +174,18 @@ pub(super) struct Case {
 impl Case {
     fn new(sha: &str, now: u64) -> Self {
         Self {
-            sha: sha.into(), phase: Phase::Watching, attempts: 0, tried: vec![], stopped: false, session: None, rerun: None,
+            sha: sha.into(), phase: Phase::Watching, attempts: 0, tried: vec![],
+            last_failed: vec![], no_progress: 0, plan_asked: false,
+            stopped: false, session: None, rerun: None,
             since: now, ask_at: now, errors: 0, touched: now,
         }
     }
     fn from_zero(&mut self) {
         self.attempts = 0;
         self.tried.clear();
+        self.last_failed.clear();
+        self.no_progress = 0;
+        self.plan_asked = false;
     }
     fn human(&mut self, why: Why, names: Vec<String>, goal: &str) {
         self.phase = Phase::Human { why, names, goal: goal.into(), told: false };
@@ -311,6 +334,7 @@ impl<H: Host> Watch<H> {
                 (view.tests, view.goal) = (names.clone(), goal.clone());
                 match why {
                     Why::Tried => "tried",
+                    Why::NoProgress => "noProgress",
                     Why::Goal => "goal",
                     Why::Cut => "cut",
                     Why::NoChange => "noChange",
@@ -480,10 +504,32 @@ impl<H: Host> Watch<H> {
         if case.attempts > case.tried.len() as u32 {
             case.tried.push(report.title);
         }
-        if case.attempts >= TRIES {
-            return case.human(Why::Tried, names(&new), "");
+        let mut sig: Vec<String> = new.iter().map(|c| c.name.clone()).collect();
+        sig.sort();
+        sig.dedup();
+        let stagnant = !case.last_failed.is_empty() && (sig == case.last_failed || sig.len() >= case.last_failed.len());
+        if case.plan_asked {
+            if stagnant {
+                // Changing plan did not help: stop sending errors and ask the person.
+                case.last_failed = sig;
+                return case.human(Why::NoProgress, names(&new), "");
+            }
+            // Progress resumed after the plan change.
+            case.plan_asked = false;
+            case.no_progress = 0;
+        } else if stagnant {
+            case.no_progress += 1;
+        } else {
+            case.no_progress = 0;
         }
-        case.phase = Phase::Ready { new, known, goal: report.goal, read: now };
+        case.last_failed = sig;
+
+        if case.attempts >= TRIES {
+            let why = if case.no_progress >= 2 { Why::NoProgress } else { Why::Tried };
+            return case.human(why, names(&new), "");
+        }
+        let change_plan = case.no_progress >= 2;
+        case.phase = Phase::Ready { new, known, goal: report.goal, read: now, change_plan };
     }
 
     /// Only to a session that is free now; otherwise the next look tries again.
@@ -512,15 +558,22 @@ impl<H: Host> Watch<H> {
             }
         }
         let ready = case.clone();
-        let Phase::Ready { new, known, goal, .. } = &ready.phase else { return };
-        let logs = new.iter().take(message::LOGS).map(|c| c.id.and_then(|job| self.host.log(place, job))).collect::<Vec<_>>();
+        let Phase::Ready { new, known, goal, change_plan, .. } = &ready.phase else { return };
+        // When stopping on no-progress, Desk stops forwarding raw logs and asks the agent to change plan instead.
+        let logs = if *change_plan {
+            vec![]
+        } else {
+            new.iter().take(message::LOGS).map(|c| c.id.and_then(|job| self.host.log(place, job))).collect::<Vec<_>>()
+        };
         let attempt = case.attempts + 1;
-        let text = message::failure(&message::Failure { place, attempt, new, logs: &logs, known, goal });
+        let payload = message::Failure { place, attempt, new, logs: &logs, known, goal };
+        let text = if *change_plan { message::change_plan(&payload) } else { message::failure(&payload) };
         // The logs took a while, and Desk may have been locked meanwhile.
         if !self.host.free(&session.slug) || !self.host.unlocked() {
             return;
         }
         case.phase = Phase::Sent { attempt, names: names(new), rests_since: None };
+        case.plan_asked |= *change_plan;
         (case.attempts, case.session, case.ask_at) = (attempt, Some(session.slug.clone()), now + SENT);
         // A restart in the middle must not send it again, so it counts as sent from here on.
         if !self.put(key, Some(&ready), &case) {

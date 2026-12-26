@@ -69,6 +69,8 @@ pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
+pub mod proof;
+pub mod rejected;
 pub mod native;
 pub mod browser_extensions;
 pub mod browser_tool;
@@ -4490,6 +4492,8 @@ pub fn run() {
             evening::watch(app.handle());
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
+            proof::setup(app.handle(), &support);
+            rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -4537,6 +4541,13 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
+            proof::proof_view,
+            proof::proof_confirm,
+            proof::proof_run,
+            proof::proof_cancel,
+            rejected::rejected_list,
+            rejected::rejected_add,
+            rejected::rejected_remove,
             child_commits,
             chat::background::background_view,
             chat::background::background_busy,
@@ -5079,6 +5090,9 @@ pub fn run() {
                 }
                 if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
                     guardian.0.shutdown();
+                }
+                if let Some(proof) = handle.try_state::<proof::AppProof>() {
+                    proof.0.shutdown();
                 }
                 handle
                     .state::<DockerLogs>()
