@@ -33,6 +33,7 @@ async function photograph(commit, { only, full, again, pages, browser }) {
   const dir = await build(commit, say);
   const scenes = only ? SCENES.filter((s) => new RegExp(only, "i").test(s.id)) : SCENES;
   if (!scenes.length) throw new Error(`żadna scena nie pasuje do „${only}”`);
+  say(`Robię zdjęcia: ${commit.name}, ${scenes.length} scen`);
   const seen = await shoot({ dir, scenes, images, pages, browser, variants: full ? allVariants() : usualVariants() });
   say(`${commit.name}: ${Object.keys(seen.states).length} stanów, ${seen.pictures} zdjęć, ${seen.seconds.toFixed(1)} s; najdłużej: ${seen.times.slice(0, 3).map((t) => `${t.scene} ${(t.ms / 1000).toFixed(1)} s`).join(", ")}`);
   // A run that was cut short is told about, but it is not what this commit looks like.
