@@ -59,8 +59,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Switching sessions with ⌘1–9 shows the chosen one at once. Before, the tile could go on showing the previous session for up to 15 seconds.
 - "+" and "Chat" opens the chat from the first moment. Before, the tile could start with the agent's default view, or as the terminal of an older workflow with the same name, and show its CLI instead.
 - ⌘A selects all the text of the field you write in, such as the message field of a chat. Before, it did nothing on macOS.
-
-### Fixed
 - Safety brake: some ways to write a command hid what stood behind it, so it ran without a question. The brake now sees it.
   - A commit or a pull request with its text in `"$(cat <<'EOF' … EOF)"`: an apostrophe, a bracket or a lone quote in that text hid the rest of the line, for example `&& git push --force origin main` or `&& npm publish`. The same went for a comment or a `case` inside `$( )`.
   - Arithmetic with a shift, such as `((1<<2))`, hid all lines after it. So did a here-document with an unusual end word. When its end is not found, its lines are now checked as commands.
