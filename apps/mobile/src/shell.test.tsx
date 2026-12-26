@@ -125,6 +125,7 @@ interface World {
   /** Overrides the answer to one `do` action. */
   on: Record<string, (action: any) => any>;
   down: boolean;
+  rings?: any[];
 }
 
 let rt: Runtime;
@@ -158,7 +159,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
       const answers: Record<string, () => unknown> = {
         do: () => act(r.action),
         listPermissions: () => (world.asks === 'forbidden' ? refuse('forbidden') : { type: 'permissions', requests: world.asks }),
-        pendingCalls: () => ({ type: 'pendingCalls', calls: [] }),
+        pendingCalls: () => ({ type: 'pendingCalls', calls: world.rings ?? [] }),
         botReplies: () => ({ type: 'botReplies', replies: world.replies(r.ack ?? null) }),
         readLines: () => ({ type: 'lines', slug: r.slug, text: 'preview' }),
         sendText: () => ({ type: 'sent' }),
@@ -1782,5 +1783,31 @@ describe('talking to Desk', () => {
     expect(get('CallScreen')).toBeUndefined();
     await more('voice');
     expect(get('CallScreen').call.state.lines).toEqual([]);
+  });
+
+  it('starts manual "Talk to Desk" on earpiece, remembers the user speaker toggle, and still starts incoming bot calls on earpiece', async () => {
+    const { get, settle, more, pass, world } = await shell();
+    // 1) Manual "Talk to Desk" starts on earpiece (speaker = false) by default.
+    await more('voice');
+    expect(get('CallScreen').speaker).toBe(false);
+    // 2) Toggling Speaker switches to true and remembers the choice for manual calls.
+    get('CallScreen').onSpeaker();
+    await settle();
+    expect(get('CallScreen').speaker).toBe(true);
+    expect(env.store.get('desk2.call.ownSpeaker')).toBe('1');
+    get('CallScreen').call.end();
+    await settle();
+    // 3) Opening "Talk to Desk" again restores the remembered choice (speaker = true).
+    await more('voice');
+    expect(get('CallScreen').speaker).toBe(true);
+    get('CallScreen').call.end();
+    await settle();
+    // 4) Incoming bot call ALWAYS starts on earpiece (speaker = false) without overwriting manual preference.
+    world.rings = [{ id: 'bot-call-9', agent: 'claude', title: 'Bot dzwoni', reason: 'Wynik', project: null, initialPrompt: null, ts: 99 }];
+    await pass(3500);
+    await settle();
+    expect(get('CallScreen').call.state.phase).toBe('ringing');
+    expect(get('CallScreen').speaker).toBe(false);
+    expect(env.store.get('desk2.call.ownSpeaker')).toBe('1');
   });
 });

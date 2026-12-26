@@ -23,6 +23,24 @@ export interface CallProgress {
   text: string | null;
 }
 
+export type CallAudioEvent =
+  | { kind: 'interim'; text: string }
+  | { kind: 'final'; text: string }
+  | { kind: 'activity'; text: string | null }
+  | { kind: 'reply'; text: string; final: boolean }
+  | { kind: 'speaking'; gen: number }
+  | { kind: 'listening' }
+  | { kind: 'barge_in' }
+  | { kind: 'error'; message: string; fatal?: boolean }
+  | { kind: 'fallback'; reason: 'reverb_unavailable' | 'stt_unavailable' | 'weak_link' | 'stream_closed' };
+
+export interface CallAudioHandle {
+  setSpeaker(speaker: boolean): void;
+  setMuted(muted: boolean): void;
+  bargeIn(): void;
+  stop(): Promise<void>;
+}
+
 export interface PairResult {
   paired: boolean;
   device: RemoteDevice;
@@ -51,6 +69,11 @@ export interface DeskTransport {
   callSay(callId: string, text: string): Promise<string>;
   /** Live progress (current activity and partial reply text) during an active turn. */
   callProgress?(callId: string): Promise<CallProgress>;
+  /** Opens a full-duplex encrypted binary audio stream (desktop Reverb-TTS + local STT) on the existing iroh connection. */
+  openCallAudio?(
+    callId: string,
+    opts: { speaker: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+  ): Promise<CallAudioHandle>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;
   /** Confirms to the desktop that an incoming call is ringing on this phone (ignored by older Desks). */

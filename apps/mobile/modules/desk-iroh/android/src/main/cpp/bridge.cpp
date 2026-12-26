@@ -107,3 +107,67 @@ extern "C" JNIEXPORT void JNICALL
 Java_expo_modules_deskiroh_NativeBridge_close(JNIEnv *, jobject, jlong pointer) {
   desk_iroh_close(reinterpret_cast<DeskIrohClient *>(static_cast<intptr_t>(pointer)));
 }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_expo_modules_deskiroh_NativeBridge_audioOpen(JNIEnv *env, jobject, jlong pointer, jbyteArray callId) {
+  try {
+    auto id = bytes(env, callId);
+    char *error = nullptr;
+    auto stream = desk_iroh_audio_open(
+        reinterpret_cast<DeskIrohClient *>(static_cast<intptr_t>(pointer)), id.c_str(), &error);
+    OwnedString err(error, desk_iroh_free_string);
+    if (!stream) { fail(env, err ? err.get() : "audio open failed"); return 0; }
+    return static_cast<jlong>(reinterpret_cast<intptr_t>(stream));
+  } catch (const std::exception &e) { fail(env, e.what()); return 0; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_deskiroh_NativeBridge_audioSend(JNIEnv *env, jobject, jlong streamPtr, jint tag, jbyteArray payload) {
+  try {
+    const jsize size = payload ? env->GetArrayLength(payload) : 0;
+    if (size < 0 || size > 64 * 1024) { fail(env, "audio payload out of bounds"); return; }
+    std::string buf(static_cast<size_t>(size), '\0');
+    if (size > 0) {
+      env->GetByteArrayRegion(payload, 0, size, reinterpret_cast<jbyte *>(buf.data()));
+      if (env->ExceptionCheck()) return;
+    }
+    char *error = nullptr;
+    const bool ok = desk_iroh_audio_send(
+        reinterpret_cast<DeskIrohAudio *>(static_cast<intptr_t>(streamPtr)),
+        static_cast<uint8_t>(tag & 0xff),
+        size > 0 ? reinterpret_cast<const uint8_t *>(buf.data()) : nullptr,
+        static_cast<size_t>(size),
+        &error);
+    OwnedString err(error, desk_iroh_free_string);
+    if (!ok) fail(env, err ? err.get() : "audio send failed");
+  } catch (const std::exception &e) { fail(env, e.what()); }
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_expo_modules_deskiroh_NativeBridge_audioRecv(JNIEnv *env, jobject, jlong streamPtr) {
+  try {
+    uint8_t tag = 0;
+    std::string buf(64 * 1024, '\0');
+    char *error = nullptr;
+    const int32_t n = desk_iroh_audio_recv(
+        reinterpret_cast<DeskIrohAudio *>(static_cast<intptr_t>(streamPtr)),
+        &tag,
+        reinterpret_cast<uint8_t *>(buf.data()),
+        buf.size(),
+        &error);
+    OwnedString err(error, desk_iroh_free_string);
+    if (n == -1) return nullptr; // clean EOF
+    if (n < 0) { fail(env, err ? err.get() : "audio recv failed"); return nullptr; }
+    auto out = env->NewByteArray(static_cast<jsize>(n + 1));
+    if (!out) return nullptr;
+    jbyte tagByte = static_cast<jbyte>(tag);
+    env->SetByteArrayRegion(out, 0, 1, &tagByte);
+    if (n > 0) env->SetByteArrayRegion(out, 1, static_cast<jsize>(n), reinterpret_cast<const jbyte *>(buf.data()));
+    return out;
+  } catch (const std::exception &e) { fail(env, e.what()); return nullptr; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_deskiroh_NativeBridge_audioClose(JNIEnv *, jobject, jlong streamPtr) {
+  desk_iroh_audio_close(reinterpret_cast<DeskIrohAudio *>(static_cast<intptr_t>(streamPtr)));
+}

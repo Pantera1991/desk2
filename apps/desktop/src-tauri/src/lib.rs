@@ -89,6 +89,7 @@ pub mod phone;
 mod phone_host;
 mod phone_window;
 pub mod remote;
+pub mod remote_audio;
 pub mod remote_delivery;
 pub mod remote_hosts;
 pub mod restore;
@@ -296,6 +297,8 @@ struct AppBridge {
     permissions: PermissionGate,
     /// Open voice calls: call id -> the collector of the agent's current turn.
     calls: Mutex<std::collections::HashMap<String, Arc<remote::TurnWaiter>>>,
+    /// Pending greeting per call id so `CallAudio` can speak it via Reverb-TTS.
+    call_greetings: Mutex<std::collections::HashMap<String, String>>,
 }
 
 /// Wait for `turn`'s hard limit and interrupt the chat only if that same turn
@@ -320,7 +323,27 @@ impl AppBridge {
             app,
             permissions: PermissionGate::default(),
             calls: Mutex::new(std::collections::HashMap::new()),
+            call_greetings: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    fn finish_started_call(&self, started: remote::StartedCall) -> remote::StartedCall {
+        if let Some(greet) = started.greeting.as_ref().filter(|g| !g.trim().is_empty()) {
+            self.call_greetings
+                .lock()
+                .unwrap()
+                .insert(started.call_id.clone(), greet.clone());
+        }
+        #[cfg(feature = "voice")]
+        {
+            if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
+                tts.warm_remote_reverb();
+            }
+            if let Some(stt) = self.app.try_state::<voice::stt::Stt>() {
+                stt.warm(&self.app);
+            }
+        }
+        started
     }
 
     fn call_waiter(&self, call_id: &str) -> Result<Arc<remote::TurnWaiter>, String> {
@@ -395,6 +418,30 @@ fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
 /// So long without a key or a move of the mouse means that the owner went away, and perhaps left an agent a task.
 const OWNER_LEFT_SECS: u64 = 10 * 60;
 
+/// Resolves the agent, binary name and account provider for a generic phone call (`call_start`).
+/// When an incoming call specifies an agent (e.g. `codex`, `gemini`, `agy`, `opencode`), that exact
+/// agent answers instead of silently falling back to Claude.
+fn resolve_phone_call_agent(
+    requested: Option<&str>,
+    has_agy: bool,
+) -> Result<(chat::Agent, String, &'static str), String> {
+    use chat::Agent;
+    match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("claude") => Ok((Agent::Claude, env::claude_bin().to_string(), "claude")),
+        Some("codex") => Ok((Agent::Codex, "codex".into(), "codex")),
+        Some("gemini") => Ok((Agent::Gemini, "gemini".into(), "gemini")),
+        Some("agy" | "antigravity") => {
+            if has_agy {
+                Ok((Agent::Gemini, "agy".into(), "agy"))
+            } else {
+                Err("Antigravity nie jest zainstalowane.".into())
+            }
+        }
+        Some("opencode") => Ok((Agent::Opencode, "opencode".into(), "opencode")),
+        Some(other) => Err(format!("Nieobsługiwany agent połączenia: {other}")),
+    }
+}
+
 impl remote::Bridge for AppBridge {
     fn sessions(&self) -> Vec<remote::RemoteSession> {
         build_remote_sessions(&self.app)
@@ -464,8 +511,12 @@ impl remote::Bridge for AppBridge {
         incoming_id: Option<&str>,
     ) -> Result<remote::StartedCall, String> {
         use chat::{Agent, ChatEvent, Chats, Config, Permission};
-        if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) { return agent_calls::answer(&self.app, id); }
-        if let Some(id) = incoming_id.filter(|id| bot_calls::is_call(id)) { return bot_calls::answer(&self.app, id); }
+        if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) {
+            return agent_calls::answer(&self.app, id).map(|s| self.finish_started_call(s));
+        }
+        if let Some(id) = incoming_id.filter(|id| bot_calls::is_call(id)) {
+            return bot_calls::answer(&self.app, id).map(|s| self.finish_started_call(s));
+        }
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
@@ -492,8 +543,13 @@ impl remote::Bridge for AppBridge {
             }
             None => (PathBuf::new(), Permission::Read),
         };
-        let program = agents::which(env::claude_bin()).ok_or("claude not found")?;
-        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), "claude", None)?;
+        let (agent, program_name, account_agent) = resolve_phone_call_agent(
+            ring.as_ref().map(|c| c.agent.as_str()),
+            agents::which("agy").is_some(),
+        )?;
+        let program = agents::which(&program_name)
+            .ok_or_else(|| format!("{program_name} not found"))?;
+        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), account_agent, None)?;
         let call_id = format!("call-{:016x}", rand::random::<u64>());
         let waiter = Arc::new(remote::TurnWaiter::default());
         let sink = waiter.clone();
@@ -501,12 +557,12 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
-                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read, None)?,
-                agent: Agent::Claude,
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session(account_agent, &cwd.to_string_lossy(), permission == Permission::Read, None)?,
+                agent,
                 program,
                 cwd: cwd.clone(),
                 model: None,
-                effort: None,
+                effort: matches!(agent, Agent::Claude | Agent::Codex).then(|| "low".into()),
                 permission,
                 env: env_vars,
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
@@ -521,6 +577,12 @@ impl remote::Bridge for AppBridge {
                 ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
                 ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
                     sink.set_activity(Some(remote::compacting_activity()));
+                }
+                ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+                    sink.fail(tr!(
+                        "Skończył się limit konta Claude na komputerze.",
+                        "The Claude account limit on the computer is used up."
+                    ).into());
                 }
                 ChatEvent::Error { message } => sink.fail(message),
                 ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
@@ -549,11 +611,16 @@ impl remote::Bridge for AppBridge {
             // `call://remote-handled` goes out from `call_committed`, once the call is registered.
         }
         self.calls.lock().unwrap().insert(call_id.clone(), waiter);
-        Ok(remote::StartedCall {
+        // Pre-warm Claude while the user starts speaking so turn 1 does not wait for CLI startup.
+        let (warm_app, warm_id) = (self.app.clone(), call_id.clone());
+        std::thread::spawn(move || {
+            let _ = warm_app.state::<Chats>().warm(&warm_id);
+        });
+        Ok(self.finish_started_call(remote::StartedCall {
             call_id,
             project: project.map(|_| cwd.to_string_lossy().into_owned()),
             greeting,
-        })
+        }))
     }
 
     fn call_say(&self, call_id: &str, text: &str) -> Result<String, String> {
@@ -594,7 +661,77 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_capabilities(&self) -> Vec<String> {
-        vec!["progress".into()]
+        let mut caps = vec!["progress".into()];
+        if let Some(voice) = self.call_audio_ready() {
+            caps.push("audio".into());
+            caps.push(voice.into());
+        } else {
+            caps.push("reverb_missing".into());
+        }
+        caps
+    }
+
+    fn call_audio_ready(&self) -> Option<&'static str> {
+        #[cfg(feature = "voice")]
+        {
+            let tts_ok = self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .is_some_and(|tts| tts.reverb_available());
+            let stt_ok = voice::stt::Stt::has_local_model(&self.app);
+            if tts_ok && stt_ok {
+                return Some("reverb");
+            }
+        }
+        None
+    }
+
+    fn call_audio_greeting(&self, call_id: &str) -> Option<String> {
+        self.call_greetings.lock().unwrap().remove(call_id)
+    }
+
+    fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
+        #[cfg(feature = "voice")]
+        {
+            let stt = self
+                .app
+                .try_state::<voice::stt::Stt>()
+                .ok_or_else(|| "Rozpoznawanie mowy nie jest gotowe".to_string())?;
+            return stt.transcribe_pcm(&self.app, samples);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = samples;
+            Err("Rozpoznawanie mowy nie jest dostępne".into())
+        }
+    }
+
+    fn call_audio_synthesize(
+        &self,
+        text: &str,
+        alive: &(dyn Fn() -> bool + Sync),
+        on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        #[cfg(feature = "voice")]
+        {
+            let tts = self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .ok_or_else(|| "Silnik głosu nie jest gotowy".to_string())?;
+            return tts.synthesize_reverb_16k(text, alive, on_pcm);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = (text, alive, on_pcm);
+            Err("Reverb-TTS nie jest dostępny".into())
+        }
+    }
+
+    fn call_audio_cancel_tts(&self) {
+        #[cfg(feature = "voice")]
+        if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
+            tts.cancel_remote_reverb();
+        }
     }
 
     fn call_progress(&self, call_id: &str) -> Result<remote::CallProgress, String> {
@@ -611,6 +748,8 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_end(&self, call_id: &str) {
+        self.call_greetings.lock().unwrap().remove(call_id);
+        self.call_audio_cancel_tts();
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
@@ -5640,5 +5779,30 @@ mod automations_lock_tests {
         assert_eq!(why, "Brak dostępnego agenta: claude (claude-default): limit 5h wyczerpany do 23.12 18:00; claude (firma2): limit 7d wyczerpany do 25.12 23:00; codex (codex-default): wykorzystany limit konta (7d)");
         let allowed = super::routing_allowed_agents(Some(super::chat::Permission::Yolo), Some(false));
         assert_eq!(with(&allowed).unwrap().account_id, "agy-default");
+    }
+
+    #[test]
+    fn phone_call_agent_resolution_preserves_requested_agent_and_never_substitutes_claude() {
+        use super::chat::Agent;
+        assert_eq!(super::resolve_phone_call_agent(None, false).unwrap().0, Agent::Claude);
+        assert_eq!(super::resolve_phone_call_agent(Some("claude"), false).unwrap().2, "claude");
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("codex"), false).unwrap(),
+            (Agent::Codex, "codex".into(), "codex")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("gemini"), false).unwrap(),
+            (Agent::Gemini, "gemini".into(), "gemini")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("agy"), true).unwrap(),
+            (Agent::Gemini, "agy".into(), "agy")
+        );
+        assert!(super::resolve_phone_call_agent(Some("agy"), false).is_err());
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("opencode"), false).unwrap(),
+            (Agent::Opencode, "opencode".into(), "opencode")
+        );
+        assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
     }
 }

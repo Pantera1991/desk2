@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CallEngine, type CallBackend } from "./callEngine";
+import { CallEngine, isLikelySelfEcho, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";
 import { setTtsOutputMode } from "./voiceDefaults";
 
@@ -493,4 +493,18 @@ it("a remote answer stops only the local ring and never declines the answered ca
  a.engine.remoteHandled("other");expect(a.engine.getSnapshot().phase).toBe("ringing");
  a.engine.remoteHandled("c1");expect(a.engine.getSnapshot().phase).toBe("declined");
  expect(actions).toEqual([]);expect(a.dismissed).toEqual([]);
+});
+
+it("rejects garbled PL/EN loudspeaker echo on Mac while letting short answers right after a question pass", () => {
+  const pl = "Sprawdziłem wszystkie testy w projekcie. Mam to zapisać, tak czy nie?";
+  expect(isLikelySelfEcho("Sprawdzilam wszystki test w projekt", pl, 300)).toBe(true);
+  expect(isLikelySelfEcho("wszystkie testy mam zapisać", pl, 900)).toBe(true);
+  expect(isLikelySelfEcho("tak", pl, 300)).toBe(false);
+  expect(isLikelySelfEcho("nie", pl, 300)).toBe(false);
+  expect(isLikelySelfEcho("Nie, otwórz inny plik", pl, 300)).toBe(false);
+
+  const en = "I finished running the tests and updated the build config. Deploy now, yes or no?";
+  expect(isLikelySelfEcho("finish run test update build conf", en, 400)).toBe(true);
+  expect(isLikelySelfEcho("yes", en, 400)).toBe(false);
+  expect(isLikelySelfEcho("no", en, 400)).toBe(false);
 });

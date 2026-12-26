@@ -118,6 +118,13 @@ function isWhisperNoise(raw: string): boolean {
   return WHISPER_NOISE_PATTERNS.some((p) => clean.includes(p));
 }
 
+function foldEchoWord(word: string): string {
+  return word
+    .replace(/ł/g, "l")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}+/gu, "");
+}
+
 function normalizeSpeechWords(text: string): string[] {
   return text
     .toLocaleLowerCase("pl")
@@ -126,21 +133,65 @@ function normalizeSpeechWords(text: string): string[] {
     .filter((w) => w.length >= 2);
 }
 
-/** Rejects acoustic loudspeaker echo when Whisper transcribes Desk's own last TTS reply. */
+function echoWordsMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  const fa = foldEchoWord(a);
+  const fb = foldEchoWord(b);
+  if (fa === fb) return true;
+  const minLen = Math.min(fa.length, fb.length);
+  const maxLen = Math.max(fa.length, fb.length);
+  if (minLen >= 4) {
+    if (maxLen - minLen <= 3 && fa.slice(0, 4) === fb.slice(0, 4)) return true;
+    if (minLen >= 6 && fa.slice(0, 6) === fb.slice(0, 6)) return true;
+    if (maxLen - minLen <= 1) {
+      let i = 0, j = 0, diffs = 0;
+      while (i < fa.length && j < fb.length) {
+        if (fa[i] === fb[j]) { i++; j++; }
+        else {
+          if (++diffs > 1) return false;
+          if (fa.length > fb.length) i++;
+          else if (fb.length > fa.length) j++;
+          else { i++; j++; }
+        }
+      }
+      if (diffs + (fa.length - i) + (fb.length - j) <= 1) return true;
+    }
+  }
+  return false;
+}
+
+const DESKTOP_INTENT_STARTERS = new Set(["nie", "tak", "czekaj", "stop", "dobrze", "no", "yes", "wait"]);
+
+/**
+ * Rejects acoustic loudspeaker echo when STT transcribes Desk's own last TTS reply (including
+ * garbled inflections, clipped endings or merged sentences), while never eating short user
+ * answers ("tak", "nie", "czerwony", "yes", "no") right after Desk asks a question.
+ */
 export function isLikelySelfEcho(heard: string, lastSpoken: string, elapsedMs: number): boolean {
   if (!lastSpoken || elapsedMs < 0 || elapsedMs > ECHO_GUARD_WINDOW_MS) return false;
   const heardWords = normalizeSpeechWords(heard);
   const spokenWords = normalizeSpeechWords(lastSpoken);
-  if (heardWords.length === 0 || spokenWords.length === 0) return false;
-  const heardFlat = heardWords.join(" ");
-  const spokenFlat = spokenWords.join(" ");
-  if (heardFlat.length >= 4 && spokenFlat.includes(heardFlat)) return true;
-  const spokenSet = new Set(spokenWords);
-  let matches = 0;
-  for (const w of heardWords) {
-    if (spokenSet.has(w)) matches++;
+  if (heardWords.length < 3 || spokenWords.length === 0) return false;
+  if (
+    DESKTOP_INTENT_STARTERS.has(foldEchoWord(heardWords[0])) &&
+    !spokenWords.some((s) => echoWordsMatch(heardWords[0], s))
+  ) {
+    return false;
   }
-  return matches / heardWords.length >= 0.6;
+  let pos = 0;
+  let ordered = 0;
+  let bag = 0;
+  for (const h of heardWords) {
+    if (spokenWords.some((s) => echoWordsMatch(h, s))) bag++;
+    for (let i = pos; i < spokenWords.length; i++) {
+      if (echoWordsMatch(h, spokenWords[i])) {
+        ordered++;
+        pos = i + 1;
+        break;
+      }
+    }
+  }
+  return ordered / heardWords.length >= 0.6 || (heardWords.length >= 4 && bag / heardWords.length >= 0.65);
 }
 
 export class CallEngine {

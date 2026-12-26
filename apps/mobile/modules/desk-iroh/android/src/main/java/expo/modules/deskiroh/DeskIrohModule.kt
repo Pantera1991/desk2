@@ -11,9 +11,11 @@ class DeskIrohModule : Module() {
   private val clientRegistry = ClientRegistry { DeskClients.shared.release(it) }
   private val lanes = Lanes()
   @Volatile private var destroyed = false
+  @Volatile private var activeAudio: CallAudioEngine? = null
 
   override fun definition() = ModuleDefinition {
     Name("DeskIroh")
+    Events("onCallAudioEvent", "onCallAudioLevel")
     Function("generateSecretKey") {
       try { NativeBridge.generateSecretKey().toString(Charsets.UTF_8) }
       catch (_: LinkageError) { throw CodedException("ERR_IROH_NATIVE", "Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk.", null) }
@@ -60,8 +62,42 @@ class DeskIrohModule : Module() {
     AsyncFunction("stopKeepAlive") {
       appContext.reactContext?.let { DeskKeepAliveService.stop(it) }
     }
+    AsyncFunction("startCallAudio") { handle: Int, callId: String, speaker: Boolean, promise: Promise ->
+      io(promise, handle) {
+        val context = appContext.reactContext ?: throw IllegalStateException("closed")
+        activeAudio?.stop()
+        activeAudio = null
+        val streamPtr = clientRegistry.use(handle) { pointer ->
+          NativeBridge.audioOpen(pointer, callId.toByteArray(Charsets.UTF_8))
+        }
+        val engine = CallAudioEngine(
+          context = context,
+          streamPtr = streamPtr,
+          initialSpeaker = speaker,
+          onEvent = { json -> sendEvent("onCallAudioEvent", mapOf("json" to json)) },
+          onLevel = { level -> sendEvent("onCallAudioLevel", mapOf("level" to level)) },
+        )
+        try {
+          engine.start()
+          activeAudio = engine
+        } catch (e: Throwable) {
+          engine.stop()
+          throw e
+        }
+        true
+      }
+    }
+    Function("setCallAudioSpeaker") { speaker: Boolean -> activeAudio?.setSpeaker(speaker) }
+    Function("setCallAudioMuted") { muted: Boolean -> activeAudio?.setMuted(muted) }
+    Function("bargeInCallAudio") { activeAudio?.bargeIn() }
+    AsyncFunction("stopCallAudio") {
+      activeAudio?.stop()
+      activeAudio = null
+    }
     OnDestroy {
       destroyed = true
+      activeAudio?.stop()
+      activeAudio = null
       val idle = clientRegistry.destroy()
       // Cleanup must not wait for a network timeout on the UI thread.
       Thread({ idle.forEach(DeskClients.shared::release) }, "desk-iroh-close").start()

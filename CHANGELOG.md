@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Phone calls, Android fallback voice and audio routing: fallback system TTS now plays with `USAGE_VOICE_COMMUNICATION` + `CONTENT_TYPE_SPEECH` so earpiece, wired headset and Bluetooth routes are honoured instead of falling through `USAGE_MEDIA` to the loudspeaker; keeps `MODE_IN_COMMUNICATION` active for the whole call, returns the real active route so the microphone closes during speech whenever the earpiece/headset route cannot be confirmed, opens manual "Talk to Desk" calls on the earpiece/headset by default while remembering the last speaker choice, and shows a quiet one-line update hint when the paired desktop Desk is too old for live audio.
+- Phone calls, continuous audio with desktop Reverb-TTS: when the paired computer has Reverb-TTS and a local speech model ready, calls stream compressed 16 kHz IMA ADPCM audio (65.6 kbps each way) over the existing encrypted iroh connection using a single open microphone with hardware echo cancellation (no start/stop recognition beeps), playing Desk's Reverb-TTS voice in the earpiece/headset by default (with speaker/headset/Bluetooth switching and remembered speaker preference for manual calls). Falls back seamlessly to the phone's voice with a short notice when Reverb is missing or the link is weak.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
@@ -15,9 +17,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Claude, Codex, Gemini, Antigravity, Grok, OpenCode and Mistral Vibe get it as a link in their own folder of skills, once they have been set up on this computer. Because it is their folder, they also see it outside Desk. A skill of yours with the same name stays as it is.
   - On the Skills screen it is marked "built into Desk". You can read it there and turn it off for each agent; it stays off after an update. The table has two new columns, Antigravity and Vibe, which work only for the skills of Desk for now.
 
-### Fixed
-- Turning a skill off for OpenCode wrote a rule that OpenCode 1 does not accept, so it refused its whole configuration in the terminals of Desk. The rule now has the right form, and it also works in chats.
-
 ### Changed
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
@@ -26,8 +25,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
 ### Fixed
+- Turning a skill off for OpenCode wrote a rule that OpenCode 1 does not accept, so it refused its whole configuration in the terminals of Desk. The rule now has the right form, and it also works in chats.
 - A session of Mistral Vibe or another agent from the catalog shows its chat, where a delegated task goes, and not an empty terminal.
 - In its conversation a bot that works with Mistral Vibe, OpenCode or another agent from the catalog can call you when you ask it to. Before, only bots with Claude, Codex or Gemini could.
+- Phone, "Talk to Desk": loudspeaker echo of Desk's own speech no longer interrupts the answer or sends Desk's words back as a new turn; iPhone shares the voice-processing audio session with speech synthesis (and activates it before speaking so the hardware mute switch does not silence replies), and Android passes the primary language subtag so Polish is spoken with a Polish voice instead of falling back to the system default.
+- Phone, "Talk to Desk": interim speech is submitted when the OS recognizer ends without a final event instead of staying stuck on screen; speech synthesis serializes stop and speak calls, recovers from unexpected OS interruptions, and surfaces playback errors, missing language voices, empty computer replies, recognition errors, locked Desk, account limits and missing agent binaries in plain words instead of staying silent.
+- Phone, "Talk to Desk": shorter pause detection before finalizing speech, faster progress polling (300 ms), pre-warming the agent on call start and low-effort responses on the computer reduce the delay before the first spoken word.
+- Desktop, live voice and system bar: microphone denial, account limits, missing tools and unexpected background voice exits are reported in plain words instead of falling back silently.
 
 ## [2.0.14] - 2026-12-26
 
