@@ -1,11 +1,13 @@
 /**
  * Framework-agnostic Live Board state engine:
  * - Pure step reducer (add, update, mark, collapse, undo) with hard limits
- * - Sentence-synchronized queue + clean barge-in interruption (rolls back started move & drops unspoken steps)
- * - Live slider interaction recalculation
- * - Screen-reader descriptions (current state + concise change announcements)
+ * - Sentence-synchronized queue: late steps for an already-started sentence apply immediately,
+ *   and `finishBoardTurn` flushes any remaining steps once the last sentence ends
+ * - Clean barge-in interruption that preserves human-driven slider moves
+ * - Screen-reader descriptions (current state + concise change announcements) in PL and EN
  */
-import { evaluateComparison, formatBoardAmount } from "./math";
+import { diffSuffixLabel, evaluateComparison, formatBoardAmount, winnerBadgeLabel } from "./math";
+import { pluralPl } from "./plurals";
 import {
   BOARD_LIMITS,
   createEmptyBoard,
@@ -13,7 +15,6 @@ import {
   snapSlider,
   type BoardCompareElement,
   type BoardElement,
-  type BoardMark,
   type BoardSliderElement,
   type BoardState,
   type BoardStep,
@@ -30,6 +31,8 @@ export interface BoardSession {
   beforeCurrentSentence: BoardState | null;
   /** Highest sentence index revealed in the current turn (-1 before any sentence). */
   revealedSentence: number;
+  /** Slider values set directly by the user; preserved across barge-in interruption and undo. */
+  userSliderValues: Record<string, number>;
 }
 
 function cloneBoard(state: BoardState): BoardState {
@@ -43,6 +46,7 @@ export function createBoardSession(initial?: BoardState): BoardSession {
     pending: [],
     beforeCurrentSentence: null,
     revealedSentence: -1,
+    userSliderValues: {},
   };
 }
 
@@ -84,6 +88,19 @@ export function applyBoardStep(
     const restored = cloneBoard(history[idx]);
     restored.updatedAt = now;
     return { state: restored, history: history.slice(0, idx) };
+  }
+
+  // Validate formula compare elements require either an explicit quantity or an existing slider on the board
+  if (step.op === "add" && step.element.kind === "compare") {
+    const hasFormula = step.element.items.some((i) => i.pricing.kind === "formula");
+    if (hasFormula && step.element.quantity === undefined) {
+      const hasSlider =
+        Boolean(step.element.sliderId) &&
+        prev.elements.some((e) => e.kind === "slider" && e.id === step.element.sliderId);
+      if (!hasSlider) {
+        return { state: prev, history: [...history] };
+      }
+    }
   }
 
   const nextHistory = [...history.slice(-(BOARD_LIMITS.maxHistory - 1)), cloneBoard(prev)];
@@ -128,6 +145,8 @@ export function applyBoardStep(
         next.elements[idx] = {
           ...target,
           ...(step.patch.title !== undefined && { title: step.patch.title }),
+          ...(step.patch.quantity !== undefined && { quantity: step.patch.quantity }),
+          ...(step.patch.better !== undefined && { better: step.patch.better }),
           ...(step.patch.chosenId !== undefined && { chosenId: step.patch.chosenId ?? undefined }),
           ...(step.patch.showWinner !== undefined && { showWinner: step.patch.showWinner }),
           ...(step.patch.showBracket !== undefined && { showBracket: step.patch.showBracket }),
@@ -206,6 +225,14 @@ export function applyBoardStep(
   }
 }
 
+function reapplyUserSliders(state: BoardState, userSliderValues: Record<string, number>, now: number): BoardState {
+  let out = state;
+  for (const [id, val] of Object.entries(userSliderValues)) {
+    out = setBoardSliderValue(out, id, val, now);
+  }
+  return out;
+}
+
 /** Begin a new assistant turn on an existing board session. */
 export function startBoardTurn(session: BoardSession): BoardSession {
   return {
@@ -216,15 +243,47 @@ export function startBoardTurn(session: BoardSession): BoardSession {
   };
 }
 
-/** Queue newly streamed steps (pinned to their sentence index `at`). */
+/**
+ * Queue newly streamed steps (pinned to their sentence index `at`).
+ * If a step arrives late for a sentence that has already started (`at <= revealedSentence`),
+ * it applies immediately so it is never lost waiting for a future sentence.
+ */
 export function enqueueBoardSteps(
   session: BoardSession,
   steps: readonly (BoardStep & { at: number })[],
+  now = Date.now(),
 ): BoardSession {
   if (!steps.length) return session;
+
+  const immediate: (BoardStep & { at: number })[] = [];
+  const later: (BoardStep & { at: number })[] = [];
+  for (const step of steps) {
+    if (session.revealedSentence >= 0 && step.at <= session.revealedSentence) {
+      immediate.push(step);
+    } else {
+      later.push(step);
+    }
+  }
+
+  let curState = session.state;
+  let curHistory = session.history;
+  const beforeCurrentSentence =
+    immediate.length > 0 && session.beforeCurrentSentence === null
+      ? cloneBoard(session.state)
+      : session.beforeCurrentSentence;
+
+  for (const step of immediate) {
+    const res = applyBoardStep(curState, step, curHistory, now);
+    curState = res.state;
+    curHistory = res.history;
+  }
+
   return {
     ...session,
-    pending: [...session.pending, ...steps],
+    state: curState,
+    history: curHistory,
+    pending: later.length ? [...session.pending, ...later] : session.pending,
+    beforeCurrentSentence,
   };
 }
 
@@ -250,6 +309,7 @@ export function revealBoardSentence(
   }
 
   return {
+    ...session,
     state: curState,
     history: curHistory,
     pending: remaining,
@@ -259,9 +319,50 @@ export function revealBoardSentence(
 }
 
 /**
+ * End the current assistant turn after its final sentence finishes speaking.
+ * Reveals every remaining queued step in order, unless the turn was interrupted.
+ */
+export function finishBoardTurn(session: BoardSession, now = Date.now()): BoardSession {
+  if (session.state.interrupted) {
+    return {
+      ...session,
+      pending: [],
+      beforeCurrentSentence: null,
+    };
+  }
+  if (!session.pending.length) {
+    return {
+      ...session,
+      beforeCurrentSentence: null,
+    };
+  }
+
+  const ordered = [...session.pending].sort((a, b) => a.at - b.at);
+  let curState = session.state;
+  let curHistory = session.history;
+  let maxAt = session.revealedSentence;
+  for (const step of ordered) {
+    if (step.at > maxAt) maxAt = step.at;
+    const res = applyBoardStep(curState, step, curHistory, now);
+    curState = res.state;
+    curHistory = res.history;
+  }
+
+  return {
+    ...session,
+    state: curState,
+    history: curHistory,
+    pending: [],
+    beforeCurrentSentence: null,
+    revealedSentence: maxAt,
+  };
+}
+
+/**
  * Barge-in ("Przerwano"):
  * 1) Reverses any started move from the interrupted sentence (recoils `startingId` / restores pre-sentence motion).
- * 2) Discards all queued steps belonging to sentences that have not been spoken yet.
+ * 2) Preserves any slider values the human moved by hand during speech.
+ * 3) Discards all queued steps belonging to sentences that have not been spoken yet.
  */
 export function interruptBoard(session: BoardSession, now = Date.now()): BoardSession {
   const startedTasks = session.state.elements.find(
@@ -279,19 +380,21 @@ export function interruptBoard(session: BoardSession, now = Date.now()): BoardSe
       marks: nextState.marks.filter((m) => !(m.kind === "underline" && m.targetId === recoiledId)),
     };
   }
+  nextState = reapplyUserSliders(nextState, session.userSliderValues, now);
   nextState.interrupted = true;
   nextState.updatedAt = now;
 
   return {
+    ...session,
     state: nextState,
     history: session.history,
-    pending: [], // Drop all steps for sentences that never happened!
+    pending: [],
     beforeCurrentSentence: null,
     revealedSentence: session.revealedSentence,
   };
 }
 
-/** Live user slider drag: snaps value and keeps comparisons recalculated automatically. */
+/** Live user slider drag on a BoardState: snaps value and keeps comparisons recalculated automatically. */
 export function setBoardSliderValue(state: BoardState, sliderId: string, value: number, now = Date.now()): BoardState {
   const idx = state.elements.findIndex((e) => e.id === sliderId && e.kind === "slider");
   if (idx < 0) return state;
@@ -310,6 +413,38 @@ export function setBoardSliderValue(state: BoardState, sliderId: string, value: 
   return { ...state, elements, updatedAt: now };
 }
 
+/**
+ * Live user slider drag on a BoardSession.
+ * Propagates the human's choice into rollback snapshots (`beforeCurrentSentence` and `history`)
+ * so interrupting Desk or undoing a step never erases what the human moved by hand.
+ */
+export function setSessionSliderValue(
+  session: BoardSession,
+  sliderId: string,
+  value: number,
+  now = Date.now(),
+): BoardSession {
+  const slider = session.state.elements.find(
+    (e): e is BoardSliderElement => e.kind === "slider" && e.id === sliderId,
+  );
+  if (!slider) return session;
+
+  const snapped = snapSlider(value, slider.min, slider.max, slider.step);
+  const nextState = setBoardSliderValue(session.state, sliderId, snapped, now);
+  const nextBefore = session.beforeCurrentSentence
+    ? setBoardSliderValue(session.beforeCurrentSentence, sliderId, snapped, now)
+    : null;
+  const nextHistory = session.history.map((snap) => setBoardSliderValue(snap, sliderId, snapped, now));
+
+  return {
+    ...session,
+    state: nextState,
+    beforeCurrentSentence: nextBefore,
+    history: nextHistory,
+    userSliderValues: { ...session.userSliderValues, [sliderId]: snapped },
+  };
+}
+
 /** Toggle folded "Tablica z tej rozmowy" card state without losing elements or slider values. */
 export function setBoardFolded(state: BoardState, folded: boolean, now = Date.now()): BoardState {
   return { ...state, folded, updatedAt: now };
@@ -323,7 +458,8 @@ export function describeBoard(state: BoardState, locale: "pl" | "en" = "pl"): st
     return state.foldedSummary ? `${base} ${state.foldedSummary}` : base;
   }
 
-  const parts: string[] = [state.title];
+  const defaultTitle = pl ? "Żywa tablica" : "Live Board";
+  const parts: string[] = [state.title || defaultTitle];
   if (state.interrupted) {
     parts.push(pl ? "Przerwano, ruch cofnięty." : "Interrupted, move rolled back.");
   }
@@ -337,21 +473,31 @@ export function describeBoard(state: BoardState, locale: "pl" | "en" = "pl"): st
         const waiting = el.items.filter((i) => i.status === "waiting").length + (el.more?.waiting ?? 0);
         parts.push(
           pl
-            ? `Sprawy: ${done} skończone, ${working} w toku, ${waiting} czeka na decyzję.`
+            ? `Sprawy: ${done} ${pluralPl(done, "skończona", "skończone", "skończonych")}, ${working} w toku, ${waiting} ${pluralPl(waiting, "czeka", "czekają", "czeka")} na decyzję.`
             : `Tasks: ${done} done, ${working} in progress, ${waiting} waiting for decision.`,
         );
         break;
       }
       case "compare": {
         const ev = evaluateComparison(el, sliders);
-        const qtyTxt = ev.quantity !== null ? (pl ? ` przy ${ev.quantity} ${el.quantityUnit ?? ""}`.trimEnd() : ` at ${ev.quantity} ${el.quantityUnit ?? ""}`.trimEnd()) : "";
+        const qtyUnit = el.quantityUnit ? ` ${el.quantityUnit}` : "";
+        const qtyTxt = ev.quantity !== null
+          ? (pl ? ` dla ${ev.quantity}${qtyUnit}` : ` for ${ev.quantity}${qtyUnit}`)
+          : "";
         const rows = ev.items.map((i) => `${i.label}: ${formatBoardAmount(i.value, ev.unit)}`).join(", ");
         const win = ev.items.find((i) => i.id === ev.winnerId);
-        const winTxt = ev.isTie
-          ? (pl ? "Remis." : "Tie.")
-          : win && ev.savings > 0
-            ? (pl ? `Najtańsza: ${win.label}, ${formatBoardAmount(ev.savings, ev.unit)} mniej.` : `Cheapest: ${win.label}, ${formatBoardAmount(ev.savings, ev.unit)} less.`)
-            : "";
+        const badge = winnerBadgeLabel(ev.better, ev.unit, locale);
+        const diffWord = diffSuffixLabel(ev.better, locale);
+        let winTxt = "";
+        if (ev.better !== "none") {
+          if (ev.isTie) {
+            winTxt = pl ? "Remis." : "Tie.";
+          } else if (win && ev.savings > 0 && badge) {
+            winTxt = `${badge}: ${win.label}, ${formatBoardAmount(ev.savings, ev.unit)} ${diffWord}.`;
+          } else if (win && badge) {
+            winTxt = `${badge}: ${win.label}.`;
+          }
+        }
         parts.push(`${el.title}${qtyTxt}: ${rows}. ${winTxt}`.trim());
         break;
       }
@@ -361,9 +507,11 @@ export function describeBoard(state: BoardState, locale: "pl" | "en" = "pl"): st
       case "timeline":
         parts.push(`${el.title}: ${el.items.map((i) => i.label).join(" → ")}.`);
         break;
-      case "note":
-        parts.push(`${el.title}: ${el.text}`);
+      case "note": {
+        const noteTitle = el.title || (pl ? "Notatka" : "Note");
+        parts.push(`${noteTitle}: ${el.text}`);
         break;
+      }
       case "slider":
         break;
     }
@@ -394,14 +542,15 @@ export function describeBoardChange(prev: BoardState, next: BoardState, locale: 
       const cmp = next.elements.find((e): e is BoardCompareElement => e.kind === "compare" && e.sliderId === id);
       if (cmp) {
         const ev = evaluateComparison(cmp, nextSliders);
+        if (ev.better === "none") return `${sl.label}: ${sl.value}.`;
         const win = ev.items.find((i) => i.id === ev.winnerId);
         if (ev.isTie) {
-          return pl ? `${sl.label}: ${sl.value}. Remis między najtańszymi ofertami.` : `${sl.label}: ${sl.value}. Tie between the cheapest offers.`;
+          return pl ? `${sl.label}: ${sl.value}. Remis.` : `${sl.label}: ${sl.value}. Tie.`;
         }
-        if (win) {
-          return pl
-            ? `${sl.label}: ${sl.value}. Najtańsza ${win.label}: ${formatBoardAmount(win.value, ev.unit)}, ${formatBoardAmount(ev.savings, ev.unit)} mniej.`
-            : `${sl.label}: ${sl.value}. Cheapest ${win.label}: ${formatBoardAmount(win.value, ev.unit)}, ${formatBoardAmount(ev.savings, ev.unit)} less.`;
+        const badge = winnerBadgeLabel(ev.better, ev.unit, locale);
+        const diffWord = diffSuffixLabel(ev.better, locale);
+        if (win && badge) {
+          return `${sl.label}: ${sl.value}. ${badge} ${win.label}: ${formatBoardAmount(win.value, ev.unit)}, ${formatBoardAmount(ev.savings, ev.unit)} ${diffWord}.`;
         }
       }
       return `${sl.label}: ${sl.value}.`;
@@ -412,7 +561,10 @@ export function describeBoardChange(prev: BoardState, next: BoardState, locale: 
   const added = next.elements.find((e) => !prev.elements.some((p) => p.id === e.id));
   if (added) {
     if (added.kind === "compare") return pl ? `Porównanie: ${added.title}.` : `Comparison: ${added.title}.`;
-    if (added.kind === "note") return pl ? `Dodano: ${added.title}.` : `Added: ${added.title}.`;
+    if (added.kind === "note") {
+      const noteTitle = added.title || (pl ? "Notatka" : "Note");
+      return pl ? `Dodano: ${noteTitle}.` : `Added: ${noteTitle}.`;
+    }
     if (added.kind === "tasks") return pl ? "Pokazano sprawy z dzisiaj." : "Showing today's tasks.";
   }
 
@@ -421,7 +573,7 @@ export function describeBoardChange(prev: BoardState, next: BoardState, locale: 
   if (addedMark) {
     if (addedMark.kind === "circle") return pl ? "Zaznaczono kółkiem sprawę do decyzji." : "Circled item waiting for decision.";
     if (addedMark.kind === "check") return pl ? "Zaznaczono wybór ptaszkiem." : "Checked selection.";
-    if (addedMark.kind === "arrow") return pl ? "Wskazano najtańszą ofertę." : "Pointed to cheapest offer.";
+    if (addedMark.kind === "arrow") return pl ? "Wskazano wyróżnioną pozycję." : "Pointed to highlighted item.";
   }
 
   return "";

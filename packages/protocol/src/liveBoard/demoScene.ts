@@ -221,14 +221,14 @@ export const DEMO_SCENE_CUES: DemoSceneCue[] = [
   },
 ];
 
-/** Typical agent reply showing the compact @@board JSONL wire format (for docs & token cost measurement). */
+/** Typical agent reply showing the compact @@board JSONL wire format without manual `at` indices. */
 export const EXAMPLE_AGENT_WIRE_REPLY = [
   "Są trzy oferty na wysyłkę paczek.",
-  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "add", at: 0, element: { id: "s1", kind: "slider", label: "Paczek miesięcznie", unit: "paczek", min: 50, max: 500, step: 10, value: 100 } })}`,
-  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "add", at: 0, element: { id: "c1", kind: "compare", title: "Wybór oferty na paczki", source: "z pliku oferty.xlsx, liczy Desk", unit: "zł", sliderId: "s1", items: [{ id: "o1", label: "Oferta 1", pricing: { kind: "formula", fixed: 0, perUnit: 14 } }, { id: "o2", label: "Oferta 2", pricing: { kind: "formula", fixed: 100, perUnit: 12 } }, { id: "o3", label: "Oferta 3", pricing: { kind: "formula", fixed: 500, perUnit: 10 } }] } })}`,
+  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "add", element: { id: "s1", kind: "slider", label: "Paczek miesięcznie", unit: "paczek", min: 50, max: 500, step: 10, value: 100 } })}`,
+  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "add", element: { id: "c1", kind: "compare", title: "Wybór oferty na paczki", source: "z pliku oferty.xlsx, liczy Desk", unit: "zł", sliderId: "s1", items: [{ id: "o1", label: "Oferta 1", pricing: { kind: "formula", fixed: 0, perUnit: 14 } }, { id: "o2", label: "Oferta 2", pricing: { kind: "formula", fixed: 100, perUnit: 12 } }, { id: "o3", label: "Oferta 3", pricing: { kind: "formula", fixed: 500, perUnit: 10 } }] } })}`,
   "Przy stu paczkach miesięcznie najtańsza jest druga.",
-  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "update", at: 1, id: "c1", patch: { showWinner: true } })}`,
-  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "mark", at: 1, mark: { id: "m1", kind: "arrow", targetId: "o2", tone: "accent" } })}`,
+  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "update", id: "c1", patch: { showWinner: true } })}`,
+  `${BOARD_LINE_PREFIX}${JSON.stringify({ op: "mark", mark: { id: "m1", kind: "arrow", targetId: "o2", tone: "accent" } })}`,
 ].join("\n");
 
 export function measureBoardWireChars(reply: string): { totalChars: number; boardChars: number; spokenChars: number; lineCount: number } {
@@ -248,6 +248,7 @@ export function measureBoardWireChars(reply: string): { totalChars: number; boar
 }
 
 /** Concise system-prompt instructions telling any connected agent how to drive the Live Board. */
-export const LIVE_BOARD_AGENT_GUIDE = `Gdy odpowiadasz w rozmowie z Żywą tablicą, możesz dodawać osobne linie zaczynające się od "@@board " z małym JSON-em. Desk nie czyta tych linii na głos — pokazuje rysunek równo ze zdaniem o numerze "at" (licząc od 0).
+export const LIVE_BOARD_AGENT_GUIDE = `Gdy odpowiadasz w rozmowie z Żywą tablicą, dodawaj osobne linie zaczynające się od "@@board " z małym JSON-em. Desk nie czyta tych linii na głos.
+Zawsze pisz najpierw zdanie, a dopiero po nim jego linie "@@board " — wtedy mowa rusza od razu, bez czekania na JSON. Nie musisz liczyć zdań ani wpisywać pola "at": krok bez "at" przypina się do zdania stojącego tuż przed nim (na samym początku odpowiedzi: do pierwszego).
 Dozwolone kroki (op): "add" (element: tasks | compare | slider | list | timeline | note), "update" (id, patch), "mark" (kind: circle | arrow | bracket | check | underline), "collapse" (mode: strip | card | open), "undo".
-W porównaniach (compare) podawaj wzór {"kind":"formula","fixed":100,"perUnit":12} albo gotową liczbę {"kind":"value","value":1300} oraz pole "source" (skąd są dane) — kwoty i różnice policzy Desk. Nie pisz kodu ani długich opisów; jedna myśl na tablicy naraz.`;
+W porównaniach (compare) podawaj wzór {"kind":"formula","fixed":100,"perUnit":12} (z "sliderId" albo stałym "quantity") albo gotową liczbę {"kind":"value","value":1300}, pole "source" (skąd są dane) oraz opcjonalnie "better": "lower" | "higher" | "none" — liczby i różnice policzy Desk. Nie pisz kodu ani długich opisów; jedna myśl na tablicy naraz.`;

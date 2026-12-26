@@ -6,6 +6,7 @@ import {
   EXAMPLE_AGENT_WIRE_REPLY,
   applyBoardStep,
   buildTodayBoard,
+  computeSliderTickRatio,
   createBoardSession,
   createBoardStream,
   createEmptyBoard,
@@ -14,18 +15,23 @@ import {
   enqueueBoardSteps,
   evaluateComparison,
   feedBoardStream,
+  finishBoardTurn,
   flushBoardStream,
   formatBoardAmount,
   getSlidersMap,
   interruptBoard,
   measureBoardWireChars,
   parseBoardReply,
+  pluralPl,
   restoreBoard,
   revealBoardSentence,
   sanitizeStep,
   serializeBoard,
   setBoardFolded,
   setBoardSliderValue,
+  setSessionSliderValue,
+  startBoardTurn,
+  winnerBadgeLabel,
   type BoardCompareElement,
   type BoardSliderElement,
   type BoardTasksElement,
@@ -111,6 +117,78 @@ describe("liveBoard formula calculation (zero code eval)", () => {
     expect(ev.winnerId).toBe("o3");
     expect(ev.savings).toBe(200);
   });
+
+  it("rejects formula comparisons without slider or quantity, and evaluates explicit fixed quantity", () => {
+    const missingQty = {
+      op: "add",
+      element: {
+        id: "bad-cmp",
+        kind: "compare",
+        title: "Bez ilości",
+        items: [{ id: "o1", label: "Oferta 1", pricing: { kind: "formula", fixed: 100, perUnit: 12 } }],
+      },
+    };
+    expect(sanitizeStep(missingQty)).toBeNull();
+
+    // Missing linked slider on the board is also skipped by applyBoardStep
+    const missingSlider = applyBoardStep(createEmptyBoard(), {
+      op: "add",
+      element: {
+        ...OFFERS_CMP,
+        sliderId: "non-existent-slider",
+      },
+    });
+    expect(missingSlider.state.elements).toHaveLength(0);
+
+    // Explicit quantity without slider works cleanly
+    const fixedQtyCmp: BoardCompareElement = {
+      id: "fixed-qty",
+      kind: "compare",
+      title: "Wycena",
+      unit: "zł",
+      quantity: 300,
+      quantityUnit: "paczek",
+      items: OFFERS_CMP.items,
+    };
+    const added = applyBoardStep(createEmptyBoard(), { op: "add", element: fixedQtyCmp }).state;
+    expect(added.elements).toHaveLength(1);
+    const ev = evaluateComparison(fixedQtyCmp, new Map());
+    expect(ev.quantity).toBe(300);
+    expect(ev.items.map((i) => i.value)).toEqual([4200, 3700, 3500]);
+    expect(ev.winnerId).toBe("o3");
+    expect(ev.savings).toBe(200);
+  });
+
+  it("supports better: lower, higher, and none with unit-aware winner labels", () => {
+    const scoreCmp: BoardCompareElement = {
+      id: "score-cmp",
+      kind: "compare",
+      title: "Wynik",
+      unit: "pkt",
+      better: "higher",
+      items: [
+        { id: "a", label: "Model A", pricing: { kind: "value", value: 78 } },
+        { id: "b", label: "Model B", pricing: { kind: "value", value: 92 } },
+      ],
+    };
+    const evHigh = evaluateComparison(scoreCmp, new Map());
+    expect(evHigh.winnerId).toBe("b");
+    expect(evHigh.runnerUpId).toBe("a");
+    expect(evHigh.savings).toBe(14);
+    expect(winnerBadgeLabel("higher", "pkt", "pl")).toBe("Najwięcej");
+    expect(winnerBadgeLabel("lower", "s", "pl")).toBe("Najmniej");
+    expect(winnerBadgeLabel("lower", "zł", "pl")).toBe("Najtańsza");
+    expect(winnerBadgeLabel("none", "zł", "pl")).toBe("");
+
+    const neutralCmp: BoardCompareElement = { ...scoreCmp, better: "none" };
+    const evNone = evaluateComparison(neutralCmp, new Map());
+    expect(evNone.winnerId).toBeNull();
+    expect(evNone.savings).toBe(0);
+
+    expect(computeSliderTickRatio(50, 50, 500)).toBe(0);
+    expect(computeSliderTickRatio(300, 50, 500)).toBeCloseTo(250 / 450, 6);
+    expect(computeSliderTickRatio(500, 50, 500)).toBe(1);
+  });
 });
 
 describe("liveBoard streaming parser & malformed input resilience", () => {
@@ -159,6 +237,56 @@ describe("liveBoard streaming parser & malformed input resilience", () => {
     expect(parsed.steps[0].op).toBe("add");
     expect(parsed.skipped).toBe(6);
   });
+
+  it("streams prose immediately without waiting for newline and never leaks any split @@board prefix", () => {
+    const paragraph =
+      "To jest długi akapit bez żadnego znaku nowej linii, który powinien płynąć do mowy na bieżąco po każdym znaku.";
+    let stream = createBoardStream();
+    let emittedChunks = 0;
+    let combined = "";
+    for (const ch of paragraph) {
+      const res = feedBoardStream(stream, ch);
+      stream = res.state;
+      if (res.spokenDelta) {
+        emittedChunks += 1;
+        combined += res.spokenDelta;
+      }
+    }
+    expect(emittedChunks).toBeGreaterThan(50);
+    expect(combined).toBe(paragraph);
+
+    // Split "@@board " at every possible cut point — none of its prefix may ever leak into spokenDelta
+    const boardLine = `${BOARD_LINE_PREFIX}{"op":"add","element":{"id":"n1","kind":"note","title":"A","text":"B"}}`;
+    for (let cut = 1; cut < boardLine.length; cut++) {
+      let s = createBoardStream();
+      const r1 = feedBoardStream(s, boardLine.slice(0, cut));
+      const r2 = feedBoardStream(r1.state, boardLine.slice(cut) + "\n");
+      const r3 = flushBoardStream(r2.state);
+      expect(r1.spokenDelta).toBe("");
+      expect(r2.spokenDelta).toBe("");
+      expect(r3.spokenDelta).toBe("");
+      expect([...r1.steps, ...r2.steps, ...r3.steps]).toHaveLength(1);
+    }
+
+    // Truncated prefix right before EOF must not leak into speech either
+    for (let len = 1; len <= BOARD_LINE_PREFIX.length; len++) {
+      const r1 = feedBoardStream(createBoardStream(), BOARD_LINE_PREFIX.slice(0, len));
+      const r2 = flushBoardStream(r1.state);
+      expect(r1.spokenDelta + r2.spokenDelta).toBe("");
+    }
+  });
+
+  it("binds steps without explicit `at` to the preceding sentence (or sentence 0 at reply start)", () => {
+    const reply = [
+      `${BOARD_LINE_PREFIX}{"op":"add","element":{"id":"n0","kind":"note","title":"Start","text":"Od razu"}}`,
+      "Pierwsze zdanie.",
+      `${BOARD_LINE_PREFIX}{"op":"add","element":{"id":"n1","kind":"note","title":"Po 1","text":"A"}}`,
+      "Drugie zdanie.",
+      `${BOARD_LINE_PREFIX}{"op":"add","element":{"id":"n2","kind":"note","title":"Po 2","text":"B"}}`,
+    ].join("\n");
+    const parsed = parseBoardReply(reply);
+    expect(parsed.steps.map((s) => s.at)).toEqual([0, 0, 1]);
+  });
 });
 
 describe("liveBoard sentence sync & interruption rollback", () => {
@@ -195,6 +323,70 @@ describe("liveBoard sentence sync & interruption rollback", () => {
 
     // Screen reader announces the interruption
     expect(describeBoardChange(beforeInterrupt, session.state, "pl")).toContain("Przerwano");
+  });
+
+  it("applies late steps immediately for an active sentence and flushes remaining steps on finishBoardTurn (unless interrupted)", () => {
+    let session = createBoardSession(createEmptyBoard("Test"));
+    session = startBoardTurn(session);
+    // Speech starts sentence 0 before its steps have arrived from the stream
+    session = revealBoardSentence(session, 0, 100);
+    // Late step for sentence 0 arrives while sentence 0 is already speaking -> applies immediately!
+    session = enqueueBoardSteps(
+      session,
+      [
+        { op: "add", at: 0, element: { id: "late-0", kind: "note", title: "Spóźniony", text: "Od razu" } },
+        { op: "add", at: 2, element: { id: "tail-2", kind: "note", title: "Koniec", text: "Po ostatnim zdaniu" } },
+      ],
+      120,
+    );
+    expect(session.state.elements.some((e) => e.id === "late-0")).toBe(true);
+    expect(session.state.elements.some((e) => e.id === "tail-2")).toBe(false);
+    expect(session.pending).toHaveLength(1);
+
+    // End of turn without interruption -> remaining steps appear
+    const finished = finishBoardTurn(session, 150);
+    expect(finished.state.elements.some((e) => e.id === "tail-2")).toBe(true);
+    expect(finished.pending).toHaveLength(0);
+
+    // End of turn AFTER interruption -> remaining steps must NOT appear
+    const interrupted = interruptBoard(session, 150);
+    const afterInterruptFinish = finishBoardTurn(interrupted, 160);
+    expect(afterInterruptFinish.state.elements.some((e) => e.id === "tail-2")).toBe(false);
+    expect(afterInterruptFinish.pending).toHaveLength(0);
+  });
+
+  it("preserves human slider moves across barge-in interruption and undo", () => {
+    let session = createBoardSession(createEmptyBoard("Oferty"));
+    session = enqueueBoardSteps(session, [
+      { op: "add", at: 0, element: makeSlider(100) },
+      { op: "add", at: 0, element: OFFERS_CMP },
+    ]);
+    session = revealBoardSentence(session, 0, 10);
+
+    // Sentence 1 starts speaking and Desk draws a mark
+    session = enqueueBoardSteps(session, [
+      { op: "mark", at: 1, mark: { id: "m-temp", kind: "arrow", targetId: "o2", tone: "accent" } },
+      { op: "add", at: 2, element: { id: "unspoken", kind: "note", title: "Nie padło", text: "…" } },
+    ]);
+    session = revealBoardSentence(session, 1, 20);
+
+    // Human moves slider to 300 mid-sentence, then interrupts Desk
+    session = setSessionSliderValue(session, "pkg-slider", 300, 25);
+    session = interruptBoard(session, 30);
+
+    const sliderAfterInterrupt = session.state.elements.find(
+      (e): e is BoardSliderElement => e.kind === "slider",
+    )!;
+    expect(sliderAfterInterrupt.value).toBe(300);
+    expect(session.state.marks.some((m) => m.id === "m-temp")).toBe(false);
+    expect(session.state.elements.some((e) => e.id === "unspoken")).toBe(false);
+
+    // Undo also preserves the human slider value (300)
+    const undone = applyBoardStep(session.state, { op: "undo", steps: 1 }, session.history, 40).state;
+    const sliderAfterUndo = undone.elements.find((e): e is BoardSliderElement => e.kind === "slider");
+    if (sliderAfterUndo) {
+      expect(sliderAfterUndo.value).toBe(300);
+    }
   });
 
   it("replays the entire mockup demo scene from BoardSteps and folds into a reopenable card", () => {
@@ -266,7 +458,36 @@ describe("liveBoard limits, Start-data summary, and serialization", () => {
     expect(tasks.items.filter((i) => i.status === "working")).toHaveLength(BOARD_LIMITS.maxVisibleWorking);
     expect(tasks.items.filter((i) => i.status === "waiting")).toHaveLength(BOARD_LIMITS.maxVisibleWaiting);
     expect(tasks.more).toEqual({ done: 3, working: 2, waiting: 1 });
-    expect(describeBoard(board, "pl")).toContain("7 skończone, 4 w toku, 3 czeka na decyzję");
+    expect(describeBoard(board, "pl")).toContain("7 skończonych, 4 w toku, 3 czekają na decyzję");
+  });
+
+  it("uses proper Polish plurals, 'dla 300 paczek', and zero Polish defaults in English", () => {
+    expect(pluralPl(1, "sprawa", "sprawy", "spraw")).toBe("sprawa");
+    expect(pluralPl(4, "sprawa", "sprawy", "spraw")).toBe("sprawy");
+    expect(pluralPl(5, "sprawa", "sprawy", "spraw")).toBe("spraw");
+    expect(pluralPl(1, "czeka", "czekają", "czeka")).toBe("czeka");
+    expect(pluralPl(2, "czeka", "czekają", "czeka")).toBe("czekają");
+    expect(pluralPl(5, "czeka", "czekają", "czeka")).toBe("czeka");
+
+    let cmpBoard = createEmptyBoard("", 1);
+    cmpBoard = applyBoardStep(cmpBoard, { op: "add", element: makeSlider(300) }).state;
+    cmpBoard = applyBoardStep(cmpBoard, { op: "add", element: OFFERS_CMP }).state;
+    expect(describeBoard(cmpBoard, "pl")).toContain("dla 300 paczek");
+    expect(describeBoard(cmpBoard, "pl")).not.toContain("przy 300 paczek");
+
+    let enBoard = createEmptyBoard("", 1);
+    enBoard = applyBoardStep(enBoard, {
+      op: "add",
+      element: { id: "n1", kind: "note", title: "", text: "Ready." },
+    }).state;
+    const enDesc = describeBoard(enBoard, "en");
+    expect(enDesc).toContain("Live Board");
+    expect(enDesc).toContain("Note: Ready.");
+    expect(enDesc).not.toContain("Żywa tablica");
+    expect(enDesc).not.toContain("Notatka");
+
+    const enToday = buildTodayBoard([], { locale: "en" });
+    expect(enToday.title).toBe("What agents did today");
   });
 
   it("serializes and restores board snapshots cleanly and rejects corrupt data", () => {

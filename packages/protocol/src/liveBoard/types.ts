@@ -29,6 +29,7 @@ export type BoardTaskStatus = "done" | "working" | "waiting";
 export type BoardTone = "neutral" | "accent" | "done" | "waiting";
 export type BoardMarkKind = "circle" | "arrow" | "bracket" | "check" | "underline";
 export type BoardNoteStatus = "idle" | "working" | "done";
+export type BoardCompareBetter = "lower" | "higher" | "none";
 
 export interface BoardTaskItem {
   id: string;
@@ -70,6 +71,10 @@ export interface BoardCompareElement {
   unit?: string;
   quantityUnit?: string;
   sliderId?: string;
+  /** Fixed quantity used when formula items are shown without a linked slider. */
+  quantity?: number;
+  /** Direction of the best bar: "lower" (default, e.g. cost/time), "higher" (e.g. score/speed), or "none". */
+  better?: BoardCompareBetter;
   items: BoardCompareItem[];
   chosenId?: string;
   /** Whether the winning arrow and savings bracket are visible (controlled by steps or user interaction). */
@@ -167,6 +172,8 @@ export interface BoardUpdatePatch {
   title?: string;
   text?: string;
   value?: number;
+  quantity?: number;
+  better?: BoardCompareBetter;
   chosenId?: string | null;
   showWinner?: boolean;
   showBracket?: boolean;
@@ -204,10 +211,10 @@ export interface BoardSnapshotV1 {
   updatedAt: number;
 }
 
-export function createEmptyBoard(title = "Żywa tablica", now = 0): BoardState {
+export function createEmptyBoard(title = "", now = 0): BoardState {
   return {
     version: BOARD_VERSION,
-    title: clampText(title, BOARD_LIMITS.maxTitleLen) || "Żywa tablica",
+    title: clampText(title, BOARD_LIMITS.maxTitleLen),
     folded: false,
     elements: [],
     marks: [],
@@ -236,6 +243,7 @@ const TASK_STATUSES = new Set<BoardTaskStatus>(["done", "working", "waiting"]);
 const TONES = new Set<BoardTone>(["neutral", "accent", "done", "waiting"]);
 const MARK_KINDS = new Set<BoardMarkKind>(["circle", "arrow", "bracket", "check", "underline"]);
 const NOTE_STATUSES = new Set<BoardNoteStatus>(["idle", "working", "done"]);
+const COMPARE_BETTERS = new Set<BoardCompareBetter>(["lower", "higher", "none"]);
 
 export function sanitizeTaskItem(raw: unknown): BoardTaskItem | null {
   if (!raw || typeof raw !== "object") return null;
@@ -315,9 +323,17 @@ export function sanitizeElement(raw: unknown): BoardElement | null {
         .slice(0, BOARD_LIMITS.maxCompareItems);
       if (!items.length) return null;
       const source = clampText(o.source, BOARD_LIMITS.maxSourceLen) || undefined;
-      const unit = clampText(o.unit, BOARD_LIMITS.maxUnitLen) || "zł";
+      const unit = typeof o.unit === "string" ? clampText(o.unit, BOARD_LIMITS.maxUnitLen) : "zł";
       const quantityUnit = clampText(o.quantityUnit, BOARD_LIMITS.maxUnitLen) || undefined;
       const sliderId = safeId(o.sliderId) ?? undefined;
+      const rawQty = o.quantity !== undefined ? safeNumber(o.quantity) : null;
+      const quantity = rawQty !== null && rawQty >= 0 ? rawQty : undefined;
+      const better = COMPARE_BETTERS.has(o.better as BoardCompareBetter)
+        ? (o.better as BoardCompareBetter)
+        : undefined;
+      // Never allow formula items with neither a slider nor an explicit quantity.
+      const hasFormula = items.some((i) => i.pricing.kind === "formula");
+      if (hasFormula && !sliderId && quantity === undefined) return null;
       const chosenId = safeId(o.chosenId) ?? undefined;
       return {
         id,
@@ -328,6 +344,8 @@ export function sanitizeElement(raw: unknown): BoardElement | null {
         ...(source && { source }),
         ...(quantityUnit && { quantityUnit }),
         ...(sliderId && { sliderId }),
+        ...(quantity !== undefined && { quantity }),
+        ...(better && { better }),
         ...(chosenId && { chosenId }),
         ...(typeof o.showWinner === "boolean" && { showWinner: o.showWinner }),
         ...(typeof o.showBracket === "boolean" && { showBracket: o.showBracket }),
@@ -409,7 +427,7 @@ export function sanitizeElement(raw: unknown): BoardElement | null {
       return {
         id,
         kind: "note",
-        title: title || "Notatka",
+        title,
         text,
         ...(status && { status }),
         ...(statusLabel && { statusLabel }),
@@ -483,6 +501,12 @@ export function sanitizeStep(raw: unknown): BoardStep | null {
       if (typeof p.text === "string") { patch.text = clampText(p.text, BOARD_LIMITS.maxTextLen); hasField = true; }
       const val = safeNumber(p.value);
       if (val !== null) { patch.value = val; hasField = true; }
+      const qty = safeNumber(p.quantity);
+      if (qty !== null && qty >= 0) { patch.quantity = qty; hasField = true; }
+      if (COMPARE_BETTERS.has(p.better as BoardCompareBetter)) {
+        patch.better = p.better as BoardCompareBetter;
+        hasField = true;
+      }
       if (p.chosenId === null) { patch.chosenId = null; hasField = true; }
       else if (typeof p.chosenId === "string") { const cid = safeId(p.chosenId); if (cid) { patch.chosenId = cid; hasField = true; } }
       if (typeof p.showWinner === "boolean") { patch.showWinner = p.showWinner; hasField = true; }
@@ -584,7 +608,7 @@ export function restoreBoard(raw: string | unknown): BoardState | null {
       ? o.marks.map(sanitizeMark).filter((x): x is BoardMark => x !== null).slice(0, BOARD_LIMITS.maxMarks)
       : [];
     const strip = o.strip ? sanitizeStrip(o.strip) ?? undefined : undefined;
-    const title = clampText(o.title, BOARD_LIMITS.maxTitleLen) || "Żywa tablica";
+    const title = clampText(o.title, BOARD_LIMITS.maxTitleLen);
     const foldedSummary = clampText(o.foldedSummary, BOARD_LIMITS.maxTextLen) || undefined;
     const updatedAt = safeNumber(o.updatedAt) ?? 0;
 

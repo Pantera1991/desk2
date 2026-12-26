@@ -23,6 +23,7 @@ export interface TodayTaskInput {
 
 export interface TodayBoardOptions {
   title?: string;
+  locale?: "pl" | "en";
   maxDone?: number;
   maxWorking?: number;
   maxWaiting?: number;
@@ -30,18 +31,21 @@ export interface TodayBoardOptions {
 }
 
 /**
- * Builds the calm initial "Co dziś zrobili agenci" board directly from real Desk items
- * (finished tasks/notices, active working sessions, waiting decisions/approvals).
+ * Builds the calm initial "Co dziś zrobili agenci" / "What agents did today" board directly
+ * from real Desk items (finished tasks/notices, active working sessions, waiting decisions/approvals).
  * Caps visible rows and records exact overflow counts in `more`.
  */
 export function buildTodayBoard(
   items: readonly TodayTaskInput[],
   opts: TodayBoardOptions = {},
 ): BoardState {
+  const pl = (opts.locale ?? "pl") === "pl";
   const maxDone = opts.maxDone ?? BOARD_LIMITS.maxVisibleDone;
   const maxWorking = opts.maxWorking ?? BOARD_LIMITS.maxVisibleWorking;
   const maxWaiting = opts.maxWaiting ?? BOARD_LIMITS.maxVisibleWaiting;
   const now = opts.now ?? Date.now();
+  const defaultTitle = pl ? "Co dziś zrobili agenci" : "What agents did today";
+  const defaultItemTitle = pl ? "Zadanie" : "Task";
 
   const seen = new Set<string>();
   const unique: TodayTaskInput[] = [];
@@ -59,7 +63,7 @@ export function buildTodayBoard(
 
   const toTask = (item: TodayTaskInput, idx: number): BoardTaskItem => ({
     id: item.id.replace(/[^a-zA-Z0-9._:-]/g, "_").slice(0, BOARD_LIMITS.maxIdLen) || `task-${idx}`,
-    title: clampText(item.title, BOARD_LIMITS.maxTitleLen) || "Zadanie",
+    title: clampText(item.title, BOARD_LIMITS.maxTitleLen) || defaultItemTitle,
     ...(item.subtitle ? { subtitle: clampText(item.subtitle, BOARD_LIMITS.maxTextLen) } : {}),
     status: item.status,
     ...(item.agent ? { agent: clampText(item.agent, BOARD_LIMITS.maxUnitLen) } : {}),
@@ -74,12 +78,13 @@ export function buildTodayBoard(
   if (workingAll.length > shownWorking.length) more.working = workingAll.length - shownWorking.length;
   if (waitingAll.length > shownWaiting.length) more.waiting = waitingAll.length - shownWaiting.length;
 
-  const board = createEmptyBoard(opts.title ?? "Co dziś zrobili agenci", now);
+  const title = opts.title ?? defaultTitle;
+  const board = createEmptyBoard(title, now);
   board.elements = [
     {
       id: "today-tasks",
       kind: "tasks",
-      title: opts.title ?? "Co dziś zrobili agenci",
+      title,
       items: [...shownDone, ...shownWorking, ...shownWaiting],
       ...(Object.keys(more).length ? { more } : {}),
     },
