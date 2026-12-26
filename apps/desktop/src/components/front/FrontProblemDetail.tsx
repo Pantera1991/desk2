@@ -259,7 +259,7 @@ export function FrontProblemDetail({
               >
                 <div
                   className="fr-ba-canvas"
-                  style={{ aspectRatio: `${beforeShot.width} / ${beforeShot.height}` }}
+                  style={{ aspectRatio: `${beforeShot.width} / ${beforeShot.height}`, maxWidth: beforeShot.width }}
                 >
                   <div className="fr-shot-layer is-before">
                     <img
@@ -308,7 +308,7 @@ export function FrontProblemDetail({
             <div ref={scrollRef} className="fr-shot-scroll">
               <div
                 className="fr-shot-canvas"
-                style={{ aspectRatio: `${shot.width} / ${shot.height}` }}
+                style={{ aspectRatio: `${shot.width} / ${shot.height}`, maxWidth: shot.width }}
               >
                 <img
                   className="fr-shot-img"

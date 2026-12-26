@@ -263,6 +263,7 @@
 
 .fr-metric-val small {
   font-size: 14px;
+  line-height: 1;
   color: var(--fg-subtle);
   font-weight: 500;
 }
@@ -858,10 +859,12 @@
   background: var(--stage);
 }
 
+/* Never larger than the screen itself was: `max-width` comes with the picture, so a phone stays a phone. */
 .fr-shot-canvas,
 .fr-ba-canvas {
   position: relative;
   width: 100%;
+  margin-inline: auto;
   user-select: none;
 }
 
