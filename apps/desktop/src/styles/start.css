@@ -145,6 +145,7 @@
 .st-i.is-work { --c: var(--emerald); }
 .st-i.is-miss { background: var(--s3); color: var(--fg); border-radius: 4px; }
 .st-i.is-done { background: var(--s3); color: var(--fg); }
+.st-i.is-bez { background: transparent; color: var(--amber); box-shadow: inset 0 0 0 1.5px var(--amber); font-size: 12px; }
 .st-i.is-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fg-muted); }
 .st-state { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 

@@ -475,6 +475,77 @@ export interface EveningMorning {
   results: Omit<Notice, "part" | "card" | "muted">[];
 }
 
+export const PROOF_CHANGED_EVENT = "proof://changed";
+
+export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
+export type ProofNotRunReason = "noChecks" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
+export type ProofOverall = "passed" | "failed" | "running" | "aborted" | "stale" | "notRun";
+
+export interface ProofCodeState {
+  head: string | null;
+  dirty: boolean;
+  fingerprint: string;
+  label: string;
+}
+
+export interface ProofDiscoveredCheck {
+  id: string;
+  name: string;
+  command: string;
+  source: string;
+  cwd: string;
+}
+
+export interface ProofConfirmedCheck extends ProofDiscoveredCheck {
+  confirmedAtMs: number;
+  baseline: Record<string, string>;
+}
+
+export interface ProofScriptChange {
+  files: string[];
+  diff: string;
+}
+
+export interface ProofCheckRun {
+  id: string;
+  name: string;
+  command: string;
+  source: string;
+  cwd: string;
+  status: ProofCheckStatus;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  output: string;
+  notRunReason?: ProofNotRunReason;
+  waitingReason?: string;
+  scriptChange?: ProofScriptChange;
+  finishedAtMs: number | null;
+}
+
+export interface ProofRun {
+  runId: string;
+  projectRoot: string;
+  cwd: string;
+  codeState: ProofCodeState;
+  startedAtMs: number;
+  finishedAtMs: number | null;
+  checks: ProofCheckRun[];
+}
+
+export interface ProofView {
+  projectRoot: string;
+  cwd: string;
+  codeState: ProofCodeState;
+  discovered: ProofDiscoveredCheck[];
+  confirmed: ProofConfirmedCheck[];
+  needsConfirmation: boolean;
+  scriptChanges: Record<string, ProofScriptChange>;
+  run: ProofRun | null;
+  stale: boolean;
+  overall: ProofOverall;
+}
+
 export interface UsageWindow {
   label: string;
   usedPercent: number;

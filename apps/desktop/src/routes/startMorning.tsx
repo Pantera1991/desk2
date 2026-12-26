@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefO
 import { ChevronDown, Lock, Undo2 } from "lucide-react";
 import type { EveningMorning, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
+import { ProofCard, proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
 import { useTr } from "@/dc/useTr";
 import { roomiest } from "@/lib/limitForecast";
 import { nameOf, placeOf } from "@/lib/notices";
@@ -401,7 +402,37 @@ function GoneOn({ w, m }: { w: WentOn; m: Morning }) {
   );
 }
 
-/** Beside the column: everything that has finished. What an agent has checked is not known here, so nothing is said of it. */
+function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
+  const tr = useTr();
+  const { view } = useProof(n.project || null);
+  const place = placeText(n, tr);
+  const proofText = proofSummaryText(view, tr);
+  return (
+    <details className="kd-result">
+      <summary>
+        <Mark is={proofMark(view?.overall)} />
+        <span className="st-grow">
+          <span className="st-name">{nameOf(n, tr)}</span>
+          <span className="st-s">{[place, proofText, at(n.at)].filter(Boolean).join(", ")}</span>
+        </span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div>
+        {view ? (
+          <ProofCard cwd={n.project} showHeader={false} summary={n.text} />
+        ) : (
+          <>
+            <p>{n.text}</p>
+            <p className="st-s">{tr("Bez dowodu — Desk nie uruchomił jeszcze sprawdzeń dla tego kodu.")}</p>
+          </>
+        )}
+        <button type="button" className="st-b" onClick={() => m.open(n.chat)}>{tr("Otwórz")}</button>
+      </div>
+    </details>
+  );
+}
+
+/** Beside the column: everything that has finished, with Desk-verified proof status. */
 export function MorningDone({ m }: { m: Morning }) {
   const tr = useTr();
   const [all, setAll] = useState(false);
@@ -412,17 +443,7 @@ export function MorningDone({ m }: { m: Morning }) {
       <Head><Mark is="done" />{tr("Gotowe")}: {m.done.length}</Head>
       <div className="kd-results">
         {shown.map((n) => (
-          <details key={n.id} className="kd-result">
-            <summary>
-              <Mark is="done" />
-              <span className="st-grow"><span className="st-name">{nameOf(n, tr)}</span><span className="st-s">{[placeText(n, tr), at(n.at)].filter(Boolean).join(", ")}</span></span>
-              <ChevronDown size={16} aria-hidden="true" />
-            </summary>
-            <div>
-              <p>{n.text}</p>
-              <button type="button" className="st-b" onClick={() => m.open(n.chat)}>{tr("Otwórz")}</button>
-            </div>
-          </details>
+          <MorningDoneRow key={n.id} n={n} m={m} />
         ))}
         {shown.length < m.done.length && <button type="button" className="st-b is-text st-more" onClick={() => setAll(true)}>{fill(tr("Pokaż pozostałe {n}"), { n: m.done.length - shown.length })}</button>}
       </div>

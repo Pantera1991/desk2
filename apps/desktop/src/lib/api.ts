@@ -82,7 +82,7 @@ import {
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
-import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes } from "@desk2/protocol";
+import { ARTIFACT_EVENT, PROOF_CHANGED_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes, type ProofView } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
@@ -2382,6 +2382,20 @@ export const api = {
   },
   ciReturnStop: async (path: string, stop: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke<void>("ci_return_stop", { path, stop });
+  },
+
+  // --- Desk-verified proof (proof/) ---
+  proofView: async (cwd: string, baseRef?: string | null): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null }) : null,
+  proofConfirm: async (cwd: string, checkIds: string[]): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_confirm", { cwd, checkIds }) : null,
+  proofRun: async (cwd: string, baseRef?: string | null, force = false): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_run", { cwd, baseRef: baseRef ?? null, force }) : null,
+  proofCancel: async (cwd: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("proof_cancel", { cwd }) : false,
+  onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
   },
 
   // --- servers (servers.rs) ---

@@ -34,10 +34,13 @@ import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
+import { ProofCard } from "@/components/ProofCard";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 const artifactCard = (id: string) => createElement(ArtifactCard, { id });
+const proofCard = (cwd: string, baseRef?: string | null) =>
+  createElement(ProofCard, { cwd, baseRef, inChat: true, showHeader: true, autoRun: true });
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -209,6 +212,7 @@ export function ChatPane({
       persistentBar,
       flowCard,
       artifactCard,
+      proofCard,
       artifacts,
       events,
       view,
