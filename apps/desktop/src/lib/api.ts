@@ -472,7 +472,7 @@ const FALLBACK_LAYOUT: Layout = {
   managerYolo: true,
   freeAgents: [],
   coordApprove: false,
-  lastSeenVersion: "",
+  lastSeenVersion: "2.0.12",
   guardian: {
     enabled: false,
     modelId: "qwen3.5-0.8b-q4_k_m",
@@ -1272,7 +1272,7 @@ export const api = {
       ? invoke<TileInfo[]>("tile_info", { paths })
       : paths.map((path) => ({ path, branch: "main", dirtyCount: 0 })),
   changelogText: async (): Promise<string> =>
-    isTauriRuntime() ? invoke<string>("changelog_text") : "",
+    isTauriRuntime() ? invoke<string>("changelog_text") : import.meta.env.DEV ? (await import("../../../../CHANGELOG.md?raw")).default : "",
   ptyAttach: async (
     slug: string,
     cols: number,

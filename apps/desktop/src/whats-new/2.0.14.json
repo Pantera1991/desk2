@@ -1,0 +1,139 @@
+{
+  "top": [
+    {
+      "icon": "shield",
+      "pl": {
+        "title": "Desk pyta, zanim stanie się coś nieodwracalnego",
+        "text": "Agent pracuje sam, ale przed płatnością, publikacją, wysłaniem na obcy adres i trwałym usunięciem na serwerze, w repozytorium, bazie lub chmurze czeka na Twoją zgodę.",
+        "limit": "Claude wszędzie, OpenCode i Mistral Vibe tylko w czatach, a w przeglądarce Deska każdy agent. Reszta ma przy uprawnieniach napis „bez hamulca”. Desk nie widzi, co robi w środku skrypt lub program."
+      },
+      "en": {
+        "title": "Desk asks before something that cannot be undone",
+        "text": "The agent works by itself, but waits for your consent before it pays, publishes, sends to a foreign address or deletes for good on a server, in a repository, a database or the cloud.",
+        "limit": "Claude everywhere, OpenCode and Mistral Vibe only in chats, and every agent in the browser of Desk. The others are marked “no safety brake” where their permissions are chosen. Desk does not see what a script or a program does inside."
+      }
+    },
+    {
+      "show": "start",
+      "pl": {
+        "title": "Rano jedna strona z całą nocą",
+        "text": "Po „Kończę na dziś” Start pokazuje rano, co stanęło, co czeka na decyzję i co jest gotowe. Mówi też, ile to mniej więcej zajmie."
+      },
+      "en": {
+        "title": "One page with the whole night",
+        "text": "After “Done for today” Start shows in the morning what stopped, what waits for a decision and what is ready. It also says about how long that will take."
+      }
+    },
+    {
+      "show": "przeglad",
+      "pl": {
+        "title": "Nieudane testy wracają do agenta",
+        "text": "Gdy testy na GitHubie się nie udadzą, agent, który pisał kod, dostaje ich nazwy i poprawia, najwyżej trzy razy. Potem sprawa czeka na Ciebie.",
+        "limit": "Włączasz to osobno dla każdego projektu. Potrzebny jest program gh z zalogowanym kontem."
+      },
+      "en": {
+        "title": "Failed tests go back to the agent",
+        "text": "When tests on GitHub fail, the agent that wrote the code gets their names and fixes them, at most three times. Then the matter waits for you.",
+        "limit": "You turn it on for each project. It needs the gh program with a signed-in account."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Widać, co agent zostawił włączone w tle",
+        "text": "Napis „W tle” pokazuje podglądy, testy i pomocników, którzy dalej działają. Każde z nich zatrzymasz bez zamykania agenta.",
+        "limit": "Na razie tylko czaty z Claude."
+      },
+      "en": {
+        "title": "See what an agent left running",
+        "text": "“In background” shows previews, tests and helpers that still work. You can stop each of them without closing the agent.",
+        "limit": "For now only chats with Claude."
+      }
+    },
+    {
+      "show": "start",
+      "pl": {
+        "title": "Noc nie staje na limicie konta",
+        "text": "Gdy sesji skończy się limit, może pracować dalej na innym koncie, w tej samej rozmowie. Desk pyta o to w oknie „Kończę na dziś”.",
+        "limit": "Tylko Claude i tylko gdy masz drugie konto z zapasem. Desk musi być odblokowany."
+      },
+      "en": {
+        "title": "The night does not stop at an account limit",
+        "text": "When a session runs out of its limit, it can go on at another account, in the same conversation. Desk asks about it in the “Done for today” window.",
+        "limit": "Only Claude, and only with a second account that has room. Desk has to be unlocked."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Połączenia dzwonią też przy zamkniętej aplikacji",
+        "text": "Gdy dzwoni agent albo bot, telefon naprawdę dzwoni. Wcześniej przychodziła zwykła wiadomość.",
+        "limit": "Tylko Android."
+      },
+      "en": {
+        "title": "Calls ring also when the app is closed",
+        "text": "When an agent or a bot calls, the phone really rings. Before, an ordinary message came.",
+        "limit": "Android only."
+      }
+    },
+    {
+      "pl": {
+        "title": "Sprawdź, czy telefon może dzwonić",
+        "text": "Opcje w telefonie pokazują, co wycisza połączenia, i prowadzą do właściwych ustawień. Próbny dzwonek przychodzi po 8 sekundach, więc zdążysz zablokować ekran."
+      },
+      "en": {
+        "title": "Check whether the phone can ring",
+        "text": "Options on the phone show what silences calls and lead to the right settings. The test ring comes after 8 seconds, so there is time to lock the screen."
+      }
+    },
+    {
+      "pl": {
+        "title": "Słychać, co robi agent",
+        "text": "W „Mów do Desk” słyszysz i widzisz, czym agent się zajmuje, a odpowiedź czyta się od pierwszego całego zdania.",
+        "limit": "Potrzebny jest też nowy Desk na komputerze."
+      },
+      "en": {
+        "title": "Hear what the agent does",
+        "text": "In “Talk to Desk” you hear and see what the agent is busy with, and the answer is read from its first whole sentence.",
+        "limit": "Needs the new Desk on the computer too."
+      }
+    },
+    {
+      "pl": {
+        "title": "Spokojniejszy ekran rozmowy głosowej",
+        "text": "Pisanie, mikrofon i koniec są na jednym pasku na dole, a światło nad nim reaguje na Twój głos."
+      },
+      "en": {
+        "title": "A calmer screen for voice calls",
+        "text": "Typing, the microphone and the end are on one bar at the bottom, and the light above it reacts to your voice."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "„Nowy projekt” otwiera folder, który już istnieje, zamiast kończyć się błędem.",
+      "en": "“New project” opens a folder that already exists instead of ending with an error."
+    },
+    {
+      "pl": "„Nowy projekt” działa też wtedy, gdy nie masz jeszcze ustawionego folderu na projekty.",
+      "en": "“New project” also works before a folder for projects is set."
+    },
+    {
+      "pl": "Połączenia o kończącym się limicie nie powtarzają się co minutę.",
+      "en": "Calls about a limit that is running out no longer repeat every minute."
+    },
+    {
+      "pl": "Próbne połączenie z komputera czeka, aż telefon potwierdzi, że dzwoni.",
+      "en": "A test call from the computer waits until the phone confirms that it rings."
+    },
+    {
+      "pl": "To, co przyszło w nocy, nie oznacza się samo jako przeczytane.",
+      "en": "What came at night no longer marks itself as read."
+    },
+    {
+      "pl": "Po ponownym uruchomieniu Deska prośba o zgodę z terminala nadal mówi, jaki to agent, projekt i polecenie.",
+      "en": "After Desk starts again, a consent asked in a terminal still names the agent, the project and the command."
+    }
+  ]
+}

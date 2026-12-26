@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Verifies that every package and Tauri manifest carries the exact same version.
+// Verifies that every package and Tauri manifest carries the exact same version, and that it has its "What's new".
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireWhatsNew } from "./whats-new.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -55,6 +56,13 @@ if (unique.size !== 1) {
   for (const e of entries) {
     console.error(`  ${e.file}: ${e.version}`);
   }
+  process.exit(1);
+}
+
+try {
+  requireWhatsNew(entries[0].version);
+} catch (error) {
+  console.error(error.message);
   process.exit(1);
 }
 

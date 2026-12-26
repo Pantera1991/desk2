@@ -1,0 +1,164 @@
+{
+  "top": [
+    {
+      "show": "opcje/smooth",
+      "pl": {
+        "title": "Claude może pracować w chmurze",
+        "text": "Nowa sesja może działać na komputerach Anthropic zamiast na Twoim. Wynik wraca sam jako osobna gałąź, a Ty decydujesz, czy go dołączyć.",
+        "limit": "Tylko Claude i tylko projekty z Twoją zgodą. Wysyła się ostatni commit, bez plików z hasłami, takich jak .env."
+      },
+      "en": {
+        "title": "Claude can work in the cloud",
+        "text": "A new session can run on Anthropic’s computers instead of yours. The result comes back by itself as a separate branch, and you decide whether to merge it.",
+        "limit": "Only Claude and only projects with your consent. The last commit is sent, without files with secrets such as .env."
+      }
+    },
+    {
+      "show": "boty",
+      "pl": {
+        "title": "Wynik bota czyta się jak raport",
+        "text": "Karta od razu mówi, ile spraw jest pilnych albo że nie ma nic nowego. Cały raport otwiera się w miejscu rozmowy."
+      },
+      "en": {
+        "title": "The result of a bot reads like a report",
+        "text": "The card says at once how many cases are urgent, or that there is nothing new. The whole report opens in place of the conversation."
+      }
+    },
+    {
+      "show": "boty",
+      "pl": {
+        "title": "Boty i automatyzacje mają pełny dostęp",
+        "text": "Nowe, a także te, które dotąd pytały o zgodę, same szukają w sieci, używają przeglądarki i wykonują polecenia. Zmienisz to w ustawieniach bota.",
+        "limit": "Boty, które tylko czytają, zostają bez zmian."
+      },
+      "en": {
+        "title": "Bots and automations have full access",
+        "text": "New ones, and those that used to ask for approval, search the web, use the browser and run commands by themselves. You can change that in the settings of the bot.",
+        "limit": "Bots that only read stay as they are."
+      }
+    },
+    {
+      "show": "opcje/orchestration",
+      "pl": {
+        "title": "Kierownik dzieli pracę między agentów",
+        "text": "Zadania dostają Claude, Antigravity i Codex, zależnie od tego, komu zostało więcej limitu. Przy każdym widać, dlaczego trafiło właśnie tam.",
+        "limit": "Najtrudniejsze programowanie trafia najpierw do najsilniejszych modeli."
+      },
+      "en": {
+        "title": "The Manager shares work between agents",
+        "text": "Claude, Antigravity and Codex get tasks depending on who has more of the limit left. Each task says why it went there.",
+        "limit": "The hardest coding goes to the strongest models first."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Więcej agentów pyta w panelu z odpowiedziami",
+        "text": "Pytania Antigravity i Mistral Vibe pojawiają się nad polem pisania, z odpowiedziami do kliknięcia. Odpowiedź wraca do agenta i praca idzie dalej."
+      },
+      "en": {
+        "title": "More agents ask in a panel with answers",
+        "text": "Questions of Antigravity and Mistral Vibe appear above the message field, with answers to click. The answer goes back to the agent and the work goes on."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "show": "glos",
+      "pl": {
+        "title": "„Ekran na żywo” reaguje dużo szybciej",
+        "text": "Proste polecenia, jak „kliknij Archiwizuj” czy „przewiń w dół”, Desk wykonuje sam, bez pytania Claude.",
+        "limit": "Przy trudniejszych poleceniach odpowiedź Claude może czasem potrwać do 15 sekund."
+      },
+      "en": {
+        "title": "“Live screen” acts much sooner",
+        "text": "Simple commands, such as “kliknij Archiwizuj” or “przewiń w dół”, are done by Desk itself, without asking Claude.",
+        "limit": "With harder commands an answer of Claude can sometimes take up to 15 seconds."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Desk nie rozładowuje telefonu w tle",
+        "text": "Telefon śpi między powiadomieniami. Po dłuższej ciszy pierwsze z nich może przyjść około 10 minut później.",
+        "limit": "Tylko Android. Pełna oszczędność wymaga nowej aplikacji i nowego Deska na komputerze."
+      },
+      "en": {
+        "title": "Desk does not drain the phone in the background",
+        "text": "The phone sleeps between notifications. After a longer quiet time the first one can come about 10 minutes later.",
+        "limit": "Android only. The full saving needs the new app and the new Desk on the computer."
+      }
+    },
+    {
+      "pl": {
+        "title": "Zmiana konta Claude z telefonu",
+        "text": "W menu sesji, rozmowy i bota widać konta z ich limitami. Po zmianie rozmowa zostaje.",
+        "limit": "Potrzebna nowa aplikacja i nowy Desk na komputerze."
+      },
+      "en": {
+        "title": "Change the Claude account from the phone",
+        "text": "The menu of a session, a conversation and a bot shows the accounts with their limits. The conversation stays after the change.",
+        "limit": "Needs the new app and the new Desk on the computer."
+      }
+    },
+    {
+      "pl": {
+        "title": "Nowy ekran „Mów do Desk”",
+        "text": "Twoje słowa widać, gdy je mówisz. Odpowiedź można zatrzymać, a w tej samej rozmowie także pisać.",
+        "limit": "Potrzebna nowa aplikacja."
+      },
+      "en": {
+        "title": "A new “Talk to Desk” screen",
+        "text": "Your words appear while you say them. The answer can be stopped, and you can also write in the same call.",
+        "limit": "Needs the new app."
+      }
+    },
+    {
+      "pl": {
+        "title": "Wszystkie konta i limity",
+        "text": "Telefon pokazuje te same konta i limity co komputer. Gdy odczytu brakuje, mówi dlaczego.",
+        "limit": "Potrzebna nowa aplikacja i nowy Desk na komputerze."
+      },
+      "en": {
+        "title": "All accounts and limits",
+        "text": "The phone shows the same accounts and limits as the computer. When a reading is missing, it says why.",
+        "limit": "Needs the new app and the new Desk on the computer."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Zmiana konta nie gubi rozmowy ani tego, co agent już wie.",
+      "en": "Changing the account keeps the conversation and what the agent already knows."
+    },
+    {
+      "pl": "Długo pracujący bot na Mistral Vibe kończy wynikiem, a nie komunikatem, że trwało to za długo.",
+      "en": "A bot that works long on Mistral Vibe ends with a result and not with a message that it took too long."
+    },
+    {
+      "pl": "Boty i automatyzacje na Antigravity znów działają.",
+      "en": "Bots and automations on Antigravity work again."
+    },
+    {
+      "pl": "Gdy botowi zabrakło uprawnień, widać „Brak uprawnień” zamiast zielonego „OK”.",
+      "en": "When a bot had no permission, it says “No permission” instead of a green “OK”."
+    },
+    {
+      "pl": "Menu pod polem wiadomości otwierają się w całości.",
+      "en": "The menus under the message field open in full."
+    },
+    {
+      "pl": "Na Macu agent w przeglądarce nie zabiera kursora z miejsca, w którym piszesz.",
+      "en": "On a Mac an agent in the browser does not take the cursor from where you type."
+    },
+    {
+      "pl": "Plik można upuścić z Findera na stronę w przeglądarce Deska.",
+      "en": "A file can be dropped from Finder on a page in the browser of Desk."
+    },
+    {
+      "pl": "W Rozmowach karty na górze to tylko te rozmowy, które otworzysz.",
+      "en": "The tabs at the top of Conversations are only the conversations you open."
+    }
+  ]
+}

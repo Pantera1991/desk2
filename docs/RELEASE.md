@@ -13,22 +13,33 @@ Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właści
    - `packages/protocol/package.json`
    - `apps/desktop/src-tauri/tauri.conf.json`
    - `apps/desktop/src-tauri/Cargo.toml`
-2. Uruchom `pnpm check:versions` (sprawdza też CI i `release.yml`, a lokalnie również `versionConsistency.test.ts` i test Rust w `update.rs`).
-3. Zrób commit ze zmianą wersji.
-4. Utwórz tag: `git tag vX.Y.Z` (lub prerelease `git tag vX.Y.Z-alpha.N`).
-5. Wypchnij commit i tag: `git push && git push origin vX.Y.Z-alpha.N`.
-6. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla Linuksa i Windowsa.
-7. Zbuduj macOS na Macu właściciela i dodaj go do szkicu, gdy przebieg z punktu 6 się skończy (oba zapisują `latest.json`):
+2. Napisz `apps/desktop/src/whats-new/X.Y.Z.json`, czyli to, co ludzie przeczytają w „Co nowego” (zasady niżej). Bez tego pliku nie przejdzie CI ani wydanie na komputery i telefony; wersje z `-` go nie potrzebują.
+3. Uruchom `pnpm check:versions` (sprawdza też CI i `release.yml`, a lokalnie również `versionConsistency.test.ts` i test Rust w `update.rs`).
+4. Zrób commit ze zmianą wersji.
+5. Utwórz tag: `git tag vX.Y.Z` (lub prerelease `git tag vX.Y.Z-alpha.N`).
+6. Wypchnij commit i tag: `git push && git push origin vX.Y.Z-alpha.N`.
+7. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla Linuksa i Windowsa.
+8. Zbuduj macOS na Macu właściciela i dodaj go do szkicu, gdy przebieg z punktu 7 się skończy (oba zapisują `latest.json`):
    ```bash
    node scripts/release-mac.mjs build
    node scripts/release-mac.mjs notarize
    node scripts/release-mac.mjs upload
    ```
    Skrypt potrzebuje certyfikatu „Developer ID Application” w pęku kluczy, klucza `~/.tauri/desk2.key` i jednorazowego `xcrun notarytool store-credentials desk`. Bez tego Maca: „Run workflow” z zaznaczonym `macos` na tagu wersji.
-8. Sprawdź załączniki oraz treść szkicu (draft) wydania pobraną z sekcji `CHANGELOG.md` i kliknij publikację.
+9. Sprawdź załączniki oraz treść szkicu (draft) wydania pobraną z sekcji `CHANGELOG.md` i kliknij publikację.
 
 Workflow można też uruchomić ręcznie przez `workflow_dispatch`.
 `scripts/release-meta.mjs` ustawia `prerelease: true` zawsze, gdy wersja (z tagu lub `tauri.conf.json` przy `workflow_dispatch`) zawiera `-` (np. `2.0.0-alpha.2`), oraz pobiera `releaseBody` z odpowiadającej sekcji `CHANGELOG.md` (brak sekcji przerywa workflow zamiast publikować zaślepkę).
+
+### Opis wersji dla ludzi („Co nowego”)
+
+Wzór: `apps/desktop/src/whats-new/2.0.14.json`. Każdy wpis ma tekst po polsku (`pl`) i po angielsku (`en`).
+
+- `top`: od 1 do 5 najważniejszych zmian, najważniejsza pierwsza. Dalej, gdy jest o czym pisać: `faster` (szybciej i lżej), `phone` (telefon) i `fixes` (poprawki, po jednym zdaniu).
+- `title` mówi, co człowiek z tego ma, `text` tłumaczy to w jednym lub dwóch prostych zdaniach. Bez nazw plików, bibliotek i słów technicznych.
+- `limit`: czego to nie obejmuje (tylko Android, tylko Claude, wymaga nowej aplikacji). Nie pomijaj, gdy ograniczenie istnieje.
+- `show`: dokąd prowadzi „Pokaż”, na przykład `start` albo `opcje/smooth`. `icon` tylko wtedy, gdy ikona ma być inna niż tego ekranu.
+- Tylko to, co jest w sekcji tej wersji w `CHANGELOG.md`, nic z `[Unreleased]`.
 
 W ustawieniach repozytorium utwórz środowisko GitHub Actions `release` z wymaganymi recenzentami i przechowuj w nim sekrety podpisu.
 

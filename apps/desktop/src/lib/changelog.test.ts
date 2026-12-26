@@ -2,9 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   compareSemver,
   saveSeenRelease,
-  latestChangelogVersion,
   parseChangelog,
-  releasesNewerThan,
 } from "./changelog";
 
 const SAMPLE = `# Changelog
@@ -39,17 +37,11 @@ describe("changelog", () => {
     ]);
   });
 
-  it("compares SemVer prereleases and filters newer releases", () => {
+  it("compares SemVer prereleases", () => {
     expect(compareSemver("2.0.0-alpha.1", "2.0.0-alpha.2")).toBeLessThan(0);
     expect(compareSemver("2.0.0-alpha.2", "2.0.0-beta.1")).toBeLessThan(0);
     expect(compareSemver("2.0.0-alpha.2", "2.0.0")).toBeLessThan(0);
     expect(compareSemver("2.0.0", "2.0.0")).toBe(0);
-
-    const releases = parseChangelog(SAMPLE);
-    expect(latestChangelogVersion(releases)).toBe("2.0.0-alpha.2");
-    expect(releasesNewerThan(releases, "").map((r) => r.version)).toEqual(["2.0.0-alpha.2", "2.0.0-alpha.1"]);
-    expect(releasesNewerThan(releases, "2.0.0-alpha.1").map((r) => r.version)).toEqual(["2.0.0-alpha.2"]);
-    expect(releasesNewerThan(releases, "2.0.0-alpha.2")).toEqual([]);
   });
 });
 

@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- "What's new" is a screen that says in plain words what changed: the most important news of the versions you have not read, each with "Show" where there is something to open, then "Faster and lighter", "Phone" and "Fixes" folded. The list on the left opens any older version, and the technical list is one link away.
+  - After an update a small grey dot on "More" says that there is something to read. Nothing opens by itself, and the dot goes out once the screen is opened. A fresh install starts without it.
+  - Descriptions exist from 2.0.11 on, in Polish and English. Older versions show their technical list. A stable release without a description is stopped by the checks.
 - Proof without photos at "Done": Desk itself discovers project checks from repository files, asks you to confirm them once per project, and runs them on the exact code state an agent handed back. Agents have no tool to write or change the result.
   - Checks go through the safety brake and the "Smooth work" heavy-work test limit, run without secrets in the environment or captured output, support timeouts and cancellation, deduplicate on the same code state, and turn stale (never green) after any edit.
   - A test script or config edited in the branch is never run automatically until you review the diff and confirm it again. Missing checks never look like success.

@@ -15,7 +15,7 @@ const fresh = (): OnboardingSnapshot => ({
   legacy: "missing", paired: false, platform: "macos",
 });
 const render = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><OnboardingWizard snapshot={snapshot} refresh={vi.fn()} /></QueryClientProvider>);
-const rail = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<Rail active="start" onboarding={snapshot} go={vi.fn()} onSearch={vi.fn()} onNews={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} onOnboarding={vi.fn()} />);
+const rail = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<Rail active="start" onboarding={snapshot} go={vi.fn()} onSearch={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} onOnboarding={vi.fn()} />);
 
 beforeEach(() => vi.stubGlobal("window", { __TAURI_INTERNALS__: {} }));
 afterEach(() => vi.unstubAllGlobals());

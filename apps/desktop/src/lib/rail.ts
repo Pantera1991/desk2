@@ -5,12 +5,12 @@ import { SCREENS, type Screen } from "./nav";
 /** The two groups of the rail, in their order; Opcje has its own place at the bottom. */
 export const RAIL_GROUPS: readonly (readonly Screen[])[] = [
   ["start", "sesje", "rozmowa", "makiety", "pliki", "przegladarka"],
-  ["przeglad", "workflow", "automaty", "boty", "glos", "skille", "konta", "zdalnie", "serwery", "docker"],
+  ["przeglad", "workflow", "automaty", "boty", "glos", "skille", "konta", "zdalnie", "serwery", "docker", "nowosci"],
 ];
 /** Always on the rail (owner 2026-12-23). */
 export const RAIL_FIXED: readonly Screen[] = ["sesje", "rozmowa", "makiety", "boty"];
-/** What the owner pins or unpins in „Więcej”. */
-export const RAIL_OPTIONAL: readonly Screen[] = RAIL_GROUPS.flat().filter((s) => !RAIL_FIXED.includes(s));
+/** What the owner pins or unpins in „Więcej”. „Co nowego” is read once per version: it is on the rail only while open. */
+export const RAIL_OPTIONAL: readonly Screen[] = RAIL_GROUPS.flat().filter((s) => !RAIL_FIXED.includes(s) && s !== "nowosci");
 export const RAIL_PINS: Screen[] = ["start"];
 
 export function readPins(saved: unknown): Screen[] {
@@ -27,7 +27,7 @@ const TIGHT = { rest: 273, each: 36 };
 
 /** What fits in a window of this height: the open screen first, then the pins in their order. */
 export function railScreens(height: number, active: Screen, pins: Screen[]): { shown: Screen[]; tight: boolean } {
-  const wanted = [...new Set([...RAIL_FIXED, ...(RAIL_OPTIONAL.includes(active) ? [active] : []), ...pins])];
+  const wanted = [...new Set([...RAIL_FIXED, ...(active === "opcje" ? [] : [active]), ...pins])];
   const tight = ROOMY.rest + wanted.length * ROOMY.each > height;
   const room = tight ? Math.max(RAIL_FIXED.length + 1, Math.floor((height - TIGHT.rest) / TIGHT.each)) : wanted.length;
   return { shown: wanted.slice(0, room), tight };

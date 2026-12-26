@@ -1,0 +1,133 @@
+{
+  "top": [
+    {
+      "show": "start",
+      "pl": {
+        "title": "„Kończę na dziś”: cisza do rana",
+        "text": "Jednym przyciskiem wyciszasz Deska na komputerze i telefonie do wybranej godziny, od 5:00 do 9:00. Sesje pracują dalej, a wszystko, co się wydarzy, zbiera się na Starcie.",
+        "limit": "Desk odezwie się tylko, gdy cała praca stanie i coś czeka albo gdy przy pracy bateria spadnie do 20%."
+      },
+      "en": {
+        "title": "“Done for today”: silence until the morning",
+        "text": "One button silences Desk on the computer and the phone until an hour you choose, from 5:00 to 9:00. Sessions go on, and everything that happens is collected on Start.",
+        "limit": "Desk speaks up only when all work has stopped and something waits, or when the battery falls to 20% during work."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Nowa sesja: czat albo terminal",
+        "text": "„+” przy projekcie pyta, co otworzyć. Wybór można zapamiętać, a kliknięcie z klawiszem Shift zapyta ponownie."
+      },
+      "en": {
+        "title": "New session: a chat or a terminal",
+        "text": "“+” of a project asks what to open. The choice can be remembered, and a click with Shift asks again."
+      }
+    },
+    {
+      "icon": "start",
+      "pl": {
+        "title": "„Kończę na dziś” powiesz albo napiszesz",
+        "text": "Wystarczy zdanie „Kończę na dziś, do ósmej”, na komputerze albo w telefonie. „Wracam” kończy ciszę."
+      },
+      "en": {
+        "title": "Say or write “Done for today”",
+        "text": "One sentence is enough, “Done for today, until eight”, on the computer or on the phone. “I’m back” ends the silence."
+      }
+    },
+    {
+      "icon": "rozmowa",
+      "pl": {
+        "title": "Ważne zgody trzeba przytrzymać",
+        "text": "Wdrożenie, zamówienie, przelew, zwrot pieniędzy czy nadanie dostępu nie mają już gotowej odpowiedzi w powiadomieniu. W rozmowie „Tak” trzeba przytrzymać."
+      },
+      "en": {
+        "title": "Important consents have to be held",
+        "text": "Deploying, ordering, a transfer, a refund or giving access have no ready answer in a notification any more. In a conversation “Yes” has to be held."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "icon": "sesje",
+      "pl": {
+        "title": "Sesje otwierają się i zamykają szybciej",
+        "text": "Zamknięta sesja znika od razu, a Desk kończy ją w tle. Gdy to się nie uda, wraca z wyjaśnieniem."
+      },
+      "en": {
+        "title": "Sessions open and close faster",
+        "text": "A closed session leaves the screen at once and Desk ends it behind that. When that fails, it comes back with the reason."
+      }
+    },
+    {
+      "icon": "sesje",
+      "pl": {
+        "title": "Zamknięcie terminala nie zatrzymuje okna",
+        "text": "Wcześniej przy kilku sesjach naraz okno stawało na ułamek sekundy."
+      },
+      "en": {
+        "title": "Closing a terminal does not freeze the window",
+        "text": "Before, with several sessions at once the window stood still for a part of a second."
+      }
+    },
+    {
+      "icon": "przeglad",
+      "pl": {
+        "title": "Kopia projektu nie kompiluje się od zera",
+        "text": "Nowa kopia robocza zaczyna od tego, co projekt ma już zbudowane.",
+        "limit": "Tylko projekty w języku Rust."
+      },
+      "en": {
+        "title": "A copy of a project is not built from zero",
+        "text": "A new working copy starts with what the project has already built.",
+        "limit": "Only projects in Rust."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "„Kończę na dziś” z telefonu",
+        "text": "Wiersz na Starcie pokazuje, co pracuje i co czeka, i włącza ciszę. Zmianę od razu widać na komputerze.",
+        "limit": "Potrzebne: nowa aplikacja, nowy Desk na komputerze i zgoda na „Zasilanie”."
+      },
+      "en": {
+        "title": "“Done for today” from the phone",
+        "text": "A row on Start shows what works and what waits, and turns the silence on. The computer shows the change at once.",
+        "limit": "Needs the new app, the new Desk on the computer and the right to “Power”."
+      }
+    },
+    {
+      "pl": {
+        "title": "Zgoda bez odpowiedzi zaznaczonej z góry",
+        "text": "Gdy agent prosi o zgodę, to Ty wybierasz odpowiedź. Wcześniej pierwsza była już zaznaczona."
+      },
+      "en": {
+        "title": "A consent with no answer chosen in advance",
+        "text": "When an agent asks for a consent, you choose the answer. Before, the first one was already chosen."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Pasek aktualizacji pokazuje, ile naprawdę się pobrało.",
+      "en": "The bar of an update shows how much has really been downloaded."
+    },
+    {
+      "pl": "„Pobierz i uruchom ponownie” pyta o pracujące sesje tuż pod przyciskiem, więc nie wygląda na zepsute.",
+      "en": "“Download and restart” asks about working sessions right under the button, so it no longer looks broken."
+    },
+    {
+      "pl": "Przed zamknięciem sesji Enter od razu ją kończy.",
+      "en": "Before a session closes, Enter ends it at once."
+    },
+    {
+      "pl": "Po ostatnim projekcie ⌘→ wraca do pierwszego.",
+      "en": "After the last project ⌘→ goes back to the first one."
+    },
+    {
+      "pl": "Po przeciąganiu projektu lub sesji nie zostają podświetlone wiersze.",
+      "en": "Dragging a project or a session leaves no highlighted rows behind."
+    }
+  ]
+}

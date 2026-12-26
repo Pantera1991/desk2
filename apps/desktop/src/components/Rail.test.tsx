@@ -11,9 +11,9 @@ let root: Root;
 let host: HTMLDivElement;
 const listen = vi.fn();
 const go = vi.fn();
-const render = (bar?: ComponentProps<typeof Rail>["bar"], mockupsWaiting = 0, active: Screen = "sesje") => act(async () => root.render(
-  <Rail active={active} go={go} onSearch={vi.fn()} onNews={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()}
-    kawaLevel={0} listening={false} onToggleListen={listen} bar={bar} mockupsWaiting={mockupsWaiting} />,
+const render = (bar?: ComponentProps<typeof Rail>["bar"], mockupsWaiting = 0, active: Screen = "sesje", unread = 0) => act(async () => root.render(
+  <Rail active={active} go={go} onSearch={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()}
+    kawaLevel={0} listening={false} onToggleListen={listen} bar={bar} mockupsWaiting={mockupsWaiting} unread={unread} />,
 ));
 const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label^="${name}"]`);
 
@@ -81,6 +81,21 @@ describe("the rail", () => {
     await render(undefined, 0, "workflow");
     expect(button("Więcej")!.getAttribute("aria-label")).toBe("Więcej");
     expect(button("Więcej")!.querySelector(".pip")).toBeNull();
+  });
+
+  it("says quietly how many versions are new, without a pin and without amber", async () => {
+    await render(undefined, 0, "workflow", 2);
+    expect(button("Więcej")!.getAttribute("aria-label")).toBe("Więcej · Co nowego");
+    expect(button("Więcej")!.querySelector<HTMLElement>(".pip")!.style.background).toBe("var(--fg-muted)");
+    await act(async () => button("Więcej")!.click());
+    const row = [...host.querySelectorAll<HTMLButtonElement>(".rail-more .more-item")].find((b) => b.textContent!.startsWith("Co nowego"))!;
+    expect(row.textContent).toBe("Co nowego2 nowe wersje");
+    expect(host.querySelector('[aria-label="Przypnij do paska: Co nowego"]')).toBeNull();
+    await act(async () => row.click());
+    expect(go).toHaveBeenLastCalledWith("nowosci");
+    await render(undefined, 0, "nowosci");
+    expect(button("Co nowego")!.dataset.active).toBe("true");
+    expect(button("Co nowego")!.querySelector(".pip")).toBeNull();
   });
 
   it("shows no keys of the bar when the person has taken them away", async () => {

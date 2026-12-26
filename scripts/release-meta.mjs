@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireWhatsNew } from "./whats-new.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -72,6 +73,7 @@ function main() {
   if (!body) {
     throw new Error(`No non-empty CHANGELOG.md section found for version ${meta.version}.`);
   }
+  requireWhatsNew(meta.version);
 
   if (process.env.GITHUB_OUTPUT) {
     const delimiter = `EOF_${crypto.randomBytes(12).toString("hex")}`;
