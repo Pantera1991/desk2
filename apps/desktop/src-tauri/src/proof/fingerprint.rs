@@ -76,7 +76,12 @@ pub fn snapshot(dir: &Path) -> CodeState {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    if let Some(status_bytes) = git(dir, &["status", "--porcelain=v1", "-z", "-uall"]) {
+    // Porcelain v1 always names paths relative to the worktree root.
+    if let Some(root) = git(dir, &["rev-parse", "--show-toplevel"])
+        .and_then(|b| String::from_utf8(b).ok())
+        .map(|s| std::path::PathBuf::from(s.trim_end_matches(['\r', '\n'])))
+        && let Some(status_bytes) = git(&root, &["status", "--porcelain=v1", "-z", "-uall"])
+    {
         let mut hasher = Sha256::new();
         hasher.update(b"git-v1\0");
         if let Some(h) = &head {
@@ -107,13 +112,13 @@ pub fn snapshot(dir: &Path) -> CodeState {
         dirty_paths.dedup();
         let dirty = !dirty_paths.is_empty();
         // Also hash staged diff so staged vs unstaged transitions change the fingerprint.
-        if dirty && let Some(staged) = git(dir, &["diff", "--cached", "--raw", "-z"]) {
+        if dirty && let Some(staged) = git(&root, &["diff", "--cached", "--raw", "-z"]) {
             hasher.update(b"S\0");
             hasher.update(&staged);
             hasher.update([0]);
         }
         for rel in &dirty_paths {
-            hash_file_entry(&mut hasher, dir, rel);
+            hash_file_entry(&mut hasher, &root, rel);
         }
         let fingerprint = format!("{:x}", hasher.finalize());
         let short = head.as_deref().map(|h| &h[..h.len().min(7)]);
@@ -158,6 +163,19 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "v1\n").unwrap();
         run(&["add", "a.txt"]);
         run(&["commit", "-q", "-m", "initial"]);
+    }
+
+    #[test]
+    fn regression_nested_project() {
+        let repo = tempfile::tempdir().unwrap();
+        init_git(repo.path());
+        let sub = repo.path().join("app");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("code.js"), "one").unwrap();
+        let first = snapshot(&sub);
+        std::fs::write(sub.join("code.js"), "two").unwrap();
+        assert_ne!(first, snapshot(&sub));
+        assert_eq!(snapshot(repo.path()), snapshot(&sub));
     }
 
     #[test]

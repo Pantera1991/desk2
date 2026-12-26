@@ -35,6 +35,31 @@ describe("ProofCard", () => {
     expect(proofMark("passed")).toBe("done");
   });
 
+  it.each([
+    ["shell stopped by the brake", "brakeBlocked", "zatrzymał hamulec bezpieczeństwa"],
+    ["script changed in the queue", "scriptChanged", "Potwierdź zmienione i uruchom"],
+    ["legacy large script", "scriptChanged", "Potwierdź zmienione i uruchom"],
+    ["edited file in a subproject", undefined, "Wynik nieaktualny"],
+  ] as const)("keeps proof non-green for %s", (scenario, reason, message) => {
+    const view = baseView({ cwd: "/p/app", stale: !reason, overall: reason ? "notRun" : "stale" });
+    const check = view.confirmed[0];
+    if (scenario === "legacy large script") check.baseline["check.sh"] = "too-large";
+    if (reason === "scriptChanged") view.scriptChanges[check.id] = { files: ["check.sh"], diff: "" };
+    view.run = {
+      runId: "run", projectRoot: view.projectRoot, cwd: view.cwd,
+      codeState: { ...view.codeState, fingerprint: view.stale ? "previous" : view.codeState.fingerprint },
+      startedAtMs: 1, finishedAtMs: 2,
+      checks: [{
+        ...check, status: reason ? "notRun" : "passed", notRunReason: reason,
+        exitCode: reason ? null : 0, timedOut: false, durationMs: 0, output: "", finishedAtMs: 2,
+      }],
+    };
+    const html = renderToStaticMarkup(<ProofCard cwd={view.cwd} initialView={view} />);
+    expect(html).toContain(message);
+    expect(html).not.toContain('data-stan="ok"');
+    expect(proofMark(view.overall)).toBe("bez");
+  });
+
   it("renders distinct states for passed, failed, stale, aborted, and script-changed", () => {
     const passed = baseView({
       overall: "passed",

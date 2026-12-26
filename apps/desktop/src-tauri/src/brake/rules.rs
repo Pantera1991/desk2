@@ -578,15 +578,15 @@ impl Run<'_> {
     fn wrapped(&mut self, p: &str, args: &[String], around: &mut Around, dialect: Dialect, scope: &mut Scope) -> bool {
         let depth = around.depth + 1;
         let taking: &[&str] = match p {
-            "sudo" | "doas" => &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "--user", "--group"],
-            "env" => &["-u", "-C", "--unset", "--chdir"],
+            "sudo" | "doas" => &["-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "--user", "--group", "--host", "--prompt", "--chdir", "--chroot", "--command-timeout", "--close-from", "-r", "-t"],
+            "env" => &["-u", "-C", "-P", "-S", "--unset", "--chdir", "--split-string"],
             "nice" | "watch" => &["-n", "--interval"],
             "ionice" => &["-c", "-n", "-p"],
             "timeout" | "gtimeout" => &["-s", "-k", "--signal", "--kill-after"],
             "stdbuf" => &["-i", "-o", "-e"],
             "caffeinate" => &["-t", "-w"],
             "exec" => &["-a"],
-            "xargs" => &["-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "-R", "-S", "-J"],
+            "xargs" => &["-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a", "-R", "-S", "-J", "--max-args", "--max-procs", "--max-lines", "--max-chars", "--delimiter", "--arg-file"],
             "nohup" | "command" | "builtin" | "setsid" | "arch" | "unbuffer" | "chronic" | "time" => &[],
             "eval" | "invoke-expression" | "iex" => {
                 self.walk(&args.join(" "), dialect, scope, depth);
@@ -634,11 +634,16 @@ impl Run<'_> {
                 return true;
             }
             "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => {
-                let inline = args.iter().position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c')).and_then(|i| args[i + 1..].iter().find(|a| !a.starts_with('-')));
-                let echoed = (around.piped && around.before.first().is_some_and(|b| matches!(program(b).as_str(), "echo" | "printf"))).then(|| around.before[1..].join(" "));
-                let text = inline.cloned().or_else(|| if reads_commands(args) { around.input.or(around.shown).map(String::from).or(echoed) } else { None });
-                if let Some(text) = text {
-                    self.walk(&text, Dialect::Posix, &mut scope.clone(), depth);
+                match shell_input(p, args, &around.uncertain) {
+                    Ok(ShellInput::Inline(text)) => self.walk(text, Dialect::Posix, &mut scope.clone(), depth),
+                    Ok(ShellInput::Stdin) => {
+                        let echoed = (around.piped && around.before.first().is_some_and(|b| matches!(program(b).as_str(), "echo" | "printf"))).then(|| around.before[1..].join(" "));
+                        if let Some(text) = around.input.or(around.shown).or(echoed.as_deref()) {
+                            self.walk(text, Dialect::Posix, &mut scope.clone(), depth);
+                        }
+                    }
+                    Ok(ShellInput::File) => {}
+                    Err(()) => self.refuse = Some(TOO_LONG.into()),
                 }
                 return true;
             }
@@ -691,28 +696,67 @@ impl Run<'_> {
             }
             _ => return false,
         };
-        // `command -v rm` only looks for the program.
-        if p == "command" && has(args, &["-v", "-V"]) {
-            return true;
+        let mut at = 0;
+        let mut replacement = None;
+        while let Some(arg) = args.get(at).filter(|a| a.starts_with('-') && (a.len() > 1 || p == "env")) {
+            at += 1;
+            if arg == "--" {
+                break;
+            }
+            // Stop at the first option taking a value, including in a short option group.
+            let (option, attached) = if arg.starts_with("--") {
+                arg.split_once('=').map_or((arg.as_str(), None), |(k, v)| (k, Some(v)))
+            } else if let Some((i, flag)) = arg.char_indices().skip(1).find_map(|(i, c)| {
+                taking.iter().find(|f| f.len() == 2 && f.ends_with(c)).map(|&f| (i, f))
+            }) {
+                (flag, arg.get(i + 1..).filter(|v| !v.is_empty()))
+            } else {
+                (arg.as_str(), None)
+            };
+            if p == "command" && matches!(option, "-v" | "-V") {
+                return true;
+            }
+            if p == "xargs" {
+                if option == "--replace" {
+                    replacement = Some(attached.unwrap_or("{}"));
+                } else if let Some(mark) = option.strip_prefix("-i") {
+                    replacement = Some(if mark.is_empty() { "{}" } else { mark });
+                }
+            }
+            if taking.contains(&option) {
+                let Some(val) = attached.or_else(|| {
+                    at += 1;
+                    args.get(at - 1).map(String::as_str)
+                }) else {
+                    self.refuse = Some(TOO_LONG.into());
+                    return true;
+                };
+                if p == "xargs" && matches!(option, "-I" | "-J") {
+                    replacement = Some(val);
+                }
+                if p == "env" && matches!(option, "-S" | "--split-string") {
+                    // env splits its string and appends the remaining arguments.
+                    if !val.contains(['$', '\\', '#']) && !around.uncertain.contains(arg)
+                        && !around.uncertain.contains(val) && let Ok(parts) = shell_words::split(val)
+                    {
+                        let mut words = vec![p.to_string()];
+                        words.extend(parts);
+                        words.extend_from_slice(&args[at..]);
+                        self.start(words, around, dialect, scope);
+                    } else {
+                        self.refuse = Some(TOO_LONG.into());
+                    }
+                    return true;
+                }
+            }
         }
-        if p == "env"
-            && let Some(text) = value(args, &["-S", "--split-string"])
-        {
-            self.walk(text, dialect, scope, depth);
-            return true;
-        }
-        let mut at = options(args, taking);
         if matches!(p, "timeout" | "gtimeout") {
             at += 1;
         }
         let mut rest = args[at.min(args.len())..].to_vec();
         if p == "xargs" {
             let given = given(around.before);
-            // `-I {}` and `-I{}`; GNU also knows `-i`, `--replace` and `--replace=R`.
-            let own = &args[..at.min(args.len())];
-            let glued = own.iter().find_map(|a| ["-I", "-J", "--replace=", "-i"].iter().find_map(|o| a.strip_prefix(o)).filter(|m| !m.is_empty()));
-            let usual = own.iter().any(|a| a == "-i" || a == "--replace").then_some("{}");
-            if let Some(mark) = value(own, &["-I", "-J"]).or(glued).or(usual) {
+            if let Some(mark) = replacement {
                 for one in given {
                     let words = rest.iter().map(|w| w.replace(mark, &one)).collect();
                     self.start(words, around, dialect, scope);
@@ -1351,26 +1395,61 @@ fn without_login(url: &str) -> String {
     }
 }
 
-/// Whether a shell with these words behind its name takes its commands from its input, and not from a file.
-fn reads_commands(args: &[String]) -> bool {
-    let mut i = 0;
-    while let Some(a) = args.get(i) {
-        i += 1;
-        if matches!(a.as_str(), "-" | "--") {
-            return i == args.len();
-        } else if a.starts_with("--") {
-            i += usize::from(matches!(a.as_str(), "--rcfile" | "--init-file"));
-        } else if a.starts_with(['-', '+']) {
-            if a.starts_with('-') && a.contains('s') {
-                return true;
+enum ShellInput<'a> {
+    Inline(&'a str),
+    Stdin,
+    File,
+}
+
+/// Consume only the shell's options. Arguments after the script belong to the script itself.
+fn shell_input<'a>(shell: &str, args: &'a [String], uncertain: &HashSet<String>) -> Result<ShellInput<'a>, ()> {
+    let known = |word: &String| !uncertain.contains(word) && !word.contains(UNKNOWN);
+    let mut inline = false;
+    let mut stdin = false;
+    let mut words = args.iter().peekable();
+    while let Some(&word) = words.peek() {
+        if !known(word) {
+            return Err(());
+        }
+        if !word.starts_with(['-', '+']) {
+            break;
+        }
+        words.next();
+        match word.as_str() {
+            "-" | "--" => break,
+            "--rcfile" | "--init-file" => {
+                words.next().filter(|w| known(w)).ok_or(())?;
             }
-            // `-euo pipefail`
-            i += a.matches(['o', 'O']).count();
-        } else {
-            return false;
+            "--norc" | "--noprofile" | "--login" | "--posix" | "--restricted" | "--verbose"
+            | "--debug" | "--debugger" | "--noediting" | "--version" | "--help" => {}
+            _ if word.starts_with("--") || word == "+" => return Err(()),
+            _ => {
+                for flag in word[1..].chars() {
+                    match flag {
+                        'c' => inline = true,
+                        's' => stdin = word.starts_with('-'),
+                        'O' if shell == "zsh" => {}
+                        'o' | 'O' => {
+                            let name = words.next().filter(|w| known(w)).ok_or(())?;
+                            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                                return Err(());
+                            }
+                        }
+                        c if "abefhiklmnprtuvxBCEHPT".contains(c) => {}
+                        _ => return Err(()),
+                    }
+                }
+            }
         }
     }
-    true
+    if inline {
+        let script = words.next().filter(|w| known(w)).ok_or(())?;
+        Ok(ShellInput::Inline(script))
+    } else if stdin || words.peek().is_none() {
+        Ok(ShellInput::Stdin)
+    } else {
+        Ok(ShellInput::File)
+    }
 }
 
 /// Programs whose rules can block or ask. Used by the safety net only when the lexer flagged a suspect construct.

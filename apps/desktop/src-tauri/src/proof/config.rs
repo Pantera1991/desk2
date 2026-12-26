@@ -172,24 +172,31 @@ fn hash_check_file(path: &Path) -> String {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let Ok(file) = opts.open(&resolved) else {
+    let Ok(mut file) = opts.open(&resolved) else {
         return "unreadable".into();
     };
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return "not-file".into();
     }
-    let mut bytes = Vec::new();
-    if file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_FILE_BYTES {
-        return "too-large".into();
+    let mut hash = Sha256::new();
+    // Only small manifests need buffering to ignore unrelated dependency/version edits.
+    if resolved.file_name().and_then(|n| n.to_str()) == Some("package.json") {
+        let mut bytes = Vec::new();
+        if (&mut file).take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).is_err() {
+            return "unreadable".into();
+        }
+        if bytes.len() as u64 <= MAX_FILE_BYTES
+            && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Ok(scripts) = serde_json::to_vec(&val["scripts"])
+        {
+            return format!("{:x}", Sha256::digest(&scripts));
+        }
+        hash.update(bytes);
     }
-    // For package.json, hash only the "scripts" object so unrelated version/dependency bumps do not nag.
-    if resolved.file_name().and_then(|n| n.to_str()) == Some("package.json")
-        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
-        && let Ok(scripts) = serde_json::to_vec(&val["scripts"])
-    {
-        return format!("{:x}", Sha256::digest(&scripts));
+    if std::io::copy(&mut file, &mut hash).is_err() {
+        return "unreadable".into();
     }
-    format!("{:x}", Sha256::digest(&bytes))
+    format!("{:x}", hash.finalize())
 }
 
 fn discover_command_files(
@@ -285,8 +292,8 @@ fn separate_operators(command: &str) -> String {
     out
 }
 
-/// Checks whether any script/config file of `check` changed compared to its confirmed baseline
-/// OR was modified in the current git worktree/branch since `base_ref` (if provided).
+/// Checks whether any script/config file of `check` changed since confirmation.
+/// Only request a Git diff for the review when a hash or the set of files changed.
 pub fn detect_script_changes(
     check: &ConfirmedCheck,
     cwd: &Path,
@@ -297,7 +304,8 @@ pub fn detect_script_changes(
     let mut changed: BTreeSet<String> = BTreeSet::new();
 
     for (rel, old_hash) in &check.baseline {
-        if current.get(rel) != Some(old_hash) {
+        // Never accept matching read errors or legacy "too-large" placeholders.
+        if old_hash.len() != 64 || !old_hash.bytes().all(|b| b.is_ascii_hexdigit()) || current.get(rel) != Some(old_hash) {
             changed.insert(rel.clone());
         }
     }
@@ -307,42 +315,12 @@ pub fn detect_script_changes(
         }
     }
 
-    // Also inspect git diff against base_ref (or HEAD) for any file in this check's definition set.
-    let diff_base = base_ref.filter(|b| !b.is_empty()).unwrap_or("HEAD");
-    let watched: Vec<&str> = current.keys().chain(check.baseline.keys()).map(String::as_str).collect();
-    if !watched.is_empty() {
-        let mut args = vec!["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"];
-        let mut cmd = Command::new("git");
-        cmd.args(&args)
-            .arg(cwd)
-            .args(["diff", "--no-ext-diff", "--no-textconv", "--name-only", diff_base, "--"])
-            .args(&watched)
-            .env("GIT_TERMINAL_PROMPT", "0");
-        if let Ok(out) = crate::within::output(&mut cmd, GIT_TIMEOUT)
-            && out.status.success()
-        {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let rel = line.trim();
-                if !rel.is_empty() {
-                    // Only flag git diff if the baseline hash actually differs or wasn't confirmed after this edit.
-                    // Wait: if the agent edited a test script in this branch (since base_ref) BEFORE the owner confirmed
-                    // vs AFTER: we ALWAYS flag if hash differs from confirmed baseline, AND if diff against base_ref
-                    // touches package.json scripts or a script file that wasn't already confirmed at its current hash.
-                    if check.baseline.get(rel) != current.get(rel) {
-                        changed.insert(rel.to_string());
-                    }
-                }
-            }
-        }
-        // Suppress unused warning on args.
-        let _ = &mut args;
-    }
-
     if changed.is_empty() {
         return None;
     }
 
     let files: Vec<String> = changed.into_iter().collect();
+    let diff_base = base_ref.filter(|b| !b.is_empty()).unwrap_or("HEAD");
     let mut diff_cmd = Command::new("git");
     diff_cmd
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
@@ -369,6 +347,39 @@ pub fn detect_script_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn script_check(root: &Path) -> ConfirmedCheck {
+        ConfigStore::default().confirm("project", root, vec![DiscoveredCheck {
+            id: "test".into(), name: "test".into(), command: "sh check.sh".into(),
+            source: "AGENTS.md".into(), cwd: ".".into(),
+        }]).remove(0)
+    }
+
+    #[test]
+    fn regression_large_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("check.sh");
+        let mut bytes = vec![b'a'; MAX_FILE_BYTES as usize + 1];
+        std::fs::write(&path, &bytes).unwrap();
+        let mut check = script_check(root);
+        assert!(detect_script_changes(&check, root, None).is_none());
+        assert_eq!(check.baseline["check.sh"], format!("{:x}", Sha256::digest(&bytes)));
+        *bytes.last_mut().unwrap() = b'b';
+        std::fs::write(&path, bytes).unwrap();
+        assert!(detect_script_changes(&check, root, None).is_some());
+        check.baseline.insert("check.sh".into(), "too-large".into());
+        assert!(detect_script_changes(&check, root, None).is_some());
+    }
+
+    #[test]
+    fn regression_unverifiable_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(detect_script_changes(&script_check(root), root, None).is_some());
+        std::fs::create_dir(root.join("check.sh")).unwrap();
+        assert!(detect_script_changes(&script_check(root), root, None).is_some());
+    }
 
     #[test]
     fn detects_package_script_and_referenced_script_tampering() {
