@@ -40,7 +40,7 @@ describe("failed requests", () => {
 });
 
 test("what a script was just moving is not a problem", () => {
-  const report = (x: number): Report => ({ problems: [{ ...fromError({ message: "x" }), kind: "text-cut", key: "text-cut|a", rects: [{ x, y: 10, width: 90, height: 20 }] }], review: [], ms: 1, view: { width: 1, height: 1, pageWidth: 1, pageHeight: 1 } });
+  const report = (x: number): Report => ({ problems: [{ ...fromError({ message: "x" }), kind: "text-cut", key: "text-cut|a", rects: [{ x, y: 10, width: 90, height: 20 }] }], review: [], settling: 0, ms: 1, view: { width: 1, height: 1, pageWidth: 1, pageHeight: 1 } });
   expect(steady(report(100), report(160)).problems).toEqual([]);
   expect(steady(report(100), report(100)).problems).toHaveLength(1);
 });

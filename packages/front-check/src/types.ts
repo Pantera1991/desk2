@@ -45,6 +45,8 @@ export interface Report {
   problems: Problem[];
   /** Suspicions: a rule alone cannot settle them, so an AI or a person should look first. */
   review: Problem[];
+  /** How many things are still coming in with an animation. They were left out: check again when it is 0. */
+  settling: number;
   ms: number;
   view: { width: number; height: number; pageWidth: number; pageHeight: number };
 }

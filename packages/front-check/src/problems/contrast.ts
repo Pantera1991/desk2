@@ -14,6 +14,7 @@ const MEDIA = new Set(["img", "video", "canvas", "svg", "iframe"]);
 function floors(page: PageModel): PageNode[] {
   return page.nodes.filter((n) => {
     if (!n.shown || n.tag === "html" || n.tag === "body") return false;
+    if (n.style.mixBlendMode !== "normal") return true;
     if (n.tag === "svg") return area(n.box) > 3000;
     if (MEDIA.has(n.tag)) return true;
     if (n.position === "static") return false;
@@ -71,6 +72,8 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
     const ways = branches(floor, node);
     if (!ways.common) continue;
     if (isAbove(floor, node, ways)) {
+      // Something above mixes its colour with the letters.
+      if (floor.style.mixBlendMode !== "normal") return "unknown";
       if (floor.opacity > 0.9 && (floor.tag === "img" || (parseColor(floor.style.backgroundColor)?.[3] ?? 0) > 0.9)) return null;
       continue;
     }

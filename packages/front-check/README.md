@@ -10,7 +10,7 @@ node build.mjs   # writes dist/front-check.js
 
 1. Inject `dist/front-check.js` into the page (`Runtime.evaluate` over CDP, or a webview). It adds `globalThis.__frontCheck`.
 2. Call `check({ touch, waitedMs, skip })`. `touch` turns on the rules for fingers, `waitedMs` is the time since the page or the route was opened (a page counts as still loading only after a while), `skip` leaves kinds out.
-3. On a live page call it twice, about 400 ms apart, and pass both reports to `steady(before, after)`. Only what stayed in its place is left, so things that a script moves do not count.
+3. While `settling` is above 0, things are still coming in with an animation and were left out: wait a moment and check again, for 3 seconds at most. Then call it twice, about 400 ms apart, and pass both reports to `steady(before, after)`. Only what stayed in its place is left, so things that a script moves do not count.
 4. After many views (screens, widths, themes) call `acrossViews([{ view, problems }])`: the same defect becomes one problem with a list of views.
 5. The driver sees errors of the page and failed requests, the page does not. `fromError` and `fromRequest` turn them into the same format. They leave out passwords and the query of an address.
 

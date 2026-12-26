@@ -30,6 +30,14 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
     expect(problems.map((p) => p.kind)).toEqual(["contrast", "contrast"]);
   });
 
+  test("says that the page is still coming in, and leaves out what never ends", async () => {
+    const style = "<style>@keyframes in{from{transform:translateY(40px)}}</style>";
+    await openCase(page, { id: "settling", expect: [], html: `${style}<p style="animation:in 60s">Slow</p>` });
+    expect((await runCheck(page)).settling).toBe(1);
+    await openCase(page, { id: "settled", expect: [], html: `${style}<p style="animation:in 1s infinite">Pulse</p>` });
+    expect((await runCheck(page)).settling).toBe(0);
+  });
+
   test("another width and another text keep the key", async () => {
     const button = (text: string) => `<nav class="bar"><button class="save is-active" style="width:60px;white-space:nowrap;overflow:hidden">${text}</button></nav>`;
     const views = [];

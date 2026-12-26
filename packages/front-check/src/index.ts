@@ -17,8 +17,10 @@ const SEARCHES: ((page: PageModel) => Finding[])[] = [wide, textProblems, offScr
 /** A button that sticks out of the screen has a cut label too: the first one says it all. */
 function withoutEchoes(findings: Finding[]): Finding[] {
   const out = new Set(findings.filter((f) => f.kind === "off-screen").map((f) => f.node));
+  const covered = new Set(findings.filter((f) => f.kind === "overlap" && f.sure).map((f) => f.node));
   return findings.filter((f) => {
     if (f.kind !== "text-cut" && f.kind !== "text-spill") return true;
+    if (f.kind === "text-spill" && covered.has(f.node)) return false;
     for (let n = f.node; n; n = n.parent) if (out.has(n)) return false;
     return true;
   });
@@ -35,6 +37,7 @@ export function check(options: Options = {}): Report {
   const root = document.scrollingElement ?? document.documentElement;
   return {
     problems, review,
+    settling: page.settling,
     ms: Number((performance.now() - start).toFixed(1)),
     view: { width: innerWidth, height: innerHeight, pageWidth: root.scrollWidth, pageHeight: root.scrollHeight },
   };

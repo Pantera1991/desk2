@@ -192,6 +192,13 @@ function pair(a: Item, b: Item): Finding | null {
     if (lifted || height(lid.box) > 3.5 * height(low.box) + 12) return null;
     return { kind: "overlap", severity: "high", sure: true, node: low.node, box: low.box, numbers: { other: wordsOf(top.node), hidden: round(share * 100) }, variant: "covered" };
   }
+  // A text runs over the edge of somebody else's button, and nobody placed either of them by hand.
+  if (top.text !== low.text) {
+    const button = top.text ? low : top;
+    const words = top.text ? top : low;
+    if (lid || width(common) < 6 || height(common) < 5 || holds(button.box, words.box, 2) || [...ways.a, ...ways.b].some((n) => n.position !== "static")) return null;
+    return { kind: "overlap", severity: "high", sure: true, node: button.node, box: common, numbers: { other: wordsOf(words.node), pixels: round(Math.min(width(common), height(common))) }, variant: "controls" };
+  }
   if (!top.text && !low.text) {
     if (width(common) < 5 || height(common) < 5 || holds(a.box, b.box, 2) || holds(b.box, a.box, 2)) return null;
     if (area(common) < Math.min(area(a.box), area(b.box)) * 0.1) return null;

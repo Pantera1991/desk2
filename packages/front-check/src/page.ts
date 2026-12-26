@@ -70,6 +70,8 @@ export interface PageModel {
   waitedMs: number;
   /** The page itself does not scroll sideways. */
   fixedX: boolean;
+  /** Animations that move something now and will end by themselves. */
+  settling: number;
 }
 
 const FAR = 1e7;
@@ -120,8 +122,9 @@ const isDisabled = (el: Element, tag: string) =>
   (tag === "label" && ((el as HTMLLabelElement).control as HTMLInputElement | null)?.disabled === true);
 
 /** Elements that change their place or visibility right now. */
-function animated(doc: Document): Set<Element> {
+function animated(doc: Document): { found: Set<Element>; ending: number } {
   const found = new Set<Element>();
+  let ending = 0;
   for (const animation of doc.getAnimations()) {
     if (animation.playState !== "running") continue;
     const effect = animation.effect as KeyframeEffect | null;
@@ -131,8 +134,10 @@ function animated(doc: Document): Set<Element> {
     const keys = effect.getKeyframes().flatMap((frame) => Object.keys(frame));
     if (keys.every((key) => key === "offset" || key === "computedOffset" || key === "easing" || key === "composite" || /color|shadow|backgroundPosition/i.test(key))) continue;
     found.add(target);
+    // One that follows scrolling has no time of its own.
+    if (animation.timeline === doc.timeline && Number.isFinite(effect.getComputedTiming().endTime)) ending++;
   }
-  return found;
+  return { found, ending };
 }
 
 /** Turned or scaled, not only moved. */
@@ -153,6 +158,7 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
   const controls: PageNode[] = [];
   const media: PageNode[] = [];
   const byElement = new Map<Element, PageNode>();
+  let settling = 0;
   const root = document.documentElement;
   const view: Box = { left: 0, top: 0, right: root.clientWidth || innerWidth, bottom: innerHeight };
 
@@ -228,7 +234,8 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
   function readDocument(doc: Document, dx: number, dy: number, frameNode: PageNode | null, frame: Box): void {
     const win = doc.defaultView;
     if (!win || !doc.documentElement) return;
-    const moving = animated(doc);
+    const { found: moving, ending } = animated(doc);
+    settling += ending;
     const range = doc.createRange();
     const { clip: start, owner } = windowClip(doc, frame, win.scrollX, win.scrollY, frameNode?.inside ?? null);
 
@@ -361,6 +368,7 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
     touch: options.touch ?? (matchMedia("(pointer: coarse)").matches || innerWidth <= 600),
     waitedMs: options.waitedMs ?? performance.now(),
     fixedX: start ? start.reach.left > -FAR && start.reach.right < FAR : false,
+    settling,
   };
 }
 

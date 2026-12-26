@@ -99,7 +99,11 @@ export async function runCheck(page: Page, options: Options = {}): Promise<Repor
 
 /** The way to use it on a live page: two checks, and only what stayed in its place. */
 export async function runSteady(page: Page, options: Options = {}): Promise<Report> {
-  const before = await runCheck(page, options);
+  let before = await runCheck(page, options);
+  for (let i = 0; before.settling && i < 10; i++) {
+    await page.waitForTimeout(300);
+    before = await runCheck(page, options);
+  }
   await page.waitForTimeout(400);
   const after = await runCheck(page, options);
   return page.evaluate(([a, b]) => (globalThis as unknown as Injected).__frontCheck.steady(a, b), [before, after] as const);
