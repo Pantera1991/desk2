@@ -24,7 +24,7 @@ import { ClosingHost } from "./ClosingHost";
 const LEAD = "11111111-1111-4111-8111-111111111111";
 const session = (slug: string, more: Partial<SessionInfo> = {}): SessionInfo => ({ slug, path: "/p/crm", agent: "claude", instance: 0, ...more });
 const backend = () => ({
-  start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async () => {}),
+  start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async (_id: string) => {}),
 }) satisfies ChatBackend;
 
 let root: Root;
