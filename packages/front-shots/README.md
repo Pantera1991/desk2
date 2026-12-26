@@ -47,6 +47,19 @@ seen.states["cart / empty"].found["narrow-pl-dark"]
 
 The same from the command line: `--inspect dist/front-check.js --call "window.__frontCheck.check()"`. The clock of the page stands, so `performance.now()` and timers inside the module do too: `await window.__still.settle(400)` moves them. On a long page (`tall`) the window is as high as the page then.
 
+## Tried and left out: one picture of many views
+
+Many views side by side in frames of one big page (each on its own address, so in its own process), one picture of the whole sheet, cut into views. Measured on 26 December 2026 with 144 views on a rented machine with 8 cores:
+
+| | views per second |
+| --- | --- |
+| a picture for each view, 4 pages | 20 |
+| a picture for each view, 8 pages | 23 |
+| a sheet of 4, 8 or 12 frames | 8 to 9 |
+| the same without the time for cutting | 12 to 14 |
+
+It is slower because one process draws and packs the whole sheet, and then it has to be unpacked again, while separate pages do this side by side. It is also not faithful: a frame of another process comes into the sheet late, so after the first change of the variant most frames were still blank, even when two pictures in a row were equal. And a sheet has one mouse, one focus and one text cursor, so steps could not run in many frames at once.
+
 ## Rules
 
 - `src/` does not know any project. A test looks for names there.
