@@ -223,10 +223,18 @@ fn arithmetic_hides_no_command() {
         "'a'[1; rm -rf ~/Documents ; b ]=x",
         "1a[1; rm -rf ~/Documents ; b ]=x",
         "a[1 || rm -rf ~/Documents ]=x",
+        "echo $[1|x<<3]\nrm -rf ~/Documents\n3]",
+        "a[1|x<<3]=y\nrm -rf ~/Documents\n3]=y",
         "echo ${x:-<(rm -rf ~/Documents)}",
         "echo ${x:-=(rm -rf ~/Documents)}",
+        // Bash and zsh do not agree where these end.
+        "x=$((: '(' ; rm -rf ~/Documents ))",
+        "echo ${x:-{a} #}; rm -rf ~/Documents",
+        "echo ${x:-{a} ; rm -rf ~/Documents",
     ]);
     passes(&[
+        &"echo ${x:-{}} ${y:-{\\\"a\\\":1}}; ".repeat(20),
+        &"echo ${x}{a,b} ".repeat(20),
         "((1<<2)); ls",
         "((i++)) || true; ((rm - 1)); ls",
         "for ((i=0; i<3; i++)); do echo \"rm -rf ~/Documents $i\"; done",
@@ -265,6 +273,8 @@ fn the_text_of_a_here_document_reaches_the_right_command() {
         // What stands behind a substitution with a text in it.
         "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF\n)\" && rm -rf ~/Documents",
         "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF)\" && rm -rf ~/Documents",
+        "x=$(cat <<EOF\na\nEOF) \"\nEOF\n); rm -rf ~/Documents",
+        "echo $(echo $(cat <<EOF\na\nEOF) \"\nEOF\n)); rm -rf ~/Documents",
         "echo \"$(cat <<EOF\nit's\nEOF)\r\n\" && rm -rf ~/Documents",
         "echo \"$(echo a # it's\n)\" && rm -rf ~/Documents",
         "echo \"$(echo $'\\'')\" && rm -rf ~/Documents",
@@ -300,6 +310,10 @@ fn the_patterns_of_a_case_close_no_bracket() {
         "echo \"$(case a\nin b) ls;& # it's )\n a|c) (ls); rm -rf ~/Documents; esac)\"",
         "echo \"$(case a in a) case b in b) ls;; esac;; esac; rm -rf ~/Documents)\"",
         "echo \"$(case a in a) echo ')';; esac)\" && rm -rf ~/Documents",
+        // Zsh takes braces for `in` and `esac`.
+        "echo \"$(case a { a) rm -rf ~/Documents;; })\"",
+        "echo \"$(case a { a) ls ;; }; rm -rf ~/Documents)\"",
+        "echo \"$(case a { b) { ls; } ;; a) ls; }; echo ')')\" && rm -rf ~/Documents",
         "case ab in (a|b)*) rm -rf ~/Documents;; esac",
         "case $(rm -rf ~/Documents) in a) ls;; esac",
         // In quotes, or as a name in a loop, it is a word like any other.
@@ -313,12 +327,18 @@ fn the_patterns_of_a_case_close_no_bracket() {
         "echo \"$(case esac in (esac) rm -rf ~/Documents;; esac)\"",
         "echo \"$(x=(case a in); echo hi)\" && rm -rf ~/Documents",
         "echo \"$(x+=(a\ncase b in); echo hi)\" && rm -rf ~/Documents",
+        "echo \"$(time -p case x in x) rm -rf ~/Documents;; esac)\"",
+        "case x in (#) ls;; x) ls;; esac; rm -rf ~/Documents",
+        "(x=(a) case x in\nrm -rf ~/Documents)",
+        "'2'>x case a\nrm -rf ~/Documents",
+        "echo \"$('2'>x; case a in a) rm -rf ~/Documents;; esac)\"",
         // It ends no subshell either, so the folder stays the one of the `cd`.
         "(cd ~; case a in a) rm -rf Documents;; esac)",
     ]);
     passes(&[
         "OS=\"$(case \"$(uname)\" in Darwin|*BSD) echo mac;; *) echo \"don't know\";; esac)\"; echo \"$OS\"",
         "case $1 in\n  build) ls ;;\n  vercel) echo no ;;\nesac",
+        "case $1 in vercel|a|esac) ls;; (vercel | b) ls;; esac; a[vercel]=x",
         "echo case x in; (cd ~/Documents; echo a); rm -rf src/old",
     ]);
 }
@@ -670,7 +690,7 @@ fn nonsense_and_depth_have_an_end() {
     let wide = "for a in 1 2 3 4 5 6 7 8 9; do echo $a$a$a$a$a$a; done; ".repeat(50);
     super::command(&wide, Dialect::Posix, &place);
     // Every bracket could be read in two ways: that has to end soon, and with a no.
-    for part in ["$((", "((", "$(", "${x:-", "$[", "$(case a in a) ", "<<E\n"] {
+    for part in ["$((", "((", "$(", "${x:-", "$[", "$(case a in a) ", "<<E\n", "done <<E\nE\n"] {
         let text = part.repeat(20_000);
         assert!(matches!(super::command(&text, Dialect::Posix, &place), Some(Stop::Refuse(_))), "{part}");
         super::command(&text, Dialect::PowerShell, &place);
