@@ -134,9 +134,10 @@ describe("FrontScreensView", () => {
     expect(failedHtml).toContain("<details");
     expect(failedHtml).toContain("Pokaż szczegóły z uruchomienia");
     expect(failedHtml).toContain("vite-plugin-svg");
-    // Previous problems & wall remain rendered underneath!
+    // Previous problems & wall remain rendered underneath, without a bogus "checking 0 views" banner!
     expect(failedHtml).toContain("Problemy od najważniejszych");
     expect(failedHtml).toContain("Ściana widoków");
+    expect(failedHtml).not.toContain("Szybki przebieg po zmianie");
 
     const clean = buildState("edge-clean");
     const cleanHtml = renderToStaticMarkup(

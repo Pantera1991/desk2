@@ -272,7 +272,7 @@ export function FrontScreensView({
                   {run && run.views > 0 && <small> / {run.views}</small>}
                 </span>
                 <span className="fr-metric-lbl">
-                  {isChangedRun && totalProjectViews > runViewCount
+                  {isChangedRun && run?.phase !== "failed" && totalProjectViews > runViewCount
                     ? checkedOutOfViewsLabel(run?.checked ?? 0, totalProjectViews, lang)
                     : checkedViewsLabel(run?.checked ?? 0, lang)}
                 </span>
@@ -340,7 +340,7 @@ export function FrontScreensView({
       )}
 
       {/* Fast incremental run banner driven strictly by run.scope === "changed" and run.changedFiles */}
-      {isChangedRun && run && (
+      {isChangedRun && run && run.phase !== "failed" && (
         <section className="fr-notice is-accent" role="status">
           <div className="fr-notice-head">
             <Zap size={15} aria-hidden="true" />
