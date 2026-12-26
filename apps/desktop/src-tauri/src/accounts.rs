@@ -1360,7 +1360,8 @@ pub fn sync_shared_selected(
         let global_skills: Vec<_> = summary
             .skills
             .iter()
-            .filter(|s| s.project_path.is_none())
+            // The skills of Desk have links and switches of their own.
+            .filter(|s| s.project_path.is_none() && !skills_hub::builtin::is_own(support, &s.path))
             .collect();
 
         let mut targets = edits.commit(Some(&mut manifest))?;

@@ -31,7 +31,7 @@
 .skills .sk-search:focus-within{border-color:var(--accent)}
 .skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
 .skills .sk-table{border-radius:14px;overflow:auto}
-.skills .matrix{min-width:1076px;table-layout:fixed}
+.skills .matrix{min-width:1160px;table-layout:fixed}
 .skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
 .skills .matrix th{color:var(--fg-muted);text-transform:none;letter-spacing:0;font-weight:600;background:var(--elevated-2);height:45px}
 .skills .matrix th:first-child,.skills .matrix td:first-child{padding-left:16px}

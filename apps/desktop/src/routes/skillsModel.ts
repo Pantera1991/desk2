@@ -1,9 +1,11 @@
 import { isBrowserPreview } from "@/lib/runtime";
 import type { DiscoveredMcpServer, DiscoveredSkill } from "@desk2/protocol";
 
-/** Column order of the "access" strings: claude, codex, gemini, grok, opencode (skills drop the first). */
+/** Column order of the "access" strings of servers: claude, codex, gemini, grok, opencode. */
 export const AGENT_IDS = ["claude", "codex", "gemini", "grok", "opencode"] as const;
-export const MODES = ["Natywnie (SKILL.md)", "Wstrzyknięcie do promptu", "Narzędzie + hook"] as const;
+/** The Skills table also has the agents that so far take only the skills of Desk itself. */
+export const SKILL_AGENT_IDS = ["codex", "gemini", "agy", "grok", "opencode", "mistral-vibe"] as const;
+export const MODES =["Natywnie (SKILL.md)", "Wstrzyknięcie do promptu", "Narzędzie + hook"] as const;
 
 const MODE_OF: Record<DiscoveredSkill["injectMode"], (typeof MODES)[number]> = {
   "auto-inject": MODES[0],
@@ -30,8 +32,11 @@ function skillProjectSource(skill: DiscoveredSkill): ProjectSource | undefined {
 export interface SkillRow {
   id: string;
   name: string;
-  /** codex, gemini, grok, opencode as "1"/"0". */
+  /** `SKILL_AGENT_IDS` as "1"/"0". */
   access: string;
+  /** It comes with Desk; `content` is its whole text. */
+  builtin: boolean;
+  content: string;
   claudeOn: boolean;
   mode: string;
   scripts: string;
@@ -50,7 +55,9 @@ export function buildSkillRows(skills: DiscoveredSkill[]): SkillRow[] {
   return skills.map((s) => ({
     id: s.id,
     name: s.name,
-    access: bits(s.syncedAgents, AGENT_IDS.slice(1)),
+    access: bits(s.syncedAgents, SKILL_AGENT_IDS),
+    builtin: s.source === "desk-builtin",
+    content: s.content ?? "",
     claudeOn: isBrowserPreview() || s.syncedAgents.includes("claude"),
     mode: MODE_OF[s.injectMode] ?? MODES[0],
     scripts: s.hasScripts ? "scripts/" : "",
@@ -60,7 +67,7 @@ export function buildSkillRows(skills: DiscoveredSkill[]): SkillRow[] {
     source: dirOf(s.path),
     path: s.path,
     projectSource: skillProjectSource(s),
-    writableAgents: s.projectPath ? [] : s.source === "grok-global" ? ["grok"] :
+    writableAgents: s.projectPath ? [] : s.source === "desk-builtin" ? ["claude", ...SKILL_AGENT_IDS] : s.source === "grok-global" ? ["grok"] :
       [...(["claude-global", "agents-global"].includes(s.source) ? ["claude"] : []), "codex", "gemini", "opencode"],
   }));
 }

@@ -49,6 +49,9 @@ pub struct DiscoveredSkill {
     pub has_scripts: bool,
     pub synced_agents: Vec<String>,
     pub inject_mode: String,
+    /// The whole text of a skill that comes with Desk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -261,6 +264,7 @@ pub(crate) fn scan_skills_dir(
             has_scripts,
             synced_agents: default_synced_agents(),
             inject_mode: "auto-inject".into(),
+            content: None,
         });
     }
 }

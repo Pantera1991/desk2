@@ -1105,7 +1105,7 @@ impl Chat {
                 Agent::Gemini => cmd
                     .args(["--acp", "--approval-mode", "default"])
                     .env("NO_BROWSER", "true"),
-                Agent::Opencode => policy::opencode_command(&mut cmd),
+                Agent::Opencode => policy::opencode_command(&mut cmd, &crate::env::support_dir()),
                 Agent::Acp => policy::acp_command(&mut cmd, &self.config),
                 Agent::Claude => unreachable!(),
             };
