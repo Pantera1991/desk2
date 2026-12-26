@@ -69,6 +69,11 @@ pub struct Layout {
     /// Color picked by hand per project path (index into the UI palette);
     /// projects not listed get a color derived from their path.
     pub colors: std::collections::BTreeMap<String, u32>,
+    /// Colors that are not in the palette, "#RRGGBB" per project path; they go before
+    /// `colors`, which stays numbers only: an older desk would take a text there for a broken file.
+    pub project_colors: std::collections::BTreeMap<String, String>,
+    /// Icon picked by hand per project path (an id of projectIcons.ts).
+    pub project_icons: std::collections::BTreeMap<String, String>,
     /// Agents added by hand (built-ins are always available).
     pub agents: Vec<crate::agents::CustomAgent>,
     /// Command of each "run" session (⌘U), by session key, to start it again.
@@ -373,6 +378,8 @@ impl Default for Layout {
             notifications: true,
             status_bar: true,
             colors: Default::default(),
+            project_colors: Default::default(),
+            project_icons: Default::default(),
             agents: Vec::new(),
             runs: Default::default(),
             cards: Default::default(),
@@ -813,6 +820,8 @@ mod tests {
             extra_folders: vec!["/x".into()],
             notifications: false,
             colors: [("/a".to_string(), 3)].into(),
+            project_colors: [("/a".to_string(), "#12AB34".to_string())].into(),
+            project_icons: [("/a".to_string(), "rocket".to_string())].into(),
             language: "en".into(),
             widths: vec![1.5, 1.0, 0.5],
             heights: [("/a".to_string(), 2.0)].into(),

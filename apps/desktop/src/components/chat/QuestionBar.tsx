@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Clock, TriangleAlert } from "lucide-react";
-import { buildAnswers, isConsent, isQuestionTool, isRefusal, parseQuestions, questionCount, questionLabel, recommended, type Question } from "@/lib/attention";
+import { buildAnswers, goesOut, isConsent, isQuestionTool, isRefusal, parseQuestions, questionCount, questionLabel, recommended, type Question } from "@/lib/attention";
 import type { PermissionDetails } from "@/lib/chatModel";
 import { useTr } from "@/dc/useTr";
 import "./questions.css";
@@ -26,6 +26,20 @@ interface Props {
   /** False: the answer did not reach the agent. */
   onAnswer: (requestId: string, answers: Record<string, string>) => Promise<boolean>;
   onReject: (requestId: string) => void;
+}
+
+/**
+ * The answers with what the owner has to hold: every yes when the question itself asks for a consent, and in an
+ * ordinary question only the answers that go outside or cannot be taken back. `whole`: there is no other yes.
+ */
+function answersTo(q: Question) {
+  const asks = isConsent({ ...q, options: [], details: [] });
+  const options = q.options.map((value, n) => {
+    const detail = q.details[n] ?? "";
+    const no = isRefusal(value, detail);
+    return { value, ...recommended(value), detail, no, yes: !no && (asks || goesOut(value) || goesOut(detail)) };
+  });
+  return { options, whole: asks || (options.some((o) => o.yes) && options.every((o) => o.yes || o.no)) };
 }
 
 /** The agent's questions, grown out of the message field. Slides out when they come and back once they are answered. */
@@ -192,10 +206,12 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
     );
   }
 
-  const consents = open.some(isConsent);
-  const suggested = open
-    .filter((q) => !isConsent(q) && !given[q.question])
-    .flatMap((q) => { const option = q.options.find((o) => recommended(o).rec); return option ? [[q, option] as const] : []; });
+  const consents = open.some((q) => answersTo(q).whole);
+  const suggested = open.filter((q) => !given[q.question]).flatMap((q) => {
+    const { options, whole } = answersTo(q);
+    const option = whole ? undefined : options.find((o) => o.rec);
+    return option && !option.yes ? [[q, option.value] as const] : [];
+  });
   const info = !answered
     ? (consents ? tr("Zgodę daje przytrzymanie przycisku. Zwykłe kliknięcie nic nie wysyła.") : tr("Wybierz odpowiedź albo wpisz własną."))
     : answered < open.length
@@ -227,12 +243,12 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
               </fieldset>
             );
           }
-          const consent = isConsent(q);
-          const options = q.options.map((value, n) => ({ value, ...recommended(value), detail: q.details[n] ?? "", yes: consent && !isRefusal(value, q.details[n]) }));
-          // What the consent does is said above the buttons, not inside one of them.
-          const effect = options.find((o) => o.yes && o.detail);
+          const { options, whole } = answersTo(q);
+          // What the consent does is said above the buttons, unless several answers have to be told apart by it.
+          const held = options.filter((o) => o.yes);
+          const effect = whole && held.length === 1 ? held[0] : undefined;
           const rest = options.filter((o) => o !== effect && o.detail);
-          const why = rest.length === 1 && rest[0].rec ? rest[0].detail : "";
+          const why = rest.length === 1 && rest[0].rec && !rest[0].yes ? rest[0].detail : "";
           const column = !why && rest.length > 0;
           return (
             <fieldset key={`${i}:${q.question}`} data-q={i} disabled={mirror || sending} aria-labelledby={`${id}-q${i}`}>
@@ -246,7 +262,7 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject }
                 )}
               </div>
               <div className={all > 1 ? "question-body question-indent" : "question-body"}>
-                {consent && (
+                {whole && (
                   <p className="question-risk"><TriangleAlert size={16} aria-hidden="true" /><span>{effect?.detail || tr("Wychodzi na zewnątrz albo nie da się tego cofnąć.")}</span></p>
                 )}
                 {why && <p className="muted">{why}</p>}

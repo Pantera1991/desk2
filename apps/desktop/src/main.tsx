@@ -5,13 +5,17 @@ import { RouterProvider } from "@tanstack/react-router";
 import { router } from "@/router";
 import "./index.css";
 import { startBotEyes } from "@/lib/botEyes";
+import { startArrowText } from "@/lib/arrowText";
 import { startAutocorrect } from "@/lib/autocorrect";
 import { hasFileDrag } from "@/lib/dropPath";
+import { startSelectAll } from "@/lib/selectAll";
 import { applyPrefs } from "@/state/prefs";
 
 applyPrefs();
 startBotEyes();
 startAutocorrect();
+startSelectAll();
+startArrowText();
 
 // Mirror document.hidden onto <html data-page-hidden> so CSS pauses all infinite GPU animations when hidden.
 const syncPageHidden = () => {

@@ -9,7 +9,7 @@ import {
   type PaneRestore,
   type TerminalSink,
 } from "./terminalSurface";
-import { attachWebglRenderer, type WebglAddonLike } from "./terminalWebgl";
+import { attachWebglRenderer, webglToFree, type WebglAddonLike } from "./terminalWebgl";
 
 function fakeSink() {
   const writes: string[] = [];
@@ -228,6 +228,48 @@ describe("pane restore payload", () => {
         alternate: false,
       }),
     ).toBe("alpha\r\nbeta\x1b[0m\x1b[5;3H");
+  });
+});
+
+describe("switching away and back before the screen arrived", () => {
+  it("keeps what came after the newest request, and restores once", async () => {
+    let screen = "";
+    const answers: ((ansi: string) => void)[] = [];
+    const surface = new TerminalSurface({
+      rows: 24,
+      write: (data) => { screen += typeof data === "string" ? data : new TextDecoder().decode(data); },
+      refresh: () => {},
+      reset: () => { screen = ""; },
+      setScrollback: () => {},
+      setCursorBlink: () => {},
+    }, {
+      capture: () => new Promise((resolve) => answers.push((ansi) => resolve({ ansi, cursorX: 0, cursorY: 0, cols: 80, rows: 24, alternate: true }))),
+    });
+    await surface.setVisible(false);
+    const first = surface.setVisible(true);
+    await surface.setVisible(false);
+    const second = surface.setVisible(true);
+    answers[0]!("old");
+    await first;
+    surface.push(new TextEncoder().encode("+news"));
+    answers[1]!("screen");
+    await second;
+    expect(screen).toContain("screen");
+    expect(screen).toContain("+news");
+    expect(screen).not.toContain("old");
+  });
+});
+
+describe("who gives up a WebGL context", () => {
+  const term = (id: string, shownAt: number, hidden = true, webgl = true) => ({ id, shownAt, host: hidden ? null : {}, webgl: webgl ? {} : null });
+
+  it("nobody while there is room, so a hidden terminal comes back as it was", () => {
+    expect(webglToFree([term("a", 1), term("b", 2), term("c", 3, true, false)], 3)).toBeUndefined();
+  });
+
+  it("the hidden one shown longest ago, never one on the screen", () => {
+    expect(webglToFree([term("a", 0, false), term("b", 5), term("c", 2)], 3)?.id).toBe("c");
+    expect(webglToFree([term("a", 0, false), term("b", 1, false)], 2)).toBeNull();
   });
 });
 

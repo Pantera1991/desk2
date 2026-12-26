@@ -18,6 +18,7 @@ interface PaletteProps {
   sessions: SessionInfo[];
   states: SessionState[];
   colors: Record<string, number>;
+  projectColors?: Record<string, string>;
   autostart: string[];
   agents: AgentInfo[];
   actions: PaletteAction[];
@@ -163,7 +164,7 @@ export function Palette(props: PaletteProps) {
                   onClick={() => open(p)}
                   style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, textAlign: "left", minWidth: 0 }}
                 >
-                  <span className="proj-dot" style={{ background: projectColor(p, colors) }} />
+                  <span className="proj-dot" style={{ background: projectColor(p, colors, props.projectColors) }} />
                   <span style={{ fontWeight: 500 }}>{p.name}</span>
                   <span className="mono subtle" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                     {p.path}

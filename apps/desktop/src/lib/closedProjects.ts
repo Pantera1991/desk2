@@ -117,7 +117,7 @@ export const useClosedRecords = () => useSyncExternalStore(closedRecords.subscri
 
 const SESSION_LISTS = ["sessionOrder", "pinned", "unread", "muted", "lensesOff"] as const;
 const PROJECT_LISTS = ["projectOrder", "autostart", "extraFolders"] as const;
-const MAPS = ["titles", "colors", "statuses", "tileLayouts", "projectLanes", "projectGroupOf", "runs", "tileAccounts", "projectAccounts"] as const;
+const MAPS = ["titles", "colors", "projectColors", "projectIcons", "statuses", "tileLayouts", "projectLanes", "projectGroupOf", "runs", "tileAccounts", "projectAccounts"] as const;
 
 const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`);
 const keysOf = (s: SessionInfo) => [s.slug, storedSessionKey(s), legacySessionKey(s)];

@@ -68,6 +68,8 @@ export class TerminalSurface {
   private visible = true;
   private everHidden = false;
   private showing = false;
+  /** Which show an answer belongs to: a slow one of an earlier show must not end the newest. */
+  private shows = 0;
   private hiddenChunks: Uint8Array[] = [];
   private hiddenByteCount = 0;
   private duringShow: Uint8Array[] = [];
@@ -125,6 +127,7 @@ export class TerminalSurface {
 
   async setVisible(visible: boolean): Promise<void> {
     if (visible === this.visible && !this.showing) return;
+    this.cancelShow();
     if (!visible) {
       this.visible = false;
       this.everHidden = true;
@@ -146,11 +149,7 @@ export class TerminalSurface {
     }
 
     this.showing = true;
-    const hidden = this.hiddenChunks;
-    this.hiddenChunks = [];
-    this.hiddenByteCount = 0;
-    this.duringShow = [];
-    this.duringShowByteCount = 0;
+    const show = this.shows;
 
     let restored: PaneRestore | null = null;
     if (this.options.capture) {
@@ -161,14 +160,11 @@ export class TerminalSurface {
       }
     }
 
+    if (show !== this.shows) return;
     this.showing = false;
-    if (!this.visible) {
-      for (const chunk of hidden) this.pushHidden(chunk);
-      for (const chunk of this.duringShow) this.pushHidden(chunk);
-      this.duringShow = [];
-      this.duringShowByteCount = 0;
-      return;
-    }
+    const hidden = this.hiddenChunks;
+    this.hiddenChunks = [];
+    this.hiddenByteCount = 0;
 
     if (restored) {
       this.sink.reset();
@@ -180,6 +176,17 @@ export class TerminalSurface {
     this.duringShow = [];
     this.duringShowByteCount = 0;
     this.refresh();
+  }
+
+  /** The show that still waits for the screen ends; what came meanwhile waits for the next one. */
+  private cancelShow(): void {
+    this.shows += 1;
+    if (!this.showing) return;
+    this.showing = false;
+    const came = this.duringShow;
+    this.duringShow = [];
+    this.duringShowByteCount = 0;
+    for (const chunk of came) this.pushHidden(chunk);
   }
 
   private flush(chunks: Uint8Array[]): void {

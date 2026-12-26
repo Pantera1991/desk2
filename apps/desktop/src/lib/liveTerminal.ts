@@ -17,7 +17,7 @@ import { LensTracker, type LensView } from "@/lib/lenses";
 import { openLink } from "@/lib/links";
 import { terminalTheme, themeById } from "@/lib/themes";
 import { FULL_SCROLLBACK, TerminalSurface, type PaneRestore } from "@/lib/terminalSurface";
-import { attachWebglRenderer, type WebglAddonLike } from "@/lib/terminalWebgl";
+import { attachWebglRenderer, webglToFree, type WebglAddonLike } from "@/lib/terminalWebgl";
 
 export interface LiveTerminalOptions {
   slug: string;
@@ -46,6 +46,8 @@ interface LiveTerminal {
   /** Size the PTY was last told; the same one is not sent again. */
   sentSize: string;
   recoverTimer: number | null;
+  /** When it was last on the screen, as a count of all such moments. */
+  shownAt: number;
   disposed: boolean;
   preview: boolean;
   dataSub: { dispose(): void } | null;
@@ -66,10 +68,13 @@ interface LiveTerminal {
 
 const lives = new Map<string, LiveTerminal>();
 const frames = new FrameQueue();
+let shows = 0;
 
 /**
  * WebKit and Chromium keep about 16 WebGL contexts in a page and each holds a GPU glyph atlas in VRAM.
- * Cap active WebGL terminals at 4 so WebKit.GPU stays lean; extra visible tiles fall back to the DOM renderer.
+ * Cap WebGL terminals at 4 so WebKit.GPU stays lean; extra visible tiles fall back to the DOM renderer.
+ * A hidden terminal keeps its context until a visible one needs it: giving it up makes xterm draw everything
+ * again with the DOM renderer, which froze the window for almost half a second on every switch.
  */
 const MAX_WEBGL = 4;
 
@@ -125,7 +130,14 @@ function dropWebgl(live: LiveTerminal): void {
 
 function ensureWebgl(live: LiveTerminal): void {
   if (live.disposed || !live.surface.isVisible || live.webgl) return;
-  if ([...lives.values()].filter((other) => other.webgl).length >= MAX_WEBGL) return;
+  const spare = webglToFree([...lives.values()], MAX_WEBGL);
+  if (spare === null) return;
+  if (spare) {
+    // Off the page nothing is measured, which is the slow part. Showing it again changes the cursor option,
+    // and xterm then forgets the widths it could not read here.
+    spare.term.element?.remove();
+    dropWebgl(spare);
+  }
   live.webgl = attachWebglRenderer(
     { loadAddon: (addon) => live.term.loadAddon(addon as WebglAddon) },
     WebglAddon,
@@ -239,8 +251,8 @@ function attachPty(live: LiveTerminal): void {
 function bindInput(live: LiveTerminal): void {
   live.term.attachCustomKeyEventHandler((e) => {
     if (e.isComposing) return true;
-    if (OPTION_KEYS.some(([id]) => matchesKeyEvent(e, id, live.keys)) || focusShortcutIndex(e) !== null) return false;
-    const data = terminalShortcutSequence(e);
+    if (OPTION_KEYS.some(([id]) => id !== "polish" && matchesKeyEvent(e, id, live.keys)) || focusShortcutIndex(e) !== null) return false;
+    const data = terminalShortcutSequence(e, live.keys);
     if (!data) return true;
     if (e.type === "keydown") {
       e.preventDefault();
@@ -305,6 +317,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     queued: false,
     sentSize: "",
     recoverTimer: null,
+    shownAt: 0,
     disposed: false,
     preview: !isTauriRuntime(),
     dataSub: null,
@@ -345,6 +358,8 @@ function setLook(live: LiveTerminal, themeId: string, fontSize: number): boolean
 export function acquireLiveTerminal(opts: LiveTerminalOptions): LiveTerminal {
   const existing = lives.get(opts.slug);
   if (existing && !existing.disposed) {
+    // A new font size is measured on the page.
+    if (existing.term.element && !existing.term.element.isConnected) parkingLot().appendChild(existing.term.element);
     setLook(existing, opts.themeId, opts.fontSize);
     return existing;
   }
@@ -425,7 +440,10 @@ function showLiveTerminal(live: LiveTerminal, host: HTMLElement): void {
   live.observer.observe(host);
 
   attachPty(live);
-  void live.surface.setVisible(document.visibilityState !== "hidden").then(() => {
+  const shown = live.surface.setVisible(document.visibilityState !== "hidden");
+  // Before the first frame, or the DOM renderer would draw it all once for nothing.
+  ensureWebgl(live);
+  void shown.then(() => {
     if (live.disposed || live.host !== host || live.mountGen !== gen) return;
     fitAndResize(live);
     if (live.focusWhenShown) focusLiveTerminal(live.slug);
@@ -445,7 +463,7 @@ export function parkLiveTerminal(slug: string): void {
   live.queued = false;
   live.mountGen += 1;
   frames.drop(slug);
-  dropWebgl(live);
+  live.shownAt = ++shows;
   void live.surface.setVisible(false);
   if (live.term.element) parkingLot().appendChild(live.term.element);
 }
@@ -500,7 +518,9 @@ export function disposeLiveTerminal(slug: string): void {
   live.inputs.abort();
   live.early.discard();
   programStatuses.forget(slug);
-  dropWebgl(live);
+  if (live.recoverTimer !== null) window.clearTimeout(live.recoverTimer);
+  // Goes with the terminal below. Alone it would first draw everything once more with the DOM renderer.
+  live.webgl = null;
   if (live.ptyId !== null) {
     void api.ptyClose(live.ptyId);
     live.ptyId = null;

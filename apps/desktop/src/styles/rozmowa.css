@@ -96,7 +96,7 @@
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
 .dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-2\.5) var(--space-3) var(--space-2); gap:var(--space-1\.5); border-radius:15px; background:color-mix(in oklab, var(--elevated-2) 88%, var(--fg) 5%); border:1px solid var(--hairline-strong); position:relative }
 .dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 26%,transparent) }
-.dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-body); padding:0; line-height:20px; min-height:36px; resize:none; outline:none }
+.dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-body); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
 .dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
 .dc-talk .composer[data-dictating="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 /* The whole width between the buttons; the oldest bars go out on the left. */
@@ -282,7 +282,7 @@
 .dc-talk.chat-tile { width:100%; height:100%; min-height:0; display:flex; flex-direction:column; --chat-w:100% }
 .dc-talk.chat-tile .content { width:calc(100% - 24px); max-width:740px }
 .dc-talk.chat-tile .composer { padding:var(--space-2) var(--space-3) var(--space-1\.5); gap:6px; border-radius:14px }
-.dc-talk.chat-tile .composer textarea { font-size:13px; line-height:19px; min-height:32px }
+.dc-talk.chat-tile .composer textarea { font-size:13px; line-height:19px; min-height:32px; height:auto; max-height:min(40vh,152px) }
 .dc-talk.chat-tile .say, .dc-talk.chat-tile .bubble.say { font-size:13px; line-height:1.52 }
 .se .se-chat.se-chat-host { overflow:hidden; display:flex; flex-direction:column; padding:0 }
 .se .chat-tile .chev { width:12px; height:12px }
@@ -552,6 +552,43 @@
 .dc-talk .live-inline-btn.is-end:hover {
   border-color: rgba(239, 68, 68, .55);
   color: #f87171;
+}
+
+/* The prompt is being improved (mockup accepted 2026-12-26): the ring of Live, calmer. */
+.dc-talk .composer textarea { transition:opacity .25s ease }
+.dc-talk .chat-appearance .composer[data-improving="true"],
+.dc-talk .chat-appearance .composer[data-improving="true"]:focus-within {
+  border-color: rgba(168, 85, 247, .6);
+  box-shadow: 0 0 0 1px rgba(168, 85, 247, .25), 0 0 22px rgba(168, 85, 247, .22);
+}
+.dc-talk .composer[data-improving="true"]::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(from var(--live-angle), #c084fc 0deg, #a855f7 95deg, transparent 165deg, #6366f1 235deg, #c084fc 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  animation: live-ring-spin 2.4s linear infinite;
+}
+.dc-talk .composer[data-improving="true"] textarea { opacity:.55 }
+.dc-talk .improving { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; color:color-mix(in oklab, #a855f7 62%, var(--fg)); font-size:12px; font-weight:500 }
+.dc-talk .improving i { flex:none; width:7px; height:7px; margin-left:4px; border-radius:50%; background:#a855f7; animation:improving-dot 1.4s ease-in-out infinite }
+@keyframes improving-dot { 50% { opacity:.35 } }
+.dc-talk .improving:not(:empty) { flex:none; max-width:60% }
+/* For these few seconds a narrow field gives the words the place of the effort and the third button, a tile that of the model. */
+@container conversations (max-width:600px) {
+  .dc-talk .composer[data-improving="true"] .ctools :is(.pm-tool, .eff) { display:none }
+}
+@container conversations (max-width:430px) {
+  .dc-talk .composer[data-improving="true"] .model-pick { display:none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dc-talk .composer[data-improving="true"]::before, .dc-talk .improving i { animation:none }
 }
 
 @keyframes live-ring-spin {

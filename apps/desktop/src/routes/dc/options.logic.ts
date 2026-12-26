@@ -67,7 +67,7 @@ function optionCombo(e) {
 
 const worksEverywhere = id => id === 'freefall' || id === 'dropdown';
 
-/** No application would get such a key any more. The function keys are there for this. */
+/** Nobody could type such a key any more. The function keys are there for this. */
 function isOneKey(combo) {
   const { meta, ctrl, alt, key } = parseCombo(combo);
   return !meta && !ctrl && !alt && !/^f\d+$/.test(key);
@@ -100,6 +100,7 @@ export class Component extends DCLogic {
     if (['⌘C','⌘V','⌘Z'].includes(combo) || /^⌘[1-9]$/.test(combo)) error = this.tr('{combo} jest zarezerwowany.', { combo });
     else if (taken >= 0) error = this.tr('{combo} jest już zajęty: {name}', { combo, name: this.tr(OPTION_KEYS[taken][1]) });
     else if (combo && worksEverywhere(id) && isOneKey(combo)) error = this.tr('Ten skrót działa w każdej aplikacji: dodaj klawisz ⌘, Ctrl lub Alt (⌥).');
+    else if (combo && id === 'polish' && isOneKey(combo)) error = this.tr('Ten skrót działa podczas pisania: dodaj klawisz ⌘, Ctrl lub Alt (⌥).');
     if (error) { this.setState({ invalid: index, keyError: error }); return; }
     Promise.resolve(this.props.actions.setKey(id, combo === initial ? null : combo))
       .catch((e) => this.setState({ invalid: index, keyError: String(e) }));

@@ -1,17 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquare, Terminal } from "lucide-react";
-import type { TileView } from "@/lib/tileChat";
+import { Bot, MessageSquare, Terminal } from "lucide-react";
+import type { NewSessionView } from "@/lib/newSessionView";
 import { useTr } from "@/dc/useTr";
 
 const GAP = 4;
 const EDGE = 8;
 
-/** Under "+" of a project: is the new session a chat or a terminal, and should "+" ask next time. */
-export function NewSessionMenu({ button, saved, onPick, onClose }: {
+/** Under "+" of a project: is the new session a chat, the CLI of the agent or a shell, and should "+" ask next time. */
+export function NewSessionMenu({ button, chat, saved, onPick, onClose }: {
   button: HTMLElement;
-  saved: TileView | null;
-  onPick: (view: TileView, remember: boolean) => void;
+  /** False when chats are turned off in Options. */
+  chat: boolean;
+  saved: NewSessionView | null;
+  onPick: (view: NewSessionView, remember: boolean) => void;
   onClose: () => void;
 }) {
   const tr = useTr();
@@ -29,8 +31,8 @@ export function NewSessionMenu({ button, saved, onPick, onClose }: {
       left: Math.max(EDGE, Math.min(from.right - width, window.innerWidth - width - EDGE)),
       top: below + height > window.innerHeight - EDGE ? Math.max(EDGE, from.top - GAP - height) : below,
     });
-    box.current!.querySelector<HTMLElement>(`[data-view="${saved ?? "chat"}"]`)?.focus();
-  }, [button, saved]);
+    box.current!.querySelector<HTMLElement>(`[data-view="${saved && (chat || saved !== "chat") ? saved : chat ? "chat" : "term"}"]`)?.focus();
+  }, [button, chat, saved]);
 
   useEffect(() => {
     const away = (e: Event) => { if (!(e.target instanceof Node && box.current?.contains(e.target))) close.current(); };
@@ -66,10 +68,15 @@ export function NewSessionMenu({ button, saved, onPick, onClose }: {
     <div ref={box} className="se-ctx-layer" style={at} role="dialog" aria-label={tr("Nowa sesja")} onKeyDown={onKeyDown}>
       <div className="se-ctx-menu">
         <div className="se-ctx-head"><span className="se-ctx-head-name">{tr("Nowa sesja")}</span></div>
-        <button type="button" className="se-ctx-item" data-view="chat" onClick={() => onPick("chat", remember)}>
-          <MessageSquare size={14} strokeWidth={1.8} className="se-ctx-ico" aria-hidden />{tr("Czat")}
-        </button>
+        {chat && (
+          <button type="button" className="se-ctx-item" data-view="chat" onClick={() => onPick("chat", remember)}>
+            <MessageSquare size={14} strokeWidth={1.8} className="se-ctx-ico" aria-hidden />{tr("Czat")}
+          </button>
+        )}
         <button type="button" className="se-ctx-item" data-view="term" onClick={() => onPick("term", remember)}>
+          <Bot size={14} strokeWidth={1.8} className="se-ctx-ico" aria-hidden />{tr("Czat CLI")}
+        </button>
+        <button type="button" className="se-ctx-item" data-view="shell" onClick={() => onPick("shell", remember)}>
           <Terminal size={14} strokeWidth={1.8} className="se-ctx-ico" aria-hidden />{tr("Terminal (CLI)")}
         </button>
         <div className="se-ctx-sep" role="separator" />

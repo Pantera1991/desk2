@@ -567,12 +567,6 @@ impl Config {
             Permission::Read if self.mcp.inspect => cmd.args(CLAUDE_READ_TOOLS),
             Permission::Read => cmd.args(CLAUDE_NO_TOOLS),
         };
-        if self.permission != Permission::Read {
-            let queue = crate::hooks::queue_settings(&crate::env::support_dir());
-            if queue.is_file() {
-                cmd.arg("--settings").arg(queue);
-            }
-        }
         if let Some(id) = resume.filter(|id| valid_session(id)) {
             cmd.arg(format!("--resume={id}"));
         }
@@ -586,6 +580,14 @@ impl Config {
         for name in &self.disabled_mcp{
             if self.agent==Agent::Claude{cmd.arg(format!("--disallowedTools=mcp__{name}__*"));}
             if self.agent==Agent::Codex{cmd.arg("-c").arg(format!("mcp_servers.{}.enabled=false",json!(name)));}
+        }
+    }
+
+    /// The queue of heavy work, for a conversation. A CLI started only for a question runs no hooks.
+    fn add_queue(&self, cmd: &mut Command, support: &Path) {
+        let queue = crate::hooks::queue_settings(support);
+        if self.agent == Agent::Claude && self.permission != Permission::Read && queue.is_file() {
+            cmd.arg("--settings").arg(queue);
         }
     }
 
@@ -1092,7 +1094,9 @@ impl Chat {
         } else {
             let paths: Vec<_> = images.iter().map(|file| file.path().to_owned()).collect();
             let mut cmd = self.config.command(self.session_id.as_deref(), &paths);
-            self.config.add_hub_mcp(&mut cmd, &crate::env::support_dir())?;
+            let support = crate::env::support_dir();
+            self.config.add_queue(&mut cmd, &support);
+            self.config.add_hub_mcp(&mut cmd, &support)?;
             if self.screen && agent == Agent::Claude && self.config.permission == Permission::Read {
                 cmd.args(["--system-prompt", SCREEN_SYSTEM]).env("MAX_THINKING_TOKENS", "0");
             }
@@ -2466,6 +2470,25 @@ mod tests {
         opener.join().unwrap();
         closer.join().unwrap();
         assert!(chats.get("a").is_err() && chats.get("b").is_ok());
+    }
+
+    #[test]
+    fn the_queue_of_heavy_work_goes_only_to_conversations_of_claude_with_tools() {
+        let support = tempfile::tempdir().unwrap();
+        let queue = crate::hooks::queue_settings(support.path());
+        let settings = |agent, mode| {
+            let c = config(agent, mode);
+            let mut cmd = c.command(None, &[]);
+            c.add_queue(&mut cmd, support.path());
+            let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            args.iter().position(|a| a == "--settings").map(|at| args[at + 1].clone())
+        };
+        assert_eq!(settings(Agent::Claude, Permission::Ask), None);
+        std::fs::create_dir_all(queue.parent().unwrap()).unwrap();
+        std::fs::write(&queue, "{}").unwrap();
+        assert_eq!(settings(Agent::Claude, Permission::Ask), Some(queue.to_string_lossy().into_owned()));
+        assert_eq!(settings(Agent::Claude, Permission::Read), None);
+        assert_eq!(settings(Agent::Codex, Permission::Ask), None);
     }
 
     #[test]

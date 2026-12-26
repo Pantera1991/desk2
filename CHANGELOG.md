@@ -17,9 +17,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Desk waits while the session works or asks, while the limit of the account is used up and while Desk is locked. A test that fails on the target branch too goes to you and not to the agent, and so does a change that was not made on this computer. A cancelled run, or one GitHub had no machine for, starts once more and costs no try.
   - Desk merges and pushes nothing by itself and does not change the permissions of the session. After "Done for today" the agent goes on, and what needs you waits for the morning. Needs `gh` that is signed in; without it, or without a network, nothing happens and no error is shown.
 - "New project" says when a folder of that name already exists and opens a session in it. A repository from GitHub whose folder is taken can be cloned beside it under another name. Before, both ended with "already exists".
+- "+" of a project has three choices: "Chat", "Chat CLI" (the agent in its own terminal) and "Terminal (CLI)", which now opens a plain shell. A remembered "Terminal" goes on opening the agent's CLI. With chats turned off the menu offers the other two.
+- Closing all sessions of a project, or its last one, also asks whether to take the project off the list. "End and remove from the list" does both at once; the folder on disk stays, and "Undo" brings it all back.
+- The question of ⌘⇧Q before closing a session or a project also has "Sleep": the agents stop, the sessions stay on the list and go on with their conversations once you wake them.
+- "Edit details" has 16 colors instead of 6, ordered by hue. Projects keep the color they have.
+- "Edit details" of a project also takes any color of your own, from the color picker or written as #RRGGBB, and one of 24 icons that the list of projects shows instead of the folder. An emptied color field gives back the earlier color. Closing a project and "Undo" keep both.
+- Arrow up in an empty message field of a chat brings a message back to be changed: the newest one that waits in the queue, or else the last one you sent. More arrows up go to older messages, arrow down to newer ones. A changed message goes out as a new one; the old one stays in the conversation. Its images and files come back with it.
+- The shortcut that improves the prompt can be changed in Options, Shortcuts. The new key works in chats and in terminals; ⌘G stays the default. Ctrl+G in a terminal belongs to Claude Code and goes on working there.
+- While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
+
+### Changed
+- ⌘Q puts the selected session to sleep at once, also one that works, instead of closing it. The next awake session gets the focus. ⌘⇧Q asks as before.
+- The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
 
 ### Fixed
+- The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
+- ⌘Enter (Ctrl+Enter on Windows and Linux) starts a new line in the message field of a chat, as Shift+Enter does. Before, it sent the message.
+- The message field of a chat grows with its text. Before, it stayed at two lines, so after "Improve prompt" only the end of the text could be seen. A very long text scrolls inside and starts from its beginning.
+- ⌘G improves the prompt in a chat too. Before, the message field of a chat knew only Ctrl+G.
+- Improving the prompt works in terminals with the current Claude Code again. It keeps the draft in a new folder, which Desk did not know, so a text editor opened instead.
+- Questions of agents in a tile of Sessions show their answers in full. Long descriptions ran out of the frame in one line.
+- When only one answer to an ordinary question cannot be taken back, only that one has to be held. Before, all of them had to be, and the description of a harmless answer stood above them as a warning.
+- The Claude that Desk starts only to read the commands or the context of a chat no longer gets the hooks of the queue of heavy work.
+- `pnpm check` passes on Node 26, whose own `localStorage` hid the one of the tests, and on a computer where Desk has written its queue settings.
+- A consent with a long command no longer pushes "Allow" and "Reject" out of its tile. The command scrolls inside the bar and the answers stay in sight, also in a small tile.
+- The right-click menu of a session closes that session. Before, it offered to remove and group the whole project.
+- Chats in tiles work without tmux. Before, Desk without tmux opened the CLI of the agent whenever you picked "Chat".
+- Without tmux, closing a session no longer holds up the other terminals, and a new shell does not wait for git.
+- A terminal with an agent no longer comes back empty when you switch to it. Desk restored the screen from before the agent started, and it stayed blank until the agent drew something.
+- Switching between terminals, and closing one, no longer freezes the window for up to half a second. A hidden terminal keeps its graphics context until another one needs it.
+- "Edit details" and "New group" open in the middle of the window again, not in its top left corner under the window buttons. "Edit details" shows the saved color, and saving only a new name no longer changes the color.
+- Switching sessions with ⌘1–9 shows the chosen one at once. Before, the tile could go on showing the previous session for up to 15 seconds.
+- "+" and "Chat" opens the chat from the first moment. Before, the tile could start with the agent's default view, or as the terminal of an older workflow with the same name, and show its CLI instead.
 - "New project" works before a projects folder was ever saved, also when it clones from GitHub. Desk now uses the folder it finds on the computer, such as `~/Projects`, and shows it in the window. Before, it showed one that might not exist and ended with "the parent folder does not exist".
+- ⌘A selects all the text of the field you write in, such as the message field of a chat. Before, it did nothing on macOS.
 
 ## [2.0.13] - 2026-12-25
 

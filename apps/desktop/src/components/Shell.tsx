@@ -544,7 +544,7 @@ function ShellInner() {
         ctx.setNewProjectOpen(false);
         setDlg({ kind: "quit" });
       } else if (id === "close" && ctx.activeSlug) {
-        askClose({ kind: "session", slug: ctx.activeSlug });
+        askClose({ kind: "session", slug: ctx.activeSlug, sleep: true });
       } else if (id === "kill" && ctx.activeSlug) {
         askClose({ kind: "session", slug: ctx.activeSlug, ask: true });
       }
@@ -676,6 +676,7 @@ function ShellInner() {
           sessions={desk.sessions}
           states={desk.states}
           colors={layout?.colors ?? {}}
+          projectColors={layout?.projectColors}
           autostart={layout?.autostart ?? []}
           agents={desk.agents}
           actions={actions}

@@ -141,6 +141,43 @@ describe("the questions above the message field", () => {
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
+  it("asks to hold only the answer that cannot be taken back, when the question itself is an ordinary one", async () => {
+    await show(request("mixed", [{ question: "Co ma zrobić strzałka?", header: "Strzałka", options: [
+      { label: "Przywołaj (Zalecane)", description: "Tekst wraca do pola." },
+      { label: "Zastąp", description: "Usuwa starą wiadomość." },
+    ] }]));
+    expect(host.querySelector(".question-risk")).toBeNull();
+    expect(host.querySelectorAll(".question-hold")).toHaveLength(1);
+    expect(host.textContent).toContain("Wybierz odpowiedź albo wpisz własną.");
+    expect(button("Przywołaj").textContent).toContain("Tekst wraca do pola.");
+    expect(button("Zastąp").textContent).toContain("Usuwa starą wiadomość.");
+    await click("Zastąp");
+    expect(pressed("Zastąp")).toBe("false");
+    await click("Przywołaj");
+    expect(pressed("Przywołaj")).toBe("true");
+    await wait(4000);
+    expect(onAnswer).toHaveBeenLastCalledWith("mixed", { "Co ma zrobić strzałka?": "Przywołaj (Zalecane)" });
+  });
+
+  it("never picks a recommended answer that has to be held", async () => {
+    const mixed = (question: string, first: string, second: string) => ({ question, options: [{ label: `${first} (Zalecane)` }, { label: second }] });
+    await show(request("bulk", [mixed("Co z plikiem?", "Usuń go", "Zostaw"), mixed("Jaki kolor?", "Szary", "Usuń tło"), mixed("Jaka czcionka?", "Inter", "Arial")]));
+    await click("Zaznacz polecane");
+    expect(pressed("Usuń go")).toBe("false");
+    expect(pressed("Szary")).toBe("true");
+    expect(pressed("Inter")).toBe("true");
+  });
+
+  it("asks to hold every yes to a question that is a consent, and says beside each what it does", async () => {
+    await show(request("many", [{ question: "Opublikować stronę?", header: "Zgoda", options: [
+      { label: "Całą", description: "wszystkie podstrony" }, { label: "Tylko start", description: "jedna podstrona" }, { label: "Nie teraz" },
+    ] }]));
+    expect(host.querySelectorAll(".question-hold")).toHaveLength(2);
+    expect(host.querySelector(".question-risk")!.textContent).toBe("Wychodzi na zewnątrz albo nie da się tego cofnąć.");
+    expect(button("Całą").textContent).toContain("wszystkie podstrony");
+    expect(button("Tylko start").textContent).toContain("jedna podstrona");
+  });
+
   it("lets a screen reader confirm with a second click", async () => {
     await show(consent("reader"));
     await act(async () => button("Opublikuj").click());

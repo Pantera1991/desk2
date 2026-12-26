@@ -902,8 +902,8 @@ fn list_sessions(app: State<App>, chats: State<chat::Chats>) -> Vec<tiles::Tile>
     app.tiles(&chats)
 }
 
-/// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q closes a
-/// tile and the menu is gone while docked. Not while locked.
+/// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
+/// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
 fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
@@ -3735,7 +3735,7 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            // No ⌘Q: that closes a tile (see mac_keys.rs).
+            // No ⌘Q: that puts a session to sleep (see mac_keys.rs).
             &MenuItem::with_id(app, "quit", "Quit desk", true, None::<&str>)?,
         ],
     )?;
