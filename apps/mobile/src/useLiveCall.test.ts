@@ -1254,6 +1254,10 @@ describe('the call the user starts', () => {
     onEvent!({ kind: 'listening' });
     view();
     expect(view().state.phase).toBe('listening');
+    // What a newer Desk says to the recognition of the phone is nothing to an app that does not know it.
+    const before = view().state;
+    for (const kind of ['ears_offer', 'ears_open', 'ears_close']) onEvent!({ kind, id: 1 });
+    expect(view().state).toEqual(before);
     onEvent!({ kind: 'final', text: 'Sprawdź logi' });
     view();
     expect(view().state.phase).toBe('thinking');

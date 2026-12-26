@@ -69,6 +69,26 @@ Komendy: otwarcie ekranów Desk, nowy projekt (otwarcie formularza, nie samodzie
 
 VAD i STT są lokalne. Niezwrócone do Desk wypowiedzi nie trafiają do webview, historii ani sieci. Hasło musi być na początku wypowiedzi, nie w środku rozmowy. Dla domyślnego hasła akceptujemy też dokładny token `hejdesk`, ponieważ taki wynik zwrócił lokalny model dla sprawdzonego WAV; nie ma dopasowania przybliżonego. Można powiedzieć samo hasło, a polecenie w kolejnym segmencie do 5 s; okno jest jednorazowe. Wyniki starego przechwytywania są odrzucane. Ustawienie z onboardingu ma ten sam klucz; zdarzenie `desk2:voice-wake-settings` jest walidowane i nie omija uprawnień mikrofonu.
 
+## Rozmowa telefoniczna: kto słucha i dokąd idzie dźwięk
+
+Kolejność jest w jednym miejscu, w `listener()` w `remote_audio/ears.rs`: Codex, gdy właściciel komputera go wybrał, potem telefon, na końcu model na komputerze.
+
+| Kto słucha | Kiedy | Dokąd idzie dźwięk |
+| --- | --- | --- |
+| Codex (ChatGPT) | wybrany na komputerze; wybór dochodzi razem z głosem ChatGPT | przez komputer do OpenAI |
+| Android, na urządzeniu | Android 13+ z pobranym językiem polskim | zostaje na telefonie |
+| Android, usługa mowy telefonu | Android 13+ bez pobranego polskiego | do dostawcy usługi, zwykle Google |
+| iPhone, na urządzeniu | gdy `supportsOnDeviceRecognition` dla polskiego | zostaje na telefonie |
+| iPhone, serwer | w pozostałych przypadkach | do Apple |
+| Whisper na komputerze | telefon nie umie, zgłosił błąd albo milczy 2,5 s | zostaje na komputerze |
+
+Dźwięk zawsze idzie też zaszyfrowany do Deska, bo to Desk wyznacza początek i koniec zdania i musi mieć go w zapasie.
+
+- Desk pyta zdarzeniem `ears_offer`. Telefon, który umie słuchać, odpowiada ramką `TAG_WORDS`. Starsza aplikacja pomija to zdarzenie, a starszy Desk go nie wysyła.
+- `ears_open` podaje numer zdania i ramkę, od której się zaczyna, `ears_close` jego koniec. Telefon odsyła słowa z tym numerem. Liczy się tylko pierwsza odpowiedź, a po przejęciu zdania przez komputer żadna.
+- Na telefonie robi to `PhoneEars` (Kotlin i Swift), z ramek, które `CallAudioEngine` i tak nagrywa.
+- Android dostaje dźwięk przez `EXTRA_AUDIO_SOURCE` w sesji odcinkowej (`EXTRA_SEGMENTED_SESSION`), żeby pauza w zdaniu go nie kończyła.
+
 ## Poza tym zakresem
 
 Whisper Tiny / Turbo i mały model rozmowy MLX zostały anulowane decyzją właściciela. Nie ma ich w katalogu Głos, również jako niedostępnych pozycji ani w podglądzie przeglądarkowym. Pozostają Parakeet i Reverb; gotowość na ekranie pochodzi wyłącznie z backendu. Natywny ekran nie pokazuje fikcyjnego przełącznika automatycznych pobrań, a etykieta TTS w schemacie odpowiada prawdziwemu silnikowi. Reguły „agent dzwoni” zostały wyłączone z tej paczki.

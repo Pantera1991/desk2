@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock);
-vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, View: 'View', Text: 'Text', Pressable: 'Pressable' }));
+vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: 'android' } }));
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('../components/NtfySettings', () => ({ NtfySettings: 'NtfySettings' }));
 vi.mock('../components/UpdateRow', () => ({ UpdateRow: 'UpdateRow' }));
@@ -42,5 +42,10 @@ describe('stopped notifications', () => {
     expect(button.label).toBe('Otwórz ustawienia telefonu');
     button.onPress();
     expect(onAllowNotices).toHaveBeenCalledTimes(1);
+  });
+  it('Options say where the sound of a call goes', () => {
+    const w = words('pl'), nothing = () => {};
+    const screen = SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing });
+    expect(all(screen, 'T').map((p) => p.children)).toContain(w.callWordsNote('Google'));
   });
 });

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import type { PhoneRights } from '@desk2/protocol';
 import { NtfySettings } from '../components/NtfySettings';
 import { UpdateRow } from '../components/UpdateRow';
@@ -102,6 +102,7 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, no
           {onAllowNotices ? <View style={{ flexDirection: 'row', paddingVertical: 8, paddingHorizontal: 14 }}><Button wrap label={w.openPhoneSettings} onPress={onAllowNotices} /></View> : null}
         </Group>
         {callReadiness}
+        <Group name={w.callWords}><T look="sm" muted style={{ paddingVertical: 11, paddingHorizontal: 14 }}>{w.callWordsNote(Platform.OS === 'ios' ? 'Apple' : 'Google')}</T></Group>
         {noticeOptions}
         {ntfy ? <View style={{ paddingTop: 10, paddingHorizontal: 16 }}><NtfySettings locale={locale} ntfy={ntfy} /></View> : null}
         <Group name={w.remote}><Row d={ICON.laptop} title={w.connectedComputer} note={computer} onPress={onRemote} /></Group>

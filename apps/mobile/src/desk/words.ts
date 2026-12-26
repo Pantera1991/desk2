@@ -203,6 +203,7 @@ const pl = {
     copyOutput: 'Kopiuj wynik', output: 'Wynik', noOutput: 'Tego wyniku nie ma już na komputerze.', outputCut: 'Pokazujemy tylko koniec wyniku.',
   },
 
+  callWords: 'Rozmowa na żywo', callWordsNote: (maker: string) => `Twoje słowa rozpoznaje telefon. Jeśli nie ma pobranego języka polskiego, wysyła dźwięk do swojej usługi mowy, zwykle do ${maker}. Gdy telefon tego nie umie, robi to komputer.`,
   privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
   demo: {
     open: 'Zobacz przykład bez komputera', name: 'Przykład', made: 'zmyślone dane', exit: 'Zakończ',
@@ -442,6 +443,7 @@ const en: Words = {
     copyOutput: 'Copy output', output: 'Output', noOutput: 'This output is no longer on the computer.', outputCut: 'Only the end of the output is shown.',
   },
 
+  callWords: 'Live call', callWordsNote: (maker: string) => `The phone recognizes your words. When Polish is not downloaded on it, it sends the sound to its speech service, usually to ${maker}. If the phone cannot do it, the computer does.`,
   privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',
   demo: {
     open: 'Try the demo without a computer', name: 'Demo', made: 'made-up data', exit: 'Exit',

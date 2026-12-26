@@ -20,7 +20,7 @@ Pod::Spec.new do |s|
   s.source_files = '*.{h,m,swift}'
   # Built by native/build-ios.sh (Rust staticlib for device + simulator).
   s.vendored_frameworks = 'DeskIroh.xcframework'
-  s.frameworks = 'SystemConfiguration', 'Security', 'CoreFoundation', 'Network', 'AVFoundation'
+  s.frameworks = 'SystemConfiguration', 'Security', 'CoreFoundation', 'Network', 'AVFoundation', 'Speech'
   s.libraries = 'resolv', 'c++'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

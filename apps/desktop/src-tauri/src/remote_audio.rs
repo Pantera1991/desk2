@@ -7,6 +7,9 @@
 //! Codec: self-contained 20 ms IMA ADPCM frames at 16 kHz mono (164 B / 20 ms = 65.6 kbps,
 //! 4x smaller than raw 16-bit PCM). Audio is never written to persistent storage or logged.
 
+#[cfg(feature = "voice")]
+mod ears;
+
 use crate::remote::{Core, now};
 use serde_json::json;
 use std::sync::{
@@ -38,6 +41,8 @@ pub const TAG_AUDIO_UP: u8 = 0x01;
 pub const TAG_BARGE_IN: u8 = 0x02;
 pub const TAG_MUTE: u8 = 0x03;
 pub const TAG_PING: u8 = 0x04;
+/// What the speech recognition of the phone says about a sentence, see `ears`.
+pub const TAG_WORDS: u8 = 0x05;
 
 // Server -> Client frame tags
 pub const TAG_AUDIO_DOWN: u8 = 0x11;
@@ -234,6 +239,12 @@ pub fn validate_inbound_frame(raw: &[u8]) -> Result<(u8, &[u8]), &'static str> {
         TAG_PING => {
             if payload.len() != 8 {
                 return Err("invalid ping payload");
+            }
+        }
+        #[cfg(feature = "voice")]
+        TAG_WORDS => {
+            if !ears::valid(payload) {
+                return Err("invalid words payload");
             }
         }
         _ => return Err("unknown audio frame tag"),
@@ -486,6 +497,9 @@ pub async fn serve_stream<R, W>(
         send_event(&out_tx, json!({ "kind": "listening" }));
     }
 
+    // Codex, once it can be chosen, takes over the stream before this point.
+    #[cfg(feature = "voice")]
+    let ears = Arc::new(ears::Ears::new(out_tx.clone(), false));
     let mut limiter = RateLimiter::new();
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
     let mut muted = false;
@@ -579,13 +593,18 @@ pub async fn serve_stream<R, W>(
                                 #[cfg(feature = "voice")]
                                 {
                                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+                                    ears.forget();
                                 }
                             }
                         }
+                        #[cfg(feature = "voice")]
+                        TAG_WORDS => ears.told(payload),
                         TAG_AUDIO_UP => {
                             if muted {
                                 continue;
                             }
+                            #[cfg(feature = "voice")]
+                            let frame_seq = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
                             let Ok(samples) = decode_adpcm_f32(&payload[4..]) else {
                                 break 'outer;
                             };
@@ -602,6 +621,7 @@ pub async fn serve_stream<R, W>(
                                         before_barge_in.pop_front();
                                     }
                                     before_barge_in.push_back(block);
+                                    ears.gap(before_barge_in.len());
                                     let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len() as f32).sqrt();
                                     if should_remote_barge_in(dur, rms, &mut barge_hot) {
                                         active_gen.fetch_add(1, Ordering::AcqRel);
@@ -617,17 +637,23 @@ pub async fn serve_stream<R, W>(
                                 barge_hot = 0;
                                 // The last two blocks came after the voice of Desk ended: an answer may have begun there.
                                 let after_voice = before_barge_in.len().saturating_sub(2);
+                                if !before_barge_in.is_empty() {
+                                    ears.gap(before_barge_in.len() - after_voice);
+                                }
                                 for block in before_barge_in.drain(..).skip(after_voice) {
                                     let _ = vad.push(block);
                                 }
                                 if turn_busy.load(Ordering::Acquire) {
+                                    ears.gap(0);
                                     continue;
                                 }
                                 let (_lvl, finished) = vad.push(block);
+                                let heard = ears.follow(vad.sentence(), finished.is_some(), pcm_accum.len(), frame_seq);
                                 if let Some(utterance) = finished {
                                     if turn_busy.swap(true, Ordering::AcqRel) {
                                         continue;
                                     }
+                                    let ears = ears.clone();
                                     let (c, p, cid, out, ag, ss, busy) = (
                                         core.clone(),
                                         peer.clone(),
@@ -638,7 +664,8 @@ pub async fn serve_stream<R, W>(
                                         turn_busy.clone(),
                                     );
                                     tokio::task::spawn_blocking(move || {
-                                        run_utterance_turn(&c, &p, &cid, epoch, utterance, &out, &ag, &ss);
+                                        let words = || ears.words(heard, || c.bridge().call_audio_transcribe(utterance));
+                                        run_utterance_turn(&c, &p, &cid, epoch, words, &out, &ag, &ss);
                                         busy.store(false, Ordering::Release);
                                     });
                                 }
@@ -668,7 +695,7 @@ fn run_utterance_turn(
     peer: &str,
     call_id: &str,
     epoch: u64,
-    utterance: Vec<f32>,
+    words: impl FnOnce() -> Result<String, String>,
     out_tx: &mpsc::Sender<OutFrame>,
     active_gen: &Arc<AtomicU32>,
     speaking_since: &Speaking,
@@ -676,7 +703,7 @@ fn run_utterance_turn(
     if !core.audio_stream_allowed(peer, call_id, epoch) {
         return;
     }
-    let text = match core.bridge().call_audio_transcribe(utterance) {
+    let text = match words() {
         Ok(t) => t.trim().to_string(),
         Err(_) => {
             send_event(out_tx, json!({ "kind": "fallback", "reason": "stt_unavailable" }));
