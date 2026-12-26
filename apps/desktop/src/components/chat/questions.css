@@ -3,8 +3,9 @@
 .dc-talk .composer-wrap:has(.questions-slot){flex:0 1 auto;min-height:0}
 .dc-talk .composer-wrap:has(.questions-slot)>*{flex:none}
 .dc-talk .composer-wrap:has(.questions-slot)>.queue{flex:0 1 auto;min-height:36px}
-.dc-talk .composer-wrap>.questions-slot{flex:0 1 auto;display:grid;grid-template-rows:1fr;min-height:48px;max-height:min(50vh,440px);margin-bottom:-6px;animation:questions-in .32s cubic-bezier(.05,.7,.1,1)}
-.dc-talk .composer-wrap>.questions-slot[data-leaving]{min-height:0;overflow:hidden;animation:questions-out .18s cubic-bezier(.3,0,.8,.15) forwards}
+.dc-talk .composer-wrap>.questions-slot{flex:0 1 auto;display:grid;grid-template-rows:1fr;min-height:48px;max-height:min(50vh,440px);margin-bottom:-6px;animation:questions-in var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1))}
+.dc-talk .composer-wrap>.questions-slot[data-leaving]{min-height:0;overflow:hidden;animation:questions-out var(--m-base, 200ms) var(--m-ease-exit, cubic-bezier(0.3, 0, 0.8, 0.15)) forwards}
+.dc-talk .composer-wrap>.questions-slot[data-instant]{animation:none}
 .dc-talk .composer-wrap>.questions-slot+.composer{border-top-left-radius:0;border-top-right-radius:0}
 @keyframes questions-in{from{grid-template-rows:0fr;min-height:0;transform:translateY(8px)}}
 @keyframes questions-out{to{grid-template-rows:0fr;opacity:0}}
@@ -34,7 +35,7 @@
 .question-risk svg{flex:none;margin-top:2px}
 .question-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .question-column{flex-direction:column;align-items:stretch;gap:4px}
-.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 16px;border-radius:18px;background:color-mix(in srgb,var(--fg) 8%,transparent);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color .14s ease}
+.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 16px;border-radius:18px;background:color-mix(in srgb,var(--fg) 8%,transparent);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color var(--m-fast, 140ms) ease}
 /* A tile of Sesje keeps the text of its buttons in one line (`.se button`); an answer has to be read whole. */
 .questions .question-option{min-width:0;max-width:100%;white-space:normal}
 .question-column .question-option{align-items:flex-start;border-radius:12px}

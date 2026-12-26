@@ -1,5 +1,6 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bookmark, Clock3, CornerDownRight, MessageCircleReply, Pencil, SendHorizontal, X } from "lucide-react";
+import { hasCssTransition, MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
 import type { MessageQueue, QueuedMessage, QueueMode } from "@/lib/messageQueue";
 import { useT } from "@/state/prefs";
 import { RichMarkdown } from "./RichMarkdown";
@@ -12,6 +13,11 @@ const MODES: { mode: QueueMode; label: "queue.now" | "queue.during" | "queue.aft
   { mode: "later", label: "queue.later", icon: Bookmark },
 ];
 
+interface LeavingEntry {
+  item: QueuedMessage;
+  toChat: boolean;
+}
+
 /** Messages written while the agent works, above the composer: the owner picks what happens with each one. */
 export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   queue: MessageQueue;
@@ -21,9 +27,88 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   onEdit: (m: QueuedMessage) => void;
 }) {
   const t = useT();
-  const items = useSyncExternalStore(queue.subscribe, () => queue.list(threadId));
+  const motionActive = useChatMotionActive(threadId);
+  const items = useSyncExternalStore(queue.subscribe, () => queue.list(threadId), () => queue.list(threadId));
   const [showLater, setShowLater] = useState(false);
-  if (!items.length) return null;
+  const [leaving, setLeaving] = useState<LeavingEntry[]>([]);
+  const listRef = useRef<HTMLUListElement>(null);
+  const prevTopsRef = useRef<Map<string, number>>(new Map());
+  const prevItemsRef = useRef<{ threadId: string; items: QueuedMessage[] }>({ threadId, items });
+  const manualDropRef = useRef<Set<string>>(new Set());
+  // Remember which item ids existed on mount vs entered live so old conversations never replay entrances.
+  const seenRef = useRef<{ threadId: string; seen: Set<string>; entered: Set<string> } | null>(null);
+  if (!seenRef.current || seenRef.current.threadId !== threadId) {
+    seenRef.current = { threadId, seen: new Set(items.map((m) => m.id)), entered: new Set() };
+  } else {
+    for (const m of items) {
+      if (!seenRef.current.seen.has(m.id)) {
+        seenRef.current.seen.add(m.id);
+        if (motionActive) seenRef.current.entered.add(m.id);
+      }
+    }
+  }
+
+  // Smoothly animate items leaving the queue (either removed or moving up into the conversation).
+  useEffect(() => {
+    const prev = prevItemsRef.current;
+    prevItemsRef.current = { threadId, items };
+    if (prev.threadId !== threadId) {
+      setLeaving([]);
+      prevTopsRef.current.clear();
+      manualDropRef.current.clear();
+      return;
+    }
+    const nextIds = new Set(items.map((m) => m.id));
+    const gone = prev.items.filter((m) => m.mode !== "later" && !nextIds.has(m.id));
+    if (!gone.length) return;
+    const canAnimate = motionActive && hasCssTransition(listRef.current);
+    if (!canAnimate) {
+      for (const m of gone) manualDropRef.current.delete(m.id);
+      return;
+    }
+    const entries: LeavingEntry[] = gone.map((item) => {
+      const manual = manualDropRef.current.delete(item.id);
+      return { item, toChat: !manual };
+    });
+    setLeaving((cur) => [...cur, ...entries]);
+    const goneIds = new Set(entries.map((e) => e.item.id));
+    const timer = window.setTimeout(() => {
+      setLeaving((cur) => cur.filter((e) => !goneIds.has(e.item.id)));
+    }, MOTION_MS.base);
+    return () => window.clearTimeout(timer);
+  }, [items, motionActive, threadId]);
+
+  // Lightweight FLIP for smooth reorder / mode changes (pure transform, never touches layout).
+  useLayoutEffect(() => {
+    const ul = listRef.current;
+    if (!ul) {
+      prevTopsRef.current.clear();
+      return;
+    }
+    const nextTops = new Map<string, number>();
+    const rows = ul.querySelectorAll<HTMLElement>(":scope > li[data-qid]");
+    for (const el of rows) {
+      const qid = el.dataset.qid;
+      if (!qid) continue;
+      const top = el.getBoundingClientRect().top;
+      nextTops.set(qid, top);
+      const oldTop = prevTopsRef.current.get(qid);
+      if (motionActive && oldTop !== undefined) {
+        const dy = oldTop - top;
+        if (Math.abs(dy) >= 1 && Math.abs(dy) < 400) {
+          el.style.transition = "none";
+          el.style.transform = `translateY(${dy}px)`;
+          requestAnimationFrame(() => {
+            el.style.transition = `transform var(--m-base, ${MOTION_MS.base}ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1))`;
+            el.style.transform = "";
+          });
+        }
+      }
+    }
+    prevTopsRef.current = nextTops;
+  }, [items, motionActive, showLater]);
+
+  if (!items.length && !leaving.length) return null;
   const later = items.filter((m) => m.mode === "later");
   const active = items.filter((m) => m.mode !== "later");
   const row = (m: QueuedMessage) => (
@@ -32,15 +117,49 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
       m={m}
       root={root}
       busy={busy}
+      enter={seenRef.current!.entered.has(m.id)}
       onMode={(mode) => void queue.setMode(threadId, m.id, mode)}
       onSend={() => queue.sendNow(threadId, m.id)}
-      onEdit={() => void queue.release(threadId, m.id).then((free) => { if (free && queue.take(threadId, m.id)) onEdit(m); })}
-      onRemove={() => void queue.release(threadId, m.id).then((free) => { if (free) queue.take(threadId, m.id); })}
+      onEdit={() => {
+        manualDropRef.current.add(m.id);
+        void queue.release(threadId, m.id).then((free) => {
+          if (free && queue.take(threadId, m.id)) onEdit(m);
+          else manualDropRef.current.delete(m.id);
+        });
+      }}
+      onRemove={() => {
+        manualDropRef.current.add(m.id);
+        void queue.release(threadId, m.id).then((free) => {
+          if (free) queue.take(threadId, m.id);
+          else manualDropRef.current.delete(m.id);
+        });
+      }}
     />
   );
   return (
     <section className="queue" aria-label={t("queue.title")}>
-      {active.length > 0 && <ul>{active.map(row)}</ul>}
+      {(active.length > 0 || leaving.length > 0) && (
+        <ul ref={listRef} className="queue-list">
+          {active.map(row)}
+          {leaving.map(({ item, toChat }) => (
+            <li
+              key={`leaving-${item.id}`}
+              className="queue-slot is-leaving"
+              data-to-chat={toChat ? "true" : undefined}
+              aria-hidden="true"
+              inert
+            >
+              <div className="queue-slot-in">
+                <div className="queue-item" data-mode={item.mode} data-state={item.state}>
+                  <div className="queue-head">
+                    <p className="queue-text">{item.text || item.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ")}</p>
+                  </div>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {active.some((m) => m.mode === "now" && m.state !== "failed") && <p className="queue-note muted">{t("queue.joins")}</p>}
       {later.length > 0 && (
         <>
@@ -54,10 +173,11 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   );
 }
 
-function QueueItem({ m, root, busy, onMode, onSend, onEdit, onRemove }: {
+function QueueItem({ m, root, busy, enter, onMode, onSend, onEdit, onRemove }: {
   m: QueuedMessage;
   root: string;
   busy: boolean;
+  enter: boolean;
   onMode: (mode: QueueMode) => void;
   onSend: () => void;
   onEdit: () => void;
@@ -67,7 +187,7 @@ function QueueItem({ m, root, busy, onMode, onSend, onEdit, onRemove }: {
   const answering = m.state === "running";
   const answered = m.state === "done";
   return (
-    <li className="queue-item" data-mode={m.mode} data-state={m.state}>
+    <li className={enter ? "queue-item is-enter" : "queue-item"} data-qid={m.id} data-mode={m.mode} data-state={m.state}>
       <div className="queue-head">
         <p className="queue-text" title={m.text}>{m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ")}</p>
         {!answering && !answered && <button type="button" className="icon-btn" title={t("queue.edit")} aria-label={t("queue.edit")} onClick={onEdit}><Pencil size={13} /></button>}
