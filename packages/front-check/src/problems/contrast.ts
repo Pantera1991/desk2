@@ -43,7 +43,8 @@ const recolors = ({ style }: PageNode) =>
 /** Paints one element's background under what is already there. Null: nobody knows what comes out. */
 function lay(spots: Spot[], node: PageNode): Spot[] | null {
   const { style } = node;
-  if (recolors(node)) return null;
+  // What is drawn under a text in the middle of a drawing cannot be read from styles.
+  if (recolors(node) || node.tag === "svg") return null;
   let next = spots;
   if (style.backgroundImage !== "none" && !besideText(node)) {
     if (style.backgroundClip === "text") return null;

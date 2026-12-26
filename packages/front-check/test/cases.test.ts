@@ -12,7 +12,7 @@ describe.skipIf(!chromePath)("test pages in a real Chrome", () => {
     browser = await openBrowser();
     page = await browser.newPage();
   }, 60_000);
-  afterAll(() => browser?.close());
+  afterAll(() => browser?.close(), 60_000);
 
   for (const c of [...bad, ...good]) {
     test(c.id, async () => {
@@ -24,7 +24,9 @@ describe.skipIf(!chromePath)("test pages in a real Chrome", () => {
       if (c.at) expect(`${report.problems[0].element?.selector} ${report.problems[0].element?.text}`).toContain(c.at);
       for (const p of report.problems) {
         expect(p.key).not.toBe("");
-        expect(p.say.pl).not.toMatch(/undefined|NaN(?!”)|\{/);
+        // The sentence itself has no holes; what it quotes from the page may have them.
+        expect(p.say.pl.replace(/„[^”]*”/g, "")).not.toMatch(/undefined|NaN|\{/);
+        expect(p.say.en.replace(/“[^”]*”/g, "")).not.toMatch(/undefined|NaN|\{/);
       }
     });
   }

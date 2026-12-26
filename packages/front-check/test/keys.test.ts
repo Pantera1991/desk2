@@ -10,7 +10,7 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
     browser = await openBrowser();
     page = await browser.newPage();
   }, 60_000);
-  afterAll(() => browser?.close());
+  afterAll(() => browser?.close(), 60_000);
 
   const look = async (html: string, width = 1000) => {
     await openCase(page, { id: "keys", html, width, expect: [] });

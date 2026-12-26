@@ -289,11 +289,12 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         if (tag === "iframe") readFrame(el as HTMLIFrameElement, node);
       }
       if (isControl(node)) controls.push(node);
+      if (tag === "svg") readDrawing(el, node);
       if (LEAF.has(tag) || tag === "iframe" || style.contentVisibility === "hidden") return;
 
       if (node.shown) readText(node, el.shadowRoot ?? el);
 
-      const contains = style.transform !== "none" || style.translate !== "none" || style.filter !== "none" || style.contain.includes("paint") || style.willChange.includes("transform");
+      const contains = style.transform !== "none" || style.translate !== "none" || style.filter !== "none" || style.contain.includes("paint") || style.willChange.includes("transform") || tag === "foreignObject";
       const forAbsolute = position !== "static" || contains ? node.inside : absolute;
       const forFixed = contains ? node.inside : fixed;
       const visitAll = (list: Iterable<Element>) => {
@@ -308,6 +309,18 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         const given = slot.assignedElements();
         visitAll(given.length ? given : slot.assignedNodes().length ? [] : slot.children);
       } else visitAll(el.children);
+    }
+
+    /** Diagrams and maps often hold ordinary HTML in the middle of a drawing. */
+    function readDrawing(svg: Element, node: PageNode): void {
+      for (const part of svg.getElementsByTagName("foreignObject")) {
+        // One inside another was read together with it.
+        if (byElement.has(part)) continue;
+        const scale = (part as SVGForeignObjectElement).getScreenCTM();
+        if (!scale || Math.abs(scale.a - 1) > 0.01 || Math.abs(scale.b) > 0.01 || Math.abs(scale.d - 1) > 0.01) node.twisted = true;
+        for (const one of moving) if (svg.contains(one) && one.contains(part)) node.moving = true;
+        visit(part, node, node.inside, node.inside, node.inside);
+      }
     }
 
     function readText(node: PageNode, from: ParentNode): void {
