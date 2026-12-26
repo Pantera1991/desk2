@@ -50,7 +50,7 @@ export function find(name) {
     if (text) changed = short(text);
   }
   const code = sha.slice(0, 12) + (changed && `+${changed}`);
-  return { name: here ? (changed ? "pliki robocze" : "HEAD") : name, sha, changed, code, page: `${code}-${harness(/^(page\/|vite\.config\.mjs$)/)}`, key: `${code}-${harness(/^(page\/|scenes\/|vite\.config\.mjs$|lib\/shoot\.mjs$)/)}`, title: git("log", "-1", "--format=%s", sha) };
+  return { name: here ? (changed ? "pliki robocze" : "HEAD") : name, sha, changed, code, page: `${code}-${harness(/^(page\/(?!still\.js)|vite\.config\.mjs$)/)}`, key: `${code}-${harness(/^(page\/|scenes\/|vite\.config\.mjs$|lib\/shoot\.mjs$)/)}`, title: git("log", "-1", "--format=%s", sha) };
 }
 
 const vite = (app, out) => run(process.execPath, [path.join(app, "node_modules/vite/bin/vite.js"), "build", "--config", "screens/vite.config.mjs"], { cwd: app, env: { ...process.env, SCREENS_OUT: out }, maxBuffer: 1 << 26 });

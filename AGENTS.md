@@ -31,4 +31,5 @@ Once before a merge or a release, run `pnpm check --full`: everything, also the 
 - `NOT RUN` in the summary is a check that this computer cannot do, not one that passed. Say so in your report.
 - Many sessions share the owner's Mac, so with `--full` the types, interface tests and web build go to a fresh Linux machine on Google Colab when `~/.local/bin/colab-test` exists. It gets the working copy with uncommitted changes, without ignored and `.env` files. Run it in the background and keep working. Rust stays on the Mac, and `--local` keeps everything here.
 - Exit code 124 from Colab is the time limit and 125 is a Colab problem, not a failed test. On 125 the command runs the tests here with two workers by itself. Repeat a failure that looks specific to Linux locally before you change code.
+- After a change that a person can see, run `pnpm screens:diff <the commit you started from>`. It shows every screen that looks different now, also the ones you did not mean to change. `docs/SCREENS.md` describes it.
 - In a test, wait for an event or a condition, never for a fixed time. When the code under test waits by itself, give it a shorter wait or a clock of the test.

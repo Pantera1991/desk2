@@ -96,5 +96,5 @@ export const PROOFS = {
   "w toku": proof("running", [check("test", "running", { finishedAtMs: null, durationMs: 0 }), check("typecheck", "queued", { finishedAtMs: null, durationMs: 0 })]),
   "nieaktualne": proof("stale", [check("test", "passed"), check("typecheck", "passed")]),
   "czeka na potwierdzenie": proof("notRun", null, { needsConfirmation: true, confirmed: [] }),
-  "ze zmienionymi testami": proof("passed", [check("test", "passed")], { testAudit: { baseRef: "main", warnings: [{ path: "tests/filter.test.ts", kind: "disabled", detail: "test.skip" }, { path: "tests/old.test.ts", kind: "deleted", detail: "" }] } }),
+  "ze zmienionymi testami": proof("passed", [check("test", "passed")], { testAudit: { baseRef: "main", warnings: [{ path: "tests/filter.test.ts", kind: "disabled", detail: "test.skip" }, { path: "tests/old.test.ts", kind: "deleted", detail: "2 testy" }] } }),
 };

@@ -12,8 +12,9 @@ export async function serve(dir) {
   const files = new Map();
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (name === "/blank") { res.writeHead(200, { "content-type": "text/html" }).end("<!doctype html>"); return; }
     const file = path.join(dir, path.normalize(name));
-    if (!file.startsWith(dir)) { res.writeHead(403).end(); return; }
+    if (!file.startsWith(dir + path.sep)) { res.writeHead(403).end(); return; }
     let body = files.get(file);
     if (body === undefined) {
       try { body = fs.readFileSync(file); } catch { body = null; }

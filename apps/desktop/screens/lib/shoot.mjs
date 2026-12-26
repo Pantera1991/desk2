@@ -12,6 +12,8 @@ const STILL = path.join(HERE, "../page/still.js");
 export const SIZES = { narrow: [900, 700], normal: [1440, 900], wide: [1920, 1080] };
 export const THEMES = { dark: "obsidian", light: "light" };
 export const LANGS = ["pl", "en"];
+/** What the steps of a scene run in. */
+const HOME = { size: "normal", lang: "pl", theme: "dark" };
 /** The tallest picture of a long page. */
 const TALLEST = 5000;
 /** How long one scene may take, in ms. */
@@ -33,18 +35,19 @@ export async function openBrowser(kind = "chrome") {
 /**
  * What a state is photographed in: six of the twelve combinations. Every width still meets both languages and both
  * themes, and every language both themes, so only a fault that needs three of them at once waits for `--full`.
- * In this order one picture leads to the next with the least to lay out again.
+ * The combination that the steps run in comes last. The first picture of a page that has just opened can keep the edges
+ * of an earlier frame; a change of the colours draws everything anew.
  */
 export const usualVariants = () => [
-  { size: "normal", lang: "pl", theme: "dark" }, { size: "normal", lang: "en", theme: "light" },
-  { size: "wide", lang: "en", theme: "light" }, { size: "wide", lang: "pl", theme: "dark" },
-  { size: "narrow", lang: "pl", theme: "light" }, { size: "narrow", lang: "en", theme: "dark" },
+  { size: "normal", lang: "en", theme: "light" }, { size: "wide", lang: "en", theme: "light" },
+  { size: "wide", lang: "pl", theme: "dark" }, { size: "narrow", lang: "pl", theme: "light" },
+  { size: "narrow", lang: "en", theme: "dark" }, HOME,
 ];
-export const allVariants = () => Object.keys(SIZES).flatMap((size) => LANGS.flatMap((lang) => Object.keys(THEMES).map((theme) => ({ size, lang, theme }))));
+/** Every combination that a state can be photographed in. */
+export const allVariants = () => ["wide", "narrow", "normal"].flatMap((size) => ["en", "pl"].flatMap((lang) => ["light", "dark"].map((theme) => ({ size, lang, theme }))));
 export const variantName = (v) => `${v.size}-${v.lang}-${v.theme}`;
-const HOME = { size: "normal", lang: "pl", theme: "dark" };
 
-/** What a scene can do. Steps run in Polish, in the dark theme, in a window of the usual size. */
+/** What a scene can do. */
 class Stage {
   constructor(page, cdp, url, out) { Object.assign(this, { page, cdp, url, out, now: { ...HOME }, number: 0, hovered: null }); }
 
@@ -210,6 +213,9 @@ export async function shoot({ dir, scenes, pages = 4, variants = usualVariants()
   };
   const server = await serve(dir);
   const browser = await openBrowser(kind);
+  let closed = false;
+  const gone = () => new Error("przeglądarka zamknęła się w trakcie (ktoś ją zatrzymał albo zabrakło pamięci); uruchom jeszcze raz");
+  browser.on("disconnected", () => { closed = true; });
   const times = [];
   try {
     // The long ones first, so no page ends up alone with one of them.
@@ -228,14 +234,19 @@ export async function shoot({ dir, scenes, pages = 4, variants = usualVariants()
         try {
           await inTime(scene, stage);
         } catch (e) {
+          // Without a browser every other scene would fail as well, and the list of them would say nothing.
+          if (closed) throw gone();
           problems.push({ scene: scene.id, text: String(e?.message ?? e).split("\n")[0] });
           // What the scene left half done must not reach the next one.
-          await stage.page.close().catch(() => {});
+          // The new page comes first: a window without pages closes.
+          const old = stage.page;
           stage = await enter();
+          await old.close().catch(() => {});
         }
         const spent = performance.now() - t;
         times.push({ scene: scene.id, ms: Math.round(spent), pictures: stage.taken });
       }
+      if (closed) throw gone();
       await context.close();
     }));
   } finally {

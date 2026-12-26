@@ -66,7 +66,7 @@ export async function inBrowser(dir, jobs, work, pages = 4) {
     const queue = [...jobs];
     await Promise.all(Array.from({ length: Math.min(pages, queue.length) }, async () => {
       const page = await browser.newPage();
-      await page.goto(`${server.url}/`);
+      await page.goto(`${server.url}/blank`);
       for (let job = queue.shift(); job; job = queue.shift()) await work(page, job);
     }));
   } finally {

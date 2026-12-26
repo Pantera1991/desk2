@@ -7,4 +7,6 @@
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
   caret-color: transparent !important;
+  /* It keeps what was drawn at an earlier size, so the picture would depend on what the page did before. */
+  will-change: auto !important;
 }

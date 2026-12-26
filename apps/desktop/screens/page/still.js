@@ -108,17 +108,28 @@
   window.addEventListener("error", (e) => { if (!/ResizeObserver loop/.test(e.message)) errors.push(`${e.message} (${e.filename}:${e.lineno})`); });
   window.addEventListener("unhandledrejection", (e) => errors.push(`unhandled: ${String(e.reason?.stack ?? e.reason)}`));
 
-  /** The page does all it has to do within `ms` of its own time, and then stands. */
+  const ROUNDS = 12;
+  const ROUND = 32;
+  /**
+   * The page does all it has to do within `ms` of its own time, and then stands. How many rounds that takes depends on
+   * how busy the computer is, so the clock always ends at the same moment: a counter on the screen shows the same second.
+   */
   const settle = async (ms = 600) => {
     await turns(4);
     await advance(ms);
-    for (let round = 0; round < 12; round++) {
+    const end = now + ROUNDS * ROUND;
+    for (let round = 0; round < ROUNDS; round++) {
       const before = changes;
       await loaded();
       await frame(); // sizes are measured (ResizeObserver) only when a frame is drawn
       await turns(3);
-      await advance(32);
+      await advance(ROUND);
       if (changes === before) break;
+    }
+    if (now < end) {
+      const before = changes;
+      await advance(end - now);
+      if (changes !== before) { await frame(); await turns(3); }
     }
   };
 
