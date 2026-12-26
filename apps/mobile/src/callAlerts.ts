@@ -2,6 +2,15 @@ import { requireOptionalNativeModule } from 'expo';
 import { Platform, Vibration } from 'react-native';
 import type { CallSettingTarget, NativeCallReadiness } from './callReadiness';
 
+export type CallAudioRouteKind = 'earpiece' | 'headset' | 'bluetooth' | 'speaker' | 'unknown';
+
+export interface CallAudioRouteResult {
+  active: boolean;
+  route: CallAudioRouteKind;
+  /** True when output is actually loudspeaker OR the earpiece/headset route could not be confirmed. */
+  loudspeaker: boolean;
+}
+
 export interface CallAlerts {
   startRing(): Promise<void>;
   stopRing(): Promise<void>;
@@ -21,8 +30,16 @@ export interface CallAlerts {
   reportIncomingCall?(id: string, title: string, body: string): Promise<string>;
   /** iOS only: dismisses an active native CallKit call. */
   endNativeCall?(id: string): Promise<void>;
-  /** Android: switches AudioManager between earpiece/headset/Bluetooth and loudspeaker during a call. */
-  setCallAudioRoute?(active: boolean, speaker: boolean): Promise<void>;
+  /** Android: switches AudioManager between earpiece/headset/Bluetooth and loudspeaker during a call, returning the real active route. */
+  setCallAudioRoute?(active: boolean, speaker: boolean): Promise<CallAudioRouteResult | void>;
+  /** Android: speaks a call chunk via TextToSpeech configured with USAGE_VOICE_COMMUNICATION + CONTENT_TYPE_SPEECH. */
+  speakCall?(id: string, text: string, language: string): Promise<void>;
+  /** Android: stops active call speech and clears queued utterances. */
+  stopCallSpeech?(): Promise<void>;
+  /** Android: lists installed TTS voices from the call TextToSpeech engine. */
+  getCallSpeechVoices?(): Promise<Array<{ language?: string }>>;
+  /** Expo module event subscription (`onCallSpeechDone`, `onCallSpeechStopped`, `onCallSpeechError`, `onCallAudioRouteChanged`). */
+  addListener?(event: string, listener: (payload: any) => void): { remove(): void };
 }
 /** Optional in Expo Go; native release builds autolink modules/desk-calls. */
 export function loadCallAlerts(): CallAlerts | null {

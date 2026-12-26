@@ -2,6 +2,7 @@
 // and the platform voice for the reply (expo-speech), both in the language of the app. Kept behind a small
 // interface so the call hook and its logic never touch the native modules directly.
 import { Platform } from 'react-native';
+import type { CallAlerts } from './callAlerts';
 
 export const CALL_LANG = 'pl-PL';
 /** The language to hear and to speak for the language of the app. */
@@ -325,6 +326,63 @@ export function createCallVoice(
   };
 }
 
+/**
+ * Adapts Android's `DeskCalls` module (`USAGE_VOICE_COMMUNICATION` + `CONTENT_TYPE_SPEECH`
+ * TextToSpeech) to the `expo-speech` surface consumed by `createCallVoice`, preserving chunk
+ * queueing, language selection, `stop()`, `onDone`, error reasons, and timeouts.
+ */
+export function createAndroidCallSpeechAdapter(
+  alerts: Pick<CallAlerts, 'speakCall' | 'stopCallSpeech' | 'getCallSpeechVoices' | 'addListener'>,
+): Pick<typeof import('expo-speech'), 'speak' | 'stop'> & {
+  getAvailableVoicesAsync?: () => Promise<Array<{ language?: string }>>;
+} {
+  type Callbacks = { onDone?: () => void; onStopped?: () => void; onError?: (err: Error) => void };
+  let seq = 0;
+  let subscribed = false;
+  const inflight = new Map<string, Callbacks>();
+
+  const take = (payload: { id?: string } | undefined): Callbacks | undefined => {
+    const id = payload?.id;
+    if (!id) return undefined;
+    const cb = inflight.get(id);
+    if (cb) inflight.delete(id);
+    return cb;
+  };
+
+  const ensureSubscribed = () => {
+    if (subscribed || !alerts.addListener) return;
+    subscribed = true;
+    alerts.addListener('onCallSpeechDone', (p) => take(p)?.onDone?.());
+    alerts.addListener('onCallSpeechStopped', (p) => take(p)?.onStopped?.());
+    alerts.addListener('onCallSpeechError', (p) => take(p)?.onError?.(new Error('call speech error')));
+  };
+
+  return {
+    speak(text, options) {
+      ensureSubscribed();
+      const id = `desk-call-tts-${++seq}`;
+      const cb: Callbacks = {
+        onDone: options?.onDone,
+        onStopped: options?.onStopped,
+        onError: options?.onError,
+      };
+      inflight.set(id, cb);
+      const lang = options?.language ?? 'pl';
+      void Promise.resolve(alerts.speakCall?.(id, text, lang)).catch((e) => {
+        const active = take({ id });
+        active?.onError?.(e instanceof Error ? e : new Error(String(e)));
+      });
+    },
+    async stop() {
+      inflight.clear();
+      await alerts.stopCallSpeech?.();
+    },
+    getAvailableVoicesAsync: alerts.getCallSpeechVoices
+      ? () => alerts.getCallSpeechVoices!()
+      : undefined,
+  };
+}
+
 /** Null when the native modules are not in this build (the demo keeps working). */
 export function loadCallVoice(): CallVoice | null {
   let Recognition: typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule;
@@ -337,5 +395,12 @@ export function loadCallVoice(): CallVoice | null {
     return null;
   }
   if (!Recognition || !Speech) return null;
+  if (Platform.OS === 'android') {
+    const { loadCallAlerts } = require('./callAlerts') as typeof import('./callAlerts');
+    const alerts = loadCallAlerts();
+    if (alerts?.speakCall && alerts.stopCallSpeech && alerts.addListener) {
+      return createCallVoice(Recognition, createAndroidCallSpeechAdapter(alerts));
+    }
+  }
   return createCallVoice(Recognition, Speech);
 }

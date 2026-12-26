@@ -665,6 +665,8 @@ impl remote::Bridge for AppBridge {
         if let Some(voice) = self.call_audio_ready() {
             caps.push("audio".into());
             caps.push(voice.into());
+        } else {
+            caps.push("reverb_missing".into());
         }
         caps
     }

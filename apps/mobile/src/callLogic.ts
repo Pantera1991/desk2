@@ -62,13 +62,15 @@ export interface CallState {
   streaming: boolean;
   /** Id of the in-progress agent line being updated by streaming `progress` updates. */
   streamLineId: string | null;
+  /** Quiet one-line hint when the desktop's Desk is too old for live audio (`old_desk`). */
+  voiceNotice: 'old_desk' | null;
 }
 
 export type CallEvent =
   | { type: 'ring'; ring: PendingRing | null }
   | { type: 'ring_gone'; id: string }
   | { type: 'answer' }
-  | { type: 'connected'; callId: string; greeting: string | null; can?: string[] }
+  | { type: 'connected'; callId: string; greeting: string | null; can?: string[]; voiceNotice?: 'old_desk' | null }
   | { type: 'heard'; text: string; typed?: boolean }
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
@@ -96,7 +98,7 @@ export function initialCallState(): CallState {
   return {
     phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null,
     failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0,
-    can: [], activity: null, streaming: false, streamLineId: null,
+    can: [], activity: null, streaming: false, streamLineId: null, voiceNotice: null,
   };
 }
 
@@ -131,7 +133,16 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'connected': {
       if (s.phase !== 'connecting') return s;
       const greeting = e.greeting?.trim() ?? '';
-      const next: CallState = { ...s, callId: e.callId, error: null, can: e.can ?? [], activity: null, streaming: false, streamLineId: null };
+      const next: CallState = {
+        ...s,
+        callId: e.callId,
+        error: null,
+        can: e.can ?? [],
+        activity: null,
+        streaming: false,
+        streamLineId: null,
+        voiceNotice: e.voiceNotice ?? null,
+      };
       return greeting
         ? { ...withLine(next, 'a', greeting), phase: 'speaking' }
         : { ...next, phase: 'listening' };
@@ -224,7 +235,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'decline':
       return s.phase === 'ringing' ? { ...s, phase: 'ended' } : s;
     case 'end':
-      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null };
+      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null, voiceNotice: null };
     case 'reset':
       return initialCallState();
   }

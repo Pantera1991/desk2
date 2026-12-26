@@ -351,7 +351,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
 function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' | 'silent'> & { connecting: boolean }) {
   const { t } = useI18n();
   const { large, tight } = useScale();
-  const { phase, muted, heard, cut, working, activity, error, sec, since } = call.state;
+  const { phase, muted, heard, cut, working, activity, error, sec, since, voiceNotice } = call.state;
   const elapsed = lasted((sec - since) * 1000, w);
   const thinkingHint = activity
     ? `${activity}, ${elapsed}`
@@ -362,7 +362,7 @@ function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' |
       : phase === 'thinking' ? (working ? [t.callWorkingTitle, t.callWorkingHint] : [t.callThinking, thinkingHint])
         : muted ? [t.callMutedTitle, t.callMutedHint]
           : heard ? [t.callHearing, t.callHearingHint]
-            : [t.callListening, cut ? t.callStoppedHint : silent ? w.evening.sayBack : t.callListenHint];
+            : [t.callListening, cut ? t.callStoppedHint : silent ? w.evening.sayBack : voiceNotice === 'old_desk' ? t.callOldDeskVoiceHint : t.callListenHint];
 
   const hasAction = phase === 'speaking';
   const showHint = Boolean(hint) && (!tight || phase === 'thinking');

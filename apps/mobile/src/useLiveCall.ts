@@ -23,7 +23,7 @@ import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
 } from './callNotifications';
-import { isRingSilenced, loadCallAlerts, startCallAlert } from './callAlerts';
+import { isRingSilenced, loadCallAlerts, startCallAlert, type CallAudioRouteResult } from './callAlerts';
 import { DeskRemoteError } from './irohTransport';
 import type { CallAudioEvent, CallAudioHandle, DeskTransport } from './transport';
 
@@ -206,6 +206,17 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   const listenGenRef = useRef(0);
   /** Brief loudspeaker cooldown after TTS finishes so speaker reverb never enters the mic. */
   const [speakerCooldown, setSpeakerCooldown] = useState(false);
+  /**
+   * True when output is really loudspeaker OR Android could not verify an earpiece/headset/BT route.
+   * On Android, defaults conservatively to `true` until native `setCallAudioRoute` confirms earpiece/headset.
+   * On iOS, mirrors `speaker` directly (AVAudioSession voiceChat + VPIO AEC).
+   */
+  const [effectiveLoudspeaker, setEffectiveLoudspeakerState] = useState(() => Platform.OS === 'android' ? true : speaker);
+  const effectiveLoudspeakerRef = useRef(effectiveLoudspeaker);
+  const setEffectiveLoudspeaker = useCallback((next: boolean) => {
+    effectiveLoudspeakerRef.current = next;
+    setEffectiveLoudspeakerState(next);
+  }, []);
   const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const clearReopenTimer = useCallback(() => {
     if (reopenTimerRef.current !== undefined) {
@@ -214,7 +225,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     }
   }, []);
   const silenceSpeakerMic = useCallback(() => {
-    if (!live.current.speaker) return;
+    if (!effectiveLoudspeakerRef.current) return;
     clearReopenTimer();
     listenGenRef.current++;
     setSpeakerCooldown(true);
@@ -222,7 +233,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   }, [clearReopenTimer, voice]);
   const scheduleSpeakerReopen = useCallback((delayMs = SPEAKER_REOPEN_DELAY_MS) => {
     clearReopenTimer();
-    if (!live.current.speaker) {
+    if (!effectiveLoudspeakerRef.current) {
       setSpeakerCooldown(false);
       return;
     }
@@ -521,8 +532,15 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         if (ring) dismissIncomingCallNotification(ring.id).catch(() => {});
         const caps = started.can ?? [];
         const canStreamAudio = !textOnly && !voiceMissing && caps.includes('audio') && typeof peer.openCallAudio === 'function';
+        const oldDeskForAudio = !textOnly && !voiceMissing && !caps.includes('audio') && !caps.includes('reverb_missing');
         if (canStreamAudio) setAudioMode('connecting');
-        const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting, can: started.can });
+        const next = send({
+          type: 'connected',
+          callId: started.callId,
+          greeting: started.greeting,
+          can: started.can,
+          voiceNotice: oldDeskForAudio ? 'old_desk' : null,
+        });
         if (next.callId !== started.callId) {
           setAudioMode('none');
           peer.callEnd(started.callId).catch(() => {});
@@ -601,7 +619,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             const low = e instanceof Error ? e.message.toLowerCase() : '';
             fallbackToLocal(low.includes('unavailable') || low.includes('reverb') ? 'reverb' : 'link');
           }
-        } else if (!textOnly && !voiceMissing && caps.includes('progress') && !caps.includes('audio') && live.current.texts.fallbackNoReverb) {
+        } else if (!textOnly && !voiceMissing && caps.includes('reverb_missing') && !caps.includes('audio') && live.current.texts.fallbackNoReverb) {
           send({ type: 'note', message: live.current.texts.fallbackNoReverb });
         }
       } catch (e) {
@@ -808,24 +826,52 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     audioHandle.current?.setMuted(state.muted || !appActive);
   }, [audioMode, state.muted, appActive]);
   useEffect(() => {
+    if (Platform.OS !== 'android') {
+      setEffectiveLoudspeaker(speaker);
+      return;
+    }
     if (!real || !isLive || audioMode === 'live' || audioMode === 'connecting') return;
+    let alive = true;
+    // Start conservatively with loudspeaker rules until native confirms earpiece/headset/Bluetooth.
+    setEffectiveLoudspeaker(true);
     const alerts = loadCallAlerts();
-    void alerts?.setCallAudioRoute?.(true, speaker).catch(() => {});
-  }, [real, isLive, speaker, audioMode]);
+    if (!alerts?.setCallAudioRoute) return;
+    const applyResult = (res: CallAudioRouteResult | void) => {
+      if (!alive) return;
+      if (res && typeof res === 'object' && typeof res.loudspeaker === 'boolean') {
+        setEffectiveLoudspeaker(res.loudspeaker);
+      } else {
+        setEffectiveLoudspeaker(true);
+      }
+    };
+    const sub = alerts.addListener?.('onCallAudioRouteChanged', (ev: CallAudioRouteResult) => {
+      applyResult(ev);
+    });
+    void Promise.resolve(alerts.setCallAudioRoute(true, speaker))
+      .then(applyResult)
+      .catch(() => {
+        if (alive) setEffectiveLoudspeaker(true);
+      });
+    return () => {
+      alive = false;
+      sub?.remove();
+    };
+  }, [real, isLive, speaker, audioMode, appActive, setEffectiveLoudspeaker]);
   useEffect(() => {
-    if (!real || !isLive) return;
+    if (Platform.OS !== 'android' || !real || !isLive) return;
     return () => {
       void loadCallAlerts()?.setCallAudioRoute?.(false, false).catch(() => {});
     };
   }, [real, isLive]);
 
-  // On loudspeaker without hardware AEC (fallback / older Desk), close the mic while Desk thinks/speaks
-  // and during the brief post-TTS acoustic decay (`speakerCooldown`), so Desk can never hear or answer itself.
-  // Interrupting on loudspeaker uses the tap-to-stop button on CallScreen. On earpiece/headset (`speaker === false`),
+  // On loudspeaker without hardware AEC (or whenever Android could not verify an earpiece/headset
+  // route), close the mic while Desk thinks/speaks and during the brief post-TTS acoustic decay
+  // (`speakerCooldown`), so Desk can never hear or answer itself. Interrupting on loudspeaker uses
+  // the tap-to-stop button on CallScreen. On a verified earpiece/headset (`!effectiveLoudspeaker`),
   // keep the mic open continuously so Android does not beep between turns.
   // Dormant while the continuous binary audio stream owns the microphone with hardware AEC.
   const audioOwnsVoice = audioMode === 'connecting' || audioMode === 'live';
-  const canListenInPhase = speaker ? (phase === 'listening' && !speakerCooldown) : isLive;
+  const canListenInPhase = effectiveLoudspeaker ? (phase === 'listening' && !speakerCooldown) : isLive;
   const wantListen = real && !!voice && !audioOwnsVoice && !state.typing && canListenInPhase && !state.muted && appActive;
   useEffect(() => {
     if (!wantListen || !voice) return;
@@ -864,7 +910,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             if (isStale()) return;
             errors = 0;
             if (stateRef.current.phase === 'thinking') return;
-            if (live.current.speaker && stateRef.current.phase !== 'listening') return;
+            if (effectiveLoudspeakerRef.current && stateRef.current.phase !== 'listening') return;
             if (stateRef.current.phase === 'speaking') heardWhileSpeaking = true;
             const clean = cleanSpeech(text);
             if (!clean) return;
@@ -893,7 +939,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
               heardWhileSpeaking = false;
               return;
             }
-            if (live.current.speaker && stateRef.current.phase !== 'listening') {
+            if (effectiveLoudspeakerRef.current && stateRef.current.phase !== 'listening') {
               heardWhileSpeaking = false;
               return;
             }

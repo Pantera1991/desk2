@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -154,6 +155,7 @@ internal class CallAudioEngine(
   @Volatile private var aec: AcousticEchoCanceler? = null
   @Volatile private var ns: NoiseSuppressor? = null
   @Volatile private var track: AudioTrack? = null
+  @Volatile private var audioFocusRequest: Any? = null
   @Volatile private var highRttCount = 0
   private val closed = AtomicBoolean(false)
 
@@ -441,6 +443,10 @@ internal class CallAudioEngine(
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     try {
       if (!active) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          (audioFocusRequest as? AudioFocusRequest)?.let { audio.abandonAudioFocusRequest(it) }
+          audioFocusRequest = null
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
           audio.clearCommunicationDevice()
         } else {
@@ -449,6 +455,17 @@ internal class CallAudioEngine(
         }
         audio.mode = AudioManager.MODE_NORMAL
         return
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest == null) {
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          .setAudioAttributes(attrs)
+          .build()
+        audioFocusRequest = req
+        audio.requestAudioFocus(req)
       }
       audio.mode = AudioManager.MODE_IN_COMMUNICATION
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

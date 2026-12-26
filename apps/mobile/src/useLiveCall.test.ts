@@ -1,10 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, deferred, flush, type Runtime } from './testing/hookRuntime';
 
-const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn(),shown:vi.fn(),silenced:vi.fn(async(_channel:string,_inFront:boolean)=>false),route:vi.fn(async(_active:boolean,_speaker:boolean)=>{})}));
-vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;},isRingSilenced:alerts.silenced,loadCallAlerts:()=>({setCallAudioRoute:alerts.route})}));
+const platform = vi.hoisted(() => ({ OS: 'ios' as 'ios' | 'android' }));
+const alerts = vi.hoisted(() => {
+  const listeners = new Map<string, Array<(p: any) => void>>();
+  return {
+    start: vi.fn(),
+    stop: vi.fn(),
+    shown: vi.fn(),
+    silenced: vi.fn(async (_channel: string, _inFront: boolean) => false),
+    route: vi.fn(async (_active: boolean, speaker: boolean): Promise<any> => ({
+      active: _active,
+      route: speaker ? 'speaker' : 'earpiece',
+      loudspeaker: speaker,
+    })),
+    addListener: vi.fn((ev: string, fn: (p: any) => void) => {
+      const list = listeners.get(ev) ?? [];
+      list.push(fn);
+      listeners.set(ev, list);
+      return { remove: () => void list.splice(list.indexOf(fn), 1) };
+    }),
+    emit: (ev: string, payload: any) => {
+      listeners.get(ev)?.slice().forEach((fn) => fn(payload));
+    },
+    clearListeners: () => listeners.clear(),
+  };
+});
+vi.mock('./callAlerts', () => ({
+  startCallAlert: () => { alerts.start(); return alerts.stop; },
+  isRingSilenced: alerts.silenced,
+  loadCallAlerts: () => ({ setCallAudioRoute: alerts.route, addListener: alerts.addListener }),
+}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Settings: { get: () => undefined } }));
+vi.mock('react-native', () => ({ Platform: platform, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
   dismissIncomingCallNotification: async () => {},
   presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); return 'notification'; },
@@ -1176,10 +1204,8 @@ describe('the call the user starts', () => {
     speakOpts?.onError?.('failed');
     view();
     expect(view().state.error).toBe('Telefon nie odtworzył głosu.');
-    expect(alerts.route).toHaveBeenCalledWith(true, true);
     view().end();
     view();
-    expect(alerts.route).toHaveBeenLastCalledWith(false, false);
   });
 
   it('uses continuous encrypted audio stream (Reverb-TTS) when Desk advertises audio, forwards mute/speaker/barge-in, and falls back with a short notice on weak link or missing Reverb', async () => {
@@ -1245,16 +1271,107 @@ describe('the call the user starts', () => {
     expect(voice.listens).toBeGreaterThanOrEqual(1);
     rt.unmount();
 
-    // When a modern Desk does not advertise `audio`, phone uses its own voice and shows the short Reverb notice.
+    // When a modern Desk reports missing Reverb (`reverb_missing`), phone uses its own voice and shows the short Reverb notice.
     const noReverbVoice = fakeVoice();
     const noReverb = mount(
-      client({ callStart: async () => ({ callId: 'c-noreverb', greeting: null, can: ['progress'] }) }),
+      client({ callStart: async () => ({ callId: 'c-noreverb', greeting: null, can: ['progress', 'reverb_missing'] }) }),
       noReverbVoice,
     );
     noReverb.opts.texts = { fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.' };
     noReverb.view().open();
     await connecting(noReverb.view);
     expect(noReverb.view().state.error).toBe('Komputer nie ma głosu Reverb — używam głosu z telefonu.');
+    expect(noReverb.view().state.voiceNotice).toBeNull();
     expect(noReverbVoice.listens).toBe(1);
+    rt.unmount();
+
+    // When the computer's Desk is too old for live audio (released 2.0.14 `['progress']` or 2.0.12 `[]`),
+    // the call shows the quiet `old_desk` hint instead of an error card.
+    for (const oldCan of [['progress'], []]) {
+      const oldVoice = fakeVoice();
+      const oldDesk = mount(
+        client({ callStart: async () => ({ callId: 'c-old', greeting: null, can: oldCan }) }),
+        oldVoice,
+      );
+      oldDesk.opts.texts = { fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.' };
+      oldDesk.view().open();
+      await connecting(oldDesk.view);
+      expect(oldDesk.view().state.error).toBeNull();
+      expect(oldDesk.view().state.voiceNotice).toBe('old_desk');
+      rt.unmount();
+    }
+  });
+
+  it('on Android keeps mic open only when native confirms earpiece/headset, falls back to loudspeaker rules if route fails or changes, and never drops audio mode mid-call', async () => {
+    platform.OS = 'android';
+    alerts.clearListeners();
+    alerts.route.mockReset();
+    try {
+      // 1) When native cannot confirm earpiece (returns loudspeaker: true / route: 'unknown'),
+      //    the hook uses loudspeaker rules (closes mic while speaking + cooldown) even though speaker === false.
+      alerts.route.mockResolvedValue({ active: true, route: 'unknown', loudspeaker: true });
+      let finishSpeech = () => {};
+      let micOpen = false;
+      const voice = Object.assign(fakeVoice(), {
+        listen: (h: any, o: unknown) => { voice.options = o; voice.handlers = h; voice.listens++; micOpen = true; },
+        stopListening: () => { micOpen = false; voice.handlers = null; },
+        speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+      });
+      const { view, opts } = mount(
+        client({
+          callStart: async () => ({ callId: 'c-and-fb', greeting: null, can: ['progress'] }),
+          callSay: async () => 'Odpowiedź z telefonu.',
+        }),
+        voice,
+      );
+      opts.speaker = false;
+      view().open();
+      await connecting(view);
+      expect(micOpen).toBe(true);
+      voice.handlers.onFinal('Cześć');
+      await flush();
+      view();
+      expect(view().state.phase).toBe('speaking');
+      expect(micOpen).toBe(false); // loudspeaker rules applied because native route was 'unknown'
+      finishSpeech();
+      await flush();
+      view();
+      await vi.advanceTimersByTimeAsync(SPEAKER_REOPEN_DELAY_MS + 20);
+      view();
+      expect(micOpen).toBe(true);
+      // Audio mode was NEVER released (active=false) mid-call across listening -> thinking -> speaking -> listening.
+      expect(alerts.route).not.toHaveBeenCalledWith(false, false);
+
+      // 2) When native confirms real earpiece route (loudspeaker: false), mic stays open while Desk speaks.
+      alerts.emit('onCallAudioRouteChanged', { active: true, route: 'earpiece', loudspeaker: false });
+      view();
+      voice.handlers.onFinal('Drugie pytanie');
+      await flush();
+      view();
+      expect(view().state.phase).toBe('speaking');
+      expect(micOpen).toBe(true);
+
+      // 3) If route drops back to speaker mid-call, mic immediately switches to loudspeaker rules on next turn.
+      alerts.emit('onCallAudioRouteChanged', { active: true, route: 'speaker', loudspeaker: true });
+      view();
+      expect(micOpen).toBe(false);
+      finishSpeech();
+      await flush();
+      view();
+      expect(alerts.route).not.toHaveBeenCalledWith(false, false);
+
+      // Only ending the call releases the audio route.
+      view().end();
+      view();
+      expect(alerts.route).toHaveBeenLastCalledWith(false, false);
+    } finally {
+      platform.OS = 'ios';
+      alerts.clearListeners();
+      alerts.route.mockImplementation(async (_active: boolean, speaker: boolean) => ({
+        active: _active,
+        route: speaker ? 'speaker' : 'earpiece',
+        loudspeaker: speaker,
+      }));
+    }
   });
 });

@@ -81,6 +81,7 @@ export const en: Messages = {
   callTtsNoVoice: 'This phone has no voice installed for the selected language. You can download it in system settings.',
   callFallbackNoReverb: 'The computer has no Reverb voice — using the phone voice.',
   callFallbackWeakLink: 'Weak connection — switched to the phone voice.',
+  callOldDeskVoiceHint: 'Using phone voice — update Desk on the computer for Desk voice.',
   callUnreachable: 'Cannot reach the computer.',
   callTimeout: 'The agent did not answer in time.',
   callWorking: 'I am working on it. You can hang up, I will call when it is done.',

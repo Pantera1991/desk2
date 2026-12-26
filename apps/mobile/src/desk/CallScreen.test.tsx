@@ -262,6 +262,19 @@ describe('the call screen', () => {
     expect(on.onSpeaker).toHaveBeenCalledOnce();
   });
 
+  it('shows the quiet one-line old-Desk voice notice in the existing status hint slot (en and pl)', async () => {
+    const en = screen({ phase: 'listening', voiceNotice: 'old_desk' });
+    expect(en.texts()).toContain('Using phone voice — update Desk on the computer for Desk voice.');
+    shown.unmount();
+
+    const plMod = await import('../i18n/pl');
+    expect(plMod.pl.callOldDeskVoiceHint).toBe('Głos z telefonu — zaktualizuj Desk na komputerze dla głosu Deska.');
+
+    const normal = screen({ phase: 'listening', voiceNotice: null });
+    expect(normal.texts()).toContain('Pause and I will send it.');
+    expect(normal.texts()).not.toContain('Using phone voice — update Desk on the computer for Desk voice.');
+  });
+
   it('adapts cleanly on a small phone with 160% text while keeping Stop and thinking progress', () => {
     env.window = { width: 360, height: 640, fontScale: 1.6 };
     const { texts, press, all } = screen({ phase: 'speaking', lines });

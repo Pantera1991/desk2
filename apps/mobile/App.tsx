@@ -57,6 +57,7 @@ import { useDeskTransport, type DeskTransportState } from './src/useDeskTranspor
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
 import { parseDeskOpenChatUrl } from './src/callLogic';
+import { loadOwnCallSpeaker, saveOwnCallSpeaker } from './src/callSpeakerPref';
 import { speechLang } from './src/callVoice';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
@@ -184,7 +185,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [lines, setLines] = useState<Record<string, string>>({});
   const [lineError, setLineError] = useState('');
 
-  const [speaker, setSpeaker] = useState(true);
+  const [speaker, setSpeaker] = useState(false);
+  const ownSpeakerRef = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    void loadOwnCallSpeaker().then((saved) => {
+      if (alive) ownSpeakerRef.current = saved;
+    });
+    return () => { alive = false; };
+  }, []);
   const [dictated, setDictated] = useState<{ text: string; id: number } | null>(null);
 
   const notify = useCallback((text: string) => {
@@ -868,7 +877,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setTree(false);
     setStack((s) => [...s.filter((x) => x.k !== 'call'), { k: 'call' }]);
   }, []);
-  openCall.current = () => { setSpeaker(true); showCall(); live.open(); };
+  openCall.current = () => { setSpeaker(ownSpeakerRef.current); showCall(); live.open(); };
   const { phase } = live.state;
   const ringId = phase === 'ringing' ? live.state.ring?.id ?? null : null;
   const calling = top?.k === 'call';
@@ -1213,7 +1222,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <CallScreen
           w={w} call={live} computer={name} owner={overview?.owner ?? ''} silent={!!night}
           note={wakeText ?? (last?.seen ? w.seen(when(last.seen)) : null)} canWake={canWake} waking={waking > 0} onWake={wake}
-          speaker={speaker} onSpeaker={() => setSpeaker((v) => !v)} onCopy={copy} onClose={back}
+          speaker={speaker} onSpeaker={() => setSpeaker((v) => {
+            const next = !v;
+            if (!live.state.ring) {
+              ownSpeakerRef.current = next;
+              void saveOwnCallSpeaker(next);
+            }
+            return next;
+          })} onCopy={copy} onClose={back}
           onSettings={() => { Linking.openSettings().catch(() => {}); }}
         />
       );
