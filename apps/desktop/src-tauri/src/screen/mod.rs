@@ -76,6 +76,10 @@ pub struct Activity {
     x: f64,
     y: f64,
     key_idle_secs: f64,
+    click_idle_secs: f64,
+    scroll_idle_secs: f64,
+    /// A mouse button is down.
+    held: bool,
 }
 
 /// The application in front and its window, without reading what is in it.
@@ -516,7 +520,7 @@ pub async fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
 #[tauri::command]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
-    crate::computer::require_live(&app, guard::live_task()?)?;
+    crate::computer::require_live_watch(&app)?;
     #[cfg(target_os = "macos")]
     return input::activity();
     #[cfg(not(target_os = "macos"))]

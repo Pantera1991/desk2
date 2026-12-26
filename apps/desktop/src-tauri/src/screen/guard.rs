@@ -60,13 +60,28 @@ impl Session {
         Self { mode: Live::Off, task: 0, stopped: false }
     }
 
-    /// Working means that the person has just given a task, or resumed it.
-    fn enter(&mut self, mode: Live) {
+    /// Working means that the person has just given a task, or resumed it. Returning means only that their hands have
+    /// rested: it goes on with what waits, and never after a stop. False when it may not.
+    fn enter(&mut self, mode: Live) -> bool {
+        if mode == Live::Returning {
+            if self.mode != Live::Listening || self.stopped {
+                return false;
+            }
+            self.task += 1;
+            self.mode = Live::Working;
+            return true;
+        }
         self.mode = mode;
         if mode == Live::Working {
             self.task += 1;
             self.stopped = false;
         }
+        true
+    }
+
+    /// The session is on and nobody has stopped it; it may be waiting for the person's hands to rest.
+    fn watching(&self) -> bool {
+        self.mode != Live::Off && !self.stopped
     }
 
     /// The task that may act now. None while they have paused it.
@@ -90,6 +105,11 @@ fn stopped() -> String {
 /// The task that an action started now belongs to.
 pub fn live_task() -> Result<u64, String> {
     LIVE.lock().unwrap().task().ok_or_else(stopped)
+}
+
+/// The session may look at the person's hands, also while it waits for them.
+pub fn require_live_watch() -> Result<(), String> {
+    LIVE.lock().unwrap().watching().then_some(()).ok_or_else(stopped)
 }
 
 fn escape() -> Shortcut {
@@ -162,6 +182,8 @@ pub enum Live {
     Off,
     Listening,
     Working,
+    /// A way into `Working`, not a state: see `Session::enter`.
+    Returning,
 }
 
 /// Escape is taken away from other applications only while Desk does a task and
@@ -173,7 +195,9 @@ fn takes_escape(live: Live, whole_mac_watched: bool) -> bool {
 /// Sets the Esc Esc guard. Runs on the AppKit thread (sync command).
 #[tauri::command]
 pub fn live_guard(app: AppHandle, mode: Live) -> Result<(), String> {
-    LIVE.lock().unwrap().enter(mode);
+    if !LIVE.lock().unwrap().enter(mode) {
+        return Err(stopped());
+    }
     apply_guard(&app)
 }
 
@@ -470,10 +494,33 @@ mod tests {
         assert_ne!(session.task(), gliding);
     }
 
+    #[test]
+    fn work_goes_on_by_itself_only_after_a_pause_and_never_after_a_stop() {
+        let mut session = Session::new();
+        assert!(!session.enter(Live::Returning), "there is no session");
+        assert!(!session.watching());
+        session.enter(Live::Working);
+        let gliding = session.task();
+        assert!(!session.enter(Live::Returning), "it already works");
+        session.enter(Live::Listening);
+        assert!(session.watching() && session.task().is_none(), "it sees the hands and touches nothing");
+        assert!(session.enter(Live::Returning));
+        assert!(session.task().is_some());
+        assert_ne!(session.task(), gliding, "what was on its way stays stopped");
+
+        session.enter(Live::Listening);
+        session.stopped = true;
+        assert!(!session.enter(Live::Returning), "Esc Esc while the person had the mouse");
+        assert!(!session.watching());
+        assert_eq!(session.task(), None);
+        session.enter(Live::Off);
+        assert!(!session.enter(Live::Returning));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn after_a_stop_nothing_moves_until_the_person_gives_a_new_task() {
-        let enter = |mode| LIVE.lock().unwrap().enter(mode);
+        let enter = |mode| assert!(LIVE.lock().unwrap().enter(mode));
         VIA_SHORTCUT.store(true, Ordering::SeqCst);
         enter(Live::Working);
         let first = live_task().unwrap();
