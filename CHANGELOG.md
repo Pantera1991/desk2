@@ -19,6 +19,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
+### Fixed
+- A session of Mistral Vibe or another agent from the catalog shows its chat, where a delegated task goes, and not an empty terminal.
+
 ## [2.0.14] - 2026-12-26
 
 ### Changed

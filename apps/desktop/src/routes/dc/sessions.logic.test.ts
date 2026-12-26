@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Component } from "./sessions.logic";
+import { setAcpAgents } from "@/lib/tileChat";
 import { makeTr } from "@/i18n/tpl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
@@ -499,6 +500,24 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.sessions[0].view).toBe("chat");
     c.setSessionView("s1", "term");
     expect(c.state.sessions[0].view).toBe("chat");
+  });
+
+  it("shows the chat of an agent from the catalog, where its delegated task went, and not the empty terminal under it", () => {
+    const vibe = { id: "mistral-vibe", acp: true, acpModes: true, installed: true };
+    const { c } = makeController();
+    const base = c.props.model;
+    c.props = { ...c.props, model: { ...base, sessions: [{ ...base.sessions[0], agent: "mistral-vibe" }] } };
+    try {
+      setAcpAgents([vibe]);
+      c.renderVals();
+      const [session] = c.state.sessions;
+      expect(session.view).toBe("chat");
+      expect(c.canChat(session)).toBe(true);
+      setAcpAgents([{ ...vibe, acp: false }]);
+      expect(c.canChat(session)).toBe(false);
+    } finally {
+      setAcpAgents([]);
+    }
   });
 
   it("⌘Q and ⌘⇧Q act on the selected tab only, like the old Desk, when a tile has several", async () => {
