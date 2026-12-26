@@ -113,8 +113,13 @@ function SprawyMobile({
     if (locked || lockRef.current || !lines.length || !onSendText) return;
     lockRef.current = true;
     setSent(true);
-    onSendText(lines.join('\n'));
-    lockRef.current = false;
+    try {
+      onSendText(lines.join('\n'));
+    } catch (err) {
+      lockRef.current = false;
+      setSent(false);
+      throw err;
+    }
   };
 
   return (

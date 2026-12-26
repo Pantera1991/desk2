@@ -93,9 +93,11 @@ export function SprawyView({
     });
     try {
       env.sendMessage(text);
-    } finally {
       updateDraft((prev) => ({ ...prev, sending: false }));
+    } catch (err) {
       sendingRef.current = false;
+      updateDraft((prev) => ({ ...prev, sending: false, sentLines: null }));
+      throw err;
     }
   };
 
@@ -710,9 +712,11 @@ export function RysunekView({
       env.sendMessage(text, attachment ? [attachment] : undefined);
       updateDraft((p) => ({ ...p, sketchSent: true }));
       setTool(null);
+    } catch (err) {
+      sendLockRef.current = false;
+      throw err;
     } finally {
       setSending(false);
-      sendLockRef.current = false;
     }
   };
 
