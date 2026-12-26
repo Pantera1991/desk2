@@ -45,6 +45,7 @@ const CI_TEXT = {
   sent: "Agent poprawia nieudane testy, próba {n} z {of}.",
   passed: "Testy ostatniej zmiany przeszły.",
   tried: "Testy nadal padają po {of} próbach agenta. Sprawa czeka na Ciebie.",
+  noProgress: "Brak postępu w naprawie testów mimo zmiany planu. Sprawa czeka na Ciebie.",
   goal: "Te testy padają też na gałęzi {goal}, więc agent ich nie poprawia.",
   cut: "GitHub przerwał testy mimo ponowienia. To nie wygląda na błąd kodu.",
   noChange: "Agent skończył, ale na GitHubie nie ma nowej zmiany. Sprawa czeka na Ciebie.",
@@ -53,7 +54,7 @@ const CI_TEXT = {
   stopped: "Zatrzymane na tej gałęzi. Agent nie dostanie kolejnych nieudanych testów.",
 };
 /** Nothing goes on by itself: a person has to look. */
-const CI_WAITS = ["tried", "goal", "cut", "noChange", "notPushed", "others"];
+const CI_WAITS = ["tried", "noProgress", "goal", "cut", "noChange", "notPushed", "others"];
 
 /** The switch "failed tests go back to the agent" and how it goes on the branch of this folder. */
 function ciReturn(tr, view) {

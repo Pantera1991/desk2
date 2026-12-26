@@ -504,5 +504,62 @@ describe("ChildReports", () => {
       await d.settle();
       expect(d.told()).toHaveLength(1);
     });
+
+    it("stops forwarding raw errors after two stagnant rounds, asks to change plan, then escalates to the owner", async () => {
+      const d = await mk(["a"]);
+      const failRound = async (msg: string) => {
+        await d.store.send(tileChatId("a"), "popraw");
+        d.emit("a", { type: "turn_start" });
+        d.emit("a", { type: "error", message: msg });
+        d.emit("a", { type: "turn_end", sessionId: "s-a", interrupted: false });
+        await d.settle();
+        d.end("lead");
+      };
+      // Initial failure: raw error forwarded.
+      await failRound("TypeError: cannot read property foo at 2026-12-26T10:00:00Z");
+      expect(d.told()[0]).toContain("TypeError: cannot read property foo");
+      // Fix round 1: same error (different timestamp) -> 1st stagnant round, still forwards error.
+      await failRound("TypeError: cannot read property foo at 2026-12-26T10:05:00Z");
+      expect(d.told()[1]).toContain("TypeError: cannot read property foo");
+      // Fix round 2: 2nd stagnant round -> stops forwarding raw error and tells Manager to change plan.
+      await failRound("TypeError: cannot read property foo at 2026-12-26T10:10:00Z");
+      expect(d.told()[2]).toContain("zmień plan");
+      expect(d.told()[2]).toContain("surowy błąd pominięty");
+      expect(d.told()[2]).not.toContain("TypeError: cannot read property foo");
+      expect(d.told()[2]).toContain(`Wiadomość 3 z ${MAX_TOTAL}`);
+      // Fix round 3: plan change did not help -> escalates to the owner and stops waking Manager.
+      await failRound("TypeError: cannot read property foo at 2026-12-26T10:15:00Z");
+      expect(d.told()[3]).toContain("Zatrzymaj się teraz: zmiana planu nie zmniejszyła liczby błędów");
+      expect(d.told()[3]).toContain(`Wiadomość 4 z ${MAX_TOTAL}`);
+      expect(d.reports.speaking()).toEqual([]);
+      // Another failure does NOT wake the Manager while waiting for the owner.
+      await failRound("TypeError: cannot read property foo at 2026-12-26T10:20:00Z");
+      expect(d.told()).toHaveLength(4);
+      // Once the owner writes, stagnation resets and Manager can be woken again.
+      await d.store.send(LEAD, "Spróbujmy inaczej");
+      d.end("lead");
+      await failRound("DifferentError: new issue");
+      expect(d.told()).toHaveLength(5);
+      expect(d.told()[4]).toContain("DifferentError: new issue");
+    });
+
+    it("triggers change-plan when the number of failing sessions does not decrease even with different errors", async () => {
+      const d = await mk(["a", "b"]);
+      const failBoth = async (errA: string, errB: string) => {
+        for (const [slug, message] of [["a", errA], ["b", errB]] as const) {
+          await d.store.send(tileChatId(slug), "popraw");
+          d.emit(slug, { type: "turn_start" });
+          d.emit(slug, { type: "error", message });
+          d.emit(slug, { type: "turn_end", sessionId: `s-${slug}`, interrupted: false });
+        }
+        await d.settle();
+        d.end("lead");
+      };
+      await failBoth("err-1", "err-2");
+      await failBoth("err-3", "err-4");
+      await failBoth("err-5", "err-6");
+      expect(d.told()[2]).toContain("zmień plan");
+      expect(d.told()[2]).not.toContain("err-5");
+    });
   });
 });
