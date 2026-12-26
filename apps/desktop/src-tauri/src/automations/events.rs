@@ -1,52 +1,89 @@
-//! One live source per (project, kind), reconciled when a bot changes. Only
-//! the agent runs block, never the source, the UI or the cron scheduler.
-use super::{
-    Automations, Bot, CommandOutput, Trigger, resolve_executable, run_command_with_timeout, webhook,
-};
+//! What Desk itself watches for the bots: one live source per (kind, place), reconciled when a bot changes. A source only
+//! compares and hands over names and numbers (`wakes.rs` decides when the bot runs), and keeps on the disk what it has
+//! seen, so a restart loses nothing. It never blocks the UI or the schedules.
+use super::folder::{self, Folder};
+use super::wakes::{Happening, What};
+use super::{Automations, Bot, CommandOutput, Trigger, now_ms, resolve_executable, run_command_with_timeout, save_private, webhook};
 use glob::{MatchOptions, Pattern};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 const PUSH_INTERVAL: Duration = Duration::from_secs(5);
 const PR_INTERVAL: Duration = Duration::from_secs(120);
-const FILE_DEBOUNCE: Duration = Duration::from_millis(400);
-const FILE_MAX_WAIT: Duration = Duration::from_secs(2);
-const MAX_PENDING_PATHS: usize = 64;
-const MAX_PENDING_ERRORS: usize = 16;
-const ERROR_REPEAT_COOLDOWN: Duration = Duration::from_secs(30);
 pub(super) type Report = Arc<dyn Fn(String) + Send + Sync>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Source {
-    Files(String),
+    /// Each bot has its own picture of a folder.
+    Files { bot: String, folder: Folder },
     Pushes(String),
     Pulls(String),
     Webhooks,
 }
 
+impl Source {
+    /// Where the source keeps what it has seen.
+    fn file(&self, engine: &Automations) -> Option<PathBuf> {
+        let name = match self {
+            Self::Files { bot, folder } => format!("files\n{bot}\n{}\n{}\n{}", folder.folder.display(), folder.glob, folder.added),
+            Self::Pushes(project) => format!("pushes\n{project}"),
+            Self::Pulls(project) => format!("pulls\n{project}"),
+            Self::Webhooks => return None,
+        };
+        let hash: String = Sha256::digest(name).iter().take(16).map(|b| format!("{b:02x}")).collect();
+        Some(engine.path.with_file_name("automations").join("events").join(format!("{hash}.json")))
+    }
+}
+
+fn sources_of(bot: &Bot) -> impl Iterator<Item = Source> + '_ {
+    let s = &bot.spec;
+    let here = s.host.is_empty() || s.host == "local";
+    let project = Some(&s.project_path).filter(|p| !p.is_empty());
+    s.triggers.iter().filter(move |_| here).filter_map(move |trigger| match trigger {
+        Trigger::Webhook { .. } => Some(Source::Webhooks),
+        Trigger::FileChange { .. } => folder::of(trigger, &s.project_path).map(|folder| Source::Files { bot: bot.id.clone(), folder }),
+        Trigger::GitPush { .. } => project.cloned().map(Source::Pushes),
+        Trigger::GitPr => project.cloned().map(Source::Pulls),
+        Trigger::Schedule { .. } | Trigger::Manual => None,
+    })
+}
+
+/// The sources of a bot, as its troubles name them.
+pub(super) fn places(bot: &Bot) -> BTreeSet<String> {
+    sources_of(bot).map(|source| match source {
+        Source::Files { folder, .. } => folder::place(&folder.folder),
+        Source::Pushes(_) => "git".into(),
+        Source::Pulls(_) => "github".into(),
+        Source::Webhooks => "webhook".into(),
+    }).collect()
+}
+
+/// Can anything that happens wake this bot?
+pub(super) fn listens(bot: &Bot) -> bool {
+    sources_of(bot).next().is_some()
+}
+
 fn sources(bots: &[Bot]) -> BTreeSet<Source> {
-    let mut active = BTreeSet::new();
-    for bot in bots {
-        let s = &bot.spec;
-        if s.paused || (!s.host.is_empty() && s.host != "local") {
-            continue;
-        }
-        let project = &s.project_path;
-        for trigger in &s.triggers {
-            active.insert(match trigger {
-                Trigger::Webhook { .. } => Source::Webhooks,
-                Trigger::FileChange { .. } if !project.is_empty() => Source::Files(project.clone()),
-                Trigger::GitPush { .. } if !project.is_empty() => Source::Pushes(project.clone()),
-                Trigger::GitPr if !project.is_empty() => Source::Pulls(project.clone()),
-                _ => continue,
-            });
+    bots.iter().filter(|b| !b.spec.paused).flat_map(sources_of).collect()
+}
+
+/// Without a source its picture is worth nothing: a bot that is switched on again begins with what is there then.
+fn forget(engine: &Automations, needed: &BTreeSet<Source>) {
+    // Bots that could not be read are not bots that are gone.
+    if engine.init_error().is_some() {
+        return;
+    }
+    let keep: BTreeSet<PathBuf> = needed.iter().filter_map(|s| s.file(engine)).collect();
+    let Ok(files) = std::fs::read_dir(engine.path.with_file_name("automations").join("events")) else { return };
+    for path in files.flatten().map(|f| f.path()) {
+        if path.extension().is_some_and(|e| e == "json") && !keep.contains(&path) {
+            let _ = std::fs::remove_file(path);
         }
     }
-    active
 }
 
 pub(super) fn start(engine: &Arc<Automations>, report: Report) {
@@ -54,42 +91,22 @@ pub(super) fn start(engine: &Arc<Automations>, report: Report) {
     let mut changes = engine.changes.subscribe();
     tauri::async_runtime::spawn(async move {
         let mut tasks = BTreeMap::<Source, tokio::task::JoinHandle<()>>::new();
+        let mut before = None;
         loop {
             let needed = sources(&engine.list());
-            tasks.retain(|key, task| {
-                if needed.contains(key) {
-                    return true;
-                }
-                task.abort();
-                false
-            });
-            for source in needed {
-                tasks.entry(source.clone()).or_insert_with(|| {
-                    let engine = engine.clone();
-                    let report = report.clone();
-                    tokio::spawn(async move {
-                        match source {
-                            Source::Pushes(project) => {
-                                poll(engine, project, PUSH_INTERVAL, pushes, report).await
-                            }
-                            Source::Pulls(project) => {
-                                poll(engine, project, PR_INTERVAL, pulls, report).await
-                            }
-                            _ => loop {
-                                let result = match &source {
-                                    Source::Files(project) => {
-                                        watch_files(&engine, project, &report).await
-                                    }
-                                    _ => webhook::serve(&engine, &report).await,
-                                };
-                                if let Err(e) = result {
-                                    report(e);
-                                }
-                                tokio::time::sleep(Duration::from_secs(30)).await;
-                            },
-                        }
-                    })
+            if before.as_ref() != Some(&needed) {
+                tasks.retain(|key, task| {
+                    if needed.contains(key) {
+                        return true;
+                    }
+                    task.abort();
+                    false
                 });
+                forget(&engine, &needed);
+                for source in &needed {
+                    tasks.entry(source.clone()).or_insert_with(|| tokio::spawn(follow(engine.clone(), source.clone(), report.clone())));
+                }
+                before = Some(needed);
             }
             if changes.changed().await.is_err() {
                 break;
@@ -98,155 +115,84 @@ pub(super) fn start(engine: &Arc<Automations>, report: Report) {
     });
 }
 
+async fn follow(engine: Arc<Automations>, source: Source, report: Report) {
+    let seen_at = source.file(&engine).unwrap_or_default();
+    match source {
+        Source::Files { bot, folder } => folder::watch(engine, bot, folder, seen_at, report).await,
+        Source::Pushes(project) => poll(engine, project, PUSH_INTERVAL, "git", pushes, seen_at, report).await,
+        Source::Pulls(project) => poll(engine, project, PR_INTERVAL, "github", pulls, seen_at, report).await,
+        Source::Webhooks => loop {
+            if let Err(e) = webhook::serve(&engine, &report).await {
+                report(e);
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        },
+    }
+}
+
+/// A source that cannot be read is asked less and less often, at least once an hour.
+pub(super) fn pause_after(failed: u32) -> Duration {
+    Duration::from_secs((60 << failed.saturating_sub(1).min(6)).min(3600))
+}
+
 pub(super) enum Event {
-    Files {
-        project: String,
-        paths: BTreeSet<String>,
-    },
-    Pushes {
-        project: String,
-        branches: Vec<String>,
-    },
-    Pulls {
-        project: String,
-        numbers: Vec<u64>,
-    },
-    Webhook {
-        id: String,
-        path: String,
-    },
+    /// Branches, each with the commit it was pushed to.
+    Pushes { project: String, branches: Vec<(String, String)> },
+    Pulls { project: String, numbers: Vec<u64> },
+    Webhook { id: String, path: String, call: String },
 }
 
 impl Event {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Files { .. } => "file-change",
-            Self::Pushes { .. } => "git-push",
-            Self::Pulls { .. } => "git-pr",
-            Self::Webhook { .. } => "webhook",
-        }
-    }
-
-    pub(super) fn matches(&self, bot: &Bot) -> bool {
+    /// What of it is for this bot. Only names and numbers: never forward a request body, credentials, PR titles or other
+    /// externally supplied text.
+    fn of(&self, bot: &Bot) -> Vec<Happening> {
         let s = &bot.spec;
         if s.paused || (!s.host.is_empty() && s.host != "local") {
-            return false;
+            return vec![];
         }
-        s.triggers.iter().any(|t| match (self, t) {
-            (Self::Files { project, paths }, Trigger::FileChange { glob })
-                if project == &s.project_path =>
-            {
-                pattern(glob).is_ok_and(|p| paths.iter().any(|path| matches_path(&p, path)))
+        match self {
+            Self::Pushes { project, branches } if project == &s.project_path => branches
+                .iter()
+                .filter(|(name, _)| s.triggers.iter().any(|t| matches!(t, Trigger::GitPush { branch } if branch.as_ref().is_none_or(|b| b == name))))
+                .map(|(name, oid)| Happening::new(format!("push|{name}|{oid}"), What::Push, name.clone()))
+                .collect(),
+            Self::Pulls { project, numbers } if project == &s.project_path && s.triggers.contains(&Trigger::GitPr) => {
+                numbers.iter().map(|n| Happening::new(format!("pull|{project}|{n}"), What::Pull, n.to_string())).collect()
             }
-            (Self::Pushes { project, branches }, Trigger::GitPush { branch }) => {
-                project == &s.project_path && branch.as_ref().is_none_or(|b| branches.contains(b))
-            }
-            (Self::Pulls { project, .. }, Trigger::GitPr) => project == &s.project_path,
-            (Self::Webhook { id, path }, Trigger::Webhook { path: configured }) => {
-                id == &bot.id && webhook::route(configured).as_ref() == Ok(path)
-            }
-            _ => false,
-        })
-    }
-
-    pub(super) fn data(&self, bot: &Bot) -> Option<String> {
-        // Only matching, bounded, JSON-escaped data. Never forward a request
-        // body, credentials, PR titles or other externally supplied text.
-        Some(match self {
-            Self::Files { paths, .. } => {
-                let patterns: Vec<_> = bot.spec.triggers.iter().filter_map(|t| match t {
-                    Trigger::FileChange { glob } => pattern(glob).ok(),
-                    _ => None,
-                }).collect();
-                let files: Vec<_> = paths.iter().filter(|p| patterns.iter().any(|g| matches_path(g, p))).take(20).collect();
-                serde_json::json!({"files":files})
-            }
-            Self::Pushes { branches, .. } => {
-                let matched: Vec<_> = branches.iter().filter(|b| bot.spec.triggers.iter().any(|t|
-                    matches!(t, Trigger::GitPush { branch } if branch.as_ref().is_none_or(|v| v == *b))
-                )).take(20).collect();
-                serde_json::json!({"branches":matched})
-            }
-            Self::Pulls { numbers, .. } => serde_json::json!({"pullRequests":numbers}),
-            Self::Webhook { .. } => return None,
-        }.to_string())
+            Self::Webhook { id, path, call } if id == &bot.id => s
+                .triggers
+                .iter()
+                .filter(|t| matches!(t, Trigger::Webhook { path: own } if webhook::route(own).as_ref() == Ok(path)))
+                .map(|_| Happening::new(call.clone(), What::Call, path.clone()))
+                .take(1)
+                .collect(),
+            _ => vec![],
+        }
     }
 }
 
 impl Automations {
-    pub(super) fn fire_event(self: &Arc<Self>, event: Event, report: &Report) -> bool {
-        let event = Arc::new(event);
+    /// False when no bot is there for it.
+    pub(super) fn fire_event(&self, event: &Event) -> Result<bool, String> {
         let mut matched = false;
-        for bot in self.list().iter().filter(|b| event.matches(b)) {
-            matched = true;
-            self.spawn_event_run(&bot.id, event.clone(), report);
+        for bot in self.list() {
+            let new = event.of(&bot);
+            if new.is_empty() {
+                continue;
+            }
+            match self.happened(&bot.id, new, now_ms()) {
+                Ok(_) => matched = true,
+                // Deleted just now.
+                Err(e) if e == "no such bot" => {}
+                Err(e) => return Err(e),
+            }
         }
-        matched
+        Ok(matched)
     }
 
-    pub(super) fn fire_event_for_bot(
-        self: &Arc<Self>,
-        bot_id: &str,
-        event: Event,
-        report: &Report,
-    ) -> bool {
-        let Some(bot) = self.list().into_iter().find(|b| b.id == bot_id) else {
-            return false;
-        };
-        if !event.matches(&bot) {
-            return false;
-        }
-        self.spawn_event_run(&bot.id, Arc::new(event), report);
-        true
-    }
-
-    fn spawn_event_run(self: &Arc<Self>, bot_id: &str, event: Arc<Event>, report: &Report) {
-        let precheck = (|| -> Result<(), String> {
-            let state = self
-                .store
-                .lock()
-                .map_err(|_| "automations state poisoned")?;
-            if let Some(err) = &state.init_error {
-                return Err(format!("automations store is unavailable: {err}"));
-            }
-            let bot = state
-                .data
-                .bots
-                .iter()
-                .find(|b| b.id == bot_id)
-                .ok_or("no such bot")?;
-            if !event.matches(bot) {
-                return Err("event no longer matches".into());
-            }
-            Ok(())
-        })();
-        match precheck {
-            Ok(()) => {}
-            Err(e) if e == "event no longer matches" || e == "no such bot" => {
-                eprintln!(
-                    "automations: skipped stale event {} for {bot_id}: {e}",
-                    event.name()
-                );
-                return;
-            }
-            Err(e) => {
-                report(e);
-                return;
-            }
-        }
-        let (id, engine, report) = (bot_id.to_owned(), self.clone(), report.clone());
-        tauri::async_runtime::spawn_blocking(move || {
-            match engine.run(&id, event.name(), true, Some(&event)) {
-                Ok(_) => {}
-                Err(e) if e == "event no longer matches" || e == "no such bot" => {
-                    eprintln!(
-                        "automations: skipped stale event {} for {id}: {e}",
-                        event.name()
-                    );
-                }
-                Err(e) => report(e),
-            }
-        });
+    /// Every source looks now, also one that waits after an error.
+    pub fn look_again(&self) {
+        self.looks.send_replace(());
     }
 }
 
@@ -257,369 +203,77 @@ pub(super) fn pattern(glob: &str) -> Result<Pattern, String> {
         || glob.split('/').any(|p| matches!(p, ".." | "." | ""))
     {
         return Err(tr!(
-            "Podaj wzorzec względem folderu projektu.",
-            "Use a project-relative glob."
+            "Podaj wzorzec względem folderu.",
+            "Use a glob relative to the folder."
         )
         .into());
     }
     Pattern::new(&glob).map_err(|e| format!("Glob: {e}"))
 }
 
-fn matches_path(pattern: &Pattern, path: &str) -> bool {
+pub(super) fn matches_path(pattern: &Pattern, path: &str) -> bool {
     pattern.matches_with(
         path,
         MatchOptions {
-            case_sensitive: !cfg!(windows),
+            case_sensitive: cfg!(target_os = "linux"),
             require_literal_separator: true,
             require_literal_leading_dot: false,
         },
     )
 }
 
-struct PendingBot {
-    paths: BTreeSet<String>,
-    first_at: std::time::Instant,
-    ready_at: std::time::Instant,
-}
-
-struct InboxState {
-    bots: Vec<(String, Vec<Pattern>)>,
-    pending: BTreeMap<String, PendingBot>,
-    errors: VecDeque<String>,
-    dropped_errors: u64,
-}
-
-struct FileInbox {
-    project: String,
-    root: PathBuf,
-    store_path: PathBuf,
-    automations_dir: PathBuf,
-    state: Mutex<InboxState>,
-    notify: tokio::sync::Notify,
-}
-
-fn bot_patterns(bots: &[Bot], project: &str) -> Vec<(String, Vec<Pattern>)> {
-    bots.iter()
-        .filter(|b| {
-            let s = &b.spec;
-            !s.paused && (s.host.is_empty() || s.host == "local") && s.project_path == project
-        })
-        .filter_map(|b| {
-            let patterns: Vec<Pattern> = b
-                .spec
-                .triggers
-                .iter()
-                .filter_map(|t| match t {
-                    Trigger::FileChange { glob } => pattern(glob).ok(),
-                    _ => None,
-                })
-                .collect();
-            (!patterns.is_empty()).then(|| (b.id.clone(), patterns))
-        })
-        .collect()
-}
-
-impl FileInbox {
-    fn new(engine: &Automations, project: &str, root: PathBuf) -> Self {
-        Self {
-            project: project.into(),
-            root,
-            store_path: engine.path.clone(),
-            automations_dir: engine.path.with_file_name("automations"),
-            state: Mutex::new(InboxState {
-                bots: bot_patterns(&engine.list(), project),
-                pending: BTreeMap::new(),
-                errors: VecDeque::new(),
-                dropped_errors: 0,
-            }),
-            notify: tokio::sync::Notify::new(),
-        }
-    }
-
-    fn refresh_bots(&self, bots: &[Bot]) {
-        let next = bot_patterns(bots, &self.project);
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state
-            .pending
-            .retain(|id, _| next.iter().any(|(bid, _)| bid == id));
-        state.bots = next;
-    }
-
-    fn relative_path(&self, path: &Path) -> Option<String> {
-        let rel = path.strip_prefix(&self.root).ok()?;
-        if rel.as_os_str().is_empty()
-            || rel.components().any(|c| c.as_os_str() == ".git")
-            || path.is_dir()
-            || path == self.store_path
-            || path.starts_with(&self.automations_dir)
-            || path
-                .file_name()
-                .is_some_and(|s| s.to_string_lossy().starts_with(".automations.json."))
-        {
-            return None;
-        }
-        Some(rel.to_string_lossy().replace('\\', "/"))
-    }
-
-    fn record(&self, res: notify::Result<notify::Event>) {
-        let mut wake = false;
-        match res {
-            Ok(ev) => {
-                if !matches!(
-                    ev.kind,
-                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-                ) {
-                    return;
-                }
-                let rels: Vec<String> = ev
-                    .paths
-                    .into_iter()
-                    .filter_map(|path| self.relative_path(&path))
-                    .collect();
-                if rels.is_empty() {
-                    return;
-                }
-                let now = std::time::Instant::now();
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let mut matched: Vec<(String, Vec<&str>)> = Vec::new();
-                for (id, patterns) in &state.bots {
-                    let mut paths = Vec::new();
-                    for rel in &rels {
-                        if patterns.iter().any(|p| matches_path(p, rel)) {
-                            paths.push(rel.as_str());
-                        }
-                    }
-                    if !paths.is_empty() {
-                        matched.push((id.clone(), paths));
-                    }
-                }
-                for (id, paths) in matched {
-                    let entry = state.pending.entry(id).or_insert_with(|| PendingBot {
-                        paths: BTreeSet::new(),
-                        first_at: now,
-                        ready_at: now + FILE_DEBOUNCE,
-                    });
-                    for rel in paths {
-                        if entry.paths.len() < MAX_PENDING_PATHS {
-                            entry.paths.insert(rel.to_owned());
-                        }
-                    }
-                    entry.ready_at = (now + FILE_DEBOUNCE).min(entry.first_at + FILE_MAX_WAIT);
-                    wake = true;
-                }
-            }
-            Err(err) => {
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if state.errors.len() < MAX_PENDING_ERRORS {
-                    state.errors.push_back(err.to_string());
-                } else {
-                    state.dropped_errors = state.dropped_errors.saturating_add(1);
-                }
-                wake = true;
-            }
-        }
-        if wake {
-            self.notify.notify_one();
-        }
-    }
-
-    fn drain(
-        &self,
-        now: std::time::Instant,
-    ) -> (
-        Vec<(String, BTreeSet<String>)>,
-        Vec<String>,
-        Option<std::time::Instant>,
-    ) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut due = Vec::new();
-        let mut next_deadline: Option<std::time::Instant> = None;
-        let ready_ids: Vec<String> = state
-            .pending
-            .iter()
-            .filter_map(|(id, entry)| {
-                if entry.ready_at <= now {
-                    Some(id.clone())
-                } else {
-                    next_deadline = Some(match next_deadline {
-                        Some(cur) => cur.min(entry.ready_at),
-                        None => entry.ready_at,
-                    });
-                    None
-                }
-            })
-            .collect();
-        for id in ready_ids {
-            if let Some(entry) = state.pending.remove(&id)
-                && !entry.paths.is_empty()
-            {
-                due.push((id, entry.paths));
-            }
-        }
-        let mut errors: Vec<String> = state.errors.drain(..).collect();
-        if state.dropped_errors > 0 {
-            errors.push(format!(
-                "{} more watcher errors omitted",
-                state.dropped_errors
-            ));
-            state.dropped_errors = 0;
-        }
-        (due, errors, next_deadline)
-    }
-}
-
-fn file_source(
-    engine: &Automations,
-    project: &str,
-) -> Result<(Box<dyn Watcher + Send>, Arc<FileInbox>), String> {
-    let root = Path::new(project)
-        .canonicalize()
-        .map_err(|e| format!("{project}: {e}"))?;
-    let inbox = Arc::new(FileInbox::new(engine, project, root.clone()));
-    let inbox_cb = inbox.clone();
-    let send = move |res: notify::Result<notify::Event>| {
-        inbox_cb.record(res);
-    };
-    let config = notify::Config::default().with_follow_symlinks(false);
-    let native = RecommendedWatcher::new(send.clone(), config).and_then(|mut w| {
-        w.watch(&root, RecursiveMode::Recursive)?;
-        Ok(w)
-    });
-    let watcher: Box<dyn Watcher + Send> = match native {
-        Ok(w) => Box::new(w),
-        Err(_) => {
-            // FSEvents can be unavailable in a sandbox, and large trees can
-            // exhaust inotify limits. Fall back only for the affected project.
-            let mut w =
-                notify::PollWatcher::new(send, config.with_poll_interval(Duration::from_secs(3)))
-                    .map_err(|e| e.to_string())?;
-            w.watch(&root, RecursiveMode::Recursive)
-                .map_err(|e| e.to_string())?;
-            Box::new(w)
-        }
-    };
-    Ok((watcher, inbox))
-}
-
-async fn watch_files(
-    engine: &Arc<Automations>,
-    project: &str,
-    report: &Report,
-) -> Result<(), String> {
-    let changes = engine.changes.subscribe();
-    let engine_bg = engine.clone();
-    let dir = project.to_owned();
-    let (_watcher, inbox) = tokio::task::spawn_blocking(move || file_source(&engine_bg, &dir))
-        .await
-        .map_err(|e| e.to_string())??;
-    process_files(engine, project, report, inbox, changes).await
-}
-
-async fn process_files(
-    engine: &Arc<Automations>,
-    project: &str,
-    report: &Report,
-    inbox: Arc<FileInbox>,
-    mut changes: tokio::sync::watch::Receiver<()>,
-) -> Result<(), String> {
-    let mut last_errors = BTreeMap::<String, std::time::Instant>::new();
-    // Editors often rename a temp file and emit several writes for one save.
-    // Events are filtered and coalesced per bot instead of dropped in bursts.
-    loop {
-        let now = std::time::Instant::now();
-        let (due, errors, next_deadline) = inbox.drain(now);
-        for err in errors {
-            let should_report = last_errors
-                .get(&err)
-                .is_none_or(|prev| now.saturating_duration_since(*prev) >= ERROR_REPEAT_COOLDOWN);
-            if should_report {
-                if last_errors.len() >= 64 {
-                    last_errors
-                        .retain(|_, t| now.saturating_duration_since(*t) < ERROR_REPEAT_COOLDOWN);
-                    if last_errors.len() >= 64 {
-                        last_errors.pop_first();
-                    }
-                }
-                last_errors.insert(err.clone(), now);
-                report(format!("{project}: {err}"));
-            }
-        }
-        if !inbox.root.exists() {
-            return Err(format!("{project}: project directory no longer exists"));
-        }
-        for (id, paths) in due {
-            engine.fire_event_for_bot(
-                &id,
-                Event::Files {
-                    project: project.into(),
-                    paths,
-                },
-                report,
-            );
-        }
-        if let Some(deadline) = next_deadline {
-            let wait = deadline.saturating_duration_since(std::time::Instant::now());
-            tokio::select! {
-                _ = inbox.notify.notified() => {}
-                _ = tokio::time::sleep(wait) => {}
-                res = changes.changed() => {
-                    if res.is_err() {
-                        return Ok(());
-                    }
-                    inbox.refresh_bots(&engine.list());
-                }
-            }
-        } else {
-            tokio::select! {
-                _ = inbox.notify.notified() => {}
-                res = changes.changed() => {
-                    if res.is_err() {
-                        return Ok(());
-                    }
-                    inbox.refresh_bots(&engine.list());
-                }
-            }
-        }
-    }
-}
-
 type PollResult = Result<Option<Event>, String>;
 
-async fn poll<T: Send + 'static>(
+async fn poll<T: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOwned + Send + 'static>(
     engine: Arc<Automations>,
     project: String,
     interval: Duration,
+    kind: &'static str,
     check: fn(&str, &mut Option<T>) -> PollResult,
+    seen_at: PathBuf,
     report: Report,
 ) {
-    let mut previous = None;
-    let mut failed = false;
+    let mut previous: Option<T> = std::fs::read(&seen_at).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let mut asked = engine.looks.subscribe();
+    let mut failed = 0;
     loop {
-        let dir = project.clone();
-        let Ok((snapshot, result)) = tokio::task::spawn_blocking(move || {
-            let result = check(&dir, &mut previous);
-            (previous, result)
+        let (at, dir, file, before) = (engine.clone(), project.clone(), seen_at.clone(), previous.clone());
+        let looked = tokio::task::spawn_blocking(move || -> Result<Option<T>, String> {
+            let mut next = before.clone();
+            // First to the bots and then to the picture: what falls between the two comes again and is known by its key.
+            if let Some(event) = check(&dir, &mut next)? {
+                at.fire_event(&event)?;
+            }
+            if next != before {
+                save_private(&file, serde_json::to_string(&next).map_err(|e| e.to_string())?.as_bytes())?;
+            }
+            Ok(next)
         })
-        .await
-        else {
-            break;
+        .await;
+        let bots: Vec<String> = engine.list().iter()
+            .filter(|b| !b.spec.paused && sources_of(b).any(|s| matches!((&s, kind), (Source::Pushes(p), "git") | (Source::Pulls(p), "github") if *p == project)))
+            .map(|b| b.id.clone())
+            .collect();
+        let wait = match looked {
+            Ok(Ok(next)) => {
+                (previous, failed) = (next, 0);
+                engine.looked(&bots, kind, now_ms());
+                interval
+            }
+            Ok(Err(e)) => {
+                if failed == 0 {
+                    eprintln!("automations: {project}: {e}");
+                }
+                failed += 1;
+                engine.trouble(&bots, kind, &e, now_ms());
+                pause_after(failed)
+            }
+            Err(e) => return report(e.to_string()),
         };
-        previous = snapshot;
-        match result {
-            Ok(event) => {
-                failed = false;
-                if let Some(event) = event {
-                    engine.fire_event(event, &report);
-                }
-            }
-            Err(e) => {
-                if !failed {
-                    report(format!("{project}: {e}"));
-                }
-                failed = true;
-            }
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            changed = asked.changed() => if changed.is_err() { return },
         }
-        tokio::time::sleep(interval).await;
     }
 }
 
@@ -702,7 +356,7 @@ fn pushes(project: &str, previous: &mut Option<BTreeMap<String, String>>) -> Pol
                 .take_while(|(entry_oid, _)| Some(*entry_oid) != prev_oid)
                 .any(|(_, gs)| gs == "update by push");
             if pushed {
-                branches.push(branch.to_owned());
+                branches.push((branch.to_owned(), oid.clone()));
             }
         }
     }
@@ -749,8 +403,9 @@ fn new_pulls(project: &str, previous: &mut Option<BTreeSet<u64>>, json: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automations::{BotRunner, BotSpec, Run, RunRequest, RunStatus, full_prompt};
+    use crate::automations::{BotRunner, BotSpec, Run, RunRequest, RunStatus, full_prompt, wakes};
     use std::fs;
+    use std::path::Path;
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
@@ -763,18 +418,19 @@ mod tests {
 
     fn engine(dir: &Path) -> (Arc<Automations>, mpsc::UnboundedReceiver<Run>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (
-            Arc::new(Automations::new(
-                dir,
-                Arc::new(Echo),
-                Arc::new(move |r, _| {
-                    if r.status != RunStatus::Running {
-                        let _ = tx.send(r.clone());
-                    }
-                }),
-            )),
-            rx,
-        )
+        let mut engine = Automations::new(
+            dir,
+            Arc::new(Echo),
+            Arc::new(move |r, _| {
+                if r.status != RunStatus::Running {
+                    let _ = tx.send(r.clone());
+                }
+            }),
+        );
+        engine.merge_ms = 0;
+        let engine = Arc::new(engine);
+        wakes::start(&engine, Arc::new(|| None), report());
+        (engine, rx)
     }
 
     fn report() -> Report {
@@ -797,151 +453,75 @@ mod tests {
             .unwrap()
     }
 
-    #[tokio::test]
-    async fn real_relative_file_watcher_filters_projects_globs_and_pauses() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().to_str().unwrap();
-        let nested = dir.path().join("src").join("ui");
-        fs::create_dir_all(&nested).unwrap();
-        let (engine, mut rx) = engine(&dir.path().join("support"));
-        let files = |glob: &str| Trigger::FileChange { glob: glob.into() };
-        for glob in ["../*", "C:\\work\\*", "src/["] {
-            assert!(engine.create(bot(project, files(glob))).is_err());
-        }
-        let target = engine.create(bot(project, files("src/**/*.rs"))).unwrap();
-        engine.create(bot(project, files("src/*.rs"))).unwrap();
-        engine
-            .create(bot(nested.to_str().unwrap(), files("**/*.rs")))
-            .unwrap();
-        engine
-            .create(BotSpec {
-                paused: true,
-                ..bot(project, files("**/*"))
-            })
-            .unwrap();
-        let changes = engine.changes.subscribe();
-        let (_watcher, inbox) = file_source(&engine, project).unwrap();
-        fs::write(nested.join("skip.txt"), "hello").unwrap();
-        fs::write(nested.join("test.rs"), "1").unwrap();
-        fs::write(nested.join("test.rs"), "2").unwrap();
-        let report = report();
-        tokio::select! {
-            res = process_files(&engine, project, &report, inbox, changes) => panic!("watch ended: {res:?}"),
-            run = result(&mut rx) => {
-                assert_eq!(run.bot_id, target.id);
-                assert_eq!(run.trigger, "file-change");
-                assert!(run.summary.contains("src/ui/test.rs"));
-                assert!(!run.summary.contains("skip.txt"));
+    /// Waits for a state of the engine, never for a time.
+    async fn until(what: &str, is: impl Fn() -> bool) {
+        timeout(Duration::from_secs(20), async {
+            while !is() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        }
-        assert!(
-            timeout(Duration::from_millis(100), rx.recv())
-                .await
-                .is_err()
-        );
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never: {what}"));
+    }
+
+    fn checks(engine: &Automations, bot: &Bot) -> u32 {
+        engine.wake_view(bot).unwrap().checks
     }
 
     #[tokio::test]
-    async fn file_watcher_coalesces_bursts_and_survives_notify_errors() {
+    async fn a_new_file_wakes_only_its_bot_also_when_it_came_while_desk_was_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let project = root.to_str().unwrap();
-        let (engine, mut rx) = engine(&root.join("support"));
-        let rs_bot = engine
-            .create(bot(
-                project,
-                Trigger::FileChange {
-                    glob: "src/**/*.rs".into(),
-                },
-            ))
-            .unwrap();
-        let doc_bot = engine
-            .create(bot(
-                project,
-                Trigger::FileChange {
-                    glob: "docs/*.md".into(),
-                },
-            ))
-            .unwrap();
-        let changes = engine.changes.subscribe();
-        let inbox = Arc::new(FileInbox::new(&engine, project, root.clone()));
-        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-        let errors_sink = errors.clone();
-        let report: Report = Arc::new(move |err| errors_sink.lock().unwrap().push(err));
-        let emit_modify = |rel: &str| {
-            inbox.record(Ok(notify::Event {
-                kind: EventKind::Modify(notify::event::ModifyKind::Data(
-                    notify::event::DataChange::Content,
-                )),
-                paths: vec![root.join(rel)],
-                attrs: Default::default(),
-            }));
+        let (support, invoices) = (dir.path().join("support"), dir.path().join("invoices"));
+        fs::create_dir_all(invoices.join("2026")).unwrap();
+        fs::write(invoices.join("before.pdf"), "1").unwrap();
+        let pdf = |folder: &Path| Trigger::FileChange {
+            glob: "**/*.pdf".into(), folder: folder.to_str().unwrap().into(), added: true, task: "List the sums".into(),
         };
-        for i in 0..10_000 {
-            emit_modify(&format!("node_modules/pkg/file_{i}.js"));
+        let (e, mut rx) = engine(&support);
+        start(&e, report());
+        let target = e.create(bot("", pdf(&invoices))).unwrap();
+        let other = e.create(bot("", pdf(&support))).unwrap();
+        until("a first look", || checks(&e, &target) > 0 && checks(&e, &other) > 0).await;
+        fs::write(invoices.join("skip.txt"), "1").unwrap();
+        fs::write(invoices.join("2026/new.pdf"), "1").unwrap();
+        let run = result(&mut rx).await;
+        assert_eq!((run.bot_id.as_str(), run.trigger.as_str()), (target.id.as_str(), "file-change"));
+        assert!(run.summary.contains("2026/new.pdf") && run.summary.contains("List the sums"), "{}", run.summary);
+        assert!(!run.summary.contains("skip.txt") && !run.summary.contains("before.pdf"));
+
+        // Desk is closed, a file comes, Desk starts again.
+        until("the picture is kept", || fs::read_dir(support.join("automations/events")).is_ok_and(|files| {
+            files.flatten().any(|f| fs::read_to_string(f.path()).is_ok_and(|text| text.contains("new.pdf")))
+        })).await;
+        let closed = tempfile::tempdir().unwrap();
+        fs::create_dir_all(closed.path().join("automations/events")).unwrap();
+        fs::copy(support.join("automations.json"), closed.path().join("automations.json")).unwrap();
+        for f in fs::read_dir(support.join("automations/events")).unwrap().flatten() {
+            fs::copy(f.path(), closed.path().join("automations/events").join(f.file_name())).unwrap();
         }
-        emit_modify("src/important.rs");
-        emit_modify("docs/guide.md");
-        inbox.record(Err(notify::Error::generic("transient glitch")));
+        e.set_paused(&target.id, true).unwrap();
+        fs::write(invoices.join("night.pdf"), "1").unwrap();
+        let (again, mut rx) = self::engine(closed.path());
+        start(&again, report());
+        let run = result(&mut rx).await;
+        let names: Vec<_> = run.woke.unwrap().by.into_iter().map(|h| h.name).collect();
+        assert_eq!(names, ["night.pdf"], "neither what was known nor what the bot has had");
 
-        let proc_task = tokio::spawn({
-            let engine = engine.clone();
-            let project = project.to_owned();
-            let report = report.clone();
-            let inbox = inbox.clone();
-            async move { process_files(&engine, &project, &report, inbox, changes).await }
-        });
-        let first = result(&mut rx).await;
-        let second = result(&mut rx).await;
-        let seen: BTreeSet<String> = [first.bot_id, second.bot_id].into_iter().collect();
-        assert_eq!(
-            seen,
-            BTreeSet::from([rs_bot.id.clone(), doc_bot.id.clone()])
-        );
-        assert!(
-            errors
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| e.contains("transient glitch"))
-        );
-        // The watcher task is still running after the error and delivers a follow-up event.
-        emit_modify("src/after_error.rs");
-        let after = result(&mut rx).await;
-        assert_eq!(after.bot_id, rs_bot.id);
-        assert!(after.summary.contains("src/after_error.rs"));
-        proc_task.abort();
-        let _ = proc_task.await;
-    }
+        // A pause forgets the picture: what came meanwhile is no news.
+        until("the picture is gone", || fs::read_dir(support.join("automations/events")).unwrap().count() == 1).await;
+        let looks = checks(&e, &target);
+        e.set_paused(&target.id, false).unwrap();
+        until("a look after the pause", || checks(&e, &target) > looks).await;
+        assert_eq!(e.wake_view(&target).unwrap().waiting, 0);
 
-    #[tokio::test]
-    async fn stale_event_race_skips_quietly_without_reporting_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().to_str().unwrap();
-        let (engine, mut rx) = engine(&dir.path().join("support"));
-        let bot = engine
-            .create(bot(project, Trigger::GitPush { branch: Some("main".into()) }))
-            .unwrap();
-        let errors = Arc::new(Mutex::new(Vec::<String>::new()));
-        let errors_sink = errors.clone();
-        let report: Report = Arc::new(move |err| errors_sink.lock().unwrap().push(err));
-        let event = Arc::new(Event::Pushes {
-            project: project.into(),
-            branches: vec!["main".into()],
-        });
-        // Pause, edit, and delete races must not emit an error toast or record a run.
-        engine.set_paused(&bot.id, true).unwrap();
-        engine.spawn_event_run(&bot.id, event.clone(), &report);
-        engine.set_paused(&bot.id, false).unwrap();
-        engine
-            .update(&bot.id, self::bot(project, Trigger::Manual))
-            .unwrap();
-        engine.spawn_event_run(&bot.id, event.clone(), &report);
-        engine.delete(&bot.id).unwrap();
-        engine.spawn_event_run(&bot.id, event, &report);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(errors.lock().unwrap().is_empty());
-        assert!(rx.try_recv().is_err());
+        // The folder goes away: the bot sleeps, and "check again" finds it when it is back.
+        fs::rename(&invoices, dir.path().join("away")).unwrap();
+        e.look_again();
+        until("a trouble", || e.wake_view(&target).unwrap().trouble.is_some()).await;
+        fs::rename(dir.path().join("away"), &invoices).unwrap();
+        e.look_again();
+        until("no trouble", || e.wake_view(&target).unwrap().trouble.is_none()).await;
+        assert_eq!(e.wake_view(&target).unwrap().waiting, 0, "nothing in it is new");
     }
 
     fn git(project: &Path, args: &[&str]) {
@@ -993,11 +573,9 @@ mod tests {
             &["push", "-q", "origin", "HEAD:refs/heads/topic/nested"],
         );
         let event = pushes(path, &mut refs).unwrap().unwrap();
-        assert!(event.matches(&Bot {
-            spec: bot(path, Trigger::GitPush { branch: None }),
-            ..target.clone()
-        }));
-        assert!(engine.fire_event(event, &report()));
+        let any = Bot { spec: bot(path, Trigger::GitPush { branch: None }), ..target.clone() };
+        assert_eq!(event.of(&any).len(), 1);
+        assert!(engine.fire_event(&event).unwrap());
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, target.id);
         assert_eq!(run.trigger, "git-push");
@@ -1024,7 +602,7 @@ mod tests {
         );
         git(&project, &["fetch", "-q", "origin"]);
         let after_fetch = pushes(path, &mut refs).unwrap().unwrap();
-        assert!(after_fetch.matches(&target));
+        assert_eq!(after_fetch.of(&target).len(), 1);
         assert!(pushes(path, &mut refs).unwrap().is_none());
         assert!(
             timeout(Duration::from_millis(100), rx.recv())
@@ -1065,10 +643,7 @@ mod tests {
         );
         assert!(new_pulls(project, &mut prs, "unavailable").is_err());
         let next = r#"[{"number":32},{"number":31}]"#;
-        assert!(engine.fire_event(
-            new_pulls(project, &mut prs, next).unwrap().unwrap(),
-            &report()
-        ));
+        assert!(engine.fire_event(&new_pulls(project, &mut prs, next).unwrap().unwrap()).unwrap());
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, target.id);
         assert_eq!(run.trigger, "git-pr");
@@ -1139,17 +714,19 @@ mod tests {
             "405"
         );
         assert_eq!(post(&info.url, "/wrong", &info.secret, "POST").await, "404");
-        for expected in [RunStatus::Ok, RunStatus::Skipped] {
+        // The second one is over the limit: it waits, and that is said once.
+        for (expected, trigger) in [(RunStatus::Ok, "webhook"), (RunStatus::Skipped, "event")] {
             assert_eq!(
                 post(&info.url, "/test/run", &info.secret, "POST").await,
                 "202"
             );
             let run = result(&mut rx).await;
             assert_eq!(run.bot_id, a.id);
-            assert_eq!(run.trigger, "webhook");
+            assert_eq!(run.trigger, trigger);
             assert_eq!(run.status, expected);
             assert!(!run.summary.contains("ignore") && !run.summary.contains(&info.secret));
         }
+        assert_eq!((e.runs(&a.id).len(), e.wake_view(&a).unwrap().waiting), (1, 1));
         e.set_paused(&a.id, true).unwrap();
         assert_eq!(
             post(&info.url, "/test/run", &info.secret, "POST").await,

@@ -1987,7 +1987,7 @@ fn run_headless(spec: &StartSpec, decision: &crate::router::Decision, cwd: &Path
         permissions: Permissions { mode, ..Default::default() }, ..BotSpec::default() } };
     crate::router::validate_choice(&bot.spec.agent, &bot.spec.model, &bot.spec.effort)?;
     crate::automations::cli_command(&bot)?;
-    let req = RunRequest { bot, trigger: "workflow".into(), memory: String::new(), event_data: None };
+    let req = RunRequest { bot, trigger: "workflow".into(), memory: String::new(), event_data: None, tasks: vec![] };
     std::thread::spawn(move || {
         sink(NodeEvent::TurnStart);
         let seen = std::sync::atomic::AtomicU64::new(0);

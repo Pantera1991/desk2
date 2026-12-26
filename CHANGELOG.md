@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Bots that wake up when something happens. In the panel of a bot, "Routines" now asks when it works: at a set time, or when a file comes to a folder, a push or a new PR is there, or a webhook is called. Any folder of this Mac can be chosen, and one sentence says what comes out of the choice and how often it would have woken the bot in the last week.
+  - Desk itself compares names, sizes and dates, so while nothing happens no agent starts and no limit is used. "Today" shows how often the bot woke up and how often Desk checked without it.
+  - Things that come within two minutes are one run. At most 10 wakings a day (5 or 20 on choice), at once, once an hour or once in the morning. At night, and after "Done for today", Desk collects and wakes the bot once in the morning. What waits is kept on the disk, also when Desk is closed, and nothing is given to the bot twice.
+  - After three failed runs in a row the bot is not woken any more. A folder or GitHub that cannot be read is said once. In each case a card in the conversation says why the bot sleeps and has the button that helps: "Check again", "Wake now", "Try now".
+  - A run says what woke it, and "Run again" gives the bot the same things once more.
+  - Desk cannot tell the bot's own files from yours: a file that comes while it works wakes it once more, and what comes during that second run waits for the next waking.
+  - Only for folders where you alone put files. Reading what other people send, without tools and passwords, comes later, and so do test results, issues and mail.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.

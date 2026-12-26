@@ -2154,6 +2154,9 @@ struct BotListItem {
     bot: automations::Bot,
     #[serde(skip_serializing_if = "Option::is_none")]
     webhook_url: Option<String>,
+    /// How it sleeps, for a bot that things can wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wakes: Option<automations::wakes::View>,
 }
 
 #[tauri::command]
@@ -2165,7 +2168,8 @@ fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotList
         .into_iter()
         .map(|bot| {
             let webhook_url = a.0.webhook_url(&bot.id);
-            BotListItem { bot, webhook_url }
+            let wakes = a.0.wake_view(&bot);
+            BotListItem { bot, webhook_url, wakes }
         })
         .collect())
 }
@@ -2231,6 +2235,44 @@ fn automations_run_now(
         }
     });
     Ok(())
+}
+
+/// Wakes a bot now with what waits for it. `run`: once more what that run had. `sample`: a try on the newest file.
+#[tauri::command]
+fn automations_wake(
+    handle: AppHandle,
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    run: Option<String>,
+    sample: bool,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    if !a.0.list().iter().any(|b| b.id == id) {
+        return Err("no such bot".into());
+    }
+    let engine = a.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = if sample { engine.wake_try(&id) } else { engine.wake_now(&id, run) } {
+            let _ = handle.emit_to("main", "automations://error", err);
+        }
+    });
+    Ok(())
+}
+
+/// The sources of all bots are read now, also those that wait after an error.
+#[tauri::command]
+fn automations_look(a: State<automations::AppAutomations>, lock: State<lock::Lock>) -> Result<(), String> {
+    unlocked(&lock)?;
+    a.0.look_again();
+    Ok(())
+}
+
+/// How often the files of the last week would have woken a bot. Only counts, before the owner saves the choice.
+#[tauri::command]
+async fn automations_week(lock: State<'_, lock::Lock>, folder: String, glob: String, added: bool) -> Result<usize, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || automations::folder::week(&folder, &glob, added)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4611,6 +4653,9 @@ pub fn run() {
             automations_delete,
             automations_pause,
             automations_run_now,
+            automations_wake,
+            automations_look,
+            automations_week,
             automations_runs,
             automations_templates,
             automations_channels,
@@ -5324,6 +5369,9 @@ mod acl_tests {
             "review_undo",
             "review_untracked_diff",
             "automations_workspace",
+            "automations_wake",
+            "automations_look",
+            "automations_week",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);

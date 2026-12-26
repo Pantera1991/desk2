@@ -78,6 +78,12 @@ describe("native screen data sources", () => {
     expect(native.invoke).toHaveBeenLastCalledWith("automations_pause", { id: bot.id, paused: true });
     await api.automationsRunNow(bot.id);
     expect(native.invoke).toHaveBeenLastCalledWith("automations_run_now", { id: bot.id });
+    await api.automationsWake(bot.id, { run: "run-1" });
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_wake", { id: bot.id, run: "run-1", sample: false });
+    await api.automationsLook();
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_look");
+    await api.automationsWeek("/invoices", "**/*.pdf", true);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_week", { folder: "/invoices", glob: "**/*.pdf", added: true });
     await api.automationsMemory(bot.id);
     expect(native.invoke).toHaveBeenLastCalledWith("automations_memory", { id: bot.id });
     await api.automationsSaveMemory(bot.id, "Remember this");

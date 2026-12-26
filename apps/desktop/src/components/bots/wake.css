@@ -1,0 +1,50 @@
+/* What wakes a bot: the form, the routine and how today went. From the mockup "Bot, który budzi się, gdy coś się stanie". */
+.bz-form { display: flex; flex-direction: column; gap: var(--space-2); }
+.bz-seg { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-0\.5); padding: var(--space-0\.5); border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--canvas); }
+.bz-seg button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-md); background: none; color: var(--fg-muted); font: 500 var(--text-caption)/1.3 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.bz-seg button[aria-pressed="true"] { background: var(--elevated-2); color: var(--fg); box-shadow: 0 0 0 1px var(--hairline-strong); }
+.bz-zrodla { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.bz-zrodla button { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1\.5) var(--space-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); background: var(--canvas); color: var(--fg); font: 500 var(--text-ui)/1.3 var(--font-sans); text-align: left; cursor: pointer; }
+.bz-zrodla svg { flex: none; color: var(--fg-muted); }
+.bz-zrodla button[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.bz-zrodla button[aria-checked="true"] svg { color: var(--accent); }
+.bz-pole { display: flex; flex-direction: column; gap: var(--space-1); }
+.bz-pole > span { color: var(--fg-muted); font-size: var(--text-caption); }
+.bots-workspace .bz-pole .nb-select { height: 30px; min-height: 0; padding-block: 0; border-radius: var(--radius-lg); font-size: var(--text-ui); }
+.bz-folder { text-align: left; }
+.bz-folder [data-empty] { color: var(--fg-muted); }
+.bz-pole textarea { resize: vertical; line-height: 1.5; }
+.bz-wiecej > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; list-style: none; color: var(--fg-muted); font-size: var(--text-ui); cursor: pointer; }
+.bz-wiecej > summary::-webkit-details-marker { display: none; }
+.bz-wiecej > summary svg { flex: none; }
+.bz-wiecej[open] > summary svg { transform: rotate(180deg); }
+.bz-wiecej > div { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-2); }
+.bz-noc { gap: var(--space-2); font-size: var(--text-ui); }
+.bz-obce { display: flex; gap: var(--space-2); margin: 0; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; }
+.bz-obce svg { flex: none; color: var(--emerald); }
+.bz-zdanie { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--hairline); font-size: var(--text-ui); line-height: 1.5; }
+.bz-zdanie strong { font-weight: 600; overflow-wrap: anywhere; }
+.bz-zdanie span { color: var(--fg-muted); }
+.bz-przyciski { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.bz-usun { margin-right: auto; }
+.bz-rutyna { align-items: flex-start; }
+.bz-rutyna > svg { flex: none; margin-top: var(--space-0\.5); color: var(--amber); }
+.bz-rutyna > .bots-routine-meta { gap: var(--space-1); align-items: flex-start; }
+.bz-tytul { align-items: flex-start; max-width: 100%; padding: 0; border: 0; background: none; font-family: var(--font-sans); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.bz-tytul:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.bz-teraz, .bz-zdanie .bz-teraz { color: var(--fg-muted); }
+.bz-teraz[data-zle="amber"], .bz-zdanie .bz-teraz[data-zle="amber"] { color: color-mix(in srgb, var(--amber) 88%, var(--fg)); }
+.bz-teraz[data-zle="rose"] { color: var(--rose); }
+.bz-dzis { display: flex; flex-direction: column; gap: var(--space-2); font-variant-numeric: tabular-nums; }
+.bz-miara { display: flex; gap: var(--space-0\.5); }
+.bz-miara i { flex: 1; height: var(--space-1); border-radius: var(--radius-full); background: var(--hairline-strong); }
+.bz-miara i[data-on] { background: var(--accent); }
+.bz-nic { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); }
+.bz-pusto { display: flex; flex-direction: column; gap: var(--space-2); }
+.bz-pusto p { margin: 0; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; }
+.bz-pusto button { display: flex; align-items: center; gap: var(--space-3); width: 100%; padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); background: var(--canvas); color: var(--fg); font: 400 var(--text-ui)/1.45 var(--font-sans); text-align: left; cursor: pointer; }
+.bz-pusto button:hover { background: var(--elevated-2); }
+.bz-pusto button > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.bz-pusto button > span > span { color: var(--fg-muted); font-size: var(--text-caption); }
+.bz-pusto svg { flex: none; color: var(--fg-muted); }
+:is(.bz-form, .bz-pusto, .bz-rutyna) :is(button, summary, select, textarea, input):focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }

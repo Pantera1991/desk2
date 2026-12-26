@@ -9,6 +9,7 @@ import { fmtDuration, fmtRunTime, TRIGGER_LABELS } from "@/routes/automationsMod
 import { CaseGroup, CopyIcon, GROUP_NAMES, type Group } from "./reportParts";
 import { RunCard } from "./RunCard";
 import { readRun, runNotes, runTitle } from "./runView";
+import { wokeBy } from "./wakeWords";
 
 const GROUPS: Group[] = ["urgent", "important", "info"];
 
@@ -123,7 +124,7 @@ export function RunReader({ run, now, section, busy, fullAccess, onRun, onEdit, 
           <div className="br-page" ref={page}>
             <h2 ref={heading} tabIndex={-1}>{title}</h2>
             <p className="br-meta">
-              {tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
+              {wokeBy(run, tr) ?? tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
               {report.title && report.title !== title && ` · ${report.title}`}
             </p>
             {runNotes(run, view, now, tr).map((note) => <p key={note} className="br-note">{note}</p>)}

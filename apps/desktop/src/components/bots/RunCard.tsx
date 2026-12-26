@@ -5,6 +5,7 @@ import { useTr } from "@/dc/useTr";
 import { plural } from "@/lib/answerParts";
 import { fmtRunTime, TRIGGER_LABELS } from "@/routes/automationsModel";
 import { CaseGroup, Case, CopyIcon, GROUP_ICONS, StateIcon } from "./reportParts";
+import { wokeBy } from "./wakeWords";
 import { plainLine, readRun, runNotes, runTitle, runTrouble, type RunView } from "./runView";
 
 /** How much of a report without cases the card shows: whole sections up to this many characters. */
@@ -160,7 +161,7 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onRead, onD
         <div className="br-heading">
           <h3>{title}</h3>
           <p className="br-meta">
-            {tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
+            {wokeBy(run, tr) ?? tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
             {others > 0 && ` · ${tr("poza tym {n} {w}").replace("{n}", String(others)).replace("{w}", plural(others, tr("inna"), tr("inne"), tr("innych")))}`}
           </p>
         </div>

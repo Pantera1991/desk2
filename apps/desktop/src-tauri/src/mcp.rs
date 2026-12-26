@@ -1384,7 +1384,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string", "description": "Absolute path to a known project." },
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID", "default": "claude" },
                     "avatar": { "type": "string", "maxLength": 40 },
-                    "triggers": { "type": "array", "items": { "type": "object" }, "description": "Bot triggers matching Desk BotTrigger schema." },
+                    "triggers": { "type": "array", "items": { "type": "object" }, "description": TRIGGERS },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1, "description": "Optional bot run limit per day." },
                     "paused": { "type": "boolean", "default": false }
@@ -1405,7 +1405,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string" },
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID" },
                     "avatar": { "type": "string", "maxLength": 40 },
-                    "triggers": { "type": "array", "items": { "type": "object" } },
+                    "triggers": { "type": "array", "items": { "type": "object" }, "description": TRIGGERS },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1 },
                     "paused": { "type": "boolean" }
@@ -4061,6 +4061,9 @@ fn parse_agent_bot_replies(value: &Value) -> Result<Vec<Reply>, String> {
 }
 
 /// Applies a validated [`BotPatch`] without changing protected settings.
+/// What an agent may give as the triggers of a bot.
+const TRIGGERS: &str = "All triggers of the bot, each an object with \"kind\": {kind:\"schedule\",cron} (5 fields); {kind:\"fileChange\",glob,folder?,added?,task?}: files in a folder (absolute path, without it the project), glob relative to it, added:true only for files that come, task is what the bot does with them; {kind:\"gitPush\",branch|null}; {kind:\"gitPr\"}; {kind:\"webhook\",path}; {kind:\"manual\"}. Use fileChange only for a folder where the owner alone puts files.";
+
 pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
     let replies = patch.replies.as_ref().map_or_else(
         || existing.replies.clone(),

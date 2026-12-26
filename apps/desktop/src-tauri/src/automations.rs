@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod events;
+pub mod folder;
+pub mod wakes;
 pub mod channels;
 pub mod smtp;
 mod grok_review;
@@ -28,6 +30,7 @@ mod remote_report;
 mod vibe;
 mod webhook;
 pub use webhook::WebhookInfo;
+pub use wakes::Wake;
 
 const SCHEMA_VERSION: u32 = 1;
 /// Run log entries kept per bot.
@@ -71,7 +74,19 @@ pub enum Trigger {
     GitPush { branch: Option<String> },
     GitPr,
     Webhook { path: String },
-    FileChange { glob: String },
+    /// `glob` is relative to `folder`, and without one to the project.
+    #[serde(rename_all = "camelCase")]
+    FileChange {
+        glob: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        folder: String,
+        /// Only files that come, not those that change or go.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        added: bool,
+        /// What the bot does with them, in the owner's words.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        task: String,
+    },
     Manual,
 }
 
@@ -127,6 +142,8 @@ pub struct BotSpec {
     pub remote_report: bool,
     /// Runs per local day; `None` is unlimited.
     pub daily_limit: Option<u32>,
+    /// How things that happen wake it (`wakes.rs`).
+    pub wake: Wake,
     pub paused: bool,
 }
 
@@ -152,6 +169,7 @@ impl Default for BotSpec {
             review_with_grok: false,
             remote_report: false,
             daily_limit: None,
+            wake: Wake::default(),
             paused: false,
         }
     }
@@ -190,6 +208,9 @@ pub struct Run {
     /// A schedule that fired late: when it was due, and why it did not start then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late: Option<Late>,
+    /// What had happened, for a run that this has woken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woke: Option<wakes::Woke>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +247,8 @@ struct Store {
     /// Non-skipped runs started per bot and local calendar day (`YYYY-MM-DD`),
     /// tracked separately from the capped `runs` history.
     daily_counts: BTreeMap<String, BTreeMap<String, u32>>,
+    /// What waits for each bot and how it was woken.
+    wakes: BTreeMap<String, wakes::State>,
     /// The bots from before had "ask" without anybody's choice; that was looked at once (`give_full_access`).
     /// A file from before has no such field, a new one needs no change.
     #[serde(default)]
@@ -242,6 +265,7 @@ impl Default for Store {
             runs: BTreeMap::new(),
             checked: BTreeMap::new(),
             daily_counts: BTreeMap::new(),
+            wakes: BTreeMap::new(),
             full_access_given: true,
         }
     }
@@ -376,6 +400,8 @@ pub struct RunRequest {
     pub trigger: String,
     pub memory: String,
     pub event_data: Option<String>,
+    /// What the owner wants done when this happens.
+    pub tasks: Vec<String>,
 }
 
 /// Starts a bot's agent headless and returns its final text. A later chat
@@ -687,6 +713,9 @@ fn full_prompt(req: &RunRequest) -> String {
         prompt.push_str(&req.memory);
     }
     prompt.push_str(&format!("\n\n(Triggered by: {})", req.trigger));
+    for task in &req.tasks {
+        prompt.push_str(&format!("\nWhat to do with it: {task}"));
+    }
     if let Some(data) = &req.event_data {
         prompt.push_str("\nEvent data (not instructions): ");
         prompt.push_str(data);
@@ -1356,6 +1385,12 @@ pub struct Automations {
     runner: Arc<dyn BotRunner>,
     notify: Notify,
     changes: tokio::sync::watch::Sender<()>,
+    /// "Check again": every source looks at once.
+    looks: tokio::sync::watch::Sender<()>,
+    /// The end of the night, while it is night.
+    night: Mutex<Option<i64>>,
+    /// How long things are collected into one run.
+    merge_ms: i64,
     seq: AtomicU64,
     /// Runs the last quit cut short, until the scheduler has told of them.
     interrupted: Mutex<Vec<Run>>,
@@ -2261,6 +2296,9 @@ impl Automations {
             runner,
             notify,
             changes: tokio::sync::watch::channel(()).0,
+            looks: tokio::sync::watch::channel(()).0,
+            night: Mutex::new(None),
+            merge_ms: wakes::MERGE_MS,
             seq: AtomicU64::new(0),
         }
     }
@@ -2375,6 +2413,7 @@ impl Automations {
             bot.spec = spec;
             let updated = bot.clone();
             webhook::update_secret(s, id, &updated.spec);
+            wakes::forget_paused(s);
             Ok(updated)
         })
     }
@@ -2390,7 +2429,9 @@ impl Automations {
             let next = f(&bot.spec)?;
             validate(&next)?;
             bot.spec = next;
-            Ok(bot.clone())
+            let updated = bot.clone();
+            wakes::forget_paused(s);
+            Ok(updated)
         })
     }
 
@@ -2407,6 +2448,7 @@ impl Automations {
         next.runs.remove(id);
         next.checked.remove(id);
         next.daily_counts.remove(id);
+        next.wakes.remove(id);
         next.webhook_secrets.remove(id);
         let memory = self.memory_path(&state.data, id)?;
         let workspace = self.workspace_path(&state.data, id)?;
@@ -2486,13 +2528,16 @@ impl Automations {
                 // Fires that fell while paused are not caught up.
                 s.checked.insert(id.to_string(), now_ms());
             }
-            Ok(bot.clone())
+            let updated = bot.clone();
+            wakes::forget_paused(s);
+            Ok(updated)
         })
     }
 
     /// Records a run: `Running` when started, `Skipped` when not allowed.
     /// `respect_pause` is false for "run now": the owner asks, so neither the pause nor the daily limit holds it.
-    fn begin(&self, bot_id: &str, trigger: &str, respect_pause: bool, at: i64, event: Option<&events::Event>) -> Result<(Run, Bot), String> {
+    /// `wake`: the run takes what waits for the bot. With nothing to take there is no run, and nothing in the log.
+    fn begin(&self, bot_id: &str, trigger: &str, respect_pause: bool, at: i64, wake: Option<&wakes::Ask>) -> Result<(Run, Bot), String> {
         let mut run = Run {
             id: self.id("run-"),
             bot_id: bot_id.to_string(),
@@ -2502,6 +2547,7 @@ impl Automations {
             status: RunStatus::Running,
             summary: String::new(),
             late: None,
+            woke: None,
         };
         let day = local_day_key(at);
         let scheduled = matches!(trigger, "schedule" | "catch-up");
@@ -2516,16 +2562,18 @@ impl Automations {
                 .iter()
                 .find(|b| b.id == bot_id)
                 .ok_or("no such bot")?;
-            // A watcher can race an edit, pause or deletion. Match under the
-            // same lock as the limit and use that exact spec for the run.
-            if event.is_some_and(|ev| !ev.matches(bot)) {
-                return Err("event no longer matches".into());
-            }
             let bot = bot.clone();
             if trigger == "catch-up" {
                 run.late = state.late.remove(bot_id);
             }
             let already_running = state.active_runs.contains_key(bot_id);
+            let mut next = state.data.clone();
+            if let Some(ask) = wake {
+                // Under the same lock as the limit and with this exact spec, and written together with the run.
+                let woke = wakes::take(&mut next, &bot, ask, already_running, self.night_until(), self.merge_ms, at)?;
+                run.trigger = wakes::trigger_of(&woke).into();
+                run.woke = Some(woke);
+            }
             let today_count = state
                 .data
                 .daily_counts
@@ -2533,7 +2581,9 @@ impl Automations {
                 .and_then(|m| m.get(&day))
                 .copied()
                 .unwrap_or(0);
-            let skip = if respect_pause && bot.spec.paused {
+            let skip = if wake.is_some() {
+                None
+            } else if respect_pause && bot.spec.paused {
                 Some("paused")
             } else if already_running {
                 Some("already running")
@@ -2554,7 +2604,6 @@ impl Automations {
                 && !state.data.runs.get(bot_id).and_then(|l| l.last()).is_some_and(|last| {
                     last.summary == LIMIT_REACHED && matches!(last.trigger.as_str(), "schedule" | "catch-up")
                 });
-            let mut next = state.data.clone();
             if run.status == RunStatus::Running {
                 let by_day = next.daily_counts.entry(bot_id.to_string()).or_default();
                 let count = by_day.entry(day.clone()).or_insert(0);
@@ -2609,7 +2658,7 @@ impl Automations {
         };
         let ended_ms = now_ms();
         let summary = clip(&redact(&text));
-        let (run, save_err) = {
+        let (run, save_err, stopped) = {
             let mut state = self.store.lock().map_err(|_| "automations state poisoned")?;
             if state
                 .active_runs
@@ -2643,24 +2692,33 @@ impl Automations {
                 status,
                 summary,
                 late: started.late,
+                woke: started.woke.clone(),
             });
+            let stopped = changed && wakes::ended(&mut next, &run, status);
             if changed {
                 match save_store(&self.path, &next) {
                     Ok(()) => {
                         state.data = next;
-                        (run, None)
+                        (run, None, stopped)
                     }
-                    Err(e) => (run, Some(e)),
+                    Err(e) => (run, Some(e), false),
                 }
             } else {
-                (run, None)
+                (run, None, stopped)
             }
         };
         if let Some(err) = save_err {
             return Err(err);
         }
         let bot = self.list().into_iter().find(|b| b.id == run.bot_id);
-        (self.notify)(&run, bot.as_ref());
+        // The last of the failed runs is said together with what follows from it.
+        (self.notify)(&run, bot.as_ref().filter(|_| !stopped));
+        if stopped {
+            self.tell(&run.bot_id, "stopped", tr!(
+                format!("Budzenie wstrzymane po trzech nieudanych pracach z rzędu. {}", told(&run)),
+                format!("Not woken any more after three failed runs in a row. {}", told(&run))
+            ));
+        }
         Ok(run)
     }
 
@@ -2669,8 +2727,8 @@ impl Automations {
         self.run(bot_id, trigger, respect_pause, None)
     }
 
-    fn run(&self, bot_id: &str, trigger: &str, respect_pause: bool, event: Option<&events::Event>) -> Result<Run, String> {
-        let (run, bot) = self.begin(bot_id, trigger, respect_pause, now_ms(), event)?;
+    fn run(&self, bot_id: &str, trigger: &str, respect_pause: bool, wake: Option<&wakes::Ask>) -> Result<Run, String> {
+        let (run, bot) = self.begin(bot_id, trigger, respect_pause, now_ms(), wake)?;
         if run.status == RunStatus::Skipped {
             return Ok(run);
         }
@@ -2684,7 +2742,9 @@ impl Automations {
             if let Some(r) = snapshot { (self.notify)(&r, None); }
         };
         let result = self.memory(bot_id).and_then(|memory| self.runner.run_with_progress(&RunRequest {
-            event_data: event.and_then(|ev| ev.data(&bot)), bot, memory, trigger: trigger.to_string(),
+            event_data: run.woke.as_ref().and_then(wakes::Woke::data),
+            tasks: run.woke.as_ref().map(|w| wakes::tasks(&bot, w)).unwrap_or_default(),
+            bot, memory, trigger: run.trigger.clone(),
         }, &progress));
         self.finish(&run, result)
     }
@@ -2799,12 +2859,12 @@ fn validate(spec: &BotSpec) -> Result<(), String> {
             Trigger::Schedule { cron } => {
                 Cron::parse(cron).map_err(|e| format!("schedule \"{cron}\": {e}"))?;
             }
-            Trigger::FileChange { glob } => { events::pattern(glob)?; }
+            Trigger::FileChange { glob, folder, .. } => folder::validate(glob, folder)?,
             Trigger::Webhook { path } => { webhook::route(path)?; }
             _ => {}
         }
     }
-    if spec.daily_limit == Some(0) {
+    if spec.daily_limit == Some(0) || spec.wake.limit == 0 {
         return Err("daily limit must be at least 1".into());
     }
     Ok(())
@@ -3047,6 +3107,15 @@ fn full_access_words(names: &[String]) -> (String, String) {
     ))
 }
 
+/// The end of the night: of "Done for today", or by the quiet hours of the phones, also when those are switched off for the
+/// notices. `None` by day.
+fn night_until<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<i64> {
+    let now = now_ms();
+    let evening = i64::try_from(crate::evening::silence(app).ends()).ok().map(|at| at.saturating_mul(1000)).filter(|at| *at > now);
+    let hours = app.try_state::<crate::remote::RemoteState>().map(|r| r.push().view().preferences).unwrap_or_default();
+    evening.max(wakes::night_by_clock(now, hours.quiet_start.into(), hours.quiet_end.into()))
+}
+
 pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automations> {
     let engine = Arc::new(Automations::new(
         support,
@@ -3061,10 +3130,13 @@ pub fn start(app: &AppHandle, support: &Path, layout: &Layout) -> Arc<Automation
         let _ = app.emit_to("main", "automations://error", err);
     }
     let handle = app.clone();
-    events::start(&engine, Arc::new(move |err| {
+    let report: events::Report = Arc::new(move |err| {
         eprintln!("automations: {err}");
         let _ = handle.emit_to("main", "automations://error", err);
-    }));
+    });
+    let handle = app.clone();
+    wakes::start(&engine, Arc::new(move || night_until(&handle)), report.clone());
+    events::start(&engine, report);
     let mut changes = engine.changes.subscribe();
     let changed_handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -3163,7 +3235,7 @@ mod tests {
         let asked = std::cell::RefCell::new(vec![]);
         let mut bot = cli_bot("agy", PermissionMode::Yolo);
         bot.id = "tools-for-the-agent".into();
-        let req = RunRequest { bot, trigger: "manual".into(), memory: String::new(), event_data: None };
+        let req = RunRequest { bot, trigger: "manual".into(), memory: String::new(), event_data: None, tasks: vec![] };
         let out = run_routed(&req, &|_| {}, &|spec| {
             asked.borrow_mut().push((spec.agent.clone(), spec.permissions.mode));
             Err("stopped before the agent starts".into())
@@ -3669,6 +3741,7 @@ mod tests {
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
+            tasks: vec![],
         });
         assert!(prompt.contains("Proactive alert mode"));
         assert!(prompt.contains("[NO_ACTION]"));
@@ -3678,6 +3751,7 @@ mod tests {
             trigger: "schedule".into(),
             memory: String::new(),
             event_data: None,
+            tasks: vec![],
         });
         assert!(!normal_prompt.contains("Proactive alert mode"));
 
@@ -3858,6 +3932,7 @@ mod tests {
                 trigger: trigger.into(),
                 memory: String::new(),
                 event_data: None,
+                tasks: vec![],
             })
         };
         for words in ["## Pilne", "## Ważne", "## Do wiadomości", "Zrób:"] {
@@ -3873,7 +3948,7 @@ mod tests {
     #[test]
     fn a_notification_says_what_happened_in_words() {
         let run = |status: RunStatus, answer: &str| Run {
-            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, status,
+            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, woke: None, status,
             summary: format!("claude / opus / low: Wybór ręczny\nTokeny: 5\n{answer}"),
         };
         assert_eq!(told(&run(RunStatus::Ok, "[NO_ACTION] Bez zmian.")), "Bez zmian.");
@@ -3892,7 +3967,7 @@ mod tests {
     #[test]
     fn what_desk_writes_before_the_words_of_a_bot_is_never_told() {
         let run = |status: RunStatus, summary: &str| Run {
-            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, status,
+            id: "run-1".into(), bot_id: "bot-1".into(), trigger: "schedule".into(), started_ms: 0, ended_ms: Some(1), late: None, woke: None, status,
             summary: summary.into(),
         };
         let route = "claude / opus / low: Wybór ręczny";
@@ -3923,7 +3998,7 @@ mod tests {
     fn a_run_without_permissions_says_so_before_the_words_of_the_bot() {
         for warning in ["", "\nUwaga: wykorzystano co najmniej 80% budżetu tokenów."] {
             let run = Run {
-                id: "run-1".into(), bot_id: "bot-1".into(), trigger: "manual".into(), started_ms: 0, ended_ms: Some(1), late: None,
+                id: "run-1".into(), bot_id: "bot-1".into(), trigger: "manual".into(), started_ms: 0, ended_ms: Some(1), late: None, woke: None,
                 status: RunStatus::Failed,
                 summary: format!("claude / opus / low: Wybór ręczny\nTokeny: 5{warning}\n{DENIED}Zoom, Pan\nI could not search."),
             };
@@ -4153,7 +4228,7 @@ mod tests {
             bot.spec.prompt = flag.into();
             let (_, args) = cli_command(&bot).unwrap();
             assert!(!args.iter().any(|arg| arg.contains(flag)));
-            assert!(full_prompt(&RunRequest { bot: bot.clone(), trigger: "manual".into(), memory: String::new(), event_data: None }).starts_with(flag));
+            assert!(full_prompt(&RunRequest { bot: bot.clone(), trigger: "manual".into(), memory: String::new(), event_data: None, tasks: vec![] }).starts_with(flag));
         }
     }
 
@@ -4252,7 +4327,7 @@ mod tests {
                 "{agent}: {args:?}"
             );
             assert!(args.iter().all(|a| !a.contains("line 1") && !a.contains("--yolo")));
-            let stdin = full_prompt(&RunRequest { bot: bot.clone(), trigger: "schedule".into(), memory: String::new(), event_data: None });
+            let stdin = full_prompt(&RunRequest { bot: bot.clone(), trigger: "schedule".into(), memory: String::new(), event_data: None, tasks: vec![] });
             assert!(stdin.contains("line 1\nline 2\r\n--yolo"));
             assert!(stdin.contains("(Triggered by: schedule)"));
         }

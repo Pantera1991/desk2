@@ -22,6 +22,22 @@ Raport zawiera **nazwy zmian w indeksie Git oraz ostatnie 10 commitów**. Zmiany
 
 To nie jest pełna realizacja dowolnych botów pracujących na zdalnym serwerze. Nie uruchamiamy modelu ani poleceń wybranych przez model na serwerze. Rozszerzenie wymaga osobnego zakresu i kontroli uprawnień.
 
+## Boty budzone zdarzeniem
+
+Kod: `automations/wakes.rs` (kiedy bot rusza), `automations/folder.rs` (pliki), `automations/events.rs` (źródła), `automations/webhook.rs`.
+
+- **Źródło tylko porównuje.** Zna nazwy, rozmiary, daty i numery. Agent startuje dopiero wtedy, gdy coś na niego czeka, więc samo pilnowanie nie zużywa limitu. Treści z zewnątrz (tytuł PR, ciało webhooka) nie trafiają do polecenia.
+- **Wyzwalacz `fileChange`**: `glob` względem `folder`, a bez niego względem projektu. `added`: tylko nowe pliki. `task`: co bot ma z nimi zrobić. Pomijane są `.git`, `node_modules`, ukryte i tymczasowe nazwy; najwyżej 20 000 plików.
+- **Obraz źródła** leży w `automations/events/<skrót>.json`. Dlatego plik, który przyszedł, gdy Desk był zamknięty albo Mac spał, jest widać przy pierwszym sprawdzeniu. Sprawdzenie jest po sygnale systemu i co 2 minuty. Pierwsze po zapisaniu rutyny albo po przerwie tylko zapamiętuje stan.
+- **Kolejka** jest w `automations.json` (`wakes`). Zdarzenie jest zapisane, zanim cokolwiek ruszy, a przebieg zabiera je w tym samym zapisie, w którym powstaje. Ten sam klucz nie budzi drugi raz. Jeden przebieg bierze do 50 zdarzeń.
+- **Kiedy rusza** decyduje jedna funkcja `hold`, z której korzysta też ekran. Kolejność: trzy nieudane prace z rzędu, limit dnia, noc, trwająca praca, tempo, łączenie (2 minuty, dłużej gdy plik wciąż się zapisuje, najwyżej 4).
+- **Ustawienia** są wspólne dla bota: `wake: { pace: now | hourly | daily, limit: 10, night: true }`. Starszy `dailyLimit` działa dalej i liczy wszystkie przebiegi.
+- **Noc** to cisza po „Kończę na dziś” albo godziny ciszy z ustawień telefonu (zwykle 22–7), także gdy sama cisza jest wyłączona.
+- **Zmiany samego bota**: Desk nie odróżni ich od plików właściciela. Plik, który przyszedł w trakcie pracy, budzi bota jeszcze raz, a to, co przyjdzie podczas tej drugiej pracy, czeka na następne obudzenie.
+- **Źródło nie działa**: stan widać od razu, powiadomienie jest raz (po trzeciej próbie), kolejne próby są co minutę i coraz rzadziej, najwyżej co godzinę. „Sprawdź ponownie” pyta od razu.
+- **„Obudź teraz”** i **„Spróbuj teraz”** omijają noc, limit i przerwę po błędach. Po błędach oddają botowi też to, co miały nieudane prace.
+- **Czego nie ma**: czytania plików od obcych osób bez narzędzi i haseł. Dlatego formularz nie zapisze folderu, do którego wkładają pliki inni.
+
 ## Weryfikacja
 
 Testy używają pamięciowego pęku kluczy, atrap transportu SMTP i xAI oraz konfiguracji hosta `.test`. Nie wysyłają e-maila, nie wykonują SSH i nie uruchamiają modeli. Pełne wyniki bramek i lista ograniczeń są w raporcie zadania. Rzeczywista dostawa SMTP, systemowy pęk kluczy, API recenzenta i połączenie z docelowym serwerem wymagają osobnego odbioru przez właściciela.

@@ -2083,6 +2083,13 @@ export const api = {
   automationsRunNow: async (id: string): Promise<void> => {
     if (isTauriRuntime()) await invoke<void>("automations_run_now", { id });
   },
+  /** Wakes a bot now with what waits for it; `run`: once more what that run had; `sample`: a try on the newest file. */
+  automationsWake: async (id: string, { run, sample = false }: { run?: string; sample?: boolean } = {}): Promise<void> =>
+    invoke<void>("automations_wake", { id, run: run ?? null, sample }),
+  /** The sources of all bots are read now, also those that wait after an error. */
+  automationsLook: async (): Promise<void> => invoke<void>("automations_look"),
+  /** How often the files of the last week would have woken a bot. */
+  automationsWeek: async (folder: string, glob: string, added: boolean): Promise<number> => invoke<number>("automations_week", { folder, glob, added }),
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
   automationsMemory: async (id: string): Promise<string> =>

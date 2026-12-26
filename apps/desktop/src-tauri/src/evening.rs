@@ -42,6 +42,10 @@ impl Silence {
     pub fn is_on(&self, now: u64) -> bool {
         now < self.0.load(Ordering::SeqCst)
     }
+    /// In Unix seconds; 0 when it has never begun.
+    pub fn ends(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
     /// `at` in Unix seconds; 0 ends it.
     pub fn until(&self, at: u64) {
         self.0.store(at, Ordering::SeqCst);
