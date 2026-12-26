@@ -73,5 +73,8 @@ describe("native Agent dzwoni settings",()=>{
     expect(v2.callVoices[2].name).not.toContain("Mac");
     expect(v2.callVoiceUsesOpenAi).toBe(false);
     expect(v2.callVoiceStatusLine).toContain("wybrano na stałe");
+    c.props={...c.props,callVoice:"auto",callVoiceConsent:"allow",callVoiceStatus:{choice:"auto",consent:"allow",effective:"codex_stt",reason:"codex_stt_fallback",needsConsent:false,codexReady:false}};
+    const v3=c.renderVals() as Record<string,any>;
+    expect(v3.callVoiceStatusLine).toContain("ChatGPT słucha przez Codexa");
   });
 });

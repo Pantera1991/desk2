@@ -914,13 +914,28 @@ pub trait Bridge: Send + Sync {
     fn call_voice_consent(&self) -> &'static str {
         crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET
     }
-    /// Hard gate: true ONLY when consent is `"allow"` AND engine is not `"local"` (and Codex is eligible).
+    /// Hard gate for ANY OpenAI call audio path (live WebRTC voice OR Codex STT fallback).
+    fn call_voice_allows_openai(&self) -> bool {
+        crate::remote_audio_codex::call_voice_allows_openai(
+            self.call_voice_engine(),
+            self.call_voice_consent(),
+        )
+    }
+    /// Hard gate: true ONLY when consent is `"allow"` AND engine is not `"local"` (and live Codex voice is eligible).
     fn call_voice_should_use_codex(&self) -> bool {
-        self.call_voice_consent() == crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW
-            && self.call_voice_engine() != crate::remote_audio_codex::CALL_VOICE_LOCAL
+        self.call_voice_allows_openai()
     }
     /// Signals the desktop UI to show the one-time OpenAI consent notice while the call proceeds locally.
     fn call_voice_notify_consent_needed(&self) {}
+    /// Optional intermediate STT fallback via Codex transcription (ChatGPT listens, Desk agent answers, Reverb speaks).
+    /// Only invoked when `call_voice_allows_openai()` is true and live WebRTC voice is not active.
+    fn call_audio_transcribe_codex(&self, _samples: &[f32]) -> Option<Result<String, String>> {
+        None
+    }
+    /// Whether the intermediate fallback (Codex STT + Reverb TTS, even without local Whisper) is available.
+    fn call_audio_codex_stt_ready(&self) -> bool {
+        false
+    }
     /// Whether local desktop Whisper + Reverb voice is ready (used both by default and for Codex fallback).
     fn call_audio_local_ready(&self) -> bool {
         self.call_audio_ready() == Some("reverb")

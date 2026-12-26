@@ -752,30 +752,52 @@ impl remote::Bridge for AppBridge {
         }
     }
 
+    fn call_audio_codex_stt_ready(&self) -> bool {
+        #[cfg(feature = "voice")]
+        {
+            return self.call_voice_allows_openai()
+                && self.call_codex_program().is_some()
+                && self
+                    .app
+                    .try_state::<voice::tts::Tts>()
+                    .is_some_and(|tts| tts.reverb_available());
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
     fn call_audio_ready(&self) -> Option<&'static str> {
         if self.call_voice_should_use_codex() {
             return Some(remote_audio_codex::CALL_VOICE_CODEX);
         }
-        self.call_audio_local_ready().then_some("reverb")
+        if self.call_audio_local_ready() || self.call_audio_codex_stt_ready() {
+            return Some("reverb");
+        }
+        None
     }
 
     fn call_audio_greeting(&self, call_id: &str) -> Option<String> {
         self.call_greetings.lock().unwrap().remove(call_id)
     }
 
+    fn call_audio_transcribe_codex(&self, samples: &[f32]) -> Option<Result<String, String>> {
+        #[cfg(feature = "voice")]
+        {
+            if !self.call_voice_allows_openai() {
+                return None;
+            }
+            return Some(voice::native_dictate::transcribe_with_codex(&self.app, samples));
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = samples;
+            None
+        }
+    }
+
     fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
         #[cfg(feature = "voice")]
         {
-            if self.call_voice_engine() != remote_audio_codex::CALL_VOICE_LOCAL
-                && self.call_voice_consent() == remote_audio_codex::CALL_VOICE_CONSENT_ALLOW
-                && voice::native_dictate::codex_hears_calls()
-            {
-                match voice::native_dictate::transcribe_with_codex(&self.app, &samples) {
-                    Ok(text) => return Ok(text),
-                    // The call goes on with the model on this computer.
-                    Err(e) => eprintln!("call: Codex did not hear: {e}"),
-                }
-            }
             let stt = self
                 .app
                 .try_state::<voice::stt::Stt>()

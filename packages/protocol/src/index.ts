@@ -2399,9 +2399,10 @@ export type VoiceEngineId = "local" | "openai" | "gemini" | "claude";
 export interface CallVoiceStatus {
   choice: "auto" | "codex" | "local";
   consent: "" | "allow" | "deny";
-  effective: "codex" | "local";
+  effective: "codex" | "codex_stt" | "local";
   reason:
     | "codex_active"
+    | "codex_stt_fallback"
     | "choice_local"
     | "waiting_consent"
     | "consent_denied"

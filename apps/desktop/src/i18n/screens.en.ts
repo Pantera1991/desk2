@@ -1967,6 +1967,7 @@ export const screensEn: Record<string, string> = {
   "głos na tym komputerze": "voice on this computer",
   "Sprawdzanie dostępności Codexa…": "Checking Codex availability…",
   "Teraz używany: ChatGPT przez Codexa (zalogowany planem ChatGPT, wolny limit).": "Currently used: ChatGPT via Codex (signed in with a ChatGPT plan, limit available).",
+  "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).": "Currently used: ChatGPT listens via Codex, the agent answers, and Reverb speaks (live voice is unavailable in this Codex version).",
   "Teraz używany: {voice} (wybrano na stałe w ustawieniach).": "Currently used: {voice} (selected in settings).",
   "Teraz używany: {voice} (czeka na zgodę na wysyłanie dźwięku do OpenAI).": "Currently used: {voice} (waiting for consent to send audio to OpenAI).",
   "Teraz używany: {voice} (wybrano pozostanie przy głosie na komputerze).": "Currently used: {voice} (chose to stay with the voice on this computer).",

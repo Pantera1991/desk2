@@ -458,6 +458,7 @@ pub async fn serve_stream<R, W>(
     let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut initial_muted = false;
     let mut fallback_notice: Option<String> = None;
+    let mut allow_codex_stt_fallback = true;
 
     let voice_choice = core.bridge().call_voice_engine();
     let voice_consent = core.bridge().call_voice_consent();
@@ -484,16 +485,26 @@ pub async fn serve_stream<R, W>(
                 return;
             }
             crate::remote_audio_codex::CodexOutcome::Fallback {
+                kind,
                 reason,
                 greeting_spoken,
                 rx_buf,
                 muted,
-                ..
             } => {
                 if greeting_spoken {
                     greeting = None;
                 }
-                if !core.bridge().call_audio_local_ready() {
+                if matches!(
+                    kind,
+                    crate::remote_audio_codex::CodexFailureKind::MissingBinary
+                        | crate::remote_audio_codex::CodexFailureKind::NotLoggedIn
+                        | crate::remote_audio_codex::CodexFailureKind::RateLimited
+                ) {
+                    allow_codex_stt_fallback = false;
+                }
+                let reverb_can_take_over = core.bridge().call_audio_local_ready()
+                    || (allow_codex_stt_fallback && core.bridge().call_audio_codex_stt_ready());
+                if !reverb_can_take_over {
                     let _ = write_binary_frame(
                         &mut send,
                         TAG_EVENT,
@@ -716,7 +727,17 @@ pub async fn serve_stream<R, W>(
                                         turn_busy.clone(),
                                     );
                                     tokio::task::spawn_blocking(move || {
-                                        run_utterance_turn(&c, &p, &cid, epoch, utterance, &out, &ag, &ss);
+                                        run_utterance_turn(
+                                            &c,
+                                            &p,
+                                            &cid,
+                                            epoch,
+                                            utterance,
+                                            allow_codex_stt_fallback,
+                                            &out,
+                                            &ag,
+                                            &ss,
+                                        );
                                         busy.store(false, Ordering::Release);
                                     });
                                 }
@@ -747,6 +768,7 @@ fn run_utterance_turn(
     call_id: &str,
     epoch: u64,
     utterance: Vec<f32>,
+    allow_codex_stt_fallback: bool,
     out_tx: &mpsc::Sender<OutFrame>,
     active_gen: &Arc<AtomicU32>,
     speaking_since: &Speaking,
@@ -754,12 +776,32 @@ fn run_utterance_turn(
     if !core.audio_stream_allowed(peer, call_id, epoch) {
         return;
     }
-    let text = match core.bridge().call_audio_transcribe(utterance) {
-        Ok(t) => t.trim().to_string(),
-        Err(_) => {
-            send_event(out_tx, json!({ "kind": "fallback", "reason": "stt_unavailable" }));
-            return;
+    // Cascade: 1) Codex live voice ran earlier in serve_stream; 2) fallback: ChatGPT listens via
+    // Codex transcription (only with OpenAI consent and non-local choice), Desk agent answers, Reverb speaks;
+    // 3) local Whisper on this computer.
+    let codex_stt = if allow_codex_stt_fallback && core.bridge().call_voice_allows_openai() {
+        match core.bridge().call_audio_transcribe_codex(&utterance) {
+            Some(Ok(t)) => {
+                let trimmed = t.trim().to_string();
+                if trimmed.is_empty() {
+                    return;
+                }
+                Some(trimmed)
+            }
+            Some(Err(_)) | None => None,
         }
+    } else {
+        None
+    };
+    let text = match codex_stt {
+        Some(t) => t,
+        None => match core.bridge().call_audio_transcribe(utterance) {
+            Ok(t) => t.trim().to_string(),
+            Err(_) => {
+                send_event(out_tx, json!({ "kind": "fallback", "reason": "stt_unavailable" }));
+                return;
+            }
+        },
     };
     if text.is_empty() || !core.audio_stream_allowed(peer, call_id, epoch) {
         return;
@@ -1639,5 +1681,152 @@ mod tests {
             assert!(std::str::from_utf8(&f2[1..]).unwrap().contains("\"fallback\""));
             t.await.unwrap();
         }
+    }
+
+    #[cfg(feature = "voice")]
+    #[tokio::test]
+    async fn utterance_turn_cascade_uses_codex_stt_before_local_whisper_only_with_consent() {
+        struct CascadeBridge {
+            engine: &'static str,
+            consent: &'static str,
+            codex_stt_result: Option<Result<&'static str, &'static str>>,
+            codex_stt_calls: AtomicU32,
+            local_stt_calls: AtomicU32,
+            say_calls: Mutex<Vec<String>>,
+            spoken: Mutex<Vec<String>>,
+        }
+        impl crate::remote::Bridge for CascadeBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { self.engine }
+            fn call_voice_consent(&self) -> &'static str { self.consent }
+            // Simulate live WebRTC unavailable so serve_stream enters the Reverb fallback path directly.
+            fn call_voice_should_use_codex(&self) -> bool { false }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
+                Ok(crate::remote::StartedCall { call_id: "call-cascade".into(), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
+                self.say_calls.lock().unwrap().push(text.to_string());
+                Ok(format!("Agent odpowiada na: {text}"))
+            }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_transcribe_codex(&self, _samples: &[f32]) -> Option<Result<String, String>> {
+                self.codex_stt_calls.fetch_add(1, Ordering::SeqCst);
+                self.codex_stt_result.map(|r| r.map(str::to_string).map_err(str::to_string))
+            }
+            fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
+                self.local_stt_calls.fetch_add(1, Ordering::SeqCst);
+                Ok("z lokalnego Whispera".into())
+            }
+            fn call_audio_synthesize(
+                &self,
+                text: &str,
+                _alive: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                self.spoken.lock().unwrap().push(text.to_string());
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        async fn run_one(
+            engine: &'static str,
+            consent: &'static str,
+            codex_stt_result: Option<Result<&'static str, &'static str>>,
+        ) -> Arc<CascadeBridge> {
+            let bridge = Arc::new(CascadeBridge {
+                engine,
+                consent,
+                codex_stt_result,
+                codex_stt_calls: AtomicU32::new(0),
+                local_stt_calls: AtomicU32::new(0),
+                say_calls: Mutex::new(Vec::new()),
+                spoken: Mutex::new(Vec::new()),
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+            store.add("p", "phone-1", 100).unwrap();
+            store.set_terminal_access("phone-1", true).unwrap();
+            let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+            let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+            let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-cascade", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+            let (mut client_io, server_io) = tokio::io::duplex(64 * 1024);
+            let (sr, sw) = tokio::io::split(server_io);
+            let srv = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-cascade".into(), epoch, None, sr, sw));
+
+            let _ = read_binary_frame(&mut client_io).await.unwrap().unwrap();
+            let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
+                .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
+                .collect();
+            let speech_adpcm = encode_adpcm(&speech_pcm, &mut 0);
+            let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
+            let mut seq = 0u32;
+            for _ in 0..25 {
+                let mut p = Vec::with_capacity(4 + speech_adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&speech_adpcm);
+                write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+                seq += 1;
+            }
+            for _ in 0..55 {
+                let mut p = Vec::with_capacity(4 + silence_adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&silence_adpcm);
+                write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+                seq += 1;
+            }
+            loop {
+                let raw = tokio::time::timeout(Duration::from_secs(5), read_binary_frame(&mut client_io))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if raw[0] == TAG_SPEECH_END {
+                    break;
+                }
+            }
+            drop(client_io);
+            srv.await.unwrap();
+            bridge
+        }
+
+        // 1. Without consent (or local choice), ZERO audio frames reach Codex STT -> goes straight to local Whisper.
+        for (eng, cons) in [
+            (crate::remote_audio_codex::CALL_VOICE_AUTO, crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET),
+            (crate::remote_audio_codex::CALL_VOICE_AUTO, crate::remote_audio_codex::CALL_VOICE_CONSENT_DENY),
+            (crate::remote_audio_codex::CALL_VOICE_LOCAL, crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW),
+        ] {
+            let b = run_one(eng, cons, Some(Ok("z Codexa"))).await;
+            assert_eq!(b.codex_stt_calls.load(Ordering::SeqCst), 0, "Codex STT must not run for {eng}/{cons}");
+            assert_eq!(b.local_stt_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(*b.say_calls.lock().unwrap(), vec!["z lokalnego Whispera".to_string()]);
+        }
+
+        // 2. With consent + non-local choice, Codex STT runs FIRST -> call agent answers -> Reverb speaks, local Whisper skipped.
+        let b_codex = run_one(
+            crate::remote_audio_codex::CALL_VOICE_AUTO,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW,
+            Some(Ok("sprawdź testy")),
+        ).await;
+        assert_eq!(b_codex.codex_stt_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(b_codex.local_stt_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(*b_codex.say_calls.lock().unwrap(), vec!["sprawdź testy".to_string()]);
+        assert!(b_codex.spoken.lock().unwrap().iter().any(|s| s.contains("Agent odpowiada na: sprawdź testy")));
+
+        // 3. When Codex STT fails, seamlessly falls back to local Whisper -> call agent answers -> Reverb speaks.
+        let b_fallback = run_one(
+            crate::remote_audio_codex::CALL_VOICE_AUTO,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW,
+            Some(Err("codex stt timeout")),
+        ).await;
+        assert_eq!(b_fallback.codex_stt_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(b_fallback.local_stt_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(*b_fallback.say_calls.lock().unwrap(), vec!["z lokalnego Whispera".to_string()]);
     }
 }

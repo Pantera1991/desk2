@@ -72,6 +72,8 @@ export function callVoiceStatusLine(
   switch (status.reason) {
     case "codex_active":
       return tr("Teraz używany: ChatGPT przez Codexa (zalogowany planem ChatGPT, wolny limit).");
+    case "codex_stt_fallback":
+      return tr("Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).");
     case "choice_local":
       return tr("Teraz używany: {voice} (wybrano na stałe w ustawieniach).").replace("{voice}", localPlace);
     case "waiting_consent":

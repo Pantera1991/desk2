@@ -2577,11 +2577,6 @@ fn record(
     Ok(None)
 }
 
-/// Does the ear of a call belong to ChatGPT? Its sound goes to OpenAI then, so only for who has chosen that for dictation.
-pub(crate) fn codex_hears_calls() -> bool {
-    std::env::var_os("DESK_CALLS_HEARD_BY_CODEX").is_some() || saved_provider() == Some(NativeDictateProvider::Codex)
-}
-
 /// The words of 16 kHz mono sound that did not come from the microphone of this computer, by the same service as the
 /// dictation of Codex. Empty when it heard none.
 pub(crate) fn transcribe_with_codex(app: &AppHandle, samples: &[f32]) -> Result<String, String> {

@@ -46,6 +46,8 @@ use tokio::sync::{mpsc, oneshot};
 pub const CALL_VOICE_AUTO: &str = "auto";
 pub const CALL_VOICE_LOCAL: &str = "local";
 pub const CALL_VOICE_CODEX: &str = "codex";
+/// Intermediate fallback: ChatGPT listens via Codex transcription, Desk's call agent answers, Reverb speaks.
+pub const CALL_VOICE_CODEX_STT: &str = "codex_stt";
 
 pub const CALL_VOICE_CONSENT_UNSET: &str = "";
 pub const CALL_VOICE_CONSENT_ALLOW: &str = "allow";
@@ -85,6 +87,12 @@ pub fn normalize_call_voice_consent(raw: &str) -> &'static str {
     }
 }
 
+/// True ONLY when call audio is allowed to go to OpenAI (either live WebRTC voice OR Codex STT fallback).
+pub fn call_voice_allows_openai(choice: &str, consent: &str) -> bool {
+    normalize_call_voice(choice) != CALL_VOICE_LOCAL
+        && normalize_call_voice_consent(consent) == CALL_VOICE_CONSENT_ALLOW
+}
+
 /// Snapshot of whether Codex is ready for ChatGPT realtime voice calls on this machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodexProbe {
@@ -96,12 +104,14 @@ pub struct CodexProbe {
 }
 
 impl CodexProbe {
+    /// Ready for full live WebRTC voice (ChatGPT listens and speaks).
     pub fn ready(&self) -> bool {
-        self.installed
-            && self.chatgpt_plan
-            && self.has_free_limit
-            && self.realtime_supported
-            && !self.probe_error
+        self.stt_ready() && self.realtime_supported
+    }
+
+    /// Ready for the Codex transcription fallback (ChatGPT listens, Desk agent answers, Reverb speaks).
+    pub fn stt_ready(&self) -> bool {
+        self.installed && self.chatgpt_plan && self.has_free_limit && !self.probe_error
     }
 }
 
@@ -121,15 +131,17 @@ pub struct CallVoiceStatus {
 /// consent (`""` | `allow` | `deny`), and the Codex capability probe.
 ///
 /// Guarantees:
-/// - `effective` is NEVER `"codex"` when `choice == "local"` or `consent != "allow"`.
-/// - In `"auto"` mode, `needs_consent` is `true` only when Codex is fully ready and the owner
-///   has not answered yet (`consent == ""`).
+/// - `effective` is NEVER `"codex"` or `"codex_stt"` when `choice == "local"` or `consent != "allow"`.
+/// - When Codex is signed in with a ChatGPT plan and has free quota, but lacks live realtime voice,
+///   falls back to `"codex_stt"` (ChatGPT listens via Codex, call agent answers, Reverb speaks) —
+///   still gated by the exact same one-time OpenAI consent prompt.
+/// - Local Whisper is used only after both live Codex voice and Codex STT are unavailable/disallowed.
 pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> CallVoiceStatus {
     let choice = normalize_call_voice(choice);
     let consent = normalize_call_voice_consent(consent);
     let codex_ready = probe.ready();
 
-    let codex_blocker = if !probe.installed {
+    let stt_blocker = if !probe.installed {
         Some("codex_missing")
     } else if probe.probe_error {
         Some("probe_failed")
@@ -137,8 +149,6 @@ pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> Cal
         Some("not_chatgpt_plan")
     } else if !probe.has_free_limit {
         Some("rate_limited")
-    } else if !probe.realtime_supported {
-        Some("realtime_unsupported")
     } else {
         None
     };
@@ -170,12 +180,22 @@ pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> Cal
                 codex_ready,
             };
         }
-        if let Some(reason) = codex_blocker {
+        if let Some(reason) = stt_blocker {
             return CallVoiceStatus {
                 choice: choice.into(),
                 consent: consent.into(),
                 effective: CALL_VOICE_LOCAL.into(),
                 reason: reason.into(),
+                needs_consent: false,
+                codex_ready: false,
+            };
+        }
+        if !probe.realtime_supported {
+            return CallVoiceStatus {
+                choice: choice.into(),
+                consent: consent.into(),
+                effective: CALL_VOICE_CODEX_STT.into(),
+                reason: "codex_stt_fallback".into(),
                 needs_consent: false,
                 codex_ready: false,
             };
@@ -191,7 +211,7 @@ pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> Cal
     }
 
     // choice == CALL_VOICE_AUTO
-    if let Some(reason) = codex_blocker {
+    if let Some(reason) = stt_blocker {
         return CallVoiceStatus {
             choice: choice.into(),
             consent: consent.into(),
@@ -202,22 +222,37 @@ pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> Cal
         };
     }
 
+    // Codex is signed in with a ChatGPT plan and has free quota (either full realtime or STT fallback).
+    // Both paths send call audio to OpenAI, so both wait for the one-time consent prompt.
     match consent {
-        CALL_VOICE_CONSENT_ALLOW => CallVoiceStatus {
-            choice: choice.into(),
-            consent: consent.into(),
-            effective: CALL_VOICE_CODEX.into(),
-            reason: "codex_active".into(),
-            needs_consent: false,
-            codex_ready: true,
-        },
+        CALL_VOICE_CONSENT_ALLOW => {
+            if probe.realtime_supported {
+                CallVoiceStatus {
+                    choice: choice.into(),
+                    consent: consent.into(),
+                    effective: CALL_VOICE_CODEX.into(),
+                    reason: "codex_active".into(),
+                    needs_consent: false,
+                    codex_ready: true,
+                }
+            } else {
+                CallVoiceStatus {
+                    choice: choice.into(),
+                    consent: consent.into(),
+                    effective: CALL_VOICE_CODEX_STT.into(),
+                    reason: "codex_stt_fallback".into(),
+                    needs_consent: false,
+                    codex_ready: false,
+                }
+            }
+        }
         CALL_VOICE_CONSENT_DENY => CallVoiceStatus {
             choice: choice.into(),
             consent: consent.into(),
             effective: CALL_VOICE_LOCAL.into(),
             reason: "consent_denied".into(),
             needs_consent: false,
-            codex_ready: true,
+            codex_ready,
         },
         _ => CallVoiceStatus {
             choice: choice.into(),
@@ -225,7 +260,7 @@ pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> Cal
             effective: CALL_VOICE_LOCAL.into(),
             reason: "waiting_consent".into(),
             needs_consent: true,
-            codex_ready: true,
+            codex_ready,
         },
     }
 }
@@ -2034,12 +2069,11 @@ mod tests {
         assert_eq!(d.reason, "waiting_consent");
         assert!(d.needs_consent);
 
-        // Auto with missing binary / non-ChatGPT plan / exhausted limit / no realtime -> local & no consent prompt!
+        // Auto with missing binary / non-ChatGPT plan / exhausted limit / probe error -> local & no consent prompt!
         for (probe, expected_reason) in [
             (CodexProbe { installed: false, ..ready.clone() }, "codex_missing"),
             (CodexProbe { chatgpt_plan: false, ..ready.clone() }, "not_chatgpt_plan"),
             (CodexProbe { has_free_limit: false, ..ready.clone() }, "rate_limited"),
-            (CodexProbe { realtime_supported: false, ..ready.clone() }, "realtime_unsupported"),
             (CodexProbe { probe_error: true, ..ready.clone() }, "probe_failed"),
         ] {
             let d = decide_call_voice("auto", "", &probe);
@@ -2047,6 +2081,36 @@ mod tests {
             assert_eq!(d.reason, expected_reason);
             assert!(!d.needs_consent);
         }
+
+        // Realtime unsupported while ChatGPT account + quota ARE ready -> intermediate Codex STT fallback
+        // (still gated by the same one-time OpenAI consent prompt!).
+        let stt_only = CodexProbe { realtime_supported: false, ..ready.clone() };
+        let d = decide_call_voice("auto", "", &stt_only);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "waiting_consent");
+        assert!(d.needs_consent);
+
+        let d = decide_call_voice("auto", "allow", &stt_only);
+        assert_eq!(d.effective, CALL_VOICE_CODEX_STT);
+        assert_eq!(d.reason, "codex_stt_fallback");
+        assert!(!d.needs_consent);
+
+        let d = decide_call_voice("codex", "allow", &stt_only);
+        assert_eq!(d.effective, CALL_VOICE_CODEX_STT);
+        assert_eq!(d.reason, "codex_stt_fallback");
+
+        let d = decide_call_voice("auto", "deny", &stt_only);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "consent_denied");
+        assert!(!d.needs_consent);
+
+        // Hard OpenAI gate covers both live voice and Codex STT fallback.
+        assert!(!call_voice_allows_openai("auto", ""));
+        assert!(!call_voice_allows_openai("auto", "deny"));
+        assert!(!call_voice_allows_openai("local", "allow"));
+        assert!(!call_voice_allows_openai("codex", ""));
+        assert!(call_voice_allows_openai("auto", "allow"));
+        assert!(call_voice_allows_openai("codex", "allow"));
     }
 
     #[test]
