@@ -4733,6 +4733,7 @@ pub fn run() {
                 api.prevent_exit();
             }
             if let RunEvent::Exit = event {
+                native_browser::persist_session_cookies_on_exit();
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
                 agent_calls::talk::hang_up_all(handle);
                 #[cfg(feature = "voice")]

@@ -69,11 +69,19 @@ mod mac {
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
-        app.run(|_, _| {});
+        app.run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                pages::persist_session_cookies_on_exit();
+            }
+        });
+    }
+
+    fn open_in_session(app: &AppHandle, session: &str, address: &str) {
+        pages::native_browser_open_tab(app.clone(), Some(session.into()), Some(address.into()), Some(true)).unwrap();
     }
 
     fn open(app: &AppHandle, address: &str) {
-        pages::native_browser_open_tab(app.clone(), Some(SESSION.into()), Some(address.into()), Some(true)).unwrap();
+        open_in_session(app, SESSION, address);
     }
 
     /// What a case tells its app to do.
@@ -84,12 +92,29 @@ mod mac {
         };
         match line.split_once(' ').unwrap_or((line, "")) {
             ("open", address) => open(app, address),
+            ("open_in", rest) => {
+                let (sess, address) = rest.split_once(' ').unwrap();
+                open_in_session(app, sess, address);
+            }
             ("close", _) => pages::native_browser_state().tabs.into_iter().for_each(|tab| drop(pages::native_browser_close_tab(app.clone(), tab.id))),
             // The sign-ins of a profile. One cookie has no name, which macOS does not accept.
-            ("add", _) => pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap(),
+            ("add", _) => {
+                let _ = pages::fill_session(app, SESSION, false, vec![cookie(""), cookie("signed")]).unwrap();
+            }
+            // Seed a cookie into the historical per-session store UUID directly (pre-shared-store state).
+            ("seed_legacy", sess) => {
+                let legacy = pages::legacy_store_id_for_session(sess);
+                let _ = pages::fill_raw_store(app, legacy, false, vec![cookie("signed")]).unwrap();
+                println!("seeded_legacy {sess}");
+            }
+            ("check_legacy", sess) => {
+                let legacy = pages::legacy_store_id_for_session(sess);
+                let names = pages::raw_store_cookie_names(app, legacy).unwrap();
+                println!("legacy_has_signed: {}", names.iter().any(|n| n == "signed"));
+            }
             // Another profile, which is not signed in to the shop.
             ("switch", _) => {
-                pages::fill_session(app, SESSION, true, vec![cookie("undated")]).unwrap();
+                let _ = pages::fill_session(app, SESSION, true, vec![cookie("undated")]).unwrap();
                 pages::reload_session(app, SESSION);
             }
             other => panic!("{other:?}"),
@@ -325,8 +350,51 @@ mod mac {
         assert!(home.path().join("Library/WebKit/app.desk.trial").exists(), "WebKit did not take it for an app");
     }
 
+    /// Signing in once in one regular session (including session-only cookies) works in every other
+    /// regular session and after restarting Desk, while bot sessions remain isolated.
+    fn login_shared_across_sessions_and_persists_session_cookies() {
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let shop = format!("http://127.0.0.1:{port}");
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open_in session-alpha {shop}/shop?window")], "home, signed in: true, undated: true");
+        // Another regular session sees the same sign-in immediately, including the undated session cookie.
+        visit(&mut app, &log, &[&format!("open_in session-beta {shop}/home")], "home, signed in: true, undated: true");
+        // A bot session stays completely isolated.
+        visit(&mut app, &log, &[&format!("open_in bot:helper {shop}/home")], "home, signed in: false, undated: false");
+        app.quit();
+
+        // After restart, both persistent and session-only cookies survive in every regular session.
+        let mut app = Running::start(home.path(), "", &log);
+        visit(&mut app, &log, &[&format!("open_in desk {shop}/home")], "home, signed in: true, undated: true");
+        visit(&mut app, &log, &[&format!("open_in session-gamma {shop}/home")], "home, signed in: true, undated: true");
+        visit(&mut app, &log, &[&format!("open_in bot:helper {shop}/home")], "home, signed in: false, undated: false");
+        app.quit();
+    }
+
+    /// Cookies saved in an older per-session store are safely adopted into the shared owner store
+    /// without deleting the legacy store.
+    fn legacy_per_session_store_is_adopted_without_deleting_it() {
+        let home = tempfile::tempdir().unwrap();
+        let (port, log) = site();
+        let shop = format!("http://127.0.0.1:{port}");
+        let mut app = Running::start(home.path(), "", &log);
+        let seen = log.all().len();
+        app.tell("seed_legacy legacy-owner");
+        log.wait("seeded legacy", |all| all[seen..].iter().any(|l| l == "seeded_legacy legacy-owner"));
+        // Opening the legacy session adopts its cookies into the shared owner store.
+        visit(&mut app, &log, &[&format!("open_in legacy-owner {shop}/home")], "home, signed in: true, undated: false");
+        // Desk's main session now has the adopted cookie too.
+        visit(&mut app, &log, &[&format!("open_in desk {shop}/home")], "home, signed in: true, undated: false");
+        // The legacy store itself was NOT deleted.
+        let seen = log.all().len();
+        app.tell("check_legacy legacy-owner");
+        log.wait("legacy preserved", |all| all[seen..].iter().any(|l| l == "legacy_has_signed: true"));
+        app.quit();
+    }
+
     pub fn run() {
-        let cases: [(&str, fn()); 7] = [
+        let cases: [(&str, fn()); 9] = [
             ("the sign-ins of a profile", a_profile_signs_in),
             ("an update of the app", an_update_keeps_the_sign_in),
             ("a Desk window on no screen", || signs_in("away")),
@@ -334,6 +402,8 @@ mod mac {
             ("an empty window that gets its address later", || signs_in("blank")),
             ("a window without a size", || signs_in("tab")),
             ("a link", a_link_stays_open),
+            ("shared login across sessions and restart with session cookies", login_shared_across_sessions_and_persists_session_cookies),
+            ("non-destructive adoption of legacy per-session store", legacy_per_session_store_is_adopted_without_deleting_it),
         ];
         let running = cases.map(|(name, case)| (name, std::thread::spawn(case)));
         let failed = running.into_iter().map(|(name, case)| (name, case.join().is_ok())).inspect(|(name, ok)| eprintln!("{name}: {}", if *ok { "ok" } else { "FAILED" })).filter(|(_, ok)| !ok).count();

@@ -5,7 +5,10 @@
 //! of the same folder reads the cookies of that one site, which go to the session that asked.
 //! Cookie values are never logged and never reach Desk's page.
 
-use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, process, reserve};
+use super::bring;
+#[cfg(test)]
+use super::process;
+use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, reserve};
 use crate::browser::{self, Browser};
 use crate::{env, layout, native_browser};
 use serde_json::{Value, json};
@@ -111,9 +114,10 @@ pub(super) fn cookie(raw: &Value) -> Option<Cookie<'static>> {
     Some(cookie.build())
 }
 
-/// The folder of the window. Each session of the built-in browser has its own, so logins of bots do not mix.
+/// The folder of the window. Regular sessions share the owner's folder; bots stay isolated.
 fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, String> {
-    let name = format!("{}-{}", browser::id_of(browser), session.replace(':', "_"));
+    let key = native_browser::storage_session(session);
+    let name = format!("{}-{}", browser::id_of(browser), key.replace(':', "_"));
     let dir = ensure_agent_browser_path(support, &["login", &name]).map_err(|e| e.to_string())?;
     std::path::absolute(dir).map_err(|e| e.to_string())
 }
@@ -145,14 +149,22 @@ pub(super) fn ask(mut running: Running, port: u16, method: &str, params: Value) 
     Ok(found.first().and_then(|r| r["cookies"].as_array()).cloned().unwrap_or_default())
 }
 
-/// Deletes what the sign-in windows of a session keep, so the next one starts signed out.
+/// Deletes what the sign-in windows of a storage session keep, so the next one starts signed out.
 pub(super) fn forget(support: &Path, session: &str) -> Result<(), String> {
     let _turn = Turn::take()?;
-    let session = session.replace(':', "_");
+    let key = native_browser::storage_session(session);
+    let isolated = native_browser::is_isolated_session(&key);
+    let target = key.replace(':', "_");
     let root = ensure_agent_browser_path(support, &["login"]).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(root).map_err(|e| e.to_string())?.flatten() {
         // "<browser>-<session>", see `folder`. A link is not a folder here, so it is left alone.
-        let ours = entry.file_name().to_str().and_then(|name| name.split_once('-')).is_some_and(|(_, of)| of == session);
+        let ours = entry.file_name().to_str().and_then(|name| name.split_once('-')).is_some_and(|(_, of)| {
+            if isolated {
+                of == target
+            } else {
+                !of.starts_with("bot_") && !of.starts_with("profile_")
+            }
+        });
         if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             std::fs::remove_dir_all(entry.path()).map_err(|e| e.to_string())?;
         }
@@ -189,11 +201,21 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     if !wait(&mut running)? {
         return Ok(false);
     }
-    let cookies = read(browser, &profile, &cookie_addresses(&url))?;
+    let cookies = bring::dated(
+        read(browser, &profile, &cookie_addresses(&url))?,
+        OffsetDateTime::now_utc(),
+    );
     if cookies.is_empty() {
         return Err(tr!("Ta strona nie zapisała logowania. Spróbuj jeszcze raz.", "The site saved no sign-in. Try again.").into());
     }
-    native_browser::add_cookies(app, tab, cookies)?;
+    #[cfg(target_os = "macos")]
+    {
+        let _ = native_browser::fill_session(app, &session, false, cookies)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        native_browser::add_cookies(app, tab, cookies)?;
+    }
     native_browser::navigate(app, tab, &next_address(&url))?;
     Ok(true)
 }
