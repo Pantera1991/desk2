@@ -4094,10 +4094,10 @@ fn parse_agent_bot_replies(value: &Value) -> Result<Vec<Reply>, String> {
     Ok(replies)
 }
 
-/// Applies a validated [`BotPatch`] without changing protected settings.
 /// What an agent may give as the triggers of a bot.
 const TRIGGERS: &str = "All triggers of the bot, each an object with \"kind\": {kind:\"schedule\",cron} (5 fields); {kind:\"fileChange\",glob,folder?,added?,task?}: files in a folder (absolute path inside a known project, without it the project; the owner adds other folders in the tab Rutyny), glob relative to it, added:true only for files that come, task is what the bot does with them; {kind:\"gitPush\",branch|null}; {kind:\"gitPr\"}; {kind:\"webhook\",path}; {kind:\"manual\"}. Use fileChange only for a folder where the owner alone puts files.";
 
+/// Applies a validated [`BotPatch`] without changing protected settings.
 pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
     let replies = patch.replies.as_ref().map_or_else(
         || existing.replies.clone(),
