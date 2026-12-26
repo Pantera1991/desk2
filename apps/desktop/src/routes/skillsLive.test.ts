@@ -73,6 +73,23 @@ describe("native Skills hub actions", () => {
     await card.editSource();
     expect(onEditSource).toHaveBeenNthCalledWith(2, { projectPath: "/fixture/first", file: ".grok/config.toml" });
   });
+  it("shows the text of a skill of Desk at once and switches it for the agent of the column", async () => {
+    native();
+    const onToggle = vi.fn().mockResolvedValue(undefined);
+    const skills = buildSkillRows([{
+      id: "desk-builtin::desk-mockups", name: "desk-mockups", description: "d", path: "/fixture/desk-mockups/SKILL.md",
+      source: "desk-builtin", projectPath: null, hasScripts: false, content: "# Whole text",
+      syncedAgents: ["claude", "mistral-vibe"], injectMode: "auto-inject",
+    }]);
+    const view = new Component({ skills, servers: [], onToggle });
+    view.renderVals().rows[0].open();
+    expect(view.renderVals()).toMatchObject({ sourceVisible: true, active: { builtin: true, editable: false, markdown: "# Whole text" } });
+    const { agents, rows } = view.renderVals();
+    const vibe = agents.findIndex((a: { name: string }) => a.name === "Vibe");
+    expect(rows[0].access[vibe]).toMatchObject({ name: "Vibe", on: true, disabled: false });
+    await rows[0].access[vibe].toggle();
+    expect(onToggle).toHaveBeenCalledWith("skill", "desk-builtin::desk-mockups", "mistral-vibe", false);
+  });
   it("shows the read-only backend plugin list without prototype plugins", () => {
     native();
     const view = new Component({ servers: [], skills: [], plugins: [{ id: "plugin-a", name: "Plugin A", agent: "claude", path: "/fixture/plugin-a", enabled: true, version: "1.2" }] });

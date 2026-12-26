@@ -130,6 +130,14 @@ describe("a routine that did not finish", () => {
     expect(notices.open).toHaveBeenCalledWith("bot:bot-1");
   });
 
+  it("passes the run id when opening a bot run notice", async () => {
+    set(failed("bot:run-1"));
+    await cards();
+    await act(async () => vi.advanceTimersByTime(800));
+    await click("Otwórz");
+    expect(notices.open).toHaveBeenCalledWith("bot:bot-1", "run-1");
+  });
+
   it("has no such button for a failure that is not a run", async () => {
     set(failed("chat-1"));
     await cards();

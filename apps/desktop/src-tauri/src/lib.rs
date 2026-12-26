@@ -64,11 +64,13 @@ pub mod lenses;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
-mod mac_keys;
+#[doc(hidden)]
+pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod native;
+pub mod browser_extensions;
 pub mod browser_tool;
 pub mod native_browser;
 pub mod stage;
@@ -89,6 +91,7 @@ pub mod phone;
 mod phone_host;
 mod phone_window;
 pub mod remote;
+pub mod remote_audio;
 pub mod remote_delivery;
 pub mod remote_hosts;
 pub mod restore;
@@ -296,6 +299,8 @@ struct AppBridge {
     permissions: PermissionGate,
     /// Open voice calls: call id -> the collector of the agent's current turn.
     calls: Mutex<std::collections::HashMap<String, Arc<remote::TurnWaiter>>>,
+    /// Pending greeting per call id so `CallAudio` can speak it via Reverb-TTS.
+    call_greetings: Mutex<std::collections::HashMap<String, String>>,
 }
 
 /// Wait for `turn`'s hard limit and interrupt the chat only if that same turn
@@ -320,7 +325,27 @@ impl AppBridge {
             app,
             permissions: PermissionGate::default(),
             calls: Mutex::new(std::collections::HashMap::new()),
+            call_greetings: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    fn finish_started_call(&self, started: remote::StartedCall) -> remote::StartedCall {
+        if let Some(greet) = started.greeting.as_ref().filter(|g| !g.trim().is_empty()) {
+            self.call_greetings
+                .lock()
+                .unwrap()
+                .insert(started.call_id.clone(), greet.clone());
+        }
+        #[cfg(feature = "voice")]
+        {
+            if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
+                tts.warm_remote_reverb();
+            }
+            if let Some(stt) = self.app.try_state::<voice::stt::Stt>() {
+                stt.warm(&self.app);
+            }
+        }
+        started
     }
 
     fn call_waiter(&self, call_id: &str) -> Result<Arc<remote::TurnWaiter>, String> {
@@ -395,6 +420,30 @@ fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
 /// So long without a key or a move of the mouse means that the owner went away, and perhaps left an agent a task.
 const OWNER_LEFT_SECS: u64 = 10 * 60;
 
+/// Resolves the agent, binary name and account provider for a generic phone call (`call_start`).
+/// When an incoming call specifies an agent (e.g. `codex`, `gemini`, `agy`, `opencode`), that exact
+/// agent answers instead of silently falling back to Claude.
+fn resolve_phone_call_agent(
+    requested: Option<&str>,
+    has_agy: bool,
+) -> Result<(chat::Agent, String, &'static str), String> {
+    use chat::Agent;
+    match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("claude") => Ok((Agent::Claude, env::claude_bin().to_string(), "claude")),
+        Some("codex") => Ok((Agent::Codex, "codex".into(), "codex")),
+        Some("gemini") => Ok((Agent::Gemini, "gemini".into(), "gemini")),
+        Some("agy" | "antigravity") => {
+            if has_agy {
+                Ok((Agent::Gemini, "agy".into(), "agy"))
+            } else {
+                Err("Antigravity nie jest zainstalowane.".into())
+            }
+        }
+        Some("opencode") => Ok((Agent::Opencode, "opencode".into(), "opencode")),
+        Some(other) => Err(format!("Nieobsługiwany agent połączenia: {other}")),
+    }
+}
+
 impl remote::Bridge for AppBridge {
     fn sessions(&self) -> Vec<remote::RemoteSession> {
         build_remote_sessions(&self.app)
@@ -464,8 +513,12 @@ impl remote::Bridge for AppBridge {
         incoming_id: Option<&str>,
     ) -> Result<remote::StartedCall, String> {
         use chat::{Agent, ChatEvent, Chats, Config, Permission};
-        if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) { return agent_calls::answer(&self.app, id); }
-        if let Some(id) = incoming_id.filter(|id| bot_calls::is_call(id)) { return bot_calls::answer(&self.app, id); }
+        if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) {
+            return agent_calls::answer(&self.app, id).map(|s| self.finish_started_call(s));
+        }
+        if let Some(id) = incoming_id.filter(|id| bot_calls::is_call(id)) {
+            return bot_calls::answer(&self.app, id).map(|s| self.finish_started_call(s));
+        }
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
@@ -492,8 +545,13 @@ impl remote::Bridge for AppBridge {
             }
             None => (PathBuf::new(), Permission::Read),
         };
-        let program = agents::which(env::claude_bin()).ok_or("claude not found")?;
-        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), "claude", None)?;
+        let (agent, program_name, account_agent) = resolve_phone_call_agent(
+            ring.as_ref().map(|c| c.agent.as_str()),
+            agents::which("agy").is_some(),
+        )?;
+        let program = agents::which(&program_name)
+            .ok_or_else(|| format!("{program_name} not found"))?;
+        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), account_agent, None)?;
         let call_id = format!("call-{:016x}", rand::random::<u64>());
         let waiter = Arc::new(remote::TurnWaiter::default());
         let sink = waiter.clone();
@@ -501,12 +559,12 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
-                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read, None)?,
-                agent: Agent::Claude,
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session(account_agent, &cwd.to_string_lossy(), permission == Permission::Read, None)?,
+                agent,
                 program,
                 cwd: cwd.clone(),
                 model: None,
-                effort: None,
+                effort: matches!(agent, Agent::Claude | Agent::Codex).then(|| "low".into()),
                 permission,
                 env: env_vars,
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
@@ -521,6 +579,12 @@ impl remote::Bridge for AppBridge {
                 ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
                 ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
                     sink.set_activity(Some(remote::compacting_activity()));
+                }
+                ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+                    sink.fail(tr!(
+                        "Skończył się limit konta Claude na komputerze.",
+                        "The Claude account limit on the computer is used up."
+                    ).into());
                 }
                 ChatEvent::Error { message } => sink.fail(message),
                 ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
@@ -549,11 +613,16 @@ impl remote::Bridge for AppBridge {
             // `call://remote-handled` goes out from `call_committed`, once the call is registered.
         }
         self.calls.lock().unwrap().insert(call_id.clone(), waiter);
-        Ok(remote::StartedCall {
+        // Pre-warm Claude while the user starts speaking so turn 1 does not wait for CLI startup.
+        let (warm_app, warm_id) = (self.app.clone(), call_id.clone());
+        std::thread::spawn(move || {
+            let _ = warm_app.state::<Chats>().warm(&warm_id);
+        });
+        Ok(self.finish_started_call(remote::StartedCall {
             call_id,
             project: project.map(|_| cwd.to_string_lossy().into_owned()),
             greeting,
-        })
+        }))
     }
 
     fn call_say(&self, call_id: &str, text: &str) -> Result<String, String> {
@@ -594,7 +663,77 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_capabilities(&self) -> Vec<String> {
-        vec!["progress".into()]
+        let mut caps = vec!["progress".into()];
+        if let Some(voice) = self.call_audio_ready() {
+            caps.push("audio".into());
+            caps.push(voice.into());
+        } else {
+            caps.push("reverb_missing".into());
+        }
+        caps
+    }
+
+    fn call_audio_ready(&self) -> Option<&'static str> {
+        #[cfg(feature = "voice")]
+        {
+            let tts_ok = self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .is_some_and(|tts| tts.reverb_available());
+            let stt_ok = voice::stt::Stt::has_local_model(&self.app);
+            if tts_ok && stt_ok {
+                return Some("reverb");
+            }
+        }
+        None
+    }
+
+    fn call_audio_greeting(&self, call_id: &str) -> Option<String> {
+        self.call_greetings.lock().unwrap().remove(call_id)
+    }
+
+    fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
+        #[cfg(feature = "voice")]
+        {
+            let stt = self
+                .app
+                .try_state::<voice::stt::Stt>()
+                .ok_or_else(|| "Rozpoznawanie mowy nie jest gotowe".to_string())?;
+            return stt.transcribe_pcm(&self.app, samples);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = samples;
+            Err("Rozpoznawanie mowy nie jest dostępne".into())
+        }
+    }
+
+    fn call_audio_synthesize(
+        &self,
+        text: &str,
+        alive: &(dyn Fn() -> bool + Sync),
+        on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        #[cfg(feature = "voice")]
+        {
+            let tts = self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .ok_or_else(|| "Silnik głosu nie jest gotowy".to_string())?;
+            return tts.synthesize_reverb_16k(text, alive, on_pcm);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = (text, alive, on_pcm);
+            Err("Reverb-TTS nie jest dostępny".into())
+        }
+    }
+
+    fn call_audio_cancel_tts(&self) {
+        #[cfg(feature = "voice")]
+        if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
+            tts.cancel_remote_reverb();
+        }
     }
 
     fn call_progress(&self, call_id: &str) -> Result<remote::CallProgress, String> {
@@ -611,6 +750,8 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_end(&self, call_id: &str) {
+        self.call_greetings.lock().unwrap().remove(call_id);
+        self.call_audio_cancel_tts();
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
@@ -1592,6 +1733,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
+    browser_tool::session_closed(handle, &slug);
     Ok(())
 }
 
@@ -1738,12 +1880,17 @@ fn preview_nav(handle: AppHandle, action: String) -> Result<(), String> {
     preview::navigate(&handle, &action)
 }
 
-/// Plan limits for the given agents: local files, plus Claude's account usage every 5 minutes.
+/// Plan limits for the given agents: local files, plus live account usage every 5 minutes. `fresh`: ask providers again.
 #[tauri::command(async)]
-async fn usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<usage::Usage>, String> {
-    // Off the main thread: every 5 minutes this asks Anthropic (up to 10 s).
+async fn usage(app: State<'_, App>, agents: Vec<String>, fresh: Option<bool>) -> Result<Vec<usage::Usage>, String> {
+    // Off the main thread: every 5 minutes this asks Anthropic / Codex (up to 10 s).
     let state = app.hooks.state_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || usage::usage(&agents, &state, &env::home()))
+    tauri::async_runtime::spawn_blocking(move || {
+        if fresh == Some(true) {
+            usage::forget_answers();
+        }
+        usage::usage(&agents, &state, &env::home())
+    })
         .await
         .map_err(|e| e.to_string())
 }
@@ -2011,7 +2158,17 @@ async fn chat_carry_session(
 
 #[tauri::command]
 fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, String> {
-    accounts::add(&env::support_dir(), &env::home(), &agent, &name)
+    let added = accounts::add(&env::support_dir(), &env::home(), &agent, &name)?;
+    install_builtin_skills();
+    Ok(added)
+}
+
+/// The skills of Desk for every agent. Only from the installed Desk and for its own person:
+/// a development build or a Desk with a folder elsewhere must not leave links in their home.
+fn install_builtin_skills() {
+    let (support, home) = (env::support_dir(), env::home());
+    if env::is_dev() || !support.starts_with(&home) { return; }
+    if let Err(e) = accounts::skills_hub::builtin::install(&support, &home) { eprintln!("Built-in skills: {e}"); }
 }
 
 #[tauri::command]
@@ -2053,9 +2210,11 @@ fn skills_mcp_sync(extra_projects: Vec<String>) -> Result<accounts::SyncReport, 
 #[tauri::command(async)]
 async fn account_api_add(lock: State<'_, lock::Lock>, provider: String, name: String, secret: String, model: Option<String>) -> Result<accounts::Account, String> {
     unlocked(&lock)?;
-    tauri::async_runtime::spawn_blocking(move || accounts::api_keys::add(
-        &env::support_dir(), &env::home(), &provider, &name, &secret, model.as_deref()
-    )).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let added = accounts::api_keys::add(&env::support_dir(), &env::home(), &provider, &name, &secret, model.as_deref())?;
+        install_builtin_skills();
+        Ok(added)
+    }).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
 }
 #[tauri::command]
 fn account_usage_history(lock: State<'_, lock::Lock>) -> Result<Vec<usage::history::Sample>, String> {
@@ -2197,12 +2356,23 @@ fn automations_update(
 
 #[tauri::command]
 fn automations_delete(
+    handle: AppHandle,
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
 ) -> Result<(), String> {
+    delete_bot(a, lock, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = agent_browser::bring::forget_bot(&handle, &id) {
+            eprintln!("the browser of a deleted bot was not emptied: {err}");
+        }
+    });
+    Ok(())
+}
+
+fn delete_bot(a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
     lock.require_unlocked()?;
-    a.0.delete(&id)
+    a.0.delete(id)
 }
 
 #[tauri::command]
@@ -3828,14 +3998,16 @@ pub(crate) fn known_project_paths(
 
 /// While locked only Edit remains: no Hide, Minimize, Full Screen or Quit
 /// that could take the window off screen.
-pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
+pub fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
     if locked {
         let edit =
             Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::copy(app, None)?])?;
         return Menu::with_items(app, &[&edit]);
     }
-    // No "Close Window" (⌘W toggles the preview) and no Select All / Undo, which
-    // would act on the page instead of the focused terminal.
+    // No "Close Window" (⌘W toggles the preview). Edit includes Undo/Redo/Select All so
+    // standard macOS shortcuts work in native browser pages, address bars and inputs;
+    // terminals intercept ⌘A (term.selectAll) and ⌘Z/⇧⌘Z in liveTerminal.ts so they
+    // never act on Desk's outer DOM.
     let app_menu = Submenu::with_items(
         app,
         "desk",
@@ -3855,9 +4027,13 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
         "Edit",
         true,
         &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -3869,7 +4045,48 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &window])
+    let built = Menu::with_items(app, &[&app_menu, &edit, &window])?;
+    #[cfg(target_os = "macos")]
+    fix_mac_redo_shortcut(app);
+    Ok(built)
+}
+
+/// muda sets `PredefinedMenuItem::redo` with lowercase `"z"` + Command|Shift, which fails to
+/// match real macOS Cmd+Shift+Z `NSEvent`s (`charactersIgnoringModifiers == "Z"`).
+/// Patch the live `NSMenuItem` to uppercase `"Z"` on the next main-loop turn after Tauri installs `NSApp.mainMenu`.
+#[cfg(target_os = "macos")]
+pub(crate) fn fix_mac_redo_shortcut(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app.run_on_main_thread(|| {
+            use objc2::rc::Retained;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send, sel};
+            use objc2_app_kit::NSEventModifierFlags;
+            use objc2_foundation::NSString;
+            unsafe {
+                let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let Some(main_menu): Option<Retained<AnyObject>> = msg_send![&*ns_app, mainMenu] else { return };
+                let top_items: Retained<AnyObject> = msg_send![&*main_menu, itemArray];
+                let top_count: usize = msg_send![&*top_items, count];
+                for i in 0..top_count {
+                    let top: Retained<AnyObject> = msg_send![&*top_items, objectAtIndex: i];
+                    let Some(sub): Option<Retained<AnyObject>> = msg_send![&*top, submenu] else { continue };
+                    let sub_items: Retained<AnyObject> = msg_send![&*sub, itemArray];
+                    let sub_count: usize = msg_send![&*sub_items, count];
+                    for j in 0..sub_count {
+                        let item: Retained<AnyObject> = msg_send![&*sub_items, objectAtIndex: j];
+                        let action: Option<objc2::runtime::Sel> = msg_send![&*item, action];
+                        if action == Some(sel!(redo:)) {
+                            let _: () = msg_send![&*item, setKeyEquivalent: &*NSString::from_str("Z")];
+                            let mask = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
+                            let _: () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+                        }
+                    }
+                }
+            }
+        });
+    });
 }
 
 /// Does Desk's page start now? The window of a single session shows the same app
@@ -3970,6 +4187,7 @@ pub fn run() {
             sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
             let hooks = hooks::install(&support)?;
             brake::desk::start(app.handle(), &support, &saved);
+            std::thread::spawn(install_builtin_skills);
             let beat = app.handle().clone();
             hooks::start_heartbeat(hooks.state_dir.clone(), move || {
                 // Hooks wait for the phone only when it can actually answer.
@@ -4479,7 +4697,17 @@ pub fn run() {
             agent_browser::bring::browser_profiles,
             agent_browser::bring::browser_profile_use,
             agent_browser::bring::browser_sign_out,
+            browser_extensions::browser_extensions,
+            browser_extensions::browser_extension_add,
+            browser_extensions::browser_extension_set,
+            browser_extensions::browser_extension_remove,
+            browser_extensions::browser_extension_retry,
+            browser_extensions::browser_extension_folder,
+            browser_extensions::browser_extension_popup,
+            browser_extensions::browser_extension_answer,
+            browser_extensions::browser_extension_open,
             native_browser::native_browser_state,
+            native_browser::native_select_all,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
             native_browser::native_browser_follow_tab,
@@ -4778,6 +5006,7 @@ pub fn run() {
                 api.prevent_exit();
             }
             if let RunEvent::Exit = event {
+                native_browser::persist_session_cookies_on_exit();
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
                 agent_calls::talk::hang_up_all(handle);
                 #[cfg(feature = "voice")]
@@ -5311,6 +5540,15 @@ mod acl_tests {
             "browser_profiles",
             "browser_profile_use",
             "browser_sign_out",
+            "browser_extensions",
+            "browser_extension_add",
+            "browser_extension_set",
+            "browser_extension_remove",
+            "browser_extension_retry",
+            "browser_extension_folder",
+            "browser_extension_popup",
+            "browser_extension_answer",
+            "browser_extension_open",
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",
@@ -5550,7 +5788,7 @@ mod automations_lock_tests {
         edited.name = "Updated notes".into();
         super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
         assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
-        super::automations_delete(app.state(), app.state(), bot.id).unwrap();
+        super::delete_bot(app.state(), app.state(), &bot.id).unwrap();
         assert!(super::automations_list(app.state()).unwrap().is_empty());
         let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
         assert!(reloaded.list().is_empty());
@@ -5619,7 +5857,7 @@ mod automations_lock_tests {
             super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
-            super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()
+            super::delete_bot(app.state(), app.state(), &bot.id).unwrap_err()
         ));
 
         // Nothing was mutated while locked.
@@ -5675,5 +5913,30 @@ mod automations_lock_tests {
         assert_eq!(why, "Brak dostępnego agenta: claude (claude-default): limit 5h wyczerpany do 23.12 18:00; claude (firma2): limit 7d wyczerpany do 25.12 23:00; codex (codex-default): wykorzystany limit konta (7d)");
         let allowed = super::routing_allowed_agents(Some(super::chat::Permission::Yolo), Some(false));
         assert_eq!(with(&allowed).unwrap().account_id, "agy-default");
+    }
+
+    #[test]
+    fn phone_call_agent_resolution_preserves_requested_agent_and_never_substitutes_claude() {
+        use super::chat::Agent;
+        assert_eq!(super::resolve_phone_call_agent(None, false).unwrap().0, Agent::Claude);
+        assert_eq!(super::resolve_phone_call_agent(Some("claude"), false).unwrap().2, "claude");
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("codex"), false).unwrap(),
+            (Agent::Codex, "codex".into(), "codex")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("gemini"), false).unwrap(),
+            (Agent::Gemini, "gemini".into(), "gemini")
+        );
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("agy"), true).unwrap(),
+            (Agent::Gemini, "agy".into(), "agy")
+        );
+        assert!(super::resolve_phone_call_agent(Some("agy"), false).is_err());
+        assert_eq!(
+            super::resolve_phone_call_agent(Some("opencode"), false).unwrap(),
+            (Agent::Opencode, "opencode".into(), "opencode")
+        );
+        assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
     }
 }

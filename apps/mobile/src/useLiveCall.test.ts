@@ -1,10 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, deferred, flush, type Runtime } from './testing/hookRuntime';
 
-const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn(),shown:vi.fn(),silenced:vi.fn(async(_channel:string,_inFront:boolean)=>false)}));
-vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;},isRingSilenced:alerts.silenced}));
+const platform = vi.hoisted(() => ({ OS: 'ios' as 'ios' | 'android' }));
+const alerts = vi.hoisted(() => {
+  const listeners = new Map<string, Array<(p: any) => void>>();
+  return {
+    start: vi.fn(),
+    stop: vi.fn(),
+    shown: vi.fn(),
+    silenced: vi.fn(async (_channel: string, _inFront: boolean) => false),
+    route: vi.fn(async (_active: boolean, speaker: boolean): Promise<any> => ({
+      active: _active,
+      route: speaker ? 'speaker' : 'earpiece',
+      loudspeaker: speaker,
+    })),
+    addListener: vi.fn((ev: string, fn: (p: any) => void) => {
+      const list = listeners.get(ev) ?? [];
+      list.push(fn);
+      listeners.set(ev, list);
+      return { remove: () => void list.splice(list.indexOf(fn), 1) };
+    }),
+    emit: (ev: string, payload: any) => {
+      listeners.get(ev)?.slice().forEach((fn) => fn(payload));
+    },
+    clearListeners: () => listeners.clear(),
+  };
+});
+vi.mock('./callAlerts', () => ({
+  startCallAlert: () => { alerts.start(); return alerts.stop; },
+  isRingSilenced: alerts.silenced,
+  loadCallAlerts: () => ({ setCallAudioRoute: alerts.route, addListener: alerts.addListener }),
+}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Settings: { get: () => undefined } }));
+vi.mock('react-native', () => ({ Platform: platform, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
   dismissIncomingCallNotification: async () => {},
   presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); return 'notification'; },
@@ -13,7 +41,7 @@ const voiceRef: { current: unknown } = { current: null };
 vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
 
 import { DeskRemoteError } from './irohTransport';
-import { useLiveCall } from './useLiveCall';
+import { CALL_PROGRESS_POLL_MS, SPEAKER_REOPEN_DELAY_MS, useLiveCall } from './useLiveCall';
 
 const noop = () => {};
 const ok = async () => {};
@@ -558,14 +586,14 @@ describe('the call the user starts', () => {
     view();
 
     // First poll: shows and speaks what the computer is doing.
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(view().state.phase).toBe('thinking');
     expect(view().state.activity).toBe('Czytam cart.ts');
     expect(spoken).toEqual(['Czytam cart.ts']);
 
     // Second poll: first complete sentence arrives while callSay is STILL pending!
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(view().state.phase).toBe('speaking');
     expect(stopped).toBeGreaterThanOrEqual(1); // activity speech stopped immediately
@@ -574,7 +602,7 @@ describe('the call the user starts', () => {
 
     // Finish speaking first sentence, third poll brings second sentence.
     doneQueue.pop()!();
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(CALL_PROGRESS_POLL_MS);
     view();
     expect(spoken).toEqual(['Czytam cart.ts', 'Przechodzi 41 z 44.', 'Nie przechodzą dwa rabaty.']);
 
@@ -732,5 +760,618 @@ describe('the call the user starts', () => {
     await flush();
     expect(view().state.phase).toBe('ringing');
     expect(confirmed).toEqual(['ring-confirm-1']);
+  });
+
+  it('ignores acoustic self-echo while speaking and right after, while real speech barges in', async () => {
+    const sent: string[] = [];
+    let finishSpeech = () => {};
+    let stopped = 0;
+    const voice = Object.assign(fakeVoice(), {
+      speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+      stopSpeaking: () => { stopped += 1; },
+    });
+    const { view } = mount(client({
+      callStart: async () => ({ callId: 'c-echo', greeting: 'Wszystkie testy przeszły pomyślnie.' }),
+      callSay: async (_: string, text: string) => (sent.push(text), 'Jasne, sprawdzam.'),
+    }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('speaking');
+    // Echo picked up by phone mic while Desk speaks must NOT cut off speech or send a turn.
+    voice.handlers.onInterim('Wszystkie testy przeszły');
+    voice.handlers.onFinal('Wszystkie testy przeszły pomyślnie');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(stopped).toBe(0);
+    expect(sent).toEqual([]);
+    // Real different speech interrupts Desk and sends the turn.
+    voice.handlers.onInterim('Czekaj, otwórz serwer');
+    view();
+    expect(view().state.phase).toBe('listening');
+    expect(stopped).toBeGreaterThanOrEqual(1);
+    voice.handlers.onFinal('Czekaj, otwórz serwer');
+    await flush();
+    view();
+    expect(sent).toEqual(['Czekaj, otwórz serwer']);
+    // Late echo arriving right after TTS finishes is ignored when it matches the tail (>= 3 words),
+    // while a short answer ("tak") or mixed tail+answer passes right through.
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.phase).toBe('listening');
+    voice.handlers.onFinal('Jasne, sprawdzam');
+    await flush();
+    // 2 words after speech without starting while speaking is NOT dropped, whereas 3+ tail words would be.
+    expect(sent).toEqual(['Czekaj, otwórz serwer', 'Jasne, sprawdzam']);
+  });
+
+  it('passes short user answers ("tak"/"nie") right after Desk finishes a question and strips leading echo tail from mixed speech', async () => {
+    const sent: string[] = [];
+    let finishSpeech = () => {};
+    const voice = Object.assign(fakeVoice(), {
+      speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+    });
+    const { view } = mount(client({
+      callStart: async () => ({ callId: 'c-yesno', greeting: 'Mam to zapisać, tak czy nie?' }),
+      callSay: async (_: string, text: string) => (sent.push(text), 'Dobrze, zapisałem plik konfiguracyjny.'),
+    }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('speaking');
+
+    // Desk finishes asking; user immediately says "tak" within POST_SPEECH_ECHO_MS.
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.phase).toBe('listening');
+    voice.handlers.onFinal('tak');
+    await flush();
+    view();
+    expect(sent).toEqual(['tak']);
+
+    // Desk finishes second reply; recognizer emits mixed tail echo + new user words.
+    finishSpeech();
+    await flush();
+    view();
+    voice.handlers.onFinal('Dobrze zapisałem plik konfiguracyjny teraz uruchom testy');
+    await flush();
+    view();
+    expect(sent).toEqual(['tak', 'teraz uruchom testy']);
+  });
+
+  it('on loudspeaker never answers garbled/clipped/merged/delayed self-echo across multiple PL and EN turns, while short answers and tap barge-in still work', async () => {
+    const sent: string[] = [];
+    const replies = [
+      'Sprawdziłem wszystkie testy w projekcie. Mam to zapisać, tak czy nie?',
+      'Zapisałem konfigurację serwera. Wybierz kolor czerwony albo niebieski.',
+      'I finished running the tests and updated the build config. Should I deploy now, yes or no?',
+      'Okay, skipping deployment and keeping the local build ready.',
+    ];
+    let replyIdx = 0;
+    let finishSpeech = () => {};
+    let speakStops = 0;
+    let micOpen = false;
+    let staleHandlers: any = null;
+    const voice = Object.assign(fakeVoice(), {
+      listen: (h: any, o: unknown) => {
+        voice.options = o;
+        voice.handlers = h;
+        staleHandlers = h;
+        voice.listens++;
+        micOpen = true;
+      },
+      stopListening: () => {
+        micOpen = false;
+        voice.handlers = null;
+      },
+      speak: (_chunks: string[], onDone: () => void) => {
+        finishSpeech = onDone;
+      },
+      stopSpeaking: () => {
+        speakStops += 1;
+      },
+    });
+    const { view, opts } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-spk-echo', greeting: null }),
+        callSay: async (_: string, text: string) => {
+          sent.push(text);
+          return replies[replyIdx++] ?? 'Gotowe.';
+        },
+      }),
+      voice,
+    );
+    opts.speaker = true;
+    view().open();
+    await connecting(view);
+    expect(micOpen).toBe(true);
+
+    // Turn 1 (PL): user speaks -> Desk thinks & speaks -> mic MUST stay closed; garbled/clipped/delayed echo does nothing.
+    const prevHandlers1 = staleHandlers;
+    voice.handlers.onFinal('Sprawdź testy');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(micOpen).toBe(false);
+    // Simulate OS recognizer leaking garbled Polish echo during TTS & right after TTS ends (before cooldown elapses).
+    prevHandlers1.onInterim('Sprawdzilam wszystki test w projekt');
+    prevHandlers1.onFinal('Sprawdzilam wszystki test w projekt mam zapis');
+    expect(view().state.phase).toBe('speaking');
+    expect(speakStops).toBe(0);
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.cut).toBe(false);
+    expect(micOpen).toBe(false); // still inside SPEAKER_REOPEN_DELAY_MS acoustic decay window
+    prevHandlers1.onFinal('mam to zapisac tak czy');
+    await vi.advanceTimersByTimeAsync(SPEAKER_REOPEN_DELAY_MS - 50);
+    view();
+    expect(micOpen).toBe(false);
+    expect(sent).toEqual(['Sprawdź testy']);
+
+    // Cooldown ends -> mic reopens -> short Polish answer "tak" right after the question passes!
+    await vi.advanceTimersByTimeAsync(100);
+    view();
+    expect(micOpen).toBe(true);
+    const prevHandlers2 = staleHandlers;
+    voice.handlers.onFinal('tak');
+    await flush();
+    view();
+    expect(sent).toEqual(['Sprawdź testy', 'tak']);
+    expect(view().state.phase).toBe('speaking');
+    expect(micOpen).toBe(false);
+
+    // Turn 2 (PL): merged two sentences + dropped endings echo ignored; short option answer "czerwony" passes!
+    prevHandlers2.onFinal('zapisalem konfiguracje serwer wybierz kolor czerwon niebiesk');
+    finishSpeech();
+    await flush();
+    view();
+    await vi.advanceTimersByTimeAsync(SPEAKER_REOPEN_DELAY_MS + 20);
+    view();
+    expect(micOpen).toBe(true);
+    const prevHandlers3 = staleHandlers;
+    voice.handlers.onFinal('czerwony');
+    await flush();
+    view();
+    expect(sent).toEqual(['Sprawdź testy', 'tak', 'czerwony']);
+    expect(view().state.phase).toBe('speaking');
+    expect(micOpen).toBe(false);
+
+    // Turn 3 (EN): garbled/clipped/merged English echo ignored; short English answer "no" passes!
+    prevHandlers3.onInterim('finish run test update build conf');
+    prevHandlers3.onFinal('update build conf should deploy yes no');
+    finishSpeech();
+    await flush();
+    view();
+    await vi.advanceTimersByTimeAsync(SPEAKER_REOPEN_DELAY_MS + 20);
+    view();
+    expect(micOpen).toBe(true);
+    expect(sent).toEqual(['Sprawdź testy', 'tak', 'czerwony']);
+    voice.handlers.onFinal('no');
+    await flush();
+    view();
+    expect(sent).toEqual(['Sprawdź testy', 'tak', 'czerwony', 'no']);
+    expect(view().state.phase).toBe('speaking');
+    expect(micOpen).toBe(false);
+
+    // Turn 4: tap-to-interrupt button (`bargeIn`) stops speech immediately and reopens mic cleanly after short cooldown.
+    view().bargeIn();
+    view();
+    expect(view().state.phase).toBe('listening');
+    expect(speakStops).toBeGreaterThanOrEqual(1);
+    expect(micOpen).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    view();
+    expect(micOpen).toBe(true);
+  });
+
+  it('on earpiece rejects garbled/clipped/merged PL and EN echoes across turns without interrupting TTS, while short answers pass', async () => {
+    const sent: string[] = [];
+    const replies = [
+      'Sprawdziłem wszystkie testy w projekcie. Mam to zapisać, tak czy nie?',
+      'I updated the configuration file and saved changes. Deploy now, yes or no?',
+    ];
+    let idx = 0;
+    let finishSpeech = () => {};
+    let speakStops = 0;
+    const voice = Object.assign(fakeVoice(), {
+      speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+      stopSpeaking: () => { speakStops += 1; },
+    });
+    const { view, opts } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-ear-echo', greeting: null }),
+        callSay: async (_: string, text: string) => (sent.push(text), replies[idx++] ?? 'Done.'),
+      }),
+      voice,
+    );
+    opts.speaker = false;
+    view().open();
+    await connecting(view);
+
+    voice.handlers.onFinal('Sprawdź testy');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    voice.handlers.onInterim('Sprawdzilam wszystki test w projekt');
+    voice.handlers.onFinal('sprawdzilem test mam to zapisac');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(speakStops).toBe(0);
+    expect(sent).toEqual(['Sprawdź testy']);
+
+    finishSpeech();
+    await flush();
+    view();
+    // Delayed garbled echo right after TTS ends is rejected, then short "nie" passes.
+    voice.handlers.onFinal('wszystkie test w projekt mam zapisac');
+    await flush();
+    expect(sent).toEqual(['Sprawdź testy']);
+    voice.handlers.onFinal('nie');
+    await flush();
+    view();
+    expect(sent).toEqual(['Sprawdź testy', 'nie']);
+
+    // Second turn (EN): garbled English echo ignored, short "yes" passes.
+    const stopsBeforeEn = speakStops;
+    voice.handlers.onFinal('update the configur file save chang');
+    await flush();
+    view();
+    expect(view().state.phase).toBe('speaking');
+    expect(speakStops).toBe(stopsBeforeEn);
+    finishSpeech();
+    await flush();
+    view();
+    expect(view().state.cut).toBe(false);
+    voice.handlers.onFinal('yes');
+    await flush();
+    expect(sent).toEqual(['Sprawdź testy', 'nie', 'yes']);
+  });
+
+  it('finalizes speech after a short pause without waiting for the OS 3-second silence timeout', async () => {
+    const finishListening = vi.fn();
+    const voice = Object.assign(fakeVoice(), { finishListening });
+    const { view } = mount(client(), voice);
+    view().open();
+    await connecting(view);
+    voice.handlers.onInterim('Sprawdź status');
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(finishListening).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(finishListening).toHaveBeenCalledOnce();
+  });
+
+  it('surfaces speech recognition failures and missing voice engine instead of staying silent', async () => {
+    // 1) Missing native speech engine switches to typing and explains why.
+    const noEngine = mount(client(), null);
+    noEngine.opts.texts = { noVoice: 'Brak rozpoznawania mowy w tej wersji.' };
+    noEngine.view().open();
+    await connecting(noEngine.view);
+    expect(noEngine.view().state).toMatchObject({ phase: 'listening', typing: true, error: 'Brak rozpoznawania mowy w tej wersji.' });
+    rt.unmount();
+
+    // 2) audio-capture error surfaces micBusy immediately.
+    const voice = fakeVoice();
+    const { view, opts } = mount(client(), voice);
+    opts.texts = {
+      noPermission: 'Brak zgody.',
+      micBusy: 'Mikrofon jest zajęty.',
+      voiceUnsupported: 'Język nieobsługiwany.',
+      voiceNetwork: 'Brak sieci dla mowy.',
+      voiceError: 'Błąd mowy.',
+    };
+    view().open();
+    await connecting(view);
+    voice.handlers.onError('audio-capture', 'Audio recording error.');
+    view();
+    expect(view().state.error).toBe('Mikrofon jest zajęty.');
+    view().dismissProblem();
+    voice.handlers.onInterim('ok'); // resets consecutive error count
+    view();
+
+    // 3) Repeated network errors surface voiceNetwork.
+    voice.handlers.onError('network', 'net');
+    view();
+    expect(view().state.error).toBeNull();
+    voice.handlers.onError('network', 'net');
+    view();
+    expect(view().state.error).toBe('Brak sieci dla mowy.');
+
+    // 4) language-not-supported switches to typing and stops retrying.
+    voice.handlers.onError('language-not-supported', 'unsupported');
+    view();
+    expect(view().state).toMatchObject({ typing: true, error: 'Język nieobsługiwany.' });
+  });
+
+  it('translates desktop lock, account-limit and missing-agent errors into plain words without misclassifying unrelated limits', async () => {
+    const cases: [DeskRemoteError, string][] = [
+      [new DeskRemoteError('locked', 'desk is locked'), 'Desk zablokowany.'],
+      [new DeskRemoteError('call', "You've hit your usage limit"), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'Skończył się limit konta Claude na komputerze.'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'HTTP 429 rate limit exceeded'), 'Limit wyczerpany.'],
+      [new DeskRemoteError('call', 'time limit exceeded'), 'time limit exceeded'],
+      [new DeskRemoteError('call', 'Odpowiedź przekracza limit rozmowy.'), 'Odpowiedź przekracza limit rozmowy.'],
+      [new DeskRemoteError('call', 'claude not found'), 'Brak Claude.'],
+      [new DeskRemoteError('forbidden', 'terminal access is disabled'), 'Brak dostępu.'],
+    ];
+    for (const [err, expected] of cases) {
+      const { view, opts } = mount(client({ callStart: async () => { throw err; } }));
+      opts.texts = {
+        locked: 'Desk zablokowany.',
+        limit: 'Limit wyczerpany.',
+        noEngine: 'Brak Claude.',
+        noAccess: 'Brak dostępu.',
+      };
+      view().open(true);
+      await connecting(view);
+      expect(view().state).toMatchObject({ phase: 'ended', error: expected });
+      rt.unmount();
+    }
+  });
+
+  it('submits captured interim speech when the recognizer ends without onFinal instead of leaving words stuck on screen', async () => {
+    const sent: string[] = [];
+    const voice = fakeVoice();
+    const { view } = mount(client({ callSay: async (_: string, text: string) => (sent.push(text), 'Gotowe.') }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('listening');
+
+    // Recognizer emits interim words, then terminates with no-speech + onEnd (no onFinal).
+    voice.handlers.onInterim('Sprawdź status projektu');
+    view();
+    expect(view().state.heard).toBe('Sprawdź status projektu');
+    voice.handlers.onError('no-speech', 'No speech was detected.');
+    voice.handlers.onEnd();
+    await flush();
+    view();
+
+    expect(sent).toEqual(['Sprawdź status projektu']);
+    expect(view().state.lines).toEqual([
+      { id: 'cl-1', who: 'u', text: 'Sprawdź status projektu' },
+      { id: 'cl-2', who: 'a', text: 'Gotowe.' },
+    ]);
+    expect(view().state.heard).toBe('');
+  });
+
+  it('surfaces plain-language notes on empty desktop reply, TTS playback failure, and missing Polish voice', async () => {
+    let speakOpts: { speaker?: boolean; onError?: (reason: 'failed' | 'no-voice' | 'timeout') => void } | undefined;
+    const order: string[] = [];
+    let pendingReply: ((text: string) => void) | null = null;
+    const base = fakeVoice();
+    const origListen = base.listen;
+    const voice = Object.assign(base, {
+      listen: (h: Parameters<typeof base.listen>[0], o: Parameters<typeof base.listen>[1]) => {
+        order.push('listen');
+        origListen(h, o);
+      },
+      speak: (
+        _chunks: string[],
+        onDone: () => void,
+        _lang: string,
+        opts?: { speaker?: boolean; onError?: (reason: 'failed' | 'no-voice' | 'timeout') => void },
+      ) => {
+        order.push('speak');
+        speakOpts = opts;
+        onDone();
+      },
+    });
+    const { view, opts } = mount(
+      client({ callSay: () => new Promise<string>((resolve) => { pendingReply = resolve; }) }),
+      voice,
+    );
+    opts.speaker = true;
+    opts.texts = {
+      emptyReply: 'Komputer nie przysłał odpowiedzi.',
+      ttsFailed: 'Telefon nie odtworzył głosu.',
+      ttsNoVoice: 'Brak polskiego głosu.',
+    };
+    view().open();
+    await connecting(view);
+
+    // 1) Empty reply from desktop surfaces emptyReply instead of silently going back to listening.
+    voice.handlers.onFinal('Halo?');
+    view();
+    expect(view().state.phase).toBe('thinking');
+    pendingReply!('');
+    await flush();
+    view();
+    expect(view().state).toMatchObject({ phase: 'listening', error: 'Komputer nie przysłał odpowiedzi.' });
+
+    // 2) Normal reply keeps one continuous listen session open across thinking -> speaking (no mic restart/beep) and forwards speaker flag.
+    const listensBefore = base.listens;
+    voice.handlers.onFinal('Jak tam?');
+    view();
+    expect(view().state.phase).toBe('thinking');
+    order.length = 0;
+    pendingReply!('Wszystko działa.');
+    await flush();
+    view();
+    expect(base.listens).toBe(listensBefore);
+    expect(order).toEqual(['speak']);
+    expect(speakOpts?.speaker).toBe(true);
+
+    // 3) TTS missing language voice warns once per call; TTS failure always surfaces ttsFailed.
+    speakOpts?.onError?.('no-voice');
+    view();
+    expect(view().state.error).toBe('Brak polskiego głosu.');
+    view().dismissProblem();
+    speakOpts?.onError?.('no-voice');
+    view();
+    expect(view().state.error).toBeNull();
+    speakOpts?.onError?.('failed');
+    view();
+    expect(view().state.error).toBe('Telefon nie odtworzył głosu.');
+    view().end();
+    view();
+  });
+
+  it('uses continuous encrypted audio stream (Reverb-TTS) when Desk advertises audio, forwards mute/speaker/barge-in, and falls back with a short notice on weak link or missing Reverb', async () => {
+    let onEvent: ((ev: any) => void) | null = null;
+    const handle = {
+      setSpeaker: vi.fn(),
+      setMuted: vi.fn(),
+      bargeIn: vi.fn(),
+      stop: vi.fn(async () => {}),
+    };
+    const openCallAudio = vi.fn(async (_id: string, opts: { speaker: boolean; onEvent: (ev: any) => void }) => {
+      onEvent = opts.onEvent;
+      return handle;
+    });
+    const voice = fakeVoice();
+    const { view, opts } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-reverb', greeting: 'Siema, tu bot.', can: ['progress', 'audio', 'reverb'] }),
+        openCallAudio,
+      }),
+      voice,
+    );
+    opts.speaker = false;
+    opts.texts = {
+      fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.',
+      fallbackWeakLink: 'Słabe połączenie — przełączono na głos z telefonu.',
+    };
+    view().open();
+    await connecting(view);
+    expect(openCallAudio).toHaveBeenCalledWith('c-reverb', expect.objectContaining({ speaker: false }));
+    // Neither OS STT nor OS TTS runs while the Reverb audio stream is active.
+    expect(voice.listens).toBe(0);
+
+    // Mute and speaker changes propagate to the native audio engine.
+    view().toggleMute();
+    view();
+    expect(handle.setMuted).toHaveBeenCalledWith(true);
+    opts.speaker = true;
+    view();
+    expect(handle.setSpeaker).toHaveBeenCalledWith(true);
+    view().toggleMute();
+    view();
+    expect(handle.setMuted).toHaveBeenLastCalledWith(false);
+
+    // Incoming events drive transcript and barge-in cleanly.
+    onEvent!({ kind: 'listening' });
+    view();
+    expect(view().state.phase).toBe('listening');
+    onEvent!({ kind: 'final', text: 'Sprawdź logi' });
+    view();
+    expect(view().state.phase).toBe('thinking');
+    onEvent!({ kind: 'reply', text: 'Wszystko czysto.', final: true });
+    view();
+    expect(view().state.phase).toBe('speaking');
+    view().bargeIn();
+    expect(handle.bargeIn).toHaveBeenCalledOnce();
+
+    // Weak link triggers fallback to phone voice with a short notice.
+    onEvent!({ kind: 'fallback', reason: 'weak_link' });
+    view();
+    expect(handle.stop).toHaveBeenCalledOnce();
+    expect(view().state.error).toBe('Słabe połączenie — przełączono na głos z telefonu.');
+    expect(voice.listens).toBeGreaterThanOrEqual(1);
+    rt.unmount();
+
+    // When a modern Desk reports missing Reverb (`reverb_missing`), phone uses its own voice and shows the short Reverb notice.
+    const noReverbVoice = fakeVoice();
+    const noReverb = mount(
+      client({ callStart: async () => ({ callId: 'c-noreverb', greeting: null, can: ['progress', 'reverb_missing'] }) }),
+      noReverbVoice,
+    );
+    noReverb.opts.texts = { fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.' };
+    noReverb.view().open();
+    await connecting(noReverb.view);
+    expect(noReverb.view().state.error).toBe('Komputer nie ma głosu Reverb — używam głosu z telefonu.');
+    expect(noReverb.view().state.voiceNotice).toBeNull();
+    expect(noReverbVoice.listens).toBe(1);
+    rt.unmount();
+
+    // When the computer's Desk is too old for live audio (released 2.0.14 `['progress']` or 2.0.12 `[]`),
+    // the call shows the quiet `old_desk` hint instead of an error card.
+    for (const oldCan of [['progress'], []]) {
+      const oldVoice = fakeVoice();
+      const oldDesk = mount(
+        client({ callStart: async () => ({ callId: 'c-old', greeting: null, can: oldCan }) }),
+        oldVoice,
+      );
+      oldDesk.opts.texts = { fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.' };
+      oldDesk.view().open();
+      await connecting(oldDesk.view);
+      expect(oldDesk.view().state.error).toBeNull();
+      expect(oldDesk.view().state.voiceNotice).toBe('old_desk');
+      rt.unmount();
+    }
+  });
+
+  it('on Android keeps mic open only when native confirms earpiece/headset, falls back to loudspeaker rules if route fails or changes, and never drops audio mode mid-call', async () => {
+    platform.OS = 'android';
+    alerts.clearListeners();
+    alerts.route.mockReset();
+    try {
+      // 1) When native cannot confirm earpiece (returns loudspeaker: true / route: 'unknown'),
+      //    the hook uses loudspeaker rules (closes mic while speaking + cooldown) even though speaker === false.
+      alerts.route.mockResolvedValue({ active: true, route: 'unknown', loudspeaker: true });
+      let finishSpeech = () => {};
+      let micOpen = false;
+      const voice = Object.assign(fakeVoice(), {
+        listen: (h: any, o: unknown) => { voice.options = o; voice.handlers = h; voice.listens++; micOpen = true; },
+        stopListening: () => { micOpen = false; voice.handlers = null; },
+        speak: (_chunks: string[], onDone: () => void) => { finishSpeech = onDone; },
+      });
+      const { view, opts } = mount(
+        client({
+          callStart: async () => ({ callId: 'c-and-fb', greeting: null, can: ['progress'] }),
+          callSay: async () => 'Odpowiedź z telefonu.',
+        }),
+        voice,
+      );
+      opts.speaker = false;
+      view().open();
+      await connecting(view);
+      expect(micOpen).toBe(true);
+      voice.handlers.onFinal('Cześć');
+      await flush();
+      view();
+      expect(view().state.phase).toBe('speaking');
+      expect(micOpen).toBe(false); // loudspeaker rules applied because native route was 'unknown'
+      finishSpeech();
+      await flush();
+      view();
+      await vi.advanceTimersByTimeAsync(SPEAKER_REOPEN_DELAY_MS + 20);
+      view();
+      expect(micOpen).toBe(true);
+      // Audio mode was NEVER released (active=false) mid-call across listening -> thinking -> speaking -> listening.
+      expect(alerts.route).not.toHaveBeenCalledWith(false, false);
+
+      // 2) When native confirms real earpiece route (loudspeaker: false), mic stays open while Desk speaks.
+      alerts.emit('onCallAudioRouteChanged', { active: true, route: 'earpiece', loudspeaker: false });
+      view();
+      voice.handlers.onFinal('Drugie pytanie');
+      await flush();
+      view();
+      expect(view().state.phase).toBe('speaking');
+      expect(micOpen).toBe(true);
+
+      // 3) If route drops back to speaker mid-call, mic immediately switches to loudspeaker rules on next turn.
+      alerts.emit('onCallAudioRouteChanged', { active: true, route: 'speaker', loudspeaker: true });
+      view();
+      expect(micOpen).toBe(false);
+      finishSpeech();
+      await flush();
+      view();
+      expect(alerts.route).not.toHaveBeenCalledWith(false, false);
+
+      // Only ending the call releases the audio route.
+      view().end();
+      view();
+      expect(alerts.route).toHaveBeenLastCalledWith(false, false);
+    } finally {
+      platform.OS = 'ios';
+      alerts.clearListeners();
+      alerts.route.mockImplementation(async (_active: boolean, speaker: boolean) => ({
+        active: _active,
+        route: speaker ? 'speaker' : 'earpiece',
+        loudspeaker: speaker,
+      }));
+    }
   });
 });

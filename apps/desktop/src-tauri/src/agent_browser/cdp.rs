@@ -327,8 +327,17 @@ pub(crate) async fn cdp_call_batch(
     ws_url: &str,
     commands: Vec<(&str, Value)>,
 ) -> Result<Vec<Value>, String> {
+    cdp_call_batch_with_timeout(port, ws_url, commands, Duration::from_secs(5)).await
+}
+
+pub(crate) async fn cdp_call_batch_with_timeout(
+    port: u16,
+    ws_url: &str,
+    commands: Vec<(&str, Value)>,
+    timeout: Duration,
+) -> Result<Vec<Value>, String> {
     validate_page_ws(port, ws_url)?;
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(timeout, async {
         let builder = ClientBuilder::new()
             .uri(ws_url)
             .map_err(|e| e.to_string())?;

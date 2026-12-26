@@ -7,12 +7,21 @@ import { MODES } from "../skillsModel";
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const AGENTS = [
   {id:'claude',name:'Claude'},
-  {id:'codex',name:'Codex',width:8},
-  {id:'gemini',name:'Gemini',width:8},
-  {id:'grok',name:'Grok',width:8},
-  {id:'opencode',name:'opencode',width:9}
+  {id:'codex',name:'Codex'},
+  {id:'gemini',name:'Gemini'},
+  {id:'grok',name:'Grok'},
+  {id:'opencode',name:'opencode'}
 ];
-const SERVER_ICON = 'M5 3h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 11h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 6.5h.01M7 17.5h.01';
+/** Columns of the Skills table after Claude, in the order of SKILL_AGENT_IDS. */
+const SKILL_AGENTS = [
+  {id:'codex',name:'Codex',width:80},
+  {id:'gemini',name:'Gemini',width:84},
+  {id:'agy',name:'Antigravity',width:108},
+  {id:'grok',name:'Grok',width:76},
+  {id:'opencode',name:'opencode',width:96},
+  {id:'mistral-vibe',name:'Vibe',width:76}
+];
+const SERVER_ICON ='M5 3h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 11h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2zM7 6.5h.01M7 17.5h.01';
 const ICONS = [
   'm12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',
   SERVER_ICON,
@@ -94,7 +103,7 @@ export class Component extends DCLogic {
       this.setState({notice:text});
       if (!reducedMotion()) this.later('notice',3300,() => this.setState({notice:''}));
     };
-    const base = this.state, agents = AGENTS.slice(1), query = base.query.trim().toLowerCase();
+    const base = this.state, agents = SKILL_AGENTS, query = base.query.trim().toLowerCase();
     const tests = base.tests;
     const s = {
       ...base,plugins:isBrowserPreview() ? base.plugins : (this.props.plugins || []),
@@ -131,11 +140,11 @@ export class Component extends DCLogic {
       const claude = accessFor({...skill,access:skill.claudeOn ? '1' : '0'},[AGENTS[0]],(_access,agent,enabled) => this.update('skills',skill.id,{claudeOn:enabled},skill.id,agent,enabled))[0];
       return {...skill,path,access,claude,preview:'Pokaż '+skill.name+' · SKILL.md',modeLabel:'Tryb przekazania · '+skill.name,
         changeMode:e => this.update('skills',skill.id,{mode:e.target.value}),
-        open:() => this.setState({preview:skill.id,sourceVisible:false})};
+        open:() => this.setState({preview:skill.id,sourceVisible:!!skill.builtin})};
     });
     const filtered = rows.filter(row => row.path.toLowerCase().includes(query));
     const selected = rows.find(row => row.id === s.preview) || rows[0] || {name:'',access:[],mode:'',scripts:'',summary:'',first:'',second:'',source:'',path:''};
-    const active = {...selected,enabled:[...(selected.claudeOn ? [AGENTS[0]] : []),...selected.access.filter(x => x.on)],markdown:[
+    const active = {...selected,editable:!selected.builtin,enabled:[...(selected.claudeOn ? [AGENTS[0]] : []),...selected.access.filter(x => x.on)],markdown:selected.builtin ? selected.content : [
       '---','name: '+selected.name,'description: '+selected.summary,'---','','# '+selected.name,'',
       '- '+selected.first,'- '+selected.second,selected.scripts ? '\nSkrypt: '+selected.scripts : ''
     ].join('\n')};

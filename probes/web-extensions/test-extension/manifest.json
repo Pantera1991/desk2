@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Probe extension",
+  "version": "1.0",
+  "description": "Fills the test login page. Holds no real password.",
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Probe", "default_popup": "popup.html" },
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "optional_permissions": ["nativeMessaging"],
+  "host_permissions": ["http://localhost/*"],
+  "content_scripts": [{ "matches": ["http://localhost/*"], "js": ["content.js"], "all_frames": true }]
+}

@@ -4,7 +4,7 @@ import type { EveningMorning, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
 import { roomiest } from "@/lib/limitForecast";
-import { nameOf, placeOf } from "@/lib/notices";
+import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { agentName } from "@/lib/projectView";
 import { useNotices } from "@/state/notices";
 import { countOf, decisionsOf, doneOf, keepSent, minutesOf, readSent, stoppedOf, wentOn, withSent, type Apart, type Batch, type Decisions, type Moved, type Result, type Sent, type WentOn } from "./morningModel";
@@ -245,7 +245,7 @@ function Result({ n, m, onChat }: { n: Result; m: Morning; onChat: () => void })
       </div>
       <p className="st-ask">{n.text}</p>
       <div className="st-acts">
-        <button type="button" className="st-b is-big is-main" onClick={() => m.open(n.chat)}>{n.chat.includes(":") && !/^(talk|bot):/.test(n.chat) ? tr("Otwórz") : tr("Otwórz rozmowę")}</button>
+        <button type="button" className="st-b is-big is-main" onClick={() => openNotice(m.open, n)}>{n.chat.includes(":") && !/^(talk|bot):/.test(n.chat) ? tr("Otwórz") : tr("Otwórz rozmowę")}</button>
         <button type="button" className="st-b is-big" onClick={onChat}>{tr("Nowa rozmowa")}</button>
       </div>
     </section>
@@ -420,7 +420,7 @@ export function MorningDone({ m }: { m: Morning }) {
             </summary>
             <div>
               <p>{n.text}</p>
-              <button type="button" className="st-b" onClick={() => m.open(n.chat)}>{tr("Otwórz")}</button>
+              <button type="button" className="st-b" onClick={() => openNotice(m.open, n)}>{tr("Otwórz")}</button>
             </div>
           </details>
         ))}

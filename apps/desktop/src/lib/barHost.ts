@@ -376,11 +376,11 @@ export class BarHost {
       this.fresh();
       this.old = session.getState().outcome;
       this.deps.mic.close();
-      return talk.open((setup) => {
+      return talk.open((reason, setup) => {
         if (!this.open) return;
         // Without the conversation the bar listens itself, unless Claude waits for the person: it would do the task too.
-        if (!setup) return this.dictate(byItself);
-        this.error = setup;
+        if (!setup) return this.dictate(byItself, false, reason);
+        this.error = reason || this.deps.tr("Nie udało się uruchomić rozmowy głosowej.");
         this.again = () => this.listen(false);
         this.refresh();
       });
@@ -388,8 +388,8 @@ export class BarHost {
     this.dictate(byItself);
   }
 
-  /** `local`: heard on this Mac, whatever dictation is chosen. */
-  private dictate(byItself: boolean, local = false) {
+  /** `local`: heard on this Mac, whatever dictation is chosen. `talkError`: why the live conversation fell back here. */
+  private dictate(byItself: boolean, local = false, talkError?: string) {
     if (this.silenced) {
       if (byItself) return;
       this.deps.mute(false);
@@ -397,8 +397,8 @@ export class BarHost {
     this.fresh();
     this.micWorked = false;
     this.deps.mic.open(this.hear, (message) => {
-      if (byItself && !this.micWorked) return;
-      this.error = message;
+      if (byItself && !this.micWorked && !talkError) return;
+      this.error = message || talkError || this.deps.tr("Mikrofon nie działa.");
       this.again = () => this.listen(false);
       this.refresh();
     }, local);

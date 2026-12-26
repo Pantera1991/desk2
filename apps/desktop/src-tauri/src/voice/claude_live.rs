@@ -28,10 +28,16 @@ pub enum Failed {
 }
 
 fn not_started(term: &Terminal, reason: String) -> Failed {
-    match native_dictate::claude_needs_person(&term.screen()) {
-        Some(what) => Failed::Setup(what),
-        None => Failed::NotStarted(reason),
+    if let Some(what) = native_dictate::claude_needs_person(&term.screen()) {
+        return Failed::Setup(what);
     }
+    if !call::can_fall_back_to_dictation(&reason)
+        && !reason.contains("nie odebrał")
+        && !reason.contains("nie uruchomił")
+    {
+        return Failed::Lost(reason);
+    }
+    Failed::NotStarted(reason)
 }
 
 /// Claude Code in a terminal nobody sees: also `cloud::claude` starts its sessions in one.
@@ -140,6 +146,11 @@ pub fn run(
     stop: &AtomicBool,
     input: &mpsc::Receiver<String>,
 ) -> Result<(), Failed> {
+    if super::mic::is_denied() {
+        return Err(Failed::Setup(
+            "Brak dostępu do mikrofonu. Włącz go w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon.".into(),
+        ));
+    }
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
     let cwd = resolve_voice_cwd(app, requested, &home);
     let env = native_dictate::best_claude_env();
@@ -223,7 +234,15 @@ pub fn run(
         match call::phase(&screen) {
             Some(Phase::Connecting) => Ok(false),
             Some(_) => Ok(true),
-            None => call::trouble(&screen).map_or(Ok(false), |e| Err(e.into())),
+            None => {
+                if let Some(e) = call::trouble(&screen) {
+                    Err(e.into())
+                } else if let Some(e) = native_dictate::diagnose_cli_error(NativeDictateProvider::Claude, &screen, "", None) {
+                    Err(e)
+                } else {
+                    Ok(false)
+                }
+            }
         }
     });
     if stop.load(Ordering::Acquire) {

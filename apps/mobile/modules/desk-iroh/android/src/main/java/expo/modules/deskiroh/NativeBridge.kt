@@ -24,4 +24,10 @@ internal object NativeBridge {
   external fun close(pointer: Long)
   /** Throws when no packet left the phone. */
   external fun wake(mac: ByteArray, targets: ByteArray)
+  /** Full-duplex encrypted binary call audio stream over the existing desk/1 connection. */
+  external fun audioOpen(pointer: Long, callId: ByteArray): Long
+  external fun audioSend(streamPtr: Long, tag: Int, payload: ByteArray)
+  /** Returns `[tag, ...payload]`, or null on clean EOF. */
+  external fun audioRecv(streamPtr: Long): ByteArray?
+  external fun audioClose(streamPtr: Long)
 }

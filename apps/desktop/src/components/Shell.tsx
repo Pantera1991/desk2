@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
+import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
 import { agentName } from "@/lib/projectView";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
@@ -505,8 +506,12 @@ function ShellInner() {
     let unlisten: (() => void) | undefined;
     void listenEvent<string>("shortcut", (ev) => {
       const ctx = shortcutCtxRef.current;
-      if (ctx.locked) return;
       const id = ev.payload;
+      if (id === "selectAll") {
+        selectAllPressed(ctx.locked);
+        return;
+      }
+      if (ctx.locked) return;
       if (id === "close" && ctx.paletteOpen) {
         ctx.setPaletteOpen(false);
         return;

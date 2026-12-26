@@ -793,6 +793,49 @@ mod tests {
     }
 
     #[test]
+    fn the_phone_gets_fresh_codex_limits_after_early_reset() {
+        use crate::usage::fake;
+        let t = tempfile::tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        std::fs::create_dir_all(&support).unwrap();
+        let week = fake::clock() + 4 * 86_400;
+        let five = fake::clock() + 5 * 3600;
+        let day = home.join(".codex/sessions/2026/12/26");
+        std::fs::create_dir_all(&day).unwrap();
+        let stale = json!({"payload": {"rate_limits": {"secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": week}}}});
+        std::fs::write(day.join("rollout-a.jsonl"), format!("{stale}\n")).unwrap();
+
+        let at = chrono::DateTime::from_timestamp(fake::clock() as i64, 0).unwrap().with_timezone(&chrono::Local);
+        crate::spent::note(&support, "codex", "codex-default", "You've hit your weekly limit · resets in 3 days", at, None).unwrap();
+
+        fake::wait(300);
+        fake::codex_answer_for(
+            &home.join(".codex"),
+            Ok(json!({
+                "ordinaryUsageAllowed": true,
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": five},
+                    "secondary": {"usedPercent": 2, "windowDurationMins": 10080, "resetsAt": week}
+                }
+            })),
+        );
+        let got = usage_in(&support, &home, &state);
+        let codex = got["accounts"].as_array().unwrap().iter().find(|r| r["account"] == "codex-default").unwrap();
+        let fmt = |key: &str| {
+            codex[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| format!("{} {}", w["label"].as_str().unwrap(), w["usedPercent"].as_f64().unwrap().round()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(fmt("windows"), ["5h 12", "7d 2"]);
+        assert_eq!(fmt("all"), ["5h 12", "7d 2"]);
+        assert!(codex["checkedAt"].is_u64() && codex.get("problem").is_none());
+    }
+
+    #[test]
     fn the_list_follows_the_window_and_loses_no_session() {
         let rows = vec![json!({ "slug": "a", "said": "terminal", "path": "/a" }), json!({ "slug": "b" }), json!({ "slug": "c" })];
         let window = json!([{ "slug": "c" }, { "slug": "gone" }, { "slug": "a", "said": "chat" }]);

@@ -62,13 +62,15 @@ export interface CallState {
   streaming: boolean;
   /** Id of the in-progress agent line being updated by streaming `progress` updates. */
   streamLineId: string | null;
+  /** Quiet one-line hint when the desktop's Desk is too old for live audio (`old_desk`). */
+  voiceNotice: 'old_desk' | null;
 }
 
 export type CallEvent =
   | { type: 'ring'; ring: PendingRing | null }
   | { type: 'ring_gone'; id: string }
   | { type: 'answer' }
-  | { type: 'connected'; callId: string; greeting: string | null; can?: string[] }
+  | { type: 'connected'; callId: string; greeting: string | null; can?: string[]; voiceNotice?: 'old_desk' | null }
   | { type: 'heard'; text: string; typed?: boolean }
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
@@ -96,7 +98,7 @@ export function initialCallState(): CallState {
   return {
     phase: 'idle', ring: null, callId: null, lines: [], muted: false, sec: 0, error: null, again: null,
     failure: null, typing: false, heard: '', cut: false, since: 0, seq: 0,
-    can: [], activity: null, streaming: false, streamLineId: null,
+    can: [], activity: null, streaming: false, streamLineId: null, voiceNotice: null,
   };
 }
 
@@ -131,7 +133,16 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'connected': {
       if (s.phase !== 'connecting') return s;
       const greeting = e.greeting?.trim() ?? '';
-      const next: CallState = { ...s, callId: e.callId, error: null, can: e.can ?? [], activity: null, streaming: false, streamLineId: null };
+      const next: CallState = {
+        ...s,
+        callId: e.callId,
+        error: null,
+        can: e.can ?? [],
+        activity: null,
+        streaming: false,
+        streamLineId: null,
+        voiceNotice: e.voiceNotice ?? null,
+      };
       return greeting
         ? { ...withLine(next, 'a', greeting), phase: 'speaking' }
         : { ...next, phase: 'listening' };
@@ -224,7 +235,7 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'decline':
       return s.phase === 'ringing' ? { ...s, phase: 'ended' } : s;
     case 'end':
-      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', activity: null, streaming: false, streamLineId: null };
+      return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null, voiceNotice: null };
     case 'reset':
       return initialCallState();
   }
@@ -415,4 +426,224 @@ export function rememberRing(seen: Set<string>, key: string, max = 64): void {
     if (oldest === undefined) break;
     seen.delete(oldest);
   }
+}
+
+interface EchoToken {
+  norm: string;
+  fold: string;
+  start: number;
+  end: number;
+}
+
+function foldDiacritics(word: string): string {
+  return word
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}+/gu, '');
+}
+
+function tokenizeEchoWords(text: string): EchoToken[] {
+  const out: EchoToken[] = [];
+  const re = /[\p{L}\p{N}]+/gu;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    const norm = m[0].toLocaleLowerCase('pl');
+    out.push({ norm, fold: foldDiacritics(norm), start: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+/** True when two words are at most 1 single-character edit (insert, delete, substitute) apart. */
+function withinEditDistance1(a: string, b: string): boolean {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let diffs = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else {
+      if (++diffs > 1) return false;
+      if (la > lb) i++;
+      else if (lb > la) j++;
+      else {
+        i++;
+        j++;
+      }
+    }
+  }
+  return diffs + (la - i) + (lb - j) <= 1;
+}
+
+/**
+ * Fuzzy token equality for ASR echo matching: handles Polish/English diacritic slips,
+ * inflected or clipped word endings (shared >=4-char stem with <=3-char length delta),
+ * and single-character ASR misrecognitions.
+ */
+function tokensLooselyMatch(a: EchoToken, b: EchoToken): boolean {
+  if (a.norm === b.norm || a.fold === b.fold) return true;
+  const fa = a.fold;
+  const fb = b.fold;
+  const minLen = Math.min(fa.length, fb.length);
+  const maxLen = Math.max(fa.length, fb.length);
+  if (minLen >= 4) {
+    if (maxLen - minLen <= 3 && fa.slice(0, 4) === fb.slice(0, 4)) return true;
+    if (minLen >= 6 && fa.slice(0, 6) === fb.slice(0, 6)) return true;
+    if (withinEditDistance1(fa, fb)) return true;
+  }
+  return false;
+}
+
+/** Words that open a genuine user reply/interruption even when the user repeats Desk's topic words. */
+const USER_INTENT_STARTERS = new Set([
+  'nie', 'tak', 'czekaj', 'stop', 'dobrze', 'dobra', 'ok', 'okej', 'hej', 'halo',
+  'no', 'yes', 'wait', 'hold', 'okay', 'sure', 'actually',
+]);
+
+/** Longest prefix length of `heard` that loosely matches a contiguous slice of `spoken`. */
+function matchingPrefixLen(heard: EchoToken[], spoken: EchoToken[], minStart: number, mustReachEnd: boolean): number {
+  let best = 0;
+  for (let i = minStart; i < spoken.length; i++) {
+    let k = 0;
+    while (k < heard.length && i + k < spoken.length && tokensLooselyMatch(heard[k], spoken[i + k])) {
+      k++;
+    }
+    if (k > best && (!mustReachEnd || i + k >= spoken.length - 1)) {
+      best = k;
+    }
+  }
+  return best;
+}
+
+/** Fraction of `heard` tokens loosely appearing in `spoken` in the same relative order. */
+function orderedOverlapRatio(heard: EchoToken[], spoken: EchoToken[]): number {
+  if (heard.length === 0 || spoken.length === 0) return 0;
+  let pos = 0;
+  let matched = 0;
+  for (const h of heard) {
+    for (let i = pos; i < spoken.length; i++) {
+      if (tokensLooselyMatch(h, spoken[i])) {
+        matched++;
+        pos = i + 1;
+        break;
+      }
+    }
+  }
+  return matched / heard.length;
+}
+
+/** Fraction of `heard` tokens loosely matching any token in `spoken` (catches merged/reordered sentences). */
+function bagOverlapRatio(heard: EchoToken[], spoken: EchoToken[]): number {
+  if (heard.length === 0 || spoken.length === 0) return 0;
+  let matched = 0;
+  for (const h of heard) {
+    if (spoken.some((s) => tokensLooselyMatch(h, s))) matched++;
+  }
+  return matched / heard.length;
+}
+
+function sliceAfterPrefix(text: string, tokens: EchoToken[], dropCount: number): string {
+  if (dropCount <= 0) return text.trim();
+  if (dropCount >= tokens.length) return '';
+  return text.slice(tokens[dropCount].start).replace(/^[\s,.;:!?…–—-]+/u, '').trim();
+}
+
+export interface EchoFilterOptions {
+  /** True while Desk is actively speaking; false during the brief post-speech echo window. */
+  speaking: boolean;
+  /** True when the current recognition session already started hearing audio while Desk was speaking. */
+  startedWhileSpeaking?: boolean;
+}
+
+/**
+ * Strips acoustic loudspeaker echo of Desk's own TTS reply from recognized speech while preserving
+ * the user's real words (including short answers like "tak"/"nie" right after a question and mixed
+ * utterances where an echo tail precedes the user's words). Returns `""` when the entire utterance
+ * is self-echo.
+ */
+export function stripSelfEcho(heard: string, spoken: string, opts: EchoFilterOptions): string {
+  const trimmed = heard.trim();
+  if (!trimmed || !spoken.trim()) return trimmed;
+  const heardTokens = tokenizeEchoWords(trimmed);
+  const spokenTokens = tokenizeEchoWords(spoken);
+  if (heardTokens.length === 0 || spokenTokens.length === 0) return trimmed;
+
+  const startsWithNovelIntent =
+    USER_INTENT_STARTERS.has(heardTokens[0].fold) &&
+    !spokenTokens.some((s) => tokensLooselyMatch(heardTokens[0], s));
+
+  if (!opts.speaking) {
+    // After Desk stops speaking, never reject short user answers ("tak", "nie", "dobrze", option words).
+    // 1) Strip a leading echo matching the ending tail of what Desk just said (>= 3 consecutive tail words,
+    //    or >= 2 when the utterance already began while Desk spoke), keeping genuinely new user words after it.
+    const minTailWords = opts.startedWhileSpeaking ? 2 : 3;
+    const tailStart = Math.max(0, spokenTokens.length - Math.max(12, heardTokens.length + 4));
+    const prefix = matchingPrefixLen(heardTokens, spokenTokens, tailStart, true);
+    if (prefix >= minTailWords) {
+      const rest = sliceAfterPrefix(trimmed, heardTokens, prefix);
+      if (!rest) return '';
+      const restTokens = tokenizeEchoWords(rest);
+      if (restTokens.length > 0 && orderedOverlapRatio(restTokens, spokenTokens) >= 0.75) {
+        return '';
+      }
+      return rest;
+    }
+    // 2) Reject delayed, garbled or merged multi-word echo (>= 3 words) that doesn't start with a novel intent word.
+    if (
+      !startsWithNovelIntent &&
+      heardTokens.length >= 3 &&
+      (orderedOverlapRatio(heardTokens, spokenTokens) >= 0.6 ||
+        (heardTokens.length >= 4 && bagOverlapRatio(heardTokens, spokenTokens) >= 0.65))
+    ) {
+      return '';
+    }
+    return trimmed;
+  }
+
+  // While Desk is actively speaking:
+  // 1) A single word loosely matching a word Desk is speaking is likely an early echo fragment.
+  if (heardTokens.length === 1) {
+    return spokenTokens.some((s) => tokensLooselyMatch(heardTokens[0], s)) ? '' : trimmed;
+  }
+
+  // 2) Strip any leading contiguous echo run of >= 2 words from anywhere in spoken text;
+  //    if the remainder is also echo (e.g. ASR dropped "and"), drop the whole thing;
+  //    otherwise keep only the user's new words.
+  const prefix = matchingPrefixLen(heardTokens, spokenTokens, 0, false);
+  if (prefix >= 2) {
+    const rest = sliceAfterPrefix(trimmed, heardTokens, prefix);
+    if (!rest) return '';
+    const restTokens = tokenizeEchoWords(rest);
+    if (restTokens.length > 0 && orderedOverlapRatio(restTokens, spokenTokens) >= 0.75) {
+      return '';
+    }
+    return rest;
+  }
+
+  // 3) Reject garbled/clipped/merged echo (>= 3 words) unless the user clearly opened with a novel intent word
+  //    (e.g. "Nie, zapisz zmiany w pliku ustawień").
+  if (
+    !startsWithNovelIntent &&
+    heardTokens.length >= 3 &&
+    (orderedOverlapRatio(heardTokens, spokenTokens) >= 0.6 ||
+      (heardTokens.length >= 4 && bagOverlapRatio(heardTokens, spokenTokens) >= 0.65))
+  ) {
+    return '';
+  }
+
+  return trimmed;
+}
+
+/**
+ * Convenience predicate: true when `stripSelfEcho` leaves no user words.
+ */
+export function isLikelySelfEcho(
+  heard: string,
+  spoken: string,
+  opts: EchoFilterOptions = { speaking: true },
+): boolean {
+  return heard.trim().length > 0 && stripSelfEcho(heard, spoken, opts) === '';
 }

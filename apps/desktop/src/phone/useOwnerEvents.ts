@@ -92,14 +92,14 @@ function flowSearch(id: string): string {
 }
 
 /** `chat` as in the events of `owner_events.rs`. */
-export function openChat(chat: string, showSession: (slug: string) => void) {
+export function openChat(chat: string, showSession: (slug: string) => void, runId?: string) {
   const [, kind, id] = /^([a-z]+):(.*)$/s.exec(chat) ?? [];
   if (kind === undefined) showSession(chat);
   else if (kind === "talk") {
     showLoose(id);
     go("rozmowa");
   } else if (kind === "bot") {
-    showBot(id);
+    showBot(id, runId);
     go("boty");
   } else if (kind === "team" || kind === "dot") go("boty");
   else if (kind === "mockup") {

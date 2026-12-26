@@ -7,7 +7,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/api", () => ({ isTauriRuntime: () => true }));
 
-import type { BrowserProfiles } from "@/lib/browserProfile";
+import { _resetBrowserProfilesForTest, type BrowserProfiles } from "@/lib/browserProfile";
 import type { NativeTab } from "@/lib/nativeBrowser";
 import { setPrefs } from "@/state/prefs";
 import { ProfileButton, ProfilePanel } from "./BrowserProfiles";
@@ -33,6 +33,7 @@ const button = (name: string) => [...host.querySelectorAll("button")].find((b) =
 const click = (name: string) => act(async () => button(name).click());
 
 beforeEach(() => {
+  _resetBrowserProfilesForTest();
   setPrefs({ lang: "pl" });
   session += 1;
   answer = { supported: true, profiles: [JAN, TESTS], used: null };
@@ -88,4 +89,31 @@ it("keeps the key and the tiles where profiles do not work", async () => {
   await draw("start");
   expect(button("Zaloguj się w Chrome lub Brave")).toBeTruthy();
   expect(host.querySelectorAll(".br-start-tile").length).toBeGreaterThan(0);
+});
+
+it("closes the panel on sign-out even when no Chrome profile was previously selected", async () => {
+  await draw("panel");
+  // Cancelled sign-out: changed is false, panel stays open.
+  invoke.mockImplementationOnce(async () => ({ ...answer, used: null, changed: false }));
+  await click("Wyloguj Deska ze wszystkich stron");
+  expect(closed).not.toHaveBeenCalled();
+  // Confirmed sign-out: changed is true, panel closes even though used was already null.
+  invoke.mockImplementationOnce(async () => ({ ...answer, used: null, changed: true }));
+  await click("Wyloguj Deska ze wszystkich stron");
+  expect(closed).toHaveBeenCalledOnce();
+});
+
+it("shares profile state across regular sessions while keeping bots isolated", async () => {
+  await act(async () => root.render(
+    <>
+      <ProfileButton session="sess-a" tab={tab} open={false} onToggle={() => {}} className="btn-a" />
+      <ProfileButton session="sess-b" tab={tab} open={false} onToggle={() => {}} className="btn-b" />
+      <ProfileButton session="bot:helper" tab={tab} open={false} onToggle={() => {}} className="btn-bot" />
+      <ProfilePanel session="sess-a" tab={tab} onClose={closed} />
+    </>,
+  ));
+  await click("Użyj: Jan");
+  expect(host.querySelector(".btn-a .profile-face")?.textContent).toBe("J");
+  expect(host.querySelector(".btn-b .profile-face")?.textContent).toBe("J");
+  expect(host.querySelector(".btn-bot .profile-face")).toBeNull();
 });

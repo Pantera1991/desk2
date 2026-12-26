@@ -11,7 +11,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
@@ -21,6 +26,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -30,6 +36,22 @@ class DeskCallsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
   private var tone: Ringtone? = null
   private val stop = Runnable { stopTone() }
+
+  // Call audio routing, mode-owner retention, and USAGE_VOICE_COMMUNICATION fallback TTS.
+  private var callAudioActive = false
+  private var desiredSpeaker = false
+  private var audioFocusRequest: Any? = null
+  private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
+  private var modeKeepAliveTrack: AudioTrack? = null
+  private var modeChangedListener: Any? = null
+  private var audioDeviceCallback: AudioDeviceCallback? = null
+  private var lastModeReassertMs = 0L
+  private var callTts: CallTts? = null
+
+  private val commAttributes: AudioAttributes = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+    .build()
 
   companion object {
     const val CALL_CHANNEL_ID = "desk-incoming-call-v1"
@@ -124,6 +146,7 @@ class DeskCallsModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DeskCalls")
+    Events("onCallSpeechDone", "onCallSpeechStopped", "onCallSpeechError", "onCallAudioRouteChanged")
     AsyncFunction("startRing") {
       stopTone()
       appContext.reactContext?.let { context ->
@@ -290,7 +313,287 @@ class DeskCallsModule : Module() {
       }
       (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel("desk-call:test-ring", 1)
     }
-    OnDestroy { handler.post { stopTone() } }
+    AsyncFunction("setCallAudioRoute") { active: Boolean, speaker: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction mapOf(
+        "active" to false,
+        "route" to "unknown",
+        "loudspeaker" to true,
+      )
+      applyCallAudioRoute(context, active, speaker)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("speakCall") { id: String, text: String, language: String ->
+      val context = appContext.reactContext ?: run {
+        sendEvent("onCallSpeechError", mapOf("id" to id))
+        return@AsyncFunction Unit
+      }
+      if (callAudioActive) {
+        val state = applyCallAudioRoute(context, true, desiredSpeaker)
+        sendEvent("onCallAudioRouteChanged", state)
+      }
+      ensureCallTts(context).speak(id, text, language)
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("stopCallSpeech") {
+      callTts?.stop()
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("getCallSpeechVoices") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null) {
+        promise.resolve(emptyList<Map<String, String>>())
+      } else {
+        ensureCallTts(context).getVoices(promise)
+      }
+    }.runOnQueue(Queues.MAIN)
+    OnDestroy {
+      handler.post {
+        stopTone()
+        callTts?.shutdown()
+        callTts = null
+        appContext.reactContext?.let { applyCallAudioRoute(it, false, false) }
+      }
+    }
+  }
+
+  private fun ensureCallTts(context: Context): CallTts {
+    val existing = callTts
+    if (existing != null) return existing
+    val created = CallTts(
+      context = context,
+      onDone = { id -> sendEvent("onCallSpeechDone", mapOf("id" to id)) },
+      onStopped = { id -> sendEvent("onCallSpeechStopped", mapOf("id" to id)) },
+      onError = { id -> sendEvent("onCallSpeechError", mapOf("id" to id)) },
+    )
+    callTts = created
+    return created
+  }
+
+  private fun acquireCommunicationFocus(audio: AudioManager) {
+    if (focusListener != null) return
+    val listener = AudioManager.OnAudioFocusChangeListener { change ->
+      if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+        // A real phone call or another audio owner took focus: pause the silent keepalive immediately.
+        stopModeKeepAlive()
+      }
+    }
+    focusListener = listener
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          .setAudioAttributes(commAttributes)
+          .setOnAudioFocusChangeListener(listener, handler)
+          .build()
+        audioFocusRequest = req
+        audio.requestAudioFocus(req)
+      } else {
+        @Suppress("DEPRECATION")
+        audio.requestAudioFocus(listener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN)
+      }
+    } catch (_: Throwable) {
+      // Best-effort on restricted devices.
+    }
+  }
+
+  private fun abandonCommunicationFocus(audio: AudioManager) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        (audioFocusRequest as? AudioFocusRequest)?.let { audio.abandonAudioFocusRequest(it) }
+      } else {
+        @Suppress("DEPRECATION")
+        focusListener?.let { audio.abandonAudioFocus(it) }
+      }
+    } catch (_: Throwable) {}
+    audioFocusRequest = null
+    focusListener = null
+  }
+
+  /**
+   * Keeps an active zero-PCM static `USAGE_VOICE_COMMUNICATION` AudioTrack owned by this app's UID
+   * while a fallback call is live. On Android 12+, `AudioService` drops `setModeOwnerToken` to `null`
+   * after ~10 s if the mode owner's UID has no active communication playback/capture (TTS runs under
+   * the TTS engine's UID and SpeechRecognizer uses `VOICE_RECOGNITION`). A static looping zero buffer
+   * uses 0 CPU wakeups, emits digital silence, and stops immediately on hang-up or real GSM call.
+   */
+  private fun startModeKeepAlive() {
+    if (modeKeepAliveTrack != null) return
+    try {
+      val sampleRate = 8_000
+      val frames = 800 // 100 ms of pure digital silence (1600 bytes)
+      val bufBytes = frames * 2
+      val fmt = AudioFormat.Builder()
+        .setSampleRate(sampleRate)
+        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+        .build()
+      val track = AudioTrack.Builder()
+        .setAudioAttributes(commAttributes)
+        .setAudioFormat(fmt)
+        .setBufferSizeInBytes(bufBytes)
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .build()
+      if (track.state != AudioTrack.STATE_INITIALIZED) {
+        track.release()
+        return
+      }
+      val silence = ShortArray(frames)
+      track.write(silence, 0, silence.size)
+      track.setLoopPoints(0, frames, -1)
+      track.play()
+      modeKeepAliveTrack = track
+    } catch (_: Throwable) {
+      stopModeKeepAlive()
+    }
+  }
+
+  private fun stopModeKeepAlive() {
+    val track = modeKeepAliveTrack ?: return
+    modeKeepAliveTrack = null
+    try { track.pause() } catch (_: Throwable) {}
+    try { track.stop() } catch (_: Throwable) {}
+    try { track.release() } catch (_: Throwable) {}
+  }
+
+  private fun registerRouteWatchers(context: Context, audio: AudioManager) {
+    if (audioDeviceCallback == null) {
+      val cb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+          if (!callAudioActive) return
+          val state = applyCallAudioRoute(context, true, desiredSpeaker)
+          sendEvent("onCallAudioRouteChanged", state)
+        }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+          if (!callAudioActive) return
+          val state = applyCallAudioRoute(context, true, desiredSpeaker)
+          sendEvent("onCallAudioRouteChanged", state)
+        }
+      }
+      audioDeviceCallback = cb
+      try { audio.registerAudioDeviceCallback(cb, handler) } catch (_: Throwable) {}
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modeChangedListener == null) {
+      val listener = AudioManager.OnModeChangedListener { mode ->
+        if (!callAudioActive) return@OnModeChangedListener
+        // Never fight a real cellular call or incoming ringtone.
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) {
+          stopModeKeepAlive()
+          return@OnModeChangedListener
+        }
+        if (mode != AudioManager.MODE_IN_COMMUNICATION) {
+          val now = SystemClock.elapsedRealtime()
+          if (now - lastModeReassertMs >= 400L) {
+            lastModeReassertMs = now
+            handler.post {
+              if (!callAudioActive) return@post
+              val state = applyCallAudioRoute(context, true, desiredSpeaker)
+              sendEvent("onCallAudioRouteChanged", state)
+            }
+          }
+        }
+      }
+      modeChangedListener = listener
+      try { audio.addOnModeChangedListener({ r -> handler.post(r) }, listener) } catch (_: Throwable) {}
+    }
+  }
+
+  private fun unregisterRouteWatchers(audio: AudioManager) {
+    audioDeviceCallback?.let {
+      try { audio.unregisterAudioDeviceCallback(it) } catch (_: Throwable) {}
+    }
+    audioDeviceCallback = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      (modeChangedListener as? AudioManager.OnModeChangedListener)?.let {
+        try { audio.removeOnModeChangedListener(it) } catch (_: Throwable) {}
+      }
+    }
+    modeChangedListener = null
+  }
+
+  private fun classifyDeviceType(type: Int?): String = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_USB_HEADSET -> "headset"
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+    else -> "unknown"
+  }
+
+  private fun applyCallAudioRoute(context: Context, active: Boolean, speaker: Boolean): Map<String, Any> {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      ?: return mapOf("active" to false, "route" to "unknown", "loudspeaker" to true)
+    try {
+      if (!active) {
+        if (!callAudioActive) {
+          return mapOf("active" to false, "route" to "unknown", "loudspeaker" to false)
+        }
+        callAudioActive = false
+        desiredSpeaker = false
+        unregisterRouteWatchers(audio)
+        stopModeKeepAlive()
+        abandonCommunicationFocus(audio)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          audio.clearCommunicationDevice()
+        } else {
+          @Suppress("DEPRECATION")
+          audio.isSpeakerphoneOn = false
+        }
+        audio.mode = AudioManager.MODE_NORMAL
+        return mapOf("active" to false, "route" to "unknown", "loudspeaker" to false)
+      }
+      callAudioActive = true
+      desiredSpeaker = speaker
+      acquireCommunicationFocus(audio)
+      registerRouteWatchers(context, audio)
+      val curMode = audio.mode
+      if (curMode != AudioManager.MODE_IN_CALL && curMode != AudioManager.MODE_RINGTONE) {
+        startModeKeepAlive()
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+      }
+      val modeOk = audio.mode == AudioManager.MODE_IN_COMMUNICATION
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val devices = audio.availableCommunicationDevices
+        val externalHeadset = devices.firstOrNull {
+          it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        val target = when {
+          speaker -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          externalHeadset != null -> externalHeadset
+          else -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        }
+        val setOk = if (target != null) {
+          audio.setCommunicationDevice(target)
+        } else {
+          audio.clearCommunicationDevice()
+          false
+        }
+        val actual = audio.communicationDevice
+        val route = classifyDeviceType(actual?.type)
+        val loudspeaker = !modeOk || !setOk || route == "speaker" || route == "unknown"
+        return mapOf("active" to true, "route" to route, "loudspeaker" to loudspeaker)
+      } else {
+        @Suppress("DEPRECATION")
+        val hasBt = audio.isBluetoothScoOn
+        @Suppress("DEPRECATION")
+        val hasWired = audio.isWiredHeadsetOn
+        val hasExternal = hasBt || hasWired
+        @Suppress("DEPRECATION")
+        audio.isSpeakerphoneOn = speaker && !hasExternal
+        @Suppress("DEPRECATION")
+        val spkOn = audio.isSpeakerphoneOn
+        val route = when {
+          hasBt -> "bluetooth"
+          hasWired -> "headset"
+          spkOn -> "speaker"
+          modeOk -> "earpiece"
+          else -> "unknown"
+        }
+        val loudspeaker = !modeOk || route == "speaker" || route == "unknown"
+        return mapOf("active" to true, "route" to route, "loudspeaker" to loudspeaker)
+      }
+    } catch (_: Exception) {
+      return mapOf("active" to active, "route" to "unknown", "loudspeaker" to true)
+    }
   }
 
   private fun stopTone() {

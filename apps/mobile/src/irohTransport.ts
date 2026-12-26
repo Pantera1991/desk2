@@ -10,7 +10,7 @@ import type {
   RemoteSession,
 } from '@desk2/protocol';
 import { parsePairingCode } from './pairingPayload';
-import type { CallProgress, DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
+import type { CallAudioEvent, CallAudioHandle, CallProgress, DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
 
 export const DESK_IROH_ALPN = 'desk/1';
 
@@ -30,7 +30,15 @@ export interface IrohNative {
   setOpenChat?(chat: string | null): void;
   noticesStopped?(): boolean;
   keepAliveRunning?(): boolean;
+  packageName?(): string | null;
   clearStop?(): void;
+  startCallAudio?(handle: number, callId: string, speaker: boolean): Promise<boolean>;
+  setCallAudioSpeaker?(speaker: boolean): void;
+  setCallAudioMuted?(muted: boolean): void;
+  bargeInCallAudio?(): void;
+  stopCallAudio?(): Promise<void>;
+  addListener?(eventName: 'onCallAudioEvent', listener: (ev: { json: string }) => void): { remove(): void };
+  addListener?(eventName: 'onCallAudioLevel', listener: (ev: { level: number }) => void): { remove(): void };
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -204,6 +212,11 @@ export class IrohTransport implements DeskTransport {
     return this.native.keepAliveRunning?.();
   }
 
+  /** Android: application id of the running APK. */
+  packageName(): string | null | undefined {
+    return this.native.packageName?.();
+  }
+
   /** The user has decided what happens after the stop; the next `keepAlive` counts again. */
   clearStop(): void {
     this.native.clearStop?.();
@@ -272,6 +285,54 @@ export class IrohTransport implements DeskTransport {
     return res.type === 'callProgress'
       ? { activity: res.activity ?? null, text: res.text ?? null }
       : this.unexpected(res);
+  }
+
+  async openCallAudio(
+    callId: string,
+    opts: { speaker: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+  ): Promise<CallAudioHandle> {
+    if (typeof this.native.startCallAudio !== 'function') {
+      throw new DeskRemoteError('unsupported', 'native call audio is not available');
+    }
+    this.checkOpen();
+    const handle = await this.ensureConnected();
+    this.checkOpen();
+    const subs: Array<{ remove(): void }> = [];
+    if (typeof this.native.addListener === 'function') {
+      subs.push(
+        this.native.addListener('onCallAudioEvent', ({ json }) => {
+          try {
+            const parsed = JSON.parse(json) as CallAudioEvent;
+            if (parsed && typeof parsed.kind === 'string') opts.onEvent(parsed);
+          } catch {
+            // Ignore malformed JSON events.
+          }
+        }),
+      );
+      subs.push(
+        this.native.addListener('onCallAudioLevel', ({ level }) => {
+          if (typeof level === 'number' && Number.isFinite(level)) opts.onLevel(level);
+        }),
+      );
+    }
+    try {
+      await this.native.startCallAudio(handle, callId, opts.speaker);
+    } catch (e) {
+      subs.forEach((s) => s.remove());
+      throw mapNativeError(e);
+    }
+    let stopped = false;
+    return {
+      setSpeaker: (speaker) => { if (!stopped) this.native.setCallAudioSpeaker?.(speaker); },
+      setMuted: (muted) => { if (!stopped) this.native.setCallAudioMuted?.(muted); },
+      bargeIn: () => { if (!stopped) this.native.bargeInCallAudio?.(); },
+      stop: async () => {
+        if (stopped) return;
+        stopped = true;
+        subs.forEach((s) => s.remove());
+        await this.native.stopCallAudio?.().catch(() => {});
+      },
+    };
   }
 
   async callEnd(callId: string): Promise<void> {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-extension-answer"
+description = "Enables the browser_extension_answer command without any pre-configured scope."
+commands.allow = ["browser_extension_answer"]
+
+[[permission]]
+identifier = "deny-browser-extension-answer"
+description = "Denies the browser_extension_answer command without any pre-configured scope."
+commands.deny = ["browser_extension_answer"]

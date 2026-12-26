@@ -237,6 +237,14 @@ fn only_artifacts(session: &ActiveSession) -> bool {
     !session.computer_only && !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
 }
 
+const CALL_OWNER: &str = "call_owner";
+
+/// The conversation of a bot can ring the owner whichever agent it works with: its instructions promise that, and all
+/// it does is ring the owner's own devices. It is the only thing such an agent gets beside artifacts.
+fn bot_may_ring(session: &ActiveSession) -> bool {
+    session.chat.as_ref().is_some_and(|chat| chat.id.starts_with("bot:"))
+}
+
 /// The one of `CHAT_TOOLS` a terminal has too. The others need a conversation Desk leads itself:
 /// it sends the rounds of persistent mode and shows the browser beside the chat.
 const LOCAL_WORKER: &str = "local_worker";
@@ -1725,7 +1733,11 @@ fn delegation_tools() -> [Value; 3] {
 /// the computer, and a bot's run also its browser.
 fn session_tools(session: &ActiveSession) -> Value {
     if only_artifacts(session) {
-        return Value::Array(crate::artifacts::tools::definitions());
+        let mut tools = crate::artifacts::tools::definitions();
+        if bot_may_ring(session) {
+            tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
+        }
+        return Value::Array(tools);
     }
     if !session.computer_only {
         let mut tools = tool_definitions(session.chat.is_some());
@@ -2781,7 +2793,7 @@ impl McpEngine {
         if crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
         }
-        if only_artifacts(session) {
+        if only_artifacts(session) && !(tool == CALL_OWNER && bot_may_ring(session)) {
             return Err("This session only provides artifacts".into());
         }
         if CHAT_TOOLS.contains(&tool) {
@@ -7914,6 +7926,40 @@ mod tests {
         host.locked.store(true, Ordering::SeqCst);
         let err = engine.call_tool_blocking(&bot_chat, "call_owner", &json!({})).unwrap_err();
         assert!(err.contains("locked"), "{err}");
+    }
+
+    /// Its instructions tell every bot to ring with this tool, also one that works with an agent over ACP.
+    #[test]
+    fn a_bot_of_any_agent_can_ring_the_owner_and_gets_nothing_else_by_that() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _listener = engine.bind_loopback().unwrap();
+        let open = |id: &str| {
+            let (_, lease) = engine.register_chat_session(id, "mistral-vibe", "/fixture", &home, &[], Permission::Yolo).unwrap().unwrap();
+            let session = engine.inner.lock().unwrap().sessions[&lease.slug].clone();
+            (session, lease)
+        };
+        let names = |session: &ActiveSession| -> Vec<String> {
+            session_tools(session).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().into()).collect()
+        };
+
+        let (bot, _bot_lease) = open("bot:bot-test");
+        let mut expected: Vec<String> = crate::artifacts::tools::ALL.iter().map(|t| t.to_string()).collect();
+        expected.push("call_owner".into());
+        assert_eq!(names(&bot), expected);
+        let res = engine.call_tool_blocking(&bot, "call_owner", &json!({ "reason": "Raport gotowy" })).unwrap();
+        assert_eq!((&res["ringing"], &res["botId"]), (&json!(true), &json!("bot-test")));
+        for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).filter(|t| **t != "call_owner") {
+            assert!(engine.call_tool_blocking(&bot, tool, &json!({})).unwrap_err().contains("only provides artifacts"), "{tool}");
+        }
+
+        let (tile, _tile_lease) = open("seschat:p-mistral-vibe-1");
+        assert_eq!(names(&tile), crate::artifacts::tools::ALL);
+        assert!(engine.call_tool_blocking(&tile, "call_owner", &json!({})).is_err());
+
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(engine.call_tool_blocking(&bot, "call_owner", &json!({})).unwrap_err().contains("locked"));
     }
 
     #[test]

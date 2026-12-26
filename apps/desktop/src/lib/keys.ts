@@ -183,6 +183,19 @@ export function terminalShortcutSequence(e: KeyEventLike, mac: boolean = isMac()
   return null;
 }
 
+/**
+ * macOS Edit menu shortcuts handled inside a focused terminal so ⌘A selects terminal text
+ * (instead of Desk's outer DOM) and ⌘Z / ⇧⌘Z do not undo a previously focused DOM input.
+ * Plain Ctrl+A passes through untouched to the terminal (\x01, beginning of line).
+ */
+export function terminalMacEditAction(e: KeyEventLike, mac: boolean = isMac()): "selectAll" | "ignore" | null {
+  if (!mac || !e.metaKey || e.ctrlKey || e.altKey) return null;
+  const k = eventKey(e);
+  if (!e.shiftKey && k === "a") return "selectAll";
+  if (k === "z") return "ignore";
+  return null;
+}
+
 export function matchesKeyEvent(
   e: KeyEventLike,
   id: KeyBindingId,

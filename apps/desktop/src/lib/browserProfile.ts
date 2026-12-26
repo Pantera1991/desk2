@@ -1,6 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/api";
+import { DESK_SESSION, isBotSession } from "@/lib/nativeBrowser";
+
+/** Canonical store key matching `native_browser::storage_session`: regular sessions share `"desk"`. */
+export const storageSession = (session: string) =>
+  isBotSession(session) || session.startsWith("profile:") ? session : DESK_SESSION;
 
 /** A profile of Chrome, Brave… on this computer (src-tauri/src/agent_browser/bring.rs). */
 export interface BrowserProfile { sourceId: string; name: string; email: string | null; browserName: string }
@@ -10,6 +15,8 @@ export interface BrowserProfiles {
   profiles: BrowserProfile[];
   /** The profile whose sign-ins this browser session has, and when they were taken. */
   used: { sourceId: string; name: string; at: number } | null;
+  /** True when the command actually completed (false when cancelled or on initial load). */
+  changed?: boolean;
 }
 interface Entry {
   data: BrowserProfiles | null;
@@ -19,12 +26,13 @@ interface Entry {
 }
 
 const NOTHING: Entry = { data: null, busy: null, error: null };
-/** One for a browser session: the bar, the start page and the panel show the same. */
+/** One per browser cookie store: regular sessions share the owner store, bots keep their own. */
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
-const get = (session: string) => entries.get(session) ?? NOTHING;
+const get = (session: string) => entries.get(storageSession(session)) ?? NOTHING;
 const set = (session: string, patch: Partial<Entry>) => {
-  entries.set(session, { ...get(session), ...patch });
+  const key = storageSession(session);
+  entries.set(key, { ...get(key), ...patch });
   listeners.forEach((fn) => fn());
 };
 const subscribe = (fn: () => void) => {
@@ -34,32 +42,40 @@ const subscribe = (fn: () => void) => {
 
 const loading = new Set<string>();
 async function load(session: string): Promise<void> {
-  if (!isTauriRuntime()) return set(session, { data: { supported: false, profiles: [], used: null } });
-  if (loading.has(session)) return;
-  loading.add(session);
+  const key = storageSession(session);
+  if (!isTauriRuntime()) return set(key, { data: { supported: false, profiles: [], used: null } });
+  if (loading.has(key)) return;
+  loading.add(key);
   try {
     const data = await invoke<BrowserProfiles>("browser_profiles", { sessionId: session });
-    if (!get(session).busy) set(session, { data });
+    if (!get(key).busy) set(key, { data });
   } catch (e) {
-    set(session, { error: String(e) });
+    set(key, { error: String(e) });
   } finally {
-    loading.delete(session);
+    loading.delete(key);
   }
 }
 
 /** True when it was done; false after an error, or when the person said no. */
 async function run(session: string, busy: string, command: string, args: Record<string, unknown>): Promise<boolean> {
-  if (get(session).busy) return false;
-  const before = get(session).data?.used?.at;
-  set(session, { busy, error: null });
+  const key = storageSession(session);
+  if (get(key).busy) return false;
+  const before = get(key).data?.used?.at;
+  set(key, { busy, error: null });
   try {
     const data = await invoke<BrowserProfiles>(command, { sessionId: session, ...args });
-    set(session, { data, busy: null });
-    return data.used?.at !== before;
+    set(key, { data, busy: null });
+    return typeof data.changed === "boolean" ? data.changed : data.used?.at !== before;
   } catch (e) {
-    set(session, { busy: null, error: String(e) });
+    set(key, { busy: null, error: String(e) });
     return false;
   }
+}
+
+/** Test-only helper to clear cached profile state between test cases. */
+export function _resetBrowserProfilesForTest(): void {
+  entries.clear();
+  loading.clear();
 }
 
 export const takeProfile = (session: string, sourceId: string) => run(session, sourceId, "browser_profile_use", { sourceId });

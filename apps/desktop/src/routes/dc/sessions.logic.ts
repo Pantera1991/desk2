@@ -2,7 +2,7 @@
 import { withColumns } from "@/lib/arrange";
 import { DCLogic } from "@/dc/logic";
 import { alwaysText } from "@/lib/chatModel";
-import { TileViewChoices } from "@/lib/chatUi";
+import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
@@ -1023,7 +1023,7 @@ export class Component extends DCLogic {
 
   canChat(sess) {
     return !!sess && this.props.persistent !== false && !this.props.unavailable?.has(sess.slug)
-      && ['auto', 'claude', 'codex', 'gemini', 'agy', 'antigravity', 'opencode'].includes(sess.agent);
+      && (['auto', 'agy', 'antigravity'].includes(sess.agent) || hasTileChat(sess.agent));
   }
 
   setSessionView(id, view) {

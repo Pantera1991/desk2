@@ -8,6 +8,7 @@ import {
   OPTION_KEYS,
   parseCombo,
   resolveCombo,
+  terminalMacEditAction,
   terminalShortcutSequence,
 } from "./keys";
 
@@ -128,4 +129,20 @@ it("the bar over the system has keys on a Mac only: elsewhere it is not there", 
 
 it("includes the Claude account switch shortcut", () => {
   expect(resolveCombo("account", {}, true)).toBe("⌘⇧A");
+});
+
+it("keeps ⌘A and ⌘Z/⇧⌘Z inside a focused macOS terminal without intercepting Ctrl+A or ⌘C/V/X", () => {
+  const ev = (over: Partial<KeyboardEvent> = {}) => ({
+    key: "", code: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over,
+  });
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "a", code: "KeyA" }), true)).toBe("selectAll");
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "z", code: "KeyZ" }), true)).toBe("ignore");
+  expect(terminalMacEditAction(ev({ metaKey: true, shiftKey: true, key: "Z", code: "KeyZ" }), true)).toBe("ignore");
+  // Ctrl+A goes to the terminal shell; Cmd+C/V/X keep native Edit menu behavior; non-Mac unaffected.
+  expect(terminalMacEditAction(ev({ ctrlKey: true, key: "a", code: "KeyA" }), true)).toBeNull();
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "c", code: "KeyC" }), true)).toBeNull();
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "v", code: "KeyV" }), true)).toBeNull();
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "x", code: "KeyX" }), true)).toBeNull();
+  expect(terminalMacEditAction(ev({ metaKey: true, shiftKey: true, key: "A", code: "KeyA" }), true)).toBeNull();
+  expect(terminalMacEditAction(ev({ metaKey: true, key: "a", code: "KeyA" }), false)).toBeNull();
 });

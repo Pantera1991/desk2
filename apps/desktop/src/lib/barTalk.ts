@@ -21,7 +21,7 @@ export interface BarTalkDeps {
 export class BarTalk {
   private state: BarTalkState | null = null;
   private listeners = new Set<() => void>();
-  private onFail: (setup?: string) => void = () => {};
+  private onFail: (reason?: string, setup?: boolean) => void = () => {};
   /** It has not listened yet. */
   private starting = false;
   /** Desk has one such conversation at a time, and this one is not the bar's. */
@@ -46,8 +46,8 @@ export class BarTalk {
     return !!this.state && this.starting;
   }
 
-  /** `onFail`: there will be no conversation. `setup`: what the person has to do in Claude Code first. */
-  open(onFail: (setup?: string) => void): void {
+  /** `onFail`: there will be no conversation. `reason`: why it failed; `setup`: true when Claude waits for the person first. */
+  open(onFail: (reason?: string, setup?: boolean) => void): void {
     if (this.state) return;
     this.onFail = onFail;
     this.starting = true;
@@ -57,7 +57,7 @@ export class BarTalk {
     void this.deps.start().then(
       // Closed in the meantime: the order to stop may have come before there was anything to stop.
       () => turn !== this.turn && !this.state && this.deps.stop(),
-      () => turn === this.turn && this.lost(),
+      (err) => turn === this.turn && this.lost(err instanceof Error ? err.message : err ? String(err) : undefined, false),
     );
   }
 
@@ -79,7 +79,7 @@ export class BarTalk {
       else if (ev.kind === "stop" || ev.kind === "fallback") this.elsewhere = false;
       return;
     }
-    if (ev.kind === "fallback") return this.lost(ev.setup ? ev.text : undefined);
+    if (ev.kind === "fallback") return this.lost(ev.text, Boolean(ev.setup));
     if (ev.kind === "stop") {
       this.turn++;
       this.deps.shown(false);
@@ -91,11 +91,11 @@ export class BarTalk {
     this.set({ ...this.state, mode, ...(said && { you: said.role === "u" ? said.text : "", claude: said.role === "a" ? said.text : "" }) });
   }
 
-  private lost(setup?: string) {
+  private lost(reason?: string, setup = false) {
     this.turn++;
     this.deps.shown(false);
     this.set(null);
-    this.onFail(setup);
+    this.onFail(reason, setup);
   }
 
   private set(next: BarTalkState | null) {

@@ -85,9 +85,8 @@ export function statusSegments(r: StatusReadings, tr: (text: string) => string =
     });
     const worst = sorted[0];
     const maxPercent = Math.round(Math.max(...worst.windows.map(w => w.usedPercent)));
-    const compact = agent === "agy"
-      ? worst.windows.map(w => `${w.label} ${Math.round(w.usedPercent)}%`).join(" · ")
-      : `${maxPercent}%`;
+    const ordered = [...worst.windows].sort((a, b) => (a.label === "5h" ? 0 : 1) - (b.label === "5h" ? 0 : 1));
+    const compact = ordered.map(w => `${w.label} ${Math.round(w.usedPercent)}%`).join(" · ");
     const tooltipLines = sorted.map((entry, idx) => {
       const winText = entry.windows.map(w => {
         const reset = formatResetTime(w.resetsAt);

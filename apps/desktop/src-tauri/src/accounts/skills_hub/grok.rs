@@ -7,7 +7,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 pub(super) const PROJECT_CONFIG: &str = ".grok/config.toml";
 
-fn user_dir(home: &Path) -> PathBuf {
+pub(super) fn user_dir(home: &Path) -> PathBuf {
     std::env::var_os("GROK_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -216,6 +216,11 @@ pub(super) fn set_mcp(home: &Path, name: &str, enabled: bool) -> Result<(), Stri
         server.insert("enabled", value(enabled));
         disabled_names(root, "disabled_mcp_servers", name, enabled)
     })
+}
+
+pub(super) fn skill_enabled(home: &Path, name: &str) -> Result<bool, String> {
+    let config = read_config(&user_dir(home).join("config.toml"))?;
+    Ok(!contains(config.get("skills").and_then(|table| table.get("disabled")), name))
 }
 
 pub(super) fn set_skill(home: &Path, name: &str, enabled: bool) -> Result<(), String> {

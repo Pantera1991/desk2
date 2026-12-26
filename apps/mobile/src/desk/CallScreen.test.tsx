@@ -127,7 +127,7 @@ describe('the call screen', () => {
 
   it('listens with one Desk dock holding type, mute and end', () => {
     const { labels, press, call, all } = screen({}, { owner: 'Alex' });
-    expect(labels()).toEqual(['Type', 'Mute', 'End']);
+    expect(labels()).toEqual(['Speaker', 'Type', 'Mute', 'End']);
     expect(all('DeskLightBars')[0].props.mode).toBe('listen');
     press('Type')!.onPress();
     press('Mute')!.onPress();
@@ -250,14 +250,29 @@ describe('the call screen', () => {
     expect(labels()).toEqual(['Close', 'Close', 'Try again']);
   });
 
-  it('shows the speaker button only on iPhone, never on Android', () => {
-    expect(screen().press('Speaker')).toBeUndefined();
+  it('shows the speaker button on both Android and iPhone so earpiece and speakerphone can be toggled', () => {
+    const android = screen();
+    android.press('Speaker')!.onPress();
+    expect(android.on.onSpeaker).toHaveBeenCalledOnce();
     shown.unmount();
 
     env.os.OS = 'ios';
     const { press, on } = screen();
     press('Speaker')!.onPress();
     expect(on.onSpeaker).toHaveBeenCalledOnce();
+  });
+
+  it('shows the quiet one-line old-Desk voice notice in the existing status hint slot (en and pl)', async () => {
+    const en = screen({ phase: 'listening', voiceNotice: 'old_desk' });
+    expect(en.texts()).toContain('Using phone voice — update Desk on the computer for Desk voice.');
+    shown.unmount();
+
+    const plMod = await import('../i18n/pl');
+    expect(plMod.pl.callOldDeskVoiceHint).toBe('Głos z telefonu — zaktualizuj Desk na komputerze dla głosu Deska.');
+
+    const normal = screen({ phase: 'listening', voiceNotice: null });
+    expect(normal.texts()).toContain('Pause and I will send it.');
+    expect(normal.texts()).not.toContain('Using phone voice — update Desk on the computer for Desk voice.');
   });
 
   it('adapts cleanly on a small phone with 160% text while keeping Stop and thinking progress', () => {
