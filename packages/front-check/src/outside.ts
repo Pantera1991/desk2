@@ -1,12 +1,12 @@
 // What only the one who drives the page can see: errors of its scripts and failed requests.
 // These functions do not touch the page, so they work in Node, in a webview and next to CDP.
 import { say } from "./say";
-import type { Problem } from "./types";
+import type { Problem, Report } from "./types";
 
 const nobody = { text: "", what: "element" } as const;
 
 /** Numbers, ids and quoted values differ from view to view; the error stays the same. */
-const steady = (text: string) => text.replace(/["'`][^"'`]*["'`]/g, "…").replace(/\b[0-9a-f]{8,}\b|\d+/gi, "#").slice(0, 160);
+const pattern = (text: string) => text.replace(/["'`][^"'`]*["'`]/g, "…").replace(/\b[0-9a-f]{8,}\b|\d+/gi, "#").slice(0, 160);
 
 /** Host and path only: the rest of an address may carry keys, passwords and personal data. */
 const bare = (address: string) => {
@@ -18,7 +18,7 @@ const bare = (address: string) => {
 export function fromError(error: { message: string; source?: string; line?: number }): Problem {
   const message = error.message.split("\n")[0].replace(/^Uncaught (\(in promise\) )?/, "").replace(/\b[a-z][a-z+.-]*:\/\/[^\s"'`<>)]+/gi, bare).slice(0, 200);
   const numbers = { message, ...(error.source ? { source: bare(error.source) } : {}), ...(error.line ? { line: error.line } : {}) };
-  return { kind: "js-error", severity: "high", key: `js-error|${steady(message)}`, rects: [], element: null, numbers, say: say("js-error", undefined, numbers, nobody) };
+  return { kind: "js-error", severity: "high", key: `js-error|${pattern(message)}`, rects: [], element: null, numbers, say: say("js-error", undefined, numbers, nobody) };
 }
 
 /** Null when nothing is wrong: the page itself gave the request up, or the answer was fine. */
@@ -33,10 +33,23 @@ export function fromRequest(request: { url: string; method?: string; status?: nu
   return {
     kind: "request-failed",
     severity: status >= 500 || status === 0 ? "high" : "medium",
-    key: `request-failed|${method}|${steady(address)}|${status}`,
+    key: `request-failed|${method}|${pattern(address)}|${status}`,
     rects: [], element: null, numbers,
     say: say("request-failed", undefined, numbers, nobody),
   };
+}
+
+/**
+ * Two checks of one page, a moment apart: what is still in the same place stays.
+ * Scripts that move things step by step cannot be told from the inside, and half of a movement looks like a defect.
+ */
+export function steady(before: Report, after: Report): Report {
+  const place = (p: Problem) => p.rects.map((r) => `${p.key}|${Math.round(r.x / 3)}|${Math.round(r.y / 3)}|${Math.round(r.width / 3)}`);
+  const keep = (was: Problem[], is: Problem[]) => {
+    const known = new Set(was.flatMap(place));
+    return is.filter((p) => p.rects.length === 0 || place(p).some((one) => known.has(one)));
+  };
+  return { ...after, problems: keep(before.problems, after.problems), review: keep(before.review, after.review) };
 }
 
 export interface Seen<View> {

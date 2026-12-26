@@ -1,24 +1,11 @@
 // Runs the check over real pages and draws sheets with a picture of every problem, so that a person can judge each one.
 //   node test/look.ts <list.json> <out folder>
-// The list: [{ "name", "url", "dir"?, "widths"?, "height"?, "storage"?, "wait"?, "options"?, "touch"? }]
-// `dir`: the site is read from this folder instead of the network. `storage`: localStorage before the page starts.
+// The list holds the targets described in browser.ts.
 import fs from "node:fs";
 import path from "node:path";
 import type { Page } from "playwright-core";
-import type { Options, Problem, Report } from "../src/types";
-import { openBrowser, runCheck } from "./browser.ts";
-
-interface Target {
-  name: string;
-  url: string;
-  dir?: string;
-  widths?: number[];
-  height?: number;
-  storage?: Record<string, string>;
-  wait?: number;
-  options?: Options;
-  touch?: boolean;
-}
+import type { Problem } from "../src/types";
+import { openBrowser, runSteady, withTarget, type Target } from "./browser.ts";
 
 interface Row {
   id: number;
@@ -35,8 +22,6 @@ const targets = JSON.parse(fs.readFileSync(listFile, "utf8")) as Target[];
 fs.rmSync(path.join(out, "shots"), { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "shots"), { recursive: true });
 
-const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", webp: "image/webp", woff2: "font/woff2", woff: "font/woff", json: "application/json", wasm: "application/wasm" };
-
 const browser = await openBrowser();
 const rows = new Map<string, Row>();
 const times: { view: string; ms: number; nodes: number }[] = [];
@@ -52,7 +37,17 @@ const bring = (selector: string) => {
   for (const [i, part] of parts.entries()) {
     el = root.querySelector(part);
     if (!el) return null;
-    if (i === 0) el.scrollIntoView({ block: "center", inline: "nearest" });
+    if (i === 0) {
+      // Not scrollIntoView: it also moves what a person cannot scroll, and the defect is gone from the picture.
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        if (up === document.body || up === document.documentElement || !/auto|scroll/.test(getComputedStyle(up).overflowY + getComputedStyle(up).overflowX)) continue;
+        const a = el.getBoundingClientRect();
+        const b = up.getBoundingClientRect();
+        up.scrollBy({ top: a.top + a.height / 2 - b.top - b.height / 2, left: a.left < b.left || a.right > b.right ? a.left - b.left - 20 : 0, behavior: "instant" });
+      }
+      const a = el.getBoundingClientRect();
+      scrollBy({ top: a.top + a.height / 2 - innerHeight / 2, behavior: "instant" });
+    }
     if (i < parts.length - 1) {
       if (el.shadowRoot) root = el.shadowRoot;
       else {
@@ -64,7 +59,9 @@ const bring = (selector: string) => {
     }
   }
   const r = el!.getBoundingClientRect();
-  return { x: r.x + dx, y: r.y + dy, width: r.width, height: r.height };
+  // A phone shows a page made for a computer smaller than it is.
+  const { scale, offsetLeft, offsetTop } = visualViewport!;
+  return { x: (r.x + dx - offsetLeft) * scale, y: (r.y + dy - offsetTop) * scale, width: r.width * scale, height: r.height * scale };
 };
 
 async function visit(page: Page, target: Target): Promise<void> {
@@ -72,7 +69,7 @@ async function visit(page: Page, target: Target): Promise<void> {
     const view = `${target.name} ${width}`;
     await page.setViewportSize({ width, height: target.height ?? 800 });
     await page.waitForTimeout(500);
-    const report: Report & { nodes?: number } = await runCheck(page, { waitedMs: 12_000, ...target.options });
+    const report = await runSteady(page, { waitedMs: 12_000, ...target.options });
     times.push({ view, ms: report.ms, nodes: await page.evaluate(() => document.querySelectorAll("*").length) });
     const site = target.name.split("/")[0];
     for (const [sure, list] of [[true, report.problems], [false, report.review]] as const) {
@@ -85,8 +82,12 @@ async function visit(page: Page, target: Target): Promise<void> {
         }
         const row: Row = { id: rows.size + 1, key, sure, problem, views: [view], shot: "", box: null };
         rows.set(key, row);
-        const at = problem.element ? await page.evaluate(bring, problem.element.selector) : null;
-        if (at) await page.waitForTimeout(60);
+        // Twice: what lies above may get its real height only when it comes into view.
+        let at = problem.element ? await page.evaluate(bring, problem.element.selector) : null;
+        if (at) {
+          await page.waitForTimeout(120);
+          at = await page.evaluate(bring, problem.element!.selector);
+        }
         row.box = at ?? (problem.rects[0] ? { ...problem.rects[0] } : null);
         row.shot = `${row.id}.jpg`;
         await page.screenshot({ path: path.join(out, "shots", row.shot), type: "jpeg", quality: 82, animations: "allow", caret: "initial" });
@@ -100,31 +101,11 @@ async function visit(page: Page, target: Target): Promise<void> {
 const queue = [...targets];
 async function work(): Promise<void> {
   for (let target = queue.shift(); target; target = queue.shift()) {
-    const { dir, storage } = target;
-    const context = await browser.newContext({ viewport: { width: target.widths?.[0] ?? 1280, height: target.height ?? 800 }, locale: "pl-PL", hasTouch: target.touch, isMobile: target.touch, reducedMotion: "no-preference" });
-    const page = await context.newPage();
     try {
-      if (dir) {
-        await page.route("**/*", (route) => {
-          const url = new URL(route.request().url());
-          if (url.origin !== new URL(target!.url).origin) return route.abort();
-          let file = path.join(dir, decodeURIComponent(url.pathname));
-          if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
-          if (!fs.existsSync(file)) {
-            if (path.extname(file)) return route.fulfill({ status: 404, body: "" });
-            file = path.join(dir, "index.html");
-          }
-          return route.fulfill({ contentType: TYPES[path.extname(file).slice(1)] ?? "application/octet-stream", body: fs.readFileSync(file) });
-        });
-      }
-      if (storage) await page.addInitScript((s) => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, storage);
-      await page.goto(target.url, { waitUntil: "load", timeout: 30_000 }).catch((e: Error) => { if (!/Timeout/.test(e.message)) throw e; });
-      await page.waitForTimeout(target.wait ?? 1500);
-      await visit(page, target);
+      await withTarget(browser, target, (page) => visit(page, target!));
     } catch (e) {
       failed.push(`${target.name}: ${(e as Error).message.split("\n")[0]}`);
     }
-    await context.close();
   }
 }
 await Promise.all([work(), work()]);

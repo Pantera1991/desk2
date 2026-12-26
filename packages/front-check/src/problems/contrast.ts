@@ -26,6 +26,15 @@ const PICTURE: Color[] = [[0, 0, 0, 1], [255, 255, 255, 1]];
 
 const under = (spots: Spot[], colors: Color[]) => spots.flatMap((s) => colors.map((c) => ({ letter: over(s.letter, c), ground: over(s.ground, c) })));
 
+/** A small picture drawn once in the padding: the arrow of a list, the mark of an outside link. */
+function besideText({ style }: PageNode): boolean {
+  if (!/^(no-repeat(, )?)+$/.test(style.backgroundRepeat) || !style.backgroundImage.includes("url(")) return false;
+  const size = /^([\d.]+)px/.exec(style.backgroundSize);
+  if (size) return Number(size[1]) <= 32;
+  const sides = [px(style.paddingLeft), px(style.paddingRight)];
+  return Math.max(...sides) >= 10 && Math.max(...sides) > Math.min(...sides) + 4;
+}
+
 /** Changes colours in a way that this file does not count. A shadow and a finished blur do not. */
 const recolors = ({ style }: PageNode) =>
   style.mixBlendMode !== "normal" || (style.filter !== "none" && !/^(\s*(blur\(0(px)?\)|drop-shadow\((?:[^()]|\([^()]*\))*\)|(brightness|contrast|saturate|opacity)\(1\)))+$/.test(style.filter));
@@ -35,7 +44,7 @@ function lay(spots: Spot[], node: PageNode): Spot[] | null {
   const { style } = node;
   if (recolors(node)) return null;
   let next = spots;
-  if (style.backgroundImage !== "none") {
+  if (style.backgroundImage !== "none" && !besideText(node)) {
     if (style.backgroundClip === "text") return null;
     next = under(spots, gradientColors(style.backgroundImage)?.slice(0, 6) ?? PICTURE);
     if (next.length > 64) return null;

@@ -8,7 +8,7 @@ import { textProblems } from "./problems/text";
 import { gather } from "./report";
 import type { Options, Report } from "./types";
 
-export { acrossViews, fromError, fromRequest } from "./outside";
+export { acrossViews, fromError, fromRequest, steady } from "./outside";
 export type { Kind, Options, Problem, Rect, Report, Severity } from "./types";
 
 const SEARCHES: ((page: PageModel) => Finding[])[] = [wide, textProblems, offScreen, overlaps, contrast, touchTargets, pictures, emptyScreen, leaks, nameless];

@@ -136,7 +136,8 @@ const ENDINGS = /\.(com|org|net|io|dev|app|pl|eu|de|uk|ai|co|me|gov|edu|info|js|
 function rawKey(text: string): boolean {
   if (text.length > 80 || !/^[a-zA-Z][\w-]*([.:][a-zA-Z][\w-]*)+$/.test(text) || ENDINGS.test(text)) return false;
   const parts = text.split(/[.:]/);
-  if (!/^[a-z]/.test(text) || parts.some((p) => p.length < 2)) return false;
+  // A short last part is a country: www.shop.ie.
+  if (!/^[a-z]/.test(text) || parts[0] === "www" || parts.some((p) => p.length < 2) || parts[parts.length - 1].length < 3) return false;
   return parts.length >= 3 || (parts.length === 2 && parts.some((p) => /[a-z][A-Z]|_/.test(p)));
 }
 
@@ -169,7 +170,7 @@ export function leaks(page: PageModel): Finding[] {
     const one = leak(text.trim(), mono);
     if (one) found.push({ kind: "leak", severity: "high", sure: one.sure, node, box, numbers: { word: one.word }, variant: one.variant, cause: one.variant === "key" ? one.word : undefined });
   };
-  for (const node of page.texts) if (!node.code) add(node, node.text, node.lines[0]);
+  for (const node of page.texts) if (!node.code && !node.typed) add(node, node.text, node.lines[0]);
   for (const node of page.controls) {
     if (!node.shown || (node.code && node.tag !== "textarea")) continue;
     const el = node.el as HTMLInputElement;

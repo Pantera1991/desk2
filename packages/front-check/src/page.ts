@@ -50,8 +50,12 @@ export interface PageNode {
   layer: PageNode | null;
   /** Inside code, a terminal or an editor. */
   code: boolean;
+  /** Inside a place where a person writes: its words never go to the report. */
+  typed: boolean;
   text: string;
   lines: Line[];
+  /** It has a text, and all of it lies where nobody can get. */
+  lost: boolean;
 }
 
 export interface PageModel {
@@ -92,7 +96,7 @@ export const px = (value: string) => Number.parseFloat(value) || 0;
 export function isControl(node: PageNode): boolean {
   const { el, tag } = node;
   if (tag === "button" || tag === "select" || tag === "textarea" || tag === "summary") return true;
-  if (tag === "a") return el.hasAttribute("href");
+  if (tag === "a" && el.hasAttribute("href")) return true;
   if (tag === "input") return (el as HTMLInputElement).type !== "hidden";
   const role = el.getAttribute("role");
   return role !== null && CONTROL_ROLES.has(role);
@@ -250,9 +254,11 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         disabled: (parent?.disabled ?? false) || isDisabled(el, tag) || style.cursor === "not-allowed",
         silent: (parent?.silent ?? false) || el.getAttribute("aria-hidden") === "true" || el.hasAttribute("inert"),
         layer: parent?.layer ?? null,
-        code: (parent?.code ?? false) || CODE.has(tag) || (el as HTMLElement).isContentEditable === true || /\b(monaco|cm-editor|CodeMirror|xterm|ace_editor)/.test(el.getAttribute("class") ?? ""),
+        typed: (parent?.typed ?? false) || (el as HTMLElement).isContentEditable === true || role === "textbox" || role === "searchbox" || (role === "combobox" && tag !== "button") || tag === "input" || tag === "textarea" || tag === "select",
+        code: (parent?.code ?? false) || CODE.has(tag) || (el as HTMLElement).isContentEditable === true ||/\b(monaco|cm-editor|CodeMirror|xterm|ace_editor)/.test(el.getAttribute("class") ?? ""),
         text: "",
         lines: [],
+        lost: false,
       };
       if (position === "fixed" || position === "sticky" || tag === "dialog" || (role !== null && LAYER_ROLES.has(role)) || el.hasAttribute("popover")) node.layer = node;
       if (clipped && el !== owner && el !== doc.documentElement) node.inside = within(node, clip);
@@ -298,7 +304,8 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
           if (r.width < 0.5 || r.height < 0.5) continue;
           const last = node.lines[node.lines.length - 1];
           const line = { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
-          if (last && Math.abs(last.top - line.top) < 2 && Math.abs(last.bottom - line.bottom) < 2) {
+          // Only what touches: a line that mixes two directions comes in pieces with other words between them.
+          if (last && Math.abs(last.top - line.top) < 2 && Math.abs(last.bottom - line.bottom) < 2 && line.left <= last.right + 1 && line.right >= last.left - 1) {
             last.left = Math.min(last.left, line.left);
             last.right = Math.max(last.right, line.right);
           } else node.lines.push(line);
@@ -307,6 +314,7 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
       // Moved away on purpose, for example behind a logo.
       const { reach } = node.inside;
       if (!node.lines.some((l) => l.right > reach.left && l.left < reach.right && l.bottom > reach.top && l.top < reach.bottom)) {
+        node.lost = node.lines.length > 0;
         node.lines = [];
         return;
       }

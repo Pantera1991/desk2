@@ -34,6 +34,7 @@ export const bad: Case[] = [
   { id: "cut-half-line", expect: ["text-cut"], at: "note", html: `<div class="note" style="width:260px;height:56px;overflow:hidden;background:#eef">The delivery arrives on Monday between eight and ten, please keep the gate open for the driver.</div>` },
   { id: "cut-one-line-too-low", expect: ["text-cut"], at: "price", html: `<div class="price" style="height:14px;overflow:hidden;font-size:24px;line-height:28px">129 zł gypq</div>` },
   { id: "cut-by-parent", expect: ["text-cut"], at: "Warehouse", html: `<div style="width:120px;overflow:hidden;background:#eee"><h3 style="white-space:nowrap;margin:8px">Warehouse and returns</h3></div>` },
+  { id: "cut-table-column", expect: ["text-cut"], html: `<div style="width:260px;overflow:hidden;border:1px solid #999"><table style="width:420px">${["Oak table", "Pine chair", "Ash shelf", "Elm bench"].map((t) => `<tr><td style="width:200px">${t}</td><td>Delivered on Monday</td></tr>`).join("")}</table></div>` },
   { id: "cut-placeholder", expect: ["text-cut"], at: "Search", html: `<input aria-label="Search" style="width:110px" placeholder="Search by name, number or city">` },
   { id: "cut-in-shadow", expect: ["text-cut"], at: ">>>", html: `<x-box></x-box><script>document.querySelector('x-box').attachShadow({mode:'open'}).innerHTML='<div class="in" style="width:80px;overflow:hidden;white-space:nowrap;background:#eee">Settings of the account</div>'</script>` },
   { id: "cut-second-line-gone", expect: ["text-cut"], at: "Save", html: `<button style="width:100px;height:30px;overflow:hidden;line-height:28px;padding:0 6px;display:block">Save all the changes</button>` },
@@ -100,6 +101,7 @@ export const bad: Case[] = [
   { id: "name-icon-button", expect: ["no-name"], html: `<button style="width:32px;height:32px"><svg width="16" height="16"><rect width="16" height="16"/></svg></button>` },
   { id: "name-input", expect: ["no-name"], html: `<div>Email</div><input type="email" style="width:200px">` },
   { id: "name-link-image", expect: ["no-name"], html: `<a href="/x"><img src="/ok.png" width="40" height="40"></a>` },
+  { id: "name-link-as-button", expect: ["no-name"], html: `<a role="button" tabindex="0" style="display:inline-block;width:36px;height:36px;background:#ddd"><span></span></a>${p(1)}` },
   { id: "name-role-button", expect: ["no-name"], html: `<div role="button" tabindex="0" style="width:32px;height:32px;background:#eee"></div>${p(1)}` },
 ];
 
@@ -194,6 +196,19 @@ export const good: Case[] = [
   // Names
   { id: "ok-names", expect: [], html: `<button aria-label="Close" style="width:32px;height:32px"><svg width="16" height="16" aria-hidden="true"><rect width="16" height="16"/></svg></button><button title="Copy" style="width:32px;height:32px"><svg width="16" height="16"><rect width="16" height="16"/></svg></button><button style="width:32px;height:32px"><svg width="16" height="16"><title>Print</title><rect width="16" height="16"/></svg></button><label for="e">Email</label> <input id="e"><a href="/x"><img src="/ok.png" alt="Home" width="40" height="40"></a><span id="q">Quantity</span> <input aria-labelledby="q" type="number"><input type="submit"><input type="hidden">` },
   { id: "ok-name-in-slot", expect: [], html: `<x-b>Save</x-b><script>document.querySelector('x-b').attachShadow({mode:'open'}).innerHTML='<button><slot></slot></button>'</script>` },
+
+  // Seen on public sites
+  { id: "ok-two-directions-in-a-line", expect: [], html: `<div dir="rtl" style="width:700px">الطبعة 3. <a href="#a">ISBN 0-8018-8221-4</a> <bdi>Baltimore: Johns Hopkins University Press. 2005</bdi> استشهاد بكتاب <a href="#b">OCLC 57557352</a> (3 طبعة rd ed) Baltimore <b>مؤرشف</b> من الأصل</div>` },
+  { id: "ok-domain-of-a-country", expect: [], html: `<p>See <i>www.animals.ie</i> and <i>forum.shop.lt</i></p>` },
+  { id: "ok-touch-footnote-arrow", expect: [], width: 390, html: `<ol style="font-size:13px;line-height:16px">${"<li><span><a href='#x' aria-label='Jump up'>^</a></span> Smith, John. A book about letters. 2004.</li>".repeat(4)}</ol>` },
+  { id: "ok-touch-next-to-wrapped-link", expect: [], width: 390, html: `<div style="width:300px;font-size:14px;line-height:30px">Words before a link: <a href="#long">a long link that goes on into the next line of the text</a></div><button aria-label="Show" style="position:absolute;left:40px;top:24px;width:20px;height:20px;padding:0;border:0;background:none"></button>` },
+  { id: "ok-wrapped-links-with-background", expect: [], width: 340, html: `<style>a{background:#eef}</style><p style="width:260px">Read <a href="#a">Das typographische Prinzip. Versuch einer</a> archived from <a href="#b">the original of the page in the archive</a> in 2016.</p>` },
+  { id: "ok-cropped-composition", expect: [], review: ["text-cut"], html: `<div style="width:220px;height:140px;overflow:hidden;background:#eef"><div style="width:420px"><h3 style="margin:8px">Redefining the real-time performance</h3><p style="margin:8px">Our next generation engine delivers more than you ever asked for.</p><div style="margin:8px"><b>Render time of the whole project today</b></div></div></div>` },
+  { id: "ok-cropped-with-rest-gone", expect: [], review: ["text-cut"], html: `<div style="width:220px;height:160px;overflow:hidden;background:#eef"><div style="width:520px"><h3 style="margin:8px;white-space:nowrap">Redefining the real-time performance</h3><p style="margin:8px">Our next generation engine delivers more than you ever asked for.</p><div style="margin:8px;display:flex;justify-content:space-between"><b>Render time</b><i>6.4x</i></div></div></div>` },
+  { id: "ok-cropped-in-the-middle", expect: [], review: ["text-cut"], html: `<div style="width:300px;height:120px;overflow:hidden;background:#eef;display:flex;align-items:center"><div style="flex:none;height:140px;width:300px"><h3 style="margin:0;line-height:24px">Browse properties</h3><img alt="A house" src="/ok.svg" width="280" height="116" style="display:block"></div></div>` },
+  { id: "ok-link-with-icon", expect: [], html: `<p><a href="/a" style="color:#36c;padding-right:13px;background:url(/ok.svg) right center/11px no-repeat">Outside link</a></p>` },
+  { id: "ok-cards-to-slide", expect: [], width: 500, html: `<div style="overflow:hidden;width:460px"><ul style="display:flex;gap:10px;padding:0;margin:0;list-style:none">${[1, 2, 3, 4, 5].map((n) => `<li style="flex:none;width:190px;background:#eee"><h3 style="margin:8px">A film number ${n} with a title</h3><a href="#${n}">Watch it now</a></li>`).join("")}</ul></div>` },
+  { id: "ok-cut-drawing-of-text", expect: [], html: `<div aria-hidden="true" style="width:200px;height:52px;overflow:hidden;background:#eee">${p(3)}</div>` },
 
   // Other
   { id: "ok-rtl", expect: [], whole: true, html: `<!doctype html><html dir="rtl" lang="ar"><body style="background:#fff;color:#222"><h1>مرحبا</h1><p>هذا نص عادي من اليمين إلى اليسار في صفحة بسيطة.</p><div style="display:flex;gap:8px"><button>حفظ</button><button>إلغاء</button></div></body></html>` },

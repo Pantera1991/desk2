@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { acrossViews, fromError, fromRequest } from "../src/outside";
+import { acrossViews, fromError, fromRequest, steady } from "../src/outside";
+import type { Report } from "../src/types";
 
 describe("errors of scripts", () => {
   test("has the same shape as what the page check finds", () => {
@@ -36,6 +37,12 @@ describe("failed requests", () => {
   test("no answer at all is a problem", () => {
     expect(fromRequest({ url: "https://shop.test/api", error: "net::ERR_CONNECTION_REFUSED" })?.say.en).toContain("no answer");
   });
+});
+
+test("what a script was just moving is not a problem", () => {
+  const report = (x: number): Report => ({ problems: [{ ...fromError({ message: "x" }), kind: "text-cut", key: "text-cut|a", rects: [{ x, y: 10, width: 90, height: 20 }] }], review: [], ms: 1, view: { width: 1, height: 1, pageWidth: 1, pageHeight: 1 } });
+  expect(steady(report(100), report(160)).problems).toEqual([]);
+  expect(steady(report(100), report(100)).problems).toHaveLength(1);
 });
 
 test("one defect on many views is one problem", () => {

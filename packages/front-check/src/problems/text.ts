@@ -1,5 +1,6 @@
 import { parseColor } from "../color";
 import { round, slides, type Finding } from "../finding";
+import { signature } from "../selector";
 import { cross, height, letters, px, width, type Box, type Line, type PageModel, type PageNode } from "../page";
 
 let pen: CanvasRenderingContext2D | null | undefined;
@@ -64,6 +65,19 @@ function drawn({ style, tag }: PageNode): boolean {
 }
 
 function spill(node: PageNode, size: number): Finding | null {
+  // Most texts lie inside of everything around them: numbers settle that without reading any style.
+  let left = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const line of node.lines) {
+    left = Math.min(left, line.left);
+    right = Math.max(right, line.right);
+    bottom = Math.max(bottom, line.bottom);
+  }
+  let outside = false;
+  for (let n: PageNode | null = node; n && !outside; n = n.parent) outside = right > n.box.right + 3 || left < n.box.left - 3 || bottom > n.box.bottom + 3;
+  if (!outside) return null;
+
   let field: PageNode | null = null;
   for (let n: PageNode | null = node; n; n = n.parent) {
     const { style } = n;
@@ -163,15 +177,41 @@ function hint(node: PageNode): Finding | null {
   return { kind: "text-cut", severity: "medium", sure: true, node, box: node.box, numbers: { lost: round(need - room) }, variant: "hint" };
 }
 
+/** A picture of a screen, cropped on purpose: one frame cuts three different things, or the same content on two opposite sides. */
+function cropped(page: PageModel, hider: PageNode, cuts: Finding[]): boolean {
+  const different = new Set(cuts.map((f) => signature(f.node)));
+  const { reach } = hider.inside;
+  const media = new Set(page.media);
+  let above = false;
+  let below = false;
+  for (let i = hider.order + 1; i < page.nodes.length; i++) {
+    const node = page.nodes[i];
+    if (node.depth <= hider.depth) break;
+    if (node.lost) different.add(signature(node));
+    if (!node.text && !media.has(node)) continue;
+    above ||= node.box.top < reach.top - 3;
+    below ||= node.box.bottom > reach.bottom + 3;
+  }
+  return different.size >= 3 || (above && below);
+}
+
 export function textProblems(page: PageModel): Finding[] {
   const found: Finding[] = [];
+  const cuts = new Map<PageNode, Finding[]>();
   for (const node of page.texts) {
-    if (node.moving || node.twisted || node.code || node.opacity < 0.1 || !letters(node.text)) continue;
+    // Hidden from screen readers: a drawing made of text, cut to fit the picture.
+    if (node.moving || node.twisted || node.code || node.silent || node.opacity < 0.1 || !letters(node.text)) continue;
     const size = px(node.style.fontSize);
     if (size < 5) continue;
     const one = cut(page, node, size) ?? spill(node, size);
-    if (one) found.push(one);
+    if (!one) continue;
+    found.push(one);
+    if (one.kind === "text-cut") {
+      const hider = (one.variant === "side" ? node.inside.hidesX : node.inside.hidesY)!;
+      cuts.set(hider, [...(cuts.get(hider) ?? []), one]);
+    }
   }
+  for (const [hider, list] of cuts) if (cropped(page, hider, list)) for (const f of list) f.sure = false;
   for (const node of page.controls) {
     if (node.shown && !node.moving && !node.twisted && width(node.box) > 0) {
       const one = hint(node);

@@ -43,7 +43,8 @@ export function over(top: Color, under: Color): Color {
 
 export const fade = (color: Color, opacity: number): Color => [color[0], color[1], color[2], color[3] * opacity];
 
-function luminance([r, g, b]: Color): number {
+/** How bright a colour is, 0-1, as WCAG counts it. */
+export function light([r, g, b]: Color): number {
   const part = (v: number) => {
     const s = v / 255;
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -51,11 +52,9 @@ function luminance([r, g, b]: Color): number {
   return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
 }
 
-export const light = luminance;
-
 export function ratio(a: Color, b: Color): number {
-  const x = luminance(a);
-  const y = luminance(b);
+  const x = light(a);
+  const y = light(b);
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 

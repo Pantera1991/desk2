@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { bundle } from "../build.mjs";
 import type { Options, Report } from "../src/types";
@@ -39,9 +40,64 @@ export async function openCase(page: Page, c: Case): Promise<void> {
   await page.goto("http://front.test/", { waitUntil: c.html.includes("/slow.png") ? "domcontentloaded" : "load" });
 }
 
+/** A real page to look at. */
+export interface Target {
+  name: string;
+  url: string;
+  /** The site is read from this folder instead of the network. */
+  dir?: string;
+  widths?: number[];
+  height?: number;
+  /** localStorage before the page starts. */
+  storage?: Record<string, string>;
+  wait?: number;
+  options?: Options;
+  touch?: boolean;
+}
+
+const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", webp: "image/webp", woff2: "font/woff2", woff: "font/woff", json: "application/json", wasm: "application/wasm" };
+
+export async function withTarget(browser: Browser, target: Target, use: (page: Page) => Promise<void>): Promise<void> {
+  const { dir, storage } = target;
+  const context = await browser.newContext({ viewport: { width: target.widths?.[0] ?? 1280, height: target.height ?? 800 }, locale: "pl-PL", hasTouch: target.touch, isMobile: target.touch });
+  try {
+    const page = await context.newPage();
+    if (dir) {
+      await page.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== new URL(target.url).origin) return route.abort();
+        let file = path.join(dir, decodeURIComponent(url.pathname));
+        if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+        if (!fs.existsSync(file)) {
+          if (path.extname(file)) return route.fulfill({ status: 404, body: "" });
+          file = path.join(dir, "index.html");
+        }
+        return route.fulfill({ contentType: TYPES[path.extname(file).slice(1)] ?? "application/octet-stream", body: fs.readFileSync(file) });
+      });
+    }
+    if (storage) await page.addInitScript((s) => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, storage);
+    // A public page may never finish loading its counters.
+    await page.goto(target.url, { waitUntil: "load", timeout: 30_000 }).catch((e: Error) => { if (!/Timeout/.test(e.message)) throw e; });
+    await page.waitForTimeout(target.wait ?? 1500);
+    await use(page);
+  } finally {
+    await context.close();
+  }
+}
+
 let code: Promise<string> | undefined;
+
+type Injected = { __frontCheck: { check(o: Options): Report; steady(a: Report, b: Report): Report } };
 
 export async function runCheck(page: Page, options: Options = {}): Promise<Report> {
   await page.evaluate(await (code ??= bundle()));
-  return page.evaluate((o) => (globalThis as unknown as { __frontCheck: { check(o: Options): Report } }).__frontCheck.check(o), options);
+  return page.evaluate((o) => (globalThis as unknown as Injected).__frontCheck.check(o), options);
+}
+
+/** The way to use it on a live page: two checks, and only what stayed in its place. */
+export async function runSteady(page: Page, options: Options = {}): Promise<Report> {
+  const before = await runCheck(page, options);
+  await page.waitForTimeout(400);
+  const after = await runCheck(page, options);
+  return page.evaluate(([a, b]) => (globalThis as unknown as Injected).__frontCheck.steady(a, b), [before, after] as const);
 }

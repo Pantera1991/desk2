@@ -1,5 +1,6 @@
 import { parseColor } from "../color";
 import { round, slides, type Finding } from "../finding";
+import { wordsOf } from "../name";
 import { area, branches, cross, height, holds, isAbove, isWithin, letters, px, width, type Box, type PageModel, type PageNode } from "../page";
 
 /** The page is wider than the window, and what makes it so. */
@@ -94,7 +95,8 @@ export function overlaps(page: PageModel): Finding[] {
     }
   }
   for (const node of page.controls) {
-    if (!usable(node) || !painted(node)) continue;
+    // A link that wraps has a rectangle much larger than itself.
+    if (!usable(node) || node.style.display === "inline" || !painted(node)) continue;
     const box = cross(node.box, node.clip.see);
     if (width(box) > 6 && height(box) > 6) items.push({ node, box, text: false });
   }
@@ -131,7 +133,7 @@ function pair(a: Item, b: Item): Finding | null {
 
   if (top.text && low.text && !lid) {
     if (area(common) < Math.min(area(a.box), area(b.box)) * 0.12) return null;
-    return { kind: "overlap", severity: "high", sure: true, node: top.node, box: common, numbers: { other: low.node.text.slice(0, 60), pixels: round(Math.min(width(common), height(common))) }, variant: "texts" };
+    return { kind: "overlap", severity: "high", sure: true, node: top.node, box: common, numbers: { other: wordsOf(low.node), pixels: round(Math.min(width(common), height(common))) }, variant: "texts" };
   }
   if (low.text && lid) {
     const share = area(cross(lid.box, low.box)) / area(low.box);
@@ -139,12 +141,12 @@ function pair(a: Item, b: Item): Finding | null {
     // A list or a card opened over the page is large, a button laid on a text is not.
     const lifted = way.some((n) => (n.position === "absolute" && n.style.zIndex !== "auto" && Number(n.style.zIndex) > 0) || n.style.boxShadow !== "none");
     if (lifted || height(lid.box) > 3.5 * height(low.box) + 12) return null;
-    return { kind: "overlap", severity: "high", sure: true, node: low.node, box: low.box, numbers: { other: top.node.text.slice(0, 60), hidden: round(share * 100) }, variant: "covered" };
+    return { kind: "overlap", severity: "high", sure: true, node: low.node, box: low.box, numbers: { other: wordsOf(top.node), hidden: round(share * 100) }, variant: "covered" };
   }
   if (!top.text && !low.text) {
     if (width(common) < 5 || height(common) < 5 || holds(a.box, b.box, 2) || holds(b.box, a.box, 2)) return null;
     if (area(common) < Math.min(area(a.box), area(b.box)) * 0.1) return null;
-    return { kind: "overlap", severity: "high", sure: true, node: top.node, box: common, numbers: { other: low.node.el.textContent?.trim().slice(0, 60) ?? "", pixels: round(Math.min(width(common), height(common))) }, variant: "controls" };
+    return { kind: "overlap", severity: "high", sure: true, node: top.node, box: common, numbers: { other: wordsOf(low.node), pixels: round(Math.min(width(common), height(common))) }, variant: "controls" };
   }
   return null;
 }

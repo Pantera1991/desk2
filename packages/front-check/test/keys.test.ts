@@ -40,8 +40,10 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
   });
 
   test("the selector finds the element and nothing typed by a person leaks out", async () => {
-    const problems = await look(`<div><p>a</p><p style="color:#aaa">Second</p></div><input aria-label="Card" value="4111 1111" style="color:#ccc"><textarea aria-label="Note" style="color:#ccc">my secret</textarea>`);
+    const problems = await look(`<div><p>a</p><p style="color:#aaa">Second</p></div><input aria-label="Card" value="4111 1111" style="color:#ccc"><textarea aria-label="Note" style="color:#ccc">my secret</textarea>
+      <div contenteditable="true" style="color:#bbb"><p>private letter</p></div><div role="textbox" aria-label="Message" style="color:#bcb">private answer</div>`);
+    expect(problems.length).toBeGreaterThanOrEqual(4);
     expect(await page.evaluate((s) => document.querySelector(s)?.textContent, problems[0].element!.selector)).toBeTruthy();
-    expect(JSON.stringify(problems)).not.toMatch(/4111|secret/);
+    expect(JSON.stringify(problems)).not.toMatch(/4111|secret|private/);
   });
 });
