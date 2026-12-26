@@ -1,0 +1,47 @@
+import type { Browser, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { acrossViews } from "../src/outside";
+import { chromePath, openBrowser, openCase, runCheck } from "./browser";
+
+describe.skipIf(!chromePath)("the same defect is one problem", () => {
+  let browser: Browser;
+  let page: Page;
+  beforeAll(async () => {
+    browser = await openBrowser();
+    page = await browser.newPage();
+  }, 60_000);
+  afterAll(() => browser?.close());
+
+  const look = async (html: string, width = 1000) => {
+    await openCase(page, { id: "keys", html, width, expect: [] });
+    return (await runCheck(page)).problems;
+  };
+
+  test("one pale colour in many places", async () => {
+    const problems = await look(`<header><span style="color:#aaa">Today</span></header><ul><li style="color:#aaa">First</li><li style="color:#aaa">Second</li></ul><table><tr><td class="x" style="color:#aaa">Third</td></tr></table>`);
+    expect(problems).toHaveLength(1);
+    expect(problems[0].numbers.places).toBe(4);
+    expect(problems[0].rects).toHaveLength(4);
+    expect(problems[0].say.pl).toContain("Takich miejsc jest 4.");
+  });
+
+  test("white text on two different backgrounds has two causes", async () => {
+    const problems = await look(`<p style="background:#9ad;color:#fff">Blue</p><p style="background:#fc6;color:#fff">Yellow</p>`);
+    expect(problems.map((p) => p.kind)).toEqual(["contrast", "contrast"]);
+  });
+
+  test("another width and another text keep the key", async () => {
+    const button = (text: string) => `<nav class="bar"><button class="save is-active" style="width:60px;white-space:nowrap;overflow:hidden">${text}</button></nav>`;
+    const views = [];
+    for (const [width, text] of [[1000, "Save all changes"], [700, "Zapisz wszystkie zmiany"], [400, "Alles jetzt speichern"]] as const) views.push({ view: width, problems: await look(button(text), width) });
+    const seen = acrossViews(views);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].views).toEqual([1000, 700, 400]);
+  });
+
+  test("the selector finds the element and nothing typed by a person leaks out", async () => {
+    const problems = await look(`<div><p>a</p><p style="color:#aaa">Second</p></div><input aria-label="Card" value="4111 1111" style="color:#ccc"><textarea aria-label="Note" style="color:#ccc">my secret</textarea>`);
+    expect(await page.evaluate((s) => document.querySelector(s)?.textContent, problems[0].element!.selector)).toBeTruthy();
+    expect(JSON.stringify(problems)).not.toMatch(/4111|secret/);
+  });
+});

@@ -13,6 +13,8 @@ export interface Finding {
   numbers: Record<string, number | string>;
   /** Which sentence, when a kind has more than one. */
   variant?: string;
+  /** Places with the same cause are one problem, wherever they are. By default the place in the code decides. */
+  cause?: string;
 }
 
 export const round = (value: number, digits = 0) => Number(value.toFixed(digits));

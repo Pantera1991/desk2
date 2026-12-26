@@ -26,10 +26,14 @@ const PICTURE: Color[] = [[0, 0, 0, 1], [255, 255, 255, 1]];
 
 const under = (spots: Spot[], colors: Color[]) => spots.flatMap((s) => colors.map((c) => ({ letter: over(s.letter, c), ground: over(s.ground, c) })));
 
+/** Changes colours in a way that this file does not count. A shadow and a finished blur do not. */
+const recolors = ({ style }: PageNode) =>
+  style.mixBlendMode !== "normal" || (style.filter !== "none" && !/^(\s*(blur\(0(px)?\)|drop-shadow\((?:[^()]|\([^()]*\))*\)|(brightness|contrast|saturate|opacity)\(1\)))+$/.test(style.filter));
+
 /** Paints one element's background under what is already there. Null: nobody knows what comes out. */
 function lay(spots: Spot[], node: PageNode): Spot[] | null {
   const { style } = node;
-  if (style.mixBlendMode !== "normal" || style.filter !== "none") return null;
+  if (recolors(node)) return null;
   let next = spots;
   if (style.backgroundImage !== "none") {
     if (style.backgroundClip === "text") return null;
@@ -61,7 +65,6 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
       if (floor.opacity > 0.9 && (floor.tag === "img" || (parseColor(floor.style.backgroundColor)?.[3] ?? 0) > 0.9)) return null;
       continue;
     }
-    if (!holds(b, box, 2)) return "unknown";
     below.set(ways.common, [...(below.get(ways.common) ?? []), floor]);
   }
 
@@ -71,6 +74,8 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
       floorsHere.sort((a, b) => (isAbove(a, b) ? -1 : 1));
       for (const floor of floorsHere) {
         if (done(spots)) break;
+        // Only a part of the text lies on it.
+        if (!holds(floor.box, box, 2)) return "unknown";
         const seen = MEDIA.has(floor.tag) ? PICTURE : lay([{ letter: [0, 0, 0, 0], ground: [0, 0, 0, 0] }], floor)?.map((f) => f.ground);
         if (!seen) return "unknown";
         const alpha = floor.opacity / n.opacity;
@@ -82,7 +87,7 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
       const next = lay(spots, n);
       if (!next) return "unknown";
       spots = next;
-    } else if (n.style.mixBlendMode !== "normal" || n.style.filter !== "none") return "unknown";
+    } else if (recolors(n)) return "unknown";
     const own = Number(n.style.opacity);
     if (own < 1) spots = spots.map((s) => ({ letter: fade(s.letter, own), ground: fade(s.ground, own) }));
     if (done(spots) && n.opacity === 1) break;
@@ -98,7 +103,7 @@ export function contrast(page: PageModel): Finding[] {
   const found: Finding[] = [];
   const below = floors(page);
 
-  const judge = (node: PageNode, style: CSSStyleDeclaration, box: Box, opacity: number, text: string) => {
+  const judge = (node: PageNode, style: CSSStyleDeclaration, box: Box, opacity: number) => {
     if (style.backgroundClip === "text" || style.textShadow !== "none") return;
     const fill = parseColor(style.webkitTextFillColor || style.color);
     if (!fill || fill[3] < 0.05) return;
@@ -125,8 +130,10 @@ export function contrast(page: PageModel): Finding[] {
       kind: "contrast",
       severity: !sure ? "low" : best < 2 ? "high" : best < need * 0.67 ? "medium" : "low",
       sure, node, box,
-      numbers: { ratio: round(sure ? best : worst, 2), need, color: hex(at.letter), background: hex(at.ground), text: text.slice(0, 60) },
+      numbers: { ratio: round(sure ? best : worst, 2), need, color: hex(at.letter), background: hex(at.ground) },
       variant: sure ? undefined : "unknown",
+      // One pale colour used in forty places is one thing to repair. For white and black the background is at fault.
+      cause: sure ? hex(fill) + (light(fill) > 0.85 || light(fill) < 0.015 ? `/${hex(at.ground)}` : "") + (node.opacity < 1 ? `@${round(node.opacity, 1)}` : "") : undefined,
     });
   };
 
@@ -134,16 +141,17 @@ export function contrast(page: PageModel): Finding[] {
     if (node.moving || node.disabled || node.silent || letters(node.text) === 0) continue;
     let box = node.lines[0];
     for (const line of node.lines) if (area(line) > area(box)) box = line;
-    judge(node, node.style, box, 1, node.text);
+    judge(node, node.style, box, 1);
   }
   for (const node of page.controls) {
     const el = node.el as HTMLInputElement;
     if ((node.tag !== "input" && node.tag !== "textarea") || !node.shown || node.moving || node.disabled || node.silent) continue;
     const typed = el.value && node.tag === "input" && !/^(checkbox|radio|range|color|file|hidden|image|password)$/.test(el.type);
-    if (typed || (node.tag === "textarea" && el.value)) judge(node, node.style, node.box, 1, el.value);
+    // What a person typed never goes to the report.
+    if (typed || (node.tag === "textarea" && el.value)) judge(node, node.style, node.box, 1);
     else if (el.placeholder && !el.value) {
       const style = el.ownerDocument.defaultView!.getComputedStyle(el, "::placeholder");
-      judge(node, style, node.box, Number(style.opacity), el.placeholder);
+      judge(node, style, node.box, Number(style.opacity));
     }
   }
   return found;

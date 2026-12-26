@@ -18,8 +18,12 @@ function what(node: PageNode): Named["what"] {
   return node.text ? "text" : "element";
 }
 
-const describe = (node: PageNode | null): Named =>
-  node ? { text: short(node.text || nameOf(node.el) || node.el.textContent || ""), what: what(node) } : { text: "", what: "element" };
+/** What is written on the element. What a person typed into a field stays out of the report. */
+function describe(node: PageNode | null): Named {
+  if (!node) return { text: "", what: "element" };
+  const kind = what(node);
+  return { text: short(node.text || nameOf(node.el) || (kind === "field" ? "" : node.el.textContent) || ""), what: kind };
+}
 
 /** Classes that name a thing; states and names made by a build tool change from view to view. */
 function classes(el: Element): string[] {
@@ -81,8 +85,7 @@ const ORDER = { high: 0, medium: 1, low: 2 };
 export function gather(findings: Finding[]): Problem[] {
   const groups = new Map<string, Finding[]>();
   for (const f of findings) {
-    const extra = f.kind === "leak" ? `|${f.numbers.word}` : f.kind === "broken-image" ? `|${f.numbers.file}` : f.variant ? `|${f.variant}` : "";
-    const key = f.kind === "page-wide" || f.kind === "loading" ? `${f.kind}|${signature(f.node)}` : `${f.kind}${extra}|${signature(f.node)}`;
+    const key = [f.kind, f.variant, f.cause ?? signature(f.node)].filter(Boolean).join("|");
     const group = groups.get(key);
     if (group) group.push(f);
     else groups.set(key, [f]);

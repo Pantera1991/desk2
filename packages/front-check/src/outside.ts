@@ -8,9 +8,16 @@ const nobody = { text: "", what: "element" } as const;
 /** Numbers, ids and quoted values differ from view to view; the error stays the same. */
 const steady = (text: string) => text.replace(/["'`][^"'`]*["'`]/g, "…").replace(/\b[0-9a-f]{8,}\b|\d+/gi, "#").slice(0, 160);
 
+/** Host and path only: the rest of an address may carry keys, passwords and personal data. */
+const bare = (address: string) => {
+  if (!URL.canParse(address)) return address.split(/[?#]/)[0];
+  const url = new URL(address);
+  return `${url.host}${url.pathname}`;
+};
+
 export function fromError(error: { message: string; source?: string; line?: number }): Problem {
-  const message = error.message.split("\n")[0].replace(/^Uncaught (\(in promise\) )?/, "").slice(0, 200);
-  const numbers = { message, ...(error.source ? { source: error.source } : {}), ...(error.line ? { line: error.line } : {}) };
+  const message = error.message.split("\n")[0].replace(/^Uncaught (\(in promise\) )?/, "").replace(/\b[a-z][a-z+.-]*:\/\/[^\s"'`<>)]+/gi, bare).slice(0, 200);
+  const numbers = { message, ...(error.source ? { source: bare(error.source) } : {}), ...(error.line ? { line: error.line } : {}) };
   return { kind: "js-error", severity: "high", key: `js-error|${steady(message)}`, rects: [], element: null, numbers, say: say("js-error", undefined, numbers, nobody) };
 }
 
@@ -20,9 +27,7 @@ export function fromRequest(request: { url: string; method?: string; status?: nu
   if (/ERR_ABORTED|cancel/i.test(request.error ?? "") || (status > 0 && status < 400)) return null;
   // A missing picture is reported where it shows; an icon of the tab nobody sees.
   if (/^image$/i.test(request.type ?? "") || /favicon/i.test(request.url)) return null;
-  const url = URL.canParse(request.url) ? new URL(request.url) : null;
-  // Addresses may carry keys and personal data after the question mark.
-  const address = url ? `${url.host}${url.pathname}` : request.url.split(/[?#]/)[0];
+  const address = bare(request.url);
   const method = request.method ?? "GET";
   const numbers = { address: address.slice(0, 160), method, ...(status ? { status } : {}) };
   return {

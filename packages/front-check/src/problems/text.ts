@@ -156,7 +156,8 @@ function hint(node: PageNode): Finding | null {
   const el = node.el as HTMLInputElement;
   if (!el.placeholder || el.value || node.tag !== "input") return null;
   const { style } = node;
-  const room = el.clientWidth - px(style.paddingLeft) - px(style.paddingRight);
+  // Not clientWidth: for a field Chrome already leaves the padding out of it.
+  const room = width(node.box) - px(style.borderLeftWidth) - px(style.borderRightWidth) - px(style.paddingLeft) - px(style.paddingRight);
   const need = measure(el.placeholder, style)?.width ?? 0;
   if (room < 8 || need - room < Math.max(3, px(style.fontSize) * 0.3) || style.textOverflow === "ellipsis" || el.title) return null;
   return { kind: "text-cut", severity: "medium", sure: true, node, box: node.box, numbers: { lost: round(need - room) }, variant: "hint" };

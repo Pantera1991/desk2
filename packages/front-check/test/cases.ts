@@ -160,6 +160,10 @@ export const good: Case[] = [
   { id: "ok-white-on-positioned", expect: [], html: `<div style="position:relative;height:60px"><div style="position:absolute;inset:0;background:#123"></div><p style="position:relative;margin:0;padding:18px;color:#fff">White on dark blue</p></div>` },
   { id: "ok-dark-through-pointer-none", expect: [], html: `<div style="position:relative;height:60px"><div style="position:absolute;inset:0;background:#123;pointer-events:none"></div><p style="position:relative;margin:0;padding:18px;color:#fff">White on dark blue</p></div>` },
 
+  { id: "ok-filter-without-effect", expect: [], html: `<div style="filter:blur(0px)"><p>Settled after an animation</p></div>` },
+  { id: "ok-card-over-other-things", expect: [], html: `<div style="position:relative;height:120px"><div style="position:absolute;left:0;top:0;width:150px;height:100px;background:#fc0"></div><div style="position:absolute;left:20px;top:20px;width:300px;padding:12px;background:#fff"><p style="margin:0">A card that covers a part of the yellow one</p></div></div>` },
+  { id: "ok-placeholder-that-fits", expect: [], html: `<input aria-label="Search" placeholder="Search in options" style="box-sizing:border-box;width:170px;padding:6px 10px 6px 34px;font:13px Arial">` },
+
   // Touch
   { id: "ok-touch-in-sentence", expect: [], width: 390, html: `<p style="font-size:14px;line-height:18px">Read the <a href="#a">terms</a> and the <a href="#b">privacy policy</a> before you go on.</p>` },
   { id: "ok-touch-spaced", expect: [], width: 390, html: `<div style="display:flex;gap:30px;padding:20px">${["Edit", "Copy"].map((t) => `<button aria-label="${t}" style="width:18px;height:18px;padding:0;border:0;background:#357"></button>`).join("")}</div>` },

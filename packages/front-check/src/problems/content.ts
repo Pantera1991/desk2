@@ -9,7 +9,7 @@ const fileName = (address: string) => {
 
 export function pictures(page: PageModel): Finding[] {
   const found: Finding[] = [];
-  const add = (node: PageNode, box: Box, file: string, variant: string) => found.push({ kind: "broken-image", severity: variant === "icon" ? "medium" : "high", sure: true, node, box, numbers: { file }, variant });
+  const add = (node: PageNode, box: Box, file: string, variant: string) => found.push({ kind: "broken-image", severity: variant === "icon" ? "medium" : "high", sure: true, node, box, numbers: { file }, variant, cause: file });
 
   const failed = new Set<string>();
   for (const entry of performance.getEntriesByType("resource") as (PerformanceResourceTiming & { responseStatus?: number })[]) {
@@ -167,7 +167,7 @@ export function leaks(page: PageModel): Finding[] {
   const add = (node: PageNode, text: string, box: Box) => {
     const mono = /mono|courier|consolas|menlo/i.test(node.style.fontFamily.split(",")[0]);
     const one = leak(text.trim(), mono);
-    if (one) found.push({ kind: "leak", severity: "high", sure: one.sure, node, box, numbers: { word: one.word }, variant: one.variant });
+    if (one) found.push({ kind: "leak", severity: "high", sure: one.sure, node, box, numbers: { word: one.word }, variant: one.variant, cause: one.variant === "key" ? one.word : undefined });
   };
   for (const node of page.texts) if (!node.code) add(node, node.text, node.lines[0]);
   for (const node of page.controls) {
