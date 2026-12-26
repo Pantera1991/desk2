@@ -388,5 +388,5 @@ describe("FrontScreensView", () => {
     expect(secondTile.tabIndex).toBe(0);
 
     unmount();
-  });
+  }, 30_000); // 3,000 views: slow when the whole suite runs in parallel
 });

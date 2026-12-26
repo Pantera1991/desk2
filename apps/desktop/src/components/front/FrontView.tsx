@@ -349,11 +349,11 @@ export function FrontScreensView({
             <p className="fr-notice-body">
               {fill(
                 run.phase === "done"
-                  ? tr("Sprawdzono {views} z {total} (zmieniony plik: {files}).")
-                  : tr("Sprawdzam {views} z {total}, bo tylko one używają zmienionego pliku: {files}."),
+                  ? tr("Sprawdzono {views} z {total} po zmianie w: {files}.")
+                  : tr("Sprawdzam {views} z {total}, bo tylko na nie wpływa zmiana w: {files}."),
                 {
                   views: countViews(run.views, lang),
-                  total: countViews(Math.max(totalProjectViews, run.views), lang),
+                  total: Math.max(totalProjectViews, run.views),
                   files: run.changedFiles.join(", "),
                 },
               )}
