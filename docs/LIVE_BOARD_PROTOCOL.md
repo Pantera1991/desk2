@@ -6,9 +6,10 @@ Wspólny, zamknięty opis tablicy w `packages/protocol/src/liveBoard` używany p
 
 - **Elementy (`kind`)**:
   - `tasks` — kafelki spraw ze stanem (`done`, `working`, `waiting`), opcjonalnymi licznikami nadmiaru (`more`) oraz stanem zaczętego/cofniętego ruchu (`startingId`, `recoiledId`).
-  - `compare` — porównanie ofert ze słupkami (pionowymi na komputerze, poziomymi na telefonie), źródłem danych (`source`), opcjonalnym suwakiem (`sliderId`) i wyceną:
-    - `{"kind":"formula","fixed":100,"perUnit":12}` (liczone wyłącznie w kodzie jako `fixed + perUnit * quantity`, bez `eval` i wykonywania tekstu),
+  - `compare` — porównanie ze słupkami (pionowymi na komputerze, poziomymi na telefonie), źródłem danych (`source`), kierunkiem wyróżnienia (`better`: `"lower"` domyślnie, `"higher"` lub `"none"`), opcjonalnym suwakiem (`sliderId`) albo stałą liczbą sztuk (`quantity`) i wyceną:
+    - `{"kind":"formula","fixed":100,"perUnit":12}` (liczone wyłącznie w kodzie jako `fixed + perUnit * quantity`, bez `eval`; krok ze wzorem bez `sliderId` i bez `quantity` jest pomijany, żeby nigdy nie pokazać zmyślonej kwoty),
     - albo `{"kind":"value","value":1300}` (gotowa liczba ze źródłem).
+    Podpis „Najtańsza” pojawia się wyłącznie dla walut przy `better: "lower"`; dla innych jednostek używane jest „Najmniej” / „Najwięcej” albo brak podpisu przy `better: "none"`.
   - `slider` — suwak z liczbą (`min`, `max`, `step`, `value`, `unit`, `ticks`), który na żywo przelicza powiązane `compare`.
   - `list` — krótka lista punktów z opcjonalnym nadmiarem (`more`).
   - `timeline` — oś czasu z punktami o stanie `done | working | waiting`.
@@ -21,33 +22,36 @@ Wspólny, zamknięty opis tablicy w `packages/protocol/src/liveBoard` używany p
 
 Agent pisze zwykłą odpowiedź, a kroki tablicy wstawia w osobnych liniach zaczynających się od prefiksu `@@board ` z pojedynczym obiektem JSON (JSONL).
 
-- Desk wycina linie `@@board ` przed syntezą mowy (TTS nie czyta ich na głos).
-- Pole `"at"` (0, 1, 2, …) przypina krok do numeru zdania, przy którym ma się pokazać.
-- Parser strumieniowy (`createBoardStream`, `feedBoardStream`, `flushBoardStream`) przyjmuje tekst po dowolnych kawałkach (nawet po jednym znaku) i bezpiecznie odrzuca ucięty lub popsuty JSON.
-- Przy wejściu użytkownika w słowo (`interruptBoard`): Desk cofa zaczęty ruch z bieżącego zdania i wyrzuca wszystkie kroki przypięte do zdań, które jeszcze nie padły.
+- Desk wycina linie `@@board ` przed syntezą mowy (TTS nie czyta ich na głos). Zwykła mowa wychodzi ze strumienia natychmiast, gdy tylko początek linii nie może już być `"@@board "` — bez czekania na znak nowej linii.
+- Pole `"at"` jest opcjonalne. Zalecana kolejność to **najpierw zdanie, potem jego kroki `@@board `**: mowa rusza wtedy bez czekania na JSON, a krok bez `"at"` przypina się automatycznie do zdania stojącego tuż przed nim (na samym początku odpowiedzi: do pierwszego, czyli `0`).
+- Jeśli krok nadejdzie z opóźnieniem dla zdania, które już się zaczęło (`at <= revealedSentence`), `enqueueBoardSteps` aplikuje go od razu. Po zakończeniu ostatniego zdania tury `finishBoardTurn` pokazuje wszystkie pozostałe kroki, chyba że ktoś przerwał.
+- Przy wejściu użytkownika w słowo (`interruptBoard`): Desk cofa zaczęty ruch z bieżącego zdania i wyrzuca wszystkie kroki przypięte do zdań, które jeszcze nie padły, zachowując jednak zmiany suwaków zrobione ręką człowieka (`setSessionSliderValue`).
 
-### Przykład odpowiedzi agenta
+> **Uwaga do etapu 2 (podział na zdania):** W etapie 2 o podziale tekstu na zdania musi decydować ten sam kawałek Deska, który tnie tekst do czytania na głos (TTS), a nie prosty licznik znaków `.!?…` w parserze `stream.ts` — dzisiejszy licznik traktuje skróty typu „np.” albo „tys.” jako koniec zdania.
+
+### Przykład odpowiedzi agenta (bez ręcznego `"at"`)
 
 ```text
 Są trzy oferty na wysyłkę paczek.
-@@board {"op":"add","at":0,"element":{"id":"s1","kind":"slider","label":"Paczek miesięcznie","unit":"paczek","min":50,"max":500,"step":10,"value":100}}
-@@board {"op":"add","at":0,"element":{"id":"c1","kind":"compare","title":"Wybór oferty na paczki","source":"z pliku oferty.xlsx, liczy Desk","unit":"zł","sliderId":"s1","items":[{"id":"o1","label":"Oferta 1","pricing":{"kind":"formula","fixed":0,"perUnit":14}},{"id":"o2","label":"Oferta 2","pricing":{"kind":"formula","fixed":100,"perUnit":12}},{"id":"o3","label":"Oferta 3","pricing":{"kind":"formula","fixed":500,"perUnit":10}}]}}
+@@board {"op":"add","element":{"id":"s1","kind":"slider","label":"Paczek miesięcznie","unit":"paczek","min":50,"max":500,"step":10,"value":100}}
+@@board {"op":"add","element":{"id":"c1","kind":"compare","title":"Wybór oferty na paczki","source":"z pliku oferty.xlsx, liczy Desk","unit":"zł","sliderId":"s1","items":[{"id":"o1","label":"Oferta 1","pricing":{"kind":"formula","fixed":0,"perUnit":14}},{"id":"o2","label":"Oferta 2","pricing":{"kind":"formula","fixed":100,"perUnit":12}},{"id":"o3","label":"Oferta 3","pricing":{"kind":"formula","fixed":500,"perUnit":10}}]}}
 Przy stu paczkach miesięcznie najtańsza jest druga.
-@@board {"op":"update","at":1,"id":"c1","patch":{"showWinner":true}}
-@@board {"op":"mark","at":1,"mark":{"id":"m1","kind":"arrow","targetId":"o2","tone":"accent"}}
+@@board {"op":"update","id":"c1","patch":{"showWinner":true}}
+@@board {"op":"mark","mark":{"id":"m1","kind":"arrow","targetId":"o2","tone":"accent"}}
 ```
 
 **Koszt w znakach (zmierzony dla przykładu powyżej, `EXAMPLE_AGENT_WIRE_REPLY`)**:
-- 4 linie `@@board`: **746 znaków** (~190–220 tokenów w zależności od modelu),
+- 4 linie `@@board`: **718 znaków** (~180–210 tokenów w zależności od modelu),
 - tekst mówiony: **84 znaki**,
-- cała odpowiedź: **835 znaków** (wliczając znaki nowej linii).
-- Pojedyncza korekta (np. przesunięcie suwaka albo dodanie znaku): ~70–95 znaków (~20–25 tokenów), czyli ułamek sekundy przy typowym strumieniu modelu.
+- cała odpowiedź: **807 znaków** (wliczając znaki nowej linii).
+- Pojedyncza korekta (np. przesunięcie suwaka albo dodanie znaku): ~65–90 znaków (~18–24 tokeny), czyli ułamek sekundy przy typowym strumieniu modelu.
 
 ## 3. Krótka instrukcja do promptu agenta (`LIVE_BOARD_AGENT_GUIDE`)
 
-> Gdy odpowiadasz w rozmowie z Żywą tablicą, możesz dodawać osobne linie zaczynające się od `@@board ` z małym JSON-em. Desk nie czyta tych linii na głos — pokazuje rysunek równo ze zdaniem o numerze `"at"` (licząc od 0).
+> Gdy odpowiadasz w rozmowie z Żywą tablicą, dodawaj osobne linie zaczynające się od `@@board ` z małym JSON-em. Desk nie czyta tych linii na głos.
+> Zawsze pisz najpierw zdanie, a dopiero po nim jego linie `@@board ` — wtedy mowa rusza od razu, bez czekania na JSON. Nie musisz liczyć zdań ani wpisywać pola `"at"`: krok bez `"at"` przypina się do zdania stojącego tuż przed nim (na samym początku odpowiedzi: do pierwszego).
 > Dozwolone kroki (`op`): `"add"` (`element`: `tasks | compare | slider | list | timeline | note`), `"update"` (`id`, `patch`), `"mark"` (`kind`: `circle | arrow | bracket | check | underline`), `"collapse"` (`mode`: `strip | card | open`), `"undo"`.
-> W porównaniach (`compare`) podawaj wzór `{"kind":"formula","fixed":100,"perUnit":12}` albo gotową liczbę `{"kind":"value","value":1300}` oraz pole `"source"` (skąd są dane) — kwoty i różnice policzy Desk. Nie pisz kodu ani długich opisów; jedna myśl na tablicy naraz.
+> W porównaniach (`compare`) podawaj wzór `{"kind":"formula","fixed":100,"perUnit":12}` (z `"sliderId"` albo stałym `"quantity"`) albo gotową liczbę `{"kind":"value","value":1300}`, pole `"source"` (skąd są dane) oraz opcjonalnie `"better": "lower" | "higher" | "none"` — liczby i różnice policzy Desk. Nie pisz kodu ani długich opisów; jedna myśl na tablicy naraz.
 
 ## 4. Ocena na papierze: czy trzymać się nazw z A2UI (Apache-2.0)?
 
