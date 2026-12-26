@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Proof without photos at "Done": Desk itself discovers project checks from repository files, asks you to confirm them once per project, and runs them on the exact code state an agent handed back. Agents have no tool to write or change the result.
+  - Checks go through the safety brake and the "Smooth work" heavy-work test limit, run without secrets in the environment or captured output, support timeouts and cancellation, deduplicate on the same code state, and turn stale (never green) after any edit.
+  - A test script or config edited in the branch is never run automatically until you review the diff and confirm it again. Missing checks never look like success.
+- Informational test-audit warning computed from the real git diff whenever an agent modifies, removes, or disables an existing test (including edits via shell). New test files and additive tests never warn, and the notice never blocks completion.
+- Persistent rejected-ideas store for mockup revisions and denied task steps that survives conversation compaction and restarts and is automatically re-injected to agents (screen placement held as a mockup artifact pending review).
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
@@ -13,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The output of these is not shown, and an agent in a terminal is not told that you stopped something. Containers and other computers are not seen. On Linux and Windows nothing changes.
 
 ### Changed
+- CI test return and Manager auto-wake stop forwarding raw errors after two consecutive fix rounds with the same failure or non-decreasing failing check count, tell the agent to change its plan, and escalate to you if the next round still makes no progress. Every automatic message counts toward the upper round cap.
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
   - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.
