@@ -1181,4 +1181,80 @@ describe('the call the user starts', () => {
     view();
     expect(alerts.route).toHaveBeenLastCalledWith(false, false);
   });
+
+  it('uses continuous encrypted audio stream (Reverb-TTS) when Desk advertises audio, forwards mute/speaker/barge-in, and falls back with a short notice on weak link or missing Reverb', async () => {
+    let onEvent: ((ev: any) => void) | null = null;
+    const handle = {
+      setSpeaker: vi.fn(),
+      setMuted: vi.fn(),
+      bargeIn: vi.fn(),
+      stop: vi.fn(async () => {}),
+    };
+    const openCallAudio = vi.fn(async (_id: string, opts: { speaker: boolean; onEvent: (ev: any) => void }) => {
+      onEvent = opts.onEvent;
+      return handle;
+    });
+    const voice = fakeVoice();
+    const { view, opts } = mount(
+      client({
+        callStart: async () => ({ callId: 'c-reverb', greeting: 'Siema, tu bot.', can: ['progress', 'audio', 'reverb'] }),
+        openCallAudio,
+      }),
+      voice,
+    );
+    opts.speaker = false;
+    opts.texts = {
+      fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.',
+      fallbackWeakLink: 'Słabe połączenie — przełączono na głos z telefonu.',
+    };
+    view().open();
+    await connecting(view);
+    expect(openCallAudio).toHaveBeenCalledWith('c-reverb', expect.objectContaining({ speaker: false }));
+    // Neither OS STT nor OS TTS runs while the Reverb audio stream is active.
+    expect(voice.listens).toBe(0);
+
+    // Mute and speaker changes propagate to the native audio engine.
+    view().toggleMute();
+    view();
+    expect(handle.setMuted).toHaveBeenCalledWith(true);
+    opts.speaker = true;
+    view();
+    expect(handle.setSpeaker).toHaveBeenCalledWith(true);
+    view().toggleMute();
+    view();
+    expect(handle.setMuted).toHaveBeenLastCalledWith(false);
+
+    // Incoming events drive transcript and barge-in cleanly.
+    onEvent!({ kind: 'listening' });
+    view();
+    expect(view().state.phase).toBe('listening');
+    onEvent!({ kind: 'final', text: 'Sprawdź logi' });
+    view();
+    expect(view().state.phase).toBe('thinking');
+    onEvent!({ kind: 'reply', text: 'Wszystko czysto.', final: true });
+    view();
+    expect(view().state.phase).toBe('speaking');
+    view().bargeIn();
+    expect(handle.bargeIn).toHaveBeenCalledOnce();
+
+    // Weak link triggers fallback to phone voice with a short notice.
+    onEvent!({ kind: 'fallback', reason: 'weak_link' });
+    view();
+    expect(handle.stop).toHaveBeenCalledOnce();
+    expect(view().state.error).toBe('Słabe połączenie — przełączono na głos z telefonu.');
+    expect(voice.listens).toBeGreaterThanOrEqual(1);
+    rt.unmount();
+
+    // When a modern Desk does not advertise `audio`, phone uses its own voice and shows the short Reverb notice.
+    const noReverbVoice = fakeVoice();
+    const noReverb = mount(
+      client({ callStart: async () => ({ callId: 'c-noreverb', greeting: null, can: ['progress'] }) }),
+      noReverbVoice,
+    );
+    noReverb.opts.texts = { fallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.' };
+    noReverb.view().open();
+    await connecting(noReverb.view);
+    expect(noReverb.view().state.error).toBe('Komputer nie ma głosu Reverb — używam głosu z telefonu.');
+    expect(noReverbVoice.listens).toBe(1);
+  });
 });

@@ -80,7 +80,7 @@ fn stream(helper: &mut impl Helper, text: &str, next_id: &mut u64, current: impl
 }
 
 #[derive(Default)]
-pub(super) struct Control { pipe: Mutex<Option<ChildStdin>> }
+pub(crate) struct Control { pipe: Mutex<Option<ChildStdin>> }
 impl Control {
     fn send(&self, value: serde_json::Value) -> Result<(), String> {
         let mut pipe = self.pipe.lock().unwrap();
@@ -88,7 +88,7 @@ impl Control {
         let line = format!("{value}\n");
         pipe.write_all(line.as_bytes()).and_then(|_| pipe.flush()).map_err(|e| e.to_string())
     }
-    pub(super) fn cancel(&self) { let _ = self.send(serde_json::json!({"op":"cancel"})); }
+    pub(crate) fn cancel(&self) { let _ = self.send(serde_json::json!({"op":"cancel"})); }
 }
 
 struct Process {
@@ -159,9 +159,9 @@ impl Drop for Process {
     }
 }
 
-pub(super) struct Session { process: Option<Process>, control: Arc<Control>, idle: Idle, origin: Instant, next_id: u64 }
+pub(crate) struct Session { process: Option<Process>, control: Arc<Control>, idle: Idle, origin: Instant, next_id: u64 }
 impl Session {
-    pub(super) fn new(control: Arc<Control>) -> Self {
+    pub(crate) fn new(control: Arc<Control>) -> Self {
         Self { process: None, control, idle: Idle::default(), origin: Instant::now(), next_id: 0 }
     }
     pub(super) fn idle(&mut self) {
@@ -171,7 +171,7 @@ impl Session {
             if self.control.send(serde_json::json!({"op":"unload"})).is_err() { self.process.take(); }
         }
     }
-    pub(super) fn speak(&mut self, spec: &SpeakCommand, current: impl Fn() -> bool, mut play: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+    pub(crate) fn speak(&mut self, spec: &SpeakCommand, current: impl Fn() -> bool, mut play: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
         if !current() { return Ok(()); }
         if self.process.is_none() { self.process = Some(Process::start(spec, self.control.clone())?); }
         let process = self.process.as_mut().unwrap();

@@ -79,6 +79,8 @@ export const en: Messages = {
   callEmptyReply: 'The computer sent no reply. Try saying it again.',
   callTtsFailed: 'The phone could not play the voice. Check text-to-speech settings and media volume.',
   callTtsNoVoice: 'This phone has no voice installed for the selected language. You can download it in system settings.',
+  callFallbackNoReverb: 'The computer has no Reverb voice — using the phone voice.',
+  callFallbackWeakLink: 'Weak connection — switched to the phone voice.',
   callUnreachable: 'Cannot reach the computer.',
   callTimeout: 'The agent did not answer in time.',
   callWorking: 'I am working on it. You can hang up, I will call when it is done.',

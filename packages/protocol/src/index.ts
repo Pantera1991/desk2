@@ -1898,6 +1898,8 @@ export type RemoteRequest =
   | { type: "callSay"; callId: string; text: string }
   /** Live progress (what the agent is doing and partial reply text) during an active turn. */
   | { type: "callProgress"; callId: string }
+  /** Upgrades the stream to full-duplex encrypted binary call audio (IMA ADPCM 16 kHz mono + Reverb-TTS). */
+  | { type: "callAudio"; callId: string; codec: "adpcm"; sampleRate: 16000 }
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
   /** Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it). */
@@ -1926,6 +1928,7 @@ export type RemoteResponse =
   | { type: "callStarted"; callId: string; project: string | null; greeting: string | null; can?: string[] }
   | { type: "callReply"; callId: string; text: string }
   | { type: "callProgress"; callId: string; activity?: string | null; text?: string | null }
+  | { type: "callAudioReady"; codec: string; sampleRate: number; voice: string }
   | { type: "callEnded" }
   | { type: "pendingCalls"; calls: RemotePendingCall[] }
   | { type: "error"; code: string; message: string };

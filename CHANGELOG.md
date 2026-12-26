@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Phone calls, continuous audio with desktop Reverb-TTS: when the paired computer has Reverb-TTS and a local speech model ready, calls stream compressed 16 kHz IMA ADPCM audio (65.6 kbps each way) over the existing encrypted iroh connection using a single open microphone with hardware echo cancellation (no start/stop recognition beeps), playing Desk's Reverb-TTS voice in the earpiece for answered rings and on speaker for manually opened "Talk to Desk" (with speaker/headset/Bluetooth switching). Falls back seamlessly to the phone's voice with a short notice when Reverb is missing or the link is weak.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.

@@ -853,6 +853,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
     locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
     callGone: t.callGone, emptyReply: t.callEmptyReply, ttsFailed: t.callTtsFailed, ttsNoVoice: t.callTtsNoVoice,
+    fallbackNoReverb: t.callFallbackNoReverb, fallbackWeakLink: t.callFallbackWeakLink,
     unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
   }), [t]);
   const openCall = useRef(() => {});

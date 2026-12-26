@@ -314,6 +314,12 @@ pub(super) fn play_wav(
     play_samples(app, &samples, rate, current)
 }
 
+/// Decodes a WAV file into mono 16 kHz `f32` PCM for remote phone audio streaming.
+pub(crate) fn decode_wav_16k(path: &Path) -> Result<Vec<f32>, String> {
+    let (samples, rate) = decode_wav(path)?;
+    Ok(resample(&samples, rate, 16_000))
+}
+
 fn decode_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let mut wav = hound::WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = wav.spec();

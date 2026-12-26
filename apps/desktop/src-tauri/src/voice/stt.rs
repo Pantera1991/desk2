@@ -164,6 +164,12 @@ enum Job {
     Warm(AppHandle),
     Dictation(DictJob),
     Transcript(TranscriptJob),
+    /// Synchronous one-shot recognition for live remote phone audio streams.
+    Raw {
+        app: AppHandle,
+        samples: Vec<f32>,
+        reply: mpsc::SyncSender<Result<String, String>>,
+    },
 }
 
 pub struct Stt {
@@ -236,6 +242,20 @@ impl Stt {
                                 tr_pending.store(false, Ordering::Release);
                             }
                         }
+                        Job::Raw { app, samples, reply } => {
+                            let res = if app.state::<crate::lock::Lock>().is_locked() {
+                                Err("Desk jest zablokowany".into())
+                            } else if let Err(e) = ensure_recognizer(&app, &mut recognizer) {
+                                Err(e)
+                            } else if let Some((_, engine)) = &mut recognizer {
+                                let raw = Recognizer::transcribe(engine, RATE, &samples);
+                                let text = raw.trim();
+                                Ok(if silence(text) { String::new() } else { text.to_string() })
+                            } else {
+                                Err("Brak modelu rozpoznawania mowy".into())
+                            };
+                            let _ = reply.send(res);
+                        }
                     }
                 }
             })
@@ -248,8 +268,31 @@ impl Stt {
     }
 
     /// Nothing happens when the model is in memory already.
-    pub(super) fn warm(&self, app: &AppHandle) {
+    pub(crate) fn warm(&self, app: &AppHandle) {
         let _ = self.queue.try_send(Job::Warm(app.clone()));
+    }
+
+    /// True when at least one local offline STT model (Whisper Turbo, legacy Whisper, or Parakeet) is installed.
+    pub(crate) fn has_local_model(app: &AppHandle) -> bool {
+        let whisper = app.state::<WhisperModel>();
+        let parakeet = app.state::<Model>();
+        whisper.turbo_installed() || whisper.legacy_small_paths().is_some() || parakeet.installed()
+    }
+
+    /// Runs local STT on 16 kHz mono `f32` PCM on the shared recognizer thread (reusing warm weights).
+    pub(crate) fn transcribe_pcm(&self, app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
+        if samples.is_empty() {
+            return Ok(String::new());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue
+            .try_send(Job::Raw { app: app.clone(), samples, reply: tx })
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "Kolejka rozpoznawania mowy jest pełna".to_string(),
+                mpsc::TrySendError::Disconnected(_) => "Rozpoznawanie mowy zakończyło pracę".to_string(),
+            })?;
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .map_err(|_| "Przekroczono czas rozpoznawania mowy".to_string())?
     }
 
     /// `spoken`: only at a pause and at the end, see `Pause`.
