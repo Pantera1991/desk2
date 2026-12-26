@@ -69,10 +69,11 @@ struct Lexer<'a> {
     /// The name of the command was read; behind `case` also how many words came after it.
     named: bool,
     after_case: Option<usize>,
+    /// This word has the `=` of an assignment, and nothing but such words and keywords came before it.
+    assigns: bool,
+    prefix: bool,
     /// The brackets of `x=(…)`, where no word is a command or a keyword.
     list: Option<usize>,
-    /// Bash and zsh may not agree where the `$(…)` read here ends.
-    unsure: bool,
     /// The next word belongs to a redirection.
     redirect: Option<Redirect>,
     waiting: Vec<HereDoc>,
@@ -126,7 +127,7 @@ impl<'a> Lexer<'a> {
     fn new(src: &'a [char], i: usize, dialect: Dialect, tries: &'a Cell<usize>) -> Self {
         Lexer {
             src, i, dialect, tries, items: Vec::new(), cmd: Cmd::default(), word: String::new(), in_word: false, quoted: false, named: false,
-            after_case: None, list: None, unsure: false, redirect: None, waiting: Vec::new(), endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
+            after_case: None, list: None, assigns: false, prefix: true, redirect: None, waiting: Vec::new(), endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
         }
     }
 
@@ -141,6 +142,7 @@ impl<'a> Lexer<'a> {
 
     fn end_word(&mut self) {
         let plain = !std::mem::take(&mut self.quoted);
+        let assigns = std::mem::take(&mut self.assigns);
         if !std::mem::take(&mut self.in_word) {
             return;
         }
@@ -159,6 +161,7 @@ impl<'a> Lexer<'a> {
                 // What follows `for` is a name.
                 let time = word == "-p" && self.cmd.words.last().is_some_and(|w| w == "time");
                 self.named |= !plain || matches!(word.as_str(), "for" | "select") || !(time || KEYWORDS.contains(&word.as_str()));
+                self.prefix &= assigns || !self.named;
                 let braces = word == "{";
                 self.cmd.words.push(word);
                 if patterns {
@@ -179,7 +182,7 @@ impl<'a> Lexer<'a> {
     fn end_cmd(&mut self, pipe: bool) {
         self.end_word();
         self.redirect = None;
-        (self.named, self.after_case) = (self.list == Some(self.open), None);
+        (self.named, self.prefix, self.after_case) = (self.list == Some(self.open), true, None);
         let cmd = std::mem::take(&mut self.cmd);
         self.cmd.piped = pipe;
         if !cmd.words.is_empty() || !cmd.subs.is_empty() || !cmd.writes.is_empty() || self.waiting.iter().any(|doc| doc.at == self.items.len()) {
@@ -225,7 +228,7 @@ impl<'a> Lexer<'a> {
             }
             match c {
                 '@' if !posix && !self.in_word && matches!(self.at(1), Some('\'' | '"')) => self.here_text(),
-                '[' if posix && self.names_an_array() && self.arithmetic(1, ']') => self.push('+'),
+                '[' if posix && self.is_name() && self.arithmetic(1, ']') => self.push('+'),
                 // `(#)` can be a pattern in zsh.
                 '#' if !self.in_word && !(self.in_pattern() && self.i > 0 && self.src[self.i - 1] == '(') => {
                     while self.at(0).is_some_and(|c| c != '\n') {
@@ -303,6 +306,7 @@ impl<'a> Lexer<'a> {
                     self.i += 1;
                 }
                 _ => {
+                    self.assigns |= c == '=' && self.is_name();
                     self.push(c);
                     self.i += 1;
                 }
@@ -368,32 +372,44 @@ impl<'a> Lexer<'a> {
     }
 
     /// From an opened `((`, `$((`, `$[` or `a[` to its end. There `<<` is a shift and `rm` a number; only the commands it
-    /// runs are kept. Two subshells can begin with `((` too, but they do not close with `))`.
+    /// runs are kept. Two subshells can begin with `((` too, but they do not close with `))`. Bash, zsh and `sh` do not agree
+    /// about all of it: what no number has in it, and one of them could run, is not taken apart at all.
     fn arithmetic(&mut self, opening: usize, close: char) -> bool {
+        let counts = opening == 2 && self.cmd.words.last().is_some_and(|w| w == "for");
         self.attempt(|lexer| {
-            let (word, mut depth) = (lexer.word.len(), 0);
+            let (word, mut depth, mut odd, mut marks) = (lexer.word.len(), 0, false, String::new());
             lexer.i += opening;
             let start = lexer.i;
             while let Some(c) = lexer.at(0) {
+                let quote = lexer.word.len();
                 match c {
-                    // Zsh counts this bracket and bash does not.
-                    '\\' if matches!(lexer.at(1), Some('(' | ')' | '[' | ']')) => return false,
-                    '\\' => lexer.i += 2,
-                    // A comment, so these are commands; the one in `16#ff` has no space before it.
-                    '#' if lexer.src[lexer.i - 1].is_whitespace() => return false,
-                    // No quote for what stands in it, but a bracket there closes nothing.
+                    // Zsh counts a bracket behind this and in quotes, and bash does not.
+                    '\\' => {
+                        odd |= lexer.at(1).is_some_and(|c| "()[]".contains(c));
+                        lexer.i += 2;
+                    }
                     '\'' => {
                         let text: String = lexer.src[lexer.i + 1..].iter().take_while(|c| **c != '\'').collect();
                         lexer.i += text.chars().count() + 2;
-                        let subs = lexer.inside_text(&text);
-                        lexer.cmd.subs.extend(subs);
+                        odd |= text.contains(['(', ')', '[', ']', '`']);
                     }
-                    '"' => lexer.double(),
+                    '"' => {
+                        lexer.double();
+                        odd |= lexer.word.get(quote..).is_some_and(|text| text.contains(['(', ')', '[', ']']));
+                    }
                     '`' => lexer.substitution(1, '`'),
-                    '$' if lexer.at(1) == Some('\'') => lexer.ansi(),
+                    '$' if lexer.at(1) == Some('\'') => {
+                        lexer.ansi();
+                        odd = true;
+                    }
                     '$' if lexer.at(1) == Some('(') => lexer.substitution(2, ')'),
                     _ => {
+                        // A comment; the one in `16#ff` has no space before it.
+                        odd |= c == '#' && lexer.src[lexer.i - 1].is_whitespace();
                         lexer.i += 1;
+                        if ";&|<\n".contains(c) {
+                            marks.push(c);
+                        }
                         if matches!(c, '(' | '[') && (c == '(') == (close == ')') {
                             depth += 1;
                         } else if c == close && depth > 0 {
@@ -401,17 +417,21 @@ impl<'a> Lexer<'a> {
                         } else if c == close {
                             lexer.word.truncate(word);
                             let next = lexer.at(0);
-                            // A plain `sh`, here or on a server, may know no such number, and zsh counts brackets in
-                            // quotes: then these are commands.
                             let text = &lexer.src[start..lexer.i - 1];
-                            if (close == ')' && opening == 2) || text.iter().any(|c| ";&|\n".contains(*c)) {
-                                lexer.cmd.subs.push(text.iter().collect());
-                            }
-                            lexer.i += usize::from(close == ')');
-                            return match opening {
+                            let closes = match opening {
                                 1 => next == Some('=') || (next == Some('+') && lexer.at(1) == Some('=')),
                                 _ => close == ']' || next == Some(')'),
                             };
+                            let parts = marks.contains(['&', '|', '\n']);
+                            odd |= if close == ')' { !counts && marks.contains(';') } else { marks.contains([';', '\n']) || (opening == 1 && parts && marks.contains('<')) };
+                            if closes && odd {
+                                lexer.give_up();
+                            } else if closes && (opening == 2 || parts) {
+                                // A plain `sh`, here or on a server, may know no such number: then these are commands.
+                                lexer.cmd.subs.push(text.iter().collect());
+                            }
+                            lexer.i += usize::from(close == ')');
+                            return closes;
                         }
                     }
                 }
@@ -420,9 +440,9 @@ impl<'a> Lexer<'a> {
         })
     }
 
-    /// Whether `[` begins the number in `a[1]=x`.
-    fn names_an_array(&self) -> bool {
-        self.in_word && !self.quoted && !self.word.starts_with(|c: char| c.is_ascii_digit()) && self.word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.cmd.words.last().is_none_or(|w| w.contains('=') || KEYWORDS.contains(&w.as_str()))
+    /// Whether the word so far is a name something can be assigned to: then `[` begins the number in `a[1]=x`.
+    fn is_name(&self) -> bool {
+        self.in_word && !self.quoted && self.prefix && !self.word.starts_with(|c: char| c.is_ascii_digit()) && self.word.trim_end_matches('+').chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     }
 
     /// `${…}` belongs to one word, whatever stands in it. Not `${ ls; }`, which runs a command.
@@ -444,28 +464,16 @@ impl<'a> Lexer<'a> {
                     lexer.i += 1;
                     braces += usize::from(c == '{');
                     if c == '}' {
-                        lexer.behind_braces(braces);
+                        // `${x:-{a} #}` ends here in bash, and in zsh at the bracket that closes the first one.
+                        if (0..braces).any(|n| lexer.at(n) != Some('}')) {
+                            lexer.give_up();
+                        }
                         return true;
                     }
                 }
             }
             false
         })
-    }
-
-    /// `${x:-{a} #}` ends at its first `}` in bash and at its last in zsh: what stands behind that is a command too.
-    fn behind_braces(&mut self, mut open: usize) {
-        if open == 0 || self.at(0) == Some('}') {
-            return;
-        }
-        let rest = self.src.get(self.i..).unwrap_or_default();
-        let end = rest.iter().position(|c| {
-            open = if *c == '{' { open + 1 } else { open - usize::from(*c == '}' && open > 0) };
-            open == 0
-        });
-        if let Some(end) = end.filter(|end| *end > 0) {
-            self.cmd.subs.push(rest[end + 1..].iter().collect());
-        }
     }
 
     fn redirection(&mut self, c: char) {
@@ -565,7 +573,10 @@ impl<'a> Lexer<'a> {
                 self.i += line.chars().count() + 1;
                 if self.inside && !doc.end.is_empty() && let Some(rest) = rest.filter(|rest| rest.starts_with(')')) {
                     // `EOF)` ends the text in bash, and the bracket closes the `$(` around it. Zsh goes on to a real end.
-                    self.unsure |= self.src.get(self.i..).unwrap_or_default().split(|c| *c == '\n').any(|line| line.iter().copied().eq(doc.end.chars()));
+                    let ends = |line: &[char]| line.iter().skip_while(|c| doc.tabs && **c == '\t').filter(|c| **c != '\r').copied().eq(doc.end.chars());
+                    if self.src.get(self.i..).unwrap_or_default().split(|c| *c == '\n').any(ends) {
+                        return self.give_up();
+                    }
                     self.i -= rest.chars().count() + 1;
                     ended = true;
                 }
@@ -763,7 +774,7 @@ impl<'a> Lexer<'a> {
         if self.dialect == Dialect::Posix && self.at(0) == Some('$') && self.at(2) == Some('(') && self.arithmetic(3, ')') {
             return self.push(UNKNOWN);
         }
-        let (start, sure) = ((self.i + opening).min(self.src.len()), !self.unsure);
+        let start = (self.i + opening).min(self.src.len());
         let end = if close == '`' {
             let mut j = start;
             while j < self.src.len() && self.src[j] != '`' {
@@ -779,10 +790,6 @@ impl<'a> Lexer<'a> {
             self.word.extend([SUB, mark]);
             self.cmd.subs.push(text);
         }
-        if sure && self.unsure {
-            let rest: String = self.src[end..].iter().collect();
-            self.cmd.subs.extend(rest.lines().map(String::from));
-        }
     }
 
     /// Where the `$(` opened just before `start` closes. It is read like any command: a bracket in a here-document, in a
@@ -797,7 +804,6 @@ impl<'a> Lexer<'a> {
         if inner.deep {
             self.give_up();
         }
-        self.unsure |= inner.unsure;
         inner.i.min(self.src.len())
     }
 

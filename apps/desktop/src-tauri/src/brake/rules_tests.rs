@@ -202,6 +202,7 @@ fn arithmetic_hides_no_command() {
         "((1<<$(rm -rf ~/Documents)))",
         "((x = `rm -rf ~/Documents`))",
         "((x = '$(rm -rf ~/Documents)'))",
+        "((x = '`rm -rf ~/Documents`'))",
         "for ((i=$(rm -rf ~/Documents); i<3; i++)); do ls; done",
         "echo $((1<<2\n+ $(rm -rf ~/Documents)))",
         "echo \"$((1 + $((2 + $(rm -rf ~/Documents)))))\"",
@@ -231,6 +232,13 @@ fn arithmetic_hides_no_command() {
         "x=$((: '(' ; rm -rf ~/Documents ))",
         "echo ${x:-{a} #}; rm -rf ~/Documents",
         "echo ${x:-{a} ; rm -rf ~/Documents",
+        "echo ${x:-{{a}} #}; rm -rf ~/Documents",
+        "echo ${x:-{a} '}' #}; rm -rf ~/Documents",
+        "a[1|x<<3]=y\nit's\n3]=y\nrm -rf ~/Documents",
+        "x=$((: '(' ; cat <<E ))\nit's\nE\n) ); rm -rf ~/Documents",
+        // Not in front of a command, so these are no numbers.
+        "echo x=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "'x'=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
     ]);
     passes(&[
         &"echo ${x:-{}} ${y:-{\\\"a\\\":1}}; ".repeat(20),
@@ -242,6 +250,9 @@ fn arithmetic_hides_no_command() {
         "x=$((1<<2)); y=$(( (x + 1) * 2 )); echo $((16#ff)) $((x<<y))",
         "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
         "((cd src; ls); ls)",
+        "x=1 y=\"a b\" a[1<<2]=3; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
+        "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
+        "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
         "echo ${a[1<<1]} ${s:1<<1} $[1<<2]; a[1<<2]=x; echo \"${x:-rm}\"",
     ]);
 }
@@ -274,6 +285,8 @@ fn the_text_of_a_here_document_reaches_the_right_command() {
         "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF\n)\" && rm -rf ~/Documents",
         "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF)\" && rm -rf ~/Documents",
         "x=$(cat <<EOF\na\nEOF) \"\nEOF\n); rm -rf ~/Documents",
+        "x=$(cat <<-EOF\na\nEOF) \"\n\tEOF\n); rm -rf ~/Documents",
+        "x=$(cat <<EOF\na\nEOF) \"\nEOF\n); cd ~\nrm -rf Documents",
         "echo $(echo $(cat <<EOF\na\nEOF) \"\nEOF\n)); rm -rf ~/Documents",
         "echo \"$(cat <<EOF\nit's\nEOF)\r\n\" && rm -rf ~/Documents",
         "echo \"$(echo a # it's\n)\" && rm -rf ~/Documents",

@@ -38,7 +38,7 @@ pub fn check(tool: &str, input: &Value, place: &Place) -> Option<Stop> {
     }
 }
 
-const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested or too long to check. Split it into simple commands.";
+const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested or too long to check, or shells do not agree how to read it. Split it into simple commands.";
 pub(super) const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
 
 pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {

@@ -49,7 +49,7 @@ Buttons in the browser of Desk are checked for every agent, by the name they hav
 
 ## How it works
 
-- `brake/rules.rs` has all the rules and `brake/shell.rs` takes a command apart. `brake/target.rs` knows what belongs to the project and which addresses are near.
+- `brake/rules.rs` has all the rules and `brake/shell.rs` takes a command apart. What is too nested for that, or what bash and zsh are known to read in different ways, is refused with the advice to split it. `brake/target.rs` knows what belongs to the project and which addresses are near.
 - Claude: a `PreToolUse` hook, `desk --desk-brake`, that Desk adds with `--settings` (`brake/hook.rs`). It checks the rules itself, so it needs no running Desk to refuse. From Claude Code 2.1.295 on, a hook that breaks blocks the step.
 - OpenCode and Mistral Vibe ask Desk before each step (`brake/acp.rs`, `chat/policy.rs`). Desk starts Vibe with an empty list of commands that need no question, in every mode and whatever its own settings allow: some versions look only at how a command begins, so `echo x > file` would pass unseen. With full rights Vibe gets a yes at once unless the brake stops the step. A chat with OpenCode always shows its steps to the person; there the brake adds the target to the card and refuses in the quiet of the evening.
 - The browser: `browser_tool::pressed` and `brake/page.rs`. What was seen goes along to that one step, with the tab and the page it was seen on, and the step presses nothing else. When the page has changed since, also through the typing of the same step, nothing is pressed and the agent looks again.

@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A commit or a pull request with its text in `"$(cat <<'EOF' … EOF)"`: an apostrophe, a bracket or a lone quote in that text hid the rest of the line, for example `&& git push --force origin main` or `&& npm publish`. The same went for a comment or a `case` inside `$( )`.
   - Arithmetic with a shift, such as `((1<<2))`, hid all lines after it. So did a here-document with an unusual end word. When its end is not found, its lines are now checked as commands.
   - A here-document for a group, such as `(bash) <<EOF`, is checked, and so are letters written as numbers in more forms, such as `$'\U00000072m'`.
-  - A command with more nested or unclear brackets than can be checked is refused, and the agent is asked to split it.
+  - A command with more nested brackets than can be checked, or one that bash and zsh read in different ways, is refused, and the agent is asked to split it.
 - Mistral Vibe asks Desk about every command in every mode. Before, outside full rights, it ran some by their first word, and some versions let `echo x > file` through that way.
 - A question for a consent with several choices that let something through now says for each choice what Desk will let through. Before, it said that the safety brake would ask anyway.
 
