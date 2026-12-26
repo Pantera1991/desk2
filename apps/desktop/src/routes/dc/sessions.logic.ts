@@ -61,7 +61,7 @@ const MODEL_CYCLE = [
 ];
 
 const BLANK_SESSION = {
-  view: 'term', draft: '', permIdx: 2, modelIdx: 0, isWorker: false, taskOpen: false, metaOpen: false,
+  view: 'term', draft: '', permIdx: 2, modelIdx: 0, isWorker: false, openWork: false, taskOpen: false, metaOpen: false,
   request: '', report: '', duration: '', readFile: '', file: '', workers: [], logs: [], replies: []
 };
 

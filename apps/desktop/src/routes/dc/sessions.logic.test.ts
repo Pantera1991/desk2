@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Component } from "./sessions.logic";
+import { buildSesModel } from "../sessionsModel";
+import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { setAcpAgents } from "@/lib/tileChat";
 import { makeTr } from "@/i18n/tpl";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -841,5 +843,48 @@ describe("sessions.logic controller regressions", () => {
     c.componentDidMount();
     c.syncNativePreview();
     expect(actions.showNativeFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears terminal openWork when background tasks finish or the session sleeps", () => {
+    const project: Project = { path: "/p/app", name: "app", lastActiveMs: 1, isGit: true, worktreeOf: null, claudeSessions: 0 };
+    const session: SessionInfo = { slug: "app-claude-1", path: "/p/app", agent: "claude", instance: 0 };
+    const baseLayout = { lanes: [], autostart: [], titles: {}, colors: {}, runs: {} } as unknown as Layout;
+    const makeModel = (background: { id: string; name: string }[], asleep = false) => {
+      const states: SessionState[] = [{ slug: session.slug, state: "idle", ts: 100, tool: null, sessionId: null, background }];
+      const layout = asleep
+        ? { ...baseLayout, slept: [{ slug: session.slug, path: session.path, agent: session.agent, instance: session.instance }] }
+        : baseLayout;
+      return buildSesModel({
+        projects: [project],
+        sessions: asleep ? [] : [session],
+        hidden: [],
+        states,
+        branches: new Map([["/p/app", "main"]]),
+        layout,
+        now: 105_000,
+      });
+    };
+
+    const { c } = makeController({}, { model: makeModel([{ id: "t1", name: "cargo test" }]), activeSlug: session.slug });
+    c.sync();
+    expect(c.state.sessions[0].openWork).toBe(true);
+    expect(c.lookOf(c.state.sessions[0])).toBe("background");
+
+    // Background task finishes: openWork must clear instead of sticking from prevS.
+    c.props.model = makeModel([]);
+    c.sync();
+    expect(c.state.sessions[0].openWork).toBe(false);
+    expect(c.lookOf(c.state.sessions[0])).toBe("idle");
+
+    // Turn openWork back on, then put the session to sleep: openWork must also clear.
+    c.props.model = makeModel([{ id: "t2", name: "pnpm build" }]);
+    c.sync();
+    expect(c.lookOf(c.state.sessions[0])).toBe("background");
+
+    c.props.model = makeModel([{ id: "t2", name: "pnpm build" }], true);
+    c.sync();
+    expect(c.state.sessions[0].slept).toBe(true);
+    expect(c.state.sessions[0].openWork).toBe(false);
+    expect(c.lookOf(c.state.sessions[0])).toBe("idle");
   });
 });

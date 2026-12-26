@@ -380,7 +380,7 @@ export function buildSesModel(input: SesInput): SesModel {
       manager: override?.manager || (!override?.title && !asleep && parents.has(s.slug)),
       parent: s.parent,
       // Claude in a terminal says by its hook what its answer has left at work.
-      ...(!asleep && hook?.background?.length ? { openWork: true } : {}),
+      openWork: Boolean(!asleep && hook?.background?.length),
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
       priced: override?.priced,
