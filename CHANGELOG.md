@@ -5,7 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.15] - 2026-12-27
+
 ### Added
+- The name of a session in a chat, such as `desk2-claude3-6281feec`, is a link: a click opens that session, like a click in the tree. It works in answers (also in inline code), in the rows about sub-sessions and in messages between sessions, in the chat view and in tiles.
+  - The tooltip has the title of the session, and the link is reached with the keyboard too.
+  - A closed session is a link while Desk knows its conversation and the history has it: a click goes back to it, as from "/resume". Otherwise its name stays text.
+  - A name that a later session got still means the earlier one in older answers, or stays text: it never opens the newer session in its place.
+  - Names in blocks of code stay text.
 - "What's new" is a screen that says in plain words what changed: the most important news of the versions you have not read, each with "Show" where there is something to open, then "Faster and lighter", "Phone" and "Fixes" folded. The list on the left opens any older version, and the technical list is one link away.
   - After an update a small grey dot on "More" says that there is something to read. Nothing opens by itself, and the dot goes out once the screen is opened. A fresh install starts without it.
   - Descriptions exist from 2.0.11 on, in Polish and English. Older versions show their technical list. A stable release without a description is stopped by the checks.
@@ -23,6 +30,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Only for folders where you alone put files. Reading what other people send, without tools and passwords, comes later, and so do test results, issues and mail.
 - Phone calls, Android fallback voice and audio routing: fallback system TTS now plays with `USAGE_VOICE_COMMUNICATION` + `CONTENT_TYPE_SPEECH` so earpiece, wired headset and Bluetooth routes are honoured instead of falling through `USAGE_MEDIA` to the loudspeaker; keeps `MODE_IN_COMMUNICATION` active for the whole call, returns the real active route so the microphone closes during speech whenever the earpiece/headset route cannot be confirmed, opens manual "Talk to Desk" calls on the earpiece/headset by default while remembering the last speaker choice, and shows a quiet one-line update hint when the paired desktop Desk is too old for live audio.
 - Phone calls, continuous audio with desktop Reverb-TTS: when the paired computer has Reverb-TTS and a local speech model ready, calls stream compressed 16 kHz IMA ADPCM audio (65.6 kbps each way) over the existing encrypted iroh connection using a single open microphone with hardware echo cancellation (no start/stop recognition beeps), playing Desk's Reverb-TTS voice in the earpiece/headset by default (with speaker/headset/Bluetooth switching and remembered speaker preference for manual calls). Falls back seamlessly to the phone's voice with a short notice when Reverb is missing or the link is weak.
+- "Accounts and limits" shows how fast the weekly limits and the limits of single models are used, and when they run out at this pace. There are three views, and Desk remembers the one you chose last:
+  - "Bars": a row for every limit with what is used, what will be used by the reset, how much of the week has passed, and how much a day you can use to last until then.
+  - "Chart": the readings of one account since the reset, with a dashed line of the forecast, for the week or for the 5 h window. Point at it to see the numbers of a moment.
+  - "Timeline": the limit that ends first, with the time left, and how long each limit lasts.
+  - The pace is the average since the last reset. In the first three hours of a week there is no forecast. Desk keeps the readings of model limits from this version on, so their line begins with the first one.
+- Helpers of Claude in a chat show the model they work on, for example "Fable 5.2 · Reads the docs": in the list "In background", in its row under the session, in the tooltip of the button in the header and at the helper in the session tree. The model comes from the helper itself, or from the call that started it. When neither names one, nothing is shown.
+  - A helper that the answer waits for is now on the list too, with "Stop", like a command. It does not keep the chat from sleeping and wakes nobody.
+- A model that costs much more than most has the mark "pricier", with its price per 1M tokens in the tooltip: at the session in the tree, on the model button of the message field, at a helper and in the list of models.
+  - The rule is the price alone: from 30 USD per 1M tokens of output, for models of every maker. Now that means Fable and GPT-6.3 Astra, and not Opus, Sonnet or Haiku. A model without a known price has no mark, and neither does a session in a terminal, whose model Desk does not know.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
@@ -36,6 +52,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The icon of an extension stands on the bar and opens its own window. In the list you can turn an extension off, hide its icon or remove it together with its data.
   - Pages opened by agents, and all pages in the browser of a bot, have no extensions until you turn that on, because an agent can read what is on its page. Agents never see the pages of an extension itself, such as an open vault.
   - Touch ID and other things that need the app of the password manager do not work. Where extensions are available, the button that opens the page in a Chromium window is now called "Open window".
+- "+" of a project has three choices: "Chat", "Chat CLI" (the agent in its own terminal) and "Terminal (CLI)", which now opens a plain shell. A remembered "Terminal" goes on opening the agent's CLI. With chats turned off the menu offers the other two.
+- Closing all sessions of a project, or its last one, also asks whether to take the project off the list. "End and remove from the list" does both at once; the folder on disk stays, and "Undo" brings it all back.
+- The question of ⌘⇧Q before closing a session or a project also has "Sleep": the agents stop, the sessions stay on the list and go on with their conversations once you wake them.
+- "Edit details" has 16 colors instead of 6, ordered by hue. Projects keep the color they have.
+- "Edit details" of a project also takes any color of your own, from the color picker or written as #RRGGBB, and one of 24 icons that the list of projects shows instead of the folder. An emptied color field gives back the earlier color. Closing a project and "Undo" keep both.
+- Arrow up in an empty message field of a chat brings a message back to be changed: the newest one that waits in the queue, or else the last one you sent. More arrows up go to older messages, arrow down to newer ones. A changed message goes out as a new one; the old one stays in the conversation. Its images and files come back with it.
+- The shortcut that improves the prompt can be changed in Options, Shortcuts. The new key works in chats and in terminals; ⌘G stays the default. Ctrl+G in a terminal belongs to Claude Code and goes on working there.
+- While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
+- A session of Claude that has set itself a wakeup says when it comes, for example "wakes at 20:05", in its header, in the tree and in the list of conversations, and no longer "idle". The hour is local, and on another day the date stands before it. It works in chats and in terminals.
+  - Only a wakeup that comes once is shown. A task that repeats is not, because it never ends.
+  - What works in the background now comes first. After the hour the text goes away.
+  - A wakeup does not keep a chat from sleeping: after 10 minutes off the screen the agent stops, its wakeup does not come and the text goes away too.
 
 ### Changed
 - Chat replies on the computer and the phone now move smoothly as they arrive: new words fade in without shifting text that is already on screen, active work steps carry a single soft moving light and turn into a checkmark when done, collapsible thoughts, steps and file changes open and close smoothly (with very large file previews opening at once), line-change numbers roll up to their new values, and the "Done" check card enters cleanly. Opening an older conversation, switching sessions, scrolling up, turning on reduced motion, or leaving a tile or the phone in the background plays no animations.
@@ -47,13 +75,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Live screen" lets go of the mouse at once when you move it or type, and the bar says "Paused, the mouse is yours". Desk comes back by itself after 2 seconds of rest (4 after a click or a key), always with a new look at the screen. A pause you turned on yourself and Stop never end by themselves.
 - CI test return and Manager auto-wake stop forwarding raw errors after two consecutive fix rounds with the same failure or non-decreasing failing check count, tell the agent to change its plan, and escalate to you if the next round still makes no progress. Every automatic message counts toward the upper round cap.
 - Bot run cards on the computer and the phone now show the whole report directly in the conversation — lead, all case groups expanded, and all sections — without a separate "Read the whole report" view or truncated partial output. Opening a run from a notice or the run list scrolls the conversation to that run's card.
-- A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
+- A session whose answer has ended while its helpers or commands still work says "works in background" in its header, in the tree, in the list of conversations and in the command palette, and no longer "idle". Claude in a terminal tells this itself at the end of its answer, also for helpers and on every system. Only the words and the icon change: notifications and sleep go by the same state as before.
+- A session in Manager mode is no longer woken while a session it opened only waits. When Claude, in a chat or in a terminal, ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
-  - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.
+  - For other agents and whenever Desk does not know about the background, the message goes at once, as before.
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
+- ⌘Q puts the selected session to sleep at once, also one that works, instead of closing it. The next awake session gets the focus. ⌘⇧Q asks as before.
+- The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
 
 ### Fixed
+- A terminal session no longer stays marked "works in background" after its background tasks finish or the session is put to sleep.
+- Clickable session names in chat now keep a sleeping session open instead of jumping back to the first awake session, leave sleeping sessions of hidden projects as plain text, keep older mentions pointing to history when a slug is reused by a sleeping session, let you drag-select part of a name to copy without switching sessions, and preserve your custom title for closed sessions.
+- Pale labels, placeholders, keyboard shortcuts, filter counts, and status tags now have enough contrast against their backgrounds in all twelve window themes. Also fixed the theme picker circles flattening in narrow windows, the voice wave crossing the status text, the model name getting cut off in Sessions at medium widths, and layout overlaps with longer text in Docker, Skills, Start, and Bots.
+- In a split view, a session opened from outside the tree (for example from a workflow) takes the pane that has the focus. Before, it could get the focus and stay off the screen.
+- A chat whose terminal has ended while its own command still works says "works in background", not "finished".
+- The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
+- ⌘Enter (Ctrl+Enter on Windows and Linux) starts a new line in the message field of a chat, as Shift+Enter does. Before, it sent the message.
+- The message field of a chat grows with its text. Before, it stayed at two lines, so after "Improve prompt" only the end of the text could be seen. A very long text scrolls inside and starts from its beginning.
+- ⌘G improves the prompt in a chat too. Before, the message field of a chat knew only Ctrl+G.
+- Improving the prompt works in terminals with the current Claude Code again. It keeps the draft in a new folder, which Desk did not know, so a text editor opened instead.
+- Questions of agents in a tile of Sessions show their answers in full. Long descriptions ran out of the frame in one line.
+- When only one answer to an ordinary question cannot be taken back, only that one has to be held. Before, all of them had to be, and the description of a harmless answer stood above them as a warning.
+- The Claude that Desk starts only to read the commands or the context of a chat no longer gets the hooks of the queue of heavy work.
+- `pnpm check` passes on Node 26, whose own `localStorage` hid the one of the tests, and on a computer where Desk has written its queue settings.
+- A consent with a long command no longer pushes "Allow" and "Reject" out of its tile. The command scrolls inside the bar and the answers stay in sight, also in a small tile.
+- The right-click menu of a session closes that session. Before, it offered to remove and group the whole project.
+- Chats in tiles work without tmux. Before, Desk without tmux opened the CLI of the agent whenever you picked "Chat".
+- Without tmux, closing a session no longer holds up the other terminals, and a new shell does not wait for git.
+- A terminal with an agent no longer comes back empty when you switch to it. Desk restored the screen from before the agent started, and it stayed blank until the agent drew something.
+- Switching between terminals, and closing one, no longer freezes the window for up to half a second. A hidden terminal keeps its graphics context until another one needs it.
+- "Edit details" and "New group" open in the middle of the window again, not in its top left corner under the window buttons. "Edit details" shows the saved color, and saving only a new name no longer changes the color.
+- Switching sessions with ⌘1–9 shows the chosen one at once. Before, the tile could go on showing the previous session for up to 15 seconds.
+- "+" and "Chat" opens the chat from the first moment. Before, the tile could start with the agent's default view, or as the terminal of an older workflow with the same name, and show its CLI instead.
+- ⌘A selects all the text of the field you write in, such as the message field of a chat. Before, it did nothing on macOS.
+- Safety brake: some ways to write a command hid what stood behind it, so it ran without a question. The brake now sees it.
+  - A commit or a pull request with its text in `"$(cat <<'EOF' … EOF)"`: an apostrophe, a bracket or a lone quote in that text hid the rest of the line, for example `&& git push --force origin main` or `&& npm publish`. The same went for a comment or a `case` inside `$( )`.
+  - Arithmetic with a shift, such as `((1<<2))`, hid all lines after it. So did a here-document with an unusual end word. When its end is not found, its lines are now checked as commands.
+  - A here-document for a group, such as `(bash) <<EOF`, is checked, and so are letters written as numbers in more forms, such as `$'\U00000072m'`.
+  - A command with more nested brackets than can be checked, one that bash and zsh read in different ways, or one with a quote or a bracket left open, is refused, and the agent is asked to split it.
+  - Text that `cat` hands to a shell counts as commands: `cat <<EOF | sh`, also with `bash -s` and other options. The same text for `grep`, `tee` or a file is still only text.
+  - A `#` behind a carriage return, or at the start of a line that goes on from the one before inside `$(…)`, no longer hides the rest of the command.
+  - The brake now understands more complex shell syntax and stops commands it cannot parse with certainty.
+- Mistral Vibe asks Desk about every command in every mode. Before, outside full rights, it ran some by their first word, and some versions let `echo x > file` through that way.
+- A question for a consent with several choices that let something through now says for each choice what Desk will let through. Before, it said that the safety brake would ask anyway.
 - Phone calls with continuous audio: when dictation in Desk is set to Codex, the same service recognizes what you say in a call, and the sound of the call goes to OpenAI for that. If it does not answer, the model on the computer takes over.
 - Phone calls with continuous audio: the voice is no longer distorted in either direction, which also helps Desk recognize words. Desk keeps the first syllables when you interrupt it, goes quiet at once, does not take its own voice for yours at the end of an answer, and a long answer no longer looks like a weak connection.
 - Phone calls with continuous audio on Android: with the earpiece or a headset the microphone no longer goes through two noise reductions, which took the consonants away and made Desk hear other words.

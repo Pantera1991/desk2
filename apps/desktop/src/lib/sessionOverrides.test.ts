@@ -23,3 +23,8 @@ it("a chat works, waits for a permission, and after a failure is not shown as do
   expect(status(chat)).toBe("error");
   expect(status(chatReducer(chat, { type: "user_send", id: "v", text: "y", attachments: [], at: 5 }))).toBe("working");
 });
+
+it("a session knows which model its price mark is about", () => {
+  const thread = { meta: { id: "seschat:s", tile: "s", modelIdx: 0, selectedModel: { agent: "claude", id: "claude-fable-5-2", name: "Fable 5.2", efforts: [], effort: null } }, chat: emptyChat() } as unknown as Thread;
+  expect(sessionOverrides([thread], []).get("s")?.priced).toMatchObject({ agent: "claude", id: "claude-fable-5-2" });
+});

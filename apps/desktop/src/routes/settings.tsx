@@ -6,6 +6,7 @@ import { isDropPathSupported } from "@/lib/dropPath";
 import type { Layout } from "@desk2/protocol";
 import { THEMES as TERMINAL_THEMES, themeById } from "@/lib/themes";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
+import { displayCombo } from "@/lib/keys";
 import { fmtHint } from "@/lib/platform";
 import type { Lang, MessageKey } from "@/i18n";
 import { useDesk } from "@/state/deskContext";
@@ -378,6 +379,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
   const lensesOn = layout?.lenses ?? true;
   const lensesOff = layout?.lensesOff ?? [];
 
+  const polishKey = displayCombo("polish", layout?.keys).replace("Spacja", tr("Spacja"));
   const promptAi = layout?.promptAi ?? { enabled: false, url: "", model: "" };
   const patchPrompt = (patch: Partial<typeof promptAi>) => void updateLayout({ promptAi: { ...promptAi, ...patch } });
   const [server, setServer] = useState(promptAi.url);
@@ -540,7 +542,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
         </div>
 
         <div className="stack">
-          <h2 className="section">{t("opt.polishTitle")}</h2>
+          <h2 className="section">{t("opt.polishTitle")}{polishKey && ` (${polishKey})`}</h2>
           <div className="surface card stack" style={{ gap: 16 }}>
             {row(t("opt.polish"), <Switch label={t("opt.polish")} checked={promptAi.enabled} onChange={(v) => patchPrompt({ enabled: v })} />)}
             <div className="opt-fields">

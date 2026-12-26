@@ -101,9 +101,35 @@ export function startAfresh(store: Pick<ChatStore, "create" | "close">, { meta }
   void store.close(meta.id);
 }
 
-/** A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. */
+/** A conversation that a tile with this slug held, after its chat was forgotten. */
+export interface PastTile { slug: string; conversation: string; title: string; since: number }
+const PAST_KEY = "desk2.past-tiles";
+const MAX_PAST = 300;
+
+export function pastTiles(): PastTile[] {
+  try {
+    const found: unknown = JSON.parse(localStorage.getItem(PAST_KEY) ?? "[]");
+    return Array.isArray(found) ? found : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. Which conversation it was
+ * stays written down, so that a mention of that session still leads to it in the history.
+ */
 export function forgetTileChat(slug: string) {
-  try { localStorage.removeItem(PREFIX + tileChatId(slug)); } catch { /* no storage: nothing is kept */ }
+  try {
+    const key = PREFIX + tileChatId(slug);
+    const stored = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
+    localStorage.removeItem(key);
+    if (!stored?.sessionId) return;
+    const times = [stored.meta?.createdAt, stored.turns?.[0]?.at].filter((t): t is number => !!t);
+    const since = times.length ? Math.min(...times) : 0;
+    const past = { slug, conversation: stored.sessionId, title: stored.meta?.title ?? "", since };
+    localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
+  } catch { /* no storage, or a full one: nothing is kept */ }
 }
 
 const movers = new Set<(from: string, to: string, account: string) => void>();

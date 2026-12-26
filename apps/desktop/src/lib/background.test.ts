@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import panel from "@/components/BackgroundPanel.tsx?raw";
 import { makeTr } from "@/i18n/tpl";
 import source from "./background.ts?raw";
-import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, sessionBackground, stageText, type BackgroundTask, type BackgroundView } from "./background";
+import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, sessionBackground, stageText, wakesIn, wakesText, type BackgroundTask, type BackgroundView } from "./background";
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, ...over });
+  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, call: null, model: null, ...over });
 const view = (chatId: string, tasks: BackgroundTask[], lost: string[] = [], seen = false): BackgroundView => ({ chatId, tasks, lost, seen });
 const chat = (id: string, over: object = {}) => ({ id, tile: null, started: true, modelIdx: 0, tileAgent: "claude", selectedModel: { agent: "claude", id: "x" }, ...over }) as never;
 const tile = (slug: string, agent = "claude", view: "chat" | "term" = "chat") => ({ slug, agent, view });
@@ -52,6 +52,18 @@ describe("what Desk knows about the background", () => {
     expect(stageText({ ...row, stage: "owner" }, pl)!.text).toBe("Zatrzymane przez Ciebie. Powiedz o tym agentowi, bo sam się nie dowie.");
   });
 
+  it("a chat that wakes by itself says when, and that is not work in the background", async () => {
+    const at = new Date(2026, 11, 26, 20, 5).getTime();
+    const views = [{ ...view("seschat:a", []), wakesAt: at }, view("b", [task("1")])];
+    expect(wakesIn(views)).toEqual({ "seschat:a": at, a: at });
+    expect(backgroundPlaces(views.slice(0, 1), [tile("a")], [chat("seschat:a", { tile: "a" })])).toEqual([]);
+    expect((await openTasks({ view: async () => views, busy: async () => [] })()).has("seschat:a")).toBe(false);
+    expect(wakesText(at, pl, at - 60_000)).toBe("obudzi się o 20:05");
+    // On another day the hour alone would mislead.
+    expect(wakesText(at, pl, at - 86_400_000)).toBe("obudzi się 26.12 o 20:05");
+    expect(wakesText(at, makeTr("en"), at - 86_400_000)).toBe("wakes on 26.12 at 20:05");
+  });
+
   it("a process wakes no agent when it ends", async () => {
     expect((await openTasks({ view: async () => [view("a", [task("p:1", { process: true })])], busy: async () => [] })()).size).toBe(0);
   });
@@ -79,6 +91,40 @@ describe("what Desk knows about the background", () => {
     expect(said(place([], { lost: ["Preview"] }))).toMatchObject({ text: "W tle: ?", label: "Desk nie wie, co działa w tle", row: { names: "Preview", time: "" } });
     expect(said(place([], { blind: "agent" }))).toMatchObject({ text: "W tle: ?", row: null });
     expect(refused([place([task("1", { stage: "stopping" })])])).toBe(false);
+  });
+
+  describe("a helper", () => {
+    const place = (tasks: BackgroundTask[]) => ({ id: "c", slug: "a", agent: "claude", tasks, lost: [], blind: null, closed: false });
+    const said = (...tasks: BackgroundTask[]) => sessionBackground(place(tasks), 60_000, pl, false, () => {});
+    const helper = (id: string, model: string | null, over: Partial<BackgroundTask> = {}) => task(id, { kind: "helper", model, call: `call-${id}`, ...over });
+
+    it("says its model in the row of the session, and nothing when nobody has told it", () => {
+      expect(said(helper("1", "claude-opus-5-6"))).toMatchObject({ tip: "Opus 5.6 · Task 1", row: { names: "Opus 5.6 · Task 1", model: "claude-opus-5-6" }, models: { "call-1": "claude-opus-5-6" } });
+      expect(said(helper("1", null))).toMatchObject({ tip: "Task 1", row: { names: "Task 1", model: null }, models: {} });
+    });
+
+    it("on a pricier model comes first, with its own time", () => {
+      const both = said(task("1", { since: 0 }), helper("2", "claude-opus-5-6", { since: 10_000 }), helper("3", "claude-fable-5-2", { since: 40_000 }));
+      expect(both.row).toMatchObject({ names: "Fable 5.2 · Task 3 i inne", model: "claude-fable-5-2", time: "20 s" });
+      expect(both.tip).toBe("Task 1\nOpus 5.6 · Task 2\nFable 5.2 · Task 3");
+      // What has ended costs nothing more.
+      expect(said(task("1"), helper("3", "claude-fable-5-2", { stage: "done", until: 5 })).row).toMatchObject({ names: "Task 1", model: null });
+    });
+  });
+
+  it("a chat whose build goes on after its answer works for its tile and for its Manager", async () => {
+    // As chat/background.rs gives it for the session that was reported as finished (its test has the lines).
+    const slug = "desk2-claude3-6281feec";
+    const views = [view(`seschat:${slug}`, [task("bprq4o185", { name: "Build Desk Dev in release mode" })])];
+    const [place] = backgroundPlaces(views, [tile(slug)], [chat(`seschat:${slug}`, { tile: slug })]);
+    expect([place.slug, sessionBackground(place, 0, pl, false, () => {}).works]).toEqual([slug, true]);
+    expect((await openTasks({ view: async () => views, busy: async () => [] })()).get(`seschat:${slug}`)).toHaveLength(1);
+  });
+
+  it("only what surely works beside the answer is work in the background", () => {
+    const works = (over: Partial<BackgroundTask>) => sessionBackground({ id: "c", slug: "a", agent: "claude", tasks: [task("1", over)], lost: ["Old"], blind: "agent", closed: false }, 0, pl, false, () => {}).works;
+    expect([{}, { kind: "helper" as const }, { process: true }, { stage: "refused" as const }].map(works)).toEqual([true, true, true, true]);
+    expect([{ answer: true }, { unsure: true }, { stage: "done" as const, until: 1 }].map(works)).toEqual([false, false, false]);
   });
 
   it("says how long it has worked and how it ended", () => {

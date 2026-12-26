@@ -9,6 +9,8 @@ import { useTr } from "@/dc/useTr";
 import { copyText } from "@/lib/clipboard";
 import { MOTION_MS } from "@/lib/chatMotion";
 import { openLink } from "@/lib/links";
+import { mayHaveSlug, rehypeSessionSlugs, SLUG_TAG } from "@/lib/sessionLinks";
+import { SessionLink } from "./SessionLink";
 import { D, Icon } from "./icons";
 import "katex/dist/katex.min.css";
 import "./rich-chat.css";
@@ -88,6 +90,8 @@ const REHYPE_NONE: typeof REMARK_BASE = [];
 const REHYPE_HL = [rehypeHighlight];
 const REHYPE_KATEX = [rehypeKatex];
 const REHYPE_BOTH = [rehypeKatex, rehypeHighlight];
+/** The same lists with session names set apart, for a block that may name one. */
+const WITH_SLUGS = new Map([REHYPE_NONE, REHYPE_HL, REHYPE_KATEX, REHYPE_BOTH].map((list) => [list, [...list, rehypeSessionSlugs]]));
 
 const REF_DEF_RE = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S/m;
 const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
@@ -319,10 +323,12 @@ const MarkdownBlock = memo(function MarkdownBlock({
       ? { settled: streamSettled, wave: streamWave }
       : null;
   const active = splitRef.current !== null;
+  const hasSlugs = mayHaveSlug(block);
+  const baseWithSlugs = hasSlugs ? (WITH_SLUGS.get(baseRehype) ?? baseRehype) : baseRehype;
   const rehypePlugins = useMemo(() => {
-    if (!active) return baseRehype;
-    return [...baseRehype, rehypeStreamFresh(() => splitRef.current)] as typeof REMARK_BASE;
-  }, [baseRehype, active]);
+    if (!active) return baseWithSlugs;
+    return [...baseWithSlugs, rehypeStreamFresh(() => splitRef.current)] as typeof REMARK_BASE;
+  }, [baseWithSlugs, active]);
 
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
@@ -369,6 +375,8 @@ export const RichMarkdown = memo(function RichMarkdown({
   }
   const components = useMemo<Components>(() => ({
     code: Code, img: ChatImage, pre: CodeBlock,
+    // An element of its own, made by `rehypeSessionSlugs`.
+    ...({ [SLUG_TAG]: ({ children }: { children?: ReactNode }) => <SessionLink slug={plain(children)} /> } as Components),
     a: ({href = "", children}) => {
       if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
       // The app window opens no new windows by itself, so target="_blank" alone does nothing there.

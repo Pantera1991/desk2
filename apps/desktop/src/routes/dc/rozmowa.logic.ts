@@ -7,6 +7,7 @@ import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
 import type { ConversationState, DayGroup } from "@/lib/conversationList";
+import { wakesText } from "@/lib/background";
 import { treeStatusMeta } from "./sessions.logic";
 
 export type RzConversation = LooseRow & ConversationState & { time: string; group: DayGroup };
@@ -74,7 +75,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const savedIds = new Set(saved.map((p) => p.id));
     const state = (r?: ConversationState) => {
       const meta = r?.status ? treeStatusMeta(r.status) : null;
-      return { status: r?.status ?? "", stateText: meta ? this.tr(meta.stateText) : "", icon: meta?.icon ?? "", unread: !!r?.unread };
+      return { status: r?.status ?? "", stateText: r?.wakesAt ? wakesText(r.wakesAt, (t) => this.tr(t)) : meta ? this.tr(meta.stateText) : "", icon: meta?.icon ?? "", unread: !!r?.unread };
     };
     // Saved conversations have their own place above. Temporary ones stay out of the search.
     const shown = rows.filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName));

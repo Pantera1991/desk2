@@ -109,7 +109,7 @@ fn a_reading_says_nothing_about_what_began_after_it() {
     let shell = Proc { id: Id { pid: 200, start: NOW + 2 }, ..p(200, 110, 200) };
     let left = Proc { id: Id { pid: 201, start: NOW + 3 }, ..p(201, 1, 200) };
     state.chats.push((Root { owner: "talk".into(), pid: 110, agent: Some(true), told: true }, agent.id));
-    state.hosts.insert(110, Host { owner: "talk".into(), group: 110, claude: true, told: true });
+    state.hosts.insert(110, Host { owner: "talk".into(), group: 110, claude: true, told: true, args: None });
     state.born(110, &shell, &read);
     state.look(&[], &table[..1], NOW, &read);
     assert!(state.hosts.contains_key(&110) && state.groups.contains_key(&200));
@@ -249,6 +249,27 @@ fn the_list_says_whose_agent_desk_sees() {
     assert!(Shells::is_row(&task.id) && !task.id.contains("200"), "the window never learns the number");
 }
 
+#[test]
+fn fork_before_exec_does_not_freeze_parent_shell_args_as_command() {
+    let mut state = State::default();
+    let host_args = vec!["/bin/bash".into(), "-c".into(), "set -m; read go".into()];
+    let child_args = vec!["/bin/sh".into(), "-c".into(), "sleep 10".into()];
+    let host = p(100, 1, 100);
+    let child = p(200, 100, 200);
+    state.hosts.insert(100, Host { owner: "test".into(), group: 100, claude: false, told: false, args: Some(host_args.clone()) });
+
+    // Between fork() and exec(), the child still carries the host's shell arguments with stdin already /dev/null.
+    state.caught(&Caught { parent: Some(100), p: child, args: Some(host_args), fed: false });
+    assert!(!state.groups[&200].known);
+    assert_eq!(state.groups[&200].command, None);
+
+    // Once NOTE_EXEC fires with the real command, the group becomes known with the real command.
+    state.caught(&Caught { parent: None, p: child, args: Some(child_args), fed: false });
+    assert!(state.groups[&200].known);
+    assert_eq!(state.groups[&200].command.as_deref(), Some("sleep 10"));
+    let _ = host;
+}
+
 /// Real processes, all started here: an "agent" that starts commands in groups of their own.
 #[cfg(target_os = "macos")]
 #[test]
@@ -257,12 +278,17 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
     use std::process::{Command, Stdio};
     // Another run of this test has other numbers, so neither touches the other.
     let tag = format!(".{}", std::process::id());
-    let script = r#"set -m; read go
+    let gate_dir = tempfile::tempdir().unwrap();
+    let gate = gate_dir.path().join("release");
+    let script = format!(
+        r#"set -m; read go
         /bin/sh -c 'sleep 7300; true' </dev/null &
-        /bin/sh -c 'sleep 7301 & sleep 7302 & sleep 0.05' </dev/null &
+        /bin/sh -c 'sleep 7301 & sleep 7302 & while [ ! -e "{}" ]; do sleep 0.02; done' </dev/null &
         /bin/sh -c 'trap "" TERM; sleep 7303; sleep 7304' </dev/null &
-        wait; read end"#;
-    let script = &[7300, 7301, 7302, 7303, 7304].iter().fold(script.to_string(), |script, n| script.replace(&n.to_string(), &format!("{n}{tag}")));
+        wait; read end"#,
+        gate.display()
+    );
+    let script = &[7300, 7301, 7302, 7303, 7304].iter().fold(script, |script, n| script.replace(&n.to_string(), &format!("{n}{tag}")));
     /// Also when the test fails, nothing of it stays.
     struct Tidy(String);
     impl Drop for Tidy {
@@ -273,7 +299,7 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
         }
     }
     let _tidy = Tidy(tag.clone());
-    let mut agent = Command::new("/bin/bash").args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut agent = Command::new("/bin/bash").args(["-c", &script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let pid = agent.id();
     let shells = Shells::default();
     let background = Background::default();
@@ -283,7 +309,7 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
     let wait = |what: &str, done: &dyn Fn(&State) -> bool| {
         let until = Instant::now() + Duration::from_secs(20);
         while !done(&shells.state()) {
-            assert!(Instant::now() < until, "{what}: {:?}", shells.state().rows);
+            assert!(Instant::now() < until, "{what}: groups={:?} rows={:?}", shells.state().groups, shells.state().rows);
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -298,8 +324,12 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
     // It lives for as long as its input is open.
     let mut input = agent.stdin.take().unwrap();
     input.write_all(b"go\n").unwrap();
-    wait("all of them", &|state| open(state).len() == 4);
-    assert_eq!(open(&shells.state()), ["sleep 7300; true", "sleep 7301", "sleep 7302", "trap \"\" TERM; sleep 7303; sleep 7304"]);
+    // Wait until all three shells have exec'd and been recognized before letting the second shell exit.
+    wait("all three shells recognized", &|state| state.groups.values().filter(|g| g.owner == "test" && g.known).count() == 3);
+    std::fs::write(&gate, b"go").unwrap();
+    let expected = ["sleep 7300; true", "sleep 7301", "sleep 7302", "trap \"\" TERM; sleep 7303; sleep 7304"];
+    wait("all of them", &|state| open(state) == expected);
+    assert_eq!(open(&shells.state()), expected);
 
     let (one, stubborn) = (key("7301"), key("7303"));
     let began = Instant::now();

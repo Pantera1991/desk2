@@ -29,8 +29,12 @@ export default defineConfig({
       },
     },
   },
-  // The window-theme test reads the mockup stylesheet as text.
-  test: { css: { include: [/desk-proto\.css/] } },
+  test: {
+    // The window-theme test reads the mockup stylesheet as text.
+    css: { include: [/desk-proto\.css/] },
+    // Newer Node has a localStorage of its own, empty without a file, which hides the one of the test page.
+    poolOptions: { forks: { execArgv: process.allowedNodeEnvironmentFlags.has("--experimental-webstorage") ? ["--no-experimental-webstorage"] : [] } },
+  },
   clearScreen: false,
   server: {
     port: 1420,

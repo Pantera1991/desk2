@@ -28,3 +28,13 @@ export function attachWebglRenderer<T extends WebglAddonLike>(
     return null;
   }
 }
+
+/**
+ * Whose WebGL context another terminal takes over: the hidden one that was shown longest ago.
+ * Undefined while there is room, null when every context is on the screen.
+ */
+export function webglToFree<T extends { webgl: unknown; host: unknown; shownAt: number }>(all: T[], max: number): T | null | undefined {
+  const holding = all.filter((t) => t.webgl);
+  if (holding.length < max) return undefined;
+  return holding.filter((t) => !t.host).sort((a, b) => a.shownAt - b.shownAt)[0] ?? null;
+}

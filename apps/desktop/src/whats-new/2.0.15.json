@@ -1,0 +1,181 @@
+{
+  "top": [
+    {
+      "show": "boty",
+      "pl": {
+        "title": "Bot budzi się, gdy coś się stanie",
+        "text": "Bot może ruszyć, gdy do folderu trafi plik, na GitHubie pojawi się nowy kod albo ktoś wywoła webhook. Dopóki nic się nie dzieje, nie zużywa limitu.",
+        "limit": "Najwyżej 10 pobudek dziennie, możesz wybrać 5 albo 20. Ustawiaj to tylko dla folderów, do których sam wkładasz pliki."
+      },
+      "en": {
+        "title": "A bot wakes up when something happens",
+        "text": "A bot can start when a file comes to a folder, new code appears on GitHub or a webhook is called. While nothing happens, it uses no limit.",
+        "limit": "At most 10 wakings a day, or 5 or 20 if you choose so. Set it only for folders where you alone put files."
+      }
+    },
+    {
+      "show": "przegladarka",
+      "pl": {
+        "title": "Rozszerzenia w przeglądarce, na przykład Bitwarden",
+        "text": "Przycisk „Rozszerzenia” pokazuje te, które masz już na Macu z innymi aplikacjami. Każda sesja ma też własne karty, a logowania zostają wspólne.",
+        "limit": "Rozszerzenia działają od macOS 15.4, bez Touch ID. Strony otwarte przez agentów ich nie mają, dopóki tego nie włączysz."
+      },
+      "en": {
+        "title": "Extensions in the browser, for example Bitwarden",
+        "text": "The “Extensions” button shows those that came with other apps on your Mac. Each session also has its own tabs, while sign-ins stay shared.",
+        "limit": "Extensions work from macOS 15.4, without Touch ID. Pages opened by agents have none until you turn that on."
+      }
+    },
+    {
+      "icon": "shield",
+      "show": "sesje",
+      "pl": {
+        "title": "„Gotowe” z dowodem",
+        "text": "Gdy agent kończy pracę, Desk sam uruchamia testy projektu na jego kodzie i pokazuje wynik. Agent nie może go zmienić.",
+        "limit": "Testy zatwierdzasz raz dla każdego projektu. Gdy projekt ich nie ma, Desk mówi to wprost."
+      },
+      "en": {
+        "title": "“Done” with proof",
+        "text": "When an agent finishes, Desk itself runs the tests of the project on its code and shows the result. The agent cannot change it.",
+        "limit": "You confirm the tests once for each project. When a project has none, Desk says so."
+      }
+    },
+    {
+      "show": "konta",
+      "pl": {
+        "title": "Widać, na ile starczy limit",
+        "text": "„Konta i limity” pokazuje, jak szybko zużywasz limit, kiedy się skończy i ile dziennie możesz zużyć, żeby starczyło do odnowienia.",
+        "limit": "Prognoza tygodnia pojawia się trzy godziny po odnowieniu limitu."
+      },
+      "en": {
+        "title": "See how long a limit will last",
+        "text": "“Accounts and limits” shows how fast you use a limit, when it runs out and how much a day you can use to last until the reset.",
+        "limit": "The forecast for a week appears three hours after the reset."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Widać każde polecenie działające w tle",
+        "text": "Lista „W tle” pokazuje teraz też polecenia z terminali i to, co agent zostawił włączone po skończonej pracy. Każde rozpoznane zatrzymasz osobno.",
+        "limit": "Polecenia z terminali tylko na Macu. To, czego Desk nie umie przypisać do sesji, widać bez przycisku „Zatrzymaj”."
+      },
+      "en": {
+        "title": "See every command that runs in the background",
+        "text": "“In background” now also shows commands from terminals and what an agent left running after its work. You can stop each recognized one separately.",
+        "limit": "Commands from terminals only on a Mac. What Desk cannot tie to a session is shown without “Stop”."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Przełączanie sesji bez zacięć",
+        "text": "Zmiana i zamykanie terminala nie zatrzymują już okna, a ⌘1–9 od razu pokazuje wybraną sesję."
+      },
+      "en": {
+        "title": "Switching sessions without freezes",
+        "text": "Changing or closing a terminal no longer holds up the window, and ⌘1–9 shows the chosen session at once."
+      }
+    },
+    {
+      "icon": "smooth",
+      "pl": {
+        "title": "Ekran na żywo rzadziej czeka na model",
+        "text": "Desk zaczyna kolejne kroki, gdy odpowiedź jeszcze przychodzi, i po każdym sprawdza, co się stało. Gdy ruszysz myszą, od razu ją oddaje."
+      },
+      "en": {
+        "title": "Live screen waits for the model less often",
+        "text": "Desk starts the next steps while the answer still comes, and checks what happened after each. When you move the mouse, it lets go at once."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Płynniejsza rozmowa",
+        "text": "Nowe słowa pojawiają się łagodnie i nie przesuwają tego, co czytasz. Animacje znikają, gdy w systemie masz włączone ograniczenie ruchu."
+      },
+      "en": {
+        "title": "A smoother chat",
+        "text": "New words appear softly and do not move what you read. There are no animations when reduced motion is on in the system."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Rozmowa głosowa bez pikania",
+        "text": "Mikrofon jest cały czas otwarty, możesz wejść Deskowi w słowo, a głos z komputera słychać w słuchawce telefonu.",
+        "limit": "Potrzebny jest nowy Desk na komputerze z głosem Reverb i modelem rozpoznawania mowy. Bez nich mówi głos telefonu. Gdy w Desku dyktujesz przez Codex, dźwięk rozmowy trafia do OpenAI."
+      },
+      "en": {
+        "title": "Voice calls without beeps",
+        "text": "The microphone stays open, you can interrupt Desk, and the voice from the computer plays in the earpiece of the phone.",
+        "limit": "Needs the new Desk on the computer with the Reverb voice and a speech recognition model. Without them the voice of the phone speaks. When you dictate in Desk with Codex, the sound of the call goes to OpenAI."
+      }
+    },
+    {
+      "pl": {
+        "title": "Desk nie słyszy już sam siebie",
+        "text": "W „Mów do Desk” głos z głośnika nie przerywa odpowiedzi i nie wraca jako Twoje pytanie."
+      },
+      "en": {
+        "title": "Desk no longer hears itself",
+        "text": "In “Talk to Desk” the voice from the loudspeaker does not interrupt the answer or come back as your question."
+      }
+    },
+    {
+      "pl": {
+        "title": "Cały raport bota od razu w rozmowie",
+        "text": "Nie trzeba już otwierać osobnego widoku, żeby przeczytać wynik pracy bota."
+      },
+      "en": {
+        "title": "The whole report of a bot right in the conversation",
+        "text": "There is no separate view to open any more to read what a bot found."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Zmiana: ⌘Enter w czacie zaczyna nową linię, tak jak Shift+Enter. Wiadomość wysyła sam Enter.",
+      "en": "Change: ⌘Enter in a chat starts a new line, like Shift+Enter. Enter alone sends the message."
+    },
+    {
+      "pl": "Zmiana: ⌘Q usypia wybraną sesję, zamiast ją zamykać. Rozmowa zostaje na liście.",
+      "en": "Change: ⌘Q puts the selected session to sleep instead of closing it. The conversation stays on the list."
+    },
+    {
+      "pl": "Zmiana: „+” przy projekcie ma trzy pozycje: czat, czat w terminalu i zwykły terminal.",
+      "en": "Change: “+” of a project has three choices: a chat, a chat in a terminal and a plain terminal."
+    },
+    {
+      "pl": "Hamulec bezpieczeństwa rozpoznaje więcej sposobów zapisania groźnego polecenia.",
+      "en": "The safety brake recognizes more ways to write a dangerous command."
+    },
+    {
+      "pl": "Limity Codexa odświeżają się same co kilka minut, także gdy odnowią się wcześniej.",
+      "en": "The limits of Codex refresh by themselves every few minutes, also when they reset early."
+    },
+    {
+      "pl": "Logowania w przeglądarce Deska zostają po ponownym uruchomieniu.",
+      "en": "Sign-ins in the browser of Desk stay after a restart."
+    },
+    {
+      "pl": "⌘A, ⌘C i ⌘V działają na stronach w przeglądarce, a ⌘A zaznacza też całą rozmowę.",
+      "en": "⌘A, ⌘C and ⌘V work on pages in the browser, and ⌘A also selects a whole conversation."
+    },
+    {
+      "pl": "Kierownik nie budzi się, gdy zlecona sesja tylko czeka na testy.",
+      "en": "The Manager is not woken while a session it opened only waits for tests."
+    },
+    {
+      "pl": "Blade napisy są czytelne we wszystkich motywach.",
+      "en": "Pale labels can be read in all themes."
+    },
+    {
+      "pl": "Ukryty Chrome dla agentów nie zostawia już na Macu kopii programu.",
+      "en": "The hidden Chrome for agents no longer leaves copies of the program on the Mac."
+    }
+  ]
+}

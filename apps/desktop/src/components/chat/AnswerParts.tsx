@@ -6,11 +6,13 @@ import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPa
 import { hasCssTransition, MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
 import type { Block, CompactionBlock, ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
+import { splitSlugs } from "@/lib/sessionLinks";
 import { tokenCount } from "@/lib/contextReport";
 import { usePrefs } from "@/state/prefs";
 import { Counts, DiffLine, FileName } from "./DiffLines";
 import { Chevron, D, Icon } from "./icons";
 import { RichMarkdown } from "./RichMarkdown";
+import { MentionedAt, SlugText } from "./SessionLink";
 import "./parts.css";
 
 /** What Claude says when there is nothing to condense yet. */
@@ -30,6 +32,8 @@ interface AnswerProps {
   /** The answer only repeats its error. */
   noText?: boolean;
   nested?: boolean;
+  /** When the answer was written, for the sessions it names; absent while it is written. */
+  at?: number;
 }
 
 type Tr = (text: string) => string;
@@ -135,15 +139,31 @@ function useOpen(start: boolean): [boolean, () => void] {
   return [open, () => choose(!open)];
 }
 
+/** The name of a row for the button that opens it, when the row holds a link to a session; else undefined. */
+const linkedName = (text: string) => (splitSlugs(text).some((part) => part.slug) ? text : undefined);
+
+/** A row that opens. A link cannot be inside a button: a row with one (`name`) has its button laid under it. */
+function Toggle({ className, name, open, toggle, children }: { className: string; name?: string; open: boolean; toggle: () => void; children: ReactNode }) {
+  if (!name) return <button type="button" className={className} aria-expanded={open} onClick={toggle}>{children}</button>;
+  return (
+    <div className={`${className} cx-linked`} data-open={open || undefined}>
+      <button type="button" className="cx-over" aria-label={name} aria-expanded={open} onClick={toggle} />
+      {children}
+    </div>
+  );
+}
+
 /** A card whose head opens what is under it; without that it is only a line. */
 function Card({
   head,
+  name,
   open: start = false,
   animateFold = true,
   enter = false,
   children,
 }: {
   head: ReactNode;
+  name?: string;
   open?: boolean;
   animateFold?: boolean;
   enter?: boolean;
@@ -154,7 +174,7 @@ function Card({
   if (!children) return <div className={cls}><div className="cx-head">{head}</div></div>;
   return (
     <div className={cls}>
-      <button type="button" className="cx-head" aria-expanded={open} onClick={toggle}>{head}<Chevron /></button>
+      <Toggle className="cx-head" name={name} open={open} toggle={toggle}>{head}<Chevron /></Toggle>
       <Fold open={open} animate={animateFold}>{children}</Fold>
     </div>
   );
@@ -165,6 +185,7 @@ function Line({
   icon,
   iconNode,
   text,
+  name,
   end,
   open: start = false,
   animateFold = true,
@@ -174,6 +195,7 @@ function Line({
   icon: string;
   iconNode?: ReactNode;
   text: ReactNode;
+  name?: string;
   end?: ReactNode;
   open?: boolean;
   animateFold?: boolean;
@@ -186,7 +208,7 @@ function Line({
   return (
     <div className={cls}>
       {children
-        ? <button type="button" className="cx-step" aria-expanded={open} onClick={toggle}>{body}<Chevron size={13} /></button>
+        ? <Toggle className="cx-step" name={name} open={open} toggle={toggle}>{body}<Chevron size={13} /></Toggle>
         : <div className="cx-step">{body}</div>}
       {children && <Fold open={open} animate={animateFold}><div className="cx-inner">{children}</div></Fold>}
     </div>
@@ -237,10 +259,11 @@ function State({ status, tr, time, motionActive, wasRunning = false }: { status:
   );
 }
 
+/** What a step was about; a step about a session names it with a link. */
 const StepText = ({ step, shimmer = false }: { step: QuietStep; shimmer?: boolean }) => (
   <>
     <span className="cx-verb">{shimmer ? <ShimmerLabel text={step.verb} active /> : step.verb}</span>
-    {step.what && <span className="cx-what" title={step.what}>{step.what}</span>}
+    {step.what && <span className="cx-what" title={step.what}>{step.kind === "session" ? <SlugText text={step.what} /> : step.what}</span>}
   </>
 );
 
@@ -282,6 +305,7 @@ function Quiet({
       <Line
         icon={icon}
         text={<StepText step={first} shimmer={shimmer} />}
+        name={first.kind === "session" ? linkedName(`${first.verb} ${first.what}`) : undefined}
         end={first.kind !== "denied" && <State status={first.status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />}
         animateFold={motionActive}
         enter={enter}
@@ -290,6 +314,7 @@ function Quiet({
       </Line>
     );
   }
+  const about = steps.some((step) => step.kind === "session");
   const activeStep = running ? steps.findLast((s) => s.status === "running") : undefined;
   const liveIcon = motionActive && (running || (everRanRef.current && failed === 0))
     ? <StepStateIcon status={running ? "running" : "ok"} wasRunning={everRanRef.current} />
@@ -298,7 +323,8 @@ function Quiet({
     <Line
       icon={icon}
       iconNode={liveIcon}
-      text={shimmer ? <ShimmerLabel text={line} active /> : <span>{line}</span>}
+      text={about ? <span><SlugText text={line} /></span> : shimmer ? <ShimmerLabel text={line} active /> : <span>{line}</span>}
+      name={about ? linkedName(line) : undefined}
       end={<>{failed > 0 && <span className="cx-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}{running && !motionActive && <Dots />}</>}
       animateFold={motionActive}
       enter={enter}
@@ -445,13 +471,13 @@ function Peer({ part, root, tr, motionActive, enter }: { part: Extract<AnswerPar
     <>
       <Icon d={D.peer} />
       <span className="muted">{sent ? tr("Do:") : tr("Od:")}</span>
-      <span className="cx-name" title={who}>{who}</span>
+      <span className="cx-name" title={who}><SlugText text={who} /></span>
       <span className="grow" />
       <State status={status} tr={tr} motionActive={motionActive} />
     </>
   );
   return (
-    <Card head={head} open animateFold={motionActive} enter={enter}>
+    <Card head={head} name={linkedName(`${sent ? tr("Do:") : tr("Od:")} ${who}`)} open animateFold={motionActive} enter={enter}>
       <div className="cx-agent">
         <div className="say"><RichMarkdown text={part.text} root={root} /></div>
         {output.trim() && <pre className="cx-out">{output}</pre>}
@@ -559,7 +585,7 @@ function activeShimmerKey(parts: AnswerPart[], running: boolean, motionActive: b
 }
 
 /** What the agent said and did, in the order in which it happened. */
-export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested }: AnswerProps) {
+export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at }: AnswerProps) {
   const tr = useTr();
   const { lang } = usePrefs();
   const motionActive = useChatMotionActive(chatId);
@@ -626,5 +652,7 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
     }
   };
   // The key of a part stays, so that what is open stays open while the answer grows.
-  return <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>;
+  const shown = <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>;
+  // The steps of a sub-agent are of the time of the whole answer.
+  return nested ? shown : <MentionedAt.Provider value={at ?? Number.POSITIVE_INFINITY}>{shown}</MentionedAt.Provider>;
 });

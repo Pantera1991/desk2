@@ -6,13 +6,13 @@
 //! The same code runs on macOS/Linux (portable-pty), so it is tested there.
 
 use crate::tmux::SessionInfo;
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Output kept per session for a tile that attaches later.
 const SCROLLBACK: usize = 2 * 1024 * 1024;
@@ -29,14 +29,39 @@ struct Shared {
 
 struct Session {
     info: SessionInfo,
-    file_panel_base: Option<String>,
+    /// Not there yet: git still reads the folder of a plain shell.
+    file_panel_base: OnceLock<Option<String>>,
     /// Taken (closing the pseudo console) when the process exits: on Windows
     /// the output pipe only ends then.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     writer: Mutex<Option<Box<dyn Write + Send>>>,
+    /// Only the thread that watches the process waits for it: ending one may take a while,
+    /// and nothing else may stand still for that.
     child: Mutex<Box<dyn Child + Send + Sync>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    pid: Option<u32>,
+    /// Asked to end; wakes the thread that watches.
+    ending: (Mutex<bool>, Condvar),
+    /// Set once the child process has exited and the watcher cleaned up.
+    exited: AtomicBool,
     shared: Mutex<Shared>,
 }
+
+impl Session {
+    fn end(&self) -> Result<(), String> {
+        let sent = self.killer.lock().unwrap().kill().map_err(|e| e.to_string());
+        // On Windows the killer of portable-pty 0.9 ends the process, but its answer is the wrong way round: an
+        // error (whichever the thread had last) when it worked, Ok when it did not. The thread that watches sees
+        // whether the process is gone, and tries again after GRACE when it is not.
+        let sent = if cfg!(windows) { Ok(()) } else { sent };
+        *self.ending.0.lock().unwrap() = true;
+        self.ending.1.notify_all();
+        sent
+    }
+}
+
+/// How long a process may take to end by itself before it is made to.
+const GRACE: Duration = Duration::from_millis(250);
 
 pub struct Native {
     sessions: Arc<Mutex<HashMap<String, Arc<Session>>>>,
@@ -84,7 +109,7 @@ impl Native {
     /// The first process of every session.
     pub fn pids(&self) -> Vec<(String, u32)> {
         let sessions = self.sessions.lock().unwrap();
-        sessions.iter().filter_map(|(slug, s)| Some((slug.clone(), s.child.lock().unwrap().process_id()?))).collect()
+        sessions.iter().filter_map(|(slug, s)| Some((slug.clone(), s.pid?))).collect()
     }
 
     pub fn has(&self, slug: &str) -> bool {
@@ -92,7 +117,7 @@ impl Native {
     }
 
     pub fn file_panel_base(&self, slug: &str) -> Option<String> {
-        self.sessions.lock().unwrap().get(slug)?.file_panel_base.clone()
+        self.sessions.lock().unwrap().get(slug)?.file_panel_base.get()?.clone()
     }
 
     /// Start `argv` in `cwd` as session `slug`.
@@ -123,7 +148,12 @@ impl Native {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let file_panel_base = crate::file_panel::Baseline::capture(cwd);
+        // An agent may write at once, so the state before it comes first. A shell waits for the person.
+        let plain = agent == "shell" && args.iter().all(|a| matches!(a.as_str(), "-l" | "-i" | "-li" | "-il"));
+        let file_panel_base = OnceLock::new();
+        if !plain {
+            let _ = file_panel_base.set(crate::file_panel::Baseline::capture(cwd));
+        }
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -139,7 +169,11 @@ impl Native {
             },
             master: Mutex::new(Some(pair.master)),
             writer: Mutex::new(Some(writer)),
+            killer: Mutex::new(child.clone_killer()),
+            pid: child.process_id(),
             child: Mutex::new(child),
+            ending: Default::default(),
+            exited: AtomicBool::new(false),
             shared: Mutex::new(Shared {
                 scrollback: Vec::new(),
                 sinks: HashMap::new(),
@@ -149,6 +183,12 @@ impl Native {
             .lock()
             .unwrap()
             .insert(slug.to_string(), session.clone());
+
+        if plain {
+            let session = session.clone();
+            let cwd = cwd.to_path_buf();
+            std::thread::spawn(move || session.file_panel_base.set(crate::file_panel::Baseline::capture(&cwd)));
+        }
 
         let out = session.clone();
         std::thread::Builder::new()
@@ -190,17 +230,39 @@ impl Native {
         std::thread::Builder::new()
             .name(format!("session-wait-{slug}"))
             .spawn(move || {
+                let mut asked: Option<Instant> = None;
                 loop {
                     let exited = session.child.lock().unwrap().try_wait();
                     if !matches!(exited, Ok(None)) {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(250));
+                    if let Some(at) = asked {
+                        if at.elapsed() >= GRACE {
+                            let _ = session.child.lock().unwrap().kill();
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    let ending = session.ending.0.lock().unwrap();
+                    let (ending, _) = session.ending.1.wait_timeout_while(ending, Duration::from_millis(250), |on| !*on).unwrap();
+                    asked = ending.then(Instant::now);
                 }
-                std::thread::sleep(Duration::from_millis(150)); // last output
+                if asked.is_none() {
+                    std::thread::sleep(Duration::from_millis(150)); // last output
+                }
                 session.writer.lock().unwrap().take();
                 session.master.lock().unwrap().take();
-                sessions.lock().unwrap().remove(&slug);
+                let replaced = {
+                    let mut map = sessions.lock().unwrap();
+                    match map.get(&slug) {
+                        Some(cur) if Arc::ptr_eq(cur, &session) => {
+                            map.remove(&slug);
+                            false
+                        }
+                        Some(_) => true,
+                        None => false,
+                    }
+                };
                 let ids: Vec<u32> = session
                     .shared
                     .lock()
@@ -209,8 +271,16 @@ impl Native {
                     .drain()
                     .map(|(id, _)| id)
                     .collect();
-                viewers.lock().unwrap().retain(|_, s| *s != slug);
-                on_exit(&slug, ids);
+                {
+                    let mut map = viewers.lock().unwrap();
+                    for id in &ids {
+                        map.remove(id);
+                    }
+                }
+                session.exited.store(true, Ordering::Release);
+                if !replaced {
+                    on_exit(&slug, ids);
+                }
             })
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -221,16 +291,20 @@ impl Native {
             .sessions
             .lock()
             .unwrap()
-            .get(slug)
-            .cloned()
+            .remove(slug)
             .ok_or_else(|| format!("no session {slug}"))?;
-        s.child.lock().unwrap().kill().map_err(|e| e.to_string())
+        s.end()
     }
 
     pub fn kill_all(&self) {
-        let all: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
-        for s in all {
-            let _ = s.child.lock().unwrap().kill();
+        let all: Vec<Arc<Session>> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
+        for s in &all {
+            let _ = s.end();
+        }
+        // Desk is quitting: whoever does not listen is ended by its watcher before that.
+        let start = Instant::now();
+        while start.elapsed() < GRACE * 2 && all.iter().any(|s| !s.exited.load(Ordering::Acquire)) {
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -428,6 +502,96 @@ mod tests {
         assert_eq!((slug.as_str(), ids), ("s1", vec![b]));
         assert!(!n.has("s1"));
         assert!(n.attach("s1", 80, 24, Box::new(|_| true)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ending_sessions_makes_nobody_wait() {
+        let n = Native::new(Arc::new(|_, _| {}));
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |slug: &str, script: &str| {
+            let argv = ["/bin/sh", "-c", script].map(String::from);
+            n.start(slug, tmp.path(), &argv, &[], "claude", 0, "").unwrap();
+        };
+        let (tx, rx) = mpsc::channel();
+        start("deaf", "trap '' HUP; echo ready; while :; do sleep 1; done");
+        n.attach("deaf", 80, 24, sink(tx)).unwrap();
+        collect(&rx, "ready");
+        for i in 0..5 {
+            start(&format!("s{i}"), "sleep 60");
+        }
+        let at = Instant::now();
+        n.kill("deaf").unwrap();
+        for i in 0..5 {
+            n.kill(&format!("s{i}")).unwrap();
+            // What the rest of Desk asks all the time.
+            n.pids();
+        }
+        let took = at.elapsed();
+        assert!(took < Duration::from_millis(50), "{took:?}");
+        while !n.list().is_empty() {
+            assert!(at.elapsed() < Duration::from_secs(5), "still there: {:?}", n.list());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopening_during_grace_window_does_not_hit_or_kill_the_new_session() {
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let exit_tx = Mutex::new(exit_tx);
+        let n = Native::new(Arc::new(move |slug, ids| {
+            let _ = exit_tx.lock().unwrap().send((slug.to_string(), ids));
+        }));
+        let tmp = tempfile::tempdir().unwrap();
+        let deaf = ["/bin/sh", "-c", "trap '' HUP; echo old; while :; do sleep 1; done"].map(String::from);
+        n.start("reopen", tmp.path(), &deaf, &[], "claude", 0, "").unwrap();
+        let old_pid = n.pids().into_iter().find(|(s, _)| s == "reopen").unwrap().1;
+        let (tx, rx) = mpsc::channel();
+        n.attach("reopen", 80, 24, sink(tx)).unwrap();
+        collect(&rx, "old");
+
+        // Kill detaches the dying session immediately so a quick reopen starts a fresh process.
+        n.kill("reopen").unwrap();
+        assert!(!n.has("reopen"));
+        let fresh = ["/bin/sh", "-c", "echo fresh; cat"].map(String::from);
+        n.start("reopen", tmp.path(), &fresh, &[], "claude", 0, "").unwrap();
+        let (tx2, rx2) = mpsc::channel();
+        let viewer = n.attach("reopen", 80, 24, sink(tx2)).unwrap();
+        collect(&rx2, "fresh");
+
+        // Wait until the old process has actually been reaped by its watcher after GRACE.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(old_pid as libc::pid_t, 0) } == 0 {
+            assert!(Instant::now() < deadline, "old process {old_pid} never exited");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // The new session and its viewer must remain alive and never receive the old session's on_exit.
+        assert!(n.has("reopen"));
+        assert!(exit_rx.try_recv().is_err(), "replaced session must not fire on_exit for the new slug");
+        n.write(viewer, b"still-alive\n").unwrap();
+        collect(&rx2, "still-alive");
+        n.kill_all();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_plain_shell_gets_its_file_state_after_it_started() {
+        let n = Native::new(Arc::new(|_, _| {}));
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(tmp.path())
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        n.start("sh", tmp.path(), &["/bin/sh".into(), "-l".into()], &[], "shell", 0, "").unwrap();
+        let at = Instant::now();
+        while n.file_panel_base("sh").is_none() {
+            assert!(at.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        n.kill_all();
+        assert!(!n.has("sh"));
     }
 
     #[test]

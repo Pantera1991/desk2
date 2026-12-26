@@ -27,7 +27,7 @@ const SAME = new Set([
   "deploy", "localhost:5173", "nginx", "pmset disablesleep", "pnpm test auth", "src/oauth.ts", "wt/oauth-fix", "~/.claude", "~/.claude/projects", "~/.ssh/id_ed25519", "~/acme-crm",
   "/etc/sudoers.d/desk-pmset", "/login", "/srv/app", "└ Read 84 lines", "◉ Read", "✓ oauth.callback.test.ts", "✓ oauth.session.test.ts", "* main", "## main...origin/main",
   "$ git branch", "$ git diff --stat", "$ git status -sb", "$ pnpm test oauth",
-"2-digit", "normal", "Ctrl+G", "Cron:", "SOUL.md", "MEMORY.md", "rozmowa/CLAUDE.md", "/webhook", "src/**/*.ts", "high / max"]);
+"2-digit", "normal", "Cron:", "SOUL.md", "MEMORY.md", "rozmowa/CLAUDE.md", "/webhook", "src/**/*.ts", "high / max"]);
 
 /** The phrases of a template as the renderer hands them to the translator. */
 function phrases(nodes: DcNode[], out: string[] = []): string[] {

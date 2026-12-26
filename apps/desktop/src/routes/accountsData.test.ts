@@ -45,7 +45,7 @@ describe("real account data", () => {
   it("uses only the selected account's five-hour observations with daily maxima", () => {
     const date=new Date(2026,11,14,12), recordedAt=date.getTime()/1000;
     const one={accountId:"a",agent:"codex",recordedAt,label:"5h",usedPercent:20,resetsAt:recordedAt+100};
-    const days=accountWeek([one,{...one,usedPercent:45},{...one,label:"7d",usedPercent:99},{...one,accountId:"b",usedPercent:90}],"a",date);
+    const days=accountWeek([one,{...one,usedPercent:45},{...one,label:"7d",usedPercent:99},{...one,group:"Gemini",usedPercent:98},{...one,accountId:"b",usedPercent:90}],"a",date);
     expect(days[0].value).toBe(45);
     expect(days.slice(1).every(d=>d.value===null)).toBe(true);
   });

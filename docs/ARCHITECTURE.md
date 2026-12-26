@@ -206,10 +206,16 @@ Zasady:
 - Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
 - Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
 - Polecenie, na które czeka odpowiedź, też jest na liście (`answer`), odkąd Claude o nim powie (`task_started` z `is_backgrounded: false`, po kilku sekundach). Znika razem z wynikiem, a gdy trafi do tła, zostaje jako zwykłe. Nikogo nie budzi, więc nie wstrzymuje ani uśpienia czatu, ani wiadomości do Kierownika.
+- Podagent, na którego czeka odpowiedź (`local_agent`), jest na liście na tych samych zasadach.
+- Podagent ma `model`: z własnych wiadomości (`parent_tool_use_id` i `message.model`) albo z `resolvedModel` w potwierdzeniu startu, a zanim przyjdą, z pola `model` wywołania `Agent`/`Task`. Wywołanie wiąże z podagentem dopiero `task_started`, bo dwa mogą mieć ten sam opis. Gdy nikt go nie podał, zostaje puste. `call` to identyfikator tego wywołania: po nim drzewo sesji znajduje model przy wierszu podagenta.
 - Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
+- Pobudka, którą agent sam sobie ustawił, daje napis „obudzi się o 20:05” (`wakes_at`). Desk czyta ją z wyników `ScheduleWakeup` (`scheduledFor`), `CronCreate` (`nextFireAt`) i `CronDelete`, bo czat nie ma hooka `Stop`; w terminalu podaje ją `session_crons` z tego hooka. Liczą się tylko jednorazowe: cykliczna nigdy się nie kończy. `ScheduleWakeup` jest zawsze jeden, nowy zastępuje stary.
+- Pobudka żyje w procesie agenta i nie wstrzymuje uśpienia. Po uśpieniu nie nadejdzie, więc napis znika. Claude po `--resume` odtwarza jednorazowy cron, ale nie `ScheduleWakeup`, i nie mówi o tym w strumieniu, więc Desk takiego crona już nie pokaże.
 - Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
 Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.
 W oknie: `src/lib/background.ts` i `src/components/BackgroundPanel.tsx` (przycisk w nagłówku kafelka, wiersz w drzewie sesji, licznik na pasku stanu). „?” zostaje tam, gdzie Desk nie czyta procesów (Linux, Windows, chmura) albo nie znalazł agenta w terminalu.
+Stan „pracuje w tle” to tylko wygląd (`lookOf` w `sessions.logic.ts`): `status` sesji zostaje `idle`, więc powiadomienia, usypianie i Kierownik działają bez zmian.
+Znak „droższy” (`src/lib/modelPrice.ts`, `src/components/PriceMark.tsx`) stawia sama cena z `modelBenchmarks.ts`: od 30 USD za 1 mln tokenów wyjścia, dla modeli każdego producenta. Bez znanej ceny nie ma znaku.
 
 **`shells/`** — Polecenia agentów rozpoznane w procesach tego Maca: w terminalach, u agentów, którzy nic o nich nie mówią, oraz to, co zostało po skończonym poleceniu (`serwer &`, `nohup`, demon). `table.rs` czyta system (`libproc`, `sysctl`, `kqueue`), bez uruchamiania `ps`; poza macOS nic nie widzi.
 Zasady:
@@ -240,10 +246,12 @@ Konto Claude Desk pyta co 5 minut.
 Funkcje: `usage`, `run_statusline`, `user_statusline`, `account_windows`, `claude_windows`, `codex_windows`.
 
 **`prompt_ai.rs`** — Ctrl+G w Claude Code przepisuje szkic polecenia.
+Skrót w Desku jest w Opcjach (`polish` w `keys.ts`, domyślnie ⌘G). W terminalu Desk zamienia go na Ctrl+G, a w rozmowie woła `chat_rewrite`.
 Zamiast edytora otwiera się serwer LLM zgodny z OpenAI.
 Ustawienia są w `PromptAi` z `layout.rs`.
 Funkcje: `install`, `run`, `save_vpn`, `vpn_endpoint`, `request_body`, `parse_reply`.
-Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
+Reguły (`DEFAULT_INSTRUCTIONS`, `EXAMPLES`) są te same co w klasycznym Desku: zadania mają szablon z celem, zgodami i stałym zakończeniem, a dalszy ciąg rozmowy, pytania i pomysły go nie mają.
+Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu: z katalogu tymczasowego albo z prywatnego `/tmp/claude-host-<uid>`. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
 
 **`wg_tunnel.rs`** — Tunel WireGuard wewnątrz procesu Deska.
 Nie rusza systemowego VPN.
@@ -453,8 +461,8 @@ Funkcja `check_password` sprawdza hasło.
 Używany tylko na Linux.
 
 **`mac_keys.rs`** — Klawisze ⌘Q i ⌘⇧Q na macOS.
-⌘Q zamyka kafelek.
-⌘⇧Q zabija sesję.
+⌘Q usypia sesję.
+⌘⇧Q pyta, czy sesję schować, uśpić czy zakończyć.
 Funkcja `install` łapie klawisze przed menu.
 Wysyła zdarzenie `shortcut` do okna `main`.
 Używany tylko na macOS.
@@ -566,6 +574,7 @@ Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_f
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
+Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
 Pola: pasy, autostart, foldery własne, agenci własni, komendy `run`, `PromptAi`.
 Funkcje: `load` i `save`.
 Domyślnie 4 pasy.
@@ -694,7 +703,8 @@ W `src/lib/` są też symulatory przeglądarkowe używane poza Tauri: `chatFixtu
 Zasady:
 - Zdarzenia z 4 sekund (`SETTLE_MS`) tworzą jedną wiadomość. Tuż przed wysłaniem Desk sprawdza tło podsesji, ich commity i limit konta Kierownika. Brak odpowiedzi w 10 sekund nie wstrzymuje wiadomości.
 - Czat z otwartym poleceniem w tle (`background_view`, przy zablokowanym Desku `background_busy`) liczy się jako pracujący, bo koniec polecenia sam obudzi agenta. Po 15 minutach od końca odpowiedzi (`QUIET_MS`), a najpóźniej po godzinie od pierwszego czekania na to polecenie (`LONGEST_MS`), wiadomość idzie z dopiskiem, co jeszcze działa. To samo polecenie drugi raz już nie wstrzymuje. Błąd i pytanie nie czekają.
-- Terminale, inni agenci i stan „W tle: ?” nie wstrzymują niczego.
+- Terminal z Claude mówi o swoim tle hookiem `Stop`: `background_tasks` z jego danych trafia do `SessionState.background` (`hooks.rs`), tylko to, co samo się kończy i budzi agenta (bez obserwacji trzymanych przez serwery MCP). Powiadomienie `idle_prompt` minutę później nie nadpisuje takiego zapisu w pliku stanu. Ten sam stan daje „pracuje w tle” w drzewie i w palecie. Zaplanowana pobudka (`session_crons`, trafia do `SessionState.wakesAt`) zmienia tylko napis i nie wstrzymuje wiadomości do Kierownika.
+- Inni agenci i stan „W tle: ?” nie wstrzymują niczego. Claude w terminalu wstrzymuje tak jak czat, tym, co podał jego hook `Stop` (niżej).
 - Są dwa liczniki, oba od ostatniego słowa właściciela: 5 wiadomości bez postępu (`MAX_ROUNDS`) i 30 w ogóle (`MAX_TOTAL`). Postęp to nowy commit w folderze podsesji albo zamknięta podsesja; przeniesienie na inne konto nim nie jest. Ostatnia wiadomość mówi, który licznik się skończył.
 - Liczniki wynikają z rozmowy Kierownika. Numer wiadomości stoi w jej treści, bo po restarcie wracają tylko najnowsze tury. Czas ostatniego postępu jest w `localStorage` (`desk.childProgress`).
 - Commity podaje `child_commits`: czas ostatniego commita z dziennika gita (`logs/HEAD`, `git::last_commit`), bez uruchamiania `git`. Pobranie cudzych zmian, zmiana gałęzi i `--amend` się nie liczą. Commit zrobiony w innym folderze niż folder podsesji nie jest widoczny.
