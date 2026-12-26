@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- "Accounts and limits" shows how fast the weekly limits and the limits of single models are used, and when they run out at this pace. There are three views, and Desk remembers the one you chose last:
+  - "Bars": a row for every limit with what is used, what will be used by the reset, how much of the week has passed, and how much a day you can use to last until then.
+  - "Chart": the readings of one account since the reset, with a dashed line of the forecast, for the week or for the 5 h window. Point at it to see the numbers of a moment.
+  - "Timeline": the limit that ends first, with the time left, and how long each limit lasts.
+  - The pace is the average since the last reset. In the first three hours of a week there is no forecast. Desk keeps the readings of model limits from this version on, so their line begins with the first one.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.

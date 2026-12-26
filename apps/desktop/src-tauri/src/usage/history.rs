@@ -14,6 +14,9 @@ pub struct Sample {
     pub label: String,
     pub used_percent: f64,
     pub resets_at: u64,
+    /// Set for the limit of one group of models, which is not the account's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 fn retained(sample: &Sample, now: u64) -> bool {
     sample.recorded_at <= now && now.saturating_sub(sample.recorded_at) <= RETENTION_SECONDS
@@ -39,12 +42,12 @@ pub fn record(support: &Path, usage: &[AccountUsage], now: u64) -> Result<(), St
     crate::accounts::with_store_lock(support, "usage-history.json", || {
         let mut samples = read(support, now)?;
         for account in usage {
-            // Limits of single models would pass for the account's own under the same label.
-            for window in account.windows.iter().filter(|w| w.group.is_none()) {
+            for window in &account.windows {
                 let sample = Sample { account_id: account.account_id.clone(), agent: account.agent.clone(),
-                    recorded_at: now, label: window.label.clone(), used_percent: window.used_percent, resets_at: window.resets_at };
+                    recorded_at: now, label: window.label.clone(), used_percent: window.used_percent, resets_at: window.resets_at,
+                    group: window.group.clone() };
                 if !retained(&sample, now) { continue; }
-                if let Some(old) = samples.iter_mut().rev().find(|s| s.account_id == sample.account_id && s.label == sample.label
+                if let Some(old) = samples.iter_mut().rev().find(|s| s.account_id == sample.account_id && s.label == sample.label && s.group == sample.group
                     && s.resets_at == sample.resets_at && s.recorded_at / BUCKET_SECONDS == now / BUCKET_SECONDS) {
                     old.used_percent = old.used_percent.max(sample.used_percent);
                     old.recorded_at = now;
@@ -78,6 +81,24 @@ mod tests {
         let persisted = read(dir.path(), now + RETENTION_SECONDS + 61).unwrap();
         assert_eq!(persisted.len(), 1);
         assert_eq!(persisted[0].used_percent, 12.);
+    }
+    #[test]
+    fn the_limit_of_a_model_is_kept_apart_from_the_accounts_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = 10_000_000;
+        let window = |label: &str, used_percent: f64, group: Option<&str>| crate::usage::Window {
+            label: label.into(), used_percent, resets_at: 20_000_000, group: group.map(Into::into) };
+        let usage = AccountUsage { account_id: "fixture".into(), agent: "claude".into(), windows: vec![
+            window("7d", 28., None), window("7d", 72., Some("Fable")), window("5h", 9., Some("Gemini"))] };
+        record(dir.path(), &[usage.clone()], now).unwrap();
+        record(dir.path(), &[usage], now + 60).unwrap();
+        let kept: Vec<_> = read(dir.path(), now + 60).unwrap().into_iter().map(|s| (s.used_percent, s.group)).collect();
+        assert_eq!(kept, [(28., None), (72., Some("Fable".to_string())), (9., Some("Gemini".to_string()))]);
+        // What an earlier version wrote has no group.
+        let old = r#"[{"accountId":"a","agent":"claude","recordedAt":10000000,"label":"7d","usedPercent":5.0,"resetsAt":20000000}]"#;
+        std::fs::write(dir.path().join("usage-history.json"), old).unwrap();
+        assert_eq!(read(dir.path(), now).unwrap()[0].group, None);
+        assert!(!serde_json::to_string(&read(dir.path(), now).unwrap()).unwrap().contains("group"));
     }
     #[test]
     fn history_does_not_invent_zeroes_or_accept_invalid_values() {
