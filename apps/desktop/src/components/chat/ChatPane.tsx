@@ -26,6 +26,7 @@ import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
+import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
 import { DiskPauseBar } from "./DiskPauseBar";
@@ -222,6 +223,7 @@ export function ChatPane({
       view,
       changesOpen,
       tile,
+      keys: layout?.keys,
       botAvatar,
       botName,
       actions: {
@@ -471,7 +473,9 @@ export function ChatPane({
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
-      <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
+      <SessionLinksProvider own={thread?.meta.tile}>
+        <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
+      </SessionLinksProvider>
     </ChatAppearance>
   );
 }

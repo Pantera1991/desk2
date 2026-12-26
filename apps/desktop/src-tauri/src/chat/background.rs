@@ -89,6 +89,10 @@ pub struct Task {
     pub(crate) unsure: bool,
     /// Nobody tells the agent that the person stopped it.
     pub(crate) deaf: bool,
+    /// The tool call that started it.
+    pub(crate) call: Option<String>,
+    /// Of a helper: its id, or the short name from its call. None: nobody has said it.
+    pub(crate) model: Option<String>,
 }
 
 impl Task {
@@ -119,6 +123,9 @@ struct Call {
     /// In the words of the agent, else the program alone.
     name: String,
     watch: bool,
+    /// It starts an agent, which has no command and may have a `model`.
+    helper: bool,
+    model: Option<String>,
     at: u64,
 }
 
@@ -138,8 +145,14 @@ struct Tasks {
 }
 
 /// A name also goes to the disk and to the agent, so it has no secret, and nothing of a command but its program.
-fn name_of(description: &Value) -> String {
+pub(crate) fn name_of(description: &Value) -> String {
     line(&json!(crate::automations::redact(description.as_str().unwrap_or_default())), 80)
+}
+
+/// The name of a model as somebody said it. "inherit" and what Claude writes by itself name none.
+fn model_name(said: &Value) -> Option<String> {
+    let name = said.as_str()?.trim();
+    (!name.is_empty() && name.len() <= 100 && name != "inherit" && !name.starts_with('<')).then(|| name.to_owned())
 }
 
 /// Empty when it is not surely a program: a part of a quoted text could be a secret.
@@ -168,7 +181,7 @@ impl Tasks {
         let said = line(description, 80);
         let start = said.trim_end_matches(['…', '.']);
         self.call_of(id).or_else(|| self.calls.iter().rev().find(|call| {
-            call.task.is_none() && !start.is_empty() && (call.name == name_of(description) || line(&json!(call.command), 80).starts_with(start))
+            !call.helper && call.task.is_none() && !start.is_empty() && (call.name == name_of(description) || line(&json!(call.command), 80).starts_with(start))
         }))
     }
 
@@ -190,7 +203,10 @@ impl Tasks {
                 task.answer = false;
                 continue;
             }
-            let call = self.call_for(id, &row["description"]);
+            // Two helpers can have the same words. Which call is whose comes a moment later, and until then its model is not known.
+            let call = if row["task_type"] == "local_agent" { self.call_of(id) } else { self.call_for(id, &row["description"]) };
+            // Woken up again, it is the same helper.
+            let before = at.map(|at| &self.list[at]);
             let command = call.map(|call| call.command.clone()).unwrap_or_default();
             let kind = match row["task_type"].as_str() {
                 Some("local_bash") if call.is_some_and(|call| call.watch) => Kind::Watch,
@@ -199,7 +215,7 @@ impl Tasks {
                 _ => Kind::Other,
             };
             // Without a description of the agent the CLI may give the command as one.
-            let name = call.map_or_else(|| name_of(&row["description"]), |call| call.name.clone());
+            let name = call.filter(|call| !call.helper).map_or_else(|| name_of(&row["description"]), |call| call.name.clone());
             let sure = call.is_some() || kind == Kind::Helper;
             let task = Task {
                 id: id.into(),
@@ -218,6 +234,8 @@ impl Tasks {
                 process: false,
                 unsure: false,
                 deaf: false,
+                call: call.map(|call| call.tool.clone()).or_else(|| before?.call.clone()),
+                model: call.and_then(|call| call.model.clone()).or_else(|| before?.model.clone()),
             };
             match at {
                 Some(at) => self.list[at] = task,
@@ -248,7 +266,7 @@ impl Tasks {
         }
     }
 
-    /// The answer waits for this command. The CLI says so after a few seconds, so a quick one is never here.
+    /// The answer waits for this command or helper. The CLI says so after a few seconds, so a quick one is never here.
     fn waits(&mut self, message: &Value, now: u64) {
         let (Some(id), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) else { return };
         let Some(call) = self.calls.iter().find(|call| call.tool == tool) else { return };
@@ -258,7 +276,7 @@ impl Tasks {
             run: message["run_id"].as_str().unwrap_or_default().into(),
             name: if call.name.is_empty() { id.into() } else { call.name.clone() },
             command: call.command.clone(),
-            kind: if call.watch { Kind::Watch } else { Kind::Command },
+            kind: if call.helper { Kind::Helper } else if call.watch { Kind::Watch } else { Kind::Command },
             since: call.at,
             until: None,
             stage: Stage::Running,
@@ -270,6 +288,8 @@ impl Tasks {
             process: false,
             unsure: false,
             deaf: false,
+            call: Some(tool.into()),
+            model: call.model.clone(),
         });
         self.list.iter_mut().filter(|task| task.id == id).for_each(|task| task.since = task.since.min(now));
     }
@@ -277,8 +297,7 @@ impl Tasks {
     /// The answer goes on. `tools`: the calls that have their result; None: all of them.
     fn answered(&mut self, tools: Option<&[Value]>, now: u64) {
         let ids: Vec<_> = self.list.iter().filter(|task| task.answer && task.stage.open()).filter(|task| tools.is_none_or(|tools| {
-            let tool = self.call_of(&task.id).map(|call| call.tool.as_str());
-            tools.iter().any(|part| part["tool_use_id"].as_str().is_some_and(|id| Some(id) == tool))
+            tools.iter().any(|part| part["tool_use_id"].as_str().is_some_and(|id| Some(id) == task.call.as_deref()))
         })).map(|task| task.id.clone()).collect();
         for id in ids {
             self.end(&id, Stage::Ended, now);
@@ -295,6 +314,11 @@ impl Tasks {
         let Some(call) = self.calls.iter_mut().find(|call| call.tool == tool) else { return };
         call.task = Some(id.into());
         let Some(task) = self.list.iter_mut().find(|task| task.id == id) else { return };
+        task.call = Some(tool.into());
+        if task.kind == Kind::Helper {
+            task.model = call.model.clone().or(task.model.take());
+            return;
+        }
         if task.command.is_empty() {
             task.command = call.command.clone();
         }
@@ -307,22 +331,38 @@ impl Tasks {
         }
     }
 
+    /// The helper itself, or the start of it, tells its model. That is more certain than what the call asked for.
+    fn works_on(&mut self, tool: &Value, model: &Value) {
+        let (Some(tool), Some(model)) = (tool.as_str(), model_name(model)) else { return };
+        for call in self.calls.iter_mut().filter(|call| call.helper && call.tool == tool) {
+            call.model = Some(model.clone());
+        }
+        for task in self.list.iter_mut().filter(|task| task.kind == Kind::Helper && task.call.as_deref() == Some(tool)) {
+            task.model = Some(model.clone());
+        }
+    }
+
     fn hear(&mut self, message: &Value, now: u64) {
         match (message["type"].as_str(), message["subtype"].as_str()) {
             (Some("assistant"), _) => {
+                self.works_on(&message["parent_tool_use_id"], &message["message"]["model"]);
                 for part in message["message"]["content"].as_array().into_iter().flatten() {
                     let watch = part["name"] == "Monitor";
-                    if part["type"] != "tool_use" || !(watch || part["name"] == "Bash") { continue; }
-                    let (Some(tool), Some(command)) = (part["id"].as_str(), part["input"]["command"].as_str()) else { continue };
+                    let helper = part["name"] == "Agent" || part["name"] == "Task";
+                    if part["type"] != "tool_use" || !(watch || helper || part["name"] == "Bash") { continue; }
+                    let command = if helper { Some("") } else { part["input"]["command"].as_str() };
+                    let (Some(tool), Some(command)) = (part["id"].as_str(), command) else { continue };
                     if self.calls.len() >= CALLS {
                         self.calls.pop_front();
                     }
                     let name = Some(name_of(&part["input"]["description"])).filter(|name| !name.is_empty()).unwrap_or_else(|| program(command));
-                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), name, watch, at: now });
+                    self.calls.push_back(Call { tool: tool.into(), task: None, command: command.trim().chars().take(2000).collect(), name, watch, helper,
+                        model: model_name(&part["input"]["model"]).filter(|_| helper), at: now });
                 }
             }
             (Some("result"), _) => self.answered(None, now),
             (Some("user"), _) => {
+                self.works_on(&message["message"]["content"][0]["tool_use_id"], &message["tool_use_result"]["resolvedModel"]);
                 let Some(id) = message["tool_use_result"]["backgroundTaskId"].as_str() else {
                     return self.answered(Some(message["message"]["content"].as_array().map_or(&[], Vec::as_slice)), now);
                 };
@@ -342,7 +382,7 @@ impl Tasks {
                 let Some(id) = message["task_id"].as_str() else { return };
                 if subtype == "task_started" {
                     self.started(message["tool_use_id"].as_str().unwrap_or_default(), id);
-                    if message["is_backgrounded"] == false && message["task_type"] == "local_bash" {
+                    if message["is_backgrounded"] == false && (message["task_type"] == "local_bash" || message["task_type"] == "local_agent") {
                         self.waits(message, now);
                     }
                     return;
@@ -468,12 +508,15 @@ impl Background {
 
     /// A line of the CLI. It is only read: the chat takes the same line for itself.
     fn see(&self, chat: &str, text: &str) {
+        let stream_event = text.contains(r#""type":"stream_event""#);
         let news = ["background_tasks_changed", "task_started", "task_updated", "task_notification", "backgroundTaskId"].iter().any(|sign| text.contains(sign));
-        let call = text.contains("tool_use") && text.contains("command") && !text.contains("stream_event");
-        let answer = !news && !call && !text.contains("stream_event") && (text.contains("tool_result") || text.contains(r#""type":"result""#));
-        if !news && !call && !answer { return; }
+        let call = !stream_event && text.contains("tool_use") && ["command", r#""name":"Agent""#, r#""name":"Task""#].iter().any(|sign| text.contains(sign));
+        // A word of a helper, or its start: both name its model.
+        let model = !stream_event && (text.contains("resolvedModel") || (text.contains(r#""parent_tool_use_id":""#) && text.contains(r#""type":"assistant""#)));
+        let answer = !stream_event && !news && !call && (text.contains("tool_result") || text.contains(r#""type":"result""#));
+        if !news && !call && !answer && !model { return; }
         // A result can be long, and mostly nothing waits for it here.
-        if answer && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
+        if answer && !model && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
         let Ok(message) = serde_json::from_str(text) else { return };
         let mut store = self.store();
         let tasks = store.of(chat);
@@ -910,6 +953,29 @@ mod tests {
         assert_eq!(all.busy(), ["a"]);
     }
 
+    /// A session that was reported as finished while its build still worked: its call and ids, in the lines that
+    /// Claude Code 2.1.358 sends.
+    #[test]
+    fn a_build_left_in_the_background_still_works_after_the_answer_has_ended() {
+        let all = Background::default();
+        let chat = tile("desk2-claude3-6281feec");
+        let (tool, id, about) = ("toolu_01D7cLCNm6JUVWWFUuoHU8gk", "bprq4o185", "Build Desk Dev in release mode");
+        for line in [
+            described(tool, "Bash", "nice node scripts/tauri.mjs build --config src-tauri/tauri.dev.conf.json --bundles app", about),
+            changed(&[row(id, about, 1_000)]),
+            json!({"type": "system", "subtype": "task_started", "task_id": id, "run_id": format!("run-{id}"), "tool_use_id": tool, "description": about, "is_backgrounded": true, "task_type": "local_bash"}).to_string(),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool, "content": format!("Command running in background with ID: {id}.")}]}, "tool_use_result": {"stdout": "", "backgroundTaskId": id}}).to_string(),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Budowanie trwa w tle."}]}}).to_string(),
+            json!({"type": "result", "subtype": "success", "terminal_reason": "completed"}).to_string(),
+        ] {
+            all.see(&chat, &line);
+        }
+        let view = all.view();
+        let tasks: Vec<_> = view[0].tasks.iter().map(|t| (t.name.as_str(), t.kind, t.stage, t.answer, t.unsure)).collect();
+        assert_eq!(tasks, [(about, Kind::Command, Stage::Running, false, false)]);
+        assert_eq!((view[0].chat_id.as_str(), all.busy()), (chat.as_str(), vec![chat.clone()]));
+    }
+
     #[test]
     fn a_command_in_the_foreground_and_words_in_a_message_are_not_a_task() {
         let all = Background::default();
@@ -957,6 +1023,114 @@ mod tests {
         assert_eq!(all.view().len(), 2);
         all.see("b", &json!({"type": "result", "subtype": "error_during_execution"}).to_string());
         assert_eq!(all.view().len(), 1);
+    }
+
+    #[test]
+    fn payloads_mentioning_stream_event_are_not_dropped() {
+        let all = Background::default();
+        let waits = |id: &str, tool: &str, kind: &str| json!({"type": "system", "subtype": "task_started", "task_id": id, "run_id": format!("run-{id}"), "tool_use_id": tool, "is_backgrounded": false, "task_type": kind}).to_string();
+        // Command and tool_result mentioning `stream_event` must still be tracked and ended.
+        all.see("a", &described("t1", "Bash", "rg stream_event src/", "Search stream_event"));
+        all.see("a", &waits("b1", "t1", "local_bash"));
+        assert_eq!(all.view()[0].tasks[0].command, "rg stream_event src/");
+        all.see("a", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "found stream_event"}]}, "tool_use_result": {"stdout": "found stream_event"}}).to_string());
+        assert!(all.view().is_empty());
+        // Helper assistant message mentioning `stream_event` must still report its model.
+        all.see("a", &gives("t2", "Audit stream_event", None));
+        all.see("a", &waits("h1", "t2", "local_agent"));
+        all.see("a", &json!({"type": "assistant", "parent_tool_use_id": "t2", "message": {"model": "claude-sonnet-4-6", "content": [{"type": "text", "text": "Checking stream_event"}]}}).to_string());
+        assert_eq!(models(&all, "a"), [("h1".into(), Some("claude-sonnet-4-6".into()))]);
+    }
+
+    fn helper(id: &str, description: &str) -> Value {
+        json!({"task_id": id, "run_id": format!("run-{id}"), "task_type": "local_agent", "description": description, "start_time": 1})
+    }
+
+    /// The call that starts a helper, as Claude sends it.
+    fn gives(tool: &str, description: &str, model: Option<&str>) -> String {
+        let mut input = json!({"description": description, "prompt": "Read it all", "subagent_type": "Explore"});
+        if let Some(model) = model { input["model"] = json!(model); }
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"model": "claude-of-the-chat", "content": [{"type": "tool_use", "id": tool, "name": "Agent", "input": input}]}}).to_string()
+    }
+
+    /// A word of the helper itself.
+    fn says(tool: &str, model: &str) -> String {
+        json!({"type": "assistant", "parent_tool_use_id": tool, "message": {"model": model, "content": [{"type": "text", "text": "I read."}]}}).to_string()
+    }
+
+    fn models(all: &Background, chat: &str) -> Vec<(String, Option<String>)> {
+        let mut models: Vec<_> = all.view().into_iter().filter(|view| view.chat_id == chat).flat_map(|view| view.tasks).map(|task| (task.id, task.model)).collect();
+        models.sort();
+        models
+    }
+
+    #[test]
+    fn a_helper_has_the_model_of_its_call_until_it_names_its_own() {
+        let all = Background::default();
+        let model = |id: &str| models(&all, "a").into_iter().find(|(task, _)| task == id).unwrap().1;
+        all.see("a", &gives("t1", "Reads the docs", Some("opus")));
+        all.see("a", &gives("t2", "Reads the docs", Some("fable")));
+        all.see("a", &gives("t3", "Looks around", None));
+        all.see("a", &gives("t4", "Goes on", Some("inherit")));
+        all.see("a", &changed(&[helper("h1", "Reads the docs"), helper("h2", "Reads the docs"), helper("h3", "Looks around"), helper("h4", "Goes on")]));
+        assert_eq!(model("h1"), None, "two calls have the same words, and Desk does not guess");
+        for n in 1..=4 {
+            all.see("a", &started(&format!("h{n}"), &format!("t{n}")));
+        }
+        assert_eq!([model("h1"), model("h2"), model("h3"), model("h4")], [Some("opus".into()), Some("fable".into()), None, None]);
+        assert_eq!(all.view()[0].tasks.iter().find(|task| task.id == "h2").unwrap().call.as_deref(), Some("t2"));
+        // The start of one in the background tells the model, also when the call did not.
+        all.see("a", &json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t3", "content": "ok"}]},
+            "tool_use_result": {"isAsync": true, "status": "async_launched", "agentId": "h3", "resolvedModel": "claude-fable-5-2"}}).to_string());
+        assert_eq!(model("h3").as_deref(), Some("claude-fable-5-2"));
+        all.see("a", &says("t1", "claude-opus-5-6"));
+        all.see("a", &says("t2", "<synthetic>"));
+        assert_eq!([model("h1"), model("h2")], [Some("claude-opus-5-6".into()), Some("fable".into())]);
+        // Many commands later its call is forgotten, and its own words still count.
+        for n in 0..=CALLS {
+            all.see("a", &call(&format!("c{n}"), "Bash", "ls"));
+        }
+        all.see("a", &says("t2", "claude-fable-5-2"));
+        assert_eq!(model("h2").as_deref(), Some("claude-fable-5-2"));
+        // Woken up again under its old id.
+        all.see("a", &changed(&[json!({"task_id": "h2", "run_id": "again", "task_type": "local_agent", "description": "Reads the docs"})]));
+        assert_eq!(model("h2").as_deref(), Some("claude-fable-5-2"));
+    }
+
+    #[test]
+    fn a_command_has_no_model_and_words_about_one_are_not_heard() {
+        let all = Background::default();
+        begin(&all, "a", &[row("b1", "Reads the docs", 1)]);
+        all.see("a", &gives("t1", "Reads the docs", Some("fable")));
+        all.see("a", &says("of-b1", "claude-fable-5-2"));
+        assert_eq!(models(&all, "a"), [("b1".into(), None)]);
+        all.see("b", &says("t1", "claude-fable-5-2"));
+        assert!(!all.view().iter().any(|view| view.chat_id == "b"));
+    }
+
+    #[test]
+    fn a_helper_the_answer_waits_for_is_on_the_list_and_wakes_nobody_up() {
+        let all = Background::default();
+        let waits = json!({"type": "system", "subtype": "task_started", "task_id": "h1", "run_id": "run-h1", "tool_use_id": "t1", "is_backgrounded": false, "task_type": "local_agent", "description": "Reads the docs"}).to_string();
+        let result = json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}, "tool_use_result": {"status": "completed"}}).to_string();
+        for chat in ["a", "b"] {
+            all.see(chat, &gives("t1", "Reads the docs", Some("fable")));
+            all.see(chat, &waits);
+            let task = all.view().into_iter().find(|view| view.chat_id == chat).unwrap().tasks[0].clone();
+            assert_eq!((task.name.as_str(), task.command.as_str(), task.kind, task.answer, task.model.as_deref()), ("Reads the docs", "", Kind::Helper, true, Some("fable")));
+            assert!(all.busy().is_empty());
+            // It works for long, and its own commands push its call out.
+            for n in 0..=CALLS {
+                all.see(chat, &call(&format!("c{n}"), "Bash", "ls"));
+            }
+        }
+        all.see("a", &result);
+        assert!(stages(&all, "a").is_empty(), "the conversation shows how it went");
+        // The person sent it to the background: the answer goes on without it.
+        all.see("b", &changed(&[helper("h1", "Reads the docs")]));
+        all.see("b", &json!({"type": "result", "subtype": "success"}).to_string());
+        assert_eq!((stages(&all, "b"), all.busy()), (vec![("h1".into(), Stage::Running)], vec!["b".to_string()]));
+        assert_eq!(models(&all, "b"), [("h1".into(), Some("fable".into()))]);
     }
 
     #[test]

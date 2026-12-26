@@ -63,6 +63,16 @@ describe("the state of a conversation", () => {
     expect(state(undefined)).toEqual({ status: "", unread: false });
   });
 
+  it("works in the background when its answer has ended and something of it still does", () => {
+    const behind = (t: Thread, view = notices()) => conversationState("c1", t, false, view, true).status;
+    expect(behind(thread({ turns: [answer()] }))).toBe("background");
+    // Not a green check, also when nobody has read the answer yet.
+    expect(behind(thread({ turns: [answer()] }), notices(["c1"]))).toBe("background");
+    expect(behind(thread({ busy: true }))).toBe("working");
+    const pending = { id: "r1", tool: "Bash", summary: "ls" } as ChatState["pending"];
+    expect(behind(thread({ busy: true, pending }))).toBe("waiting");
+  });
+
   it("works while the agent works or a queued task will start", () => {
     expect(state(thread({ busy: true })).status).toBe("working");
     expect(state(thread({ turns: [answer()] }), notices(), true).status).toBe("working");

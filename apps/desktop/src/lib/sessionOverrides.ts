@@ -3,6 +3,7 @@ import type { SesHelper, SessionThreadOverride } from "@/routes/sessionsModel";
 import { brandAvatarId } from "./chatChoices";
 import { subagentCards } from "./chatModel";
 import type { Thread } from "./chatStore";
+import { pricedModel } from "./modelPrice";
 import { threadEffort, threadModel } from "./tileChat";
 
 /** The agents of the newest answer: while it is written, and after it those still at work. */
@@ -32,6 +33,7 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
     map.set(t.meta.tile, {
       brandAvatar: resolvedBrand,
       modelLabel: t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel,
+      priced: pricedModel(t) ?? undefined,
       effort: threadEffort(t.meta),
       why: t.meta.routeReason,
       title: t.meta.title || undefined,

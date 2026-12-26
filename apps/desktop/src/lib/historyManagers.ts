@@ -8,7 +8,7 @@ import { agentName } from "./projectView";
 export interface KnownChat { title: string; manager: boolean }
 
 /** Every task from another session starts with these words: they do not say what it is about. */
-const TASK = /^(Zadanie od sesji głównej|Task from the main session):\s*/;
+export const TASK = /^(Zadanie od sesji głównej|Task from the main session):\s*/;
 
 /** By conversation: from the closed projects, the kept chats and the open ones; the newest knowledge wins. `names`: given by the person, by slug. */
 export function knownChats(threads: Thread[], kept: KeptRecord[], closed: ClosedRecord[], names: Record<string, string> = {}): Map<string, KnownChat> {

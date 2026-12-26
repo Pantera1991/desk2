@@ -39,6 +39,7 @@ import {
 } from "@/lib/modelCatalogCache";
 import type { Account, AccountUsage, ChatAgent } from "@desk2/protocol";
 import { AgentAvatar } from "../AgentAvatar";
+import { PriceMark } from "../PriceMark";
 import "./rich-chat.css";
 
 const SORT_OPTIONS: ReadonlyArray<{ id: ModelSortMode; label: string; title: string }> = [
@@ -716,6 +717,7 @@ export function ModelPicker({
                       </small>
                     )}
                   </span>
+                  <PriceMark model={m} benchmarks={benchmarksQuery.data?.models} />
                   {bench && (iqText || costText) && (
                     <span className="model-metrics" title={formatBenchmarkRowTooltip(bench)}>
                       {iqText && (

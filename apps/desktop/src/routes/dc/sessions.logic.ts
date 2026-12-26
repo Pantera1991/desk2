@@ -1,10 +1,15 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
+import { createElement } from "react";
+import { PriceMark } from "@/components/PriceMark";
+import { helperModel } from "@/lib/background";
+import { modelTitle } from "@/lib/modelPrice";
 import { withColumns } from "@/lib/arrange";
 import { DCLogic } from "@/dc/logic";
 import { alwaysText } from "@/lib/chatModel";
 import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
+import { projectIconPath } from "@/lib/projectIcons";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
@@ -30,8 +35,6 @@ const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2
 const IC_LAY_STACK = 'M3 4h18v7H3zM3 13h18v7H3z';
 const IC_LAY_ROW = 'M3 4h8v16H3zM13 4h8v16h-8z';
 const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 5v4';
-const IC_FOLDER = 'M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18';
-const IC_TALK = 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z';
 const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
 
 const HOSTS = [
@@ -58,7 +61,7 @@ const MODEL_CYCLE = [
 ];
 
 const BLANK_SESSION = {
-  view: 'term', draft: '', permIdx: 2, modelIdx: 0, isWorker: false, taskOpen: false, metaOpen: false,
+  view: 'term', draft: '', permIdx: 2, modelIdx: 0, isWorker: false, openWork: false, taskOpen: false, metaOpen: false,
   request: '', report: '', duration: '', readFile: '', file: '', workers: [], logs: [], replies: []
 };
 
@@ -96,9 +99,16 @@ function isReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** In a split view a session asked for that is in neither pane takes the pane that has the focus. */
+function splitSlot(state, id) {
+  if (!state.split || state.mode !== 'full' || id === state.pairA || id === state.pairB) return {};
+  return state.focusedSess === state.pairB ? { pairB: id } : { pairA: id };
+}
+
 function statusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
   // A build or a test suite of it stands in the queue of heavy work.
+  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false, badge: 'badge se-status', dot: 'dot dot--emerald live-dot' };
   if (st === 'queued') return { icon: IC_CLOCK, stateText: 'w kolejce', working: false, badge: 'badge se-status', dot: 'dot' };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false, badge: 'badge se-status badge--rose', dot: 'dot dot--rose' };
@@ -109,6 +119,7 @@ function statusMeta(st) {
 /** The state icon of a session in the list; Rozmowy draws the same one. */
 export function treeStatusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
+  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false };
   if (st === 'queued') return { icon: IC_CLOCK, stateText: 'czeka w kolejce', working: false };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false };
@@ -314,14 +325,19 @@ export class Component extends DCLogic {
     const ended = [...prevS.keys()].filter((id) => !present.has(id) && this.state.folds.has('session:' + id)).map((id) => 'session:' + id);
     if (ended.length) storeFolds(ended, false);
     const requested = sessions.find((x) => x.slug === active);
-    const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
+    // A session that has just fallen asleep gives the focus to an awake one, so that the next ⌘Q has something to act on.
+    const last = sessions.find((x) => x.id === this.state.focusedSess);
+    const awake = last?.slept && prevS.has(last.id) && !prevS.get(last.id).slept
+      ? sessions.find((x) => !x.slept && x.projId === last.projId) || sessions.find((x) => !x.slept) : null;
+    const fs = (externalFocus && requested) || awake || last || requested || sessions[0];
     const live = projects.find((p) => p.inGrid && !p.empty);
     if (externalFocus && requested) {
       const target = projects.find((p) => p.id === requested.projId);
       if (target) target.collapsed = false;
     }
     this.state = {
-      ...this.state, projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
+      ...this.state, ...(externalFocus && requested ? splitSlot(this.state, requested.id) : {}),
+      projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
       focusedProj: fs?.projId ?? live?.id ?? null,
       activeTabByProj: fs ? { ...this.state.activeTabByProj, [fs.projId]: fs.id } : this.state.activeTabByProj,
     };
@@ -354,8 +370,7 @@ export class Component extends DCLogic {
     if (!sess) return;
     if (this.props.actions) this.props.actions.focus(sess.slug);
     this.setState((prev) => ({
-      ...(prev.split && prev.mode === 'full' && sess.id !== prev.pairA && sess.id !== prev.pairB
-        ? (prev.focusedSess === prev.pairB ? { pairB: sess.id } : { pairA: sess.id }) : {}),
+      ...splitSlot(prev, sess.id),
       focusedSess: sess.id,
       focusedProj: sess.projId,
       drawer: false,
@@ -441,10 +456,12 @@ export class Component extends DCLogic {
     void this.runCloudAction(run, 'close');
   }
 
-  closeFocused() {
+  /** ⌘Q. A run in the cloud cannot sleep: it is closed, as by its ×. */
+  sleepFocused() {
     const s = this.state;
     const sess = s.sessions.find((x) => x.id === s.focusedSess && x.projId === s.focusedProj);
-    if (sess) this.closeSession(sess);
+    if (sess?.cloud) this.closeSession(sess);
+    else if (sess) this.props.actions.sleepSession(sess.slug);
   }
 
   restoreTile() {
@@ -887,7 +904,7 @@ export class Component extends DCLogic {
       if (session) this.props.actions.switchAccount?.(session.slug);
       return true;
     }
-    if (id === 'close') { this.closeFocused(); return true; }
+    if (id === 'close') { this.sleepFocused(); return true; }
     if (id === 'sidebar') { this.toggleTree(); return true; }
     if (id === 'prevProject' || id === 'nextProject') { this.stepProject(id === 'nextProject' ? 1 : -1); return true; }
     // `session3` is ⌘3: the third session of the shown project. A number that it has not is nobody else's.
@@ -1021,8 +1038,9 @@ export class Component extends DCLogic {
     }
   }
 
+  /** The chat of a tile is an agent of its own, so it works also where Desk holds the terminals itself (no tmux). */
   canChat(sess) {
-    return !!sess && this.props.persistent !== false && !this.props.unavailable?.has(sess.slug)
+    return !!sess && !this.props.unavailable?.has(sess.slug)
       && (['auto', 'agy', 'antigravity'].includes(sess.agent) || hasTileChat(sess.agent));
   }
 
@@ -1090,6 +1108,13 @@ export class Component extends DCLogic {
   /** The heavy work of a session that waits its turn; not while the session needs the person. */
   queueOf(sess) {
     return sess.status === 'waiting' || sess.status === 'error' ? null : this.props.queued?.[sess.slug];
+  }
+
+  /** The state to show: the answer has ended, but a helper or a command of it still works. Who acts on a state reads `status`. */
+  lookOf(sess) {
+    // A chat works on also after the terminal behind it has ended.
+    const rests = sess.status === 'idle' || (sess.status === 'finished' && sess.orphan);
+    return rests && (sess.openWork || this.props.background?.[sess.slug]?.works) ? 'background' : sess.status;
   }
 
   /** What works in the background of a session, for the button of its header. */
@@ -1215,7 +1240,7 @@ export class Component extends DCLogic {
   }
 
   buildChoice(sess, proj, selected, onPick) {
-    const st = statusMeta(sess.status);
+    const st = statusMeta(this.lookOf(sess));
     return {
       id: sess.id,
       agent: sess.agent,
@@ -1227,7 +1252,7 @@ export class Component extends DCLogic {
       projId: sess.projId,
       key: this.sessionKey(sess),
       status: sess.status,
-      tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
+      tooltip: proj.name + ' · ' + sess.title + ' (' + this.tr(st.stateText) + ')',
       selected,
       wait: sess.status === 'waiting',
       working: st.working,
@@ -1313,7 +1338,8 @@ export class Component extends DCLogic {
     const stName = this.projStatus(proj, s.sessions);
     // One tile says one thing: in the queue only when nobody else in it works.
     const queued = pSessions.some((x) => this.queueOf(x)) && !pSessions.some((x) => x.status === 'waiting' || x.status === 'error' || (x.status === 'working' && !this.queueOf(x)));
-    const st = statusMeta(queued ? 'queued' : stName);
+    const behind = stName === 'idle' && pSessions.some((x) => this.lookOf(x) === 'background');
+    const st = statusMeta(queued ? 'queued' : behind ? 'background' : stName);
     const chatPend = frameApproval(pSessions, this.props.chatPending || {});
     const expanded = s.mode !== 'grid' || !proj.collapsed;
     let panes = panesOverride;
@@ -1414,7 +1440,7 @@ export class Component extends DCLogic {
       switching: s.branchMenuId === proj.id,
       badge: st.badge,
       dot: st.dot,
-      stateText: st.stateText,
+      stateText: this.tr(st.stateText),
       // One session looks the same in every layout.
       layouts: s.mode === 'grid' && expanded && pSessions.length > 1 ? [['stack', 'Stos', IC_LAY_STACK], ['row', 'Rząd', IC_LAY_ROW], ['tabs', 'Karty', IC_LAY_TABS]].map(([id, label, icon]) => ({
         label: this.tr(label),
@@ -1534,13 +1560,15 @@ export class Component extends DCLogic {
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
                 const queue = this.queueOf(en);
-                const status = queue ? 'queued' : en.status;
+                const status = queue ? 'queued' : this.lookOf(en);
                 const tm = treeStatusMeta(status);
-                const bg = this.props.background?.[en.slug]?.row;
+                const behind = this.props.background?.[en.slug];
+                const bg = behind?.row;
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
-                const helpers = (closed ? [] : en.helpers || []).map((h) => ({
+                const helpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] })).map((h) => ({
                   name: h.name,
-                  task: h.task,
+                  task: [h.model && modelTitle(h.model), h.task].filter(Boolean).join(' · '),
+                  price: createElement(PriceMark, { model: h.model && helperModel(h.model) }),
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony',
@@ -1575,12 +1603,13 @@ export class Component extends DCLogic {
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,
-                  bg: bg || {},
+                  bg: bg ? { ...bg, price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
+                  price: createElement(PriceMark, { model: en.priced }),
                   isCloud: !!en.cloud,
                   hasCloudHint: !!cloudHint,
                   cloudHint,
                   status,
-                  stateText: tm.stateText,
+                  stateText: this.tr(tm.stateText),
                   icon: tm.icon,
                   active: en.id === s.focusedSess,
                   key: this.sessionKey(en),
@@ -1597,7 +1626,7 @@ export class Component extends DCLogic {
             path: p.path,
             name: p.name,
             color: p.color,
-            icon: p.talks ? IC_TALK : IC_FOLDER,
+            icon: projectIconPath(p.icon, p.talks),
             // Conversations have no branches to show.
             repo: !p.talks,
             pinned: !!p.pinned,
@@ -1644,7 +1673,7 @@ export class Component extends DCLogic {
     const scopedTabs = activeProjId ? this.projectSessions(activeProjId) : s.sessions;
     const tabs = scopedTabs.map((en) => {
       const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
-      const tm = treeStatusMeta(en.status);
+      const tm = treeStatusMeta(this.lookOf(en));
       return {
         id: en.id,
         slug: en.slug,
@@ -1653,8 +1682,8 @@ export class Component extends DCLogic {
         active: en.id === s.focusedSess,
         agent: en.agent,
         working: tm.working,
-        status: en.status,
-        stateText: tm.stateText,
+        status: this.lookOf(en),
+        stateText: this.tr(tm.stateText),
         icon: tm.icon,
         title: en.title,
         naming: this.naming(en, 'tab'),
@@ -1673,7 +1702,7 @@ export class Component extends DCLogic {
       .map((en) => {
         const key = en.projId === shownProj ? this.sessionKey(en) : '';
         const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
-        const tm = treeStatusMeta(en.status);
+        const tm = treeStatusMeta(this.lookOf(en));
         const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
         return {
           id: en.id,
@@ -1686,8 +1715,8 @@ export class Component extends DCLogic {
           key,
           color: p.color,
           project: p.name,
-          status: en.status,
-          stateText: tm.stateText,
+          status: this.lookOf(en),
+          stateText: this.tr(tm.stateText),
           icon: tm.icon,
           title: en.title,
           last: lastLog,

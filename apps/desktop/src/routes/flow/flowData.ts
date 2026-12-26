@@ -7,6 +7,7 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
+import { belongsToProject } from "@/lib/contextMenu";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
 import { fill, flowKey, newer } from "./flowModel";
@@ -66,11 +67,16 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
   const navigate = useNavigate();
   const toast = useToast();
   const tr = useTr();
-  const { hiddenSessions, restoreSessionTiles, setActiveSlug } = useDesk();
+  const { hiddenSessions, restoreSessionTiles, setActiveSlug, layout } = useDesk();
+  const slept = layout?.slept;
+  const hiddenProjects = layout?.hiddenProjects;
   return useCallback(
     async (slug, view) => {
       const all = await qc.fetchQuery({ queryKey: ["sessions"], queryFn: () => api.listSessions(), staleTime: 0 });
-      if (!slug || !all.some((s) => s.slug === slug)) {
+      const hidden = hiddenProjects ?? [];
+      const visibleSlept = slept?.some((s) => s.slug === slug && !hidden.some((root) => belongsToProject(s.path, root)));
+      // A sleeping session has no terminal now and is still on the list (unless its project is hidden).
+      if (!slug || !(all.some((s) => s.slug === slug) || visibleSlept)) {
         toast(tr("Ta sesja jest już zamknięta."));
         return;
       }
@@ -79,7 +85,7 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
       else setActiveSlug(slug);
       void navigate({ to: SCREEN_ROUTE.sesje });
     },
-    [hiddenSessions, navigate, qc, restoreSessionTiles, setActiveSlug, toast, tr],
+    [hiddenProjects, hiddenSessions, navigate, qc, restoreSessionTiles, setActiveSlug, slept, toast, tr],
   );
 }
 

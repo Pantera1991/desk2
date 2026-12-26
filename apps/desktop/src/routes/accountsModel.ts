@@ -87,7 +87,7 @@ export function accountWeek(samples: UsageSample[], accountId: string | undefine
   return names.map(([label, day], index) => {
     const date = new Date(start); date.setDate(start.getDate() + index);
     const end = new Date(date); end.setDate(date.getDate() + 1);
-    const values = samples.filter(s => s.accountId === accountId && s.label === "5h"
+    const values = samples.filter(s => s.accountId === accountId && !s.group && s.label === "5h"
       && s.recordedAt >= date.getTime() / 1000 && s.recordedAt < end.getTime() / 1000
       && s.recordedAt <= now.getTime() / 1000 && Number.isFinite(s.usedPercent) && s.usedPercent >= 0 && s.usedPercent <= 100)
       .map(s => s.usedPercent);

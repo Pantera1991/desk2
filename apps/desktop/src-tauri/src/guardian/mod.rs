@@ -1395,6 +1395,7 @@ mod tests {
             session_id: None,
             cache_expires_ms: None,
             asks: None,
+            background: vec![],
         };
         g.observe_event(IncomingEvent::SessionState(event)).unwrap();
         assert_eq!(model.calls.load(Ordering::Relaxed), 0);
@@ -1415,6 +1416,7 @@ mod tests {
             session_id: None,
             cache_expires_ms: None,
             asks: None,
+            background: vec![],
         };
         g.process_event(IncomingEvent::SessionState(waiting.clone()))
             .unwrap();

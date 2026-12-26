@@ -22,7 +22,7 @@ export const OPTION_KEYS = [
   ["options", "Opcje", "⌘O"],
   ["full", "Pełny ekran", "⌘E"],
   ["fold", "Zwiń", "⌘J"],
-  ["close", "Zamknij kafelek", "⌘Q"],
+  ["close", "Uśpij sesję", "⌘Q"],
   ["kill", "Zabij sesję", "⌘⇧Q"],
   ["arrange", "Ułóż", "⌘L"],
   ["prevProject", "Poprzedni projekt", "⌘←"],
@@ -30,6 +30,8 @@ export const OPTION_KEYS = [
   ["restore", "Przywróć zamknięty", "⌘⇧T"],
   ["peekWaiting", "Agent czekający najdłużej", "⌘⇧U"],
   ["sendSelection", "Wyślij zaznaczenie do agenta", "⌥⌘L"],
+  // In a message field and in a terminal only (polishesPrompt).
+  ["polish", "Popraw prompt", "⌘G"],
   ["quit", "Zamknij Desk z dropdownu", ""],
 ] as const;
 
@@ -55,6 +57,7 @@ const DEFAULT_BY_ID = new Map<string, string>(OPTION_KEYS.map(([id, , combo]) =>
 // - kill uses Ctrl+Shift+Backspace (distinct from close = Ctrl+Shift+Q)
 // - restore uses Ctrl+Shift+Alt+T (distinct from terminal = Ctrl+Shift+T and OS Ctrl+Alt+T)
 // - freefall: the bar over the system is there on macOS only
+// - polish: the key Claude Code itself has for this
 const WIN_LINUX_DEFAULTS: Partial<Record<KeyBindingId, string>> = {
   dropdown: "Ctrl+`",
   freefall: "",
@@ -62,6 +65,7 @@ const WIN_LINUX_DEFAULTS: Partial<Record<KeyBindingId, string>> = {
   restore: "Ctrl+Shift+Alt+T",
   peekWaiting: "Ctrl+Shift+Alt+U",
   sendSelection: "Ctrl+Shift+Alt+L",
+  polish: "Ctrl+G",
 };
 
 const SPECIAL_KEY_NAMES: Record<string, string> = {
@@ -176,9 +180,20 @@ export function focusShortcutIndex(e: KeyEventLike, mac: boolean = isMac()): num
   return exact ? Number(match[0]) - 1 : null;
 }
 
-/** Keys Desk translated in the classic terminal. Plain Ctrl+G still goes through xterm. */
-export function terminalShortcutSequence(e: KeyEventLike, mac: boolean = isMac()): string | null {
-  if (mac && e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.code === "KeyG") return "\x07";
+/**
+ * True when `e` asks to improve the prompt that is being written. Until the person picks a key of their own,
+ * Ctrl+G does it on a Mac too, as in Claude Code. A key that another action has stays with that action.
+ */
+export function polishesPrompt(e: KeyEventLike, keys?: KeyMap, mac: boolean = isMac()): boolean {
+  if (OPTION_KEYS.some(([id]) => id !== "polish" && matchesKeyEvent(e, id, keys, mac))) return false;
+  if (matchesKeyEvent(e, "polish", keys, mac)) return true;
+  return resolveCombo("polish", keys, mac) === defaultCombo("polish", mac)
+    && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && eventKey(e) === "g";
+}
+
+/** Keys Desk translates in the classic terminal. Claude Code improves the prompt on Ctrl+G, so that is what it gets. */
+export function terminalShortcutSequence(e: KeyEventLike, keys?: KeyMap, mac: boolean = isMac()): string | null {
+  if (polishesPrompt(e, keys, mac)) return "\x07";
   if (e.key === "Enter" && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) return "\x1b\r";
   return null;
 }

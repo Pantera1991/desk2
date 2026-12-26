@@ -72,10 +72,10 @@ describe("places in the layout", () => {
   });
 
   it("brings a removed project back to the list with all its settings", () => {
-    const before = layout({ autostart: ["/p/crm", "/p/shop"], projectOrder: ["/p/crm", "/p/shop"], colors: { "/p/crm": 3 }, titles: { "project:/p/crm": "CRM" }, slept: [{ slug: "z", path: "/p/crm", agent: "claude", instance: 4, account: null, sessionId: null }] });
+    const before = layout({ autostart: ["/p/crm", "/p/shop"], projectOrder: ["/p/crm", "/p/shop"], colors: { "/p/crm": 3 }, projectColors: { "/p/crm": "#12AB34" }, projectIcons: { "/p/crm": "rocket" }, titles: { "project:/p/crm": "CRM" }, slept: [{ slug: "z", path: "/p/crm", agent: "claude", instance: 4, account: null, sessionId: null }] });
     const slice = layoutOf(before, [], "/p/crm");
     const next = restoredLayout(layout({ autostart: ["/p/shop"], projectOrder: ["/p/shop"], hiddenProjects: ["/p/crm", "/p/old"] }), record("r", [], { layout: slice, removed: true }), new Map());
-    expect(next).toMatchObject({ autostart: ["/p/crm", "/p/shop"], projectOrder: ["/p/crm", "/p/shop"], colors: { "/p/crm": 3 }, titles: { "project:/p/crm": "CRM" }, hiddenProjects: ["/p/old"], slept: [{ slug: "z" }] });
+    expect(next).toMatchObject({ autostart: ["/p/crm", "/p/shop"], projectOrder: ["/p/crm", "/p/shop"], colors: { "/p/crm": 3 }, projectColors: { "/p/crm": "#12AB34" }, projectIcons: { "/p/crm": "rocket" }, titles: { "project:/p/crm": "CRM" }, hiddenProjects: ["/p/old"], slept: [{ slug: "z" }] });
   });
 });
 
