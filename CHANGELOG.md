@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
 ### Fixed
+- Phone calls with continuous audio: the voice is no longer distorted in either direction, which also helps Desk recognize words. Desk keeps the first syllables when you interrupt it, goes quiet at once, does not take its own voice for yours at the end of an answer, and a long answer no longer looks like a weak connection.
 - Turning a skill off for OpenCode wrote a rule that OpenCode 1 does not accept, so it refused its whole configuration in the terminals of Desk. The rule now has the right form, and it also works in chats.
 - A session of Mistral Vibe or another agent from the catalog shows its chat, where a delegated task goes, and not an empty terminal.
 - In its conversation a bot that works with Mistral Vibe, OpenCode or another agent from the catalog can call you when you ask it to. Before, only bots with Claude, Codex or Gemini could.

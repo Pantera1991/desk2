@@ -57,12 +57,15 @@ const STEP_TABLE: [i32; 89] = [
 
 /// Encodes mono 16-bit PCM into a self-contained IMA ADPCM frame:
 /// `[predictor: i16 le][step_index: u8][odd_flag: u8][packed 4-bit nibbles...]`.
-pub fn encode_adpcm(samples: &[i16]) -> Vec<u8> {
+///
+/// `step` is the step index the previous frame of the same voice ended with. Starting every frame
+/// at the smallest step again cannot follow loud speech for its first 2 ms: a click 50 times a second.
+pub fn encode_adpcm(samples: &[i16], step: &mut u8) -> Vec<u8> {
     if samples.is_empty() {
         return Vec::new();
     }
     let mut predictor = i32::from(samples[0]);
-    let mut index: i32 = 0;
+    let mut index = i32::from(*step).clamp(0, 88);
     let rest = samples.len() - 1;
     let odd_flag: u8 = if rest % 2 == 1 { 1 } else { 0 };
     let mut out = Vec::with_capacity(4 + rest.div_ceil(2));
@@ -111,6 +114,7 @@ pub fn encode_adpcm(samples: &[i16]) -> Vec<u8> {
     if let Some(lo) = pending_nibble {
         out.push(lo);
     }
+    *step = index as u8;
     out
 }
 
@@ -295,6 +299,32 @@ fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8)
     }
 }
 
+/// The voice the phone is playing. Sound is sent faster than it plays, so Desk speaks until `ends`, not until the last frame is sent.
+#[derive(Clone, Copy)]
+struct Speech {
+    since: Instant,
+    ends: Instant,
+}
+
+type Speaking = Arc<Mutex<Option<Speech>>>;
+
+/// The way to the phone and what it keeps in its buffer.
+const PLAYBACK_DELAY: Duration = Duration::from_millis(200);
+/// How much sound may wait on the phone, for a short trouble of the network.
+const SENT_AHEAD: Duration = Duration::from_millis(600);
+/// Blocks of 64 ms kept while Desk speaks: the start of the words which interrupt it.
+const BARGE_IN_BLOCKS: usize = 7;
+
+impl Speech {
+    fn new(now: Instant) -> Self {
+        Self { since: now, ends: now + PLAYBACK_DELAY }
+    }
+
+    fn add(&mut self, samples: usize, now: Instant) {
+        self.ends = self.ends.max(now + PLAYBACK_DELAY) + Duration::from_secs_f64(samples as f64 / f64::from(SAMPLE_RATE));
+    }
+}
+
 /// Streams a text reply via the bridge's Reverb-TTS into 20 ms IMA ADPCM frames on `out_tx`.
 fn stream_tts_blocking(
     core: &Arc<Core>,
@@ -304,7 +334,7 @@ fn stream_tts_blocking(
     text: &str,
     speech_gen: u32,
     active_gen: &Arc<AtomicU32>,
-    speaking_since: &Arc<Mutex<Option<Instant>>>,
+    speaking_since: &Speaking,
     seq: &Arc<AtomicU32>,
     out_tx: &mpsc::Sender<OutFrame>,
 ) -> Result<(), String> {
@@ -317,13 +347,16 @@ fn stream_tts_blocking(
         return Ok(());
     }
     {
-        let mut s = speaking_since.lock().unwrap();
-        if s.is_none() {
-            *s = Some(Instant::now());
-        }
+        speaking_since.lock().unwrap().get_or_insert_with(|| Speech::new(Instant::now()));
     }
+    let sent = |samples: usize| {
+        if let Some(speech) = speaking_since.lock().unwrap().as_mut() {
+            speech.add(samples, Instant::now());
+        }
+    };
     send_event(out_tx, json!({ "kind": "speaking", "gen": speech_gen }));
     let mut pcm_tail: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
+    let mut step = 0u8;
     let mut on_pcm = |samples: &[f32]| -> Result<(), String> {
         if !alive() {
             return Ok(());
@@ -334,7 +367,7 @@ fn stream_tts_blocking(
                 return Ok(());
             }
             let chunk: Vec<i16> = pcm_tail.drain(..FRAME_SAMPLES).collect();
-            let adpcm = encode_adpcm(&chunk);
+            let adpcm = encode_adpcm(&chunk, &mut step);
             let frame_seq = seq.fetch_add(1, Ordering::Relaxed);
             let mut payload = Vec::with_capacity(8 + adpcm.len());
             payload.extend_from_slice(&speech_gen.to_be_bytes());
@@ -343,18 +376,24 @@ fn stream_tts_blocking(
             out_tx
                 .blocking_send(OutFrame { tag: TAG_AUDIO_DOWN, payload })
                 .map_err(|_| "audio stream closed".to_string())?;
+            sent(FRAME_SAMPLES);
+            // Sound sent far ahead would hold back what comes after it: an interruption, the check of the connection, the voice from the phone.
+            while alive() && speaking_since.lock().unwrap().is_some_and(|speech| speech.ends > Instant::now() + PLAYBACK_DELAY + SENT_AHEAD) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         Ok(())
     };
     let result = core.bridge().call_audio_synthesize(text, &alive, &mut on_pcm);
     if result.is_ok() && !pcm_tail.is_empty() && alive() {
-        let adpcm = encode_adpcm(&pcm_tail);
+        let adpcm = encode_adpcm(&pcm_tail, &mut step);
         let frame_seq = seq.fetch_add(1, Ordering::Relaxed);
         let mut payload = Vec::with_capacity(8 + adpcm.len());
         payload.extend_from_slice(&speech_gen.to_be_bytes());
         payload.extend_from_slice(&frame_seq.to_be_bytes());
         payload.extend_from_slice(&adpcm);
         let _ = out_tx.blocking_send(OutFrame { tag: TAG_AUDIO_DOWN, payload });
+        sent(pcm_tail.len());
     }
     result
 }
@@ -362,15 +401,23 @@ fn stream_tts_blocking(
 fn finish_speech(
     speech_gen: u32,
     active_gen: &Arc<AtomicU32>,
-    speaking_since: &Arc<Mutex<Option<Instant>>>,
+    speaking_since: &Speaking,
     out_tx: &mpsc::Sender<OutFrame>,
 ) {
-    if active_gen.load(Ordering::Acquire) == speech_gen {
+    let current = || active_gen.load(Ordering::Acquire) == speech_gen && !out_tx.is_closed();
+    if !current() {
+        return;
+    }
+    let _ = out_tx.blocking_send(OutFrame {
+        tag: TAG_SPEECH_END,
+        payload: speech_gen.to_be_bytes().to_vec(),
+    });
+    // The phone still plays what it got: until then the person can interrupt, and Desk must not answer its own voice.
+    while current() && speaking_since.lock().unwrap().is_some_and(|speech| Instant::now() < speech.ends) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if current() {
         *speaking_since.lock().unwrap() = None;
-        let _ = out_tx.blocking_send(OutFrame {
-            tag: TAG_SPEECH_END,
-            payload: speech_gen.to_be_bytes().to_vec(),
-        });
         send_event(out_tx, json!({ "kind": "listening" }));
     }
 }
@@ -410,7 +457,7 @@ pub async fn serve_stream<R, W>(
 {
     let (out_tx, mut out_rx) = mpsc::channel::<OutFrame>(256);
     let active_gen = Arc::new(AtomicU32::new(1));
-    let speaking_since: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+    let speaking_since: Speaking = Arc::new(Mutex::new(None));
     let turn_busy = Arc::new(AtomicBool::new(false));
     let started_at = Instant::now();
 
@@ -449,6 +496,8 @@ pub async fn serve_stream<R, W>(
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     #[cfg(feature = "voice")]
     let mut vad = crate::voice::vad::Vad::with_limit(SAMPLE_RATE, 650, 14, 240);
+    #[cfg(feature = "voice")]
+    let mut before_barge_in: std::collections::VecDeque<[f32; crate::voice::vad::N]> = std::collections::VecDeque::new();
 
     'outer: loop {
         if started_at.elapsed() >= MAX_STREAM_DURATION
@@ -547,19 +596,30 @@ pub async fn serve_stream<R, W>(
                                 block.copy_from_slice(&pcm_accum[..crate::voice::vad::N]);
                                 pcm_accum.drain(..crate::voice::vad::N);
 
-                                let speaking_for = speaking_since.lock().unwrap().map(|t| t.elapsed());
+                                let speaking_for = speaking_since.lock().unwrap().map(|speech| speech.since.elapsed());
                                 if let Some(dur) = speaking_for {
+                                    if before_barge_in.len() == BARGE_IN_BLOCKS {
+                                        before_barge_in.pop_front();
+                                    }
+                                    before_barge_in.push_back(block);
                                     let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len() as f32).sqrt();
                                     if should_remote_barge_in(dur, rms, &mut barge_hot) {
                                         active_gen.fetch_add(1, Ordering::AcqRel);
                                         *speaking_since.lock().unwrap() = None;
                                         core.bridge().call_audio_cancel_tts();
                                         send_event(&out_tx, json!({ "kind": "barge_in" }));
-                                        let _ = vad.push(block);
+                                        for block in before_barge_in.drain(..) {
+                                            let _ = vad.push(block);
+                                        }
                                     }
                                     continue;
                                 }
                                 barge_hot = 0;
+                                // The last two blocks came after the voice of Desk ended: an answer may have begun there.
+                                let after_voice = before_barge_in.len().saturating_sub(2);
+                                for block in before_barge_in.drain(..).skip(after_voice) {
+                                    let _ = vad.push(block);
+                                }
                                 if turn_busy.load(Ordering::Acquire) {
                                     continue;
                                 }
@@ -611,7 +671,7 @@ fn run_utterance_turn(
     utterance: Vec<f32>,
     out_tx: &mpsc::Sender<OutFrame>,
     active_gen: &Arc<AtomicU32>,
-    speaking_since: &Arc<Mutex<Option<Instant>>>,
+    speaking_since: &Speaking,
 ) {
     if !core.audio_stream_allowed(peer, call_id, epoch) {
         return;
@@ -740,7 +800,7 @@ mod tests {
         let pcm: Vec<i16> = (0..FRAME_SAMPLES)
             .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
             .collect();
-        let encoded = encode_adpcm(&pcm);
+        let encoded = encode_adpcm(&pcm, &mut 0);
         assert_eq!(encoded.len(), 164, "320 samples must encode into 164 bytes (65.6 kbps)");
         let decoded = decode_adpcm_f32(&encoded).unwrap();
         assert_eq!(decoded.len(), FRAME_SAMPLES);
@@ -754,6 +814,54 @@ mod tests {
             .sum::<f32>()
             / FRAME_SAMPLES as f32;
         assert!(mse < 0.002, "ADPCM reconstruction error too high: {mse}");
+    }
+
+    #[test]
+    fn a_frame_of_a_running_voice_does_not_start_with_a_click() {
+        let voice: Vec<i16> = (0..FRAME_SAMPLES * 50)
+            .map(|i| {
+                let t = i as f32 / SAMPLE_RATE as f32 * std::f32::consts::TAU;
+                ((t * 210.0).sin() * 9000.0 + (t * 930.0).sin() * 6000.0) as i16
+            })
+            .collect();
+        let start_error = |carry: bool| -> f32 {
+            let mut step = 0;
+            voice
+                .chunks(FRAME_SAMPLES)
+                .skip(1)
+                .map(|frame| {
+                    if !carry { step = 0; }
+                    let heard = decode_adpcm_f32(&encode_adpcm(frame, &mut step)).unwrap();
+                    frame.iter().zip(heard).take(32).map(|(&a, b)| (f32::from(a) / 32768.0 - b).powi(2)).sum::<f32>()
+                })
+                .sum()
+        };
+        assert!(start_error(true) * 10.0 < start_error(false), "{} {}", start_error(true), start_error(false));
+    }
+
+    #[test]
+    fn desk_speaks_until_the_phone_has_played_everything() {
+        let start = Instant::now();
+        let mut speech = Speech::new(start);
+        for _ in 0..50 {
+            speech.add(FRAME_SAMPLES, start); // one second of voice, sent at once
+        }
+        assert_eq!(speech.ends - start, PLAYBACK_DELAY + Duration::from_secs(1));
+        let later = start + Duration::from_secs(5); // the next sentence comes after a pause
+        speech.add(FRAME_SAMPLES, later);
+        assert_eq!(speech.ends - later, PLAYBACK_DELAY + Duration::from_millis(20));
+
+        let (tx, mut rx) = mpsc::channel(8);
+        let generation = Arc::new(AtomicU32::new(3));
+        let speaking: Speaking = Arc::new(Mutex::new(Some(Speech { since: start, ends: Instant::now() + Duration::from_secs(30) })));
+        let (g, s) = (generation.clone(), speaking.clone());
+        let ending = std::thread::spawn(move || finish_speech(3, &g, &s, &tx));
+        assert_eq!(rx.blocking_recv().unwrap().tag, TAG_SPEECH_END);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(speaking.lock().unwrap().is_some(), "still playing on the phone");
+        generation.store(4, Ordering::Release); // the person interrupts
+        ending.join().unwrap();
+        assert!(rx.blocking_recv().is_none(), "an interrupted voice does not report its end");
     }
 
     #[test]
@@ -936,6 +1044,13 @@ mod tests {
             }
         }
         assert_eq!(greeting_audio_frames, 3);
+        // The phone plays the greeting to its end before Desk listens.
+        loop {
+            let raw = read_binary_frame(&mut client_io).await.unwrap().expect("frame");
+            if raw[0] == TAG_EVENT && serde_json::from_slice::<serde_json::Value>(&raw[1..]).unwrap()["kind"] == "listening" {
+                break;
+            }
+        }
 
         // PING -> PONG roundtrip.
         let ts = 123456789u64.to_be_bytes();
@@ -955,8 +1070,8 @@ mod tests {
         let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
             .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
             .collect();
-        let speech_adpcm = encode_adpcm(&speech_pcm);
-        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES]);
+        let speech_adpcm = encode_adpcm(&speech_pcm, &mut 0);
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
         let mut seq = 0u32;
         for _ in 0..25 {
             let mut p = Vec::with_capacity(4 + speech_adpcm.len());
@@ -1054,8 +1169,8 @@ mod tests {
         let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
             .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
             .collect();
-        let speech_adpcm = encode_adpcm(&speech_pcm);
-        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES]);
+        let speech_adpcm = encode_adpcm(&speech_pcm, &mut 0);
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
 
         for incoming in ["bot-call-claude-opus", "session-call-codex-1"] {
             let crate::remote::Response::CallStarted { call_id, .. } = core.handle(
@@ -1194,10 +1309,12 @@ mod tests {
             ) -> Result<(), String> {
                 let spec = crate::voice::tts::build_reverb_command(&self.reverb_helper, &self.reverb_dir, text);
                 let mut session = self.reverb_session.lock().unwrap();
+                let mut resampler = crate::voice::playback::CallResampler::new();
                 session.speak(&spec, alive, |wav| {
-                    let pcm = crate::voice::playback::decode_wav_16k(wav)?;
+                    let pcm = resampler.push_wav(wav)?;
                     on_pcm(&pcm)
-                })
+                })?;
+                on_pcm(&resampler.finish())
             }
             fn call_audio_cancel_tts(&self) {
                 self.reverb_control.cancel();

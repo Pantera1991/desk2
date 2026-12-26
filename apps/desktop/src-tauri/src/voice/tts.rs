@@ -1386,10 +1386,10 @@ impl Tts {
             .remote_helper
             .lock()
             .map_err(|_| "Reverb-TTS jest zajęty".to_string())?;
-        let res = session.speak(&spec, alive, |wav_path| {
-            let pcm = super::playback::decode_wav_16k(wav_path)?;
-            on_pcm(&pcm)
-        });
+        let mut voice = super::playback::CallResampler::new();
+        let res = session
+            .speak(&spec, alive, |wav_path| on_pcm(&voice.push_wav(wav_path)?))
+            .and_then(|()| on_pcm(&voice.finish()));
         if res.is_err() && alive() {
             self.inner.reverb_failed.store(true, Ordering::Release);
         }
