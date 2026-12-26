@@ -48,6 +48,13 @@ test("another module can look at the page after every picture, and changes none"
   assert.deepEqual(pictures, good.states["docker / główny"].pictures);
 });
 
+test("a scene finds only its own storage, nothing of the scene before it on the same page", async () => {
+  const [one] = scenes.filter((s) => s.id === "docker").map((s) => ({ ...s, states: s.states.slice(0, 1) }));
+  const inspect = { script: "", call: "[localStorage.getItem('left'), localStorage.getItem('desk2.prefs') !== null, localStorage.setItem('left', 'by the scene before')]" };
+  const seen = await pass(page, { scenes: ["a", "b", "c"].map((id) => ({ ...one, id, ...(id === "b" && { storage: { left: "its own" } }) })), pages: 1, variants: [DESK.home], inspect });
+  assert.deepEqual(["a", "b", "c"].map((id) => Object.values(seen.states[`${id} / główny`].found)[0].slice(0, 2)), [[null, true], ["its own", true], [null, true]]);
+});
+
 test("the same page twice gives the same pictures", async () => {
   const found = await compare(good, await pass(page), images);
   assert.deepEqual(found.states.map((s) => s.name), []);

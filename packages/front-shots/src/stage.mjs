@@ -49,7 +49,9 @@ export class Stage {
   async keep(storage) {
     const source = `try { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(${JSON.stringify(storage)})) localStorage.setItem(k, v); } catch {}`;
     if (!this.cdp) { await this.page.addInitScript({ content: source }); return; }
-    if (this.kept) await this.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: this.kept });
+    // Without this Chrome takes the script and never runs it.
+    if (!this.kept) await this.cdp.send("Page.enable");
+    else await this.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: this.kept });
     this.kept = (await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source })).identifier;
   }
 
