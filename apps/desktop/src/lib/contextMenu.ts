@@ -122,6 +122,7 @@ export function withSlept(layout: Layout, sessions: SessionInfo[]): SleptSession
         account: session.account ?? null,
         // Only these two can go on with a named conversation (`restore_command` in agents.rs).
         sessionId: session.agent === "claude" || session.agent === "codex" ? session.sessionId ?? null : null,
+        ...(session.born ? { born: session.born } : {}),
       });
     }
   }

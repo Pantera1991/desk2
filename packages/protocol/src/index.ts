@@ -34,6 +34,8 @@ export interface SleptSession {
   account?: string | null;
   /** Conversation of its terminal, to go on with when it wakes up. */
   sessionId?: string | null;
+  /** When the session began, Unix ms; absent in older saved layouts. */
+  born?: number | null;
 }
 
 export interface ProjectGroup {

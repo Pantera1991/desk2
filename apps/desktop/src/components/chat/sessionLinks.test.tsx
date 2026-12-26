@@ -188,6 +188,29 @@ describe("a closed session", () => {
     expect(links()).toEqual([]);
   });
 
+  it("keeps an older mention pointing to history when a newer session with the same slug sleeps", async () => {
+    keep(CLOSED, "c-closed", "Stara", 100);
+    forgetTileChat(CLOSED);
+    fake.desk.layout = {
+      titles: {},
+      slept: [{ slug: CLOSED, path: "/p/desk2", agent: "claude", instance: 3, born: AT + 1 }],
+    };
+    await show(<AnswerParts chatId="c" turnId="a1" at={AT} blocks={[{ kind: "text", text: CLOSED }]} view="normal" root="/p" running={false} />);
+    expect(link(CLOSED).title).toBe("Stara · zamknięta, otworzy się z historii");
+    // A newer answer written after the slept session was born links to the sleeping session.
+    await show(<AnswerParts chatId="c" turnId="a2" at={AT + 50} blocks={[{ kind: "text", text: CLOSED }]} view="normal" root="/p" running={false} />);
+    expect(link(CLOSED).title).not.toContain("zamknięta");
+  });
+
+  it("does not blindly link a dated mention to a legacy slept session without born", async () => {
+    fake.desk.layout = {
+      titles: { [SLEPT]: "Ze starego układu" },
+      slept: [{ slug: SLEPT, path: "/p/desk2", agent: "claude", instance: 3 }],
+    };
+    await show(<AnswerParts chatId="c" turnId="a1" at={AT} blocks={[{ kind: "text", text: SLEPT }]} view="normal" root="/p" running={false} />);
+    expect(links()).toEqual([]);
+  });
+
   it("is still found after a later session took its slug and its chat", async () => {
     keep(CLOSED, "c-closed", "Instalacja");
     forgetTileChat(CLOSED);

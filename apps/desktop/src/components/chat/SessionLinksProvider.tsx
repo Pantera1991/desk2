@@ -8,7 +8,7 @@ import { useClosedRecords } from "@/lib/closedProjects";
 import { belongsToProject } from "@/lib/contextMenu";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { pastTiles } from "@/lib/keptChats";
-import { closedHolders, sessionTarget, type ClosedHolder, type Holder } from "@/lib/sessionLinks";
+import { chatStart, closedHolders, sessionTarget, type ClosedHolder, type Holder } from "@/lib/sessionLinks";
 import { tileChatId } from "@/lib/tileChat";
 import { useOpenSession } from "@/routes/flow/flowData";
 import { sessionTitle } from "@/routes/sessionsModel";
@@ -49,11 +49,16 @@ export function SessionLinksProvider({ own, children }: { own?: string | null; c
     const hiddenProjects = layout?.hiddenProjects ?? [];
     const hiddenProject = (path: string) => hiddenProjects.some((root) => belongsToProject(path, root));
     const visibleSlept = (layout?.slept ?? []).filter((s) => !hiddenProject(s.path));
-    const shown = new Map<string, SessionInfo>([...visibleSlept.map((s) => [s.slug, { ...s, account: s.account ?? undefined }] as const), ...[...(sessions ?? []), ...(hiddenSessions ?? [])].map((s) => [s.slug, s] as const)]);
-    const holder = (s: SessionInfo): Holder => {
+    const shown = new Map<string, { info: SessionInfo; slept: boolean }>([
+      ...visibleSlept.map((s) => [s.slug, { info: { ...s, account: s.account ?? undefined, born: s.born ?? undefined }, slept: true }] as const),
+      ...[...(sessions ?? []), ...(hiddenSessions ?? [])].map((s) => [s.slug, { info: s, slept: false }] as const),
+    ]);
+    const holder = (s: SessionInfo, slept: boolean): Holder => {
       const chat = store.get(tileChatId(s.slug));
+      const chatSince = chat?.chat.turns[0]?.at ?? (slept ? chatStart(kept.pack(s.slug)) : undefined);
       // A conversation gone back to from the history is older than the session that goes on with it.
-      const since = Math.min(s.born ?? 0, chat?.chat.turns[0]?.at ?? Number.POSITIVE_INFINITY);
+      // A sleeping session from an older saved layout without `born` must not claim dated mentions blindly.
+      const since = Math.min(s.born ?? (slept ? Number.POSITIVE_INFINITY : 0), chatSince ?? Number.POSITIVE_INFINITY);
       const title = sessionTitle(s, layout?.titles ?? {}, undefined, chat && sessionOverrides([chat], agents ?? []).get(s.slug), tr);
       return { since, title };
     };
@@ -72,7 +77,7 @@ export function SessionLinksProvider({ own, children }: { own?: string | null; c
         const live = shown.get(slug);
         // It runs or sleeps, but its project is off the list: there is no place to show it in.
         if (!live && (qc.getQueryData<SessionInfo[]>(["sessions"])?.some((s) => s.slug === slug) || layout?.slept?.some((s) => s.slug === slug))) return null;
-        const now = live ? holder(live) : null;
+        const now = live ? holder(live.info, live.slept) : null;
         if (now && now.since <= at) return sessionTarget(at, now, []);
         return sessionTarget(at, now, closed(slug, !!live));
       },

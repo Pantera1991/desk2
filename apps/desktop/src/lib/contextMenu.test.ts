@@ -199,6 +199,9 @@ describe("context menu actions", () => {
     // Only Claude and Codex can go on with a named conversation.
     const gemini = applySleep(layout(), projectTarget(), [{ ...session("crm-gemini-0"), agent: "gemini", sessionId: "sess-2" }]);
     expect(gemini.layout.slept![0].sessionId).toBeNull();
+    // Preserves `born` so older chat mentions do not re-target to a newer sleeping session.
+    const timed = applySleep(layout(), sessionTarget(), [{ ...session("crm-claude-0"), born: 123_456 }]);
+    expect(timed.layout.slept![0].born).toBe(123_456);
   });
 
   it("wake removes the slept record so the session can start again", () => {
