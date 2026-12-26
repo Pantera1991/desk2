@@ -11,8 +11,8 @@ import { SessionsView } from "./sessions";
 
 const desk = vi.hoisted(() => ({}) as Record<string, any>);
 const chats = vi.hoisted(() => ({ threads: [] as any[] }));
-const background = vi.hoisted(() => ({ rows: {} as Record<string, any> }));
-vi.mock("@/components/BackgroundPanel", () => ({ useSessionBackground: () => ({ rows: background.rows, panel: null }) }));
+const background = vi.hoisted(() => ({ rows: {} as Record<string, any>, wakes: {} as Record<string, number> }));
+vi.mock("@/components/BackgroundPanel", () => ({ useSessionBackground: () => ({ rows: background.rows, wakes: background.wakes, panel: null }) }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => desk }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
@@ -148,6 +148,32 @@ describe("what works in the background", () => {
     await render();
     expect(state("lead").getAttribute("aria-label")).toBe("works in background");
     expect(headers()).toContain("works in background");
+  });
+
+  it("a session that wakes by itself says when, in the tree and in the header, until that time has come", async () => {
+    desk.sessions = desk.sessions.filter((s: any) => ["lead", "two"].includes(s.slug));
+    const at = new Date();
+    at.setHours(23, 59, 59, 999);
+    const hook = (wakesAt: number) => [{ slug: "lead", state: "idle", event: "Stop", ts: 1, message: null, sessionId: null, wakesAt }];
+    // A terminal tells it by its hook, a chat by its background.
+    desk.states = hook(at.getTime());
+    background.wakes = { two: at.getTime() };
+    await render();
+    for (const slug of ["lead", "two"]) expect([state(slug).getAttribute("aria-label"), state(slug).title, state(slug).dataset.status]).toEqual(["obudzi się o 23:59", "obudzi się o 23:59", "wakes"]);
+    expect(headers()).toContain("obudzi się o 23:59");
+    // What works now comes first.
+    background.rows = { two: works() };
+    await render();
+    expect(state("two").getAttribute("aria-label")).toBe("pracuje w tle");
+    await act(async () => setPrefs({ lang: "en" }));
+    await render();
+    expect(state("lead").getAttribute("aria-label")).toBe("wakes at 23:59");
+    await act(async () => setPrefs({ lang: "pl" }));
+    background.rows = {};
+    background.wakes = {};
+    desk.states = hook(Date.now() - 1);
+    await render();
+    expect(state("lead").getAttribute("aria-label")).toBe("gotowe");
   });
 
   it("a pricier model is marked at the session, at its background and at its helper", async () => {

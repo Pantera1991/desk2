@@ -374,6 +374,8 @@ export interface SessionState {
   cacheExpiresMs?: number | null;
   /** What the answer that has just ended leaves at work: each wakes Claude when it ends. Only Claude in a terminal tells it. */
   background?: { id: string; name: string }[];
+  /** When Claude in a terminal wakes by itself, Unix ms. Only a wakeup that comes once. */
+  wakesAt?: number;
 }
 
 export interface Conversation {

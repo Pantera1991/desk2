@@ -16,10 +16,10 @@ const SCRIPT: &str = r#"#!/bin/sh
 payload=$(cat)
 [ -n "$payload" ] || payload=null
 mkdir -p "$DESK_STATE_DIR" || exit 0
-# The word that Claude waits for input comes a minute after an answer and says nothing of what still works there.
+# The word that Claude waits for input comes a minute after an answer and says nothing of what still works there or wakes it.
 if [ "$1" = Notification ]; then
   case $payload in *'"notification_type":"idle_prompt"'*)
-    grep -q '^{"event":"Stop",.*"background_tasks":\[{' "$DESK_STATE_DIR/$DESK_SLUG.json" 2>/dev/null && exit 0 ;;
+    grep -q -e '^{"event":"Stop",.*"background_tasks":\[{' -e '^{"event":"Stop",.*"session_crons":\[{.*"recurring":false' "$DESK_STATE_DIR/$DESK_SLUG.json" 2>/dev/null && exit 0 ;;
   esac
 fi
 now=$(date +%s)
@@ -542,6 +542,9 @@ pub struct SessionState {
     /// What the answer that has just ended leaves at work: each wakes Claude when it ends.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<Left>,
+    /// When Claude wakes by itself, Unix ms: the next of those that come once. One that repeats has no end to wait for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wakes_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -704,7 +707,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
     let event = field("hook_event_name").unwrap_or(r.event);
     let state = state_for(&event, field("notification_type").as_deref())?;
     let asks = asks_for(&event, field("notification_type").as_deref(), field("tool_name").as_deref());
-    let background = if event == "Stop" { left_working(&r.payload) } else { Vec::new() };
+    let (background, wakes_at) = if event == "Stop" { (left_working(&r.payload), wakes_at(&r.payload)) } else { (Vec::new(), None) };
     Some(SessionState {
         slug: slug.to_string(),
         state,
@@ -715,7 +718,16 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         cache_expires_ms: None,
         asks,
         background,
+        wakes_at,
     })
+}
+
+/// `ScheduleWakeup` is there too, as one that comes once. The time can have a fraction.
+fn wakes_at(payload: &serde_json::Value) -> Option<u64> {
+    payload["session_crons"].as_array()?.iter()
+        .filter(|cron| cron["recurring"] == false)
+        .filter_map(|cron| cron["next_fire_at"].as_f64().map(|at| at as u64))
+        .min()
 }
 
 /// The kinds of `background_tasks` that are work of the session itself: each ends by itself and wakes Claude. Anything
@@ -983,7 +995,7 @@ pub fn record(dir: &Path, slug: &str, event: &str, payload: &str, ts: u64) -> st
     let file = dir.join(format!("{slug}.json"));
     // The word that Claude waits for input comes a minute after an answer and says nothing of what still works there.
     if event == "Notification" && payload["notification_type"] == "idle_prompt"
-        && std::fs::read_to_string(&file).is_ok_and(|was| parse_state(slug, &was).is_some_and(|was| !was.background.is_empty()))
+        && std::fs::read_to_string(&file).is_ok_and(|was| parse_state(slug, &was).is_some_and(|was| !was.background.is_empty() || was.wakes_at.is_some()))
     {
         return Ok(());
     }
@@ -1279,6 +1291,23 @@ mod tests {
         assert!(of("PostToolUse").is_empty() && of("SessionEnd").is_empty());
     }
 
+    /// What Claude Code 2.1.358 puts into `Stop` after two `CronCreate` and a `ScheduleWakeup` (`loop`).
+    const WAKES: &str = r#"{"hook_event_name":"Stop","background_tasks":[],"session_crons":[{"id":"da6b4d93","schedule":"*/30 * * * *","recurring":true,"prompt":"say recurring","next_fire_at":1798315767879.8328},{"id":"47401637","schedule":"18 21 26 12 *","recurring":false,"prompt":"say one-shot","next_fire_at":1798316280000},{"id":"c2346035","schedule":"11 21 * * *","recurring":false,"prompt":"Say only: woke up","loop":true,"next_fire_at":1798315860000.5}]}"#;
+    const REPEATS: &str = r#"{"hook_event_name":"Stop","background_tasks":[],"session_crons":[{"id":"da6b4d93","schedule":"*/30 * * * *","recurring":true,"prompt":"say recurring","next_fire_at":1798315767879.8328}]}"#;
+
+    #[test]
+    fn the_end_of_an_answer_says_when_claude_wakes_by_itself() {
+        let of = |event: &str, payload: &str| {
+            let payload = payload.replace("\"Stop\"", &format!("\"{event}\""));
+            let state = parse_state("s", &format!(r#"{{"event":"{event}","ts":1,"payload":{payload}}}"#)).unwrap();
+            serde_json::to_value(state).unwrap()["wakesAt"].clone()
+        };
+        assert_eq!(of("Stop", WAKES), 1_798_315_860_000_u64, "the next one that comes once");
+        // One that repeats never ends, so it would be shown for ever.
+        assert!(of("Stop", REPEATS).is_null());
+        assert!(of("Stop", r#"{"hook_event_name":"Stop","session_crons":[]}"#).is_null() && of("UserPromptSubmit", WAKES).is_null());
+    }
+
     /// The word that Claude waits for input comes a minute after the answer and knows nothing of the background.
     #[test]
     fn a_wait_for_input_does_not_hide_what_still_works() {
@@ -1294,6 +1323,7 @@ mod tests {
         // After an interrupted answer, or with nothing left, it is what says that the agent rests.
         assert_eq!(after("PostToolUse", "{}", idle).event, "Notification");
         assert_eq!(after("Stop", r#"{"background_tasks":[]}"#, idle).event, "Notification");
+        assert_eq!([after("Stop", WAKES, idle).event, after("Stop", REPEATS, idle).event], ["Stop", "Notification"]);
         // A question is never left out.
         assert_eq!(after("Stop", &stop, r#"{"notification_type":"permission_prompt"}"#).state, State::Waiting);
     }
@@ -1320,6 +1350,10 @@ mod tests {
         run("PostToolUse", r#"{"hook_event_name":"PostToolUse"}"#);
         assert_eq!(run("Notification", idle), "Notification");
         run("Stop", r#"{"hook_event_name":"Stop","background_tasks":[]}"#);
+        assert_eq!(run("Notification", idle), "Notification");
+        run("Stop", WAKES);
+        assert_eq!(run("Notification", idle), "Stop", "the file keeps when Claude wakes");
+        run("Stop", REPEATS);
         assert_eq!(run("Notification", idle), "Notification");
     }
 

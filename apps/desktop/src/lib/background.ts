@@ -43,6 +43,8 @@ export interface BackgroundView {
   lost: string[];
   /** Desk sees the processes of the agent, so an empty list means that nothing works. */
   seen: boolean;
+  /** When the agent wakes by itself, Unix ms. Only a wakeup that comes once. */
+  wakesAt?: number;
 }
 /** Processes of which Desk cannot tell the session. The core gives this view only where it reads processes. */
 export const NOBODY = "?";
@@ -84,6 +86,10 @@ const worksIn = (tasks: BackgroundTask[]) => tasks.some((task) => isOpen(task) &
 /** The chats where something does, and the sessions of those by their slug. */
 export const workingIn = (views: BackgroundView[]) =>
   new Set(views.filter((view) => worksIn(view.tasks)).flatMap((view) => [view.chatId, view.chatId.replace(/^(seschat|tile):/, "")]));
+
+/** When the agent of a chat wakes by itself, by the chat and by the slug of its session. */
+export const wakesIn = (views: BackgroundView[]): Record<string, number> =>
+  Object.fromEntries(views.flatMap(({ chatId, wakesAt }) => (wakesAt ? [chatId, chatId.replace(/^(seschat|tile):/, "")].map((id) => [id, wakesAt]) : [])));
 
 /** A session or a conversation, and what Desk knows about its background. */
 export interface BackgroundPlace {
@@ -160,6 +166,14 @@ export function lastedText(ms: number, short = false): string {
 }
 
 export const clockText = (ms: number, lang: string) => new Date(ms).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
+
+/** In the local time. On another day the hour alone would mislead. */
+export function wakesText(at: number, tr: Tr, now = Date.now()): string {
+  const day = new Date(at);
+  const time = day.toTimeString().slice(0, 5);
+  if (day.toDateString() === new Date(now).toDateString()) return fill(tr("obudzi się o {time}"), { time });
+  return fill(tr("obudzi się {date} o {time}"), { date: `${String(day.getDate()).padStart(2, "0")}.${String(day.getMonth() + 1).padStart(2, "0")}`, time });
+}
 
 export const kindText = ({ kind, answer, unsure }: Pick<BackgroundTask, "kind" | "answer" | "unsure">) =>
   unsure ? "Proces" : answer ? "Odpowiedź na to czeka" : kind === "helper" ? "Podagent" : kind === "watch" ? "Obserwuje" : kind === "command" ? "Polecenie w tle" : "Zadanie";
