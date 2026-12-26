@@ -179,7 +179,7 @@
 .st-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .st-head h2 { flex: 1; min-width: 0; }
 .desk-landing .st-head .st-b { min-height: 24px; font-size: 12px; line-height: 16px; margin-right: -8px; white-space: nowrap; }
-.st-work { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 34%) 76px; column-gap: 12px; align-items: center; }
+.st-work { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(120px, 34%) minmax(76px, auto); column-gap: 12px; align-items: center; }
 .st-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; min-height: 48px; border-radius: 8px; width: 100%; }
 .st-row:hover .st-name, .st-list > button:hover .st-name, .st-pairs > button:hover .st-t { text-decoration: underline; text-underline-offset: 4px; }
 .desk-landing .st-time { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -229,6 +229,6 @@
 }
 @container (max-width: 559px) {
   .st-side { grid-template-columns: minmax(0, 1fr); }
-  .st-work { grid-template-columns: 28px minmax(0, 1fr) 0 76px; }
+  .st-work { grid-template-columns: 28px minmax(0, 1fr) 0 minmax(76px, auto); }
   .st-line, .st-scale { visibility: hidden; }
 }

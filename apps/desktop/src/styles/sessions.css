@@ -17,9 +17,9 @@
 .se .seg button:hover,.se button.se-tool:hover:not(:disabled){background:var(--hairline);color:var(--fg)}
 .se .seg button[aria-pressed=true]{color:var(--fg);background:var(--elevated-2);box-shadow:var(--specular),0 1px 3px var(--stage)}
 .se .se-views button[aria-pressed=true]{background:var(--se-tint);color:var(--accent);box-shadow:inset 0 0 0 1px var(--se-line)}
-.se .se-key{font:11px var(--font-mono);opacity:.76}
+.se .se-key{font:11px var(--font-mono)}
 .se .se-key:empty{display:none}
-.se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-muted)}
+.se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-subtle)}
 .se .se-key[data-on=false]{opacity:.35}
 /* Under the state, so the key takes no width from the title. */
 .se .se-end{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);flex:none}
@@ -343,6 +343,10 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .lens-tree li[data-tone=success] .lens-tree-label{color:var(--emerald)}
 .lens-tree li[data-tone=error] .lens-tree-label{color:var(--rose)}
 .lens-raw-text{white-space:pre-wrap;font:12px/18px var(--font-mono)}
+/* Below full desktop width the arrow and sub-rows already show a lead session; the name and model need the room. */
+@container deskSessions (max-width:1280px){
+  .se .se-item > .badge{display:none}
+}
 @container deskSessions (max-width:1110px){
   .se .se-tools{gap:4px}
   .se .se-tools .se-key{display:none}
@@ -354,8 +358,6 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-side[data-compact=true]{display:none}
   .se .se-heading{padding:0 var(--space-2) 0 var(--space-4)}
   .se .se-tree{padding:0 var(--space-2) var(--space-2)}
-  /* The arrow and the rows below already say it; the name needs the room. */
-  .se .se-item > .badge{display:none}
   .se .se-actions{padding:8px}
   .se .se-tool .se-less,.se .se-layout svg{display:none}
   .se .se-tools .vsep{display:none}

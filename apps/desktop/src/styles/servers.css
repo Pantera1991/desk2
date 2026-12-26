@@ -31,8 +31,8 @@
 .dn .badge--rose{color:var(--rose);background:color-mix(in oklab,var(--rose) 11%,transparent);border-color:color-mix(in oklab,var(--rose) 34%,transparent)}
 .dn .badge--accent{color:var(--accent);background:color-mix(in oklab,var(--accent) 11%,transparent);border-color:color-mix(in oklab,var(--accent) 34%,transparent)}
 .dn .dn-tag-btn{cursor:pointer}
-.dn .dn-tag-btn[aria-pressed="false"]{opacity:.55;background:var(--rail);color:var(--fg-subtle);border-color:var(--hairline)}
-.dn .dn-tag-btn:hover{opacity:1}
+.dn .dn-tag-btn[aria-pressed="false"]{background:var(--rail);color:var(--fg-subtle);border-color:var(--hairline)}
+.dn .dn-tag-btn[aria-pressed="false"]:hover{color:var(--fg-muted);border-color:var(--hairline-strong)}
 .dn .surface{background:var(--elevated);border:1px solid var(--hairline);box-shadow:none}
 .dn .card{border-radius:16px}
 .dn .dn-more-wrap{position:relative}
