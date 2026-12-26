@@ -9,6 +9,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { usePageStage } from "@/lib/pageStage";
 import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
+import { ExtensionAskBar, ExtensionButtons, ExtensionPanel } from "./BrowserExtensions";
 import { ProfileButton, ProfilePanel } from "./BrowserProfiles";
 import { BrowserStart } from "./BrowserStart";
 import { LoginBar } from "./LoginBar";
@@ -34,7 +35,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
-  const [width, resizeTo] = usePaneWidth(WIDTH_KEY, 520, widest);
+  const widthKey = session === DESK_SESSION ? WIDTH_KEY : `${WIDTH_KEY}.${session}`;
+  const [width, resizeTo] = usePaneWidth(widthKey, 520, widest);
   const native = isTauriRuntime();
 
   const own = isBotSession(session);
@@ -44,9 +46,10 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [opening, setOpening] = useState(false);
   const empty = native ? snapshot?.activeSession === session && !tabs.length && !opening : !opening;
   const failed = !!active?.failed;
-  /** The choice of a profile stands in place of the page. */
-  const [picking, setPicking] = useState(false);
-  usePageStage("browser", () => stageRef.current, !blocked && !failed && !error && !picking && !!active);
+  /** The choice of a profile or the list of extensions stands in place of the page. */
+  const [panel, setPanel] = useState<"profile" | "extensions" | null>(null);
+  const toggle = (which: "profile" | "extensions") => setPanel((cur) => (cur === which ? null : which));
+  usePageStage("browser", () => stageRef.current, !blocked && !failed && !error && !panel && !!active);
 
   const show = useCallback((run: Promise<NativeBrowserSnapshot>) => {
     setError(null);
@@ -72,7 +75,10 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
     void nativeBrowser.onState((s) => alive && setSnapshot(s)).then((fn) => (alive ? (off = fn) : fn()));
     // Back on a session with the pane still open: show its last page.
     const timer = window.setTimeout(() => {
-      void nativeBrowser.select(start, session).then((s) => alive && setSnapshot((cur) => cur ?? s)).catch((e) => alive && setError(String(e)));
+      void nativeBrowser
+        .select(start, session)
+        .then((s) => alive && setSnapshot((cur) => (cur?.activeSession === session ? cur : s)))
+        .catch((e) => alive && setError(String(e)));
     }, 0);
     return () => {
       alive = false;
@@ -130,9 +136,26 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
             onFocus={(e) => { setEditing(true); e.currentTarget.select(); }} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} />
           {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
         </form>
-        <ProfileButton session={session} tab={active} open={picking} onToggle={() => setPicking((on) => !on)} className="icon-btn" />
+        <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />
+        <ProfileButton session={session} tab={active} open={panel === "profile"} onToggle={() => toggle("profile")} className="icon-btn" />
         <button type="button" className="icon-btn" title={t("link.system")} aria-label={t("link.system")} disabled={!address} onClick={() => openInSystemBrowser(active?.url ?? address)}><ExternalLink size={15} /></button>
-        {!own && <button type="button" className="icon-btn" title={t("link.full")} aria-label={t("link.full")} onClick={() => void navigate({ to: SCREEN_ROUTE.przegladarka })}><Maximize2 size={14} /></button>}
+        {!own && (
+          <button
+            type="button"
+            className="icon-btn"
+            title={t("link.full")}
+            aria-label={t("link.full")}
+            onClick={() =>
+              void navigate(
+                session === DESK_SESSION
+                  ? { to: SCREEN_ROUTE.przegladarka }
+                  : { to: SCREEN_ROUTE.przegladarka, search: { profile: session } as never },
+              )
+            }
+          >
+            <Maximize2 size={14} />
+          </button>
+        )}
         <button type="button" className="icon-btn" title={t("link.close")} aria-label={t("link.close")} onClick={() => closeBeside(session)}><X size={16} /></button>
       </header>
       {tabs.length > 1 && (
@@ -149,8 +172,10 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
         </div>
       )}
       <LoginBar tabs={tabs} active={active} />
+      <ExtensionAskBar tab={active} />
       <div ref={stageRef} className="session-browser-stage">
-        {picking ? <ProfilePanel session={session} tab={active} onClose={() => setPicking(false)} />
+        {panel === "profile" ? <ProfilePanel session={session} tab={active} onClose={() => setPanel(null)} />
+          : panel === "extensions" ? <ExtensionPanel tab={active} onClose={() => setPanel(null)} />
           : error ? <p role="alert">{t("link.failed", { e: error })}</p>
           : active && failed ? <PageFailed url={active.url} onRetry={() => act("reload")} />
           : empty ? <BrowserStart session={session} onOpen={openTab} />

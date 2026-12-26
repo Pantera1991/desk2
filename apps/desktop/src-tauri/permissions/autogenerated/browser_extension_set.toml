@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-extension-set"
+description = "Enables the browser_extension_set command without any pre-configured scope."
+commands.allow = ["browser_extension_set"]
+
+[[permission]]
+identifier = "deny-browser-extension-set"
+description = "Denies the browser_extension_set command without any pre-configured scope."
+commands.deny = ["browser_extension_set"]

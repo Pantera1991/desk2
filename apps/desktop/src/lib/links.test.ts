@@ -17,6 +17,7 @@ import {
   webUrl,
 } from "./links";
 import { registerVisibleChat } from "./visibleChats";
+import { sanitizeSessionId, sessionBrowserId } from "./nativeBrowser";
 
 const click = (over: Partial<MouseEvent> = {}) => ({
   metaKey: false, ctrlKey: false, shiftKey: false, clientX: 40, clientY: 60, detail: 1, preventDefault: vi.fn(), ...over,
@@ -140,5 +141,47 @@ describe("web links in a session", () => {
     closeBeside("bot:b");
     expect(linkState().open.size).toBe(0);
     leaveB();
+  });
+
+  it("gives every session its own browser (including two sessions in the same project and Manager sub-sessions)", () => {
+    const s0 = sessionBrowserId("proj-claude-0");
+    const s1 = sessionBrowserId("proj-claude-1");
+    const lead = sessionBrowserId("seschat:proj-lead");
+    const sub = sessionBrowserId("seschat:proj-sub-1");
+    expect(s0).toBe("session:proj-claude-0");
+    expect(s1).toBe("session:proj-claude-1");
+    expect(s0).toBe(sessionBrowserId("seschat:proj-claude-0"));
+    expect(lead).toBe("session:proj-lead");
+    expect(sub).toBe("session:proj-sub-1");
+    expect(s0).not.toBe(s1);
+    expect(lead).not.toBe(sub);
+
+    // Long project names stay capped to 64 chars and remain distinct.
+    const longBase = "session:very-long-project-name-with-many-segments-for-testing-alpha";
+    const longA = sanitizeSessionId(`${longBase}-claude-0`);
+    const longB = sanitizeSessionId(`${longBase}-claude-1`);
+    expect(longA.length).toBe(64);
+    expect(longB.length).toBe(64);
+    expect(longA).not.toBe(longB);
+
+    // Opening or closing a browser in one session does not touch another session.
+    const leave0 = registerBesideHost(s0);
+    openBeside("https://alpha.test/");
+    leave0();
+
+    const leave1 = registerBesideHost(s1);
+    expect(linkState().open.has(s0)).toBe(true);
+    expect(linkState().open.has(s1)).toBe(false);
+    expect(takePendingUrl(s1)).toBeNull();
+
+    // Background agent in s1 opens its own pane without closing or hijacking s0.
+    expect(agentOpened({ chat: "seschat:proj-claude-1", session: s1 })).toBe(false);
+    expect([...linkState().open]).toEqual([s0, s1]);
+    closeBeside(s1);
+    expect([...linkState().open]).toEqual([s0]);
+
+    closeBeside(s0);
+    takePendingUrl(s0);
+    leave1();
   });
 });

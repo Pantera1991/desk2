@@ -1,17 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export const PANE_MIN = 320;
+
+function readWidth(key: string, first: number, clamp: (w: number) => number): number {
+  try {
+    return clamp(Number(localStorage.getItem(key)) || first);
+  } catch {
+    return clamp(first);
+  }
+}
 
 /** The width of a pane beside a conversation, kept under `key`. `max` is asked every time: it depends on the window. */
 export function usePaneWidth(key: string, first: number, max: () => number): [width: number, resize: (w: number) => void] {
   const clamp = (w: number) => Math.round(Math.max(PANE_MIN, Math.min(w, max())));
-  const [width, setWidth] = useState(() => {
-    try {
-      return clamp(Number(localStorage.getItem(key)) || first);
-    } catch {
-      return clamp(first);
-    }
-  });
+  const [width, setWidth] = useState(() => readWidth(key, first, clamp));
+  useEffect(() => {
+    setWidth(readWidth(key, first, clamp));
+  }, [key, first]); // eslint-disable-line react-hooks/exhaustive-deps
   const resize = (w: number) => {
     const next = clamp(w);
     setWidth(next);

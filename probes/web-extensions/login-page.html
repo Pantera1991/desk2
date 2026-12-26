@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Test login page</title>
+  <style>
+    body { font: 16px system-ui; margin: 60px auto; width: 420px; }
+    label { display: block; margin: 16px 0 4px; }
+    input { box-sizing: border-box; width: 100%; padding: 10px; font: inherit; }
+    button { margin-top: 20px; padding: 10px 20px; font: inherit; }
+  </style>
+  <h1>Test login</h1>
+  <form id="login" action="/login-done">
+    <label for="username">E-mail</label>
+    <input id="username" name="username" type="email" autocomplete="username" />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" />
+    <button type="submit">Sign in</button>
+  </form>
+  <script>
+    // What a form of a real page sees: an extension must send these events too, not only change the value.
+    window.seen = [];
+    for (const field of document.querySelectorAll('input'))
+      for (const kind of ['input', 'change'])
+        field.addEventListener(kind, () => window.seen.push(`${field.id}:${kind}`));
+  </script>
+</html>
