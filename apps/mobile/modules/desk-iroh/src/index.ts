@@ -36,7 +36,7 @@ export interface DeskIrohNative {
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;
   /** Full-duplex encrypted call audio (16 kHz IMA ADPCM + hardware AEC + desktop Reverb-TTS). */
-  startCallAudio?(handle: number, callId: string, speaker: boolean): Promise<boolean>;
+  startCallAudio?(handle: number, callId: string, speaker: boolean, phoneEars: boolean): Promise<boolean>;
   setCallAudioSpeaker?(speaker: boolean): void;
   setCallAudioMuted?(muted: boolean): void;
   bargeInCallAudio?(): void;

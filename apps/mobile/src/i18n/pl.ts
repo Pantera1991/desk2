@@ -80,6 +80,7 @@ export const pl = {
   callTtsNoVoice: 'W telefonie brakuje polskiego głosu do czytania odpowiedzi. Możesz go pobrać w ustawieniach systemu.',
   callFallbackNoReverb: 'Komputer nie ma głosu Reverb — używam głosu z telefonu.',
   callFallbackWeakLink: 'Słabe połączenie — przełączono na głos z telefonu.',
+  callPhoneEarsOff: 'Komputer teraz nie słyszy, a rozpoznawanie mowy w telefonie jest wyłączone w Ustawieniach. Możesz pisać.',
   callOldDeskVoiceHint: 'Głos z telefonu — zaktualizuj Desk na komputerze dla głosu Deska.',
   callUnreachable: 'Nie można połączyć się z komputerem.',
   callTimeout: 'Agent nie odpowiedział na czas.',

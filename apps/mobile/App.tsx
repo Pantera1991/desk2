@@ -58,6 +58,7 @@ import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
 import { parseDeskOpenChatUrl } from './src/callLogic';
 import { loadOwnCallSpeaker, saveOwnCallSpeaker } from './src/callSpeakerPref';
+import { loadPhoneEars, savePhoneEars } from './src/phoneEarsPref';
 import { speechLang } from './src/callVoice';
 import { useApplePush } from './src/useApplePush';
 import { useBackgroundNotices } from './src/useBackgroundNotices';
@@ -187,11 +188,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const [speaker, setSpeaker] = useState(false);
   const ownSpeakerRef = useRef(false);
+  const [phoneEars, setPhoneEars] = useState(true);
   useEffect(() => {
     let alive = true;
     void loadOwnCallSpeaker().then((saved) => {
       if (alive) ownSpeakerRef.current = saved;
     });
+    void loadPhoneEars().then((saved) => { if (alive) setPhoneEars(saved); });
     return () => { alive = false; };
   }, []);
   const [dictated, setDictated] = useState<{ text: string; id: number } | null>(null);
@@ -862,7 +865,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
     locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
     callGone: t.callGone, emptyReply: t.callEmptyReply, ttsFailed: t.callTtsFailed, ttsNoVoice: t.callTtsNoVoice,
-    fallbackNoReverb: t.callFallbackNoReverb, fallbackWeakLink: t.callFallbackWeakLink,
+    fallbackNoReverb: t.callFallbackNoReverb, fallbackWeakLink: t.callFallbackWeakLink, phoneEarsOff: t.callPhoneEarsOff,
     unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
   }), [t]);
   const openCall = useRef(() => {});
@@ -871,7 +874,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     w, computer: readComputer, act: setEvening, explain,
     works: async () => (await act<PhoneOverview>({ kind: 'overview' })).sessions.filter((s) => s.state === 'working').length,
   }), [act, explain, readComputer, setEvening, w]);
-  const live = useLiveCall({ evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
+  const live = useLiveCall({ evening, quiet, transport, appActive: approvals.active, speaker, lang: speechLang(locale), phoneEars: loadPhoneEars, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {
     setSheet(null);
     setTree(false);
@@ -1184,6 +1187,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
               onEnableNotices={() => { if (noticesStopped) resumeNotices(); else void approvals.setNotices(true); }}
             />
           }
+          phoneEars={phoneEars}
+          onPhoneEars={() => { const next = !phoneEars; setPhoneEars(next); void savePhoneEars(next).then((saved) => { if (!saved) { setPhoneEars(!next); notify(w.callEarsFailed); } }); }}
           ntfy={applePush ? null : ntfy} computer={name} androidPackage={transport.packageName?.()}
           onRemote={() => open({ k: 'access' })} onPolicy={openPolicy} onBack={back}
           noticeOptions={inbox && !inbox.locked ? <NoticeSwitches i={i} off={inbox.off} disabled={!on || !approvals.enabled} onChange={(what, tell) => { void attempt(() => tellInbox({ act: 'phone', what, on: tell })); }} /> : undefined}

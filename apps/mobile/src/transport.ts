@@ -72,7 +72,8 @@ export interface DeskTransport {
   /** Opens a full-duplex encrypted binary audio stream (desktop Reverb-TTS + local STT) on the existing iroh connection. */
   openCallAudio?(
     callId: string,
-    opts: { speaker: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+    /** `phoneEars`: this phone may turn the words into text; without it only the computer does. */
+    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
   ): Promise<CallAudioHandle>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;

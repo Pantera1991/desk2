@@ -146,7 +146,7 @@ internal class PhoneEars(private val context: Context, private val send: (ByteAr
 
   // Only on the main thread.
   private var language = "pl-PL"
-  private var onDevice = false
+  private var place = EarPlace.NONE
   private var recognizer: SpeechRecognizer? = null
   private var now: Listening? = null
   private val waiting = ArrayDeque<EarSound.Sentence>()
@@ -198,8 +198,8 @@ internal class PhoneEars(private val context: Context, private val send: (ByteAr
     if (closed || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     language = lang
     checkDevice { has ->
-      onDevice = has
-      if (!closed && (has || SpeechRecognizer.isRecognitionAvailable(context))) {
+      place = EarPlace.of(has, SpeechRecognizer.isRecognitionAvailable(context))
+      if (!closed && place != EarPlace.NONE) {
         ready = true
         tell(message(READY))
       }
@@ -250,7 +250,7 @@ internal class PhoneEars(private val context: Context, private val send: (ByteAr
       val listening = Listening(sentence, read)
       now = listening
       val service = recognizer ?: (
-        if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
+        if (place == EarPlace.DEVICE) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
       ).also { recognizer = it }
       service.setRecognitionListener(Listener(listening))
       service.startListening(
@@ -346,9 +346,9 @@ internal class PhoneEars(private val context: Context, private val send: (ByteAr
         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> finish(NOTHING)
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-          if (onDevice) {
-            onDevice = false
-          } else {
+          // Without the language on the device the ordinary service is next, and after it the computer.
+          place = EarPlace.of(false, place == EarPlace.DEVICE && SpeechRecognizer.isRecognitionAvailable(context))
+          if (place == EarPlace.NONE) {
             ready = false
             tell(message(OFF))
           }
@@ -364,6 +364,15 @@ internal class PhoneEars(private val context: Context, private val send: (ByteAr
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
     override fun onEvent(eventType: Int, params: Bundle?) {}
+  }
+}
+
+/** Where the phone turns sound into words. On the device comes first: then the sound does not leave it. */
+internal enum class EarPlace {
+  DEVICE, SERVICE, NONE;
+
+  companion object {
+    fun of(device: Boolean, service: Boolean) = if (device) DEVICE else if (service) SERVICE else NONE
   }
 }
 

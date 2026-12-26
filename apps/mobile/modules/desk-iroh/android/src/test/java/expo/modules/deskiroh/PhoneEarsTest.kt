@@ -66,6 +66,14 @@ class PhoneEarsTest {
   }
 
   @Test
+  fun theRecognitionOnTheDeviceComesFirstAndTheComputerLast() {
+    assertEquals(EarPlace.DEVICE, EarPlace.of(device = true, service = true))
+    assertEquals(EarPlace.DEVICE, EarPlace.of(device = true, service = false))
+    assertEquals(EarPlace.SERVICE, EarPlace.of(device = false, service = true))
+    assertEquals(EarPlace.NONE, EarPlace.of(device = false, service = false))
+  }
+
+  @Test
   fun aLanguageWithoutARegionStandsForAll() {
     assertTrue(speaks(listOf("en-US", "pl_PL"), "pl-PL"))
     assertTrue(speaks(listOf("pl"), "pl-PL"))

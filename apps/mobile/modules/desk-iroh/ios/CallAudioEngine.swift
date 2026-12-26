@@ -116,18 +116,19 @@ final class CallAudioEngine {
   private var pcmBuffer: [Int16] = []
   private var encoderStep = 0
   private var lastLevelAt: TimeInterval = 0
-  private var ears: PhoneEars!
+  /// Nil: the person switched it off, so Desk gets no offer and the computer listens.
+  private var ears: PhoneEars?
 
   private let engine = AVAudioEngine()
   private let player = AVAudioPlayerNode()
   private let pcmFormat16k = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
 
-  init(stream: OpaquePointer, speaker: Bool, onEvent: @escaping (String) -> Void, onLevel: @escaping (Double) -> Void) {
+  init(stream: OpaquePointer, speaker: Bool, phoneEars: Bool, onEvent: @escaping (String) -> Void, onLevel: @escaping (Double) -> Void) {
     self.stream = stream
     self.speaker = speaker
     self.onEvent = onEvent
     self.onLevel = onLevel
-    ears = PhoneEars { [weak self] in _ = self?.sendFrame(tag: PhoneEars.tagWords, data: $0) }
+    if phoneEars { ears = PhoneEars { [weak self] in _ = self?.sendFrame(tag: PhoneEars.tagWords, data: $0) } }
   }
 
   func start() throws {
@@ -160,7 +161,7 @@ final class CallAudioEngine {
     _ = sendFrame(tag: Self.tagMute, data: Data([on ? 1 : 0]))
     if on {
       engine.inputNode.removeTap(onBus: 0)
-      ears.muted()
+      ears?.muted()
       onLevel(0)
     } else {
       installInputTap()
@@ -181,7 +182,7 @@ final class CallAudioEngine {
       stream = nil
       return s
     }
-    ears.close()
+    ears?.close()
     engine.inputNode.removeTap(onBus: 0)
     player.stop()
     engine.stop()
@@ -245,7 +246,7 @@ final class CallAudioEngine {
           self.seq &+= 1
           return s
         }
-        self.ears.hear(number, slice)
+        self.ears?.hear(number, slice)
         var frameSeq = number.bigEndian
         var payload = Data(capacity: 4 + adpcm.count)
         withUnsafeBytes(of: &frameSeq) { payload.append(contentsOf: $0) }
@@ -318,7 +319,7 @@ final class CallAudioEngine {
         }
       case Self.tagEvent:
         let jsonStr = String(decoding: buf.prefix(len), as: UTF8.self)
-        if ears.takes(jsonStr) { continue }
+        if ears?.takes(jsonStr) == true { continue }
         if jsonStr.contains("\"barge_in\"") {
           lock.withLock { activeGen &+= 1 }
           flushPlayer()

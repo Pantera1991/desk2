@@ -100,6 +100,7 @@ describe('callVoice platform TTS options', () => {
     try {
       const recognition = {
         requestPermissionsAsync: vi.fn(async () => ({ granted: true })) as any,
+        requestMicrophonePermissionsAsync: vi.fn(async () => ({ granted: true })) as any,
         addListener: vi.fn(() => ({ remove: vi.fn() })) as any,
         start: vi.fn(),
         stop: vi.fn(),
@@ -146,6 +147,18 @@ describe('callVoice platform TTS options', () => {
     }
   });
 
+  it('asks only for the microphone when the phone may not recognize speech', async () => {
+    const recognition = {
+      requestPermissionsAsync: vi.fn(async () => ({ granted: false })) as any,
+      requestMicrophonePermissionsAsync: vi.fn(async () => ({ granted: true })) as any,
+      addListener: vi.fn() as any, start: vi.fn(), stop: vi.fn(), abort: vi.fn(),
+    };
+    const voice = createCallVoice(recognition, { speak: vi.fn(), stop: vi.fn(async () => {}) });
+    expect(await voice.requestPermissions(false)).toBe(true);
+    expect(recognition.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(await voice.requestPermissions()).toBe(false);
+  });
+
   it('Android call speech adapter plays chunks via DeskCalls USAGE_VOICE_COMMUNICATION TTS, queues, stops, checks voices and times out', async () => {
     vi.useFakeTimers();
     try {
@@ -167,6 +180,7 @@ describe('callVoice platform TTS options', () => {
       });
       const recognition = {
         requestPermissionsAsync: vi.fn(async () => ({ granted: true })) as any,
+        requestMicrophonePermissionsAsync: vi.fn(async () => ({ granted: true })) as any,
         addListener: vi.fn(() => ({ remove: vi.fn() })) as any,
         start: vi.fn(),
         stop: vi.fn(),

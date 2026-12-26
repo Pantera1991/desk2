@@ -74,12 +74,14 @@ export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; it
   );
 }
 
-export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, onAllowNotices, callReadiness, ntfy, computer, androidPackage, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
+export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, onAllowNotices, callReadiness, phoneEars, onPhoneEars, ntfy, computer, androidPackage, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
   w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; look: LookId; onTheme: () => void; notices: boolean; noticesNote?: string; onNotices: () => void;
   /** The phone blocks them: the way to its settings. */
   onAllowNotices?: () => void;
   /** Single place showing whether this phone can ring and offering a delayed test ring. */
   callReadiness?: ReactNode;
+  /** The phone may recognize speech in calls. */
+  phoneEars: boolean; onPhoneEars: () => void;
   /** Instead of looking for a newer version. */
   onUpdate?: () => void; onPolicy: () => void;
   /** Null when notifications come from Apple: a second way would only confuse. */
@@ -102,7 +104,7 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, no
           {onAllowNotices ? <View style={{ flexDirection: 'row', paddingVertical: 8, paddingHorizontal: 14 }}><Button wrap label={w.openPhoneSettings} onPress={onAllowNotices} /></View> : null}
         </Group>
         {callReadiness}
-        <Group name={w.callWords}><T look="sm" muted style={{ paddingVertical: 11, paddingHorizontal: 14 }}>{w.callWordsNote(Platform.OS === 'ios' ? 'Apple' : 'Google')}</T></Group>
+        <Group name={w.callWords}><SwitchRow d={ICON.mic} title={w.callEars} note={w.callWordsNote(Platform.OS === 'ios' ? 'Apple' : 'Google', phoneEars)} on={phoneEars} onChange={onPhoneEars} /></Group>
         {noticeOptions}
         {ntfy ? <View style={{ paddingTop: 10, paddingHorizontal: 16 }}><NtfySettings locale={locale} ntfy={ntfy} /></View> : null}
         <Group name={w.remote}><Row d={ICON.laptop} title={w.connectedComputer} note={computer} onPress={onRemote} /></Group>

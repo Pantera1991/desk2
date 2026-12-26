@@ -35,7 +35,7 @@ describe('stopped notifications', () => {
   });
   it('Options lead to the settings of the phone only when it blocks notifications', () => {
     const w = words('pl'), onAllowNotices = vi.fn(), nothing = () => {};
-    const screen = (more: object) => SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing, ...more });
+    const screen = (more: object) => SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, phoneEars: true, onPhoneEars: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing, ...more });
     expect(all(screen({ noticesNote: w.noticesStopped }), 'SwitchRow')[0]).toMatchObject({ on: false, note: w.noticesStopped });
     expect(all(screen({}), 'Button')).toEqual([]);
     const [button] = all(screen({ onAllowNotices }), 'Button');
@@ -43,9 +43,14 @@ describe('stopped notifications', () => {
     button.onPress();
     expect(onAllowNotices).toHaveBeenCalledTimes(1);
   });
-  it('Options say where the sound of a call goes', () => {
-    const w = words('pl'), nothing = () => {};
-    const screen = SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing });
-    expect(all(screen, 'T').map((p) => p.children)).toContain(w.callWordsNote('Google'));
+  it.each(['pl', 'en'] as const)('Options switch the recognition of the phone in calls and say where the sound goes (%s)', (locale) => {
+    const w = words(locale), nothing = () => {}, onPhoneEars = vi.fn();
+    const screen = (phoneEars: boolean) => SettingsScreen({ w, locale, onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, phoneEars, onPhoneEars, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing });
+    const row = (on: boolean) => all(screen(on), 'SwitchRow').find((p) => p.title === w.callEars);
+    expect(row(true)).toMatchObject({ on: true, note: w.callWordsNote('Google', true) });
+    expect(row(false)).toMatchObject({ on: false, note: w.callWordsNote('Google', false) });
+    expect(row(true).note).not.toBe(row(false).note);
+    row(true).onChange();
+    expect(onPhoneEars).toHaveBeenCalledOnce();
   });
 });
