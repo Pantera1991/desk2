@@ -495,7 +495,7 @@ pub async fn serve_stream<R, W>(
     let mut tmp = [0u8; 2048];
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     #[cfg(feature = "voice")]
-    let mut vad = crate::voice::vad::Vad::with_limit(SAMPLE_RATE, 650, 14, 240);
+    let mut vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
     #[cfg(feature = "voice")]
     let mut before_barge_in: std::collections::VecDeque<[f32; crate::voice::vad::N]> = std::collections::VecDeque::new();
 
@@ -578,7 +578,7 @@ pub async fn serve_stream<R, W>(
                                 barge_hot = 0;
                                 #[cfg(feature = "voice")]
                                 {
-                                    vad = crate::voice::vad::Vad::with_limit(SAMPLE_RATE, 650, 14, 240);
+                                    vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                                 }
                             }
                         }
@@ -1066,7 +1066,7 @@ mod tests {
         }
         assert!(got_pong);
 
-        // Feed 0.5 s speech (loud 440 Hz) + 0.9 s silence so VAD fires -> STT -> call_say -> Reverb ADPCM back!
+        // Feed 0.5 s speech (loud 440 Hz) + 1.1 s silence so VAD fires -> STT -> call_say -> Reverb ADPCM back!
         let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
             .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
             .collect();
@@ -1080,7 +1080,7 @@ mod tests {
             write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
             seq += 1;
         }
-        for _ in 0..45 {
+        for _ in 0..55 {
             let mut p = Vec::with_capacity(4 + silence_adpcm.len());
             p.extend_from_slice(&seq.to_be_bytes());
             p.extend_from_slice(&silence_adpcm);
@@ -1205,7 +1205,7 @@ mod tests {
                 write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
                 seq += 1;
             }
-            for _ in 0..45 {
+            for _ in 0..55 {
                 let mut p = Vec::with_capacity(4 + silence_adpcm.len());
                 p.extend_from_slice(&seq.to_be_bytes());
                 p.extend_from_slice(&silence_adpcm);

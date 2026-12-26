@@ -24,6 +24,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const RATE: u32 = 16_000;
+/// How long the model of calls stays in memory after the last sentence.
+const CALL_MODEL_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Minimal recognizer abstraction so the chunked transcription pipeline can be
 /// unit-tested with fake audio and no downloaded model.
@@ -189,8 +191,18 @@ impl Stt {
             .name("voice-stt".into())
             .spawn(move || {
                 let mut recognizer: Option<(ActiveSttKind, ActiveRecognizer)> = None;
+                // A call needs its words at once: Parakeet hears a sentence about four times faster than Whisper.
+                let mut of_calls: Option<ActiveRecognizer> = None;
                 let mut pause = Pause::default();
-                for job in rx {
+                loop {
+                    let job = match rx.recv_timeout(CALL_MODEL_IDLE) {
+                        Ok(job) => job,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            of_calls = None;
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
                     match job {
                         // What goes wrong is told with the first sentence.
                         Job::Warm(app) => drop(ensure_recognizer(&app, &mut recognizer)),
@@ -245,10 +257,12 @@ impl Stt {
                         Job::Raw { app, samples, reply } => {
                             let res = if app.state::<crate::lock::Lock>().is_locked() {
                                 Err("Desk jest zablokowany".into())
-                            } else if let Err(e) = ensure_recognizer(&app, &mut recognizer) {
+                            } else if let Err(e) = call_recognizer(&app, &mut of_calls, &mut recognizer) {
                                 Err(e)
-                            } else if let Some((_, engine)) = &mut recognizer {
-                                let raw = Recognizer::transcribe(engine, RATE, &samples);
+                            } else if let Some(engine) = of_calls.as_mut().or(recognizer.as_mut().map(|(_, engine)| engine)) {
+                                // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
+                                let audio = super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
+                                let raw = Recognizer::transcribe(engine, RATE, &audio);
                                 let text = raw.trim();
                                 Ok(if silence(text) { String::new() } else { text.to_string() })
                             } else {
@@ -386,7 +400,7 @@ fn ensure_recognizer(
             let paths = whisper
                 .legacy_small_paths()
                 .ok_or_else(|| "Brak plików Whisper Small PL".to_string())?;
-            let engine = sherpa_whisper_paths(paths, "Whisper Small PL")?;
+            let engine = sherpa_whisper_paths(paths, "Whisper Small PL", WHISPER_REST)?;
             *current = Some((ActiveSttKind::WhisperSmall, ActiveRecognizer::Whisper(engine)));
             Ok(())
         }
@@ -406,6 +420,25 @@ fn ensure_recognizer(
     }
 }
 
+/// Fills `of_calls` with Parakeet when it is on the disk; else the model of dictation is ready in `current`.
+fn call_recognizer(
+    app: &AppHandle,
+    of_calls: &mut Option<ActiveRecognizer>,
+    current: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+) -> Result<(), String> {
+    if of_calls.is_some() || matches!(current, Some((ActiveSttKind::Parakeet, _))) {
+        return Ok(());
+    }
+    let parakeet = app.state::<Model>();
+    if parakeet.installed()
+        && let Ok(engine) = sherpa(&parakeet)
+    {
+        *of_calls = Some(ActiveRecognizer::Parakeet(engine));
+        return Ok(());
+    }
+    ensure_recognizer(app, current)
+}
+
 fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
     if !model.ready() {
         return Err(tr!(
@@ -414,12 +447,17 @@ fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
         )
         .into());
     }
-    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL")
+    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL", WHISPER_REST)
 }
+
+/// Silence after the words, in frames of 10 ms. Whisper learned on 30 s windows: with much less than this
+/// it does not notice the end of a short sentence and says it again and again.
+const WHISPER_REST: i32 = 1000;
 
 fn sherpa_whisper_paths(
     [encoder, decoder, tokens]: [String; 3],
     label: &str,
+    rest: i32,
 ) -> Result<WhisperRecognizer, String> {
     let threads = std::thread::available_parallelism()
         .map(|n| (n.get() as i32).clamp(4, 8))
@@ -429,7 +467,7 @@ fn sherpa_whisper_paths(
         decoder,
         tokens,
         language: "pl".into(),
-        tail_paddings: Some(150),
+        tail_paddings: Some(rest),
         provider: Some("cpu".into()),
         num_threads: Some(threads),
         ..Default::default()
@@ -992,6 +1030,58 @@ mod tests {
             );
         }
         eprintln!("known before the key is let go, the same words: {same} of {}, memory {} MB", files.len(), memory());
+    }
+
+    /// What the model hears of a voice which came through a phone call, at a few volumes and with the noise of a room.
+    /// `CALL_WAVS`: a folder of 16 kHz mono WAV files, 44 bytes of header; `CALL_MODELS`: a Desk support folder with the models.
+    #[test]
+    #[ignore = "a trial by hand: needs downloaded models and WAV files"]
+    fn trial_voice_of_a_call() {
+        use super::super::{mic, vad};
+        use crate::remote_audio::{FRAME_SAMPLES, decode_adpcm_f32, encode_adpcm, f32_to_i16};
+        let support = std::path::PathBuf::from(std::env::var("CALL_MODELS").expect("CALL_MODELS"));
+        let mut engines = [
+            ("whisper", ActiveRecognizer::Whisper(sherpa_whisper(&WhisperModel::new(&support)).expect("whisper"))),
+            ("parakeet", ActiveRecognizer::Parakeet(sherpa(&Model::new(&support)).expect("parakeet"))),
+        ];
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("CALL_WAVS").expect("CALL_WAVS"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
+            .collect();
+        files.sort();
+        for path in &files {
+            let wav = std::fs::read(path).unwrap();
+            let said: Vec<f32> = wav[44..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect();
+            let peak = said.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+            for volume in [0.1f32, 0.03] {
+                let mut seed = 1u32;
+                let mut step = 0;
+                let quiet = std::iter::repeat_n(0.0, RATE as usize);
+                let room: Vec<f32> = quiet.clone().chain(said.iter().map(|s| s / peak * volume)).chain(quiet)
+                    .map(|s| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        s + (seed as f32 / u32::MAX as f32 - 0.5) * 0.004
+                    })
+                    .collect();
+                let heard: Vec<f32> = room.chunks_exact(FRAME_SAMPLES)
+                    .flat_map(|frame| decode_adpcm_f32(&encode_adpcm(&f32_to_i16(frame), &mut step)).unwrap())
+                    .collect();
+                let mut gate = vad::Vad::for_call(RATE);
+                let mut parts: Vec<Vec<f32>> = heard.chunks_exact(vad::N).filter_map(|b| gate.push(b.try_into().unwrap()).1).collect();
+                parts.extend(gate.finish());
+                for (i, part) in parts.iter().enumerate() {
+                    let audio = mic::with_rest(mic::prepare_stt_audio(part, RATE));
+                    for (name, engine) in &mut engines {
+                        let began = std::time::Instant::now();
+                        let text = engine.transcribe(RATE, &audio);
+                        let took = began.elapsed().as_millis();
+                        eprintln!("{}\tvolume {volume}\tpart {}/{}\t{:.1}s\t{name}\t{took} ms\t{text:?}",
+                            path.file_stem().unwrap().to_string_lossy(), i + 1, parts.len(), part.len() as f32 / RATE as f32);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

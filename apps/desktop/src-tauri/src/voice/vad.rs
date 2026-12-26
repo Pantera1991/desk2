@@ -65,6 +65,9 @@ pub struct Vad {
     silence_ms: usize,
     max_secs: usize,
     min_speech_ms: usize,
+    /// Quieter than this is never speech, and how many loud blocks in a row begin it.
+    least: f32,
+    onset: usize,
     floor: f32,
     pre: VecDeque<Block>,
     hot: usize,
@@ -87,11 +90,19 @@ impl Vad {
             silence_ms: silence_ms.max(250),
             max_secs,
             min_speech_ms,
+            least: 0.010,
+            onset: 3,
             floor: 0.004,
             pre: VecDeque::with_capacity(PRE_ROLL),
             hot: 0,
             segment: None,
         }
+    }
+
+    /// The voice from a phone in a call, 16 kHz: the phone took the noise and the echo away, and what is left can be
+    /// quiet. A block lasts 64 ms here, so a short "tak" is only three of them.
+    pub fn for_call(rate: u32) -> Self {
+        Self { least: 0.005, onset: 2, floor: 0.0015, ..Self::with_limit(rate, 850, MAX_SECS, 180) }
     }
 
     pub fn push(&mut self, x: Block) -> (Level, Option<Vec<f32>>) {
@@ -100,7 +111,7 @@ impl Vad {
             self.floor += (rms - self.floor) * if rms < self.floor * 2. { 0.02 } else { 0.001 };
             self.floor = self.floor.max(0.0015);
         }
-        let thr = (self.floor * 3.2).max(0.010);
+        let thr = (self.floor * 3.2).max(self.least);
         let level = Level {
             rms,
             floor: self.floor,
@@ -112,7 +123,7 @@ impl Vad {
             }
             self.pre.push_back(x);
             self.hot = if rms > thr { self.hot + 1 } else { 0 };
-            if self.hot == 3 {
+            if self.hot == self.onset {
                 self.segment = Some(Segment {
                     audio: self.pre.drain(..).flatten().collect(),
                     speech: self.hot * N,
@@ -196,6 +207,19 @@ mod tests {
         assert_eq!(vad.segment.as_ref().unwrap().audio.len(), PRE_ROLL * N);
         push(&mut vad, 15, 0.009); // Above the lower threshold during speech.
         assert!(vad.finish().is_some());
+    }
+
+    #[test]
+    fn a_call_hears_a_quiet_voice_and_a_short_word_but_not_a_click() {
+        let heard = |mut vad: Vad, blocks, amp| {
+            push(&mut vad, 30, 0.0008);
+            push(&mut vad, blocks, amp);
+            push(&mut vad, 60, 0.0008).len()
+        };
+        assert_eq!(heard(Vad::for_call(16_000), 20, 0.008), 1, "a quiet voice");
+        assert_eq!(heard(Vad::with_limit(16_000, 850, 14, 180), 20, 0.008), 0, "which the gate for a laptop misses");
+        assert_eq!(heard(Vad::for_call(16_000), 3, 0.05), 1, "a short word");
+        assert_eq!(heard(Vad::for_call(16_000), 1, 0.2), 0, "a click");
     }
 
     #[test]
