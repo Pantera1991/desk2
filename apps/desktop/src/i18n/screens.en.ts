@@ -284,6 +284,7 @@ export const screensEn: Record<string, string> = {
   "Krótka odpowiedź": "A short answer",
   "Praca do {time}. Znika sama po 8 sekundach": "Work up to {time}. Leaves by itself after 8 seconds",
   "Otwórz sesję": "Open session",
+  "{title} · zamknięta, otworzy się z historii": "{title} · closed, opens from the history",
   "Otwórz workflow": "Open the workflow",
   "Zobacz sesje": "See the sessions",
   "Uruchom teraz": "Run now",

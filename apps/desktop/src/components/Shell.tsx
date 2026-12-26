@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
@@ -74,6 +76,12 @@ export function AppShell() {
 function initialOverlay(): string | null {
   if (isTauriRuntime()) return null;
   return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov");
+}
+
+/** The palette also says which projects have something in the background; asked only while it is open. */
+function PaletteWithBackground(props: ComponentProps<typeof Palette>) {
+  const { data } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime(), retry: false });
+  return <Palette {...props} works={workingIn(data ?? [])} />;
 }
 
 function ShellInner() {
@@ -678,7 +686,7 @@ function ShellInner() {
       )}
 
       {paletteOpen && !locked && (
-        <Palette
+        <PaletteWithBackground
           projects={desk.projects}
           hiddenProjects={hiddenProjectEntries(layout)}
           sessions={desk.sessions}

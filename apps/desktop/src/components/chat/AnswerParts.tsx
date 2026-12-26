@@ -5,11 +5,13 @@ import { useTr } from "@/dc/useTr";
 import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPart, type ChatView, type QuietStep } from "@/lib/answerParts";
 import type { Block, CompactionBlock, ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
+import { splitSlugs } from "@/lib/sessionLinks";
 import { tokenCount } from "@/lib/contextReport";
 import { usePrefs } from "@/state/prefs";
 import { Counts, DiffLine, FileName } from "./DiffLines";
 import { Chevron, D, Icon } from "./icons";
 import { RichMarkdown } from "./RichMarkdown";
+import { MentionedAt, SlugText } from "./SessionLink";
 import "./parts.css";
 
 /** What Claude says when there is nothing to condense yet. */
@@ -26,6 +28,8 @@ interface AnswerProps {
   /** The answer only repeats its error. */
   noText?: boolean;
   nested?: boolean;
+  /** When the answer was written, for the sessions it names; absent while it is written. */
+  at?: number;
 }
 
 type Tr = (text: string) => string;
@@ -39,26 +43,40 @@ function useOpen(start: boolean): [boolean, () => void] {
   return [open, () => choose(!open)];
 }
 
+/** The name of a row for the button that opens it, when the row holds a link to a session; else undefined. */
+const linkedName = (text: string) => (splitSlugs(text).some((part) => part.slug) ? text : undefined);
+
+/** A row that opens. A link cannot be inside a button: a row with one (`name`) has its button laid under it. */
+function Toggle({ className, name, open, toggle, children }: { className: string; name?: string; open: boolean; toggle: () => void; children: ReactNode }) {
+  if (!name) return <button type="button" className={className} aria-expanded={open} onClick={toggle}>{children}</button>;
+  return (
+    <div className={`${className} cx-linked`} data-open={open || undefined}>
+      <button type="button" className="cx-over" aria-label={name} aria-expanded={open} onClick={toggle} />
+      {children}
+    </div>
+  );
+}
+
 /** A card whose head opens what is under it; without that it is only a line. */
-function Card({ head, open: start = false, children }: { head: ReactNode; open?: boolean; children?: ReactNode }) {
+function Card({ head, name, open: start = false, children }: { head: ReactNode; name?: string; open?: boolean; children?: ReactNode }) {
   const [open, toggle] = useOpen(start);
   if (!children) return <div className="cx-card"><div className="cx-head">{head}</div></div>;
   return (
     <div className="cx-card">
-      <button type="button" className="cx-head" aria-expanded={open} onClick={toggle}>{head}<Chevron /></button>
+      <Toggle className="cx-head" name={name} open={open} toggle={toggle}>{head}<Chevron /></Toggle>
       {open && children}
     </div>
   );
 }
 
 /** A quiet line that can open. */
-function Line({ icon, text, end, open: start = false, children }: { icon: string; text: ReactNode; end?: ReactNode; open?: boolean; children?: ReactNode }) {
+function Line({ icon, text, name, end, open: start = false, children }: { icon: string; text: ReactNode; name?: string; end?: ReactNode; open?: boolean; children?: ReactNode }) {
   const [open, toggle] = useOpen(start);
   const body = <><Icon d={icon} />{text}{end}</>;
   return (
     <div className="cx-steps">
       {children
-        ? <button type="button" className="cx-step" aria-expanded={open} onClick={toggle}>{body}<Chevron size={13} /></button>
+        ? <Toggle className="cx-step" name={name} open={open} toggle={toggle}>{body}<Chevron size={13} /></Toggle>
         : <div className="cx-step">{body}</div>}
       {open && children && <div className="cx-inner">{children}</div>}
     </div>
@@ -71,7 +89,8 @@ function State({ status, tr, time }: { status: ToolStatus; tr: Tr; time?: string
   return time ? <span className="cx-ok">{time}</span> : null;
 }
 
-const StepText = ({ step }: { step: QuietStep }) => <><span className="cx-verb">{step.verb}</span>{step.what && <span className="cx-what" title={step.what}>{step.what}</span>}</>;
+/** What a step was about; a step about a session names it with a link. */
+const StepText = ({ step }: { step: QuietStep }) => <><span className="cx-verb">{step.verb}</span>{step.what && <span className="cx-what" title={step.what}>{step.kind === "session" ? <SlugText text={step.what} /> : step.what}</span>}</>;
 
 function Quiet({ part, view, tr }: { part: Extract<AnswerPart, { kind: "quiet" }>; view: ChatView; tr: Tr }) {
   const { steps, line, running, failed } = part;
@@ -80,15 +99,17 @@ function Quiet({ part, view, tr }: { part: Extract<AnswerPart, { kind: "quiet" }
   if (view === "full") {
     const told = first.output.trim() || (first.kind === "mcp" || first.kind === "other" || first.kind === "denied" ? first.input.trim() : "");
     return (
-      <Line icon={icon} text={<StepText step={first} />} end={first.kind !== "denied" && <State status={first.status} tr={tr} />}>
+      <Line icon={icon} text={<StepText step={first} />} name={first.kind === "session" ? linkedName(`${first.verb} ${first.what}`) : undefined} end={first.kind !== "denied" && <State status={first.status} tr={tr} />}>
         {told && <pre className="cx-out">{told}</pre>}
       </Line>
     );
   }
+  const about = steps.some((step) => step.kind === "session");
   return (
     <Line
       icon={icon}
-      text={<span>{line}</span>}
+      text={<span>{about ? <SlugText text={line} /> : line}</span>}
+      name={about ? linkedName(line) : undefined}
       end={<>{failed > 0 && <span className="cx-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}{running && <Dots />}</>}
     >
       {steps.map((step) => (
@@ -147,13 +168,13 @@ function Peer({ part, root, tr }: { part: Extract<AnswerPart, { kind: "peer" }>;
     <>
       <Icon d={D.peer} />
       <span className="muted">{sent ? tr("Do:") : tr("Od:")}</span>
-      <span className="cx-name" title={who}>{who}</span>
+      <span className="cx-name" title={who}><SlugText text={who} /></span>
       <span className="grow" />
       <State status={status} tr={tr} />
     </>
   );
   return (
-    <Card head={head} open>
+    <Card head={head} name={linkedName(`${sent ? tr("Do:") : tr("Od:")} ${who}`)} open>
       <div className="cx-agent">
         <div className="say"><RichMarkdown text={part.text} root={root} /></div>
         {output.trim() && <pre className="cx-out">{output}</pre>}
@@ -236,7 +257,7 @@ function Changes({ part, chatId, turnId, root, tr }: { part: Extract<AnswerPart,
 }
 
 /** What the agent said and did, in the order in which it happened. */
-export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested }: AnswerProps) {
+export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at }: AnswerProps) {
   const tr = useTr();
   const { lang } = usePrefs();
   const parts = useMemo(() => answerParts(blocks, { view, root, running, tr, noText, nested }), [blocks, view, root, running, tr, noText, nested]);
@@ -273,5 +294,7 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
     }
   };
   // The key of a part stays, so that what is open stays open while the answer grows.
-  return <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>;
+  const shown = <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>;
+  // The steps of a sub-agent are of the time of the whole answer.
+  return nested ? shown : <MentionedAt.Provider value={at ?? Number.POSITIVE_INFINITY}>{shown}</MentionedAt.Provider>;
 });

@@ -573,6 +573,23 @@ describe("sessions.logic controller regressions", () => {
     expect(show("s1", [other, { ...one, slept: true }, { ...s2 }])).toBe("s1");
   });
 
+  it("shows a session asked for from outside the tree in the focused pane of a split, like a click in the tree", () => {
+    const { c } = makeController();
+    const base = c.props.model;
+    const [s2, s3] = ["s2", "s3"].map((id) => ({ ...base.sessions[0], id, slug: id }));
+    c.props = { ...c.props, model: { ...base, sessions: [...base.sessions, s2, s3] } };
+    c.renderVals();
+    c.setState({ mode: "full", split: true, pairA: "s1", pairB: "s2", focusedSess: "s2" });
+    // A link to a session in the chat changes only the active session.
+    c.props = { ...c.props, activeSlug: "s3" };
+    c.renderVals();
+    expect([c.state.pairA, c.state.pairB, c.state.focusedSess]).toEqual(["s1", "s3", "s3"]);
+    // One that is on the screen already moves nothing.
+    c.props = { ...c.props, activeSlug: "s1" };
+    c.renderVals();
+    expect([c.state.pairA, c.state.pairB, c.state.focusedSess]).toEqual(["s1", "s3", "s1"]);
+  });
+
   it("routes shortcuts from xterm's hidden textarea without consuming plain Escape", () => {
     const { c, actions } = makeController();
     const target = { tagName: "TEXTAREA", closest: (name: string) => name === ".xterm" ? target : null };

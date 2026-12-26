@@ -372,6 +372,8 @@ export interface SessionState {
   sessionId: string | null;
   /** Until when Claude keeps the conversation in its prompt cache, Unix ms; null when it is not known. */
   cacheExpiresMs?: number | null;
+  /** What the answer that has just ended leaves at work: each wakes Claude when it ends. Only Claude in a terminal tells it. */
+  background?: { id: string; name: string }[];
 }
 
 export interface Conversation {

@@ -40,7 +40,7 @@ export function useToday(): string {
 
 export interface ConversationState {
   /** As `data-status` of a session in Sesje; "": nothing to show. */
-  status: "waiting" | "working" | "error" | "finished" | "";
+  status: "waiting" | "working" | "background" | "error" | "finished" | "";
   unread: boolean;
 }
 
@@ -49,7 +49,7 @@ export interface ConversationState {
  * of notices, which holds the dots and what a tool of Desk asks. Nothing of it is kept here, so after a restart a
  * conversation is not at work.
  */
-export function conversationState(id: string, thread: Thread | undefined, queued: boolean, notices: Pick<NoticeView, "rows" | "dots">): ConversationState {
+export function conversationState(id: string, thread: Thread | undefined, queued: boolean, notices: Pick<NoticeView, "rows" | "dots">, works = false): ConversationState {
   const chat = phoneChat(id);
   const rows = notices.rows.filter((r) => r.chat === chat && r.part === "waiting");
   const now = thread && chatNow(thread, queued).kind;
@@ -57,6 +57,6 @@ export function conversationState(id: string, thread: Thread | undefined, queued
   const status = now === "asks" || rows.some((r) => r.via === "tool" && (r.kind === "approval" || r.kind === "question")) ? "waiting"
     : now === "work" ? "working"
       : now === "failed" || rows.some((r) => r.kind === "failed") ? "error"
-        : unread ? "finished" : "";
+        : works ? "background" : unread ? "finished" : "";
   return { status, unread };
 }

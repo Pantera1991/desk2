@@ -16,6 +16,12 @@ const SCRIPT: &str = r#"#!/bin/sh
 payload=$(cat)
 [ -n "$payload" ] || payload=null
 mkdir -p "$DESK_STATE_DIR" || exit 0
+# The word that Claude waits for input comes a minute after an answer and says nothing of what still works there.
+if [ "$1" = Notification ]; then
+  case $payload in *'"notification_type":"idle_prompt"'*)
+    grep -q '^{"event":"Stop",.*"background_tasks":\[{' "$DESK_STATE_DIR/$DESK_SLUG.json" 2>/dev/null && exit 0 ;;
+  esac
+fi
 now=$(date +%s)
 tmp="$DESK_STATE_DIR/.$DESK_SLUG.$$"
 printf '{"event":"%s","ts":%s,"payload":%s}\n' "$1" "$now" "$payload" > "$tmp" &&
@@ -533,6 +539,16 @@ pub struct SessionState {
     /// What this event asks of the owner.
     #[serde(skip)]
     pub asks: Option<Asks>,
+    /// What the answer that has just ended leaves at work: each wakes Claude when it ends.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<Left>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Left {
+    pub id: String,
+    /// In the words of the agent, "" without them: never the command, which may hold a secret.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -688,6 +704,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
     let event = field("hook_event_name").unwrap_or(r.event);
     let state = state_for(&event, field("notification_type").as_deref())?;
     let asks = asks_for(&event, field("notification_type").as_deref(), field("tool_name").as_deref());
+    let background = if event == "Stop" { left_working(&r.payload) } else { Vec::new() };
     Some(SessionState {
         slug: slug.to_string(),
         state,
@@ -697,7 +714,23 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         session_id: field("session_id"),
         cache_expires_ms: None,
         asks,
+        background,
     })
+}
+
+/// The kinds of `background_tasks` that are work of the session itself: each ends by itself and wakes Claude. Anything
+/// else only stands by and may stay as long as the session (a watch an MCP server keeps on a page).
+const WORK: &[&str] = &["shell", "subagent", "workflow", "teammate", "cloud session", "MCP task"];
+
+fn left_working(payload: &serde_json::Value) -> Vec<Left> {
+    payload["background_tasks"].as_array().into_iter().flatten()
+        .filter(|task| match task["type"].as_str() {
+            Some("monitor") => task["command"].is_string() && task.get("server").is_none(),
+            kind => kind.is_some_and(|kind| WORK.contains(&kind)),
+        })
+        .filter_map(|task| Some(Left { id: task["id"].as_str()?.into(), name: crate::chat::background::name_of(&task["description"]) }))
+        .take(20)
+        .collect()
 }
 
 /// What the owner reads of a record: the last words of the agent, or what it asks for.
@@ -947,11 +980,18 @@ pub fn run_hook(event: &str) {
 pub fn record(dir: &Path, slug: &str, event: &str, payload: &str, ts: u64) -> std::io::Result<()> {
     let payload: serde_json::Value =
         serde_json::from_str(payload.trim()).unwrap_or(serde_json::Value::Null);
+    let file = dir.join(format!("{slug}.json"));
+    // The word that Claude waits for input comes a minute after an answer and says nothing of what still works there.
+    if event == "Notification" && payload["notification_type"] == "idle_prompt"
+        && std::fs::read_to_string(&file).is_ok_and(|was| parse_state(slug, &was).is_some_and(|was| !was.background.is_empty()))
+    {
+        return Ok(());
+    }
     let text = serde_json::json!({ "event": event, "ts": ts, "payload": payload }).to_string();
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{slug}.{}", std::process::id()));
     std::fs::write(&tmp, text + "\n")?;
-    std::fs::rename(&tmp, dir.join(format!("{slug}.json")))
+    std::fs::rename(&tmp, file)
 }
 
 #[cfg(test)]
@@ -1213,6 +1253,74 @@ mod tests {
             Some(State::Idle)
         );
         assert_eq!(state_for("PreCompact", None), None);
+    }
+
+    /// What Claude Code 2.1.358 puts into `Stop`, and what only stands by.
+    const LEFT: &str = r#"{"hook_event_name":"Stop","background_tasks":[
+        {"id":"b1","type":"shell","status":"running","description":"Build","command":"sleep 140"},
+        {"id":"a1","type":"subagent","status":"running","description":"Helper","agent_type":"general-purpose"},
+        {"id":"m1","type":"monitor","status":"running","description":"Watch","command":"sleep 30; echo tick"},
+        {"id":"m2","type":"monitor","status":"running","description":"Page","server":"browser","command":"x"},
+        {"id":"d1","type":"dream","status":"running","description":"Tidies up"},
+        {"id":"b2","type":"shell","status":"running","command":"deploy --password hunter2"},
+        {"id":"b3","type":"shell","status":"running","description":"Login with password=hunter2"}]}"#;
+
+    #[test]
+    fn the_end_of_an_answer_names_what_it_leaves_at_work() {
+        let of = |event: &str| {
+            let payload = LEFT.replace("\n", " ").replace("\"Stop\"", &format!("\"{event}\""));
+            parse_state("s", &format!(r#"{{"event":"{event}","ts":1,"payload":{payload}}}"#)).unwrap().background
+        };
+        let names: Vec<_> = of("Stop").into_iter().map(|task| (task.id, task.name)).collect();
+        let expected = [("b1", "Build"), ("a1", "Helper"), ("m1", "Watch"), ("b2", "")].map(|(id, name)| (id.to_string(), name.to_string()));
+        assert_eq!(names[..4], expected, "a name is what the agent said, never the command");
+        assert!(names.len() == 5 && !names[4].1.contains("hunter2"), "{names:?}");
+        // Only the end of an answer says what it leaves behind.
+        assert!(of("PostToolUse").is_empty() && of("SessionEnd").is_empty());
+    }
+
+    /// The word that Claude waits for input comes a minute after the answer and knows nothing of the background.
+    #[test]
+    fn a_wait_for_input_does_not_hide_what_still_works() {
+        let idle = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
+        let stop = LEFT.replace("\n", " ");
+        let tmp = tempfile::tempdir().unwrap();
+        let after = |first: &str, payload: &str, next: &str| {
+            record(tmp.path(), "s", first, payload, 1).unwrap();
+            record(tmp.path(), "s", "Notification", next, 2).unwrap();
+            read_state(&tmp.path().join("s.json")).unwrap()
+        };
+        assert_eq!(after("Stop", &stop, idle).event, "Stop");
+        // After an interrupted answer, or with nothing left, it is what says that the agent rests.
+        assert_eq!(after("PostToolUse", "{}", idle).event, "Notification");
+        assert_eq!(after("Stop", r#"{"background_tasks":[]}"#, idle).event, "Notification");
+        // A question is never left out.
+        assert_eq!(after("Stop", &stop, r#"{"notification_type":"permission_prompt"}"#).state, State::Waiting);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_script_keeps_what_still_works_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = install(tmp.path()).unwrap();
+        let script = files.settings.with_file_name("desk-hook.sh");
+        let run = |event: &str, payload: &str| {
+            use std::io::Write;
+            let mut child = std::process::Command::new(&script).arg(event).env("DESK_SLUG", "s").env("DESK_STATE_DIR", &files.state_dir)
+                .stdin(std::process::Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+            assert!(child.wait().unwrap().success());
+            read_state(&files.state_dir.join("s.json")).unwrap().event
+        };
+        // Claude Code writes its JSON on one line and without spaces.
+        let idle = r#"{"hook_event_name":"Notification","notification_type":"idle_prompt"}"#;
+        let left = r#"{"hook_event_name":"Stop","background_tasks":[{"id":"b1","type":"shell","status":"running"}]}"#;
+        assert_eq!(run("Stop", left), "Stop");
+        assert_eq!(run("Notification", idle), "Stop", "the file keeps the record of the end");
+        run("PostToolUse", r#"{"hook_event_name":"PostToolUse"}"#);
+        assert_eq!(run("Notification", idle), "Notification");
+        run("Stop", r#"{"hook_event_name":"Stop","background_tasks":[]}"#);
+        assert_eq!(run("Notification", idle), "Notification");
     }
 
     #[test]

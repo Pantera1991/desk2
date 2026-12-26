@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -239,6 +239,16 @@ export function rootPathOf(path: string, projects: Project[]): string {
   return hit?.worktreeOf ?? path;
 }
 
+type Titles = Record<string, string>;
+/** The name the person gave this session. */
+const givenTitle = (s: SessionInfo, titles: Titles) => titles[s.slug] ?? titles[storedSessionKey(s)] ?? titles[legacySessionKey(s)];
+
+/** What a session is called in the list: the given name, the task of its flow, its chat or terminal, else its agent. */
+export function sessionTitle(s: SessionInfo, titles: Titles, flow: string | undefined, override: SessionThreadOverride | undefined, tr: (key: string) => string): string {
+  const name = override?.modelLabel || agentName(s.agent);
+  return givenTitle(s, titles) ?? flow ?? (override?.title?.trim() || s.title?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+}
+
 export function buildSesModel(input: SesInput): SesModel {
   const i = { ...input, projects: [...input.projects, ...newCopies(input)] };
   const tr = i.tr ?? ((text) => text);
@@ -349,8 +359,8 @@ export function buildSesModel(input: SesInput): SesModel {
           : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
-    const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
-    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() || s.title?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const customTitle = givenTitle(s, i.layout.titles);
+    const title = sessionTitle(s, i.layout.titles, i.flows?.get(s.slug)?.title, override, tr);
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
@@ -369,6 +379,8 @@ export function buildSesModel(input: SesInput): SesModel {
       // A terminal has no Manager mode to turn on: it leads once it has given work. A chat gets a title with its first message.
       manager: override?.manager || (!override?.title && !asleep && parents.has(s.slug)),
       parent: s.parent,
+      // Claude in a terminal says by its hook what its answer has left at work.
+      ...(!asleep && hook?.background?.length ? { openWork: true } : {}),
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
       priced: override?.priced,

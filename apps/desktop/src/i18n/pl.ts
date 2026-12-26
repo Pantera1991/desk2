@@ -358,6 +358,7 @@ export const pl = {
   "pal.autostart": "Start z aplikacją",
   "pal.kill": "Zabij sesję",
   "pal.working": "pracuje",
+  "pal.background": "pracuje w tle",
   "pal.waiting": "czeka",
   "pal.idle": "bezczynny",
   "pal.none": "zamknięty",

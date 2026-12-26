@@ -125,6 +125,7 @@ fn kept(old: &Said, pane: &Shown, state: State, now_ms: i64) -> SessionState {
         session_id: None,
         cache_expires_ms: None,
         asks: None,
+        background: Vec::new(),
     }
 }
 
@@ -166,7 +167,7 @@ mod tests {
     }
 
     fn said(state: State, ts: u64) -> Said {
-        let state = SessionState { slug: "s".into(), state, event: "terminal".into(), ts, message: None, session_id: None, cache_expires_ms: None, asks: None };
+        let state = SessionState { slug: "s".into(), state, event: "terminal".into(), ts, message: None, session_id: None, cache_expires_ms: None, asks: None, background: vec![] };
         Said { title: None, state: Some(state) }
     }
 
