@@ -32,8 +32,11 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             return Err("not a file from this phone".into());
         }
     }
-    if let Action::Chat { slug, after, have } = &action {
+    if let Action::Chat { slug, after, have, cards } = &action {
         let mut read = if action.in_window() { phone_window::ask(app, &json!(action), WRITE)? } else { chat(app, slug, after.as_deref(), false)? };
+        if !cards {
+            phone::strip_chat_cards(&mut read);
+        }
         phone::only_new(&mut read, have.as_ref());
         return Ok(read);
     }
@@ -536,7 +539,7 @@ fn in_window(answer: Result<Value, phone_window::Miss>, sure: bool) -> Result<Op
 }
 
 fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<Value, String> {
-    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into), have: None });
+    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into), have: None, cards: true });
     if let Some(chat) = in_window(phone_window::ask(app, &ask, if sure { WRITE } else { READ }), sure)? {
         return Ok(chat);
     }
@@ -599,7 +602,7 @@ fn listed(sessions: &Value, talks: &Value, bots: &Value) -> Value {
 }
 
 pub(crate) fn conversation(app: &AppHandle, id: &str) -> Result<Value, String> {
-    let ask = Action::Chat { slug: id.into(), after: None, have: None };
+    let ask = Action::Chat { slug: id.into(), after: None, have: None, cards: true };
     ask.check()?;
     if ["talk:", "bot:", "team:", "dot:"].iter().any(|kind| id.starts_with(kind)) {
         // Only the window has these.

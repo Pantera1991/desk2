@@ -123,9 +123,11 @@ pub enum Action {
     /// The conversation of a session. `after`: the revision the phone already shows.
     /// `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `team:`, `dot:` (see `in_window`).
     /// `have`: the turns that the phone keeps (`only_new`); none from an older phone, which gets them all.
+    /// `cards`: true when the phone renders `desk-karta` blocks natively; false/absent strips them to plain text.
     Chat {
         slug: String, #[serde(default)] after: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")] have: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")] cards: bool,
     },
     /// What the command `id` wrote in the turn that began at `turn`.
     Step { slug: String, turn: i64, id: String },
@@ -331,6 +333,63 @@ pub struct Turn {
     /// The steps that the agent works by, as it last wrote them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<crate::chat::PlanStep>,
+}
+
+/// Replaces fenced `desk-karta` blocks with their plain-text fallback for older phone clients.
+pub fn strip_chat_cards_text(text: &str) -> String {
+    if !text.contains("desk-karta") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let fence_len = trimmed.bytes().take_while(|b| *b == b'`').count();
+        let rest = if fence_len >= 3 { trimmed[fence_len..].trim() } else { "" };
+        if fence_len >= 3 && rest == "desk-karta" {
+            let mut body = String::new();
+            for inner in lines.by_ref() {
+                let inner_trim = inner.trim_start();
+                let close_len = inner_trim.bytes().take_while(|b| *b == b'`').count();
+                if close_len >= fence_len && inner_trim[close_len..].trim().is_empty() {
+                    break;
+                }
+                body.push_str(inner);
+                body.push('\n');
+            }
+            let fallback = serde_json::from_str::<Value>(body.trim()).ok().and_then(|v| {
+                v.get("tekst").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        let title = v.get("tytul").and_then(Value::as_str).unwrap_or("").trim();
+                        (!title.is_empty()).then(|| title.to_string())
+                    })
+            });
+            out.push_str(&fallback.unwrap_or_else(|| body.trim().to_string()));
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+        if lines.peek().is_some() {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Strips `desk-karta` blocks across every text block of a serialized `PhoneChat` response.
+pub fn strip_chat_cards(chat: &mut Value) {
+    let Some(turns) = chat.get_mut("turns").and_then(Value::as_array_mut) else { return };
+    for turn in turns {
+        let Some(blocks) = turn.get_mut("blocks").and_then(Value::as_array_mut) else { continue };
+        for block in blocks {
+            if block.get("kind").and_then(Value::as_str) == Some("text")
+                && let Some(text) = block.get("text").and_then(Value::as_str)
+                && text.contains("desk-karta")
+            {
+                block["text"] = Value::String(strip_chat_cards_text(text));
+            }
+        }
+    }
 }
 
 /// Of the turns in `chat` leaves only those that the phone does not keep, and says how all of them follow each other.
@@ -682,7 +741,7 @@ mod tests {
         let only = |f: fn(&mut Rights)| { let mut r = Rights::default(); f(&mut r); r };
         let screen = Action::Screen { width: 800, after: None };
         let sleep = Action::Power { act: PowerAct::Sleep };
-        let chat = Action::Chat { slug: "a".into(), after: None, have: None };
+        let chat = Action::Chat { slug: "a".into(), after: None, have: None, cards: false };
         assert!(only(|r| r.screen = true).allows(screen.right()));
         assert!(!only(|r| r.sessions = true).allows(screen.right()));
         assert!(!only(|r| r.screen = true).allows(sleep.right()));
@@ -861,9 +920,27 @@ mod tests {
         let mut same = json!({ "rev": "1", "same": true });
         only_new(&mut same, Some(&revs));
         assert_eq!(same, json!({ "rev": "1", "same": true }));
-        let ask = |have: Vec<String>| Action::Chat { slug: "a".into(), after: None, have: Some(have) }.check();
+        let ask = |have: Vec<String>| Action::Chat { slug: "a".into(), after: None, have: Some(have), cards: false }.check();
         assert!(ask(revs.clone()).is_ok() && ask(vec!["a".repeat(17)]).is_err() && ask(vec![String::new(); MAX_TURNS + 1]).is_err());
-        assert_eq!(json!(Action::Chat { slug: "a".into(), after: None, have: None }), json!({ "kind": "chat", "slug": "a", "after": null }));
+        assert_eq!(json!(Action::Chat { slug: "a".into(), after: None, have: None, cards: false }), json!({ "kind": "chat", "slug": "a", "after": null }));
+    }
+
+    #[test]
+    fn older_phones_get_plain_text_instead_of_desk_karta_blocks() {
+        let mut payload = json!({
+            "turns": [{
+                "blocks": [{
+                    "kind": "text",
+                    "text": "Krótki wstęp.\n\n```desk-karta\n{\"karta\":\"prace\",\"tytul\":\"Stan prac\",\"tekst\":\"2 gotowe, 1 stoi\"}\n```\n\nKoniec."
+                }]
+            }]
+        });
+        strip_chat_cards(&mut payload);
+        let text = payload["turns"][0]["blocks"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("desk-karta"));
+        assert!(text.contains("Krótki wstęp."));
+        assert!(text.contains("2 gotowe, 1 stoi"));
+        assert!(text.contains("Koniec."));
     }
 
     #[test]

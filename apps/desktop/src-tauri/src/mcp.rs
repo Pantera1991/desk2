@@ -205,6 +205,8 @@ pub struct ChatMcp {
     pub acp: Option<Value>,
     /// Read-only helper: Claude may read and search files (Read, Grep, Glob), nothing else.
     pub inspect: bool,
+    /// Optional inline chat cards instruction (`desk-karta`) for chat-view sessions only.
+    pub cards_prompt: Option<&'static str>,
 }
 
 pub(crate) struct ChatProcessSession {

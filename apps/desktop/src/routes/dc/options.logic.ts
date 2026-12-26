@@ -310,6 +310,7 @@ export class Component extends DCLogic {
         hint: this.tr(chat.on ? 'Nowi agenci otwierają się w czacie.' : 'Nowi agenci otwierają się w terminalu (CLI).'),
         action: this.tr(chat.on ? 'Wyłącz' : 'Włącz'),
         toggle: () => saveChat({ chatUi: !chat.on }),
+        toggleCards: () => saveChat({ chatCards: !chat.cards }),
         toggleMatch: () => saveChat({ chatMatchTerminal: !chat.matchTerminal }),
         contrastChange: e => {
           const value = normalizeChatContrast(Number(e.currentTarget.value));

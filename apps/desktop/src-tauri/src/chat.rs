@@ -511,6 +511,15 @@ pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
 /// The panel above the message field shows the questions of the tool only; `lib/attention.ts` reads this shape.
 const ASK_WITH_THE_TOOL: &str = "When you wait for a decision of the user, ask with the AskUserQuestion tool instead of listing questions in your reply. This does not mean asking more often than you otherwise would. Put the option you recommend first, end its label with (Recommended) or (Zalecane) in the language of the conversation, and say why in one sentence in its description. Ask for consent to publish, send, pay, delete or declare anything as its own question with the header Zgoda or Consent: label the consenting option with the action itself, name in the question everything it touches exactly as the commands will (repository as owner/name, version, branch, address, file, package), say in its description what will happen, and label the refusal Nie teraz or Not now. Desk's safety brake compares the consent with the commands and asks once more when something was not named.";
 
+/// Short instruction (<= 1200 chars) sent only to chat-view sessions when `chatCards` is enabled.
+pub(crate) const CHAT_CARDS_PROMPT_PL: &str = "Zacznij odpowiedź od jednego zdania z wnioskiem. Blok kodu ```desk-karta z JSON dodaj tylko wtedy, gdy obraz jest szybszy niż tekst: sprawy (lista decyzji, id/gdzie/pytanie/krotko/opcje), prace (stan zadań, nazwa/model/stan:gotowe|trwa|stoi/kroki:[a,b]/teraz), wykres (liczby w czasie, jednostka/os/serie:[{nazwa,v}]/uwaga:[i,tekst]), os (oś czasu w min, od/do/pozycje:[{nazwa,od,do,rodzaj:praca|czeka}]), porownanie (przed/po jako ścieżka z projektu lub artifact:id, zmiany), schemat (wezly:[{id,nazwa,ikona,opis}]/linie/powrot), rysunek (w/h/opis/kreski: l,p,o,s,m,t). Na zwykłe pytanie, krótką odpowiedź, wyjaśnienie lub polecenie NIE dodawaj karty. Nie używaj HTML ani adresów http/https. Zawsze podaj pole tytul i zwykły opis tekstowy w polu tekst. Nie licz sum ani procentów w głowie — podaj surowe liczby. Karta sprawy nigdy nie zastępuje zgody na narzędzia; do zgód używaj pytania narzędziem.";
+
+pub(crate) const CHAT_CARDS_PROMPT_EN: &str = "Start with a one-sentence answer. Add a ```desk-karta JSON code block only when a visual is faster to read than text: sprawy (decisions: id/gdzie/pytanie/krotko/opcje), prace (task status: nazwa/model/stan:gotowe|trwa|stoi/kroki:[a,b]/teraz), wykres (time series: jednostka/os/serie:[{nazwa,v}]/uwaga:[i,tekst]), os (timeline in minutes: od/do/pozycje:[{nazwa,od,do,rodzaj:praca|czeka}]), porownanie (przed/po as project path or artifact:id, zmiany), schemat (wezly:[{id,nazwa,ikona,opis}]/linie/powrot), rysunek (w/h/opis/kreski: l,p,o,s,m,t). For ordinary questions, short answers, explanations or commands do NOT add a card. No HTML and no http/https URLs. Always include tytul and a plain-text fallback in tekst. Provide raw numbers; Desk computes totals, counters and scales. Never use a sprawy card for tool approval; use the question tool for consents.";
+
+pub(crate) fn chat_cards_prompt(lang: &str) -> &'static str {
+    if lang.to_ascii_lowercase().starts_with("pl") { CHAT_CARDS_PROMPT_PL } else { CHAT_CARDS_PROMPT_EN }
+}
+
 pub(crate) const CLAUDE_NO_TOOLS: &[&str] = &[
     "--restricted", "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
 ];
@@ -564,7 +573,12 @@ impl Config {
             "--replay-user-messages",
         ]).args(claude_trust_flags(self.permission == Permission::Read));
         if self.permission != Permission::Read {
-            cmd.args(["--permission-prompt-tool", "stdio", "--append-system-prompt", ASK_WITH_THE_TOOL]);
+            cmd.args(["--permission-prompt-tool", "stdio", "--append-system-prompt"]);
+            if let Some(cards) = self.mcp.cards_prompt {
+                cmd.arg(format!("{ASK_WITH_THE_TOOL}\n\n{cards}"));
+            } else {
+                cmd.arg(ASK_WITH_THE_TOOL);
+            }
         }
         match self.permission {
             Permission::Yolo => cmd.args(crate::agents::claude_full().split(' ')),
@@ -575,6 +589,12 @@ impl Config {
         };
         if let Some(id) = resume.filter(|id| valid_session(id)) {
             cmd.arg(format!("--resume={id}"));
+        }
+        if self.permission != Permission::Read
+            && let Some(cards) = self.mcp.cards_prompt
+        {
+            cmd.arg("-c")
+                .arg(format!("developer_instructions={}", json!(cards)));
         }
         if let Some(effort) = &self.effort {
             cmd.arg(format!("--effort={effort}"));
@@ -630,6 +650,12 @@ impl Config {
         }
         // End the variable-length image arguments before the stdin marker.
         cmd.arg("--json");
+        if self.permission != Permission::Read
+            && let Some(cards) = self.mcp.cards_prompt
+        {
+            cmd.arg("-c")
+                .arg(format!("developer_instructions={}", json!(cards)));
+        }
         if let Some(effort) = &self.effort {
             cmd.arg("-c")
                 .arg(format!("model_reasoning_effort={}", json!(effort)));
@@ -778,6 +804,40 @@ fn keep_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
     let mut file = tempfile::Builder::new().prefix(&name).suffix(ext).tempfile_in(dir).map_err(|e| e.to_string())?;
     file.write_all(&bytes).map_err(|e| e.to_string())?;
     file.keep().map(|(_, path)| path).map_err(|e| e.to_string())
+}
+
+const MAX_CARD_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn read_card_image_data_url(root: &Path, rel: &str) -> Result<String, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let lower = rel.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower.contains("://") || lower.contains('\\') || lower.contains('\0') {
+        return Err("Invalid image reference".into());
+    }
+    let full = crate::project::inside(root, rel.trim())?;
+    let meta = std::fs::metadata(&full).map_err(|_| "Image not found".to_string())?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_CARD_IMAGE_BYTES {
+        return Err("Image is missing or too large".into());
+    }
+    let bytes = std::fs::read(&full).map_err(|e| e.to_string())?;
+    let mime = if bytes.starts_with(&[0x89, 0x50, 0x4e, 0x47]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        return Err("Unsupported image format".into());
+    };
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[tauri::command(async)]
+pub fn chat_card_image(lock: State<crate::lock::Lock>, root: String, path: String) -> Result<String, String> {
+    unlocked(&lock)?;
+    read_card_image_data_url(Path::new(&root), &path)
 }
 
 #[tauri::command(async)]
@@ -2190,6 +2250,15 @@ pub fn chat_start(
     let file_base = crate::file_panel::Baseline::capture(&config.cwd);
     // A quick question in the overlay is not a conversation to come back to.
     let support = (!chat_id.starts_with("freefall-")).then(crate::env::support_dir);
+    if permission != Permission::Read && screen != Some(true) {
+        let (cards_on, lang) = crate::layout::load(&crate::env::support_dir())
+            .ok()
+            .map(|l| (l.chat_cards, l.language))
+            .unwrap_or((true, "pl".into()));
+        if cards_on {
+            config.mcp.cards_prompt = Some(chat_cards_prompt(&lang));
+        }
+    }
     let opened = open_chat(&handle, chat_id.clone(), config, resume, desk_mcp, support, limits);
     if opened.is_ok() && screen == Some(true) {
         handle.state::<Chats>().screen(&chat_id)?;
@@ -2653,6 +2722,18 @@ mod tests {
             ]);
             assert_eq!(args(&c, Some("thread"), &[]), expected);
         }
+        assert!(CHAT_CARDS_PROMPT_PL.chars().count() <= 1200);
+        assert!(CHAT_CARDS_PROMPT_EN.chars().count() <= 1200);
+        let mut with_cards = config(Agent::Claude, Permission::Ask);
+        with_cards.mcp.cards_prompt = Some(CHAT_CARDS_PROMPT_PL);
+        let claude_args = args(&with_cards, None, &[]);
+        assert!(claude_args.iter().any(|a| a.contains(ASK_WITH_THE_TOOL) && a.contains("desk-karta")));
+        let mut read_cards = config(Agent::Claude, Permission::Read);
+        read_cards.mcp.cards_prompt = Some(CHAT_CARDS_PROMPT_PL);
+        assert!(!args(&read_cards, None, &[]).iter().any(|a| a.contains("desk-karta")));
+        let mut codex_cards = config(Agent::Codex, Permission::Ask);
+        codex_cards.mcp.cards_prompt = Some(CHAT_CARDS_PROMPT_EN);
+        assert!(args(&codex_cards, None, &[]).iter().any(|a| a.starts_with("developer_instructions=")));
         let mut c = config(Agent::Codex, Permission::Read);
         c.effort = None;
         c.model = None;
