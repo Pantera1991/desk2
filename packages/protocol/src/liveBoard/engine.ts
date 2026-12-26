@@ -92,11 +92,12 @@ export function applyBoardStep(
 
   // Validate formula compare elements require either an explicit quantity or an existing slider on the board
   if (step.op === "add" && step.element.kind === "compare") {
-    const hasFormula = step.element.items.some((i) => i.pricing.kind === "formula");
-    if (hasFormula && step.element.quantity === undefined) {
+    const cmp = step.element;
+    const hasFormula = cmp.items.some((i) => i.pricing.kind === "formula");
+    if (hasFormula && cmp.quantity === undefined) {
       const hasSlider =
-        Boolean(step.element.sliderId) &&
-        prev.elements.some((e) => e.kind === "slider" && e.id === step.element.sliderId);
+        Boolean(cmp.sliderId) &&
+        prev.elements.some((e) => e.kind === "slider" && e.id === cmp.sliderId);
       if (!hasSlider) {
         return { state: prev, history: [...history] };
       }
