@@ -850,7 +850,7 @@ describe("sessions.logic controller regressions", () => {
     const session: SessionInfo = { slug: "app-claude-1", path: "/p/app", agent: "claude", instance: 0 };
     const baseLayout = { lanes: [], autostart: [], titles: {}, colors: {}, runs: {} } as unknown as Layout;
     const makeModel = (background: { id: string; name: string }[], asleep = false) => {
-      const states: SessionState[] = [{ slug: session.slug, state: "idle", ts: 100, sessionId: null, background }];
+      const states: SessionState[] = [{ slug: session.slug, state: "idle", event: "Stop", ts: 100, message: null, sessionId: null, background }];
       const layout = asleep
         ? { ...baseLayout, slept: [{ slug: session.slug, path: session.path, agent: session.agent, instance: session.instance }] }
         : baseLayout;
