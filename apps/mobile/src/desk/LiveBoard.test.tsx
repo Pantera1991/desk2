@@ -310,4 +310,85 @@ describe('mobile LiveBoard', () => {
     shown.press('Otwórz tablicę')!.onPress();
     expect(norm(shown.texts().join(' '))).toContain('3 500 zł');
   });
+
+  it('positions slider ticks proportionally with thumb offset, shows extra waiting in strip, and supports non-currency comparisons', () => {
+    const state = runSteps(createEmptyBoard(''), [
+      { op: 'collapse', mode: 'strip', strip: { done: 5, working: 2, waiting: 3 } },
+      {
+        op: 'add',
+        element: {
+          id: 'parcels',
+          kind: 'slider',
+          label: 'Paczek miesięcznie',
+          unit: 'paczek',
+          min: 50,
+          max: 500,
+          step: 10,
+          value: 300,
+          ticks: [50, 100, 200, 300, 400, 500],
+        },
+      },
+      {
+        op: 'add',
+        element: {
+          id: 'offers',
+          kind: 'compare',
+          title: 'Oferty',
+          unit: 'zł',
+          quantityUnit: 'paczek',
+          sliderId: 'parcels',
+          showWinner: true,
+          showBracket: true,
+          items: [
+            { id: 'o1', label: 'Oferta 1', pricing: { kind: 'formula', fixed: 0, perUnit: 14 } },
+            { id: 'o2', label: 'Oferta 2', pricing: { kind: 'formula', fixed: 500, perUnit: 10 } },
+          ],
+        },
+      },
+    ]);
+
+    shown = mount(() => <LiveBoard state={state} />);
+    const textNodes = shown.all('Text');
+    const tick50 = textNodes.find((n) => n.props.testID === 'tick-50')!;
+    const tick300 = textNodes.find((n) => n.props.testID === 'tick-300')!;
+    const tick500 = textNodes.find((n) => n.props.testID === 'tick-500')!;
+    const styleOf = (node: any) => Object.assign({}, ...(Array.isArray(node.props.style) ? node.props.style : [node.props.style]).filter(Boolean));
+
+    // Default trackWidth = 240, thumb = 18 -> usableWidth = 222, half = 9
+    expect(styleOf(tick50).left).toBe(0);
+    expect(styleOf(tick500).right).toBe(0);
+    expect(styleOf(tick300).left).toBeCloseTo(9 + (250 / 450) * 222, 4);
+
+    // Strip shows 5 skończonych and 2 jeszcze czekają (3 waiting - 1 focused compare)
+    const rendered = norm(shown.texts().join(' '));
+    expect(rendered).toContain('5 skończonych');
+    expect(rendered).toContain('2 jeszcze czekają');
+
+    // Non-currency higher-is-better comparison in English has no Polish defaults
+    shown.unmount();
+    const scoreState = runSteps(createEmptyBoard(''), [
+      {
+        op: 'add',
+        element: {
+          id: 'score',
+          kind: 'compare',
+          title: 'Throughput',
+          unit: 'pts',
+          better: 'higher',
+          showWinner: true,
+          showBracket: true,
+          items: [
+            { id: 'a', label: 'Option A', pricing: { kind: 'value', value: 40 } },
+            { id: 'b', label: 'Option B', pricing: { kind: 'value', value: 65 } },
+          ],
+        },
+      },
+    ]);
+    shown = mount(() => <LiveBoard state={scoreState} locale="en" />);
+    const enText = norm(shown.texts().join(' '));
+    expect(enText).toContain('Highest');
+    expect(enText).toContain('25 pts more');
+    expect(enText).not.toContain('Żywa tablica');
+    expect(enText).not.toContain('Najtańsza');
+  });
 });

@@ -12,12 +12,16 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import {
+  computeSliderTickRatio,
   describeBoard,
   describeBoardChange,
+  diffSuffixLabel,
   evaluateComparison,
   formatBoardAmount,
   formatPricingFormula,
   getSlidersMap,
+  pluralPl,
+  winnerBadgeLabel,
   type BoardCompareElement,
   type BoardElement,
   type BoardListElement,
@@ -40,6 +44,7 @@ export interface MobileLiveBoardProps {
   compact?: boolean;
   /** Optional subtitle in header (e.g. speaker state). */
   subtitle?: string;
+  locale?: 'pl' | 'en';
 }
 
 const STROKE_LEN = 120;
@@ -183,16 +188,29 @@ function TasksBlock({
   element,
   marks,
   reducedMotion,
+  locale,
 }: {
   element: BoardTasksElement;
   marks: readonly BoardMark[];
   reducedMotion: boolean;
+  locale: 'pl' | 'en';
 }) {
+  const pl = locale === 'pl';
   const s = styles;
+  const waitingTotal =
+    element.items.filter((i) => i.status === 'waiting').length + (element.more?.waiting ?? 0);
   const groups: Array<{ key: 'done' | 'working' | 'waiting'; label: string; color: string; bg: string; edge: string }> = [
-    { key: 'done', label: 'Skończone', color: C.done, bg: C.doneTint, edge: C.doneEdge },
-    { key: 'working', label: 'W toku', color: C.accent, bg: C.tint, edge: C.edge },
-    { key: 'waiting', label: 'Czeka na decyzję', color: C.waiting, bg: C.waitingTint, edge: C.waitingEdge },
+    { key: 'done', label: pl ? 'Skończone' : 'Done', color: C.done, bg: C.doneTint, edge: C.doneEdge },
+    { key: 'working', label: pl ? 'W toku' : 'In progress', color: C.accent, bg: C.tint, edge: C.edge },
+    {
+      key: 'waiting',
+      label: pl
+        ? `${pluralPl(waitingTotal, 'Czeka', 'Czekają', 'Czeka')} na decyzję`
+        : 'Waiting for decision',
+      color: C.waiting,
+      bg: C.waitingTint,
+      edge: C.waitingEdge,
+    },
   ];
 
   return (
@@ -273,28 +291,35 @@ function CompareBlock({
   sliders,
   marks,
   reducedMotion,
+  locale,
 }: {
   element: BoardCompareElement;
   sliders: ReadonlyMap<string, BoardSliderElement>;
   marks: readonly BoardMark[];
   reducedMotion: boolean;
+  locale: 'pl' | 'en';
 }) {
+  const pl = locale === 'pl';
   const s = styles;
   const evaluation = useMemo(() => evaluateComparison(element, sliders), [element, sliders]);
   const slider = element.sliderId ? sliders.get(element.sliderId) : undefined;
   const bracketMark = marks.find((m) => m.kind === 'bracket');
-  const showWinner = element.showWinner ?? true;
-  const showBracket = (element.showBracket ?? true) || Boolean(bracketMark);
+  const canHighlight = evaluation.better !== 'none' && !evaluation.missingQuantity;
+  const showWinner = canHighlight && (element.showWinner ?? true);
+  const showBracket = canHighlight && ((element.showBracket ?? true) || Boolean(bracketMark));
+  const badge = winnerBadgeLabel(evaluation.better, evaluation.unit, locale);
+  const diffWord = diffSuffixLabel(evaluation.better, locale);
+  const qtyUnit = slider?.unit ?? element.quantityUnit ?? '';
+  const contextText =
+    evaluation.quantity !== null
+      ? `${pl ? 'dla' : 'for'} ${evaluation.quantity}${qtyUnit ? ` ${qtyUnit}` : ''}`
+      : '';
 
   return (
     <View style={s.section}>
       <View style={s.sectionHead}>
         <Text style={s.sectionTitle}>{element.title}</Text>
-        {slider ? (
-          <Text style={s.compareContext}>
-            przy {slider.value} {slider.unit ?? element.quantityUnit ?? ''}
-          </Text>
-        ) : null}
+        {contextText ? <Text style={s.compareContext}>{contextText}</Text> : null}
       </View>
 
       {/* Mobile uses horizontal bars with generous text size for legibility */}
@@ -314,13 +339,16 @@ function CompareBlock({
                 highlight ? s.compareRowBest : null,
                 hasCheck ? s.compareRowChecked : null,
               ]}
-              accessibilityLabel={`${row.label}: ${formatBoardAmount(row.value, evaluation.unit)}${highlight ? ', najtańsza' : ''}${hasCheck ? ', wybrana' : ''}`}
+              accessibilityLabel={`${row.label}: ${formatBoardAmount(row.value, evaluation.unit)}${highlight && badge ? `, ${badge.toLowerCase()}` : ''}${hasCheck ? (pl ? ', wybrana' : ', chosen') : ''}`}
             >
               {hasCircle ? <HandCircleMark color={C.waiting} reducedMotion={reducedMotion} /> : null}
               <View style={s.compareRowTop}>
                 <View style={s.compareLabelWrap}>
                   {showArrow ? <HandArrowMark color={C.done} reducedMotion={reducedMotion} /> : null}
                   <Text style={s.compareLabel}>{row.label}</Text>
+                  {highlight && badge && !hasCheck ? (
+                    <Text style={s.winnerTag}>{badge}</Text>
+                  ) : null}
                   {hasCheck ? <HandCheckMark color={C.done} reducedMotion={reducedMotion} /> : null}
                 </View>
                 <Text style={[s.compareAmount, highlight ? { color: C.plusText } : null]}>
@@ -342,7 +370,7 @@ function CompareBlock({
 
               <Text style={s.compareFormula}>
                 {row.pricing.kind === 'formula'
-                  ? formatPricingFormula(row.pricing, evaluation.unit, 'paczkę')
+                  ? formatPricingFormula(row.pricing, evaluation.unit, pl ? 'paczkę' : 'ea')
                   : row.detail ?? formatPricingFormula(row.pricing, evaluation.unit)}
               </Text>
             </View>
@@ -350,18 +378,24 @@ function CompareBlock({
         })}
       </View>
 
-      {evaluation.isTie ? (
+      {canHighlight && evaluation.isTie ? (
         <View style={s.tiePill}>
           <Text style={s.tieText}>
-            Remis — ta sama najniższa kwota ({formatBoardAmount(Math.min(...evaluation.items.map((i) => i.value)), evaluation.unit)})
+            {pl
+              ? `Remis (${formatBoardAmount(evaluation.items[0]?.value ?? 0, evaluation.unit)})`
+              : `Tie (${formatBoardAmount(evaluation.items[0]?.value ?? 0, evaluation.unit)})`}
           </Text>
         </View>
       ) : showBracket && evaluation.savings > 0 && evaluation.runnerUpId && evaluation.winnerId ? (
-        <View style={s.savingsRow} accessibilityLabel={`${formatBoardAmount(evaluation.savings, evaluation.unit)} mniej`}>
+        <View
+          style={s.savingsRow}
+          accessibilityLabel={`${formatBoardAmount(evaluation.savings, evaluation.unit)}${diffWord ? ` ${diffWord}` : ''}`}
+        >
           <HandBracketMark color={markColor(bracketMark?.tone ?? 'waiting')} reducedMotion={reducedMotion} />
           <View style={s.savingsCopy}>
             <Text style={s.savingsAmount}>
-              {formatBoardAmount(evaluation.savings, evaluation.unit)} mniej
+              {formatBoardAmount(evaluation.savings, evaluation.unit)}
+              {diffWord ? ` ${diffWord}` : ''}
             </Text>
             <Text style={s.savingsDetail}>
               {evaluation.items.find((r) => r.id === evaluation.winnerId)?.label} vs{' '}
@@ -376,6 +410,9 @@ function CompareBlock({
   );
 }
 
+const MOBILE_THUMB = 18;
+const MOBILE_THUMB_HALF = MOBILE_THUMB / 2;
+
 function SliderBlock({
   element,
   onChange,
@@ -386,7 +423,10 @@ function SliderBlock({
   const s = styles;
   const [trackWidth, setTrackWidth] = useState(240);
   const span = Math.max(1, element.max - element.min);
-  const pct = Math.min(100, Math.max(0, Math.round(((element.value - element.min) / span) * 100)));
+  const valueRatio = computeSliderTickRatio(element.value, element.min, element.max);
+  const usableWidth = Math.max(0, trackWidth - MOBILE_THUMB);
+  const thumbLeft = valueRatio * usableWidth;
+  const fillWidth = MOBILE_THUMB_HALF + thumbLeft;
   const unitText = element.unit ? ` ${element.unit}` : '';
 
   const snap = (raw: number) => {
@@ -412,6 +452,9 @@ function SliderBlock({
     if (typeof w === 'number' && w > 0) setTrackWidth(w);
   };
 
+  const ticks = (element.ticks?.length ? element.ticks : [element.min, element.max]).filter(
+    (v) => v >= element.min && v <= element.max,
+  );
   const presets = (element.ticks?.length ? element.ticks : [100, 200, 300, 450])
     .filter((v) => v >= element.min && v <= element.max)
     .slice(0, 5);
@@ -447,22 +490,52 @@ function SliderBlock({
           <Text style={s.stepButtonText}>−{element.step}</Text>
         </Pressable>
 
-        <Pressable
-          style={s.trackHitArea}
-          onLayout={onTrackLayout}
-          onPress={(e) => {
-            const x = e.nativeEvent?.locationX;
-            if (typeof x !== 'number' || trackWidth <= 0) return;
-            const ratio = Math.min(1, Math.max(0, x / trackWidth));
-            emit(element.min + ratio * span);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Ustaw ${element.label} na pasku`}
-        >
-          <View style={s.sliderTrack}>
-            <View style={[s.sliderFill, { width: `${pct}%` }]} />
-          </View>
-        </Pressable>
+        <View style={s.trackColumn}>
+          <Pressable
+            style={s.trackHitArea}
+            onLayout={onTrackLayout}
+            onPress={(e) => {
+              const x = e.nativeEvent?.locationX;
+              if (typeof x !== 'number' || trackWidth <= 0) return;
+              const ratio =
+                usableWidth > 0
+                  ? Math.min(1, Math.max(0, (x - MOBILE_THUMB_HALF) / usableWidth))
+                  : Math.min(1, Math.max(0, x / trackWidth));
+              emit(element.min + ratio * span);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Ustaw ${element.label} na pasku`}
+          >
+            <View style={s.sliderTrack}>
+              <View style={[s.sliderFill, { width: fillWidth }]} />
+            </View>
+            <View pointerEvents="none" style={[s.sliderThumb, { left: thumbLeft }]} />
+          </Pressable>
+
+          {ticks.length > 0 ? (
+            <View style={s.ticksRow} accessibilityElementsHidden>
+              {ticks.map((tick) => {
+                const ratio = computeSliderTickRatio(tick, element.min, element.max);
+                const isStart = ratio <= 0.001;
+                const isEnd = ratio >= 0.999;
+                const posStyle = isStart
+                  ? { left: 0 }
+                  : isEnd
+                    ? { right: 0 }
+                    : { left: MOBILE_THUMB_HALF + ratio * usableWidth, transform: [{ translateX: -18 }], width: 36, textAlign: 'center' as const };
+                return (
+                  <Text
+                    key={tick}
+                    testID={`tick-${tick}`}
+                    style={[s.tickLabel, posStyle]}
+                  >
+                    {tick}
+                  </Text>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
 
         <Pressable
           style={s.stepButton}
@@ -583,7 +656,9 @@ export function LiveBoard({
   reducedMotion: reducedProp,
   compact = false,
   subtitle,
+  locale = 'pl',
 }: MobileLiveBoardProps) {
+  const pl = locale === 'pl';
   const theme = useTheme();
   const reducedMotion = reducedProp ?? theme.reducedMotion;
   const s = styles;
@@ -592,14 +667,20 @@ export function LiveBoard({
   useEffect(() => {
     const prev = prevStateRef.current;
     prevStateRef.current = state;
-    const announcement = prev ? describeBoardChange(prev, state) : describeBoard(state);
+    const announcement = prev ? describeBoardChange(prev, state, locale) : describeBoard(state, locale);
     if (announcement && typeof AccessibilityInfo?.announceForAccessibility === 'function') {
       AccessibilityInfo.announceForAccessibility(announcement);
     }
-  }, [state]);
+  }, [locale, state]);
 
   const sliders = useMemo(() => getSlidersMap(state), [state]);
-  const boardLabel = useMemo(() => describeBoard(state), [state]);
+  const boardLabel = useMemo(() => describeBoard(state, locale), [locale, state]);
+  const hasCompare = state.elements.some((e) => e.kind === 'compare');
+  const extraWaiting = state.strip
+    ? hasCompare
+      ? Math.max(0, state.strip.waiting - 1)
+      : state.strip.waiting
+    : 0;
 
   // Display compare before its linked slider on mobile so bars sit right under the title,
   // with the >=48px thumb controls directly beneath the bars.
@@ -617,38 +698,60 @@ export function LiveBoard({
       {!compact ? (
         <View style={s.header}>
           <View style={s.headerCopy}>
-            <Text style={s.title}>{state.title}</Text>
+            <Text style={s.title}>{state.title || (pl ? 'Żywa tablica' : 'Live Board')}</Text>
             {subtitle ? <Text style={s.subtitle}>{subtitle}</Text> : null}
           </View>
           {state.interrupted ? (
             <View style={s.interruptedPill}>
-              <Text style={s.interruptedText}>Przerwano</Text>
+              <Text style={s.interruptedText}>{pl ? 'Przerwano' : 'Interrupted'}</Text>
             </View>
           ) : null}
         </View>
       ) : null}
 
       {state.strip ? (
-        <View style={s.stripBar} accessibilityLabel={`Sprawy: ${state.strip.done} skończone, ${state.strip.working} w toku, ${state.strip.waiting} czeka`}>
-          <Text style={s.stripPill}>{state.strip.done} skończone</Text>
+        <View
+          style={s.stripBar}
+          accessibilityLabel={
+            pl
+              ? `Sprawy: ${state.strip.done} ${pluralPl(state.strip.done, 'skończona', 'skończone', 'skończonych')}, ${state.strip.working} w toku${extraWaiting > 0 ? `, ${extraWaiting} ${pluralPl(extraWaiting, 'czeka', 'czekają', 'czeka')}` : ''}`
+              : `Tasks: ${state.strip.done} done, ${state.strip.working} working${extraWaiting > 0 ? `, ${extraWaiting} waiting` : ''}`
+          }
+        >
+          <Text style={s.stripPill}>
+            {state.strip.done} {pl ? pluralPl(state.strip.done, 'skończona', 'skończone', 'skończonych') : 'done'}
+          </Text>
           <Text style={s.stripDot}>·</Text>
-          <Text style={s.stripPill}>{state.strip.working} w toku</Text>
-          <Text style={s.stripDot}>·</Text>
-          <Text style={s.stripPill}>{state.strip.waiting} czeka</Text>
+          <Text style={s.stripPill}>{state.strip.working} {pl ? 'w toku' : 'working'}</Text>
+          {extraWaiting > 0 ? (
+            <>
+              <Text style={s.stripDot}>·</Text>
+              <Text style={[s.stripPill, { color: C.waiting }]}>
+                {extraWaiting}{' '}
+                {pl
+                  ? hasCompare
+                    ? `jeszcze ${pluralPl(extraWaiting, 'czeka', 'czekają', 'czeka')}`
+                    : pluralPl(extraWaiting, 'czeka', 'czekają', 'czeka')
+                  : hasCompare
+                    ? 'more waiting'
+                    : 'waiting'}
+              </Text>
+            </>
+          ) : null}
           {state.strip.highlight ? <Text style={s.stripHighlight}>{state.strip.highlight}</Text> : null}
         </View>
       ) : null}
 
       <View style={s.body}>
         {orderedElements.length === 0 ? (
-          <Text style={s.emptyText}>Tablica jest pusta.</Text>
+          <Text style={s.emptyText}>{pl ? 'Tablica jest pusta.' : 'The board is empty.'}</Text>
         ) : (
           orderedElements.map((el: BoardElement) => {
             switch (el.kind) {
               case 'tasks':
-                return <TasksBlock key={el.id} element={el} marks={state.marks} reducedMotion={reducedMotion} />;
+                return <TasksBlock key={el.id} element={el} marks={state.marks} reducedMotion={reducedMotion} locale={locale} />;
               case 'compare':
-                return <CompareBlock key={el.id} element={el} sliders={sliders} marks={state.marks} reducedMotion={reducedMotion} />;
+                return <CompareBlock key={el.id} element={el} sliders={sliders} marks={state.marks} reducedMotion={reducedMotion} locale={locale} />;
               case 'slider':
                 return <SliderBlock key={el.id} element={el} onChange={onSliderChange} />;
               case 'list':
@@ -908,6 +1011,16 @@ const styles = themed(() =>
       fontWeight: '600',
       color: C.text,
     },
+    winnerTag: {
+      fontFamily: FONTS.sans,
+      fontSize: 12,
+      fontWeight: '600',
+      color: C.plusText,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: C.doneTint,
+    },
     compareAmount: {
       fontFamily: FONTS.mono,
       fontSize: 18,
@@ -1023,21 +1136,46 @@ const styles = themed(() =>
       fontWeight: '600',
       color: C.text,
     },
-    trackHitArea: {
+    trackColumn: {
       flex: 1,
+      gap: 2,
+    },
+    trackHitArea: {
+      position: 'relative',
       minHeight: 48,
       justifyContent: 'center',
     },
     sliderTrack: {
-      height: 10,
-      borderRadius: 5,
+      height: 6,
+      borderRadius: 999,
       backgroundColor: C.track,
       overflow: 'hidden',
     },
     sliderFill: {
-      height: 10,
-      borderRadius: 5,
+      height: 6,
+      borderRadius: 999,
       backgroundColor: C.accent,
+    },
+    sliderThumb: {
+      position: 'absolute',
+      top: 15,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: C.accent,
+      borderWidth: 2,
+      borderColor: C.card,
+    },
+    ticksRow: {
+      position: 'relative',
+      height: 16,
+    },
+    tickLabel: {
+      position: 'absolute',
+      top: 0,
+      fontFamily: FONTS.mono,
+      fontSize: 11,
+      color: C.subtle,
     },
     presetRow: {
       flexDirection: 'row',

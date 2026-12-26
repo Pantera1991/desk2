@@ -292,6 +292,19 @@
   gap: 8px;
 }
 
+.lb-compare-meta {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.lb-compare-qty {
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+
 .lb-compare-head h2 {
   margin: 0;
   font-size: var(--text-heading);
@@ -481,17 +494,98 @@
 }
 
 .lb-range {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
-  accent-color: var(--accent);
+  height: 24px;
+  background: transparent;
   cursor: pointer;
+  margin: 0;
+}
+
+.lb-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--lb-slider-pct, 0%),
+    var(--hairline-strong) var(--lb-slider-pct, 0%),
+    var(--hairline-strong) 100%
+  );
+}
+
+.lb-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  border: 2px solid var(--canvas);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  margin-top: -6px;
+  transition: transform 0.12s ease;
+}
+
+.lb-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+.lb-range::-moz-range-track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--lb-slider-pct, 0%),
+    var(--hairline-strong) var(--lb-slider-pct, 0%),
+    var(--hairline-strong) 100%
+  );
+}
+
+.lb-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  border: 2px solid var(--canvas);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.lb-range:focus-visible {
+  outline: none;
+}
+
+.lb-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 36%, transparent);
+}
+
+.lb-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 36%, transparent);
 }
 
 .lb-ticks {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  height: 16px;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-subtle);
+}
+
+.lb-tick {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.lb-tick.is-start {
+  transform: translateX(0);
+}
+
+.lb-tick.is-end {
+  transform: translateX(-100%);
 }
 
 /* Note / side contract element */

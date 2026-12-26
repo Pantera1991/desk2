@@ -218,4 +218,135 @@ describe("LiveBoard desktop component", () => {
     await act(async () => saveBtn.click());
     expect(container!.textContent).toContain("Zapisano i odtworzono");
   });
+
+  it("places slider ticks proportionally with thumb offset and shows extra waiting count in strip", async () => {
+    let state = createEmptyBoard("Porównanie");
+    state = applyBoardStep(state, { op: "collapse", mode: "strip", strip: { done: 5, working: 2, waiting: 3 } }).state;
+    state = applyBoardStep(state, {
+      op: "add",
+      element: {
+        id: "s1",
+        kind: "slider",
+        label: "Paczek miesięcznie",
+        unit: "paczek",
+        min: 50,
+        max: 500,
+        step: 10,
+        value: 300,
+        ticks: [50, 100, 200, 300, 400, 500],
+      },
+    }).state;
+    state = applyBoardStep(state, {
+      op: "add",
+      element: {
+        id: "c1",
+        kind: "compare",
+        title: "Oferty",
+        unit: "zł",
+        quantityUnit: "paczek",
+        sliderId: "s1",
+        showWinner: true,
+        items: [
+          { id: "o1", label: "Oferta 1", pricing: { kind: "formula", fixed: 0, perUnit: 14 } },
+          { id: "o2", label: "Oferta 2", pricing: { kind: "formula", fixed: 500, perUnit: 10 } },
+        ],
+      },
+    }).state;
+
+    await act(async () => root!.render(<LiveBoard state={state} />));
+
+    // Proportional tick positions with 18px thumb inset; ends stay inside the card
+    const tick50 = container!.querySelector<HTMLElement>('[data-tick="50"]')!;
+    const tick300 = container!.querySelector<HTMLElement>('[data-tick="300"]')!;
+    const tick500 = container!.querySelector<HTMLElement>('[data-tick="500"]')!;
+    expect(tick50.className).toContain("is-start");
+    expect(tick50.style.left).toBe("0%");
+    expect(tick500.className).toContain("is-end");
+    expect(tick500.style.left).toBe("100%");
+    expect(Number(tick300.dataset.ratio)).toBeCloseTo(250 / 450, 5);
+    expect(tick300.style.left).toContain("calc(9px + (100% - 18px)");
+
+    // Strip shows 5 skończonych and 2 jeszcze czekają (3 total waiting minus 1 in focus)
+    expect(container!.textContent).toContain("5 skończonych");
+    expect(container!.textContent).toContain("2 jeszcze czekają");
+
+    // In mockup scene (waiting: 1 while compare is open) strip does NOT show waiting chip
+    const mockupStripState = applyBoardStep(state, {
+      op: "update",
+      id: "c1",
+      patch: { strip: { done: 4, working: 2, waiting: 1 } },
+    }).state;
+    await act(async () => root!.render(<LiveBoard state={mockupStripState} />));
+    expect(container!.textContent).toContain("4 skończone");
+    expect(container!.textContent).not.toContain("jeszcze czeka");
+  });
+
+  it("renders non-currency comparisons (better: higher / none), fixed quantity, and English without Polish defaults", async () => {
+    let state = createEmptyBoard("");
+    state = applyBoardStep(state, {
+      op: "add",
+      element: {
+        id: "speed",
+        kind: "compare",
+        title: "Przepustowość",
+        unit: "pkt",
+        better: "higher",
+        showWinner: true,
+        showBracket: true,
+        items: [
+          { id: "a", label: "Opcja A", pricing: { kind: "value", value: 60 } },
+          { id: "b", label: "Opcja B", pricing: { kind: "value", value: 85 } },
+        ],
+      },
+    }).state;
+
+    await act(async () => root!.render(<LiveBoard state={state} locale="pl" />));
+    expect(container!.textContent).toContain("Najwięcej");
+    expect(container!.textContent).not.toContain("Najtańsza");
+    expect(container!.textContent).toContain("25\u00a0pkt więcej");
+
+    await act(async () => root!.render(<LiveBoard state={state} locale="en" />));
+    expect(container!.textContent).toContain("Highest");
+    expect(container!.textContent).not.toContain("Żywa tablica");
+
+    // Fixed quantity without slider + better: "none" shows quantity and no winner badge
+    let neutralState = createEmptyBoard("");
+    neutralState = applyBoardStep(neutralState, {
+      op: "add",
+      element: {
+        id: "qty-only",
+        kind: "compare",
+        title: "Koszt bez suwaka",
+        unit: "zł",
+        quantity: 300,
+        quantityUnit: "paczek",
+        better: "none",
+        showWinner: true,
+        showBracket: true,
+        items: [
+          { id: "o1", label: "Oferta 1", pricing: { kind: "formula", fixed: 0, perUnit: 14 } },
+          { id: "o2", label: "Oferta 2", pricing: { kind: "formula", fixed: 500, perUnit: 10 } },
+        ],
+      },
+    }).state;
+    await act(async () => root!.render(<LiveBoard state={neutralState} locale="pl" />));
+    expect(container!.textContent).toContain("dla 300 paczek");
+    expect(container!.textContent).toContain("3\u00a0500\u00a0zł");
+    expect(container!.textContent).not.toContain("Najtańsza");
+    expect(container!.textContent).not.toContain("mniej");
+
+    // Untitled board + untitled note in English must contain zero Polish defaults
+    let enEmpty = createEmptyBoard("");
+    enEmpty = applyBoardStep(enEmpty, {
+      op: "add",
+      element: { id: "note-en", kind: "note", title: "", text: "Summary ready" },
+    }).state;
+    await act(async () => root!.render(<LiveBoard state={enEmpty} locale="en" />));
+    const region = container!.querySelector<HTMLElement>('[role="region"]')!;
+    const aside = container!.querySelector<HTMLElement>("aside")!;
+    expect(region.getAttribute("aria-label")).toBe("Live Board");
+    expect(aside.getAttribute("aria-label")).toBe("Note");
+    expect(container!.textContent).not.toContain("Żywa tablica");
+    expect(container!.textContent).not.toContain("Notatka");
+  });
 });

@@ -9,7 +9,7 @@ import {
   restoreBoard,
   revealBoardSentence,
   serializeBoard,
-  setBoardSliderValue,
+  setSessionSliderValue,
   startBoardTurn,
   type BoardSession,
 } from '@desk2/protocol';
@@ -183,7 +183,7 @@ export function LiveBoardDemo({ onExit }: { onExit?: () => void }) {
           state={session.state}
           reducedMotion={effectiveReduced}
           subtitle={activeCue ? (activeCue.speaker === 'user' ? 'Mówi człowiek' : 'Mówi Desk') : 'Dane ze Startu'}
-          onSliderChange={(id, val) => setSession((prev) => ({ ...prev, state: setBoardSliderValue(prev.state, id, val) }))}
+          onSliderChange={(id, val) => setSession((prev) => setSessionSliderValue(prev, id, val))}
         />
       )}
 

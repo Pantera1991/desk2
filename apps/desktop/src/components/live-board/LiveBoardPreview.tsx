@@ -8,7 +8,7 @@ import {
   revealBoardSentence,
   serializeBoard,
   setBoardFolded,
-  setBoardSliderValue,
+  setSessionSliderValue,
   type BoardSession,
 } from "@desk2/protocol";
 import { BoardConversationCard } from "./BoardConversationCard";
@@ -113,10 +113,7 @@ export function LiveBoardPreview() {
   const handleSlider = (sliderId: string, value: number) => {
     stopTimer();
     setPlaying(false);
-    setSession((prev) => ({
-      ...prev,
-      state: setBoardSliderValue(prev.state, sliderId, value, Date.now()),
-    }));
+    setSession((prev) => setSessionSliderValue(prev, sliderId, value, Date.now()));
   };
 
   const handleToggleFold = (folded: boolean) => {

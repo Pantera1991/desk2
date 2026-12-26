@@ -1,11 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
+  computeSliderTickRatio,
   describeBoard,
   describeBoardChange,
+  diffSuffixLabel,
   evaluateComparison,
   formatBoardAmount,
   formatPricingFormula,
   getSlidersMap,
+  pluralPl,
+  winnerBadgeLabel,
   type BoardCompareElement,
   type BoardListElement,
   type BoardMark,
@@ -41,10 +45,19 @@ function TasksBlock({
   const done = element.items.filter((i) => i.status === "done");
   const working = element.items.filter((i) => i.status === "working");
   const waiting = element.items.filter((i) => i.status === "waiting");
-  const totalCount = element.items.length + (element.more?.done ?? 0) + (element.more?.working ?? 0) + (element.more?.waiting ?? 0);
+  const waitingCount = waiting.length + (element.more?.waiting ?? 0);
+  const totalCount =
+    element.items.length +
+    (element.more?.done ?? 0) +
+    (element.more?.working ?? 0) +
+    (element.more?.waiting ?? 0);
 
   const hasMark = (targetId: string, kind: BoardMark["kind"]) =>
     marks.some((m) => m.targetId === targetId && m.kind === kind);
+
+  const totalLabel = pl
+    ? `${totalCount} ${pluralPl(totalCount, "sprawa", "sprawy", "spraw")}`
+    : `${totalCount} ${totalCount === 1 ? "task" : "tasks"}`;
 
   return (
     <section className="lb-tasks" aria-label={element.title ?? (pl ? "Sprawy z dzisiaj" : "Today's tasks")}>
@@ -55,7 +68,7 @@ function TasksBlock({
             {pl ? "Przerwano · Desk słucha" : "Interrupted · Desk listens"}
           </span>
         ) : (
-          <span className="lb-source lb-num">{pl ? `${totalCount} spraw` : `${totalCount} tasks`}</span>
+          <span className="lb-source lb-num">{totalLabel}</span>
         )}
       </div>
 
@@ -124,7 +137,10 @@ function TasksBlock({
       {waiting.length > 0 && (
         <div className="lb-task-group">
           <div className="lb-group-label lb-num">
-            {pl ? "Czeka na twoją decyzję" : "Waiting for decision"} · {waiting.length + (element.more?.waiting ?? 0)}
+            {pl
+              ? `${pluralPl(waitingCount, "Czeka", "Czekają", "Czeka")} na twoją decyzję`
+              : "Waiting for decision"}{" "}
+            · {waitingCount}
             {element.more?.waiting ? (pl ? ` (+${element.more.waiting} więcej)` : ` (+${element.more.waiting} more)`) : ""}
           </div>
           <div className="lb-task-grid lb-task-grid--single">
@@ -167,19 +183,32 @@ function CompareBlock({
 }) {
   const pl = locale === "pl";
   const ev = useMemo(() => evaluateComparison(element, sliders), [element, sliders]);
+  const hasLinkedSlider = Boolean(element.sliderId && sliders.has(element.sliderId));
   const winnerIdx = ev.items.findIndex((i) => i.id === ev.winnerId);
   const runnerIdx = ev.items.findIndex((i) => i.id === ev.runnerUpId);
-  const showArrow = Boolean(element.showWinner || marks.some((m) => m.kind === "arrow"));
-  const showBracket = Boolean((element.showBracket || marks.some((m) => m.kind === "bracket")) && ev.savings > 0);
+  const canHighlight = ev.better !== "none" && !ev.missingQuantity;
+  const showArrow = Boolean(canHighlight && (element.showWinner || marks.some((m) => m.kind === "arrow")));
+  const showBracket = Boolean(
+    canHighlight && (element.showBracket || marks.some((m) => m.kind === "bracket")) && ev.savings > 0,
+  );
+  const diffWord = diffSuffixLabel(ev.better, locale);
   const savingsLabel = showBracket
-    ? `${formatBoardAmount(ev.savings, ev.unit)} ${pl ? "mniej" : "less"}`
+    ? `${formatBoardAmount(ev.savings, ev.unit)}${diffWord ? ` ${diffWord}` : ""}`
     : "";
+  const winBadge = winnerBadgeLabel(ev.better, ev.unit, locale);
+  const fixedQtyLabel =
+    !hasLinkedSlider && ev.quantity !== null
+      ? `${pl ? "dla" : "for"} ${ev.quantity}${element.quantityUnit ? ` ${element.quantityUnit}` : ""}`
+      : "";
 
   return (
     <section className="lb-compare-block" aria-label={element.title}>
       <div className="lb-compare-head">
         <h2>{element.title}</h2>
-        {element.source && <span className="lb-source">{element.source}</span>}
+        <div className="lb-compare-meta">
+          {fixedQtyLabel && <span className="lb-compare-qty lb-num">{fixedQtyLabel}</span>}
+          {element.source && <span className="lb-source">{element.source}</span>}
+        </div>
       </div>
 
       <div className="lb-compare-row">
@@ -200,7 +229,7 @@ function CompareBlock({
             {ev.items.map((item) => {
               const isWin = showArrow && item.isWinner;
               const isChosen = item.isChosen || marks.some((m) => m.kind === "check" && m.targetId === item.id);
-              const tag = isChosen ? (pl ? "Wybrana" : "Chosen") : (pl ? "Najtańsza" : "Cheapest");
+              const tag = isChosen ? (pl ? "Wybrana" : "Chosen") : winBadge;
               return (
                 <div
                   key={item.id}
@@ -209,7 +238,7 @@ function CompareBlock({
                   <div className="lb-col-val lb-num">{formatBoardAmount(item.value, ev.unit)}</div>
                   <div className="lb-bar-well">
                     <div className="lb-bar" style={{ height: `${item.percent}%` }}>
-                      {(isWin || isChosen) && <span className="lb-bar-tag">{tag}</span>}
+                      {(isWin || isChosen) && tag && <span className="lb-bar-tag">{tag}</span>}
                     </div>
                   </div>
                   <div className="lb-col-label">
@@ -227,11 +256,14 @@ function CompareBlock({
           </div>
         </div>
 
-        {sideNote && <NoteBlock element={sideNote} side />}
+        {sideNote && <NoteBlock element={sideNote} locale={locale} side />}
       </div>
     </section>
   );
 }
+
+const DESKTOP_THUMB_PX = 18;
+const DESKTOP_THUMB_HALF = DESKTOP_THUMB_PX / 2;
 
 function SliderBlock({
   element,
@@ -241,6 +273,11 @@ function SliderBlock({
   onChange?: (sliderId: string, value: number) => void;
 }) {
   const id = useId();
+  const valueRatio = computeSliderTickRatio(element.value, element.min, element.max);
+  const rangeStyle = {
+    "--lb-slider-pct": `calc(${DESKTOP_THUMB_HALF}px + (100% - ${DESKTOP_THUMB_PX}px) * ${valueRatio})`,
+  } as CSSProperties;
+
   return (
     <div className="lb-slider-card">
       <div className="lb-slider-meta">
@@ -255,6 +292,7 @@ function SliderBlock({
           id={id}
           type="range"
           className="lb-range"
+          style={rangeStyle}
           min={element.min}
           max={element.max}
           step={element.step}
@@ -265,9 +303,28 @@ function SliderBlock({
         />
         {element.ticks && element.ticks.length > 0 && (
           <div className="lb-ticks lb-num" aria-hidden="true">
-            {element.ticks.map((tick) => (
-              <span key={tick}>{tick}</span>
-            ))}
+            {element.ticks.map((tick) => {
+              const ratio = computeSliderTickRatio(tick, element.min, element.max);
+              const isStart = ratio <= 0.001;
+              const isEnd = ratio >= 0.999;
+              const left = isStart
+                ? "0%"
+                : isEnd
+                  ? "100%"
+                  : `calc(${DESKTOP_THUMB_HALF}px + (100% - ${DESKTOP_THUMB_PX}px) * ${ratio})`;
+              const cls = `lb-tick${isStart ? " is-start" : ""}${isEnd ? " is-end" : ""}`;
+              return (
+                <span
+                  key={tick}
+                  className={cls}
+                  data-tick={tick}
+                  data-ratio={ratio.toFixed(6)}
+                  style={{ left }}
+                >
+                  {tick}
+                </span>
+              );
+            })}
           </div>
         )}
       </div>
@@ -275,14 +332,24 @@ function SliderBlock({
   );
 }
 
-function NoteBlock({ element, side = false }: { element: BoardNoteElement; side?: boolean }) {
+function NoteBlock({
+  element,
+  locale,
+  side = false,
+}: {
+  element: BoardNoteElement;
+  locale: "pl" | "en";
+  side?: boolean;
+}) {
+  const pl = locale === "pl";
   const working = element.status === "working";
+  const label = element.title || (pl ? "Notatka" : "Note");
   return (
     <aside
       className={`lb-note-card${side ? " lb-note-card--side" : ""}${working ? " is-working" : ""}`}
-      aria-label={element.title}
+      aria-label={label}
     >
-      <h3>{element.title}</h3>
+      {element.title && <h3>{element.title}</h3>}
       {element.text && <p className="lb-num">{element.text}</p>}
       {element.statusLabel && <span className="lb-note-status">{element.statusLabel}</span>}
       {working && (
@@ -360,6 +427,11 @@ export function LiveBoard({
   );
   const hasCompare = state.elements.some((e) => e.kind === "compare");
   const fullSummary = useMemo(() => describeBoard(state, locale), [state, locale]);
+  const extraWaiting = state.strip
+    ? hasCompare
+      ? Math.max(0, state.strip.waiting - 1)
+      : state.strip.waiting
+    : 0;
 
   return (
     <div
@@ -378,12 +450,26 @@ export function LiveBoard({
           <div className="lb-strip-groups lb-num">
             <span className="lb-strip-chip">
               <span className="lb-dot lb-dot--done" aria-hidden="true" />
-              <strong>{state.strip.done}</strong> {pl ? "skończone" : "done"}
+              <strong>{state.strip.done}</strong>{" "}
+              {pl ? pluralPl(state.strip.done, "skończona", "skończone", "skończonych") : "done"}
             </span>
             <span className="lb-strip-chip">
               <span className="lb-dot lb-dot--working" aria-hidden="true" />
               <strong>{state.strip.working}</strong> {pl ? "w toku" : "working"}
             </span>
+            {extraWaiting > 0 && (
+              <span className="lb-strip-chip">
+                <span className="lb-dot lb-dot--waiting" aria-hidden="true" />
+                <strong>{extraWaiting}</strong>{" "}
+                {pl
+                  ? hasCompare
+                    ? `jeszcze ${pluralPl(extraWaiting, "czeka", "czekają", "czeka")}`
+                    : pluralPl(extraWaiting, "czeka", "czekają", "czeka")
+                  : hasCompare
+                    ? "more waiting"
+                    : "waiting"}
+              </span>
+            )}
             {state.strip.highlight && (
               <span className="lb-strip-chip is-highlight">{state.strip.highlight}</span>
             )}
@@ -427,7 +513,7 @@ export function LiveBoard({
           case "timeline":
             return <TimelineBlock key={el.id} element={el} />;
           case "note":
-            return <NoteBlock key={el.id} element={el} />;
+            return <NoteBlock key={el.id} element={el} locale={locale} />;
         }
       })}
     </div>
