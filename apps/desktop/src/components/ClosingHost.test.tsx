@@ -282,6 +282,46 @@ describe("putting to sleep", () => {
     expect(slept()).toEqual([]);
     expect(fake.toast.mock.calls.at(-1)![0]).toBe("Nie udało się uśpić: Porządki. Error: tmux");
   });
+
+  it("finishes sleeping the Manager before ending its child sessions", async () => {
+    await act(async () => { chat("lead", { managerMode: true }); chat("kid"); });
+    const order: string[] = [];
+    let releaseLead!: () => void;
+    const leadDone = new Promise<void>((r) => { releaseLead = r; });
+    fake.desk.killSession.mockImplementation(async (slug: string) => {
+      order.push(`start:${slug}`);
+      if (slug === "lead") await leadDone;
+      live = live.filter((s) => s.slug !== slug);
+      order.push(`done:${slug}`);
+    });
+    await ask(PROJECT);
+    await act(async () => button("Uśpij").click());
+    await settle();
+    expect(order).toEqual(["start:lead"]);
+    releaseLead();
+    await settle();
+    expect(order.indexOf("done:lead")).toBeLessThan(order.indexOf("start:kid"));
+    expect(order.indexOf("done:lead")).toBeLessThan(order.indexOf("start:idle"));
+    expect(slept()).toEqual(["lead", "kid", "idle"]);
+  });
+
+  it("kills an orphan chat tile before closing the frontend chat store so backend cleanup succeeds", async () => {
+    live = [session("orphan-chat", { orphan: true })];
+    await draw();
+    await act(async () => { await chat("orphan-chat", {}, true); });
+    const events: string[] = [];
+    agents.close.mockImplementation(async (id: string) => { events.push(`chat_close:${id}`); });
+    fake.desk.killSession.mockImplementation(async (slug: string) => {
+      // Mirrors close_tile_session: backend chat must still be present when kill_session runs for an orphan tile.
+      if (events.includes(`chat_close:${tileChatId(slug)}`)) throw new Error("no session");
+      events.push(`kill:${slug}`);
+      live = live.filter((s) => s.slug !== slug);
+    });
+    await ask({ kind: "session", slug: "orphan-chat", sleep: true });
+    expect(events).toEqual(["kill:orphan-chat", `chat_close:${tileChatId("orphan-chat")}`]);
+    expect(slept()).toEqual(["orphan-chat"]);
+    expect(fake.toast.mock.calls.at(-1)![0]).toContain("Uśpiono sesję");
+  });
 });
 
 describe("bringing a project back", () => {

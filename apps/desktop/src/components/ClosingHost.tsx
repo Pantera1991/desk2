@@ -118,18 +118,19 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     closedRecords.put(closed);
     const failed: { session: ClosedSession; error: string }[] = [];
     // Managers first, so that none of them is woken by the end of its sessions.
-    const leadsFirst = closed.sessions.toSorted((a, b) => Number(b.manager) - Number(a.manager));
-    await Promise.all(leadsFirst.map(async (session) => {
+    const closeOne = async (session: ClosedSession) => {
       const { slug } = session.info;
       const id = tileChatId(slug);
       try {
-        void store.close(id);
         await desk.killSession(slug);
+        await store.close(id);
         queue.forget(id);
       } catch (e) {
         failed.push({ session, error: String(e) });
       }
-    }));
+    };
+    await Promise.all(closed.sessions.filter((s) => s.manager).map(closeOne));
+    await Promise.all(closed.sessions.filter((s) => !s.manager).map(closeOne));
     if (failed.length) {
       const left = closed.sessions.filter((s) => !failed.some((f) => f.session === s));
       if (left.length) closedRecords.put({ ...closed, sessions: left, removed: undefined });
@@ -162,22 +163,24 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     if (!layout || !own.length) return;
     const name = nameOf(req);
     // Managers first, so that none of them is woken by the end of its sessions.
-    const leadsFirst = own.map(view).toSorted((a, b) => Number(b.manager) - Number(a.manager));
+    const views = own.map(view);
     const packs = new Map(own.map((s) => [s.slug, kept.pack(s.slug)]));
     const held = await api.tileConversations().catch((): Record<string, string> => ({}));
     // Written first: `killSession` keeps the chat only of a session that sleeps.
     await desk.updateLayout((now) => ({ slept: withSlept(now, own) }));
     const failed: { slug: string; title: string; error: string }[] = [];
-    await Promise.all(leadsFirst.map(async ({ slug, title }) => {
+    const sleepOne = async ({ slug, title }: CloseView) => {
       try {
-        void store.close(tileChatId(slug));
         await desk.killSession(slug);
+        await store.close(tileChatId(slug));
       } catch (e) {
         failed.push({ slug, title, error: String(e) });
       }
       const chat = withConversation(packs.get(slug) ?? null, held[slug]);
       if (chat) kept.unpack(slug, chat);
-    }));
+    };
+    await Promise.all(views.filter((s) => s.manager).map(sleepOne));
+    await Promise.all(views.filter((s) => !s.manager).map(sleepOne));
     if (failed.length) {
       await desk.updateLayout((now) => ({ slept: (now.slept ?? []).filter((s) => !failed.some((f) => f.slug === s.slug)) }));
       for (const { slug } of failed) kept.revive(slug);
