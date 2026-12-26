@@ -246,7 +246,7 @@ mod mac {
     pub fn app() {
         let port: u16 = std::env::var(PORT).unwrap().parse().unwrap();
         let base = format!("http://127.0.0.1:{port}");
-        let mut app = tauri::Builder::default()
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -415,6 +415,31 @@ mod mac {
             check(&mut failures, final_snap.active_session == s0_browser, "s0 remained active after manager, sub-session, and bot");
             check(&mut failures, final_snap.active_tab_id.as_deref() == Some(owner_tab.as_str()), "owner tab remained active after manager, sub-session, and bot");
             check(&mut failures, first_responder_label(&handle) == owner_label, "owner keyboard focus remained intact");
+
+            // ── Scenario 4: in the channel of the team the bot is the same bot ──
+            let in_team = "bot-team:isolated-worker";
+            step(&handle, in_team, json!({ "action": "open", "url": format!("{base}/bot-check"), "newTab": true }));
+            let team_read = step(&handle, in_team, json!({ "action": "read" }));
+            check(&mut failures, team_read.contains("AUTH:ANON"), format!("bot in the team does not see owner login cookie: {team_read}"));
+
+            // ── Scenario 5: a session ends, and the next one gets its name ──
+            browser_tool::session_closed(&handle, "acme-claude-0");
+            let left = pages::native_browser_state();
+            check(&mut failures, left.tabs.iter().map(|t| &t.id).eq([&owner_tab]), format!("only the page of the person stays: {:?}", left.tabs.iter().map(|t| &t.url).collect::<Vec<_>>()));
+            check(&mut failures, try_step(&handle, s0, json!({ "action": "read" })).is_err(), "the next agent does not start in the page of the person");
+            let of_sub = step(&handle, s1, json!({ "action": "tabs" }));
+            check(&mut failures, of_sub.contains("/beta-one"), format!("the other session keeps its tabs:\n{of_sub}"));
+
+            // ── Scenario 6: a deleted bot takes its sign-ins along, the owner's stay ──
+            step(&handle, bot, json!({ "action": "open", "url": format!("{base}/login") }));
+            step(&handle, bot, json!({ "action": "open", "url": format!("{base}/bot-check") }));
+            check(&mut failures, step(&handle, bot, json!({ "action": "read" })).contains("AUTH:SIGNED_IN"), "bot has its own sign-in");
+            pages::forget_bot(&handle, "isolated-worker").unwrap();
+            check(&mut failures, step(&handle, bot, json!({ "action": "tabs" })).contains("No tabs"), "a deleted bot has no tabs");
+            step(&handle, bot, json!({ "action": "open", "url": format!("{base}/bot-check") }));
+            check(&mut failures, step(&handle, bot, json!({ "action": "read" })).contains("AUTH:ANON"), "sign-in of a deleted bot is gone");
+            step(&handle, sub, json!({ "action": "open", "url": format!("{base}/sub-task") }));
+            check(&mut failures, step(&handle, sub, json!({ "action": "read" })).contains("AUTH:SIGNED_IN"), "sign-in of the owner stays");
 
             println!("DONE failures={}", failures.len());
             handle.exit(if failures.is_empty() { 0 } else { 1 });

@@ -260,6 +260,16 @@ pub fn readable(chat: &str, mut event: ChatEvent) -> ChatEvent {
     event
 }
 
+/// The session under this slug ended. Its next one starts without the pages of this agent; those of the person stay.
+pub fn session_closed(app: &AppHandle, slug: &str) {
+    let chats = ["seschat:", "tile:"].map(|kind| format!("{kind}{slug}"));
+    let closed = pages::close_of_agents(app, &session_of(&chats[0]));
+    let mut memory = memory();
+    chats.iter().for_each(|chat| drop(memory.current.remove(chat)));
+    memory.opened.retain(|tab, by| !chats.contains(by) && !closed.contains(tab));
+    memory.seen.retain(|tab, _| !closed.contains(tab));
+}
+
 /// The names behind the refs of a screen: `[3-12] button "Buy"`, and `[3-12: words]` inside a text.
 fn names_of(screen: &str) -> impl Iterator<Item = (String, String)> + '_ {
     screen.lines().flat_map(|line| {

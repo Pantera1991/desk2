@@ -1116,6 +1116,27 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
     emit_snapshot(app);
 }
 
+/// Closes what agents opened in this session. Returns the ids of the tabs.
+pub(crate) fn close_of_agents(app: &AppHandle, session: &str) -> Vec<String> {
+    let ids: Vec<String> = lock().tabs.iter().filter(|t| t.session_id == session && t.by_agent).map(|t| t.id.clone()).collect();
+    ids.iter().for_each(|id| close(app, id));
+    ids
+}
+
+/// A bot is gone: its tabs and everything the sites kept in its browser go too. Not on the main thread.
+pub fn forget_bot(app: &AppHandle, bot: &str) -> Result<(), String> {
+    let session = sanitize_session_id(Some(&format!("bot:{bot}")));
+    let ids: Vec<String> = lock().tabs.iter().filter(|t| t.session_id == session).map(|t| t.id.clone()).collect();
+    ids.iter().for_each(|id| close(app, id));
+    #[cfg(target_os = "macos")]
+    return fill_session(app, &session, true, Vec::new()).map(drop);
+    #[cfg(not(target_os = "macos"))]
+    match std::fs::remove_dir_all(data_dir_for_session(&crate::env::support_dir(), &session)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// Run a script and return the text it evaluates to.
 pub(crate) fn evaluate(app: &AppHandle, tab_id: &str, script: String, timeout: Duration) -> Result<String, String> {
     let label = lock().find(tab_id).filter(|t| t.page > 0 && !t.hidden_from_agents()).map(|t| t.label.clone()).ok_or("The page is not open yet.")?;

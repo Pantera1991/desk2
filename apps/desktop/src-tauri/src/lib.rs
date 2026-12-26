@@ -1593,6 +1593,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
+    browser_tool::session_closed(handle, &slug);
     Ok(())
 }
 
@@ -2194,12 +2195,23 @@ fn automations_update(
 
 #[tauri::command]
 fn automations_delete(
+    handle: AppHandle,
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
 ) -> Result<(), String> {
+    delete_bot(a, lock, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = agent_browser::bring::forget_bot(&handle, &id) {
+            eprintln!("the browser of a deleted bot was not emptied: {err}");
+        }
+    });
+    Ok(())
+}
+
+fn delete_bot(a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
     lock.require_unlocked()?;
-    a.0.delete(&id)
+    a.0.delete(id)
 }
 
 #[tauri::command]
@@ -5569,7 +5581,7 @@ mod automations_lock_tests {
         edited.name = "Updated notes".into();
         super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
         assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
-        super::automations_delete(app.state(), app.state(), bot.id).unwrap();
+        super::delete_bot(app.state(), app.state(), &bot.id).unwrap();
         assert!(super::automations_list(app.state()).unwrap().is_empty());
         let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
         assert!(reloaded.list().is_empty());
@@ -5638,7 +5650,7 @@ mod automations_lock_tests {
             super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
-            super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()
+            super::delete_bot(app.state(), app.state(), &bot.id).unwrap_err()
         ));
 
         // Nothing was mutated while locked.

@@ -322,6 +322,15 @@ fn sign_out(app: &AppHandle, session: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// A bot was deleted: its sign-ins go too, with the folder of its sign-in window and the name of its profile.
+pub(crate) fn forget_bot(app: &AppHandle, bot: &str) -> Result<(), String> {
+    let support = env::support_dir();
+    let session = native_browser::sanitize_session_id(Some(&format!("bot:{bot}")));
+    login::forget(&support, &session)?;
+    native_browser::forget_bot(app, bot)?;
+    save_used(&support, &session, None)
+}
+
 async fn then_state(session: String, act: impl FnOnce(&str) -> Result<bool, String> + Send + 'static) -> Result<Profiles, String> {
     let session = native_browser::sanitize_session_id(Some(&session));
     tauri::async_runtime::spawn_blocking(move || act(&session).map(|changed| state(&session, changed)))
