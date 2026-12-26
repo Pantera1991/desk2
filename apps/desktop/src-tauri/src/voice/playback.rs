@@ -314,6 +314,76 @@ pub(super) fn play_wav(
     play_samples(app, &samples, rate, current)
 }
 
+/// The voice for a phone call: the pieces of one reply as one stream at 16 kHz.
+/// Tones above 8 kHz are filtered out first; dropping samples alone folds them back as a metallic distortion.
+pub(crate) struct CallResampler {
+    rate: u32,
+    /// Input around the next output sample; `start` is the place of its first sample in the whole stream.
+    kept: Vec<f32>,
+    start: usize,
+    done: usize,
+}
+
+impl CallResampler {
+    const TO: u32 = 16_000;
+
+    pub(crate) fn new() -> Self {
+        Self { rate: 0, kept: Vec::new(), start: 0, done: 0 }
+    }
+
+    pub(crate) fn push_wav(&mut self, path: &Path) -> Result<Vec<f32>, String> {
+        let (samples, rate) = decode_wav(path)?;
+        Ok(self.push(&samples, rate))
+    }
+
+    fn push(&mut self, samples: &[f32], rate: u32) -> Vec<f32> {
+        let mut out = Vec::new();
+        if rate != self.rate {
+            out = self.finish();
+            *self = Self { rate, ..Self::new() };
+        }
+        self.kept.extend_from_slice(samples);
+        out.extend(self.produce(false));
+        out
+    }
+
+    /// The last samples, which waited for what follows them.
+    pub(crate) fn finish(&mut self) -> Vec<f32> {
+        self.produce(true)
+    }
+
+    fn produce(&mut self, last: bool) -> Vec<f32> {
+        if self.rate == 0 { return Vec::new(); }
+        if self.rate == Self::TO { return std::mem::take(&mut self.kept); }
+        let ratio = f64::from(self.rate) / f64::from(Self::TO);
+        // The band kept, as a part of the input rate, and the reach of the filter to each side.
+        let band = 0.94 * (1.0 / ratio).min(1.0);
+        let reach = 24.0 / band;
+        let end = self.start + self.kept.len();
+        let mut out = Vec::new();
+        loop {
+            let at = self.done as f64 * ratio;
+            if at >= end as f64 || (!last && at + reach >= end as f64) { break; }
+            let from = ((at - reach).ceil().max(0.0) as usize).max(self.start);
+            let to = ((at + reach).floor() as usize + 1).min(end);
+            let (mut sum, mut weights) = (0.0, 0.0);
+            for i in from..to {
+                let x = i as f64 - at;
+                let sinc = if x.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * band * x).sin() / (std::f64::consts::PI * band * x) };
+                let weight = sinc * (0.5 + 0.5 * (std::f64::consts::PI * x / reach).cos());
+                sum += f64::from(self.kept[i - self.start]) * weight;
+                weights += weight;
+            }
+            out.push((sum / weights) as f32);
+            self.done += 1;
+        }
+        let needed = ((self.done as f64 * ratio - reach).floor().max(0.0) as usize).clamp(self.start, end);
+        self.kept.drain(..needed - self.start);
+        self.start = needed;
+        out
+    }
+}
+
 fn decode_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let mut wav = hound::WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = wav.spec();
@@ -380,6 +450,26 @@ pub fn f32_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_voice_of_a_call_keeps_its_tones_and_gets_no_false_ones() {
+        let tone = |hz: f32| -> Vec<f32> { (0..24_000).map(|i| (i as f32 / 24_000.0 * hz * std::f32::consts::TAU).sin() * 0.5).collect() };
+        let whole = |input: &[f32], piece: usize| -> Vec<f32> {
+            let mut r = CallResampler::new();
+            let mut out: Vec<f32> = input.chunks(piece).flat_map(|p| r.push(p, 24_000)).collect();
+            out.extend(r.finish());
+            out
+        };
+        let power = |s: &[f32]| s[200..s.len() - 200].iter().map(|v| v * v).sum::<f32>() / (s.len() - 400) as f32;
+        let speech = whole(&tone(1_000.0), 24_000);
+        assert_eq!(speech.len(), 16_000);
+        assert!((power(&speech) - 0.125).abs() < 0.002, "{}", power(&speech));
+        assert!(power(&whole(&tone(10_000.0), 24_000)) < 1e-5, "a tone above 8 kHz must not come back as another one");
+        assert!(power(&resample(&tone(10_000.0), 24_000, 16_000)) > 0.1, "which is what dropping samples does");
+        let pieces = whole(&tone(1_000.0), 1_777);
+        assert_eq!(pieces.len(), speech.len());
+        assert!(pieces.iter().zip(&speech).all(|(a, b)| (a - b).abs() < 1e-5), "no seam between pieces");
+    }
 
     #[test]
     fn resample_halves_length_when_rate_halves() {

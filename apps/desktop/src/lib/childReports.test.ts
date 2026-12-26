@@ -561,5 +561,26 @@ describe("ChildReports", () => {
       expect(d.told()[2]).toContain("zmień plan");
       expect(d.told()[2]).not.toContain("err-5");
     });
+
+    it("does not double-count stagnation or total rounds when a queued report is coalesced before delivery", async () => {
+      const d = await mk(["a", "b"]);
+      // Keep the lead busy so the first report stays queued and gets taken back when "b" finishes.
+      await d.store.send(LEAD, "pilnuj");
+      await d.store.send(tileChatId("a"), "popraw");
+      d.emit("a", { type: "turn_start" });
+      d.emit("a", { type: "error", message: "SameError: boom" });
+      d.emit("a", { type: "turn_end", sessionId: "s-a", interrupted: false });
+      await d.settle();
+      // While lead is still busy, "b" finishes -> first queued report is taken back and merged into one message.
+      await d.work("b", "gotowe");
+      await d.settle();
+      d.end("lead");
+      await d.settle();
+      // Only one report was delivered and counted as Wiadomość 1 z 30, with the raw error intact (not stagnant).
+      expect(d.told()).toHaveLength(1);
+      expect(d.told()[0]).toContain("SameError: boom");
+      expect(d.told()[0]).toContain(`Wiadomość 1 z ${MAX_TOTAL}`);
+      expect(d.told()[0]).not.toContain("zmień plan");
+    });
   });
 });

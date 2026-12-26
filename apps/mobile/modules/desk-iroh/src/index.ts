@@ -30,9 +30,19 @@ export interface DeskIrohNative {
   setOpenChat?(chat: string | null): void;
   /** Android only: "Stop" was tapped in the notification, so `startKeepAlive` starts nothing until `clearStop`. */
   noticesStopped?(): boolean;
+  /** Android only: application id of the running APK (for example `app.desk2.mobile` or `app.desk2.mobile.dev`). */
+  packageName?(): string | null;
   clearStop?(): void;
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;
+  /** Full-duplex encrypted call audio (16 kHz IMA ADPCM + hardware AEC + desktop Reverb-TTS). */
+  startCallAudio?(handle: number, callId: string, speaker: boolean): Promise<boolean>;
+  setCallAudioSpeaker?(speaker: boolean): void;
+  setCallAudioMuted?(muted: boolean): void;
+  bargeInCallAudio?(): void;
+  stopCallAudio?(): Promise<void>;
+  addListener?(eventName: 'onCallAudioEvent', listener: (ev: { json: string }) => void): { remove(): void };
+  addListener?(eventName: 'onCallAudioLevel', listener: (ev: { level: number }) => void): { remove(): void };
 }
 
 export const NATIVE_UNAVAILABLE_MESSAGE = 'Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk zamiast Expo Go.';

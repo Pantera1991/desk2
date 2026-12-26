@@ -45,6 +45,7 @@ fn command_with_mode(
     port: Option<u16>,
     headless: bool,
     page: &str,
+    extra_args: &[&str],
 ) -> Command {
     // Launch the bundle executable directly so we own the actual browser
     // process, even if a different profile is already running on macOS.
@@ -69,7 +70,8 @@ fn command_with_mode(
         cmd.arg("--remote-debugging-address=127.0.0.1")
             .arg(format!("--remote-debugging-port={port}"));
     }
-    // Exactly one page: a hidden Chromium without DevTools exits when it gets two.
+    cmd.args(extra_args);
+    // Exactly one page, placed after all flags: a hidden Chromium without DevTools exits when it gets two.
     cmd.arg(page)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -79,7 +81,41 @@ fn command_with_mode(
 
 #[cfg(test)]
 fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option<u16>) -> Command {
-    command_with_mode(browser, profile, profile_folder, port, false, "about:blank")
+    command_with_mode(browser, profile, profile_folder, port, false, "about:blank", &[])
+}
+
+fn copy_command(browser: &Browser, profile: &Path, port: u16) -> Command {
+    command_with_mode(
+        browser,
+        profile,
+        "Default",
+        Some(port),
+        true,
+        "about:blank",
+        &[
+            "--restore-last-session",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--disable-gpu",
+            "--mute-audio",
+            "--proxy-server=http://127.0.0.1:9",
+            "--proxy-bypass-list=<-loopback>",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+        ],
+    )
+}
+
+fn read_command(browser: &Browser, profile: &Path, port: u16) -> Command {
+    command_with_mode(
+        browser,
+        profile,
+        "Default",
+        Some(port),
+        true,
+        "about:blank",
+        &["--restore-last-session", "--disable-gpu", "--mute-audio"],
+    )
 }
 
 pub(super) fn endpoint(port: u16) -> Option<String> {
@@ -325,37 +361,29 @@ impl Running {
 
     /// An ordinary window on `url`, without DevTools.
     pub fn start_page(browser: Browser, profile: &Path, url: &str) -> Result<Self, String> {
-        let cmd = command_with_mode(&browser, profile, "Default", None, false, url);
+        let cmd = command_with_mode(&browser, profile, "Default", None, false, url, &[]);
         Self::spawn(browser, cmd, None, false)
     }
 
     #[cfg(test)]
     pub fn start_page_hidden(browser: Browser, profile: &Path, url: &str) -> Result<Self, String> {
-        let cmd = command_with_mode(&browser, profile, "Default", None, true, url);
+        let cmd = command_with_mode(&browser, profile, "Default", None, true, url, &[]);
         Self::spawn(browser, cmd, None, true)
     }
 
     /// A hidden start that still has the cookies of the last window: without its pages Chromium drops those without a date.
     pub fn start_to_read(browser: Browser, profile: &Path, port: u16) -> Result<Self, String> {
-        let mut cmd = command_with_mode(&browser, profile, "Default", Some(port), true, "about:blank");
-        cmd.arg("--restore-last-session");
-        Self::spawn(browser, cmd, Some(port), true)
+        let name = browser.name;
+        let cmd = read_command(&browser, profile, port);
+        Self::spawn_with_context(browser, cmd, Some(port), true, Some(name))
     }
 
     /// A hidden start on a copy of the person's own profile, only to read its cookies. No network at all: with their
     /// sign-ins it must not visit a site or sign anyone out there.
     pub fn start_copy(browser: Browser, profile: &Path, port: u16) -> Result<Self, String> {
-        let mut cmd = command_with_mode(&browser, profile, "Default", Some(port), true, "about:blank");
-        cmd.args([
-            "--restore-last-session",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-background-networking",
-            "--proxy-server=http://127.0.0.1:9",
-            "--proxy-bypass-list=<-loopback>",
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-        ]);
-        Self::spawn(browser, cmd, Some(port), true)
+        let name = browser.name;
+        let cmd = copy_command(&browser, profile, port);
+        Self::spawn_with_context(browser, cmd, Some(port), true, Some(name))
     }
 
     fn start_with_mode(
@@ -365,20 +393,37 @@ impl Running {
         port: Option<u16>,
         headless: bool,
     ) -> Result<Self, String> {
-        let cmd = command_with_mode(&browser, profile, profile_folder, port, headless, "about:blank");
+        let cmd = command_with_mode(&browser, profile, profile_folder, port, headless, "about:blank", &[]);
         Self::spawn(browser, cmd, port, headless)
     }
 
-    fn spawn(browser: Browser, mut cmd: Command, port: Option<u16>, headless: bool) -> Result<Self, String> {
+    fn spawn(browser: Browser, cmd: Command, port: Option<u16>, headless: bool) -> Result<Self, String> {
+        Self::spawn_with_context(browser, cmd, port, headless, None)
+    }
+
+    fn spawn_with_context(
+        browser: Browser,
+        mut cmd: Command,
+        port: Option<u16>,
+        headless: bool,
+        cookie_reader_browser: Option<&'static str>,
+    ) -> Result<Self, String> {
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
         }
         let child = cmd.spawn().map_err(|e| {
-            tr!(
-                format!("Nie udało się uruchomić {} w profilu Desk. {e}", browser.name),
-                format!("Could not launch {} with the Desk profile. {e}", browser.name)
-            )
+            if let Some(name) = cookie_reader_browser {
+                tr!(
+                    format!("Nie udało się uruchomić {name} w tle, żeby odczytać logowania. {e}"),
+                    format!("Could not launch {name} in the background to read sign-ins. {e}")
+                )
+            } else {
+                tr!(
+                    format!("Nie udało się uruchomić {} w profilu Desk. {e}", browser.name),
+                    format!("Could not launch {} with the Desk profile. {e}", browser.name)
+                )
+            }
         })?;
         let mut running = Self {
             browser,
@@ -386,14 +431,22 @@ impl Running {
             debugger: None,
             headless,
         };
+        let timeout = if cookie_reader_browser.is_some() { Duration::from_secs(20) } else { Duration::from_secs(12) };
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(12) {
+        while start.elapsed() < timeout {
             if !running.alive()? {
-                return Err(tr!(
-                    "Przeglądarka zakończyła pracę. Zamknij wszystkie okna profilu Desk i spróbuj ponownie.",
-                    "The browser exited. Close all Desk profile windows and try again."
-                )
-                .into());
+                return Err(if let Some(name) = cookie_reader_browser {
+                    tr!(
+                        format!("{name} zamknęła się przed odczytaniem logowań z profilu. Spróbuj jeszcze raz albo użyj okna logowania."),
+                        format!("{name} exited before reading the profile's sign-ins. Try again or use the sign-in window.")
+                    )
+                } else {
+                    tr!(
+                        "Przeglądarka zakończyła pracę. Zamknij wszystkie okna profilu Desk i spróbuj ponownie.",
+                        "The browser exited. Close all Desk profile windows and try again."
+                    )
+                    .into()
+                });
             }
             if let Some(port) = port {
                 if let Some(ws) = endpoint(port) {
@@ -406,11 +459,18 @@ impl Running {
             std::thread::sleep(Duration::from_millis(100));
         }
         running.terminate()?;
-        Err(tr!(
-            "Przeglądarka Desk nie uruchomiła lokalnego DevTools. Zamknij profil Desk i spróbuj ponownie.",
-            "The Desk browser did not start local DevTools. Close the Desk profile and try again."
-        )
-        .into())
+        Err(if let Some(name) = cookie_reader_browser {
+            tr!(
+                format!("{name} nie odpowiedziała na czas podczas odczytu logowań. Spróbuj jeszcze raz."),
+                format!("{name} did not respond in time while reading sign-ins. Try again.")
+            )
+        } else {
+            tr!(
+                "Przeglądarka Desk nie uruchomiła lokalnego DevTools. Zamknij profil Desk i spróbuj ponownie.",
+                "The Desk browser did not start local DevTools. Close the Desk profile and try again."
+            )
+            .into()
+        })
     }
 
     /// Spawn a browser for a CLI/MCP invocation and leave it running once
@@ -540,6 +600,33 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::IpAddr;
+
+    #[test]
+    fn copy_and_read_commands_place_all_flags_before_positional_url() {
+        let root = tempfile::tempdir().unwrap();
+        let browser = Browser {
+            name: "Chrome",
+            path: root.path().join("Google Chrome.app"),
+        };
+        for cmd in [
+            copy_command(&browser, root.path(), 43111),
+            read_command(&browser, root.path(), 43112),
+        ] {
+            let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            assert_eq!(args.last().map(String::as_str), Some("about:blank"), "positional URL must be last: {args:?}");
+            assert!(
+                args[..args.len() - 1].iter().all(|a| a.starts_with("--")),
+                "every argument before about:blank must be a flag: {args:?}"
+            );
+            assert!(args.iter().any(|a| a == "--restore-last-session"));
+        }
+        let copy_args: Vec<String> = copy_command(&browser, root.path(), 43111)
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(copy_args.iter().any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND"));
+        assert!(copy_args.iter().any(|a| a == "--proxy-server=http://127.0.0.1:9"));
+    }
 
     #[test]
     fn only_automated_launch_has_devtools_and_both_use_the_desk_profile() {

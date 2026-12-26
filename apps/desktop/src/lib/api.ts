@@ -545,6 +545,18 @@ const FALLBACK_IMPORT: ClaudeImportSummary = {
       syncedAgents: ["claude", "codex", "gemini"],
       injectMode: "auto-inject",
     },
+    {
+      id: "desk-builtin::desk-mockups",
+      name: "desk-mockups",
+      description: "Use before you draw a mockup of a screen, design a new one or redesign an existing one.",
+      path: "~/Library/Application Support/desk/builtin-skills/desk-mockups/SKILL.md",
+      source: "desk-builtin",
+      projectPath: null,
+      hasScripts: false,
+      content: "# Mockups of screens\n\n1. The project comes first.\n2. Open the references that fit.\n3. Check the mockup against the rules.\n4. Show it and wait.",
+      syncedAgents: ["claude", "codex", "gemini", "agy", "opencode", "mistral-vibe"],
+      injectMode: "auto-inject",
+    },
   ],
 };
 
@@ -1878,7 +1890,7 @@ export const api = {
     isTauriRuntime() ? invoke<string[]>("git_branches", { path }) : ["main"],
   gitSwitch: async (path: string, branch: string): Promise<void> =>
     invoke<void>("git_switch", { path, branch }),
-  usage: async (agents: string[]): Promise<Usage[]> => {
+  usage: async (agents: string[], fresh = false): Promise<Usage[]> => {
     if (!isTauriRuntime()) {
       return [
         {
@@ -1894,7 +1906,7 @@ export const api = {
         },
       ];
     }
-    return invoke<Usage[]>("usage", { agents });
+    return invoke<Usage[]>("usage", fresh ? { agents, fresh } : { agents });
   },
 
   // --- accounts (accounts.rs) ---
@@ -2080,9 +2092,16 @@ export const api = {
   automationsUpdate: async (id: string, spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_update", { id, spec }),
   automationsDelete: async (id: string): Promise<void> => invoke<void>("automations_delete", { id }),
   automationsPause: async (id: string, paused: boolean): Promise<Bot> => invoke<Bot>("automations_pause", { id, paused }),
-  automationsRunNow: async (id: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke<void>("automations_run_now", { id });
+  /** `run`: again after that run, with the things that had woken it. */
+  automationsRunNow: async (id: string, run?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("automations_run_now", { id, run: run ?? null });
   },
+  /** Wakes a bot now with what waits for it; `sample`: a try on the newest file. */
+  automationsWake: async (id: string, sample = false): Promise<void> => invoke<void>("automations_wake", { id, sample }),
+  /** The sources of all bots are read now, also those that wait after an error. */
+  automationsLook: async (): Promise<void> => invoke<void>("automations_look"),
+  /** How often the files of the last week would have woken a bot. */
+  automationsWeek: async (folder: string, glob: string, added: boolean): Promise<number> => invoke<number>("automations_week", { folder, glob, added }),
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
   automationsMemory: async (id: string): Promise<string> =>

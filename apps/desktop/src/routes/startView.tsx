@@ -9,7 +9,7 @@ import { useTr } from "@/dc/useTr";
 import { startGreeting } from "@/lib/greeting";
 import { displayCombo, type KeyMap } from "@/lib/keys";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
-import { nameOf, placeOf } from "@/lib/notices";
+import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { ONBOARDING_ROUTE, type OnboardingStep } from "@/lib/onboarding";
 import { agentName } from "@/lib/projectView";
 import type { Evening } from "@/state/evening";
@@ -248,7 +248,7 @@ function Limits({ list, now, failed, retry, onLink }: { list: Limit[]; now: numb
   );
 }
 
-function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: StartSnapshot; now: number; failed: boolean; loading: boolean; retry?: () => void; go: (s: Screen) => void; open: (chat: string) => void }) {
+function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: StartSnapshot; now: number; failed: boolean; loading: boolean; retry?: () => void; go: (s: Screen) => void; open: (chat: string, runId?: string) => void }) {
   const tr = useTr();
   const today = botsToday(snapshot.bots, snapshot.runs, now);
   if (!snapshot.bots.length) {
@@ -273,7 +273,7 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
       {failed && !today.length ? <Failed text={tr("Nie udało się odczytać botów.")} retry={retry} /> : today.length ? (
         <div className="st-pairs">
           {today.map(({ bot, run }) => (
-            <button key={bot.id} type="button" title={run.summary || bot.name} onClick={() => open(`bot:${bot.id}`)}><Mark is={mark[run.status]} /><span className="st-t st-cut">{bot.name}</span><span className="st-s">{said[run.status]}, {clock(run.startedMs)}</span></button>
+            <button key={bot.id} type="button" title={run.summary || bot.name} onClick={() => open(`bot:${bot.id}`, run.id)}><Mark is={mark[run.status]} /><span className="st-t st-cut">{bot.name}</span><span className="st-s">{said[run.status]}, {clock(run.startedMs)}</span></button>
           ))}
         </div>
       ) : <p className="st-dim st-after">{tr("Dzisiaj żaden bot jeszcze nie pracował.")}</p>}
@@ -396,7 +396,7 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
             <section aria-label={tr("Skończone")}>
               <Head link={parts.finished.length > DONE ? fill(tr("Pokaż pozostałe {n}"), { n: parts.finished.length - DONE }) : undefined} onLink={() => setBoxOpen(true)}>{tr("Skończone")}</Head>
               <div className="st-pairs">
-                {parts.finished.slice(0, DONE).map((n) => <button key={n.id} type="button" title={n.text} onClick={() => open(n.chat)}><Mark is="done" /><span className="st-t st-cut">{nameOf(n, tr)}</span><span className="st-s">{agoText(now - n.at * 1000, tr)}</span></button>)}
+                {parts.finished.slice(0, DONE).map((n) => <button key={n.id} type="button" title={n.text} onClick={() => openNotice(open, n)}><Mark is="done" /><span className="st-t st-cut">{nameOf(n, tr)}</span><span className="st-s">{agoText(now - n.at * 1000, tr)}</span></button>)}
               </div>
             </section>
           )}

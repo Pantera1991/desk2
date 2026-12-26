@@ -1178,6 +1178,8 @@ struct Inner {
     speaking: AtomicBool,
     playback_tail: Mutex<Option<Instant>>,
     helper_control: Arc<super::reverb_session::Control>,
+    remote_helper_control: Arc<super::reverb_session::Control>,
+    remote_helper: Mutex<super::reverb_session::Session>,
     shutdown: AtomicBool,
 }
 
@@ -1254,6 +1256,8 @@ pub struct Tts {
 impl Tts {
     pub fn new(support: &Path, reverb_model: Arc<ReverbModel>, piper_model: Arc<PiperModel>) -> Self {
         let _ = support;
+        let remote_helper_control = Arc::new(super::reverb_session::Control::default());
+        let remote_helper = Mutex::new(super::reverb_session::Session::new(remote_helper_control.clone()));
         Self {
             inner: Arc::new(Inner {
                 state: Mutex::new(QueueState {
@@ -1271,6 +1275,8 @@ impl Tts {
                 speaking: AtomicBool::new(false),
                 playback_tail: Mutex::new(None),
                 helper_control: Arc::default(),
+                remote_helper_control,
+                remote_helper,
                 shutdown: AtomicBool::new(false),
             }),
         }
@@ -1331,6 +1337,64 @@ impl Tts {
     }
 
     pub fn status(&self) -> EngineStatus { self.inner.status() }
+
+    /// True when local Reverb-TTS is installed, ready, and has not failed.
+    pub(crate) fn reverb_available(&self) -> bool {
+        self.inner.status().engine == "reverb"
+    }
+
+    /// Pre-warms the dedicated remote-call Reverb helper in a background thread.
+    pub(crate) fn warm_remote_reverb(&self) {
+        if !self.reverb_available() {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let _ = thread::Builder::new()
+            .name("voice-remote-reverb-warm".into())
+            .spawn(move || {
+                if let Ok(spec) = inner.reverb.build_command("Tak.")
+                    && let Ok(mut session) = inner.remote_helper.lock()
+                {
+                    let _ = session.speak(&spec, || !inner.shutdown.load(Ordering::Acquire), |_| Ok(()));
+                }
+            });
+    }
+
+    /// Cancels an in-flight remote Reverb synthesis (e.g. on phone barge-in or hang-up).
+    pub(crate) fn cancel_remote_reverb(&self) {
+        self.inner.remote_helper_control.cancel();
+    }
+
+    /// Synthesizes `text` sentence-by-sentence via Desk's Reverb-TTS (same Polish voice preset)
+    /// into 16 kHz mono `f32` PCM slices streamed to `on_pcm`. Temporary WAVs are deleted immediately.
+    pub(crate) fn synthesize_reverb_16k(
+        &self,
+        text: &str,
+        alive: &(dyn Fn() -> bool + Sync),
+        on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() || !alive() {
+            return Ok(());
+        }
+        if !self.reverb_available() {
+            return Err("Reverb-TTS nie jest dostępny".into());
+        }
+        let spec = self.inner.reverb.build_command(text)?;
+        let mut session = self
+            .inner
+            .remote_helper
+            .lock()
+            .map_err(|_| "Reverb-TTS jest zajęty".to_string())?;
+        let mut voice = super::playback::CallResampler::new();
+        let res = session
+            .speak(&spec, alive, |wav_path| on_pcm(&voice.push_wav(wav_path)?))
+            .and_then(|()| on_pcm(&voice.finish()));
+        if res.is_err() && alive() {
+            self.inner.reverb_failed.store(true, Ordering::Release);
+        }
+        res
+    }
 
     /// Also suppress recognition of the audio tail after playback stops.
     pub fn is_speaking(&self) -> bool {
@@ -2289,6 +2353,8 @@ mod tests {
     }
 
     fn test_inner(tmp: &Path) -> Inner {
+        let remote_helper_control = Arc::new(super::super::reverb_session::Control::default());
+        let remote_helper = Mutex::new(super::super::reverb_session::Session::new(remote_helper_control.clone()));
         Inner {
             state: Mutex::new(QueueState {
                 queue: VecDeque::new(),
@@ -2305,6 +2371,8 @@ mod tests {
             speaking: AtomicBool::new(false),
             playback_tail: Mutex::new(None),
             helper_control: Arc::default(),
+            remote_helper_control,
+            remote_helper,
             shutdown: AtomicBool::new(false),
         }
     }

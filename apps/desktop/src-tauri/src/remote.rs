@@ -356,6 +356,12 @@ pub enum Request {
     CallSay { call_id: String, text: String },
     /// Live progress (what the agent is doing and partial reply text) during an active turn.
     CallProgress { call_id: String },
+    /// Upgrades this stream to full-duplex encrypted binary call audio (IMA ADPCM 16 kHz mono + Reverb-TTS).
+    CallAudio {
+        call_id: String,
+        codec: String,
+        sample_rate: u32,
+    },
     /// Hangs up; for a still-ringing desktop call id, declines it.
     CallEnd { call_id: String },
     /// Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it).
@@ -410,6 +416,11 @@ pub enum Response {
         activity: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+    },
+    CallAudioReady {
+        codec: String,
+        sample_rate: u32,
+        voice: String,
     },
     CallEnded,
     PendingCalls { calls: Vec<PendingCall> },
@@ -891,6 +902,29 @@ pub trait Bridge: Send + Sync {
         Err("call progress is not available".into())
     }
     fn call_end(&self, _call_id: &str) {}
+    /// Returns the desktop TTS voice name (e.g. `"reverb"`) when live binary audio streaming is ready.
+    fn call_audio_ready(&self) -> Option<&'static str> {
+        None
+    }
+    /// Takes the initial greeting to speak via desktop Reverb-TTS when the phone opens `CallAudio`.
+    fn call_audio_greeting(&self, _call_id: &str) -> Option<String> {
+        None
+    }
+    /// Runs local offline STT (Parakeet / Whisper) on 16 kHz mono `f32` PCM from a live phone audio stream.
+    fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
+        Err("local speech recognition is not available".into())
+    }
+    /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS.
+    fn call_audio_synthesize(
+        &self,
+        _text: &str,
+        _alive: &(dyn Fn() -> bool + Sync),
+        _on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        Err("desktop voice synthesis is not available".into())
+    }
+    /// Cancels in-flight remote Reverb-TTS synthesis (barge-in or hang-up).
+    fn call_audio_cancel_tts(&self) {}
     /// Desk is locked: nothing may be typed or approved from outside until it is unlocked.
     fn locked(&self) -> bool {
         false
@@ -1293,6 +1327,8 @@ pub struct Core {
     bot_replies: Mutex<HashMap<String, Vec<BotReply>>>,
     /// Open voice calls: id -> (owning device, last activity).
     calls: Mutex<HashMap<String, (String, u64)>>,
+    /// Active binary audio stream call ids (at most one audio stream per open call).
+    audio_streams: Mutex<std::collections::HashSet<String>>,
     /// Call slots promised to a start that is still opening its thread. Only changed
     /// while `calls` is locked, so capacity is checked and reserved in one step.
     starting: AtomicUsize,
@@ -1328,11 +1364,76 @@ impl Core {
             replies_path,
             bot_replies: Mutex::new(bot_replies),
             calls: Mutex::new(HashMap::new()),
+            audio_streams: Mutex::new(std::collections::HashSet::new()),
             starting: AtomicUsize::new(0),
             generations: Mutex::new(HashMap::new()),
             stopped: AtomicBool::new(false),
             busy: AtomicU64::new(now()),
         })
+    }
+
+    pub(crate) fn bridge(&self) -> &Arc<dyn Bridge> {
+        &self.bridge
+    }
+
+    pub(crate) fn touch_call_public(&self, peer: &str, call_id: &str, now: u64) -> bool {
+        self.touch_call(peer, call_id, now)
+    }
+
+    /// True while `peer` still owns `call_id` under `epoch` and Desk is unlocked and running.
+    pub(crate) fn audio_stream_allowed(&self, peer: &str, call_id: &str, epoch: u64) -> bool {
+        !self.stopped.load(Ordering::SeqCst)
+            && !self.bridge.locked()
+            && self.still_authorized(peer, epoch)
+            && self.owns_call(peer, call_id)
+    }
+
+    /// Authorizes upgrading a bidirectional iroh stream to full-duplex binary call audio.
+    pub(crate) fn authorize_call_audio(
+        &self,
+        peer: &str,
+        call_id: &str,
+        codec: &str,
+        sample_rate: u32,
+        now: u64,
+    ) -> Result<(u64, String, Option<String>), Response> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(error("stopped", "remote access is switched off"));
+        }
+        let epoch = self.generation(peer);
+        let rights = {
+            let mut store = self.store.lock().unwrap();
+            if !store.touch(peer, now) {
+                return Err(error("unauthorized", "device is not paired"));
+            }
+            store.rights(peer)
+        };
+        if !rights.sessions {
+            return Err(error("forbidden", "terminal access is disabled for this device"));
+        }
+        if self.bridge.locked() {
+            return Err(locked_error());
+        }
+        if codec != crate::remote_audio::CODEC_ADPCM || sample_rate != crate::remote_audio::SAMPLE_RATE {
+            return Err(error("bad_request", "unsupported audio codec or sample rate"));
+        }
+        if !self.touch_call(peer, call_id, now) {
+            return Err(error("no_call", "no such call"));
+        }
+        let Some(voice) = self.bridge.call_audio_ready() else {
+            return Err(error("unavailable", "reverb voice is not ready on this computer"));
+        };
+        let mut active = self.audio_streams.lock().unwrap();
+        if !active.insert(call_id.to_string()) {
+            return Err(error("busy", "audio stream is already open for this call"));
+        }
+        drop(active);
+        let greeting = self.bridge.call_audio_greeting(call_id);
+        Ok((epoch, voice.to_string(), greeting))
+    }
+
+    pub(crate) fn release_call_audio(&self, call_id: &str) {
+        self.audio_streams.lock().unwrap().remove(call_id);
     }
 
     /// How many seconds the phone may hang up and rest: an open connection costs battery,
@@ -1883,6 +1984,10 @@ impl Core {
                     Err(e) => error("no_call", e),
                 }
             }
+            Request::CallAudio { .. } => {
+                // Upgraded directly in `handle_stream`; rejected if called through single-shot `Core::handle`.
+                error("bad_request", "callAudio requires a streaming connection")
+            }
             Request::CallEnd { call_id } => {
                 if !terminal_access {
                     return error("forbidden", "terminal access is disabled for this device");
@@ -1997,6 +2102,43 @@ where
     W: AsyncWrite + Unpin,
 {
     let (resp, should_reply) = match read_frame_with_limits::<_, Request>(&mut recv, read_timeout, &budget).await {
+        Ok(Request::CallAudio { call_id, codec, sample_rate }) => {
+            let auth = {
+                let (c, p, cid) = (core.clone(), peer.clone(), call_id.clone());
+                tokio::task::spawn_blocking(move || c.authorize_call_audio(&p, &cid, &codec, sample_rate, now()))
+                    .await
+                    .unwrap_or_else(|_| Err(error("internal", "handler failed")))
+            };
+            match auth {
+                Ok((epoch, voice, greeting)) => {
+                    let ready = Response::CallAudioReady {
+                        codec: crate::remote_audio::CODEC_ADPCM.into(),
+                        sample_rate: crate::remote_audio::SAMPLE_RATE,
+                        voice,
+                    };
+                    if write_frame_with_limits(&mut send, &ready, write_timeout, &budget)
+                        .await
+                        .is_err()
+                    {
+                        core.release_call_audio(&call_id);
+                        return false;
+                    }
+                    crate::remote_audio::serve_stream(
+                        core.clone(),
+                        peer,
+                        call_id.clone(),
+                        epoch,
+                        greeting,
+                        recv,
+                        send,
+                    )
+                    .await;
+                    core.release_call_audio(&call_id);
+                    return false;
+                }
+                Err(err_resp) => (err_resp, true),
+            }
+        }
         Ok(req) => {
             let r = tokio::task::spawn_blocking(move || core.handle(&peer, req, now()))
                 .await

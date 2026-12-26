@@ -13,23 +13,39 @@ import {
   rememberRing,
   ringKey,
   splitSentences,
+  stripSelfEcho,
   type CallEvent,
   type CallState,
   type PendingRing,
 } from './callLogic';
-import { CALL_LANG, loadCallVoice } from './callVoice';
+import { CALL_LANG, loadCallVoice, type SpeakErrorReason } from './callVoice';
 import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
 } from './callNotifications';
-import { isRingSilenced, startCallAlert } from './callAlerts';
+import { isRingSilenced, loadCallAlerts, startCallAlert, type CallAudioRouteResult } from './callAlerts';
 import { DeskRemoteError } from './irohTransport';
-import type { DeskTransport } from './transport';
+import type { CallAudioEvent, CallAudioHandle, DeskTransport } from './transport';
 
 export interface LiveCallTexts {
   ringChannel: string;
   ringTitle: (ring: PendingRing) => string;
   noPermission: string;
+  noVoice?: string;
+  voiceError?: string;
+  voiceNetwork?: string;
+  voiceUnsupported?: string;
+  micBusy?: string;
+  locked?: string;
+  noAccess?: string;
+  limit?: string;
+  noEngine?: string;
+  callGone?: string;
+  emptyReply?: string;
+  ttsFailed?: string;
+  ttsNoVoice?: string;
+  fallbackNoReverb?: string;
+  fallbackWeakLink?: string;
   unreachable: string;
   timeout: string;
   /** Said once when a job takes longer. */
@@ -80,14 +96,43 @@ export interface LiveCall {
   submitText(text: string): void;
 }
 
+/** How often the phone asks Desk for live progress and early sentences while a turn runs. */
+export const CALL_PROGRESS_POLL_MS = 300;
+/** How long after TTS ends acoustic echo can still arrive as a late recognizer final. */
+const POST_SPEECH_ECHO_MS = 1500;
+/** Wait after loudspeaker TTS ends before reopening the mic (no hardware AEC in OS TTS path). */
+export const SPEAKER_REOPEN_DELAY_MS = 450;
+/** Shorter wait after user taps Stop to interrupt loudspeaker TTS. */
+const BARGE_IN_REOPEN_DELAY_MS = 250;
+/** Pause after the last interim word before asking the recognizer to finalize (avoids iOS's 3 s timer). */
+const END_OF_SPEECH_PAUSE_MS = 1200;
+
+const ACCOUNT_LIMIT_RE = /\b(usage limit|rate limit|hit your limit|account limit|plan limit|spending limit|credit limit|quota|credits_required|out of credits|insufficient credits|too many requests|429)\b|limit konta/i;
+
 function describe(e: unknown, texts: LiveCallTexts): string {
   if (e instanceof DeskRemoteError) {
+    const low = e.message.toLowerCase();
     switch (e.code) {
       case 'timeout':
         return texts.timeout;
       case 'unreachable':
         return texts.unreachable;
+      case 'locked':
+        return texts.locked || e.message;
+      case 'forbidden':
+      case 'unauthorized':
+      case 'not_paired':
+      case 'stopped':
+        return texts.noAccess || e.message;
+      case 'no_call':
+        return texts.callGone || e.message;
       default:
+        if (ACCOUNT_LIMIT_RE.test(e.message)) {
+          return texts.limit || e.message;
+        }
+        if (low.includes('not found') || low.includes('nie znaleziono')) {
+          return texts.noEngine || e.message;
+        }
         return e.message;
     }
   }
@@ -142,6 +187,87 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   /** The turn the desktop still answers. It takes one at a time, so words said over it wait for its end. */
   const running = useRef<{ callId: string; lineId: string | null; settled: Promise<void> } | null>(null);
+  /** Full-duplex encrypted binary audio stream (desktop Reverb-TTS + local STT) when active. */
+  const audioHandle = useRef<CallAudioHandle | null>(null);
+  const audioModeRef = useRef<'none' | 'connecting' | 'live' | 'fallback'>('none');
+  const [audioMode, setAudioModeState] = useState<'none' | 'connecting' | 'live' | 'fallback'>('none');
+  const setAudioMode = useCallback((next: 'none' | 'connecting' | 'live' | 'fallback') => {
+    audioModeRef.current = next;
+    setAudioModeState(next);
+  }, []);
+  const stopAudioStream = useCallback(() => {
+    const handle = audioHandle.current;
+    audioHandle.current = null;
+    if (handle) void handle.stop().catch(() => {});
+  }, []);
+  /** Text Desk is speaking or just finished speaking, used to reject self-echo. */
+  const spokenRef = useRef({ text: '', endedAt: 0 });
+  /** Monotonic guard invalidating any delayed OS recognizer callbacks once a session stops. */
+  const listenGenRef = useRef(0);
+  /** Brief loudspeaker cooldown after TTS finishes so speaker reverb never enters the mic. */
+  const [speakerCooldown, setSpeakerCooldown] = useState(false);
+  /**
+   * True when output is really loudspeaker OR Android could not verify an earpiece/headset/BT route.
+   * On Android, defaults conservatively to `true` until native `setCallAudioRoute` confirms earpiece/headset.
+   * On iOS, mirrors `speaker` directly (AVAudioSession voiceChat + VPIO AEC).
+   */
+  const [effectiveLoudspeaker, setEffectiveLoudspeakerState] = useState(() => Platform.OS === 'android' ? true : speaker);
+  const effectiveLoudspeakerRef = useRef(effectiveLoudspeaker);
+  const setEffectiveLoudspeaker = useCallback((next: boolean) => {
+    effectiveLoudspeakerRef.current = next;
+    setEffectiveLoudspeakerState(next);
+  }, []);
+  const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearReopenTimer = useCallback(() => {
+    if (reopenTimerRef.current !== undefined) {
+      clearTimeout(reopenTimerRef.current);
+      reopenTimerRef.current = undefined;
+    }
+  }, []);
+  const silenceSpeakerMic = useCallback(() => {
+    if (!effectiveLoudspeakerRef.current) return;
+    clearReopenTimer();
+    listenGenRef.current++;
+    setSpeakerCooldown(true);
+    voice?.stopListening();
+  }, [clearReopenTimer, voice]);
+  const scheduleSpeakerReopen = useCallback((delayMs = SPEAKER_REOPEN_DELAY_MS) => {
+    clearReopenTimer();
+    if (!effectiveLoudspeakerRef.current) {
+      setSpeakerCooldown(false);
+      return;
+    }
+    setSpeakerCooldown(true);
+    reopenTimerRef.current = setTimeout(() => {
+      reopenTimerRef.current = undefined;
+      setSpeakerCooldown(false);
+    }, delayMs);
+  }, [clearReopenTimer]);
+  /** Warn at most once per call when the system has no voice installed for the app language. */
+  const warnedNoVoice = useRef(false);
+  const handleSpeakError = useCallback((reason: SpeakErrorReason) => {
+    const t = live.current.texts;
+    if (reason === 'no-voice') {
+      if (warnedNoVoice.current) return;
+      warnedNoVoice.current = true;
+      if (t.ttsNoVoice) send({ type: 'note', message: t.ttsNoVoice });
+      return;
+    }
+    const msg = t.ttsFailed || t.voiceError;
+    if (msg) send({ type: 'note', message: msg });
+  }, [send]);
+  const rememberSpoken = useCallback((chunks: string[]) => {
+    const added = chunks.join(' ').trim();
+    if (!added) return;
+    const prev = spokenRef.current.text;
+    spokenRef.current = {
+      text: (prev ? `${prev} ${added}` : added).slice(-600),
+      endedAt: 0,
+    };
+  }, []);
+  const markSpokenEnd = useCallback(() => {
+    if (spokenRef.current.text) spokenRef.current.endedAt = Date.now();
+  }, []);
 
   const resetStream = useCallback((gen = stream.current.gen) => {
     stream.current = {
@@ -169,18 +295,23 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         voice.stopSpeaking();
       }
       st.speakingChunk = true;
+      silenceSpeakerMic();
+      rememberSpoken([next]);
       voice.speak([next], () => {
         if (stream.current.gen !== gen) return;
         stream.current.speakingChunk = false;
+        markSpokenEnd();
         pumpStream(gen);
-      }, live.current.lang);
+      }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
       return;
     }
     if (st.done && st.active) {
       st.active = false;
+      markSpokenEnd();
+      scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
       send({ type: 'spoken' });
     }
-  }, [send, voice]);
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, send, silenceSpeakerMic, voice]);
 
   const speakActivity = useCallback((gen: number, activity: string) => {
     const st = stream.current;
@@ -192,10 +323,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     st.lastActivityAt = now;
     if (st.activitySpeaking) voice.stopSpeaking();
     st.activitySpeaking = true;
+    silenceSpeakerMic();
+    rememberSpoken([activity]);
     voice.speak([activity], () => {
-      if (stream.current.gen === gen) stream.current.activitySpeaking = false;
-    }, live.current.lang);
-  }, [voice]);
+      if (stream.current.gen === gen) {
+        stream.current.activitySpeaking = false;
+        markSpokenEnd();
+        if (stateRef.current.phase === 'listening') scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
+      }
+    }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, silenceSpeakerMic, voice]);
 
   const runTurn = useCallback(
     async (callId: string, text: string) => {
@@ -262,11 +399,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           }
         }
         if (pollAlive && current()) {
-          pollTimer = setTimeout(() => { void pollProgress(); }, 600);
+          pollTimer = setTimeout(() => { void pollProgress(); }, CALL_PROGRESS_POLL_MS);
         }
       };
       if (pollAlive) {
-        pollTimer = setTimeout(() => { void pollProgress(); }, 600);
+        pollTimer = setTimeout(() => { void pollProgress(); }, CALL_PROGRESS_POLL_MS);
       }
       let say = text;
       try {
@@ -306,7 +443,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           pumpStream(gen);
         } else {
           st.active = false;
+          const hadStreamLine = stateRef.current.streamLineId !== null;
           send({ type: 'reply', text: reply });
+          if (!reply.trim() && !hadStreamLine && live.current.texts.emptyReply) {
+            send({ type: 'note', message: live.current.texts.emptyReply });
+          }
         }
       } catch (e) {
         stopPoll();
@@ -329,6 +470,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const before = stateRef.current;
       const next = send({ type: 'heard', text, typed });
       if (next !== before && next.phase === 'thinking' && next.callId) {
+        spokenRef.current = { text: '', endedAt: 0 };
         if (running.current?.callId === next.callId) running.current.lineId ??= before.streamLineId;
         runTurn(next.callId, text.trim()).catch(() => {});
       }
@@ -338,14 +480,21 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   const bargeIn = useCallback(() => {
     if (stateRef.current.phase !== 'speaking') return;
+    if (audioHandle.current) {
+      audioHandle.current.bargeIn();
+      send({ type: 'barge_in' });
+      return;
+    }
     stream.current.cut = true;
     stream.current.active = false;
     stream.current.queue = [];
     stream.current.speakingChunk = false;
     stream.current.activitySpeaking = false;
+    markSpokenEnd();
     voice?.stopSpeaking();
+    scheduleSpeakerReopen(BARGE_IN_REOPEN_DELAY_MS);
     send({ type: 'barge_in' });
-  }, [send, voice]);
+  }, [markSpokenEnd, scheduleSpeakerReopen, send, voice]);
 
   const answer = useCallback((textOnly = false) => {
     const ring = stateRef.current.ring;
@@ -353,10 +502,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     // This attempt belongs to the desktop it starts on and to no other attempt.
     const peer = live.current.transport;
     const attempt = ++attemptGen.current;
+    warnedNoVoice.current = false;
+    clearReopenTimer();
+    setSpeakerCooldown(false);
+    stopAudioStream();
+    setAudioMode('none');
     callTransport.current = peer;
     const mine = () => attemptGen.current === attempt;
+    const voiceMissing = !textOnly && real && !voice && typeof peer.openCallAudio !== 'function';
     send({ type: 'answer' });
-    if (textOnly) send({ type: 'typing', on: true });
+    if (textOnly || voiceMissing) send({ type: 'typing', on: true });
     (async () => {
       if (voice && !textOnly) {
         const allowed = await voice.requestPermissions();
@@ -375,15 +530,106 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           return;
         }
         if (ring) dismissIncomingCallNotification(ring.id).catch(() => {});
-        const next = send({ type: 'connected', callId: started.callId, greeting: started.greeting, can: started.can });
-        if (next.callId !== started.callId) peer.callEnd(started.callId).catch(() => {});
+        const caps = started.can ?? [];
+        const canStreamAudio = !textOnly && !voiceMissing && caps.includes('audio') && typeof peer.openCallAudio === 'function';
+        const oldDeskForAudio = !textOnly && !voiceMissing && !caps.includes('audio') && !caps.includes('reverb_missing');
+        if (canStreamAudio) setAudioMode('connecting');
+        const next = send({
+          type: 'connected',
+          callId: started.callId,
+          greeting: started.greeting,
+          can: started.can,
+          voiceNotice: oldDeskForAudio ? 'old_desk' : null,
+        });
+        if (next.callId !== started.callId) {
+          setAudioMode('none');
+          peer.callEnd(started.callId).catch(() => {});
+          return;
+        }
+        if (voiceMissing && live.current.texts.noVoice) {
+          send({ type: 'note', message: live.current.texts.noVoice });
+          return;
+        }
+        if (canStreamAudio) {
+          const fallbackToLocal = (reason: 'reverb' | 'link') => {
+            if (!mine() || audioModeRef.current === 'fallback') return;
+            stopAudioStream();
+            setAudioMode('fallback');
+            const msg = reason === 'reverb'
+              ? live.current.texts.fallbackNoReverb
+              : live.current.texts.fallbackWeakLink;
+            if (msg) send({ type: 'note', message: msg });
+          };
+          const handleEvent = (ev: CallAudioEvent) => {
+            if (!mine() || stateRef.current.callId !== started.callId) return;
+            switch (ev.kind) {
+              case 'interim':
+                send({ type: 'interim', text: ev.text });
+                break;
+              case 'final':
+                send({ type: 'heard', text: ev.text, typed: true });
+                break;
+              case 'activity':
+                send({ type: 'progress', activity: ev.text });
+                break;
+              case 'reply':
+                if (ev.final) {
+                  const hadStream = stateRef.current.streamLineId !== null;
+                  send({ type: 'reply', text: ev.text });
+                  if (!ev.text.trim() && !hadStream && live.current.texts.emptyReply) {
+                    send({ type: 'note', message: live.current.texts.emptyReply });
+                  }
+                } else {
+                  send({ type: 'progress', text: ev.text, speaking: true });
+                }
+                break;
+              case 'speaking':
+                if (stateRef.current.phase === 'thinking') send({ type: 'progress', speaking: true });
+                break;
+              case 'listening':
+                send({ type: 'spoken' });
+                break;
+              case 'barge_in':
+                send({ type: 'barge_in' });
+                break;
+              case 'error':
+                send({ type: 'fail', message: ev.message, fatal: ev.fatal });
+                break;
+              case 'fallback':
+                fallbackToLocal(ev.reason === 'reverb_unavailable' || ev.reason === 'stt_unavailable' ? 'reverb' : 'link');
+                break;
+            }
+          };
+          try {
+            const handle = await peer.openCallAudio!(started.callId, {
+              speaker: live.current.speaker,
+              onEvent: handleEvent,
+              onLevel: (lvl) => levels.current.forEach((l) => l(lvl)),
+            });
+            if (!mine() || stateRef.current.callId !== started.callId || stateRef.current.phase === 'ended') {
+              void handle.stop().catch(() => {});
+              return;
+            }
+            audioHandle.current = handle;
+            setAudioMode('live');
+            if (stateRef.current.muted || !live.current.appActive) {
+              handle.setMuted(true);
+            }
+          } catch (e) {
+            const low = e instanceof Error ? e.message.toLowerCase() : '';
+            fallbackToLocal(low.includes('unavailable') || low.includes('reverb') ? 'reverb' : 'link');
+          }
+        } else if (!textOnly && !voiceMissing && caps.includes('reverb_missing') && !caps.includes('audio') && live.current.texts.fallbackNoReverb) {
+          send({ type: 'note', message: live.current.texts.fallbackNoReverb });
+        }
       } catch (e) {
         if (!mine()) return;
+        setAudioMode('none');
         const code = e instanceof DeskRemoteError ? e.code : '';
         send({ type: 'fail', message: describe(e, live.current.texts), fatal: isFatalCallError(e), failure: code === 'unreachable' || code === 'timeout' ? 'offline' : null });
       }
     })().catch(() => {});
-  }, [send, voice]);
+  }, [real, send, setAudioMode, stopAudioStream, voice]);
 
   const open = useCallback((textOnly = false) => {
     const phase = stateRef.current.phase;
@@ -407,12 +653,17 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const peer = callTransport.current ?? live.current.transport;
     turnGen.current++;
     attemptGen.current++;
+    listenGenRef.current++;
+    clearReopenTimer();
+    setSpeakerCooldown(false);
     resetStream(turnGen.current);
+    stopAudioStream();
+    setAudioMode('none');
     voice?.stopSpeaking();
     voice?.stopListening();
     send({ type: 'end' });
     if (callId) peer.callEnd(callId).catch(() => {});
-  }, [resetStream, send, voice]);
+  }, [clearReopenTimer, resetStream, send, setAudioMode, stopAudioStream, voice]);
 
   // Another desktop took over (paired again): the call with the old one ends, on the old one,
   // and nothing of it (ring, call id, pending speech) carries over.
@@ -421,8 +672,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const { callId, ring, phase: was } = stateRef.current;
       attemptGen.current++;
       turnGen.current++;
+      listenGenRef.current++;
+      clearReopenTimer();
       callTransport.current = null;
       seenRings.current.clear();
+      stopAudioStream();
+      setAudioMode('none');
       if (was === 'idle') return;
       if (callId && was !== 'ended') transport.callEnd(callId).catch(() => {});
       else if (ring && was === 'ringing') dismissIncomingCallNotification(ring.id).catch(() => {});
@@ -430,7 +685,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       voice?.stopListening();
       send({ type: 'reset' });
     };
-  }, [transport, voice, send]);
+  }, [transport, voice, send, setAudioMode, stopAudioStream]);
 
   const close = useCallback(() => {
     if (stateRef.current.phase === 'ended') send({ type: 'reset' });
@@ -445,6 +700,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       stream.current.queue = [];
       stream.current.speakingChunk = false;
       stream.current.activitySpeaking = false;
+      listenGenRef.current++;
+      clearReopenTimer();
+      setSpeakerCooldown(false);
+      stopAudioStream();
+      setAudioMode('none');
       voice?.stopSpeaking();
       voice?.stopListening();
       send({ type: 'typing', on: true });
@@ -457,7 +717,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       if (allowed) send({ type: 'typing', on: false });
       else send({ type: 'note', message: live.current.texts.noPermission });
     })().catch(() => {});
-  }, [send, voice]);
+  }, [clearReopenTimer, send, voice]);
 
   const tryAgain = useCallback(() => {
     const { again, callId, lines } = stateRef.current;
@@ -550,62 +810,201 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     };
   }, [polling, send, transport]);
 
-  // Call clock.
+  // Call clock & native call audio routing (earpiece/headset/Bluetooth vs loudspeaker).
   const isLive = phase === 'listening' || phase === 'thinking' || phase === 'speaking';
   useEffect(() => {
     if (!isLive) return;
     const id = setInterval(() => send({ type: 'tick' }), 1000);
     return () => clearInterval(id);
   }, [isLive, send]);
-
-  // The agent's reply, spoken sentence by sentence; leaving the phase silences it.
-  // When streaming TTS already owns the current turn, it drives `voice.speak` chunk by chunk.
-  const lastAgentLine = state.lines.filter((l) => l.who === 'a').at(-1)?.id ?? '';
   useEffect(() => {
-    if (phase !== 'speaking') return;
-    if (stream.current.active) return;
-    const text = stateRef.current.lines.at(-1)?.text ?? '';
-    if (!voice || stateRef.current.typing) {
-      send({ type: 'spoken' });
+    if (audioMode !== 'live') return;
+    audioHandle.current?.setSpeaker(speaker);
+  }, [audioMode, speaker]);
+  useEffect(() => {
+    if (audioMode !== 'live') return;
+    audioHandle.current?.setMuted(state.muted || !appActive);
+  }, [audioMode, state.muted, appActive]);
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      setEffectiveLoudspeaker(speaker);
       return;
     }
-    voice.speak(splitSentences(text), () => send({ type: 'spoken' }), live.current.lang);
-    return () => voice.stopSpeaking();
-  }, [phase, lastAgentLine, send, voice]);
+    if (!real || !isLive || audioMode === 'live' || audioMode === 'connecting') return;
+    let alive = true;
+    // Start conservatively with loudspeaker rules until native confirms earpiece/headset/Bluetooth.
+    setEffectiveLoudspeaker(true);
+    const alerts = loadCallAlerts();
+    if (!alerts?.setCallAudioRoute) return;
+    const applyResult = (res: CallAudioRouteResult | void) => {
+      if (!alive) return;
+      if (res && typeof res === 'object' && typeof res.loudspeaker === 'boolean') {
+        setEffectiveLoudspeaker(res.loudspeaker);
+      } else {
+        setEffectiveLoudspeaker(true);
+      }
+    };
+    const sub = alerts.addListener?.('onCallAudioRouteChanged', (ev: CallAudioRouteResult) => {
+      applyResult(ev);
+    });
+    void Promise.resolve(alerts.setCallAudioRoute(true, speaker))
+      .then(applyResult)
+      .catch(() => {
+        if (alive) setEffectiveLoudspeaker(true);
+      });
+    return () => {
+      alive = false;
+      sub?.remove();
+    };
+  }, [real, isLive, speaker, audioMode, appActive, setEffectiveLoudspeaker]);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !real || !isLive) return;
+    return () => {
+      void loadCallAlerts()?.setCallAudioRoute?.(false, false).catch(() => {});
+    };
+  }, [real, isLive]);
 
-  // Listening: while the call is live (also while the agent talks, so speaking over it interrupts it).
-  const wantListen = real && !!voice && !state.typing && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
+  // On loudspeaker without hardware AEC (or whenever Android could not verify an earpiece/headset
+  // route), close the mic while Desk thinks/speaks and during the brief post-TTS acoustic decay
+  // (`speakerCooldown`), so Desk can never hear or answer itself. Interrupting on loudspeaker uses
+  // the tap-to-stop button on CallScreen. On a verified earpiece/headset (`!effectiveLoudspeaker`),
+  // keep the mic open continuously so Android does not beep between turns.
+  // Dormant while the continuous binary audio stream owns the microphone with hardware AEC.
+  const audioOwnsVoice = audioMode === 'connecting' || audioMode === 'live';
+  const canListenInPhase = effectiveLoudspeaker ? (phase === 'listening' && !speakerCooldown) : isLive;
+  const wantListen = real && !!voice && !audioOwnsVoice && !state.typing && canListenInPhase && !state.muted && appActive;
   useEffect(() => {
     if (!wantListen || !voice) return;
     let stopped = false;
+    const myGen = ++listenGenRef.current;
+    const isStale = () => stopped || myGen !== listenGenRef.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pauseTimer: ReturnType<typeof setTimeout> | undefined;
     let errors = 0;
+    let lastInterim = '';
+    let gotFinal = false;
+    let heardWhileSpeaking = false;
+    const clearPause = () => {
+      if (pauseTimer !== undefined) {
+        clearTimeout(pauseTimer);
+        pauseTimer = undefined;
+      }
+    };
+    const cleanSpeech = (text: string): string => {
+      const spoken = spokenRef.current;
+      if (!spoken.text) return text.trim();
+      const speaking = stateRef.current.phase === 'speaking';
+      const inPostWindow = !speaking && spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS;
+      if (!speaking && !inPostWindow) return text.trim();
+      return stripSelfEcho(text, spoken.text, { speaking, startedWhileSpeaking: heardWhileSpeaking });
+    };
     const begin = () => {
-      if (stopped) return;
+      if (isStale()) return;
+      clearPause();
+      lastInterim = '';
+      gotFinal = false;
+      heardWhileSpeaking = false;
       voice.listen(
         {
           onInterim: (text) => {
-            if (stateRef.current.phase === 'speaking' && text.trim().length >= 4) bargeIn();
-            send({ type: 'interim', text });
-          },
-          onLevel: (level) => levels.current.forEach((listener) => listener(level)),
-          onFinal: (text) => {
+            if (isStale()) return;
             errors = 0;
-            if (stateRef.current.phase === 'speaking') bargeIn();
-            submit(text);
+            if (stateRef.current.phase === 'thinking') return;
+            if (effectiveLoudspeakerRef.current && stateRef.current.phase !== 'listening') return;
+            if (stateRef.current.phase === 'speaking') heardWhileSpeaking = true;
+            const clean = cleanSpeech(text);
+            if (!clean) return;
+            if (stateRef.current.phase === 'speaking' && clean.length >= 4) bargeIn();
+            lastInterim = clean;
+            send({ type: 'interim', text: clean });
+            clearPause();
+            if (voice.finishListening && !voice.continuousListening && lastInterim.length > 0) {
+              pauseTimer = setTimeout(() => {
+                pauseTimer = undefined;
+                if (!isStale()) voice.finishListening?.();
+              }, END_OF_SPEECH_PAUSE_MS);
+            }
           },
-          onError: (code, message) => {
-            if (code === 'not-allowed' || code === 'service-not-allowed') {
-              stopped = true;
-              send({ type: 'typing', on: true });
-              send({ type: 'note', message: live.current.texts.noPermission });
+          onLevel: (level) => {
+            if (isStale()) return;
+            levels.current.forEach((listener) => listener(level));
+          },
+          onFinal: (text) => {
+            if (isStale()) return;
+            clearPause();
+            errors = 0;
+            gotFinal = true;
+            lastInterim = '';
+            if (stateRef.current.phase === 'thinking') {
+              heardWhileSpeaking = false;
               return;
             }
-            if (code !== 'no-speech' && code !== 'aborted' && code !== 'busy') errors += 1;
-            void message;
+            if (effectiveLoudspeakerRef.current && stateRef.current.phase !== 'listening') {
+              heardWhileSpeaking = false;
+              return;
+            }
+            const clean = cleanSpeech(text);
+            heardWhileSpeaking = false;
+            if (!clean) {
+              if (stateRef.current.heard) send({ type: 'interim', text: '' });
+              return;
+            }
+            if (stateRef.current.phase === 'speaking') bargeIn();
+            submit(clean);
+          },
+          onError: (code, message) => {
+            if (isStale()) return;
+            clearPause();
+            const t = live.current.texts;
+            if (code === 'not-allowed' || code === 'service-not-allowed') {
+              stopped = true;
+              lastInterim = '';
+              send({ type: 'typing', on: true });
+              send({ type: 'note', message: t.noPermission });
+              return;
+            }
+            if (code === 'language-not-supported') {
+              stopped = true;
+              lastInterim = '';
+              send({ type: 'typing', on: true });
+              send({ type: 'note', message: t.voiceUnsupported || t.voiceError || message });
+              return;
+            }
+            if (code === 'no-speech' || code === 'aborted' || code === 'busy' || code === 'speech-timeout') return;
+            lastInterim = '';
+            errors += 1;
+            if (code === 'audio-capture') {
+              send({ type: 'note', message: t.micBusy || t.voiceError || message });
+            } else if (code === 'network' && errors >= 2) {
+              send({ type: 'note', message: t.voiceNetwork || t.voiceError || message });
+            } else if (errors >= 2) {
+              send({ type: 'note', message: t.voiceError || message });
+            }
           },
           onEnd: () => {
-            if (stopped) return;
+            clearPause();
+            if (isStale()) return;
+            const pending = !gotFinal ? lastInterim : '';
+            const wasSpeaking = heardWhileSpeaking;
+            lastInterim = '';
+            gotFinal = false;
+            heardWhileSpeaking = false;
+            // Some OS recognizers (Android `ERROR_NO_MATCH` / `nomatch`, iOS `stop()` after silence)
+            // emit partial text and end without `isFinal`. Submit that text instead of leaving it stuck on screen.
+            if (pending && stateRef.current.phase === 'listening' && !stateRef.current.muted && !stateRef.current.typing) {
+              const spoken = spokenRef.current;
+              const inPostWindow = !!spoken.text && spoken.endedAt > 0 && Date.now() - spoken.endedAt < POST_SPEECH_ECHO_MS;
+              const clean = inPostWindow
+                ? stripSelfEcho(pending, spoken.text, { speaking: false, startedWhileSpeaking: wasSpeaking })
+                : pending.trim();
+              if (clean) {
+                submit(clean);
+                return;
+              }
+              send({ type: 'interim', text: '' });
+            } else if (stateRef.current.heard) {
+              send({ type: 'interim', text: '' });
+            }
             timer = setTimeout(begin, Math.min(5000, 250 * 2 ** Math.min(errors, 5)));
           },
         },
@@ -615,10 +1014,37 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     begin();
     return () => {
       stopped = true;
+      listenGenRef.current++;
+      clearPause();
       if (timer) clearTimeout(timer);
       voice.stopListening();
     };
   }, [wantListen, voice, speaker, lang, bargeIn, submit, send]);
+
+  // The agent's reply, spoken sentence by sentence; leaving the phase silences it.
+  // When streaming TTS or the continuous binary audio stream (Reverb-TTS) owns the call, OS TTS stays off.
+  const lastAgentLine = state.lines.filter((l) => l.who === 'a').at(-1)?.id ?? '';
+  useEffect(() => {
+    if (phase !== 'speaking') return;
+    if (audioOwnsVoice || stream.current.active) return;
+    const text = stateRef.current.lines.at(-1)?.text ?? '';
+    if (!voice || stateRef.current.typing) {
+      send({ type: 'spoken' });
+      return;
+    }
+    const chunks = splitSentences(text);
+    silenceSpeakerMic();
+    rememberSpoken(chunks);
+    voice.speak(chunks, () => {
+      markSpokenEnd();
+      scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
+      send({ type: 'spoken' });
+    }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
+    return () => {
+      markSpokenEnd();
+      voice.stopSpeaking();
+    };
+  }, [phase, lastAgentLine, audioOwnsVoice, handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, send, silenceSpeakerMic, voice]);
 
   // Dev builds only, iOS simulator: the simulator has no microphone, so a script on the Mac can
   // drive a call. The app polls http://127.0.0.1:8765/ for one command per request:

@@ -148,8 +148,8 @@ export class ChildReports {
   /** By lead: its sessions that it has not been told about. */
   private news = new Map<string, Set<string>>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** By lead: the message in its queue, and whom it is about. */
-  private sent = new Map<string, { item: string; slugs: string[]; last: boolean }>();
+  /** By lead: the message in its queue, whom it is about, and the stagnation state before it was queued. */
+  private sent = new Map<string, { item: string; slugs: string[]; last: boolean; prevStagnation?: Stagnation }>();
   private background = new Map<string, OpenTask[]>();
   /** By chat and task: when an answer first ended with it at work. -Infinity: it no longer hides an end. */
   private since = new Map<string, number>();
@@ -377,7 +377,9 @@ export class ChildReports {
   private takeBack(lead: string): string[] {
     const sent = this.sent.get(lead);
     this.sent.delete(lead);
-    return sent && this.queue.take(tileChatId(lead), sent.item) ? sent.slugs : [];
+    if (!sent || !this.queue.take(tileChatId(lead), sent.item)) return [];
+    if (sent.prevStagnation) this.stagnation.set(lead, { ...sent.prevStagnation });
+    return sent.slugs;
   }
 
   private async tell(slug: string) {
@@ -434,6 +436,7 @@ export class ChildReports {
     const leadThread = this.lead(slug)!;
     const { quiet, total } = this.rounds(slug, leadThread);
     const st = this.stagnationFor(slug, leadThread);
+    const prevStagnation: Stagnation = { ...st };
     let stopMode: "none" | "changePlan" | "escalate" = "none";
     if (failedSlugs.length > 0) {
       const sig = [...failedSigs].sort().join("|");
@@ -476,7 +479,7 @@ export class ChildReports {
     const advice = stopMode === "changePlan" ? [CHANGE_PLAN] : [];
     const text = [HEADER, ...(late ? [FULL] : []), ...bodyLines, ...advice, RULES, count(total + 1), ...(last ? [last] : [])].join("\n");
     const item = this.queue.add(tileChatId(slug), text, [], "after");
-    this.sent.set(slug, { item, slugs, last: last === LAST.quiet });
+    this.sent.set(slug, { item, slugs, last: last === LAST.quiet, prevStagnation });
   }
 
   /** What an end no longer waits for, by name. */

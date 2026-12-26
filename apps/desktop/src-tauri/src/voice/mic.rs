@@ -15,6 +15,22 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
+pub(super) fn is_denied() -> bool {
+    use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
+        return false;
+    };
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio).0 };
+    // 1 = Restricted, 2 = Denied. 0 (NotDetermined) and 3 (Authorized) are not denied.
+    status == 1 || status == 2
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn is_denied() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn permission() -> Result<(), String> {
     use block2::RcBlock;
     use objc2::runtime::Bool;
@@ -112,6 +128,38 @@ pub(super) fn open_input_stream(
     Ok((stream, rate))
 }
 
+/// Acoustic decay window after desktop TTS finishes so Mac speaker reverb never enters VAD/STT.
+const POST_SPEECH_ECHO_TAIL: Duration = Duration::from_millis(450);
+
+/// Returns `true` while Desk's speakers are active or still decaying acoustically and this
+/// microphone owner must stay deaf to Desk (no hardware AEC on desktop speakers).
+fn should_drop_for_tts_echo(
+    speaking: bool,
+    deaf_to_desk: bool,
+    now: Instant,
+    speaking_ended_at: &mut Option<Instant>,
+    was_speaking: &mut bool,
+) -> bool {
+    if !deaf_to_desk {
+        return false;
+    }
+    if speaking {
+        *was_speaking = true;
+        *speaking_ended_at = None;
+        return true;
+    }
+    if *was_speaking {
+        *was_speaking = false;
+        *speaking_ended_at = Some(now);
+        return true;
+    }
+    if speaking_ended_at.is_some_and(|at| now.saturating_duration_since(at) < POST_SPEECH_ECHO_TAIL) {
+        return true;
+    }
+    *speaking_ended_at = None;
+    false
+}
+
 pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> {
     let stt = app.state::<Stt>();
     stt.warm(app);
@@ -155,6 +203,8 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
     let mut vad = new_vad();
     let mut next_level = Instant::now();
     let mut was_speaking = false;
+    let mut speaking_ended_at: Option<Instant> = None;
+    let mut in_echo_guard = false;
     while session.running() {
         let block = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(b) => b?.data,
@@ -165,13 +215,14 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             break;
         }
         let speaking = app.state::<super::tts::Tts>().is_speaking();
-        if speaking && session.owner.is_some_and(super::MicOwner::deaf_to_desk) {
-            if !was_speaking {
+        let deaf = session.owner.is_some_and(super::MicOwner::deaf_to_desk);
+        if should_drop_for_tts_echo(speaking, deaf, Instant::now(), &mut speaking_ended_at, &mut was_speaking) {
+            if !in_echo_guard {
                 vad = new_vad();
                 if let Some(gate) = &session.wake {
                     gate.lock().unwrap().reset();
                 }
-                was_speaking = true;
+                in_echo_guard = true;
             }
             if session.owner != Some(super::MicOwner::Wake) {
                 let now = Instant::now();
@@ -182,7 +233,7 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             }
             continue;
         }
-        was_speaking = false;
+        in_echo_guard = false;
         let (level, speech) = vad.push(block);
         let now = Instant::now();
         if now >= next_level {
@@ -283,4 +334,24 @@ fn resampler_length() {
         assert_eq!(out.len(), 16000);
         assert!(out.iter().all(|&x| x == 0.5));
     }
+}
+
+#[test]
+fn desktop_mic_stays_deaf_during_tts_and_post_speech_reverb_tail() {
+    let t0 = Instant::now();
+    let mut ended = None;
+    let mut was = false;
+    // Before speech: open.
+    assert!(!should_drop_for_tts_echo(false, true, t0, &mut ended, &mut was));
+    // During TTS playback: dropped.
+    assert!(should_drop_for_tts_echo(true, true, t0 + Duration::from_millis(50), &mut ended, &mut was));
+    // Immediately after TTS finishes and inside the 450 ms speaker decay tail: still dropped.
+    let end_t = t0 + Duration::from_millis(500);
+    assert!(should_drop_for_tts_echo(false, true, end_t, &mut ended, &mut was));
+    assert!(should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(200), &mut ended, &mut was));
+    assert!(should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(449), &mut ended, &mut was));
+    // After the 450 ms tail: microphone reopens for the user.
+    assert!(!should_drop_for_tts_echo(false, true, end_t + Duration::from_millis(450), &mut ended, &mut was));
+    // Hold-to-talk (deaf_to_desk = false) is never blocked.
+    assert!(!should_drop_for_tts_echo(true, false, end_t, &mut ended, &mut was));
 }

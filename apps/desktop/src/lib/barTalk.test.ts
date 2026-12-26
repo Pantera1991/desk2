@@ -111,6 +111,51 @@ describe("the bar with Claude's own conversation", () => {
     expect(d.did).toEqual(["start", "mic"]);
   });
 
+  it("shows a plain error instead of going silent when both conversation and fallback mic fail", async () => {
+    const views: BarView[] = [];
+    const talk = new BarTalk({
+      chosen: () => true,
+      start: async () => {},
+      stop() {},
+      say() {},
+      shown() {},
+    });
+    const mic = {
+      getState: () => ({ on: false, heard: "" }),
+      subscribe: () => () => {},
+      open: (_onText: (t: string) => void, onError: (m: string) => void) => {
+        onError("Brak dostępu do mikrofonu.");
+      },
+      commit() {},
+      close() {},
+    };
+    const host = new BarHost({
+      session: { getState: () => ({ ...IDLE_STATE }), active: false, subscribe: () => () => {}, say() {} },
+      mic,
+      talk,
+      start() {},
+      stop() {},
+      remember() {},
+      muted: () => false,
+      mute() {},
+      front: async () => "Finder",
+      permissions: async () => ({ screen: true, accessibility: true }),
+      openPermission() {},
+      openOptions() {},
+      speak: async () => {},
+      hush() {},
+      show: (v: string) => void views.push(JSON.parse(v)),
+      draw() {},
+      close() {},
+      settings: () => ({ enabled: true, listens: true, shortcut: "", lang: "pl" }),
+      tr: (t: string) => t,
+    } as unknown as BarHostDeps);
+    host.handle({ type: "opened", voice: false });
+    await vi.advanceTimersByTimeAsync(1);
+    talk.handle({ kind: "fallback", text: "Limit konta Claude został wyczerpany." });
+    expect(views.at(-1)).toMatchObject({ mode: "error", detail: "Brak dostępu do mikrofonu.", yes: "Spróbuj ponownie" });
+  });
+
   it("does not leave a microphone on that nobody speaks to", async () => {
     const d = desk();
     d.host.handle({ type: "opened", voice: true });

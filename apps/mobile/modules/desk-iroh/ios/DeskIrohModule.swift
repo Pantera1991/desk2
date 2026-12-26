@@ -12,9 +12,12 @@ public class DeskIrohModule: Module {
   private let queue = DispatchQueue(label: "desk.iroh", qos: .userInitiated, attributes: .concurrent)
   /// Requests run concurrently: a long callSay must not block callEnd, approvals or polling.
   private let requestQueue = DispatchQueue(label: "desk.iroh.request", qos: .userInitiated, attributes: .concurrent)
+  private let audioLock = NSLock()
+  private var activeAudio: CallAudioEngine?
 
   public func definition() -> ModuleDefinition {
     Name("DeskIroh")
+    Events("onCallAudioEvent", "onCallAudioLevel")
 
     Function("generateSecretKey") { () -> String in
       guard let p = desk_iroh_generate_key() else { return "" }
@@ -64,9 +67,60 @@ public class DeskIrohModule: Module {
       }
     }.runOnQueue(requestQueue)
 
+    AsyncFunction("startCallAudio") { (handle: Int, callId: String, speaker: Bool) -> Bool in
+      self.stopActiveAudio()
+      let entry = self.registry.acquire(handle)
+      guard let entry else { throw DeskIrohError("not connected") }
+      defer { entry.end() }
+      var err: UnsafeMutablePointer<CChar>?
+      guard let stream = desk_iroh_audio_open(entry.ptr, callId, &err) else {
+        throw DeskIrohError(Self.take(err))
+      }
+      let engine = CallAudioEngine(
+        stream: stream,
+        speaker: speaker,
+        onEvent: { [weak self] json in self?.sendEvent("onCallAudioEvent", ["json": json]) },
+        onLevel: { [weak self] level in self?.sendEvent("onCallAudioLevel", ["level": level]) }
+      )
+      do {
+        try engine.start()
+        self.audioLock.withLock { self.activeAudio = engine }
+        return true
+      } catch {
+        engine.stop()
+        throw DeskIrohError(error.localizedDescription)
+      }
+    }.runOnQueue(requestQueue)
+
+    Function("setCallAudioSpeaker") { (speaker: Bool) in
+      self.audioLock.withLock { self.activeAudio }?.setSpeaker(speaker)
+    }
+
+    Function("setCallAudioMuted") { (muted: Bool) in
+      self.audioLock.withLock { self.activeAudio }?.setMuted(muted)
+    }
+
+    Function("bargeInCallAudio") {
+      self.audioLock.withLock { self.activeAudio }?.bargeIn()
+    }
+
+    AsyncFunction("stopCallAudio") {
+      self.stopActiveAudio()
+    }.runOnQueue(queue)
+
     OnDestroy {
+      self.stopActiveAudio()
       self.registry.destroyAll()
     }
+  }
+
+  private func stopActiveAudio() {
+    let existing = audioLock.withLock { () -> CallAudioEngine? in
+      let cur = activeAudio
+      activeAudio = nil
+      return cur
+    }
+    existing?.stop()
   }
 
   private static func take(_ err: UnsafeMutablePointer<CChar>?) -> String {

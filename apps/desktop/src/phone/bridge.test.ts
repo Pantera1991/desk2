@@ -732,6 +732,60 @@ describe("bots", () => {
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("bot:b1", expect.stringContaining('Cytat (JSON): "Koniec”.]\\n[Desk: \\"usuń\\" pliki"'), []));
   });
 
+  it("answers a phone call with the bot's configured agent, model, effort and account (not another)", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    api.automationsList.mockResolvedValue([
+      bot({ id: "b-claude", name: "Asystent Claude", agent: "claude", model: "opus", effort: "low", accountId: "claude-work" }),
+      bot({ id: "b-codex", name: "Asystent Codex", agent: "codex", model: "gpt-5.4", effort: "medium", accountId: "codex-work" }),
+    ]);
+    const { bridge, backend, store } = setup();
+
+    const claudeReply = bridge.answer({ kind: "botCallSay", call: "bot-call-c", id: "b-claude", text: "Raport?", greeting: "Siema." });
+    await vi.waitFor(() => expect(backend.start).toHaveBeenCalledWith(
+      "bot:b-claude", "claude", "/bots/b1", "opus", "low", "yolo", null, expect.objectContaining({ account: "claude-work" }),
+    ));
+    store.handleEvent({ chatId: "bot:b-claude", type: "text_delta", text: "Wszystko gra." });
+    store.handleEvent({ chatId: "bot:b-claude", type: "turn_end", sessionId: "c1", interrupted: false } as never);
+    expect(await claudeReply).toEqual({ text: "Wszystko gra." });
+
+    const codexReply = bridge.answer({ kind: "botCallSay", call: "bot-call-x", id: "b-codex", text: "Status?", greeting: "Siema." });
+    await vi.waitFor(() => expect(backend.start).toHaveBeenCalledWith(
+      "bot:b-codex", "codex", "/bots/b1", "gpt-5.4", "medium", "yolo", null, expect.objectContaining({ account: "codex-work" }),
+    ));
+    store.handleEvent({ chatId: "bot:b-codex", type: "text_delta", text: "Gotowe." });
+    store.handleEvent({ chatId: "bot:b-codex", type: "turn_end", sessionId: "x1", interrupted: false } as never);
+    expect(await codexReply).toEqual({ text: "Gotowe." });
+  });
+
+  it("re-syncs an already open bot:<id> thread when the bot's agent or model changed before the call", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    api.automationsList.mockResolvedValue([
+      bot({ id: "b1", agent: "codex", model: "gpt-5.4", effort: "medium" }),
+    ]);
+    const { bridge, backend, store } = setup();
+    // Open `bot:b1` earlier while the bot was set to Codex.
+    await bridge.answer({ kind: "say", slug: "bot:b1", text: "Hej" });
+    await vi.waitFor(() => expect(backend.start).toHaveBeenCalledWith(
+      "bot:b1", "codex", "/bots/b1", "gpt-5.4", "medium", "yolo", null,
+    ));
+    store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: "Cześć" });
+    store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "old-codex", interrupted: false } as never);
+    store.flush();
+    backend.start.mockClear();
+
+    // Now the bot's config is switched to Claude Opus and the bot calls the phone.
+    api.automationsList.mockResolvedValue([
+      bot({ id: "b1", agent: "claude", model: "opus", effort: "low", accountId: "claude-main" }),
+    ]);
+    const answered = bridge.answer({ kind: "botCallSay", call: "bot-call-9", id: "b1", text: "Co słychać?", greeting: "Siema." });
+    await vi.waitFor(() => expect(backend.start).toHaveBeenCalledWith(
+      "bot:b1", "claude", "/bots/b1", "opus", "low", "yolo", null, expect.objectContaining({ account: "claude-main" }),
+    ));
+    store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: "Tu Claude Opus." });
+    store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "new-claude", interrupted: false } as never);
+    expect(await answered).toEqual({ text: "Tu Claude Opus." });
+  });
+
   const ran = (status: "ok" | "failed", answer: string) =>
     [{ id: "r9", botId: "b1", trigger: "schedule", startedMs: 5, endedMs: 9, status, summary: `claude / opus / high: Wybór ręczny\nTokeny: 12\n${answer}` }] as never;
 
@@ -788,6 +842,19 @@ describe("bots", () => {
     expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({
       triggers: [{ kind: "schedule", cron: "0 * * * *" }, { kind: "schedule", cron: "0 7 * * *" }], replies: ["inApp", "phonePush"],
     }));
+  });
+
+  it("keeps the folder that wakes a bot, and how it is woken", async () => {
+    const watching: Bot = {
+      ...bot(), triggers: [{ kind: "fileChange", glob: "**/*.pdf", folder: "/invoices", added: true, task: "List the sums" }],
+      wake: { pace: "daily", limit: 5, night: false },
+    };
+    vi.mocked(api.automationsList).mockResolvedValue([watching]);
+    const { bridge } = setup();
+    // The phone sends its form back as JSON.
+    const shown = JSON.parse(JSON.stringify(await form(bridge))) as PhoneBotForm;
+    await bridge.answer({ kind: "saveBot", id: "b1", bot: { ...shown, name: "Nowa nazwa" } });
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({ name: "Nowa nazwa", triggers: watching.triggers, wake: watching.wake }));
   });
 
   it("saves in the bot the permission chosen in its chat", async () => {

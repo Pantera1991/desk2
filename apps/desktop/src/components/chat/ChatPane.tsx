@@ -50,6 +50,7 @@ export function ChatPane({
   botName,
   onUserMessage,
   events,
+  focusRun,
   focusInput = true,
   go,
 }: {
@@ -61,6 +62,8 @@ export function ChatPane({
   onUserMessage?: (text: string) => Promise<string> | null;
   /** Cards of what happened beside the conversation, shown where they fall in time. */
   events?: ChatPaneProps["events"];
+  /** A run card to show and scroll to, also when it is outside the visible turn window. */
+  focusRun?: ChatPaneProps["focusRun"];
   /** This conversation is the one in use: switching to it puts the cursor in its message field. */
   focusInput?: boolean;
   go: (to: "pliki" | "workflow") => void;
@@ -215,6 +218,7 @@ export function ChatPane({
       proofCard,
       artifacts,
       events,
+      focusRun,
       view,
       changesOpen,
       tile,
@@ -446,7 +450,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

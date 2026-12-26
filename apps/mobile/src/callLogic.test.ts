@@ -4,6 +4,7 @@ import {
   callReducer,
   extractSpokenChunks,
   isFatalCallError,
+  isLikelySelfEcho,
   isNotAdmitted,
   isTurnTimeout,
   parseDeskOpenChatUrl,
@@ -16,6 +17,7 @@ import {
   POLL_BASE_MS,
   POLL_MAX_MS,
   splitSentences,
+  stripSelfEcho,
   type CallEvent,
   type CallState,
   type PendingRing,
@@ -368,5 +370,51 @@ describe('Etap 2 progress and first-sentence streaming', () => {
     expect(done).toMatchObject({ phase: 'listening', cut: true, streamLineId: null });
     expect(done.lines).toHaveLength(2);
     expect(done.lines[1].text).toBe('Pierwsze zdanie. Drugie zdanie. Trzecie.');
+  });
+
+  it('isLikelySelfEcho and stripSelfEcho keep short post-speech answers, extract user words from mixed echo, and allow repeating Desk words', () => {
+    const spoken = 'Przechodzi 41 z 44 testów. Nie przechodzą dwa rabaty w koszyku.';
+    expect(isLikelySelfEcho('Przechodzi 41 z 44', spoken)).toBe(true);
+    expect(isLikelySelfEcho('nie przechodzą dwa rabaty', spoken)).toBe(true);
+    expect(isLikelySelfEcho('przechodzi dwa rabaty w', spoken)).toBe(true);
+    expect(isLikelySelfEcho('Czekaj, sprawdź inny plik', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Stop', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Pokaż logi serwera', spoken)).toBe(false);
+    expect(isLikelySelfEcho('', spoken)).toBe(false);
+    expect(isLikelySelfEcho('Cześć', '')).toBe(false);
+
+    // Point 1a: short answers right after Desk finishes a question must NOT be dropped as echo.
+    const question = 'Mam to zapisać, tak czy nie? Wybierz czerwony albo niebieski, dobrze?';
+    expect(stripSelfEcho('tak', question, { speaking: false })).toBe('tak');
+    expect(stripSelfEcho('nie', question, { speaking: false })).toBe('nie');
+    expect(stripSelfEcho('dobrze', question, { speaking: false })).toBe('dobrze');
+    expect(stripSelfEcho('czerwony', question, { speaking: false })).toBe('czerwony');
+    expect(stripSelfEcho('tak, zapisz', question, { speaking: false })).toBe('tak, zapisz');
+
+    // Point 1b: post-speech rejects only a tail echo (>= 3 consecutive tail words, or >= 2 when session started while speaking).
+    expect(stripSelfEcho('czerwony albo niebieski dobrze', question, { speaking: false })).toBe('');
+    expect(stripSelfEcho('niebieski dobrze', question, { speaking: false, startedWhileSpeaking: false })).toBe('niebieski dobrze');
+    expect(stripSelfEcho('niebieski dobrze', question, { speaking: false, startedWhileSpeaking: true })).toBe('');
+
+    // Point 1c: mixed utterance (echo tail + user words) keeps the user's words instead of dropping everything.
+    expect(stripSelfEcho('czerwony albo niebieski dobrze nie zostaw', question, { speaking: false })).toBe('nie zostaw');
+    expect(stripSelfEcho('Przechodzi 41 z 44 czekaj otwórz serwer', spoken, { speaking: true })).toBe('czekaj otwórz serwer');
+
+    // Point 1d: user interrupting while Desk speaks and repeating Desk's topic words is NOT rejected.
+    const prompt = 'Mam zapisać zmiany w pliku ustawień?';
+    expect(stripSelfEcho('Nie, zapisz zmiany w pliku ustawień', prompt, { speaking: true })).toBe('Nie, zapisz zmiany w pliku ustawień');
+    expect(stripSelfEcho('Tak, zapisz zmiany w pliku', prompt, { speaking: true })).toBe('Tak, zapisz zmiany w pliku');
+
+    // Garbled ASR echoes (missing diacritics, clipped endings, merged sentences, PL and EN) are rejected.
+    const plSpoken = 'Sprawdziłem wszystkie testy w projekcie. Zapisałem zmiany w konfiguracji.';
+    expect(stripSelfEcho('Sprawdzilam wszystki test w projekt', plSpoken, { speaking: true })).toBe('');
+    expect(stripSelfEcho('sprawdzilem test zapisalem zmian konfiguracj', plSpoken, { speaking: false })).toBe('');
+    expect(stripSelfEcho('wszystkie testy zapisałem konfigurację', plSpoken, { speaking: false })).toBe('');
+
+    const enSpoken = 'I finished running the tests and updated the build config. Should I deploy now, yes or no?';
+    expect(stripSelfEcho('finish run the test update build conf', enSpoken, { speaking: true })).toBe('');
+    expect(stripSelfEcho('updated build config should deploy now', enSpoken, { speaking: false })).toBe('');
+    expect(stripSelfEcho('yes', enSpoken, { speaking: false })).toBe('yes');
+    expect(stripSelfEcho('no', enSpoken, { speaking: false })).toBe('no');
   });
 });

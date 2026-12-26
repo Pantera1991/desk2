@@ -182,8 +182,35 @@ export class PhoneBridge {
 
   /** The bot's own conversation, which now knows that the bot called and what it said. */
   async openBotCall(id: string, greeting: string): Promise<string> {
-    const thread = await this.bot(id);
+    const thread = await this.syncBotCallThread(id);
     this.noteCall(thread, greeting);
+    return thread;
+  }
+
+  /** Ensures `bot:<id>` uses the bot's currently configured agent, model, effort and account before answering a call. */
+  private async syncBotCallThread(id: string): Promise<string> {
+    const { store } = this.p;
+    const thread = botThreadId(id);
+    const [bots, world] = await Promise.all([api.automationsList(), this.world()]);
+    const bot = bots.find((b) => b.id === id && isPersonalBot(b));
+    if (!bot) throw new Error(this.p.desk().tr("Tego bota już nie ma."));
+    const existing = store.get(thread);
+    if (!existing) return readyBotThread(store, bot, world);
+    const workspace = bot.projectPath ? "" : await api.automationsWorkspace(bot.id).catch(() => "");
+    const wanted = botThreadSettings(bot, workspace, world);
+    const cur = existing.meta;
+    const curModel = threadModel(cur);
+    const wantModel = threadModel(wanted);
+    const sameChoice =
+      Boolean(cur.autoModel) === Boolean(wanted.autoModel) &&
+      curModel.agent === wantModel.agent &&
+      (cur.selectedModel?.program ?? "") === (wanted.selectedModel?.program ?? "") &&
+      (cur.autoModel || curModel.id === wantModel.id) &&
+      (cur.autoModel || (threadEffort(cur) ?? "") === (threadEffort(wanted) ?? "")) &&
+      (cur.account ?? "") === (wanted.account ?? "");
+    if (!sameChoice) {
+      await store.configure(thread, wanted);
+    }
     return thread;
   }
 
@@ -204,6 +231,7 @@ export class PhoneBridge {
       // The bot may have been busy for long: the call can be over by now.
       if (!await invoke<boolean>("bot_call_live", { id: call })) throw new Error(this.p.desk().tr("Rozmowa skończyła się, zanim bot zaczął. Powiedz mu to jeszcze raz."));
     } while (store.get(thread) && !store.accepts(thread));
+    await this.syncBotCallThread(id);
     if (greeting) this.noteCall(thread, greeting);
     const before = store.get(thread)?.chat.turns.length ?? 0;
     const sent = store.send(thread, text).then(() => true);

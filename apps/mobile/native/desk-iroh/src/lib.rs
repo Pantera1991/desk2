@@ -10,20 +10,135 @@
 //! `desk_iroh_free_string`; every function is blocking and meant to be called
 //! off the UI thread.
 
-use iroh::endpoint::{Connection, presets};
+use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use tokio::runtime::Runtime;
+use tokio::runtime::{Handle, Runtime};
+use tokio::sync::Notify;
 
 pub const ALPN: &[u8] = b"desk/1";
 /// The protocol's frame limit, the same number as the desktop's `remote::MAX_FRAME`
 /// (a test in the desktop crate reads this line): a bigger frame is a protocol error.
 pub const MAX_FRAME: usize = 1024 * 1024;
+const MAX_AUDIO_FRAME: usize = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const AUDIO_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// An active bidirectional binary audio stream opened over an existing encrypted `desk/1` connection.
+pub struct AudioStream {
+    rt: Handle,
+    send: tokio::sync::Mutex<SendStream>,
+    recv: tokio::sync::Mutex<RecvStream>,
+    closed: AtomicBool,
+    cancel: Notify,
+}
+
+impl AudioStream {
+    pub fn send_frame(&self, tag: u8, payload: &[u8]) -> Result<(), String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("audio stream closed".into());
+        }
+        let total = 1usize.checked_add(payload.len()).ok_or("frame overflow")?;
+        if total > MAX_AUDIO_FRAME {
+            return Err("audio frame too large".into());
+        }
+        self.rt.block_on(async {
+            let mut send = self.send.lock().await;
+            if self.closed.load(Ordering::Acquire) {
+                return Err("audio stream closed".into());
+            }
+            tokio::select! {
+                _ = self.cancel.notified() => Err("audio stream closed".into()),
+                res = tokio::time::timeout(Duration::from_secs(5), async {
+                    send.write_all(&(total as u32).to_be_bytes()).await.map_err(|e| e.to_string())?;
+                    send.write_all(&[tag]).await.map_err(|e| e.to_string())?;
+                    if !payload.is_empty() {
+                        send.write_all(payload).await.map_err(|e| e.to_string())?;
+                    }
+                    Ok::<(), String>(())
+                }) => res.map_err(|_| "audio send timed out".to_string())?,
+            }
+        })
+    }
+
+    /// Reads the next binary frame `(tag, payload)`. Returns `Ok(None)` on clean EOF or close.
+    pub fn recv_frame(&self) -> Result<Option<(u8, Vec<u8>)>, String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.rt.block_on(async {
+            let mut recv = self.recv.lock().await;
+            if self.closed.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let mut len_buf = [0u8; 4];
+            tokio::select! {
+                _ = self.cancel.notified() => return Ok(None),
+                res = recv.read_exact(&mut len_buf) => match res {
+                    Ok(_) => {}
+                    Err(iroh::endpoint::ReadExactError::FinishedEarly(0)) => return Ok(None),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            let total = u32::from_be_bytes(len_buf) as usize;
+            if total == 0 || total > MAX_AUDIO_FRAME {
+                return Err("audio response frame out of bounds".into());
+            }
+            let mut buf = vec![0u8; total];
+            tokio::select! {
+                _ = self.cancel.notified() => return Ok(None),
+                res = recv.read_exact(&mut buf) => res.map_err(|e| e.to_string())?,
+            }
+            let tag = buf[0];
+            Ok(Some((tag, buf[1..].to_vec())))
+        })
+    }
+
+    pub fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.cancel.notify_waiters();
+        let _ = self.rt.block_on(async {
+            if let Ok(mut send) = tokio::time::timeout(Duration::from_millis(200), self.send.lock()).await {
+                let _ = send.finish();
+            }
+            if let Ok(mut recv) = tokio::time::timeout(Duration::from_millis(200), self.recv.lock()).await {
+                let _ = recv.stop(0u32.into());
+            }
+        });
+    }
+}
+
+static AUDIO_NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+static AUDIO_STREAMS: LazyLock<std::sync::Mutex<HashMap<usize, Arc<AudioStream>>>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn insert_audio_stream(stream: AudioStream) -> *mut AudioStream {
+    let id = AUDIO_NEXT_ID.fetch_add(1, Ordering::Relaxed).max(1);
+    AUDIO_STREAMS.lock().unwrap().insert(id, Arc::new(stream));
+    id as *mut AudioStream
+}
+
+fn get_audio_stream(ptr: *mut AudioStream) -> Option<Arc<AudioStream>> {
+    if ptr.is_null() {
+        return None;
+    }
+    AUDIO_STREAMS.lock().unwrap().get(&(ptr as usize)).cloned()
+}
+
+fn remove_audio_stream(ptr: *mut AudioStream) -> Option<Arc<AudioStream>> {
+    if ptr.is_null() {
+        return None;
+    }
+    AUDIO_STREAMS.lock().unwrap().remove(&(ptr as usize))
+}
 
 /// The socket and the connection over it.
 #[derive(Clone)]
@@ -110,6 +225,56 @@ impl Client {
                 }
                 other => other,
             }
+        })
+    }
+
+    /// Opens a full-duplex binary audio stream for an already-started `call_id` on this connection.
+    pub fn open_audio(&self, call_id: &str) -> Result<AudioStream, String> {
+        let req = serde_json::json!({
+            "type": "callAudio",
+            "callId": call_id,
+            "codec": "adpcm",
+            "sampleRate": 16000
+        })
+        .to_string();
+        let rt_handle = self.rt.handle().clone();
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let _busy = Busy(&self.busy);
+        self.rt.block_on(async {
+            let conn = self.live().await?;
+            tokio::time::timeout(AUDIO_OPEN_TIMEOUT, async {
+                let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+                let body = req.as_bytes();
+                send.write_all(&(body.len() as u32).to_be_bytes()).await.map_err(|e| e.to_string())?;
+                send.write_all(body).await.map_err(|e| e.to_string())?;
+                let mut len = [0u8; 4];
+                recv.read_exact(&mut len).await.map_err(|e| e.to_string())?;
+                let len = u32::from_be_bytes(len) as usize;
+                if len > MAX_FRAME {
+                    return Err("audio handshake frame too large".into());
+                }
+                let mut buf = vec![0u8; len];
+                recv.read_exact(&mut buf).await.map_err(|e| e.to_string())?;
+                let v: serde_json::Value =
+                    serde_json::from_slice(&buf).map_err(|e| format!("bad audio handshake: {e}"))?;
+                match v["type"].as_str() {
+                    Some("callAudioReady") => Ok(AudioStream {
+                        rt: rt_handle,
+                        send: tokio::sync::Mutex::new(send),
+                        recv: tokio::sync::Mutex::new(recv),
+                        closed: AtomicBool::new(false),
+                        cancel: Notify::new(),
+                    }),
+                    Some("error") => {
+                        let code = v["code"].as_str().unwrap_or("error");
+                        let msg = v["message"].as_str().unwrap_or("audio unavailable");
+                        Err(format!("{code}:{msg}"))
+                    }
+                    other => Err(format!("unexpected audio handshake: {other:?}")),
+                }
+            })
+            .await
+            .map_err(|_| "audio open timed out".to_string())?
         })
     }
 
@@ -358,6 +523,102 @@ pub unsafe extern "C" fn desk_iroh_request(
     }
 }
 
+/// Opens a full-duplex encrypted binary audio stream for `call_id`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_audio_open(
+    client: *mut Client,
+    call_id: *const c_char,
+    err: *mut *mut c_char,
+) -> *mut AudioStream {
+    if client.is_null() {
+        unsafe { set_err(err, "not connected".into()) };
+        return std::ptr::null_mut();
+    }
+    let Some(call_id) = (unsafe { from_c(call_id) }) else {
+        unsafe { set_err(err, "call id missing".into()) };
+        return std::ptr::null_mut();
+    };
+    let client = unsafe { &*client };
+    match client.open_audio(call_id) {
+        Ok(stream) => insert_audio_stream(stream),
+        Err(e) => {
+            unsafe { set_err(err, e) };
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Sends one binary audio/control frame on an open audio stream.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_audio_send(
+    audio: *mut AudioStream,
+    tag: u8,
+    data: *const u8,
+    len: usize,
+    err: *mut *mut c_char,
+) -> bool {
+    let Some(audio) = get_audio_stream(audio) else {
+        unsafe { set_err(err, "audio stream closed".into()) };
+        return false;
+    };
+    let slice = if len == 0 {
+        &[]
+    } else if data.is_null() {
+        unsafe { set_err(err, "null audio buffer".into()) };
+        return false;
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    audio
+        .send_frame(tag, slice)
+        .map_err(|e| unsafe { set_err(err, e) })
+        .is_ok()
+}
+
+/// Reads the next binary frame into `out_buf`. Returns payload length (>= 0), -1 on EOF, -2 on error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_audio_recv(
+    audio: *mut AudioStream,
+    out_tag: *mut u8,
+    out_buf: *mut u8,
+    max_len: usize,
+    err: *mut *mut c_char,
+) -> i32 {
+    if out_tag.is_null() || (max_len > 0 && out_buf.is_null()) {
+        unsafe { set_err(err, "invalid audio recv arguments".into()) };
+        return -2;
+    }
+    let Some(audio) = get_audio_stream(audio) else {
+        return -1;
+    };
+    match audio.recv_frame() {
+        Ok(None) => -1,
+        Ok(Some((tag, payload))) => {
+            if payload.len() > max_len {
+                unsafe { set_err(err, "audio frame exceeds buffer".into()) };
+                return -2;
+            }
+            unsafe { *out_tag = tag };
+            if !payload.is_empty() {
+                unsafe { std::ptr::copy_nonoverlapping(payload.as_ptr(), out_buf, payload.len()) };
+            }
+            payload.len() as i32
+        }
+        Err(e) => {
+            unsafe { set_err(err, e) };
+            -2
+        }
+    }
+}
+
+/// Closes an open audio stream and frees its handle safely even if recv/send is in flight.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_audio_close(audio: *mut AudioStream) {
+    if let Some(stream) = remove_audio_stream(audio) {
+        stream.close();
+    }
+}
+
 /// Hangs up until the next request, which dials again. False when a request is on its way.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn desk_iroh_sleep(client: *mut Client) -> bool {
@@ -508,5 +769,214 @@ mod tests {
         assert!(build_addr("nope", None, &[]).is_err());
         assert!(build_addr(&id, None, &["bad".into()]).is_err());
         assert_eq!(build_addr(&id, Some(" "), &[]).unwrap().relay_urls().count(), 0);
+    }
+
+    #[test]
+    fn audio_close_wakes_concurrent_recv_safely() {
+        let rt = Runtime::new().unwrap();
+        let endpoint = rt.block_on(async {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(iroh::RelayMode::Disabled)
+                .alpns(vec![ALPN.to_vec()])
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .unwrap()
+                .bind()
+                .await
+                .unwrap()
+        });
+        let server = endpoint.clone();
+        rt.spawn(async move {
+            if let Some(incoming) = server.accept().await {
+                let conn = incoming.await.unwrap();
+                if let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                    let mut len = [0u8; 4];
+                    let _ = recv.read_exact(&mut len).await;
+                    let mut req = vec![0u8; u32::from_be_bytes(len) as usize];
+                    let _ = recv.read_exact(&mut req).await;
+                    let ready = br#"{"type":"callAudioReady","codec":"adpcm","sampleRate":16000,"voice":"reverb"}"#;
+                    let _ = send.write_all(&(ready.len() as u32).to_be_bytes()).await;
+                    let _ = send.write_all(ready).await;
+                    // Keep stream open without sending frames so client blocks in recv_frame.
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
+        });
+        let addr = endpoint.addr().ip_addrs().next().unwrap().to_string();
+        let id = endpoint.id().to_string();
+        let client = Client::connect(&generate_key_hex(), &id, None, &[addr]).unwrap();
+        let stream = client.open_audio("call-1").unwrap();
+        let handle = insert_audio_stream(stream) as usize;
+        let reader = std::thread::spawn(move || {
+            let mut tag = 0u8;
+            let mut buf = [0u8; 1024];
+            let mut err: *mut c_char = std::ptr::null_mut();
+            let n = unsafe { desk_iroh_audio_recv(handle as *mut AudioStream, &mut tag, buf.as_mut_ptr(), buf.len(), &mut err) };
+            (n, err.is_null())
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        unsafe { desk_iroh_audio_close(handle as *mut AudioStream) };
+        let (n, no_err) = reader.join().unwrap();
+        assert_eq!(n, -1);
+        assert!(no_err);
+        client.close();
+    }
+
+    #[test]
+    #[ignore = "runs against a live DESK_AUDIO_PROBE server (e.g. from Android emulator)"]
+    fn live_audio_stream_probe() {
+        let secret = std::env::var("DESK_PROBE_SECRET").expect("DESK_PROBE_SECRET");
+        let node = std::env::var("DESK_PROBE_NODE").expect("DESK_PROBE_NODE");
+        let addr = std::env::var("DESK_PROBE_ADDR").expect("DESK_PROBE_ADDR");
+        let wav_path = std::env::var("DESK_PROBE_WAV").expect("DESK_PROBE_WAV");
+        let wav = std::fs::read(&wav_path).expect("read wav");
+        // Parse minimal 16-bit mono PCM WAV header (find "data" chunk).
+        let data_pos = wav.windows(4).position(|w| w == b"data").expect("wav data chunk");
+        let data_len = u32::from_le_bytes(wav[data_pos + 4..data_pos + 8].try_into().unwrap()) as usize;
+        let pcm_bytes = &wav[data_pos + 8..(data_pos + 8 + data_len).min(wav.len())];
+        let pcm: Vec<i16> = pcm_bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+
+        // Standard IMA ADPCM encoder matching CallAudioEngine.kt / remote_audio.rs.
+        const INDEX_TABLE: [i8; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+        const STEP_TABLE: [i32; 89] = [
+            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+            73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+            494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+            2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+            10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+        ];
+        let encode_adpcm = |samples: &[i16]| -> Vec<u8> {
+            let mut pred = i32::from(samples[0]);
+            let mut idx: i32 = 0;
+            let rest = samples.len() - 1;
+            let mut out = Vec::with_capacity(4 + rest.div_ceil(2));
+            out.extend_from_slice(&samples[0].to_le_bytes());
+            out.push(0);
+            out.push((rest % 2) as u8);
+            let mut pending: Option<u8> = None;
+            for &s in &samples[1..] {
+                let step = STEP_TABLE[idx as usize];
+                let mut diff = i32::from(s) - pred;
+                let mut nib: u8 = 0;
+                if diff < 0 { nib = 8; diff = -diff; }
+                let mut delta = step >> 3;
+                if diff >= step { nib |= 4; diff -= step; delta += step; }
+                if diff >= (step >> 1) { nib |= 2; diff -= step >> 1; delta += step >> 1; }
+                if diff >= (step >> 2) { nib |= 1; delta += step >> 2; }
+                pred = if (nib & 8) != 0 { pred - delta } else { pred + delta }.clamp(-32768, 32767);
+                idx = (idx + i32::from(INDEX_TABLE[nib as usize])).clamp(0, 88);
+                if let Some(lo) = pending.take() { out.push(lo | (nib << 4)); } else { pending = Some(nib); }
+            }
+            if let Some(lo) = pending { out.push(lo); }
+            out
+        };
+
+        let client = if std::env::var("DESK_PROBE_DIRECT").as_deref() == Ok("1") {
+            let key = parse_key(&secret).expect("key");
+            let ep_addr = build_addr(&node, None, &[addr]).expect("addr");
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("rt");
+            let link = rt.block_on(async {
+                let endpoint = Endpoint::builder(presets::Minimal)
+                    .relay_mode(iroh::RelayMode::Disabled)
+                    .secret_key(key.clone())
+                    .bind()
+                    .await
+                    .expect("bind");
+                let conn = dial(&endpoint, &ep_addr).await.expect("dial");
+                Link { endpoint, conn }
+            });
+            Client { rt, link: tokio::sync::Mutex::new(Some(link)), key, addr: ep_addr, busy: AtomicUsize::new(0) }
+        } else {
+            Client::connect(&secret, &node, None, &[addr]).expect("connect")
+        };
+        let start_resp: serde_json::Value =
+            serde_json::from_str(&client.request(r#"{"type":"callStart","project":null,"incomingId":null}"#).unwrap()).unwrap();
+        let call_id = start_resp["callId"].as_str().expect("callId").to_string();
+        let can = start_resp["can"].as_array().cloned().unwrap_or_default();
+        assert!(can.iter().any(|v| v == "audio"), "expected audio cap: {start_resp}");
+        let audio = client.open_audio(&call_id).expect("open_audio");
+
+        // Drain initial listening event.
+        let (tag, payload) = audio.recv_frame().unwrap().expect("initial event");
+        assert_eq!(tag, 0x13);
+        eprintln!("PROBE_INIT={}", String::from_utf8_lossy(&payload));
+
+        let mut seq = 0u32;
+        let silence = encode_adpcm(&[0i16; 320]);
+        for turn in 1..=2 {
+            let mut up_bytes = 0usize;
+            for chunk in pcm.chunks(320) {
+                let mut frame = vec![0i16; 320];
+                frame[..chunk.len()].copy_from_slice(chunk);
+                let adpcm = encode_adpcm(&frame);
+                let mut p = Vec::with_capacity(4 + adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&adpcm);
+                audio.send_frame(0x01, &p).expect("send speech");
+                up_bytes += 5 + p.len();
+                seq += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let end_of_speech = std::time::Instant::now();
+            // Send 800 ms of real-time trailing silence so 650 ms VAD triggers cleanly.
+            for _ in 0..40 {
+                let mut p = Vec::with_capacity(4 + silence.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&silence);
+                audio.send_frame(0x01, &p).expect("send silence");
+                up_bytes += 5 + p.len();
+                seq += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut first_audio_ms: Option<u128> = None;
+            let mut final_ms: Option<u128> = None;
+            let mut down_frames = 0usize;
+            let mut down_bytes = 0usize;
+            let mut recognized = String::new();
+            let mut replied = String::new();
+            loop {
+                let (tag, payload) = audio.recv_frame().unwrap().expect("frame");
+                match tag {
+                    0x11 => {
+                        if first_audio_ms.is_none() {
+                            first_audio_ms = Some(end_of_speech.elapsed().as_millis());
+                        }
+                        down_frames += 1;
+                        down_bytes += 5 + payload.len();
+                    }
+                    0x12 => break,
+                    0x13 => {
+                        let ev: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+                        if ev["kind"] == "final" {
+                            final_ms = Some(end_of_speech.elapsed().as_millis());
+                            recognized = ev["text"].as_str().unwrap_or("").to_string();
+                        } else if ev["kind"] == "reply" && ev["final"] == true {
+                            replied = ev["text"].as_str().unwrap_or("").to_string();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let total_ms = end_of_speech.elapsed().as_millis();
+            assert!(down_frames > 0 && !recognized.is_empty() && !replied.is_empty(),
+                "turn {turn} failed: frames={down_frames} recognized={recognized:?} replied={replied:?}");
+            eprintln!(
+                "PROBE_TURN={turn} stt_ms={} first_audio_ms={} total_ms={total_ms} down_frames={down_frames} up_bytes={up_bytes} down_bytes={down_bytes} recognized={recognized:?}",
+                final_ms.unwrap_or(0),
+                first_audio_ms.unwrap_or(0),
+            );
+        }
+        // Verify barge-in frame works cleanly.
+        audio.send_frame(0x02, &[]).expect("barge_in");
+        audio.close();
+        let _ = client.request(&serde_json::json!({"type":"callEnd","callId":call_id}).to_string());
+        client.close();
     }
 }

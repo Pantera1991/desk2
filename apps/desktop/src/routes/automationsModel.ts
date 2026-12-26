@@ -1,4 +1,4 @@
-import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, ChatAgent } from "@desk2/protocol";
+import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, BotWake, ChatAgent } from "@desk2/protocol";
 import { isNoActionRun } from "@/lib/botMemory";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
@@ -52,7 +52,7 @@ export function primaryTrigger(spec: BotSpec): BotTrigger {
 export function triggerLabel(t: BotTrigger, tr: Tr = identity): string {
   if (t.kind === "manual") return tr("Ręcznie");
   if (t.kind === "schedule") return tr(SCHEDULES.find((s) => s.cron === t.cron)?.label ?? `Cron ${t.cron}`);
-  const detail = t.kind === "gitPush" ? t.branch : t.kind === "webhook" ? t.path : t.kind === "fileChange" ? t.glob : "";
+  const detail = t.kind === "gitPush" ? t.branch : t.kind === "webhook" ? t.path : t.kind === "fileChange" ? [t.folder && baseName(t.folder), t.glob].filter(Boolean).join(" · ") : "";
   return [tr(EVENTS[t.kind]), detail].filter(Boolean).join(" · ");
 }
 
@@ -198,6 +198,9 @@ export interface JobDraft {
   branch: string;
   path: string;
   glob: string;
+  /** What this form does not show of a trigger on files, and how such things wake the bot. */
+  files: { folder?: string; added?: boolean; task?: string };
+  wake: BotWake | undefined;
   additional: BotTrigger[];
   permissions: BotSpec["permissions"];
   replies: BotReply[];
@@ -238,6 +241,8 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     branch: t.kind === "gitPush" ? t.branch ?? "" : "",
     path: t.kind === "webhook" ? t.path : "/webhook",
     glob: t.kind === "fileChange" ? t.glob : "src/**/*",
+    files: t.kind === "fileChange" ? { folder: t.folder, added: t.added, task: t.task } : {},
+    wake: spec?.wake,
     additional: spec?.triggers.filter((trigger) => trigger !== t) ?? [],
     permissions: spec?.permissions ?? FULL_ACCESS,
     replies: spec?.replies ?? USUAL_REPLIES,
@@ -259,7 +264,7 @@ function triggerFromDraft(d: JobDraft): BotTrigger {
     case "schedule": return { kind: d.kind, cron: SCHEDULES[d.preset].cron || d.cron.trim() };
     case "gitPush": return { kind: d.kind, branch: d.branch.trim() || null };
     case "webhook": return { kind: d.kind, path: d.path.trim() };
-    case "fileChange": return { kind: d.kind, glob: d.glob.trim() };
+    case "fileChange": return { kind: d.kind, glob: d.glob.trim(), ...d.files };
     default: return { kind: d.kind };
   }
 }
@@ -286,16 +291,17 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
     effort: d.effort.trim(),
     tokenBudget: d.tokenBudget ? Number(d.tokenBudget) : 0,
     projectPath,
-    triggers: [triggerFromDraft(d), ...d.additional.filter((t) => t.kind !== d.kind)],
+    triggers: [triggerFromDraft(d), ...d.additional.filter((t) => t.kind !== d.kind || (t.kind === "fileChange" && !!t.folder))],
     permissions: d.permissions,
     replies: d.replies,
     dailyLimit: d.dailyLimit === "" ? null : Number(d.dailyLimit),
+    ...(d.wake ? { wake: d.wake } : {}),
     paused: d.paused,
   };
 }
 
 export function specOf(bot: Bot): BotSpec {
-  const { id: _id, createdMs: _c, webhookUrl: _w, ...spec } = bot;
+  const { id: _id, createdMs: _c, webhookUrl: _w, wakes: _s, ...spec } = bot;
   return spec;
 }
 

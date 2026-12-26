@@ -31,7 +31,7 @@ export function LinkMenu({ locked }: { locked: boolean }) {
     if (!isTauriRuntime()) return;
     const listening = [
       nativeBrowser.onAgentPage((page) => {
-        // A bot's browser moves to the bot's page by itself: there is no other work in it.
+        // Session and bot browsers follow their own agent tabs in Rust (`browser_tool::Worker::take`).
         if (agentOpened(page) && page.session === DESK_SESSION) void nativeBrowser.follow(page.tab).catch(() => {});
       }),
       nativeBrowser.onDownload(({ path, ok }) => {

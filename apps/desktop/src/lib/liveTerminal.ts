@@ -12,7 +12,7 @@ import { programCopy } from "@/lib/clipNotice";
 import { copyText } from "@/lib/clipboard";
 import { isNaming } from "@/lib/naming";
 import { FrameQueue } from "@/lib/frameQueue";
-import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
+import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalMacEditAction, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
 import { LensTracker, type LensView } from "@/lib/lenses";
 import { openLink } from "@/lib/links";
 import { terminalTheme, themeById } from "@/lib/themes";
@@ -240,6 +240,12 @@ function bindInput(live: LiveTerminal): void {
   live.term.attachCustomKeyEventHandler((e) => {
     if (e.isComposing) return true;
     if (OPTION_KEYS.some(([id]) => matchesKeyEvent(e, id, live.keys)) || focusShortcutIndex(e) !== null) return false;
+    const macEdit = terminalMacEditAction(e);
+    if (macEdit) {
+      e.preventDefault();
+      if (macEdit === "selectAll" && e.type === "keydown") live.term.selectAll();
+      return false;
+    }
     const data = terminalShortcutSequence(e);
     if (!data) return true;
     if (e.type === "keydown") {
@@ -251,6 +257,17 @@ function bindInput(live: LiveTerminal): void {
     }
     return false;
   });
+  window.addEventListener(
+    "desk-shortcut",
+    (ev) => {
+      if ((ev as CustomEvent<string>).detail !== "selectAll") return;
+      const el = document.activeElement;
+      if (!el || !live.host?.contains(el)) return;
+      ev.preventDefault();
+      live.term.selectAll();
+    },
+    { signal: live.inputs.signal },
+  );
   live.dataSub = live.term.onData((data) => {
     if (TERM_QUERY_REPLY.test(data)) {
       if (live.ptyId !== null) void api.ptyWrite(live.ptyId, data);

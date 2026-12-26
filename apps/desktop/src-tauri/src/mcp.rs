@@ -237,6 +237,14 @@ fn only_artifacts(session: &ActiveSession) -> bool {
     !session.computer_only && !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
 }
 
+const CALL_OWNER: &str = "call_owner";
+
+/// The conversation of a bot can ring the owner whichever agent it works with: its instructions promise that, and all
+/// it does is ring the owner's own devices. It is the only thing such an agent gets beside artifacts.
+fn bot_may_ring(session: &ActiveSession) -> bool {
+    session.chat.as_ref().is_some_and(|chat| chat.id.starts_with("bot:"))
+}
+
 /// The one of `CHAT_TOOLS` a terminal has too. The others need a conversation Desk leads itself:
 /// it sends the rounds of persistent mode and shows the browser beside the chat.
 const LOCAL_WORKER: &str = "local_worker";
@@ -1384,7 +1392,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string", "description": "Absolute path to a known project." },
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID", "default": "claude" },
                     "avatar": { "type": "string", "maxLength": 40 },
-                    "triggers": { "type": "array", "items": { "type": "object" }, "description": "Bot triggers matching Desk BotTrigger schema." },
+                    "triggers": { "type": "array", "items": { "type": "object" }, "description": TRIGGERS },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1, "description": "Optional bot run limit per day." },
                     "paused": { "type": "boolean", "default": false }
@@ -1405,7 +1413,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string" },
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID" },
                     "avatar": { "type": "string", "maxLength": 40 },
-                    "triggers": { "type": "array", "items": { "type": "object" } },
+                    "triggers": { "type": "array", "items": { "type": "object" }, "description": TRIGGERS },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1 },
                     "paused": { "type": "boolean" }
@@ -1725,7 +1733,11 @@ fn delegation_tools() -> [Value; 3] {
 /// the computer, and a bot's run also its browser.
 fn session_tools(session: &ActiveSession) -> Value {
     if only_artifacts(session) {
-        return Value::Array(crate::artifacts::tools::definitions());
+        let mut tools = crate::artifacts::tools::definitions();
+        if bot_may_ring(session) {
+            tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
+        }
+        return Value::Array(tools);
     }
     if !session.computer_only {
         let mut tools = tool_definitions(session.chat.is_some());
@@ -2781,7 +2793,7 @@ impl McpEngine {
         if crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
         }
-        if only_artifacts(session) {
+        if only_artifacts(session) && !(tool == CALL_OWNER && bot_may_ring(session)) {
             return Err("This session only provides artifacts".into());
         }
         if CHAT_TOOLS.contains(&tool) {
@@ -3246,6 +3258,22 @@ impl McpEngine {
         Ok(norm)
     }
 
+    /// What lies in a watched folder is read by a bot that asks nobody. Who puts files there only the owner can say, so
+    /// an agent can choose a folder of a known project, or leave a trigger that the owner has made as it is.
+    fn refuse_foreign_folders(&self, triggers: &[Trigger], before: &[Trigger]) -> Result<(), String> {
+        for trigger in triggers.iter().filter(|t| !before.contains(t)) {
+            let Trigger::FileChange { folder: path, .. } = trigger else { continue };
+            if path.is_empty() {
+                continue;
+            }
+            let real = Path::new(path).canonicalize().map_err(|_| format!("no such folder: {path}"))?;
+            if !real.ancestors().any(|dir| self.host.is_known_project(&dir.to_string_lossy())) {
+                return Err(format!("a bot can watch a folder outside the projects of Desk only when the owner adds it: bot, tab Rutyny, Dodaj. Not added: {path}"));
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_write_tool(
         &self,
         session: &ActiveSession,
@@ -3377,6 +3405,7 @@ impl McpEngine {
                     ..BotSpec::default()
                 };
                 automations::validate_spec(&spec)?;
+                self.refuse_foreign_folders(&spec.triggers, &[])?;
                 let details = format!(
                     "Create bot: {}\nagent: {}\nproject: {}\npermissions: yolo (full access, works without asking)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
                     line(&name),
@@ -3463,6 +3492,7 @@ impl McpEngine {
                 };
                 let preview = apply_bot_patch(&existing.spec, &patch);
                 automations::validate_spec(&preview)?;
+                self.refuse_foreign_folders(&preview.triggers, &existing.spec.triggers)?;
                 let mut changes = Vec::new();
                 if preview.name != existing.spec.name {
                     changes.push(format!("name: \"{}\" -> \"{}\"", line(&existing.spec.name), line(&preview.name)));
@@ -3906,11 +3936,15 @@ impl McpEngine {
             WriteAction::CreateBot(spec) => {
                 // Defense in depth: exactly the permissions that the card named.
                 let safe_spec = BotSpec { permissions: automations::usual_permissions(), ..spec };
+                // The folders may lead elsewhere since the card was shown.
+                self.refuse_foreign_folders(&safe_spec.triggers, &[])?;
                 let bot = self.host.create_bot(safe_spec)?;
                 let summary = format!("created bot {} ({})", bot.spec.name, bot.id);
                 Ok((serde_json::to_value(bot).map_err(|e| e.to_string())?, summary))
             }
             WriteAction::UpdateBot { id, patch } => {
+                let before = self.host.bot_by_id(&id).ok_or_else(|| format!("unknown bot: {id}"))?.spec.triggers;
+                self.refuse_foreign_folders(patch.triggers.as_deref().unwrap_or_default(), &before)?;
                 let bot = self.host.update_bot(&id, patch)?;
                 let summary = format!("updated bot {} ({})", bot.spec.name, bot.id);
                 Ok((serde_json::to_value(bot).map_err(|e| e.to_string())?, summary))
@@ -4059,6 +4093,9 @@ fn parse_agent_bot_replies(value: &Value) -> Result<Vec<Reply>, String> {
     }
     Ok(replies)
 }
+
+/// What an agent may give as the triggers of a bot.
+const TRIGGERS: &str = "All triggers of the bot, each an object with \"kind\": {kind:\"schedule\",cron} (5 fields); {kind:\"fileChange\",glob,folder?,added?,task?}: files in a folder (absolute path inside a known project, without it the project; the owner adds other folders in the tab Rutyny), glob relative to it, added:true only for files that come, task is what the bot does with them; {kind:\"gitPush\",branch|null}; {kind:\"gitPr\"}; {kind:\"webhook\",path}; {kind:\"manual\"}. Use fileChange only for a folder where the owner alone puts files.";
 
 /// Applies a validated [`BotPatch`] without changing protected settings.
 pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
@@ -6322,6 +6359,34 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_cannot_make_a_bot_read_a_folder_outside_the_projects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let session = consent_session(&engine, "one", "fixture-one");
+        let project = PathBuf::from(host.project_path());
+        let (inside, outside, link) = (project.join("invoices"), tmp.path().join("downloads"), project.join("link"));
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let watch = |folder: &Path| json!([{ "kind": "fileChange", "glob": "**/*", "folder": folder, "added": true, "task": "read" }]);
+        let create = |folder: &Path| engine.prepare_write_tool(&session, "create_bot", &json!({
+            "name": "B", "prompt": "p", "projectPath": host.project_path(), "triggers": watch(folder),
+        }));
+        assert!(create(&inside).is_ok());
+        for foreign in [&outside, &link, &tmp.path().join("missing")] {
+            assert!(create(foreign).is_err(), "{}", foreign.display());
+        }
+        let update = |triggers: Value, name: &str| engine.prepare_write_tool(&session, "update_bot", &json!({ "id": "bot-1", "name": name, "triggers": triggers }));
+        assert!(update(watch(&outside), "B").is_err());
+        // The owner has chosen it before, so the agent may leave it and change something else.
+        host.bots.lock().unwrap()[0].spec.triggers = serde_json::from_value(watch(&outside)).unwrap();
+        assert!(update(watch(&outside), "other").is_ok());
+        let mut wider = watch(&outside);
+        wider[0]["added"] = json!(false);
+        assert!(update(wider, "other").is_err(), "only as the owner has made it");
+    }
+
+    #[test]
     fn configured_api_bot_can_be_selected_without_mcp_permission_escalation() {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
@@ -7861,6 +7926,40 @@ mod tests {
         host.locked.store(true, Ordering::SeqCst);
         let err = engine.call_tool_blocking(&bot_chat, "call_owner", &json!({})).unwrap_err();
         assert!(err.contains("locked"), "{err}");
+    }
+
+    /// Its instructions tell every bot to ring with this tool, also one that works with an agent over ACP.
+    #[test]
+    fn a_bot_of_any_agent_can_ring_the_owner_and_gets_nothing_else_by_that() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _listener = engine.bind_loopback().unwrap();
+        let open = |id: &str| {
+            let (_, lease) = engine.register_chat_session(id, "mistral-vibe", "/fixture", &home, &[], Permission::Yolo).unwrap().unwrap();
+            let session = engine.inner.lock().unwrap().sessions[&lease.slug].clone();
+            (session, lease)
+        };
+        let names = |session: &ActiveSession| -> Vec<String> {
+            session_tools(session).as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().into()).collect()
+        };
+
+        let (bot, _bot_lease) = open("bot:bot-test");
+        let mut expected: Vec<String> = crate::artifacts::tools::ALL.iter().map(|t| t.to_string()).collect();
+        expected.push("call_owner".into());
+        assert_eq!(names(&bot), expected);
+        let res = engine.call_tool_blocking(&bot, "call_owner", &json!({ "reason": "Raport gotowy" })).unwrap();
+        assert_eq!((&res["ringing"], &res["botId"]), (&json!(true), &json!("bot-test")));
+        for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).filter(|t| **t != "call_owner") {
+            assert!(engine.call_tool_blocking(&bot, tool, &json!({})).unwrap_err().contains("only provides artifacts"), "{tool}");
+        }
+
+        let (tile, _tile_lease) = open("seschat:p-mistral-vibe-1");
+        assert_eq!(names(&tile), crate::artifacts::tools::ALL);
+        assert!(engine.call_tool_blocking(&tile, "call_owner", &json!({})).is_err());
+
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(engine.call_tool_blocking(&bot, "call_owner", &json!({})).unwrap_err().contains("locked"));
     }
 
     #[test]

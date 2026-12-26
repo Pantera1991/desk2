@@ -1,4 +1,4 @@
-/** The pieces the card of a run and the reader of a report share. */
+/** The pieces of a run card. */
 import { useEffect, useState } from "react";
 import { CircleAlert, CircleCheck, CircleX, Copy, Check, FileText, Info, Lock, MessageSquare, SkipForward, TriangleAlert } from "lucide-react";
 import { caseText, type ReportCase } from "@desk2/protocol";
@@ -76,13 +76,13 @@ export function Case({ item, onDiscuss }: { item: ReportCase; onDiscuss?: (what:
   );
 }
 
-export function CaseGroup({ group, items, onDiscuss, anchor }: { group: Group; items: ReportCase[]; onDiscuss?: (what: string) => void; anchor?: boolean }) {
+export function CaseGroup({ group, items, onDiscuss }: { group: Group; items: ReportCase[]; onDiscuss?: (what: string) => void }) {
   const tr = useTr();
   if (!items.length) return null;
   const Sign = GROUP_ICONS[group];
   return (
     <section className="br-group" data-group={group}>
-      <h4 data-section={anchor ? group : undefined} tabIndex={anchor ? -1 : undefined}>
+      <h4>
         <Sign size={16} strokeWidth={1.75} aria-hidden="true" />
         <span>{tr(GROUP_NAMES[group])}</span>
         <span className="br-count">{items.length}</span>

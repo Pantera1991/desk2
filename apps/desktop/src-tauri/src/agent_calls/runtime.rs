@@ -740,6 +740,17 @@ fn follow_claude_reply(
                                 }
                                 return;
                             }
+                            crate::chat::ChatEvent::ClaudeQuota { status: crate::chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+                                fail_turn(
+                                    &a.waiter,
+                                    tr!(
+                                        "Skończył się limit konta Claude na komputerze.",
+                                        "The Claude account limit on the computer is used up."
+                                    )
+                                    .into(),
+                                );
+                                return;
+                            }
                             crate::chat::ChatEvent::Error { message } => {
                                 fail_turn(&a.waiter, message);
                                 return;

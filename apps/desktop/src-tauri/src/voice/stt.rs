@@ -164,6 +164,12 @@ enum Job {
     Warm(AppHandle),
     Dictation(DictJob),
     Transcript(TranscriptJob),
+    /// Synchronous one-shot recognition for live remote phone audio streams.
+    Raw {
+        app: AppHandle,
+        samples: Vec<f32>,
+        reply: mpsc::SyncSender<Result<String, String>>,
+    },
 }
 
 pub struct Stt {
@@ -236,6 +242,22 @@ impl Stt {
                                 tr_pending.store(false, Ordering::Release);
                             }
                         }
+                        Job::Raw { app, samples, reply } => {
+                            let res = if app.state::<crate::lock::Lock>().is_locked() {
+                                Err("Desk jest zablokowany".into())
+                            } else if let Err(e) = ensure_recognizer(&app, &mut recognizer) {
+                                Err(e)
+                            } else if let Some((_, engine)) = &mut recognizer {
+                                // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
+                                let audio = super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
+                                let raw = Recognizer::transcribe(engine, RATE, &audio);
+                                let text = raw.trim();
+                                Ok(if silence(text) { String::new() } else { text.to_string() })
+                            } else {
+                                Err("Brak modelu rozpoznawania mowy".into())
+                            };
+                            let _ = reply.send(res);
+                        }
                     }
                 }
             })
@@ -248,8 +270,31 @@ impl Stt {
     }
 
     /// Nothing happens when the model is in memory already.
-    pub(super) fn warm(&self, app: &AppHandle) {
+    pub(crate) fn warm(&self, app: &AppHandle) {
         let _ = self.queue.try_send(Job::Warm(app.clone()));
+    }
+
+    /// True when at least one local offline STT model (Whisper Turbo, legacy Whisper, or Parakeet) is installed.
+    pub(crate) fn has_local_model(app: &AppHandle) -> bool {
+        let whisper = app.state::<WhisperModel>();
+        let parakeet = app.state::<Model>();
+        whisper.turbo_installed() || whisper.legacy_small_paths().is_some() || parakeet.installed()
+    }
+
+    /// Runs local STT on 16 kHz mono `f32` PCM on the shared recognizer thread (reusing warm weights).
+    pub(crate) fn transcribe_pcm(&self, app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
+        if samples.is_empty() {
+            return Ok(String::new());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue
+            .try_send(Job::Raw { app: app.clone(), samples, reply: tx })
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "Kolejka rozpoznawania mowy jest pełna".to_string(),
+                mpsc::TrySendError::Disconnected(_) => "Rozpoznawanie mowy zakończyło pracę".to_string(),
+            })?;
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .map_err(|_| "Przekroczono czas rozpoznawania mowy".to_string())?
     }
 
     /// `spoken`: only at a pause and at the end, see `Pause`.
@@ -343,7 +388,7 @@ fn ensure_recognizer(
             let paths = whisper
                 .legacy_small_paths()
                 .ok_or_else(|| "Brak plików Whisper Small PL".to_string())?;
-            let engine = sherpa_whisper_paths(paths, "Whisper Small PL")?;
+            let engine = sherpa_whisper_paths(paths, "Whisper Small PL", WHISPER_REST)?;
             *current = Some((ActiveSttKind::WhisperSmall, ActiveRecognizer::Whisper(engine)));
             Ok(())
         }
@@ -371,12 +416,17 @@ fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
         )
         .into());
     }
-    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL")
+    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL", WHISPER_REST)
 }
+
+/// Silence after the words, in frames of 10 ms. Whisper learned on 30 s windows: with much less than this
+/// it does not notice the end of a short sentence and says it again and again.
+const WHISPER_REST: i32 = 1000;
 
 fn sherpa_whisper_paths(
     [encoder, decoder, tokens]: [String; 3],
     label: &str,
+    rest: i32,
 ) -> Result<WhisperRecognizer, String> {
     let threads = std::thread::available_parallelism()
         .map(|n| (n.get() as i32).clamp(4, 8))
@@ -386,7 +436,7 @@ fn sherpa_whisper_paths(
         decoder,
         tokens,
         language: "pl".into(),
-        tail_paddings: Some(150),
+        tail_paddings: Some(rest),
         provider: Some("cpu".into()),
         num_threads: Some(threads),
         ..Default::default()
@@ -949,6 +999,58 @@ mod tests {
             );
         }
         eprintln!("known before the key is let go, the same words: {same} of {}, memory {} MB", files.len(), memory());
+    }
+
+    /// What the model hears of a voice which came through a phone call, at a few volumes and with the noise of a room.
+    /// `CALL_WAVS`: a folder of 16 kHz mono WAV files, 44 bytes of header; `CALL_MODELS`: a Desk support folder with the models.
+    #[test]
+    #[ignore = "a trial by hand: needs downloaded models and WAV files"]
+    fn trial_voice_of_a_call() {
+        use super::super::{mic, vad};
+        use crate::remote_audio::{FRAME_SAMPLES, decode_adpcm_f32, encode_adpcm, f32_to_i16};
+        let support = std::path::PathBuf::from(std::env::var("CALL_MODELS").expect("CALL_MODELS"));
+        let mut engines = [
+            ("whisper", ActiveRecognizer::Whisper(sherpa_whisper(&WhisperModel::new(&support)).expect("whisper"))),
+            ("parakeet", ActiveRecognizer::Parakeet(sherpa(&Model::new(&support)).expect("parakeet"))),
+        ];
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("CALL_WAVS").expect("CALL_WAVS"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
+            .collect();
+        files.sort();
+        for path in &files {
+            let wav = std::fs::read(path).unwrap();
+            let said: Vec<f32> = wav[44..].chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect();
+            let peak = said.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+            for volume in [0.1f32, 0.03] {
+                let mut seed = 1u32;
+                let mut step = 0;
+                let quiet = std::iter::repeat_n(0.0, RATE as usize);
+                let room: Vec<f32> = quiet.clone().chain(said.iter().map(|s| s / peak * volume)).chain(quiet)
+                    .map(|s| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        s + (seed as f32 / u32::MAX as f32 - 0.5) * 0.004
+                    })
+                    .collect();
+                let heard: Vec<f32> = room.chunks_exact(FRAME_SAMPLES)
+                    .flat_map(|frame| decode_adpcm_f32(&encode_adpcm(&f32_to_i16(frame), &mut step)).unwrap())
+                    .collect();
+                let mut gate = vad::Vad::for_call(RATE);
+                let mut parts: Vec<Vec<f32>> = heard.chunks_exact(vad::N).filter_map(|b| gate.push(b.try_into().unwrap()).1).collect();
+                parts.extend(gate.finish());
+                for (i, part) in parts.iter().enumerate() {
+                    let audio = mic::with_rest(mic::prepare_stt_audio(part, RATE));
+                    for (name, engine) in &mut engines {
+                        let began = std::time::Instant::now();
+                        let text = engine.transcribe(RATE, &audio);
+                        let took = began.elapsed().as_millis();
+                        eprintln!("{}\tvolume {volume}\tpart {}/{}\t{:.1}s\t{name}\t{took} ms\t{text:?}",
+                            path.file_stem().unwrap().to_string_lossy(), i + 1, parts.len(), part.len() as f32 / RATE as f32);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

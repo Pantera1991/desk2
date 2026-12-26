@@ -757,8 +757,10 @@ export interface DiscoveredSkill {
   name: string;
   description: string;
   path: string;
-  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "grok-global" | "grok-project" | "custom";
+  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "grok-global" | "grok-project" | "desk-builtin" | "custom";
   projectPath: string | null;
+  /** The whole text of a skill that comes with Desk. */
+  content?: string;
   hasScripts: boolean;
   /** Target agents receiving this skill via transpiler/injector */
   syncedAgents: string[];
@@ -1174,8 +1176,46 @@ export type BotTrigger =
   | { kind: "gitPush"; branch: string | null }
   | { kind: "gitPr" }
   | { kind: "webhook"; path: string }
-  | { kind: "fileChange"; glob: string }
+  /** `glob` is relative to `folder`, and without one to the project. `added`: only files that come. `task`: what the bot does with them. */
+  | { kind: "fileChange"; glob: string; folder?: string; added?: boolean; task?: string }
   | { kind: "manual" };
+
+/** How things that happen wake a bot (automations/wakes.rs). Schedules do not ask here. */
+export interface BotWake {
+  pace: "now" | "hourly" | "daily";
+  /** Times a day; the rest waits for tomorrow. */
+  limit: number;
+  /** Collect in the night and wake the bot once in the morning. */
+  night: boolean;
+}
+
+export interface BotHappening {
+  key: string;
+  what: "added" | "changed" | "removed" | "push" | "pull" | "call";
+  /** A path in the folder, a branch or a number. */
+  name: string;
+  folder?: string;
+  atMs: number;
+}
+
+/** Why the bot sleeps although something may have happened. */
+export type BotHold = "ready" | "nothing" | "merging" | "night" | "limit" | "stopped" | "pace" | "working" | "own";
+
+/** How a bot sleeps now; only on a bot that things can wake. */
+export interface BotSleep {
+  hold: BotHold;
+  untilMs: number | null;
+  waiting: number;
+  /** Since when the oldest of them waits. */
+  sinceMs: number | null;
+  /** Today. */
+  woken: number;
+  /** Looks of today that found nothing for the agent. */
+  checks: number;
+  checkedMs: number;
+  /** `source`: "folder|<path>", "git", "github" or "webhook". */
+  trouble: { source: string; sinceMs: number; text: string } | null;
+}
 
 /** `call`: the bot calls and says the result. */
 export type BotReply = "inApp" | "notification" | "phonePush" | "email" | "call";
@@ -1215,6 +1255,7 @@ export interface BotSpec {
   remoteReport?: boolean;
   /** Runs per local day; null is unlimited */
   dailyLimit: number | null;
+  wake?: BotWake;
   paused: boolean;
 }
 
@@ -1223,6 +1264,7 @@ export interface Bot extends BotSpec {
   createdMs: number;
   /** Current live loopback webhook URL (no secret), when listening. */
   webhookUrl?: string | null;
+  wakes?: BotSleep;
 }
 
 export type BotRunStatus = "running" | "ok" | "failed" | "skipped";
@@ -1238,6 +1280,8 @@ export interface BotRun {
   summary: string;
   /** A schedule that fired late: when it was due, and whether the Mac slept (false: Desk was not running). */
   late?: { dueMs: number; asleep: boolean };
+  /** What had happened, for a run that this has woken. `night`: it had waited for the morning. */
+  woke?: { by: BotHappening[]; night?: boolean };
 }
 
 export interface BotTemplate {
@@ -1997,6 +2041,8 @@ export type RemoteRequest =
   | { type: "callSay"; callId: string; text: string }
   /** Live progress (what the agent is doing and partial reply text) during an active turn. */
   | { type: "callProgress"; callId: string }
+  /** Upgrades the stream to full-duplex encrypted binary call audio (IMA ADPCM 16 kHz mono + Reverb-TTS). */
+  | { type: "callAudio"; callId: string; codec: "adpcm"; sampleRate: 16000 }
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
   /** Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it). */
@@ -2025,6 +2071,7 @@ export type RemoteResponse =
   | { type: "callStarted"; callId: string; project: string | null; greeting: string | null; can?: string[] }
   | { type: "callReply"; callId: string; text: string }
   | { type: "callProgress"; callId: string; activity?: string | null; text?: string | null }
+  | { type: "callAudioReady"; codec: string; sampleRate: number; voice: string }
   | { type: "callEnded" }
   | { type: "pendingCalls"; calls: RemotePendingCall[] }
   | { type: "error"; code: string; message: string };

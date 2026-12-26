@@ -1,0 +1,18 @@
+# A probe, not a part of Desk: does a real browser extension work in the web view that Desk uses?
+# The versions are those of apps/desktop/src-tauri/Cargo.lock, so the answer holds for Desk.
+[package]
+name = "desk-web-extension-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wry = "=0.57.1"
+tao = "=0.37.2"
+objc2 = "=0.6.5"
+objc2-app-kit = "=0.3.2"
+objc2-foundation = "=0.3.2"
+objc2-web-kit = "=0.3.2"
+block2 = "=0.6.2"

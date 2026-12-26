@@ -8,21 +8,21 @@ mod diarize;
 mod mic;
 pub mod native_dictate;
 mod reverb_download;
-mod reverb_session;
+pub(crate) mod reverb_session;
 pub mod model;
-mod playback;
+pub(crate) mod playback;
 pub mod shortcuts;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[cfg(any(target_os = "macos", test))]
 mod quick_key;
-mod stt;
+pub(crate) mod stt;
 mod tools;
 mod system_audio;
 pub mod transcription;
 pub(crate) mod transcription_agent;
 mod transcription_flow;
 pub mod tts;
-mod vad;
+pub(crate) mod vad;
 mod wake;
 
 use model::{Model, WhisperModel};

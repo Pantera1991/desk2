@@ -623,6 +623,9 @@ fn run_pty_voice(
     stop: Arc<AtomicBool>,
     input_rx: mpsc::Receiver<String>,
 ) -> Result<(), String> {
+    if super::mic::is_denied() {
+        return Err("Brak dostępu do mikrofonu. Włącz go w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon.".into());
+    }
     let pty_system = native_pty_system();
     let pair = pty_system
         .openpty(PtySize {
@@ -1148,8 +1151,19 @@ fn run_pty_voice(
             let _ = child.wait();
             return Err(err);
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            break;
+        if let Ok(Some(status)) = child.try_wait() {
+            let err = fatal_error
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+                .unwrap_or_else(|| {
+                    if status.success() {
+                        "Proces głosowy zakończył pracę.".into()
+                    } else {
+                        format!("Proces głosowy przerwał pracę (kod {}).", status.exit_code())
+                    }
+                });
+            return Err(err);
         }
         if kind == PtyVoiceKind::Claude {
             let now = std::time::Instant::now();
@@ -1160,7 +1174,7 @@ fn run_pty_voice(
                 claude_was_speaking = true;
             } else if claude_was_speaking {
                 claude_was_speaking = false;
-                claude_resume_mic_at = Some(now + Duration::from_millis(260));
+                claude_resume_mic_at = Some(now + Duration::from_millis(450));
                 if !claude_muted {
                     emit_live(
                         &app,
@@ -1200,8 +1214,22 @@ fn run_pty_voice(
                         }),
                     );
                     if let Some(tts) = app.try_state::<super::tts::Tts>() {
-                        let _ = tts.speak_with_preference(&app, reply, true);
-                        claude_was_speaking = true;
+                        match tts.speak_with_preference(&app, reply, true) {
+                            Ok(()) => {
+                                claude_was_speaking = true;
+                            }
+                            Err(err) => {
+                                emit_live(
+                                    &app,
+                                    json!({
+                                        "kind": "status",
+                                        "engine": engine_name,
+                                        "mode": "muted",
+                                        "text": format!("Nie udało się przeczytać odpowiedzi: {err}"),
+                                    }),
+                                );
+                            }
+                        }
                     }
                 }
             }
