@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Przeglądarka: rozszerzenia</title>
+<style>
+:root{--stage:#0A0A0B;--canvas:#0E0E10;--elevated:#17171A;--elevated-2:#1E1E22;--hairline:rgba(255,255,255,.07);--hairline-strong:rgba(255,255,255,.12);--fg:#ECECEE;--fg-muted:#A1A1AA;--fg-subtle:#71717A;--accent:#8EA3C4;--accent-soft:rgba(142,163,196,.12);--accent-line:rgba(142,163,196,.32);--emerald:#5BB98C;--amber:#D6A54A;--rose:#E07A76;--cta-bg:#ECECEE;--cta-fg:#0A0A0B;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--stage);color:var(--fg);font:400 13px/1.45 Inter,-apple-system,system-ui,sans-serif}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:32px 28px;padding:28px;max-width:1640px;margin:auto}
+section{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cap{color:var(--fg-muted);margin:0;min-height:56px}
+.cap b{color:var(--fg);font-weight:600;display:block;font-size:14px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.pane{position:relative;display:flex;flex-direction:column;height:640px;border:1px solid var(--hairline-strong);border-radius:12px;overflow:hidden;background:var(--canvas)}
+.bar{display:flex;align-items:center;gap:2px;height:46px;padding:0 8px;border-bottom:1px solid var(--hairline);flex:none}
+.ib{width:28px;height:28px;display:inline-grid;place-items:center;border-radius:8px;color:var(--fg-muted);flex:none;padding:0}
+.ib[aria-expanded="true"]{background:var(--elevated-2);color:var(--fg)}
+.addr{flex:1;min-width:0;margin:0 6px;height:30px;padding:0 12px;border-radius:99px;border:1px solid var(--hairline-strong);background:var(--elevated);font-size:12px;line-height:28px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.face{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:600;color:#0E0E10;background:#8EA3C4}
+.app{width:30px;height:30px;border-radius:8px;display:inline-grid;place-items:center;flex:none;background:#2A3950;color:#A9C4EE}
+.app svg{width:17px;height:17px}
+.app.g{background:#2B3A31;color:#9CCBAE}
+.app.o{background:#3B3122;color:#DDBB83}
+.bar .app{width:20px;height:20px;border-radius:6px}
+.bar .app svg{width:12px;height:12px}
+.body{flex:1;min-height:0;overflow:auto;padding:16px}
+.card{border:1px solid var(--hairline);background:var(--elevated);border-radius:16px;padding:20px 16px;display:flex;flex-direction:column;gap:12px}
+h3{margin:0;font-size:14px;font-weight:600}
+h4{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--fg-muted)}
+p{margin:0}
+.m{color:var(--fg-muted);font-size:12px}
+.head{display:flex;flex-direction:column;gap:2px}
+.rows{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border-radius:10px;border:1px solid var(--hairline);background:var(--canvas)}
+.row>div{flex:1;min-width:0}
+.row strong{display:block;font-weight:600}
+.row small{display:block;font-size:12px;color:var(--fg-muted)}
+.row[data-open]{border-color:rgba(142,163,196,.5);flex-wrap:wrap}
+.row .more{flex-basis:100%;display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--hairline);padding:10px 0 4px}
+.pri,.gho,.del{font-size:12px;border-radius:6px;min-height:28px;padding:4px 12px;flex:none}
+.pri{background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
+.gho{border:1px solid var(--hairline-strong);color:var(--fg)}
+.del{border:1px solid color-mix(in srgb,var(--rose) 45%,transparent);color:var(--rose)}
+.line{height:1px;background:var(--hairline)}
+.act{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;text-align:left;width:100%}
+.act svg{color:var(--fg-muted)}
+.sw{width:36px;height:20px;border-radius:99px;border:1px solid var(--hairline-strong);background:var(--elevated-2);position:relative;flex:none;padding:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--fg-subtle)}
+.sw[aria-checked="true"]{background:color-mix(in srgb,var(--emerald) 24%,transparent);border-color:color-mix(in srgb,var(--emerald) 50%,transparent)}
+.sw[aria-checked="true"]::after{left:18px;background:var(--emerald)}
+.between{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.end{display:flex;gap:8px;justify-content:flex-end}
+.can{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.can li{display:flex;gap:10px}
+.can svg{color:var(--fg-muted);margin-top:2px}
+.can b{display:block;font-weight:500}
+.opt{display:flex;gap:10px;padding:10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas)}
+.opt[data-on]{border-color:rgba(142,163,196,.5)}
+.opt i{width:16px;height:16px;border-radius:50%;border:1px solid var(--fg-subtle);flex:none;margin-top:1px}
+.opt[data-on] i{border:5px solid var(--accent)}
+.opt b{display:block;font-weight:500}
+.ok{color:var(--emerald)}.bad{color:var(--rose)!important}
+.page{background:#F6F6F4;color:#1B1B1B;padding:44px 28px;font-size:14px}
+.page h2{margin:0 0 20px;font-size:22px}
+.page label{display:block;margin:0 0 4px;font-size:12px;color:#55555F}
+.page .in{height:38px;border:1px solid #C9C9CE;border-radius:8px;background:#fff;padding:8px 12px;margin-bottom:14px}
+.page .go{display:inline-block;background:#1B1B1B;color:#fff;border-radius:8px;padding:9px 18px}
+.pop{position:absolute;top:50px;right:78px;width:286px;border:1px solid var(--hairline-strong);border-radius:14px;background:#101A2B;box-shadow:0 18px 50px rgba(0,0,0,.5);overflow:hidden;color:#EAF0FA}
+.pop header{padding:12px 14px;font-weight:600;font-size:15px;border-bottom:1px solid #26344B}
+.pop .in{margin:12px 14px 4px;padding:7px 10px;border:1px solid #3A4A64;border-radius:9px;color:#9AA9C0;font-size:12px}
+.pop h4{margin:12px 14px 6px;color:#EAF0FA}
+.pop .it{margin:0 14px 14px;padding:9px 10px;border:1px solid #2E3D56;border-radius:9px;display:flex;align-items:center;gap:8px}
+.pop .it div{flex:1;min-width:0}
+.pop .it small{display:block;color:#9AA9C0}
+.pop .it button{background:#6CACFF;color:#0A1526;font-weight:600;font-size:12px;border-radius:99px;padding:4px 11px}
+.old{align-items:flex-start}
+.old .app{width:44px;height:44px;border-radius:12px;background:var(--elevated-2);color:var(--amber)}
+.old .app svg{width:22px;height:22px}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+<symbol id="b" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+<symbol id="f" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+<symbol id="r" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
+<symbol id="p" viewBox="0 0 24 24"><path d="M15.4 4.6a2.4 2.4 0 0 0-4.8 0V6H7a1 1 0 0 0-1 1v3.6H4.6a2.4 2.4 0 0 0 0 4.8H6V20a1 1 0 0 0 1 1h4v-1.4a2.4 2.4 0 0 1 4.8 0V21H19a1 1 0 0 0 1-1v-4h-1.400a2.400 2.400 0 0 1 0-4.800H20V7a1 1 0 0 0-1-1h-3.600z"/></symbol>
+<symbol id="s" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.500 3 8 7 10 4-2 7-5.500 7-10V6z"/></symbol>
+<symbol id="k" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="d" viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h4l2 3h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="e" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="t" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/></symbol>
+<symbol id="h" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></symbol>
+<symbol id="o" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="u" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+</svg>
+<main>
+
+<section>
+<p class="cap"><b>1. Nowy przycisk na pasku: Rozszerzenia</b>Gdy na Macu nie ma jeszcze żadnego, Desk mówi, skąd je wziąć.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="card">
+<div class="head"><h3>Rozszerzenia</h3><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
+<div class="rows"><div class="row"><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Hasła. Nie ma go jeszcze na tym Macu.</small></div><button class="pri">Pokaż w App Store</button></div></div>
+<p class="m">Po instalacji rozszerzenie pojawi się tutaj samo. Nie trzeba włączać go w Safari.</p>
+<div class="line"></div>
+<button class="act"><svg><use href="#d"/></svg>Wczytaj z folderu…</button>
+</div></div></div>
+</section>
+
+<section>
+<p class="cap"><b>2. Znalezione na tym Macu</b>Po instalacji z App Store wystarczy „Dodaj”. Nic nie włącza się samo.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="card">
+<div class="head"><h3>Rozszerzenia</h3><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
+<h4>Znalezione na tym Macu</h4>
+<div class="rows">
+<div class="row"><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Hasła · Bitwarden Inc</small></div><button class="pri">Dodaj</button></div>
+<div class="row"><span class="app g"><svg><use href="#k"/></svg></span><div><strong>Bez reklam</strong><small>Blokowanie reklam · Przykład sp. z o.o.</small></div><button class="pri">Dodaj</button></div>
+</div>
+<div class="line"></div>
+<button class="act"><svg><use href="#d"/></svg>Wczytaj z folderu…</button>
+</div></div></div>
+</section>
+
+<section>
+<p class="cap"><b>3. Prośba o zgodę</b>Przed dodaniem widać, co rozszerzenie będzie mogło robić i kto je zrobił.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="card">
+<div class="between" style="justify-content:flex-start"><span class="app"><svg><use href="#s"/></svg></span><div class="head"><h3>Dodać Bitwarden?</h3><p class="m">Bitwarden Inc · <span class="ok">podpis sprawdzony</span></p></div></div>
+<h4>Będzie mogło</h4>
+<ul class="can">
+<li><svg><use href="#e"/></svg><div><b>Czytać i zmieniać strony</b><span class="m">Bez tego nie wpisze hasła. Widzi też to, co wpisujesz.</span></div></li>
+<li><svg><use href="#t"/></svg><div><b>Widzieć adresy otwartych kart</b><span class="m">Tylko w przeglądarce Deska.</span></div></li>
+<li><svg><use href="#h"/></svg><div><b>Zapisywać swoje dane na tym Macu</b><span class="m">Desk ich nie czyta i nie wysyła na telefon.</span></div></li>
+</ul>
+<h4>Gdzie ma działać</h4>
+<div class="rows">
+<div class="opt" data-on><i></i><div><b>Na wszystkich stronach</b><span class="m">Najwygodniej dla haseł.</span></div></div>
+<div class="opt"><i></i><div><b>Pytaj przy każdej nowej stronie</b><span class="m">Desk zapyta, gdy rozszerzenie będzie chciało wejść na stronę.</span></div></div>
+</div>
+<div class="end"><button class="gho">Anuluj</button><button class="pri">Dodaj rozszerzenie</button></div>
+</div></div></div>
+</section>
+
+<section>
+<p class="cap"><b>4. Ikona na pasku i okienko rozszerzenia</b>Klik w ikonę otwiera prawdziwe okienko Bitwardena. „Uzupełnij” wpisuje login i hasło na stronie.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Bitwarden" aria-expanded="true"><span class="app"><svg><use href="#s"/></svg></span></button><button class="ib" aria-label="Rozszerzenia"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body page"><h2>Zaloguj się</h2><label>E-mail</label><div class="in">jan@example.com</div><label>Hasło</label><div class="in">••••••••••••</div><span class="go">Zaloguj</span></div>
+<div class="pop" style="top:300px;right:16px"><header>Sejf</header><div class="in">Szukaj</div><h4>Sugestie autouzupełniania</h4><div class="it"><div>Sklep<small>jan@example.com</small></div><button>Uzupełnij</button></div></div>
+</div>
+<p class="m">Okienko rysuje samo rozszerzenie i otwiera się pod ikoną. Tu jest niżej, żeby było widać wypełnione pola.</p>
+</section>
+
+<section>
+<p class="cap"><b>5. Lista: włączanie, usuwanie, błąd</b>Wyłączone rozszerzenie znika ze stron i z paska, a jego dane zostają.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Bitwarden"><span class="app"><svg><use href="#s"/></svg></span></button><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="card">
+<div class="head"><h3>Rozszerzenia</h3><p class="m">Aktualizuje je App Store razem z aplikacją.</p></div>
+<div class="rows">
+<div class="row" data-open><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Włączone na wszystkich stronach</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Bitwarden"></button>
+<div class="more">
+<div class="between"><span>Ikona na pasku</span><button class="sw" role="switch" aria-checked="true" aria-label="Ikona na pasku"></button></div>
+<div class="between"><div>Strony otwarte przez agentów<p class="m">Agent może przeczytać hasło, które wpiszesz na jego stronie.</p></div><button class="sw" role="switch" aria-checked="false" aria-label="Strony otwarte przez agentów"></button></div>
+<div class="line"></div>
+<p><b>Usunąć Bitwarden z Deska?</b><br><span class="m">Desk zapomni też jego dane i logowanie. Sejf i aplikacja zostają.</span></p>
+<div class="end"><button class="gho">Zostaw</button><button class="del">Usuń</button></div>
+</div></div>
+<div class="row"><span class="app g"><svg><use href="#k"/></svg></span><div><strong>Bez reklam</strong><small>Wyłączone</small></div><button class="sw" role="switch" aria-checked="false" aria-label="Bez reklam"></button></div>
+<div class="row"><span class="app o"><svg><use href="#d"/></svg></span><div><strong>Notatnik</strong><small class="bad">Nie wczytało się: brakuje pliku manifest.json</small></div><button class="gho">Spróbuj ponownie</button></div>
+</div>
+<button class="act"><svg><use href="#d"/></svg>Wczytaj z folderu…</button>
+</div></div></div>
+</section>
+
+<section>
+<p class="cap"><b>6. Ten macOS jest za stary</b>Przycisk na pasku zostaje, żeby było wiadomo, czego brakuje. Reszta przeglądarki działa jak dotąd.</p>
+<div class="pane">
+<div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="card old">
+<span class="app"><svg><use href="#p"/></svg></span>
+<div class="head"><h3>Rozszerzenia wymagają macOS 15.4</h3><p class="m">Ten Mac ma macOS 14.7. Po uaktualnieniu systemu rozszerzenia pojawią się tutaj.</p></div>
+<button class="pri">Otwórz uaktualnienia systemu</button>
+<div class="line" style="width:100%"></div>
+<p class="m">Do tego czasu możesz zalogować się na stronie w oknie Chrome, tak jak dziś.</p>
+<button class="act"><svg><use href="#o"/></svg>Zaloguj się na tej stronie w oknie Chrome</button>
+</div></div></div>
+</section>
+
+</main>
+</body>
+</html>
