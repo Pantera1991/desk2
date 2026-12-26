@@ -7,6 +7,8 @@
 //! Codec: self-contained 20 ms IMA ADPCM frames at 16 kHz mono (164 B / 20 ms = 65.6 kbps,
 //! 4x smaller than raw 16-bit PCM). Audio is never written to persistent storage or logged.
 
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
+mod cut_in;
 mod speech;
 mod talk;
 #[cfg(all(test, feature = "voice"))]
@@ -283,27 +285,6 @@ fn send_event(tx: &mpsc::Sender<OutFrame>, value: serde_json::Value) {
     let _ = tx.try_send(OutFrame { tag: TAG_EVENT, payload });
 }
 
-/// Elevated barge-in detector used ONLY on AEC-cleaned phone uplink while Desk is streaming TTS.
-fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8) -> bool {
-    const GRACE: Duration = Duration::from_millis(350);
-    const RMS_THR: f32 = 0.045;
-    const MIN_BLOCKS: u8 = 4;
-    if speaking_for < GRACE || !rms.is_finite() || rms < RMS_THR {
-        *hot_blocks = 0;
-        return false;
-    }
-    *hot_blocks = hot_blocks.saturating_add(1);
-    if *hot_blocks >= MIN_BLOCKS {
-        *hot_blocks = 0;
-        true
-    } else {
-        false
-    }
-}
-
-/// Blocks of 64 ms kept while Desk speaks: the start of the words which interrupt it.
-const BARGE_IN_BLOCKS: usize = 7;
-
 /// Extracts complete sentences for streaming TTS while `call_say` is still generating.
 fn completed_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -354,7 +335,6 @@ pub async fn serve_stream<R, W>(
     let mut limiter = RateLimiter::new();
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
     let mut muted = false;
-    let mut barge_hot: u8 = 0;
     let mut last_rx = Instant::now();
     let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
@@ -362,7 +342,10 @@ pub async fn serve_stream<R, W>(
     #[cfg(feature = "voice")]
     let mut vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
     #[cfg(feature = "voice")]
-    let mut before_barge_in: std::collections::VecDeque<[f32; crate::voice::vad::N]> = std::collections::VecDeque::new();
+    let mut ear = cut_in::CutIn::new();
+    // The sentence now being said began while Desk talked, and was so much like Desk.
+    #[cfg(feature = "voice")]
+    let mut over_desk: Option<f32> = None;
 
     'outer: loop {
         if started_at.elapsed() >= MAX_STREAM_DURATION
@@ -430,7 +413,6 @@ pub async fn serve_stream<R, W>(
                             let _ = out_tx.try_send(OutFrame { tag: TAG_PONG, payload: payload.to_vec() });
                         }
                         TAG_BARGE_IN => {
-                            barge_hot = 0;
                             talk.quiet();
                             send_event(&out_tx, json!({ "kind": "barge_in" }));
                         }
@@ -438,9 +420,9 @@ pub async fn serve_stream<R, W>(
                             muted = payload[0] == 1;
                             if muted {
                                 pcm_accum.clear();
-                                barge_hot = 0;
                                 #[cfg(feature = "voice")]
                                 {
+                                    ear.pause();
                                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                                     talk.voice.hear(false);
                                 }
@@ -460,39 +442,38 @@ pub async fn serve_stream<R, W>(
                                 block.copy_from_slice(&pcm_accum[..crate::voice::vad::N]);
                                 pcm_accum.drain(..crate::voice::vad::N);
 
-                                if let Some(speaking_for) = talk.voice.sounding() {
+                                if let Some(desk) = talk.heard_nobody() {
+                                    ear.nobody(desk);
+                                }
+                                if let Some(found) = talk.voice.listen_over(&mut ear, &block) {
                                     if vad.hearing() {
                                         // A noise that lasted too long for Desk to wait: it listens for a new one.
                                         vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+                                        ear.stays();
                                         talk.voice.hear(false);
-                                    }
-                                    if before_barge_in.len() == BARGE_IN_BLOCKS {
-                                        before_barge_in.pop_front();
-                                    }
-                                    before_barge_in.push_back(block);
-                                    let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len() as f32).sqrt();
-                                    if should_remote_barge_in(speaking_for, rms, &mut barge_hot) {
-                                        for block in before_barge_in.drain(..) {
-                                            let _ = vad.push(block);
-                                        }
+                                    } else if let Some(found) = found {
+                                        eprintln!("call: someone talks while Desk does ({found})");
+                                        vad.begin(ear.take(), cut_in::LOUD);
+                                        over_desk = Some(found.alike);
                                         // Quiet at once. Whether the answer ends here, its words decide.
-                                        talk.voice.hear(vad.hearing());
+                                        talk.voice.hear(true);
                                     }
                                     continue;
                                 }
-                                barge_hot = 0;
-                                // The last two blocks came after the voice of Desk ended: an answer may have begun there.
-                                let after_voice = before_barge_in.len().saturating_sub(2);
-                                for block in before_barge_in.drain(..).skip(after_voice) {
+                                ear.quiet(&block);
+                                for block in ear.rest() {
                                     let _ = vad.push(block);
                                 }
                                 let (_lvl, finished) = vad.push(block);
-                                if let Some(sentence) = finished {
+                                if let Some(audio) = finished {
                                     talk.voice.recognizing();
-                                    if sentences.try_send(sentence).is_err() {
+                                    if sentences.try_send(talk::Sentence { audio, over_desk }).is_err() {
                                         talk.voice.recognized();
                                         talk.cannot_hear();
                                     }
+                                }
+                                if !vad.hearing() {
+                                    over_desk = None;
                                 }
                                 talk.voice.hear(vad.hearing());
                             }
@@ -598,19 +579,6 @@ mod tests {
             }
         }
         assert!(allowed <= MAX_FRAMES_BURST as usize + 1 && allowed > 0);
-    }
-
-    #[test]
-    fn remote_barge_in_ignores_grace_and_echo_tail_and_triggers_on_user_voice() {
-        let mut hot = 0;
-        assert!(!should_remote_barge_in(Duration::from_millis(100), 0.2, &mut hot));
-        assert!(!should_remote_barge_in(Duration::from_millis(500), 0.02, &mut hot));
-        assert_eq!(hot, 0);
-        for _ in 0..3 {
-            assert!(!should_remote_barge_in(Duration::from_millis(500), 0.08, &mut hot));
-        }
-        assert!(should_remote_barge_in(Duration::from_millis(500), 0.08, &mut hot));
-        assert_eq!(hot, 0);
     }
 
     struct FakeAudioBridge {

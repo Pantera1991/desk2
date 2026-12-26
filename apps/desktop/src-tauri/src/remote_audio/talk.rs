@@ -7,6 +7,7 @@ use super::speech::Voice;
 use super::{FRAME_SAMPLES, OutFrame, completed_sentences, f32_to_i16, send_event};
 use crate::remote::{Added, Core, added_words};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc as channel};
 use std::time::Duration;
@@ -14,6 +15,16 @@ use tokio::sync::mpsc;
 
 /// Sentences that may wait to be recognized. There are more only when recognition stands still.
 const WAITING_SENTENCES: usize = 8;
+
+/// Something said, before it is known what.
+pub(super) struct Sentence {
+    pub audio: Vec<f32>,
+    /// It began while Desk talked, and its sound was so much like Desk's own (1 at most).
+    pub over_desk: Option<f32>,
+}
+
+/// So many of the last texts are compared with what the phone sends back.
+const TEXTS_READ: usize = 3;
 
 pub(super) struct Talk {
     core: Arc<Core>,
@@ -24,6 +35,10 @@ pub(super) struct Talk {
     pub voice: Voice,
     work: Mutex<Work>,
     changed: Condvar,
+    /// The words of the last texts read out.
+    read: Mutex<VecDeque<Vec<String>>>,
+    /// The last one who seemed to interrupt was Desk itself (true), or there were no words.
+    heard_nobody: Mutex<Option<bool>>,
 }
 
 #[derive(Default)]
@@ -92,7 +107,7 @@ enum Told {
 impl Talk {
     pub fn new(core: Arc<Core>, peer: String, call_id: String, epoch: u64, out: mpsc::Sender<OutFrame>) -> Arc<Self> {
         let voice = Voice::new(out.clone());
-        Arc::new(Self { core, peer, call_id, epoch, out, voice, work: Mutex::default(), changed: Condvar::new() })
+        Arc::new(Self { core, peer, call_id, epoch, out, voice, work: Mutex::default(), changed: Condvar::new(), read: Mutex::default(), heard_nobody: Mutex::default() })
     }
 
     /// The call is still this phone's, and Desk is not locked. Asks the bridge, so it is never called under a lock.
@@ -101,8 +116,8 @@ impl Talk {
     }
 
     /// The thread that listens. It ends when the sender is dropped.
-    pub fn listen(self: &Arc<Self>) -> channel::SyncSender<Vec<f32>> {
-        let (tx, rx) = channel::sync_channel::<Vec<f32>>(WAITING_SENTENCES);
+    pub fn listen(self: &Arc<Self>) -> channel::SyncSender<Sentence> {
+        let (tx, rx) = channel::sync_channel::<Sentence>(WAITING_SENTENCES);
         let talk = self.clone();
         std::thread::spawn(move || {
             while let Ok(sentence) = rx.recv() {
@@ -140,11 +155,21 @@ impl Talk {
         send_event(&self.out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
     }
 
-    fn hear(self: &Arc<Self>, sentence: Vec<f32>) {
+    /// Once after each time.
+    #[cfg_attr(not(feature = "voice"), allow(dead_code))]
+    pub fn heard_nobody(&self) -> Option<bool> {
+        self.heard_nobody.lock().unwrap().take()
+    }
+
+    fn hear(self: &Arc<Self>, sentence: Sentence) {
         if !self.allowed() {
             return;
         }
-        match self.core.bridge().call_audio_transcribe(sentence) {
+        match self.core.bridge().call_audio_transcribe(sentence.audio) {
+            // Then the voice goes on, as after any other noise.
+            Ok(text) if sentence.over_desk.is_some_and(|alike| !has_words(&text) || is_own(&text, alike, &self.read.lock().unwrap())) => {
+                *self.heard_nobody.lock().unwrap() = Some(has_words(&text));
+            }
             Ok(text) if has_words(&text) && self.allowed() => self.words(text.trim()),
             Ok(_) => {}
             Err(_) => self.cannot_hear(),
@@ -363,6 +388,13 @@ impl Talk {
         if !alive() {
             return Ok(());
         }
+        {
+            let mut read = self.read.lock().unwrap();
+            if read.len() == TEXTS_READ {
+                read.pop_front();
+            }
+            read.push_back(plain_words(text));
+        }
         let mut rest: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
         let result = self.core.bridge().call_audio_synthesize(text, &alive, &mut |samples| {
             rest.extend_from_slice(&f32_to_i16(samples));
@@ -388,6 +420,15 @@ fn plain_words(text: &str) -> Vec<String> {
 /// Recognition of a noise gives nothing, or only punctuation.
 fn has_words(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
+}
+
+/// Desk's own words, back from the phone. A person can repeat them too, so the sound has to be like Desk as well, and one
+/// or two words need more of that. "Stop" is never Desk.
+fn is_own(text: &str, alike: f32, read: &VecDeque<Vec<String>>) -> bool {
+    let words = plain_words(text);
+    let read: Vec<&String> = read.iter().flatten().collect();
+    let alike = alike >= if words.len() < 3 { 0.8 } else { 0.7 };
+    alike && !is_stop(text) && !words.is_empty() && read.windows(words.len()).any(|part| part.iter().copied().eq(words.iter()))
 }
 
 /// A sound people make while they listen or clear their throat.
@@ -427,6 +468,16 @@ mod tests {
         for words in ["Stop the server.", "Anuluj zamówienie z wczoraj.", "Przestań używać tabel i pisz krócej.", "Nie przerywaj.", "No.", "Proszę."] {
             assert!(!is_stop(words), "{words}");
         }
+    }
+
+    #[test]
+    fn only_what_also_sounds_like_desk_is_its_own_voice() {
+        let read = VecDeque::from([plain_words("Testy przeszły."), plain_words("Mam zacząć od opisu, czy od poprawki? Zatrzymaj albo popraw.")]);
+        assert!(is_own("Zacząć od opisu.", 0.9, &read));
+        assert!(is_own("przeszły, mam zacząć", 0.8, &read), "also over the end of a text");
+        assert!(!is_own("Zacząć od opisu.", 0.6, &read), "a person who picks one of the two");
+        assert!(is_own("Od poprawki.", 0.9, &read) && !is_own("Od poprawki.", 0.75, &read));
+        assert!(!is_own("Zacząć od testów.", 0.9, &read) && !is_own("Zatrzymaj.", 0.9, &read) && !is_own("", 0.9, &read));
     }
 
     #[test]

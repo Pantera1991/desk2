@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
 
-/// So many frames are out half a second after Desk began to speak: from then on it can be interrupted.
+/// So many frames are out half a second after Desk began to speak: from then on it can be interrupted, also in a new call.
 const SPEAKING: usize = 70;
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -26,8 +26,9 @@ struct Agent {
     added: Mutex<Vec<String>>,
     stops: AtomicUsize,
     spoken: Mutex<Vec<String>>,
-    /// Frames of 20 ms in every text that is read.
+    /// Frames of 20 ms in every text that is read, or the sound itself.
     frames: AtomicUsize,
+    sound: Mutex<Vec<f32>>,
     locked: AtomicBool,
 }
 
@@ -96,6 +97,10 @@ impl crate::remote::Bridge for Agent {
     /// Every frame carries its number, so a gap or a repetition can be seen.
     fn call_audio_synthesize(&self, text: &str, alive: &(dyn Fn() -> bool + Sync), on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>) -> Result<(), String> {
         self.spoken.lock().unwrap().push(text.into());
+        let sound = self.sound.lock().unwrap().clone();
+        if !sound.is_empty() {
+            return sound.chunks(FRAME_SAMPLES).take_while(|_| alive()).try_for_each(on_pcm);
+        }
         for number in 1..=self.frames.load(Ordering::Acquire).max(5) {
             if !alive() {
                 break;
@@ -111,6 +116,9 @@ struct Seen {
     events: Vec<serde_json::Value>,
     /// Generation and number of every frame of voice; 0 is the silence that empties the buffer.
     voice: Vec<(u32, i16)>,
+    /// What the phone still has to play, and when Desk went quiet.
+    buffer: VecDeque<Vec<f32>>,
+    hushed: Option<Instant>,
     closed: bool,
 }
 
@@ -158,7 +166,15 @@ impl Phone {
             let mut seen = seen.lock().unwrap();
             match raw[0] {
                 TAG_EVENT => seen.events.push(serde_json::from_slice(&raw[1..]).unwrap()),
-                TAG_AUDIO_DOWN => seen.voice.push((u32::from_be_bytes(raw[1..5].try_into().unwrap()), i16::from_le_bytes(raw[9..11].try_into().unwrap()))),
+                TAG_AUDIO_DOWN => {
+                    let generation = u32::from_be_bytes(raw[1..5].try_into().unwrap());
+                    if seen.voice.last().is_some_and(|(last, _)| *last != generation) {
+                        seen.buffer.clear();
+                        seen.hushed = Some(Instant::now());
+                    }
+                    seen.voice.push((generation, i16::from_le_bytes(raw[9..11].try_into().unwrap())));
+                    seen.buffer.push_back(decode_adpcm_f32(&raw[9..]).unwrap());
+                }
                 _ => {}
             }
         }
@@ -301,6 +317,88 @@ async fn a_cough_quiets_desk_and_words_end_its_answer() {
     let seen = phone.seen.lock().unwrap();
     assert_eq!((seen.count("barge_in"), agent.asked()[2].as_str()), (1, "A jutro?"));
     assert!(seen.voice.last().unwrap().1 < 200, "the interrupted answer does not go on");
+}
+
+/// Far below what was needed once, and with gaps between the syllables: two frames of silence after every four.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quiet_voice_with_gaps_interrupts_desk_and_a_knock_does_not() {
+    let mut phone = Phone::call().await;
+    let agent = phone.agent.clone();
+    agent.frames.store(300, Ordering::Release);
+    phone.ask("Opowiedz.").await;
+    agent.answer("Długa odpowiedź.");
+    phone.until("Desk speaks", |seen| seen.voice.len() > SPEAKING).await;
+    phone.sound(26, 0.0).await;
+    phone.sound(3, 14_000.0).await;
+    phone.sound(20, 0.0).await;
+    assert!(phone.seen.lock().unwrap().voice.iter().all(|(_, number)| *number != 0), "a knock");
+    agent.words.lock().unwrap().push_back("A jutro?");
+    for _ in 0..5 {
+        phone.sound(4, 700.0).await;
+        phone.sound(2, 0.0).await;
+    }
+    phone.until("Desk is quiet before the words end", |seen| seen.voice.last().unwrap().1 == 0).await;
+    phone.sound(50, 0.0).await;
+    Phone::wait("the words reach the agent", || agent.asked().len() == 2).await;
+    assert_eq!((agent.asked()[1].as_str(), phone.seen.lock().unwrap().count("barge_in")), ("A jutro?", 1));
+}
+
+/// The phone plays Desk aloud in real time and sends a part of it back, 100 ms later. After six seconds a person talks, or
+/// more of Desk comes back. The call, and how long it took then until Desk went quiet.
+async fn aloud(back: f32, later: f32, person: f32, recognized_as: &'static str) -> (Phone, Duration) {
+    let mut phone = Phone::call().await;
+    let agent = phone.agent.clone();
+    phone.ask("Opowiedz.").await;
+    *agent.sound.lock().unwrap() = super::cut_in::tests::voice(17, 0.11, 12.0);
+    agent.answer("Długa odpowiedź.");
+    phone.until("Desk speaks", |seen| !seen.voice.is_empty()).await;
+    let person: Vec<f32> = super::cut_in::tests::voice(23, person, 3.0);
+    let mut air: VecDeque<Vec<f32>> = std::iter::repeat_n(vec![0.0; FRAME_SAMPLES], 5).collect();
+    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let begins = 300; // six seconds
+    let mut began = Instant::now();
+    for frame in 0..begins + 150 {
+        clock.tick().await;
+        if frame == begins {
+            assert_eq!(phone.seen.lock().unwrap().hushed, None, "Desk interrupted itself, {back} of it came back");
+            agent.words.lock().unwrap().push_back(recognized_as);
+            began = Instant::now();
+        }
+        air.push_back(phone.seen.lock().unwrap().buffer.pop_front().unwrap_or_else(|| vec![0.0; FRAME_SAMPLES]));
+        let echo = air.pop_front().unwrap();
+        let from = |frame: usize| person.iter().skip(frame * FRAME_SAMPLES).copied().chain(std::iter::repeat(0.0));
+        let mine: Vec<f32> = if frame < begins { vec![0.0; FRAME_SAMPLES] } else { from(frame - begins).take(FRAME_SAMPLES).collect() };
+        let back = if frame < begins { back } else { later };
+        let pcm: Vec<f32> = (0..FRAME_SAMPLES).map(|i| echo.get(i).copied().unwrap_or(0.0) * back + mine[i]).collect();
+        let payload = [phone.seq.to_be_bytes().as_slice(), &encode_adpcm(&f32_to_i16(&pcm), &mut 0)].concat();
+        phone.seq += 1;
+        write_binary_frame(&mut phone.up, TAG_AUDIO_UP, &payload).await.unwrap();
+        let hushed = phone.seen.lock().unwrap().hushed;
+        if let Some(hushed) = hushed {
+            return (phone, hushed - began);
+        }
+    }
+    panic!("Desk went on, {back} of it came back");
+}
+
+/// At the ear little of Desk comes back, on the loudspeaker much; a person at the ear is quiet too.
+#[tokio::test(flavor = "multi_thread")]
+async fn desk_does_not_hear_itself_but_a_person() {
+    let ((_, ear), (_, loudspeaker)) = tokio::join!(aloud(0.02, 0.02, 0.025, "A jutro?"), aloud(0.22, 0.22, 0.12, "A jutro?"));
+    eprintln!("quiet after {ear:?} at the ear and {loudspeaker:?} on the loudspeaker");
+    // The sound of the test is exact, the clock of a busy computer is not.
+    assert!(ear < Duration::from_millis(600) && loudspeaker < Duration::from_millis(600), "{ear:?} {loudspeaker:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desk_on_the_loudspeaker_does_not_answer_its_own_words() {
+    let (mut phone, _) = aloud(0.02, 0.3, 0.0, "Długa odpowiedź").await;
+    let agent = phone.agent.clone();
+    let before = phone.seen.lock().unwrap().voice.len();
+    phone.sound(60, 0.0).await;
+    Phone::wait("it is recognized", || agent.recognized.load(Ordering::Acquire) == 2).await;
+    phone.until("Desk goes on", |seen| seen.voice.len() > before + 20).await;
+    assert_eq!((agent.asked().len(), phone.seen.lock().unwrap().count("barge_in")), (1, 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -33,6 +33,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A cough or a knock no longer ends an answer. Desk goes quiet, and when there were no words it goes on from where it stopped. Real words interrupt it as before.
   - "Stop", "przestań", "anuluj", "cancel" and the like, said as a whole sentence, end the work. Said while an answer is only being read, they end the reading.
   - Words added while Desk is thinking are not shown in the conversation on the phone yet.
+- In a phone call with continuous audio you can interrupt Desk with an ordinary voice, at the ear and on the loudspeaker. Before, that took a loud voice without any gap between syllables. Desk usually goes quiet about a quarter of a second after you begin, and your first words are recognized with the rest.
+  - Desk measures in every call how much of its own voice comes back from the phone and how loud the room is, instead of using one fixed level. Its own echo does not interrupt it: what sounds like Desk and has the same words is ignored.
+  - A cough can quiet Desk for a moment, and then it goes on. Whoever talks quietly on a loudspeaker that plays Desk loudly still has to raise the voice.
+  - An agent in a call answers in Polish also after a single word that was recognized as another language. When ChatGPT writes your words in another alphabet, the model on this computer listens to the same recording again.
+  - The app on the phone does not need an update for this.
 - In a voice call the agent now knows that it is one: a call with Desk, with a bot and with a session, on the phone and on the computer. It is told that the words come from speech recognition and may be wrong, that the answer is read out, so one or two short sentences without lists, code and links, and to ask again when a sentence makes no sense.
   - This goes along only with what is said. It is not shown as your words, and a written chat does not get it.
   - A session of another agent than Claude in a terminal gets it only when its message field can take it; OpenCode gets a short version, and none with a long sentence.

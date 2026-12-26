@@ -1,6 +1,7 @@
 //! The voice of Desk in a call. It can go quiet while someone makes a sound, and then either ends, because there were
 //! words, or goes on from where it stopped, because it was only a noise.
 
+use super::cut_in::{CutIn, Found, Played};
 use super::{FRAME_SAMPLES, OutFrame, SAMPLE_RATE, TAG_AUDIO_DOWN, TAG_SPEECH_END, encode_adpcm, send_event};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -16,10 +17,13 @@ const SENT_AHEAD: Duration = Duration::from_millis(600);
 const REWIND: Duration = Duration::from_millis(400);
 /// A noise without words, such as a television, keeps Desk quiet for so long at most.
 pub(super) const HOLD_LIMIT: Duration = Duration::from_secs(20);
+/// After its last word Desk can still come back from the phone.
+const ECHO_TAIL: Duration = Duration::from_millis(250);
 
 struct Frame {
     adpcm: Vec<u8>,
     samples: usize,
+    level: f32,
 }
 
 struct State {
@@ -37,8 +41,8 @@ struct State {
     queue: VecDeque<Frame>,
     /// What the phone may still have to play, with the moment each frame ends.
     sent: VecDeque<(Instant, Frame)>,
-    /// Sound is sent faster than it plays: it is heard from `since` until `ends`, not until the last frame is sent.
-    since: Instant,
+    played: Played,
+    /// Sound is sent faster than it plays: it is heard until then, not until the last frame is sent.
     ends: Instant,
     /// Someone makes a sound now, and sentences that wait to be recognized.
     hearing: bool,
@@ -66,6 +70,10 @@ impl State {
         self.held.is_some_and(|since| now.saturating_duration_since(since) < HOLD_LIMIT)
     }
 
+    fn sounding(&self, now: Instant) -> bool {
+        !self.quiet(now) && (now < self.ends + ECHO_TAIL || self.open && !self.queue.is_empty())
+    }
+
     fn payload(&mut self, adpcm: &[u8]) -> Vec<u8> {
         let mut payload = Vec::with_capacity(8 + adpcm.len());
         payload.extend_from_slice(&self.generation.to_be_bytes());
@@ -84,6 +92,7 @@ impl State {
             self.queue.push_front(frame);
         }
         self.sent.clear();
+        self.played.cut(now);
         self.ends = now;
         self.generation = self.generation.wrapping_add(1);
         // The phone hears of it as of sound: an app that knows only an interruption would stop showing the answer.
@@ -105,10 +114,9 @@ impl State {
     fn send_next(&mut self, now: Instant, out: &mpsc::Sender<OutFrame>) -> bool {
         let Ok(place) = out.try_reserve() else { return false };
         let Some(frame) = self.queue.pop_front() else { return true };
-        if now >= self.ends {
-            self.since = now;
-        }
-        self.ends = self.ends.max(now + PLAYBACK_DELAY) + Duration::from_secs_f64(frame.samples as f64 / f64::from(SAMPLE_RATE));
+        let length = Duration::from_secs_f64(frame.samples as f64 / f64::from(SAMPLE_RATE));
+        self.ends = self.ends.max(now + PLAYBACK_DELAY) + length;
+        self.played.push(self.ends, length, frame.level);
         let payload = self.payload(&frame.adpcm);
         place.send(OutFrame { tag: TAG_AUDIO_DOWN, payload });
         while self.sent.pop_front_if(|(ends, _)| *ends + REWIND <= now).is_some() {}
@@ -124,7 +132,7 @@ impl Voice {
         Self {
             state: Mutex::new(State {
                 speech: 0, open: false, told: false, sounded: false, generation: 1, seq: 0, step: 0,
-                queue: VecDeque::new(), sent: VecDeque::new(), since: now, ends: now, hearing: false, waiting: 0, held: None,
+                queue: VecDeque::new(), sent: VecDeque::new(), played: Played::default(), ends: now, hearing: false, waiting: 0, held: None,
             }),
             changed: Condvar::new(),
             out,
@@ -176,7 +184,8 @@ impl Voice {
         s.queue.clear();
         s.sent.clear();
         let now = Instant::now();
-        s.ends = now;
+        s.played.cut(now);
+        s.ends = s.ends.min(now);
         if s.held.is_some() {
             s.held = Some(now);
         }
@@ -202,7 +211,8 @@ impl Voice {
                 return false;
             }
             let adpcm = encode_adpcm(pcm, &mut s.step);
-            s.queue.push_back(Frame { adpcm, samples: pcm.len() });
+            let level = (pcm.iter().map(|s| (f32::from(*s) / 32768.0).powi(2)).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
+            s.queue.push_back(Frame { adpcm, samples: pcm.len(), level });
         }
         self.drain(speech, allowed)
     }
@@ -265,10 +275,17 @@ impl Voice {
         }
     }
 
-    /// How long the phone has been playing the voice of Desk, when it plays now.
-    pub fn sounding(&self) -> Option<Duration> {
+    /// The phone plays the voice of Desk now, or it may still come back from there.
+    #[cfg(test)]
+    pub fn sounding(&self) -> bool {
+        self.state().sounding(Instant::now())
+    }
+
+    /// A block of sound from the phone, when Desk can be in it: is there someone else? `None`: Desk is quiet.
+    #[cfg_attr(not(feature = "voice"), allow(dead_code))]
+    pub fn listen_over(&self, ear: &mut CutIn, block: &[f32; 1024]) -> Option<Option<Found>> {
         let (s, now) = (self.state(), Instant::now());
-        (s.open && !s.quiet(now) && (now < s.ends || !s.queue.is_empty())).then(|| now.saturating_duration_since(s.since))
+        s.sounding(now).then(|| ear.hear(*block, &s.played, now))
     }
 
     /// Someone makes a sound, or stopped.
@@ -324,13 +341,12 @@ mod tests {
     fn desk_speaks_until_the_phone_has_played_everything() {
         let (voice, mut rx) = voice();
         let speech = voice.begin();
-        assert!(voice.sounding().is_none());
         let start = Instant::now();
         for _ in 0..20 {
             assert!(voice.say(speech, &tone(1), &|| true));
         }
         assert!(voice.state().ends >= start + PLAYBACK_DELAY + Duration::from_millis(400));
-        assert!(voice.sounding().is_some(), "sent, and still playing on the phone");
+        assert!(voice.sounding(), "sent, and still playing on the phone");
         voice.state().ends = Instant::now() + FOREVER;
         let ending = std::thread::spawn({
             let voice = voice.clone();
@@ -354,19 +370,19 @@ mod tests {
         let before = heard(&mut rx);
         assert_eq!(before.len(), 30);
         voice.hear(true);
-        assert!(voice.sounding().is_none());
+        assert!(!voice.sounding());
         let hush = heard(&mut rx);
         assert_eq!(hush, [(before[0].0 + 1, 0)], "a higher generation empties the buffer of the phone");
         voice.recognizing();
         voice.hear(false);
-        assert!(voice.sounding().is_none(), "until it is known what that was");
+        assert!(!voice.sounding(), "until it is known what that was");
         voice.recognized();
         assert!(voice.drain(speech, &|| true));
         let again = heard(&mut rx);
         assert_eq!(again.last().unwrap().1, 30);
         assert!(again.iter().map(|(_, amp)| *amp).eq(again[0].1..=30), "nothing is left out: {again:?}");
         assert!(again.iter().all(|(generation, _)| *generation == hush[0].0));
-        assert!(voice.sounding().unwrap() < Duration::from_millis(200), "its own echo is not an interruption");
+        assert!(voice.sounding());
     }
 
     #[test]
@@ -385,7 +401,7 @@ mod tests {
         voice.state().held = Instant::now().checked_sub(HOLD_LIMIT);
         assert!(saying.join().unwrap());
         assert_eq!(heard(&mut rx).len(), 1);
-        assert!(voice.sounding().is_some());
+        assert!(voice.sounding());
     }
 
     #[test]

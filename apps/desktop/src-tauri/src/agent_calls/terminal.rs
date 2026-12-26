@@ -9,7 +9,7 @@ pub(super) enum Agent {
 }
 
 /// `CALL_HINT` for a field that takes only a little.
-const SHORT_HINT: &str = "Rozmowa głosowa: odpowiedz 1-2 zdaniami do słuchania, bez list i kodu.";
+const SHORT_HINT: &str = "Rozmowa głosowa: odpowiedz po polsku, 1-2 zdaniami do słuchania, bez list i kodu.";
 
 impl Agent {
     pub(super) fn from_id(id: &str) -> Option<Self> {

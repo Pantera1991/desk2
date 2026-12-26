@@ -753,18 +753,21 @@ impl remote::Bridge for AppBridge {
     fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
         #[cfg(feature = "voice")]
         {
+            let mut other_alphabet = None;
             if voice::native_dictate::codex_hears_calls() {
                 match voice::native_dictate::transcribe_with_codex(&self.app, &samples) {
+                    // One short word is easily taken for another language. The model here knows only the one of the call.
+                    Ok(text) if voice::native_dictate::other_alphabet(&text) => other_alphabet = Some(text),
                     Ok(text) => return Ok(text),
                     // The call goes on with the model on this computer.
                     Err(e) => eprintln!("call: Codex did not hear: {e}"),
                 }
             }
-            let stt = self
-                .app
-                .try_state::<voice::stt::Stt>()
-                .ok_or_else(|| "Rozpoznawanie mowy nie jest gotowe".to_string())?;
-            return stt.transcribe_pcm(&self.app, samples);
+            let here = match self.app.try_state::<voice::stt::Stt>() {
+                Some(stt) => stt.transcribe_pcm(&self.app, samples),
+                None => Err("Rozpoznawanie mowy nie jest gotowe".to_string()),
+            };
+            return here.or_else(|why| other_alphabet.ok_or(why));
         }
         #[cfg(not(feature = "voice"))]
         {
@@ -5316,7 +5319,7 @@ mod remote_bridge_tests {
         assert!(call.contains(remote::CALL_HINT), "{call}");
         assert_eq!(conversations::without_note(&call), "Co z testami?", "the history shows only what was said");
         assert_eq!(heard("written", &|| chats.send_text("written", "Co z testami?".into()).unwrap()), "Co z testami?");
-        for asked in ["rozpoznawania mowy", "po polsku", "bez list, kodu i linków", "powtórzenie"] {
+        for asked in ["rozpoznawania mowy", "po polsku", "zmień język tylko na wyraźną prośbę", "bez list, kodu i linków", "powtórzenie"] {
             assert!(remote::CALL_HINT.contains(asked), "{asked}");
         }
     }
