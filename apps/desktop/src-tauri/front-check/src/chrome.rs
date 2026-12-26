@@ -153,51 +153,10 @@ impl HeadlessChrome {
         let port = free_port()?;
 
         let mut cmd = Command::new(&chrome.executable);
-        let mut user_data = std::ffi::OsString::from("--user-data-dir=");
-        user_data.push(profile_dir.path());
-        cmd.arg(user_data)
-            .args([
-                "--profile-directory=Default",
-                "--headless=new",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-background-mode",
-                "--disable-extensions",
-                "--disable-sync",
-                "--disable-background-networking",
-                "--disable-default-apps",
-                "--disable-component-update",
-                "--disable-popup-blocking",
-                "--mute-audio",
-                // Software rendering: deterministic pixels across runs (zero GPU antialiasing drift).
-                "--disable-gpu",
-                "--disable-partial-raster",
-                "--force-color-profile=srgb",
-                "--disable-lcd-text",
-                "--font-render-hinting=none",
-                // Network lock at DNS + proxy level: blocks fetch, WebSocket, and Service Worker
-                // to EVERY host and EVERY other localhost port except `allowed_port`!
-                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
-                "--proxy-server=http://127.0.0.1:9",
-            ])
-            .arg(format!(
-                "--proxy-bypass-list=<-loopback>;127.0.0.1:{allowed_port};localhost:{allowed_port}"
-            ))
-            .args([
-                "--window-size=1280,820",
-                "--remote-debugging-address=127.0.0.1",
-            ])
-            .arg(format!("--remote-debugging-port={port}"))
-            .arg("about:blank")
+        cmd.args(build_chrome_args(profile_dir.path(), allowed_port, port))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-
-        #[cfg(target_os = "linux")]
-        {
-            // Containers (like Google Colab) run as root or without user namespaces.
-            cmd.arg("--no-sandbox").arg("--disable-dev-shm-usage");
-        }
 
         configure_low_priority_group(&mut cmd);
 
@@ -293,4 +252,128 @@ async fn query_browser_ws(port: u16) -> Option<String> {
     let ws = json.get("webSocketDebuggerUrl")?.as_str()?;
     let prefix = format!("ws://127.0.0.1:{port}/devtools/browser/");
     ws.starts_with(&prefix).then(|| ws.to_string())
+}
+
+/// Build the full CLI argument list for headless Chrome, ensuring a single `--disable-features=...`
+/// flag containing `MacAppCodeSignClone` (prevents Chrome on macOS from leaving orphaned app clones).
+pub fn build_chrome_args(
+    profile_dir: &Path,
+    allowed_port: u16,
+    debug_port: u16,
+) -> Vec<std::ffi::OsString> {
+    use std::ffi::OsString;
+
+    let mut args: Vec<OsString> = Vec::with_capacity(32);
+    let mut user_data = OsString::from("--user-data-dir=");
+    user_data.push(profile_dir);
+    args.push(user_data);
+
+    for flag in [
+        "--profile-directory=Default",
+        "--headless=new",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-mode",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--disable-component-update",
+        "--disable-popup-blocking",
+        "--mute-audio",
+        // Software rendering: deterministic pixels across runs (zero GPU antialiasing drift).
+        "--disable-gpu",
+        "--disable-partial-raster",
+        "--force-color-profile=srgb",
+        "--disable-lcd-text",
+        "--font-render-hinting=none",
+        // Network lock at DNS + proxy level: blocks fetch, WebSocket, and Service Worker
+        // to EVERY host and EVERY other localhost port except `allowed_port`!
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+        "--proxy-server=http://127.0.0.1:9",
+    ] {
+        args.push(OsString::from(flag));
+    }
+
+    // Merge into a single `--disable-features=` flag (Chrome honors only the last one).
+    append_disable_feature(&mut args, "MacAppCodeSignClone");
+
+    args.push(OsString::from(format!(
+        "--proxy-bypass-list=<-loopback>;127.0.0.1:{allowed_port};localhost:{allowed_port}"
+    )));
+    args.push(OsString::from("--window-size=1280,820"));
+    args.push(OsString::from("--remote-debugging-address=127.0.0.1"));
+    args.push(OsString::from(format!("--remote-debugging-port={debug_port}")));
+
+    #[cfg(target_os = "linux")]
+    {
+        // Containers (like Google Colab) run as root or without user namespaces.
+        args.push(OsString::from("--no-sandbox"));
+        args.push(OsString::from("--disable-dev-shm-usage"));
+    }
+
+    args.push(OsString::from("about:blank"));
+    args
+}
+
+fn append_disable_feature(args: &mut Vec<std::ffi::OsString>, feature: &str) {
+    const PREFIX: &str = "--disable-features=";
+    if let Some(existing) = args
+        .iter_mut()
+        .find(|a| a.to_str().is_some_and(|s| s.starts_with(PREFIX)))
+        && let Some(s) = existing.to_str()
+    {
+        let current = &s[PREFIX.len()..];
+        if !current.split(',').any(|f| f == feature) {
+            let merged = if current.is_empty() {
+                format!("{PREFIX}{feature}")
+            } else {
+                format!("{PREFIX}{current},{feature}")
+            };
+            *existing = std::ffi::OsString::from(merged);
+        }
+        return;
+    }
+    args.push(std::ffi::OsString::from(format!("{PREFIX}{feature}")));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chrome_args_has_single_disable_features_with_mac_code_sign_clone() {
+        let args = build_chrome_args(Path::new("/tmp/profile"), 4123, 9222);
+        let disable_flags: Vec<String> = args
+            .iter()
+            .filter_map(|a| a.to_str())
+            .filter(|s| s.starts_with("--disable-features="))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            disable_flags.len(),
+            1,
+            "Chrome honors only the last --disable-features flag; expected exactly 1, got {disable_flags:?}"
+        );
+        let features: Vec<&str> = disable_flags[0]
+            .trim_start_matches("--disable-features=")
+            .split(',')
+            .collect();
+        assert!(
+            features.contains(&"MacAppCodeSignClone"),
+            "expected MacAppCodeSignClone in {features:?}"
+        );
+    }
+
+    #[test]
+    fn append_disable_feature_merges_comma_separated_into_single_flag() {
+        let mut args = vec![std::ffi::OsString::from("--disable-features=TranslateUI")];
+        append_disable_feature(&mut args, "MacAppCodeSignClone");
+        append_disable_feature(&mut args, "MacAppCodeSignClone");
+        assert_eq!(args.len(), 1);
+        assert_eq!(
+            args[0].to_str().unwrap(),
+            "--disable-features=TranslateUI,MacAppCodeSignClone"
+        );
+    }
 }
