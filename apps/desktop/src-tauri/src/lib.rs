@@ -555,6 +555,11 @@ impl remote::Bridge for AppBridge {
             // `call://remote-handled` goes out from `call_committed`, once the call is registered.
         }
         self.calls.lock().unwrap().insert(call_id.clone(), waiter);
+        // Pre-warm Claude while the user starts speaking so turn 1 does not wait for CLI startup.
+        let (warm_app, warm_id) = (self.app.clone(), call_id.clone());
+        std::thread::spawn(move || {
+            let _ = warm_app.state::<Chats>().warm(&warm_id);
+        });
         Ok(remote::StartedCall {
             call_id,
             project: project.map(|_| cwd.to_string_lossy().into_owned()),

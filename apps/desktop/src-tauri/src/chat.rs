@@ -1733,7 +1733,7 @@ impl Chats {
     }
 
     /// Starts the agent of a Claude chat before its first message, which then does not wait for the program.
-    fn warm(&self, id: &str) -> Result<(), String> {
+    pub(crate) fn warm(&self, id: &str) -> Result<(), String> {
         let shared = self.get(id)?;
         let mut chat = shared.lock().unwrap();
         if chat.closed || chat.process.is_some() || chat.turn.is_some() || chat.config.agent != Agent::Claude {
