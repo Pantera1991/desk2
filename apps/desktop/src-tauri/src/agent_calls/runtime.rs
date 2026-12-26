@@ -1,5 +1,6 @@
 use super::terminal::Agent;
 use super::*;
+use crate::remote::Added;
 use crate::tmux::{CallFrame, CallPane};
 use chrono::Timelike;
 use std::cell::Cell;
@@ -20,8 +21,14 @@ pub(super) struct Active {
     waiter: Arc<crate::remote::TurnWaiter>,
     /// The turn that nobody waits for any more: its end is a reason to call back. 0: none.
     left: Arc<AtomicU64>,
+    /// Words typed into the session while it works, until its transcript shows that it has read them.
+    given: Arc<Mutex<Vec<String>>>,
 }
 impl Active {
+    /// The turn has ended and nobody waits for a call back.
+    fn is_over(&self, turn: u64) -> bool {
+        !self.is_left(turn) && (self.waiter.turn() != turn || !self.waiter.in_progress())
+    }
     /// The agent is still at it, so it calls back when it is done.
     fn leave(&self) {
         if self.waiter.in_progress() {
@@ -361,6 +368,7 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
             target,
             waiter: Arc::new(crate::remote::TurnWaiter::default()),
             left: Arc::default(),
+            given: Arc::default(),
         },
     );
     app.state::<crate::remote::PendingCalls>()
@@ -512,14 +520,11 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
             TERMINAL_REPLY_HISTORY
         };
         let turn = waiter.begin()?;
+        a.given.lock().unwrap().clear();
         let result = tmux.paste_call_text(&a.target.pane, &clean, history, |frame, pasted| {
             check_call_active(app, id)?;
-            if let Some(current) = a.target.hook(app, &a.session)? {
-                a.target.agent.check_command(&frame.command)?;
-                check_hook_permission(&current)?;
-                if crate::mirror::shows_permission_dialog(&frame.text) {
-                    return Err("Agent czeka na zgodę w osobnym oknie.".into());
-                }
+            if transcript.is_some() {
+                check_claude(app, &a, &frame)?;
             } else {
                 a.target
                     .agent
@@ -548,6 +553,74 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
     };
     waiter.wait_turn(turn, crate::remote::CALL_TURN_TIMEOUT)
 }
+/// Claude takes a message at any time; a question on the screen would take it for an answer.
+fn check_claude(app: &AppHandle, a: &Active, frame: &CallFrame) -> Result<(), String> {
+    let hook = a.target.hook(app, &a.session)?.ok_or("Brak stanu tej sesji.")?;
+    a.target.agent.check_command(&frame.command)?;
+    check_hook_permission(&hook)?;
+    if crate::mirror::shows_permission_dialog(&frame.text) {
+        return Err("Agent czeka na zgodę w osobnym oknie.".into());
+    }
+    Ok(())
+}
+
+/// Words said while the session works. Claude reads what is typed at its next step. The others show no reliable sign
+/// that they have not begun to change something, and their field takes a message only between turns.
+pub fn add(app: &AppHandle, id: &str, text: &str) -> Result<Added, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let a = app.state::<Calls>().active.lock().unwrap().get(id).cloned().ok_or("Połączenie zakończone.")?;
+    let words = crate::mirror::sanitize(&crate::remote::added_words(text));
+    let turn = a.waiter.turn();
+    if a.target.agent != Agent::Claude || words.len() > 16 * 1024 || !a.waiter.give(turn) {
+        return Ok(Added::Later);
+    }
+    // Before they are typed: Claude may read them at once.
+    a.given.lock().unwrap().push(words.clone());
+    let typed = app.state::<crate::App>().sessions.call_tmux().and_then(|tmux| {
+        tmux.paste_call_text(&a.target.pane, &words, 0, |frame, _| {
+            check_call_active(app, id)?;
+            check_claude(app, &a, &frame)
+        })
+    });
+    if typed.is_err() {
+        a.given.lock().unwrap().retain(|given| *given != words);
+        a.waiter.take_back(turn);
+        return Ok(Added::Later);
+    }
+    Ok(Added::Taken)
+}
+
+/// Presses Escape in the session, as the person would, but only while it works: otherwise the key does something else.
+pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
+    check_call_active(app, id)?;
+    let a = app.state::<Calls>().active.lock().unwrap().get(id).cloned().ok_or("Połączenie zakończone.")?;
+    let turn = a.waiter.turn();
+    if !a.waiter.in_progress() {
+        return Ok(());
+    }
+    let frame = a.target.frame(app, 0)?;
+    let works = match a.target.hook(app, &a.session)? {
+        Some(hook) => super::talk::at_work(&hook.event),
+        None => a.target.agent.check_input(&frame, None).is_err(),
+    };
+    if works {
+        let state = app.state::<crate::App>();
+        let tmux = state.sessions.call_tmux()?;
+        tmux.call_keys(&a.target.pane, &["Escape"])?;
+        if a.target.agent == Agent::OpenCode {
+            // It asks for the key twice.
+            std::thread::sleep(Duration::from_millis(200));
+            tmux.call_keys(&a.target.pane, &["Escape"])?;
+        }
+    }
+    // The transcript of Claude tells the end. The next request must not read it as its own.
+    let told = a.target.agent == Agent::Claude && !a.waiter.limit_reached(turn, Duration::from_secs(3));
+    if !told {
+        a.waiter.finish(true);
+    }
+    Ok(())
+}
+
 const TERMINAL_REPLY_HISTORY: u32 = 200;
 /// How long an agent may show no sign that it took the words.
 const REPLY_DEADLINE: Duration = Duration::from_secs(120);
@@ -628,6 +701,9 @@ fn follow_terminal_reply(
     let mut idle_since = started;
     let mut previous = None;
     while started.elapsed() < WORK_LIMIT && idle_since.elapsed() < REPLY_DEADLINE {
+        if a.is_over(turn) {
+            return;
+        }
         let frame = match check_turn(&app, &id, &a, turn)
             .and_then(|_| a.target.frame(&app, TERMINAL_REPLY_HISTORY))
         {
@@ -661,6 +737,69 @@ fn follow_terminal_reply(
     );
 }
 
+/// Claude goes on with a message typed at the last moment by itself, right after its answer.
+const UNREAD_LIMIT: Duration = Duration::from_secs(20);
+
+/// What the transcript of Claude tells about one turn of a call.
+#[derive(Default)]
+struct ClaudeTurn {
+    /// The words since its last step: the result, not the whole story.
+    result: String,
+    /// It has ended its answer, but words added to it are still to be read.
+    ended: Option<Instant>,
+}
+
+impl ClaudeTurn {
+    /// The end of the turn: whether it was interrupted, or why it failed.
+    fn see(&mut self, waiter: &crate::remote::TurnWaiter, given: &Mutex<Vec<String>>, event: crate::chat::ChatEvent) -> Option<Result<bool, String>> {
+        use crate::chat::{ChatEvent, ClaudeQuotaStatus};
+        match event {
+            ChatEvent::TextDelta { text } => {
+                self.ended = None;
+                waiter.push(&text);
+                self.result.push_str(&text);
+            }
+            ChatEvent::UserMessage { text } => {
+                let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let read = plain(&text);
+                // Several of them can come as one message.
+                given.lock().unwrap().retain(|words| {
+                    let unread = !read.contains(&plain(words));
+                    if !unread {
+                        waiter.taken();
+                        self.result.clear();
+                        self.ended = None;
+                    }
+                    unread
+                });
+            }
+            ChatEvent::ThinkingDelta { .. } | ChatEvent::ToolResult { .. } => {
+                waiter.set_activity(Some(crate::remote::thinking_activity()));
+            }
+            ChatEvent::ToolCall { name, input, .. } => {
+                self.ended = None;
+                self.result.clear();
+                waiter.separate_text();
+                waiter.set_activity(Some(crate::remote::describe_tool_activity(&name, &input)));
+            }
+            ChatEvent::TurnEnd { interrupted: false, .. } if waiter.unread() => {
+                self.ended.get_or_insert_with(Instant::now);
+            }
+            ChatEvent::TurnEnd { interrupted, .. } => return Some(Ok(interrupted)),
+            ChatEvent::ClaudeQuota { status: ClaudeQuotaStatus::CreditsRequired, .. } => {
+                return Some(Err(tr!(
+                    "Skończył się limit konta Claude na komputerze.",
+                    "The Claude account limit on the computer is used up."
+                )
+                .into()));
+            }
+            ChatEvent::Error { message } => return Some(Err(message)),
+            _ => {}
+        }
+        None
+    }
+}
+
 fn follow_claude_reply(
     app: AppHandle,
     id: String,
@@ -673,10 +812,12 @@ fn follow_claude_reply(
     let started = Instant::now();
     let mut replay = crate::mirror::Replay::new(a.target.claude_id.clone());
     let mut partial = String::new();
-    // The words since its last step: the result, not the whole story.
-    let mut result = String::new();
+    let mut said = ClaudeTurn::default();
     let mut took_it = false;
     while started.elapsed() < if took_it { WORK_LIMIT } else { REPLY_DEADLINE } {
+        if a.is_over(turn) {
+            return;
+        }
         let state = check_turn(&app, &id, &a, turn)
             .and_then(|_| a.target.hook(&app, &a.session))
             .and_then(|state| state.ok_or("Sesja zakończyła się.".into()));
@@ -716,46 +857,17 @@ fn follow_claude_reply(
                         }
                     }
                     for event in events {
-                        match event {
-                            crate::chat::ChatEvent::TextDelta { text } => {
-                                a.waiter.push(&text);
-                                result.push_str(&text);
-                            }
-                            crate::chat::ChatEvent::ThinkingDelta { .. } => {
-                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
-                            }
-                            crate::chat::ChatEvent::ToolCall { name, input, .. } => {
-                                result.clear();
-                                a.waiter.separate_text();
-                                a.waiter.set_activity(Some(crate::remote::describe_tool_activity(&name, &input)));
-                            }
-                            crate::chat::ChatEvent::ToolResult { .. } => {
-                                a.waiter.set_activity(Some(crate::remote::thinking_activity()));
-                            }
-                            crate::chat::ChatEvent::TurnEnd { interrupted, .. } => {
+                        match said.see(&a.waiter, &a.given, event) {
+                            None => {}
+                            Some(Ok(interrupted)) => {
                                 if !a.is_left(turn) {
                                     a.waiter.finish(interrupted);
                                 } else if !interrupted {
-                                    call_back(&app, &a.session, &result);
+                                    call_back(&app, &a.session, &said.result);
                                 }
                                 return;
                             }
-                            crate::chat::ChatEvent::ClaudeQuota { status: crate::chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
-                                fail_turn(
-                                    &a.waiter,
-                                    tr!(
-                                        "Skończył się limit konta Claude na komputerze.",
-                                        "The Claude account limit on the computer is used up."
-                                    )
-                                    .into(),
-                                );
-                                return;
-                            }
-                            crate::chat::ChatEvent::Error { message } => {
-                                fail_turn(&a.waiter, message);
-                                return;
-                            }
-                            _ => {}
+                            Some(Err(message)) => return fail_turn(&a.waiter, message),
                         }
                     }
                 }
@@ -767,17 +879,25 @@ fn follow_claude_reply(
                 replay.hook(hook, &mut events);
                 last_hook = hook.clone();
                 if events
-                    .iter()
-                    .any(|e| matches!(e, crate::chat::ChatEvent::TurnEnd { .. }))
+                    .into_iter()
+                    .filter(|e| matches!(e, crate::chat::ChatEvent::TurnEnd { .. }))
+                    .any(|e| said.see(&a.waiter, &a.given, e).is_some())
                 {
                     if a.is_left(turn) {
-                        call_back(&app, &a.session, &result);
+                        call_back(&app, &a.session, &said.result);
                     } else {
                         a.waiter.finish(false);
                     }
                     return;
                 }
             }
+        }
+        if said.ended.is_some_and(|ended| ended.elapsed() > UNREAD_LIMIT) {
+            if a.is_left(turn) {
+                return call_back(&app, &a.session, &said.result);
+            }
+            let message = tr!("Sesja nie przeczytała tego, co było dopowiedziane. Powiedz to jeszcze raz.", "The session did not read what was added. Say it again.");
+            return fail_turn(&a.waiter, message.into());
         }
         pause(started);
     }
@@ -968,6 +1088,40 @@ mod tests {
             Err("Sesja zakończona".into())
         );
         assert!(!waiter.running());
+    }
+
+    #[test]
+    fn a_session_answers_once_to_a_request_and_what_was_added_to_it() {
+        use crate::chat::ChatEvent;
+        let line = |v: serde_json::Value| v.to_string();
+        let wrote = |text: &str, stop: &str| line(serde_json::json!({"type":"assistant","message":{"content":[{"type":"text","text":text}],"stop_reason":stop}}));
+        let person = |text: &str| line(serde_json::json!({"type":"user","message":{"content":text}}));
+        let queued = |text: &str| line(serde_json::json!({"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":text}}));
+        let blue = crate::remote::added_words("Na niebiesko.");
+        // Read between two steps, and read only after the answer had ended.
+        for read in [queued(&blue), person(&blue)] {
+            let (waiter, given) = (crate::remote::TurnWaiter::default(), Mutex::new(vec![]));
+            let (mut replay, mut said) = (crate::mirror::Replay::new(None), ClaudeTurn::default());
+            let mut see = |text: &str| {
+                let mut events: Vec<ChatEvent> = vec![];
+                replay.line(text, &mut |_| false, &mut events);
+                events.into_iter().find_map(|event| said.see(&waiter, &given, event))
+            };
+            let turn = waiter.begin().unwrap();
+            assert_eq!(see(&person("Zmień kolor.")), None);
+            assert_eq!(see(&wrote("Będzie zielony.", "tool_use")), None);
+            assert!(waiter.give(turn));
+            given.lock().unwrap().push(blue.clone());
+            if !read.contains("queued_command") {
+                assert_eq!(see(&wrote("Jest zielony.", "end_turn")), None, "the added words are still to be read");
+            }
+            assert_eq!(waiter.progress().text, None);
+            assert_eq!(see(&read), None);
+            assert!(given.lock().unwrap().is_empty() && !waiter.unread());
+            assert_eq!(see(&wrote("Jest niebieski.", "end_turn")), Some(Ok(false)));
+            waiter.finish(false);
+            assert_eq!(waiter.wait_turn(turn, Duration::ZERO), Ok("Jest niebieski.".into()));
+        }
     }
 
     #[test]

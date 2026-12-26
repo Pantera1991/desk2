@@ -673,6 +673,27 @@ pub fn describe_tool_activity(name: &str, input: &str) -> String {
     tr!("Korzystam z narzędzia", "Using a tool").into()
 }
 
+/// What became of words said while the agent works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    /// The agent takes them into its running turn. From now on `call_progress` and the reply hold only
+    /// what it writes after it has read them.
+    Taken,
+    /// The turn was ended for them before it did anything: ask again, with both together.
+    Restart,
+    /// The turn goes on without them: they are sent once it has ended.
+    Later,
+}
+
+/// Words that come after the request they belong to. The agent must know that its last answer was not heard,
+/// or it answers only the addition.
+pub fn added_words(text: &str) -> String {
+    tr!(
+        format!("{text}\n\n(Dopowiedziane w rozmowie do poprzedniej prośby. Twoja ostatnia odpowiedź nie została odczytana do końca, więc odpowiedz teraz raz, na całość.)"),
+        format!("{text}\n\n(Added in the call to the last request. Your last answer was not read out to its end, so answer everything now, once.)")
+    )
+}
+
 #[derive(Default)]
 struct TurnState {
     running: bool,
@@ -685,6 +706,10 @@ struct TurnState {
     error: Option<String>,
     /// A request thread is already waiting for this turn's result.
     waiting: bool,
+    /// Words given to the agent in this turn which it has not read yet.
+    unread: usize,
+    /// The agent used a tool in this turn: ending it now could leave something half done.
+    acted: bool,
 }
 
 /// Collects one agent turn from the chat's event sink and lets the request
@@ -736,6 +761,49 @@ impl TurnWaiter {
         self.state.lock().unwrap().turn
     }
 
+    /// The agent used a tool.
+    pub fn act(&self) {
+        self.state.lock().unwrap().acted = true;
+    }
+
+    /// Whether `turn` still runs and the agent has only been thinking or writing in it.
+    pub fn untouched(&self, turn: u64) -> bool {
+        let s = self.state.lock().unwrap();
+        s.turn == turn && s.running && !s.done && !s.acted
+    }
+
+    /// Before words go to the agent in the middle of `turn`; false once that turn has ended.
+    pub fn give(&self, turn: u64) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let open = s.turn == turn && s.running && !s.done;
+        if open {
+            s.unread += 1;
+        }
+        open
+    }
+
+    /// The agent did not accept the words after all.
+    pub fn take_back(&self, turn: u64) {
+        let mut s = self.state.lock().unwrap();
+        if s.turn == turn {
+            s.unread = s.unread.saturating_sub(1);
+        }
+    }
+
+    /// The agent has read words given in its turn. What it wrote before does not count as the answer.
+    pub fn taken(&self) {
+        let mut s = self.state.lock().unwrap();
+        if s.unread > 0 {
+            s.unread -= 1;
+            s.text.clear();
+        }
+    }
+
+    /// Whether the agent still has given words to read.
+    pub fn unread(&self) -> bool {
+        self.state.lock().unwrap().unread > 0
+    }
+
     /// Gives up a turn that never started (the chat refused the text).
     pub fn cancel(&self) {
         let mut s = self.state.lock().unwrap();
@@ -778,7 +846,7 @@ impl TurnWaiter {
         }
         CallProgress {
             activity: s.activity.clone(),
-            text: (!s.text.is_empty()).then(|| s.text.clone()),
+            text: (!s.text.is_empty() && s.unread == 0).then(|| s.text.clone()),
         }
     }
 
@@ -900,6 +968,14 @@ pub trait Bridge: Send + Sync {
     /// Live activity and partial reply text for an active call turn.
     fn call_progress(&self, _call_id: &str) -> Result<CallProgress, String> {
         Err("call progress is not available".into())
+    }
+    /// Words said while the turn of this call runs; they are given to it once. Without a running turn: `Later`.
+    fn call_add(&self, _call_id: &str, _text: &str) -> Result<Added, String> {
+        Ok(Added::Later)
+    }
+    /// Ends the running turn because the person said so; `call_say` then returns.
+    fn call_stop(&self, _call_id: &str) -> Result<(), String> {
+        Err("this work cannot be stopped by voice".into())
     }
     fn call_end(&self, _call_id: &str) {}
     /// Returns the desktop TTS voice name (e.g. `"reverb"`) when live binary audio streaming is ready.
@@ -4679,6 +4755,31 @@ mod tests {
         w.cancel(); // the send was refused: the watchdog is released at once
         assert!(!watchdog.join().unwrap());
         assert_eq!(w.running_turn(), None);
+    }
+
+    #[test]
+    fn words_given_to_a_running_turn_leave_only_the_answer_written_after_them() {
+        let w = TurnWaiter::default();
+        assert!(!w.give(w.turn()), "nothing runs");
+        let turn = w.begin().unwrap();
+        assert!(w.untouched(turn));
+        w.push("Zmieniam na zielony.");
+        assert!(w.give(turn));
+        assert_eq!(w.progress().text, None, "an answer without the added words is not read out");
+        w.push(" Gotowe.");
+        assert!(w.give(turn));
+        w.take_back(turn); // the second words were refused
+        w.taken();
+        assert!(!w.unread());
+        w.push("Jest niebieski.");
+        assert_eq!(w.progress().text.as_deref(), Some("Jest niebieski."));
+        w.act();
+        assert!(!w.untouched(turn), "a tool was used");
+        w.finish(false);
+        assert!(!w.give(turn), "the turn has ended");
+        assert_eq!(w.wait_turn(turn, Duration::ZERO), Ok("Jest niebieski.".into()));
+        let next = w.begin().unwrap();
+        assert!(w.untouched(next) && !w.untouched(turn) && !w.give(turn));
     }
 
     #[test]

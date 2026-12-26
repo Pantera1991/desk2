@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A skill for designing mockups comes with Desk: `desk-mockups`. It tells an agent to start from the design rules of the project, which layout and spacing guidelines to open for which screen, what to check, and to show the mockup before it builds anything.
   - Claude, Codex, Gemini, Antigravity, Grok, OpenCode and Mistral Vibe get it as a link in their own folder of skills, once they have been set up on this computer. Because it is their folder, they also see it outside Desk. A skill of yours with the same name stays as it is.
   - On the Skills screen it is marked "built into Desk". You can read it there and turn it off for each agent; it stays off after an update. The table has two new columns, Antigravity and Vibe, which work only for the skills of Desk for now.
+- Phone calls with continuous audio: you can add something while Desk recognizes, thinks or works, and it changes the work that goes on. Before, those words were lost. Several additions keep their order, none is sent twice, and you hear one answer to everything. It needs only a new Desk on the computer, not a new app.
+  - Claude takes the words into its running work, in a call with Desk, with a bot and with a session in a terminal. In calls with Desk and with bots another agent is interrupted and asked again with both together, but only while it has not used a tool. After that, and in a terminal with another agent, the words go out right after its work ends.
+  - A cough or a knock no longer ends an answer. Desk goes quiet, and when there were no words it goes on from where it stopped. Real words interrupt it as before.
+  - "Stop", "przestań", "anuluj", "cancel" and the like, said as a whole sentence, end the work. Said while an answer is only being read, they end the reading.
+  - Words added while Desk is thinking are not shown in the conversation on the phone yet.
 
 ### Changed
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.

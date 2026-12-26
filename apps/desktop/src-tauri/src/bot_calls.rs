@@ -2,7 +2,7 @@
 //! After that one talks in the bot's own conversation (`bot:<id>`), on the computer and on the phone alike.
 
 use crate::agent_calls::{Calls, Destination, in_short, minute};
-use crate::remote::{self, PendingCall, PendingCalls, StartedCall, TurnWaiter};
+use crate::remote::{self, Added, PendingCall, PendingCalls, StartedCall, TurnWaiter};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -272,6 +272,38 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
     waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
 }
 
+/// How long the window has to give added words to the bot. After that it must not: they go out after the turn.
+const ADD_LIMIT: Duration = Duration::from_secs(8);
+
+/// Words said while the bot works. The window knows its agent, so it decides what can be done with them.
+pub fn add(app: &AppHandle, id: &str, text: &str) -> Result<Added, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    if !line().active.get(id).ok_or("Połączenie zakończone.")?.waiter.in_progress() {
+        return Ok(Added::Later);
+    }
+    let until = chrono::Utc::now().timestamp_millis() + ADD_LIMIT.as_millis() as i64;
+    let ask = serde_json::json!({ "kind": "botCallAdd", "call": id, "text": text, "note": remote::added_words(text), "until": until });
+    let answer = crate::phone_window::ask(app, &ask, ADD_LIMIT + Duration::from_secs(2));
+    Ok(answer.map_or(Added::Later, |how| added(&how)))
+}
+
+fn added(answer: &serde_json::Value) -> Added {
+    match answer["how"].as_str() {
+        Some("taken") => Added::Taken,
+        Some("restart") => Added::Restart,
+        _ => Added::Later,
+    }
+}
+
+pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    if !line().active.get(id).ok_or("Połączenie zakończone.")?.waiter.in_progress() {
+        return Ok(());
+    }
+    let ask = serde_json::json!({ "kind": "botCallStop", "call": id });
+    crate::phone_window::ask(app, &ask, Duration::from_secs(10)).map(|_| ()).map_err(String::from)
+}
+
 /// The window asks right before it gives the words to the bot, which may have been busy for long: a call that is over
 /// (also because the phone was unpaired) or a locked Desk starts nothing.
 #[tauri::command]
@@ -307,12 +339,18 @@ fn is_live(id: &str) -> bool {
     line().active.contains_key(id)
 }
 
+/// What the window answers when the person ended the turn.
+const INTERRUPTED: &str = "interrupted";
+
 /// One turn of the bot in the window. When the person has hung up meanwhile, the bot calls back with the answer.
 fn work(app: &AppHandle, id: &str, active: &Active, ask: &serde_json::Value) {
     let reply = crate::phone_window::ask(app, ask, WORK_LIMIT).map_err(String::from);
     let line = line();
     if !line.active.contains_key(id) {
         drop(line);
+        if reply.as_ref().is_err_and(|error| error == INTERRUPTED) {
+            return; // the person stopped it, and then hung up
+        }
         let (why, words) = match &reply {
             Ok(said) => ("Dzwonię, bo zlecona praca jest skończona.", said["text"].as_str().unwrap_or_default()),
             Err(error) => ("Dzwonię, bo zadanie się nie udało.", error.as_str()),
@@ -404,6 +442,14 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn words_the_window_does_not_answer_for_wait_for_the_end_of_the_turn() {
+        assert_eq!(added(&serde_json::json!({ "how": "taken" })), Added::Taken);
+        assert_eq!(added(&serde_json::json!({ "how": "restart" })), Added::Restart);
+        assert_eq!(added(&serde_json::json!({ "how": "later" })), Added::Later);
+        assert_eq!(added(&serde_json::Value::Null), Added::Later);
     }
 
     #[test]

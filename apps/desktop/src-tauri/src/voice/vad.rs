@@ -147,6 +147,11 @@ impl Vad {
         (level, None)
     }
 
+    /// Someone is making a sound now: a sentence has begun and has not ended.
+    pub fn hearing(&self) -> bool {
+        self.segment.is_some()
+    }
+
     /// Parakeet is offline. Decode a fresh prefix about once per second.
     pub fn partial(&self) -> Option<&[f32]> {
         let segment = self.segment.as_ref()?;

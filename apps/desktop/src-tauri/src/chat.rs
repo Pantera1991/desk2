@@ -1251,6 +1251,12 @@ impl Chat {
             self.interrupting = false;
             (self.emit)(ChatEvent::TurnStart);
         }
+        // Claude answers a message it was given too late in a turn of its own. A call waits for one answer to
+        // everything, so that is still the same turn.
+        if turn.done && self.headless && !self.given.is_empty() && !self.interrupting && !events.iter().any(|event| matches!(event, ChatEvent::Error { .. })) {
+            events.retain(|event| !matches!(event, ChatEvent::TurnEnd { .. }));
+            *turn = std::mem::take(turn).rest();
+        }
         let mut events = settled(events, self.interrupting);
         for event in &mut events {
             match event {
@@ -1393,9 +1399,14 @@ impl Chat {
     }
 
     fn interrupt(shared: &Shared) -> Result<(), String> {
+        Self::interrupt_when(shared, |_| true).map(|_| ())
+    }
+
+    /// Asks the agent to end its turn, only if `wanted` says so while nothing can happen in the chat. False: it goes on.
+    fn interrupt_when(shared: &Shared, wanted: impl FnOnce(&Chat) -> bool) -> Result<bool, String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
-            if chat.turn.is_none() || chat.interrupting { return Ok(()); }
+            if chat.turn.is_none() || chat.interrupting || !wanted(&chat) { return Ok(false); }
             let session = chat.session_id.clone();
             let serial = chat.turn_serial;
             let claude = chat.config.agent == Agent::Claude;
@@ -1414,20 +1425,25 @@ impl Chat {
             });
             let Some((input, line)) = message else {
                 chat.stop(true);
-                return Ok(());
+                return Ok(true);
             };
             chat.interrupting = true;
             watchdog(shared, serial, true);
             lines.push(line);
             (input, chat.generation, lines.join("\n"))
         };
-        write_line(shared, input, generation, line, false)
+        write_line(shared, input, generation, line, false).map(|()| true)
     }
 
     /// A message for the turn that runs now. Claude reads its input while it works and takes the
     /// message in at its next step (`MessageTaken`); other agents only read a message when a turn starts.
     /// `id`: a new UUID.
     fn steer(shared: &Shared, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
+        Self::steer_turn(shared, None, id, text, attachments)
+    }
+
+    /// `turn_id`: only for this turn, which a chat of another module must name.
+    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1436,7 +1452,10 @@ impl Chat {
             if chat.turn.is_none() || chat.interrupting {
                 return Err("No turn is running".into());
             }
-            if chat.config.agent != Agent::Claude || chat.headless {
+            if turn_id.is_some() && chat.turn_id != turn_id {
+                return Err("That turn has ended".into());
+            }
+            if chat.config.agent != Agent::Claude || (chat.headless && turn_id.is_none()) {
                 return Err("This agent takes messages only between turns".into());
             }
             if !crate::conversations::is_session_id(&id) {
@@ -1820,6 +1839,20 @@ impl Chats {
 
     pub(crate) fn interrupt(&self, id: &str) -> Result<(), String> {
         Chat::interrupt(&self.get(id)?)
+    }
+
+    /// Gives a text to the turn `turn_id` while it runs. Claude only: `MessageTaken` tells when it was read, and the
+    /// turn does not end before that.
+    pub(crate) fn steer_text_for_turn(&self, id: &str, turn_id: u64, text: String) -> Result<(), String> {
+        let random = format!("{:032x}", rand::random::<u128>());
+        let message = format!("{}-{}-4{}-8{}-{}", &random[..8], &random[8..12], &random[13..16], &random[17..20], &random[20..]);
+        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![])
+    }
+
+    /// Asks the agent to end the turn `turn_id`, if `safe` still holds. The process and the conversation stay. The events
+    /// of the chat come under the same lock, so nothing they tell can change in between.
+    pub(crate) fn interrupt_turn_if(&self, id: &str, turn_id: u64, safe: impl FnOnce() -> bool) -> Result<bool, String> {
+        Chat::interrupt_when(&self.get(id)?, |chat| chat.turn_id == Some(turn_id) && safe())
     }
 
     /// Compare-and-interrupt under the chat lock: stops the turn only if
@@ -2906,6 +2939,28 @@ mod tests {
             return;
         }
         let mut lines = std::io::stdin().lock().lines();
+        if kind == "call" {
+            let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+            let say = |v: Value| println!("{v}");
+            let text = |t: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":t}]}});
+            read();
+            say(json!({"type":"system","subtype":"init","session_id":"abc"}));
+            say(text("green"));
+            // Given at the last moment: the answer ends, then Claude goes on with it.
+            let mut late = read();
+            assert_eq!(late["message"]["content"], "blue instead");
+            say(json!({"type":"result","subtype":"success","result":"green"}));
+            late["isReplay"] = json!(true);
+            say(late);
+            say(text("blue"));
+            say(json!({"type":"result","subtype":"success","result":"blue"}));
+            read();
+            say(text("thinking aloud"));
+            assert_eq!(read()["request"]["subtype"], "interrupt");
+            say(json!({"type":"result","subtype":"error_during_execution","is_error":true}));
+            let _ = lines.next();
+            return;
+        }
         if kind == "steer" {
             let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             let say = |v: Value| println!("{v}");
@@ -3031,6 +3086,38 @@ mod tests {
         until(said("four"));
         until(end(false));
         chats.close("a");
+    }
+
+    #[test]
+    fn a_call_gets_one_answer_to_a_request_and_what_was_added_to_it() {
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "call", Agent::Claude);
+        chat.lock().unwrap().headless = true;
+        launch_fixture(&chat, "call");
+        let said = |t: &str| TextDelta { text: t.into() };
+        let end = |interrupted| TurnEnd { session_id: Some("abc".into()), interrupted };
+
+        assert!(chats.steer_text_for_turn("call", 1, "no turn".into()).is_err());
+        chats.send_text_for_turn("call", 1, "green".into()).unwrap();
+        assert_eq!((next(&rx), next(&rx)), (TurnStart, said("green")));
+        assert!(chats.steer_text_for_turn("call", 2, "another turn".into()).is_err());
+        chats.steer_text_for_turn("call", 1, "blue instead".into()).unwrap();
+        loop {
+            match next(&rx) {
+                MessageTaken { text, .. } => break assert_eq!(text, "blue instead"),
+                event => assert!(!matches!(event, TurnEnd { .. } | TextDelta { .. }), "the turn has not ended: {event:?}"),
+            }
+        }
+        assert_eq!((next(&rx), next(&rx)), (said("blue"), end(false)));
+
+        chats.send_text_for_turn("call", 2, "again".into()).unwrap();
+        assert_eq!((next(&rx), next(&rx)), (TurnStart, said("thinking aloud")));
+        assert_eq!(chats.interrupt_turn_if("call", 1, || true), Ok(false), "an older turn");
+        assert_eq!(chats.interrupt_turn_if("call", 2, || false), Ok(false), "it is not safe");
+        assert_eq!(chats.interrupt_turn_if("call", 2, || true), Ok(true));
+        assert_eq!(next(&rx), end(true));
+        assert!(chat.lock().unwrap().process.is_some(), "the conversation goes on");
+        chats.close("call");
     }
 
     #[test]
