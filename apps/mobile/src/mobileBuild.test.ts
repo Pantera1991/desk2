@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +34,32 @@ describe('mobile distribution contracts', () => {
     // Without it (Expo Go, CI) nothing changes; a wrong one must not reach a store.
     expect(withBuildNumber({ config: structuredClone(expo) }, {})).toEqual(expo);
     expect(() => withBuildNumber({ config: structuredClone(expo) }, { DESK_BUILD_NUMBER: '1.2' })).toThrow('DESK_BUILD_NUMBER');
+  });
+  it('creates a separate development app without changing the store configuration', async () => {
+    const { default: configure } = await import('../app.config.js');
+    const { expo } = JSON.parse(read('apps/mobile/app.json'));
+    const base = { config: structuredClone(expo) };
+    expect(configure(base, {})).toEqual(expo);
+    expect(() => configure(base, { DESK_VARIANT: 'unknown' })).toThrow('Unknown DESK_VARIANT');
+
+    const dev = configure(base, { DESK_VARIANT: 'dev' });
+    expect(dev).toMatchObject({
+      name: 'Desk Dev', scheme: 'desk-dev',
+      android: { package: 'app.desk2.mobile.dev', scheme: ['desk-dev', 'desk'] },
+      ios: { bundleIdentifier: 'app.desk2.mobile.dev' },
+    });
+    expect(dev.android).not.toHaveProperty('versionCode');
+    expect(dev.ios).not.toHaveProperty('buildNumber');
+    const numbered = configure(base, { DESK_VARIANT: 'dev', DESK_BUILD_NUMBER: '512' });
+    expect([numbered.android.versionCode, numbered.ios.buildNumber]).toEqual([512, '512']);
+    expect(numbered.android.package).toBe('app.desk2.mobile.dev');
+
+    // These files are part of the store release contract, not the local variant.
+    const baseline = (file: string) => execFileSync('git', ['show', `public/main:${file}`], { cwd: root, encoding: 'utf8' });
+    const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+    for (const file of ['apps/mobile/app.json', 'scripts/release-mobile.sh']) {
+      expect(digest(read(file))).toBe(digest(baseline(file)));
+    }
   });
   it('keeps the store builds out of the public draft', () => {
     const local = read('scripts/release-mobile.sh');

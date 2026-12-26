@@ -7,6 +7,8 @@ import type { Words } from '../desk/words';
 
 const channel = channelOf(process.env.EXPO_PUBLIC_DESK_CHANNEL, Platform.OS);
 
+const development = process.env.EXPO_PUBLIC_DESK_CHANNEL === 'dev';
+
 /** The version of the app and the way to a newer one: the store, or the file from GitHub. */
 export function UpdateRow({ w, onPress }: { w: Words; onPress?: () => void }) {
   const [found, setFound] = useState<NewVersion | null>(null);
@@ -32,5 +34,6 @@ export function UpdateRow({ w, onPress }: { w: Words; onPress?: () => void }) {
   };
 
   const note = said || (channel === 'apk' ? w.version(app.expo.version) : w.updateInStore(app.expo.version, channel === 'play' ? 'Google Play' : 'TestFlight'));
+  if (development) return null;
   return <Card><Row title={found ? w.updateDownload : w.updateCheck} note={note} onPress={onPress ?? press} /></Card>;
 }
