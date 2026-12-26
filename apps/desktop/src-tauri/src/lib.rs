@@ -347,6 +347,11 @@ fn collect_call_event(turn: &remote::TurnWaiter, event: chat::ChatEvent) {
     }
 }
 
+/// The agent of a call answers for the ear, not for the eye: it hears so with everything that is said to it.
+fn say_in_call(chats: &chat::Chats, call_id: &str, turn: u64, text: &str) -> Result<(), String> {
+    chats.send_text_for_turn(call_id, turn, remote::spoken_words(text))
+}
+
 /// Words said while the agent of a call works. Claude takes them into its turn. Another agent is interrupted for them,
 /// but only while it has not used a tool: work that stops halfway is worse than an answer that comes later.
 fn add_to_call_turn(waiter: &remote::TurnWaiter, chats: &chat::Chats, call_id: &str, text: &str) -> remote::Added {
@@ -656,7 +661,7 @@ impl remote::Bridge for AppBridge {
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
-        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text); }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text, true); }
         if bot_calls::is_call(call_id) { return bot_calls::say(&self.app, call_id, text); }
         let waiter = self.call_waiter(call_id)?;
         let chats = self.app.state::<chat::Chats>();
@@ -678,7 +683,7 @@ impl remote::Bridge for AppBridge {
                     remote::CALL_TURN_HARD_LIMIT,
                 );
             });
-            if let Err(e) = chats.send_text_for_turn(call_id, turn, text.to_string()) {
+            if let Err(e) = say_in_call(&chats, call_id, turn, text) {
                 if waiter.turn() == turn {
                     waiter.cancel();
                 }
@@ -5257,6 +5262,42 @@ mod remote_bridge_tests {
             }
         ));
         chats.close("call-1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_hears_that_it_is_a_call_and_a_written_chat_does_not() {
+        use chat::{Agent, Chats, Config, Permission};
+        use std::os::unix::fs::PermissionsExt;
+
+        let chats = Chats::default();
+        let heard = |id: &str, send: &dyn Fn()| {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("agent");
+            std::fs::write(&program, "#!/bin/sh\nread -r line\nprintf '%s' \"$line\" > heard.tmp\nmv heard.tmp heard\nexec cat > /dev/null\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let config = Config {
+                computer: None, agent: Agent::Claude, program, cwd: dir.path().into(),
+                model: None, effort: None, permission: Permission::Read, env: Vec::new(), disabled_mcp: vec![], mcp: Default::default(), acp: None,
+            };
+            chats.open(id.into(), config, |_| {}).unwrap();
+            send();
+            let file = dir.path().join("heard");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !file.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let line: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            chats.close(id);
+            line["message"]["content"].as_str().unwrap().to_string()
+        };
+        let call = heard("call-hint", &|| say_in_call(&chats, "call-hint", 1, "Co z testami?").unwrap());
+        assert!(call.contains(remote::CALL_HINT), "{call}");
+        assert_eq!(conversations::without_note(&call), "Co z testami?", "the history shows only what was said");
+        assert_eq!(heard("written", &|| chats.send_text("written", "Co z testami?".into()).unwrap()), "Co z testami?");
+        for asked in ["rozpoznawania mowy", "po polsku", "bez list, kodu i linków", "powtórzenie"] {
+            assert!(remote::CALL_HINT.contains(asked), "{asked}");
+        }
     }
 
     #[test]

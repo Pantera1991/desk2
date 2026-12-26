@@ -207,6 +207,8 @@ interface SentMessage {
   attachments: ChatAttachment[];
   /** What Desk told the agent about it. */
   note?: string;
+  /** The same, but it belongs to this message alone. */
+  hint?: string;
   again: boolean;
 }
 
@@ -788,7 +790,7 @@ export class ChatStore {
     this.patch(id, { apiFallback: { profile: target.name, until } });
   }
 
-  private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number) {
+  private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number, hint?: string) {
     const t = this.threads.get(id)!;
     const at = this.now();
     this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
@@ -804,7 +806,7 @@ export class ChatStore {
     try {
       const target = await this.api!.target();
       if (!target) return fail("Zapas Claude API nie jest już skonfigurowany.");
-      const answer = await this.api!.resume(target, t.meta.cwd, sessionId, text);
+      const answer = await this.api!.resume(target, t.meta.cwd, sessionId, withNotes(hint ? [hint] : [], text));
       if (!this.isCurrent(id, g)) return;
       for (const event of [{ type: "turn_start" }, { type: "text_delta", text: answer }, { type: "turn_end", sessionId, interrupted: false }] as const) {
         this.enqueue(id, { type: "event", event: { chatId: id, ...event }, at: this.now() });
@@ -1323,7 +1325,8 @@ export class ChatStore {
     return run;
   }
 
-  async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
+  /** `hint`: what only the agent hears about this one message, for example that it was said in a call. */
+  async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false, hint?: string): Promise<void> {
     // A second start of the same chat would be refused.
     const warming = this.warming.get(id);
     if (warming) await warming;
@@ -1360,11 +1363,11 @@ export class ChatStore {
     const g = this.gen.get(id) ?? 0;
     const fb = t.meta.apiFallback;
     if (fb && this.api) {
-      if (this.now() < fb.until) return this.sendViaApi(id, text, attachments, g);
+      if (this.now() < fb.until) return this.sendViaApi(id, text, attachments, g, hint);
       // Reset time passed: back to the subscription. Send again so the rest of this
       // method works on the updated thread, not on the copy read above.
       this.patch(id, { apiFallback: null });
-      return this.send(id, text, attachments);
+      return this.send(id, text, attachments, false, hint);
     }
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
@@ -1374,7 +1377,7 @@ export class ChatStore {
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
-    this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false });
+    this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false, ...(hint ? { hint } : {}) });
     const draft = t.meta.title ? "" : titleOf(text);
     if (draft) this.unnamed.set(id, { draft, text });
     else this.unnamed.delete(id);
@@ -1590,6 +1593,7 @@ export class ChatStore {
       if (sent?.gen === g) sent.note = note;
       const notes = this.deskNotes(id, cur.meta, text);
       if (note) notes.unshift(note);
+      if (sent?.hint) notes.unshift(sent.hint);
       const botContext = cur.meta.botContext?.trim() ?? "";
       if (botContext && this.injectedBotContext.get(id) !== botContext) {
         notes.unshift(botContext);

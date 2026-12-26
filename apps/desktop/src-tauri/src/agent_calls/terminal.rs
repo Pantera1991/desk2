@@ -8,6 +8,9 @@ pub(super) enum Agent {
     OpenCode,
 }
 
+/// `CALL_HINT` for a field that takes only a little.
+const SHORT_HINT: &str = "Rozmowa głosowa: odpowiedz 1-2 zdaniami do słuchania, bez list i kodu.";
+
 impl Agent {
     pub(super) fn from_id(id: &str) -> Option<Self> {
         match id {
@@ -26,6 +29,30 @@ impl Agent {
             Self::Antigravity => "Antigravity",
             Self::OpenCode => "OpenCode",
         }
+    }
+
+    /// How long a paste may be before the agent shows only a mark in its place. Then Desk could not check it before Enter.
+    fn paste_limit(self) -> usize {
+        match self {
+            Self::Claude => usize::MAX,
+            Self::Codex => 1000,
+            Self::Antigravity => 500,
+            Self::OpenCode => 150,
+        }
+    }
+
+    /// A message for the field of the agent, where slash and shell prefixes are commands. A single line also keeps tmux
+    /// from translating embedded newlines into terminal keys. The words come first: a note goes with them when it fits.
+    pub(super) fn line(self, text: &str, spoken: bool) -> String {
+        let one = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (note, words) = crate::conversations::split_note(text);
+        let words = one(words);
+        let fits = |line: &String| line.chars().count() <= self.paste_limit();
+        let with = |note: &str| Some(one(&crate::conversations::noted(note, &words))).filter(fits);
+        let added = note.map(|note| if spoken { format!("{}\n{note}", crate::remote::CALL_HINT) } else { note.into() });
+        let line = added.and_then(|both| with(&both));
+        let line = line.or_else(|| spoken.then(|| with(crate::remote::CALL_HINT).or_else(|| with(SHORT_HINT))).flatten());
+        line.unwrap_or_else(|| if words.starts_with(['/', '!']) { format!("Odpowiedź z połączenia: {words}") } else { words })
     }
 
     pub(super) fn check_command(self, command: &str) -> Result<(), String> {
@@ -368,6 +395,24 @@ mod tests {
             cursor_column,
             command: command.into(),
         }
+    }
+
+    #[test]
+    fn an_agent_in_a_terminal_hears_that_it_is_a_call_when_its_field_can_take_that() {
+        use crate::conversations::without_note;
+        use crate::remote::{CALL_HINT, added_words};
+        for agent in [Agent::Codex, Agent::Antigravity, Agent::OpenCode] {
+            let line = agent.line("Popraw\n testy.", true);
+            assert!(line.contains("Rozmowa głosowa") || line.contains(CALL_HINT), "{line}");
+            assert!(!line.contains('\n') && line.chars().count() <= agent.paste_limit(), "{line}");
+            assert_eq!(without_note(&line), "Popraw testy.", "the history shows only the words");
+            assert_eq!(agent.line("Popraw testy.", false), "Popraw testy.", "typed words get no hint");
+            let long = "Popraw testy. ".repeat(80);
+            assert_eq!(agent.line(&long, true), long.trim(), "the words matter more");
+        }
+        let line = Agent::Codex.line(&added_words("I opis."), true);
+        assert!(line.contains(CALL_HINT) && line.matches("<desk-note>").count() == 1 && without_note(&line) == "I opis.", "{line}");
+        assert_eq!(Agent::Codex.line("/quit", false), "Odpowiedź z połączenia: /quit");
     }
 
     #[test]

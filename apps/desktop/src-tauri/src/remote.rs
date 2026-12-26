@@ -688,10 +688,20 @@ pub enum Added {
 /// Words that come after the request they belong to. The agent must know that its last answer was not heard,
 /// or it answers only the addition.
 pub fn added_words(text: &str) -> String {
-    tr!(
-        format!("{text}\n\n(Dopowiedziane w rozmowie do poprzedniej prośby. Twoja ostatnia odpowiedź nie została odczytana do końca, więc odpowiedz teraz raz, na całość.)"),
-        format!("{text}\n\n(Added in the call to the last request. Your last answer was not read out to its end, so answer everything now, once.)")
-    )
+    let note = tr!(
+        "Dopowiedziane w rozmowie do poprzedniej prośby. Twoja ostatnia odpowiedź nie została odczytana do końca, więc odpowiedz teraz raz, na całość.",
+        "Added in the call to the last request. Your last answer was not read out to its end, so answer everything now, once."
+    );
+    crate::conversations::noted(note, text)
+}
+
+/// What an agent is told with everything said to it in a voice call. The window reads the same file (`callHint.ts`).
+/// Calls are recognized and read out in Polish, whatever the language of Desk is.
+pub const CALL_HINT: &str = include_str!("../../src/lib/callHint.txt").trim_ascii_end();
+
+/// Words said in a call, for an agent that otherwise answers in writing.
+pub fn spoken_words(text: &str) -> String {
+    crate::conversations::noted(CALL_HINT, text)
 }
 
 #[derive(Default)]

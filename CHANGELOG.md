@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A cough or a knock no longer ends an answer. Desk goes quiet, and when there were no words it goes on from where it stopped. Real words interrupt it as before.
   - "Stop", "przestań", "anuluj", "cancel" and the like, said as a whole sentence, end the work. Said while an answer is only being read, they end the reading.
   - Words added while Desk is thinking are not shown in the conversation on the phone yet.
+- In a voice call the agent now knows that it is one: a call with Desk, with a bot and with a session, on the phone and on the computer. It is told that the words come from speech recognition and may be wrong, that the answer is read out, so one or two short sentences without lists, code and links, and to ask again when a sentence makes no sense.
+  - This goes along only with what is said. It is not shown as your words, and a written chat does not get it.
+  - A session of another agent than Claude in a terminal gets it only when its message field can take it; OpenCode gets a short version, and none with a long sentence.
 - On macOS 15.4 and later the built-in browser runs Safari extensions, for example Bitwarden. The new "Extensions" button lists those that came with the apps on this Mac; "Load from a folder…" takes an unpacked one. Desk brings none itself.
   - Before anything is added, Desk shows who signed it and what it will be able to do, and you choose between all pages and a question on every new site. Later requests for more wait for your answer in a strip above the page.
   - The icon of an extension stands on the bar and opens its own window. In the list you can turn an extension off, hide its icon or remove it together with its data.

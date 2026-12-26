@@ -417,8 +417,8 @@ pub fn agent_call_answer(app: AppHandle, id: String) -> Result<String, String> {
     answer(&app, &id).map(|s| s.call_id)
 }
 #[tauri::command]
-pub async fn agent_call_say(app: AppHandle, id: String, text: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || say(&app, &id, &text))
+pub async fn agent_call_say(app: AppHandle, id: String, text: String, written: Option<bool>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || say(&app, &id, &text, written != Some(true)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -467,7 +467,8 @@ pub fn next_wake_secs(app: &AppHandle, now: u64) -> Option<u32> {
     soonest
 }
 
-pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
+/// `spoken`: the words were said, and the answer is read out.
+pub fn say(app: &AppHandle, id: &str, text: &str, spoken: bool) -> Result<String, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     let a = app
         .state::<Calls>()
@@ -501,15 +502,9 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
         let backend = app.state::<crate::App>();
         let tmux = backend.sessions.call_tmux()?;
         let clean = if transcript.is_none() {
-            // This is a message in an interactive composer, where slash and
-            // shell prefixes are commands. A single line also keeps tmux
-            // from translating embedded newlines into terminal keys.
-            let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-            if line.starts_with(['/', '!']) {
-                format!("Odpowiedź z połączenia: {line}")
-            } else {
-                line
-            }
+            a.target.agent.line(&clean, spoken)
+        } else if spoken {
+            crate::remote::spoken_words(&clean)
         } else {
             clean
         };
@@ -560,6 +555,10 @@ fn check_claude(app: &AppHandle, a: &Active, frame: &CallFrame) -> Result<(), St
     check_hook_permission(&hook)?;
     if crate::mirror::shows_permission_dialog(&frame.text) {
         return Err("Agent czeka na zgodę w osobnym oknie.".into());
+    }
+    // A question that Desk does not know has no field for a message, and Enter would answer it.
+    if !crate::mirror::takes_choice("claude", Some(&hook), "", &frame.text) {
+        return Err("Sesja nie pokazuje teraz pola wiadomości.".into());
     }
     Ok(())
 }
@@ -760,11 +759,12 @@ impl ClaudeTurn {
                 self.result.push_str(&text);
             }
             ChatEvent::UserMessage { text } => {
+                use crate::conversations::{NOTE_END, NOTE_START, without_note};
                 let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-                let read = plain(&text);
-                // Several of them can come as one message.
+                // Several of them can come as one message, each with its note before it.
+                let read: Vec<String> = text.split(NOTE_START).map(|part| plain(part.split_once(NOTE_END).map_or(part, |(_, own)| own))).collect();
                 given.lock().unwrap().retain(|words| {
-                    let unread = !read.contains(&plain(words));
+                    let unread = !read.contains(&plain(without_note(words)));
                     if !unread {
                         waiter.taken();
                         self.result.clear();
@@ -1099,7 +1099,8 @@ mod tests {
         let queued = |text: &str| line(serde_json::json!({"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":text}}));
         let blue = crate::remote::added_words("Na niebiesko.");
         // Read between two steps, and read only after the answer had ended.
-        for read in [queued(&blue), person(&blue)] {
+        let both = crate::remote::added_words("I pogrub.") + "\n" + &blue;
+        for read in [queued(&blue), person(&blue), person(&both)] {
             let (waiter, given) = (crate::remote::TurnWaiter::default(), Mutex::new(vec![]));
             let (mut replay, mut said) = (crate::mirror::Replay::new(None), ClaudeTurn::default());
             let mut see = |text: &str| {

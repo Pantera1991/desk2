@@ -1098,7 +1098,7 @@ fn confirm_model(tmux: &crate::tmux::Tmux, pane: &ChatPane) {
 }
 
 /// `/model` and `/effort` work also while Claude answers. Not while it asks: the text would land in its question.
-fn takes_choice(agent: &str, current: Option<&HookState>, title: &str, screen: &str) -> bool {
+pub(crate) fn takes_choice(agent: &str, current: Option<&HookState>, title: &str, screen: &str) -> bool {
     !current.is_some_and(HookState::is_permission)
         && !shows_permission_dialog(screen)
         && dialog::Dialog::read(agent, title, screen).is_none()
@@ -1436,6 +1436,8 @@ mod tests {
         let prompt = HookState { event: "PreToolUse".into(), ts: 1, ..HookState::default() };
         assert!(takes(Some(&prompt), working));
         assert!(takes(None, &working.replace("❯ \n", "❯ /effort high\n")));
+        let spoken = crate::remote::spoken_words("Popraw testy.").replace('\n', "\n  ");
+        assert!(takes(None, &working.replace("❯ \n", &format!("❯ {spoken}\n"))), "the words of a call stand in the field before Enter");
         let permission = HookState { event: "PermissionRequest".into(), ts: 2, ..HookState::default() };
         assert!(!takes(Some(&permission), working));
         assert!(!takes(None, "Do you want to proceed?\n❯ 1. Yes\n  2. No"));

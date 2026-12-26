@@ -261,15 +261,19 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
             (waiter, turn)
         } else {
             let turn = waiter.begin()?;
-            let ask = serde_json::json!({
-                "kind": "botCallSay", "call": id, "id": active.caller.id, "text": text, "greeting": active.greeting.take(),
-            });
+            let ask = ask_to_say(id, &active.caller.id, text, active.greeting.take());
             let (app, id, active) = (app.clone(), id.to_string(), active.clone());
             std::thread::spawn(move || work(&app, &id, &active, &ask));
             (waiter, turn)
         }
     };
     waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+}
+
+/// The window shows `text` as the words of the person; `note` is only for the bot.
+fn ask_to_say(call: &str, bot: &str, text: &str, greeting: Option<String>) -> serde_json::Value {
+    let (note, words) = crate::conversations::split_note(text);
+    serde_json::json!({ "kind": "botCallSay", "call": call, "id": bot, "text": words, "note": note, "greeting": greeting })
 }
 
 /// How long the window has to give added words to the bot. After that it must not: they go out after the turn.
@@ -442,6 +446,15 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn what_desk_adds_to_the_words_is_not_shown_as_them() {
+        let ask = ask_to_say("c", "b1", &remote::added_words("Na niebiesko."), None);
+        assert_eq!(ask["text"], "Na niebiesko.");
+        assert!(!ask["note"].as_str().unwrap().is_empty() && !ask["note"].as_str().unwrap().contains("desk-note"), "{ask}");
+        let ask = ask_to_say("c", "b1", "Zmień kolor.", Some("Siema.".into()));
+        assert_eq!((&ask["text"], &ask["note"], &ask["greeting"]), (&"Zmień kolor.".into(), &serde_json::Value::Null, &"Siema.".into()));
     }
 
     #[test]

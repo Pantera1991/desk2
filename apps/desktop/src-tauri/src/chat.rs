@@ -1476,7 +1476,9 @@ impl Chat {
             // The pictures must live until Claude has read them.
             process.images.extend(images);
             chat.background.carry(&id, stopped);
-            chat.given.insert(id, (text, paths));
+            // The conversation shows the words of the person, not what Desk added to them.
+            let own = if text.starts_with(crate::conversations::NOTE_START) { crate::conversations::without_note(&text).to_string() } else { text };
+            chat.given.insert(id, (own, paths));
             (input, chat.generation, line.to_string())
         };
         write_line(shared, input, generation, line, false)
@@ -2948,7 +2950,7 @@ mod tests {
             say(text("green"));
             // Given at the last moment: the answer ends, then Claude goes on with it.
             let mut late = read();
-            assert_eq!(late["message"]["content"], "blue instead");
+            assert_eq!(late["message"]["content"], crate::conversations::noted("Added in the call.", "blue instead"));
             say(json!({"type":"result","subtype":"success","result":"green"}));
             late["isReplay"] = json!(true);
             say(late);
@@ -3101,7 +3103,7 @@ mod tests {
         chats.send_text_for_turn("call", 1, "green".into()).unwrap();
         assert_eq!((next(&rx), next(&rx)), (TurnStart, said("green")));
         assert!(chats.steer_text_for_turn("call", 2, "another turn".into()).is_err());
-        chats.steer_text_for_turn("call", 1, "blue instead".into()).unwrap();
+        chats.steer_text_for_turn("call", 1, crate::conversations::noted("Added in the call.", "blue instead")).unwrap();
         loop {
             match next(&rx) {
                 MessageTaken { text, .. } => break assert_eq!(text, "blue instead"),
