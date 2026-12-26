@@ -117,6 +117,41 @@ it("changes the icon and the color of a project in \"Edytuj szczegóły\" and sh
 });
 
 describe("what works in the background", () => {
+  const works = (over = {}) => ({ text: "W tle: 1", label: "W tle: 1", tip: "", alert: false, open: false, toggle: vi.fn(), works: true, models: {}, row: { text: "W tle: 1", names: "Fable 5.2 · Czyta", model: "claude-fable-5-2", time: "4 min", tip: "", status: "", toggle: vi.fn() }, ...over });
+  const state = (slug: string) => item(slug).querySelector<HTMLElement>(".se-state")!;
+  const headers = () => [...host.querySelectorAll<HTMLElement>(".frame-head .se-status")].map((e) => e.textContent);
+
+  it("an ended answer with work beside it says so in the tree and in the header, and nothing else changes", async () => {
+    desk.sessions = desk.sessions.filter((s: any) => ["lead", "two"].includes(s.slug));
+    await render();
+    expect([state("lead").getAttribute("aria-label"), state("two").getAttribute("aria-label")]).toEqual(["gotowe", "gotowe"]);
+    expect(headers()).toContain("bezczynny");
+    background.rows = { lead: works(), two: works() };
+    desk.states = [{ slug: "two", state: "waiting", event: "", ts: 1, message: null, sessionId: null }];
+    await render();
+    expect([state("lead").getAttribute("aria-label"), state("lead").title, state("lead").dataset.status]).toEqual(["pracuje w tle", "pracuje w tle", "background"]);
+    expect(state("two").getAttribute("aria-label")).toBe("czeka na Ciebie");
+    expect(headers()).toContain("pracuje w tle");
+    expect(headers()).not.toContain("bezczynny");
+    await act(async () => setPrefs({ lang: "en" }));
+    await render();
+    expect(state("lead").getAttribute("aria-label")).toBe("works in background");
+    expect(headers()).toContain("works in background");
+  });
+
+  it("a pricier model is marked at the session, at its background and at its helper", async () => {
+    chats.threads = [
+      { slug: "lead", modelLabel: "Fable 5.2", priced: { agent: "claude", id: "claude-fable-5-2" }, helpers: [{ id: "call-1", name: "Explore", task: "Czyta", status: "running" }, { id: "call-2", name: "Plan", task: "Planuje", status: "running" }] },
+      { slug: "two", modelLabel: "Opus 5.6", priced: { agent: "claude", id: "claude-opus-5-6" } },
+    ];
+    background.rows = { lead: works({ models: { "call-1": "claude-fable-5-2" } }) };
+    await agentEvent();
+    const mark = (el: Element | null) => el?.querySelector<HTMLElement>(".price-mark")?.firstChild?.textContent;
+    expect([mark(item("lead")), mark(item("two")), mark($(".pp-queue"))]).toEqual(["droższy", undefined, "droższy"]);
+    const helpers = [...host.querySelectorAll<HTMLElement>(".se-helper:not(.pp-queue):not(.se-under)")];
+    expect(helpers.map((e) => [e.querySelector(".muted")!.textContent, mark(e)])).toEqual([["Fable 5.2 · Czyta", "droższy"], ["Planuje", undefined]]);
+  });
+
   it("has a row under its session and a button in the header; an agent Desk does not follow says so and has no row", async () => {
     const { rows } = background;
     const toggle = vi.fn();

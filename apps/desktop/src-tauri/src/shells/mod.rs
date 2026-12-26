@@ -651,6 +651,8 @@ impl Shells {
                 process: true,
                 unsure: !row.known,
                 deaf: !chat,
+                call: None,
+                model: None,
             });
         }
         for (owner, mut tasks) in own {

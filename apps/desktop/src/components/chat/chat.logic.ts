@@ -5,6 +5,8 @@ import { ModelPicker } from "./ModelPicker";
 import { AnswerParts } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
+import { PriceMark } from "@/components/PriceMark";
+import { isExpensive, pricedModel } from "@/lib/modelPrice";
 import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
@@ -754,6 +756,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       ? CHAT_MODELS.find((m) => m.agent === "claude" && m.id === meta.mirrorModel)?.name ?? meta.mirrorModel ?? this.tr("Model z terminala")
       : meta.autoModel ? meta.autoDecision ? "Auto · " + model.author + " · " + activeModel : "Auto"
       : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
+    const priced = pricedModel(thread);
     const effortName = meta.mirror
       ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
       : meta.selectedModel?.effort ? effortLabel(meta.selectedModel.effort) : CHAT_EFFORTS[meta.effort];
@@ -1014,7 +1017,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
       routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
-      modelLabel: acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
+      modelLabel: (acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }))
+        + (priced && isExpensive(priced) ? `, ${this.tr("droższy")}` : ""),
+      priceMark: createElement(PriceMark, { model: priced }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
       perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask") && !(isGenericAcp(model.agent) && p.id === "read")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.id === "yolo" && !braked ? NO_BRAKE_NOTE : p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),

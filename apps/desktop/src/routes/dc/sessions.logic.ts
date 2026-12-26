@@ -1,4 +1,8 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
+import { createElement } from "react";
+import { PriceMark } from "@/components/PriceMark";
+import { helperModel } from "@/lib/background";
+import { modelTitle } from "@/lib/modelPrice";
 import { withColumns } from "@/lib/arrange";
 import { DCLogic } from "@/dc/logic";
 import { alwaysText } from "@/lib/chatModel";
@@ -98,6 +102,7 @@ function isReducedMotion() {
 function statusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
   // A build or a test suite of it stands in the queue of heavy work.
+  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false, badge: 'badge se-status', dot: 'dot dot--emerald live-dot' };
   if (st === 'queued') return { icon: IC_CLOCK, stateText: 'w kolejce', working: false, badge: 'badge se-status', dot: 'dot' };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false, badge: 'badge se-status badge--rose', dot: 'dot dot--rose' };
@@ -108,6 +113,7 @@ function statusMeta(st) {
 /** The state icon of a session in the list; Rozmowy draws the same one. */
 export function treeStatusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
+  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false };
   if (st === 'queued') return { icon: IC_CLOCK, stateText: 'czeka w kolejce', working: false };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false };
@@ -1098,6 +1104,11 @@ export class Component extends DCLogic {
     return sess.status === 'waiting' || sess.status === 'error' ? null : this.props.queued?.[sess.slug];
   }
 
+  /** The state to show: the answer has ended, but a helper or a command of it still works. Who acts on a state reads `status`. */
+  lookOf(sess) {
+    return sess.status === 'idle' && this.props.background?.[sess.slug]?.works ? 'background' : sess.status;
+  }
+
   /** What works in the background of a session, for the button of its header. */
   backgroundOf(sess) {
     const bg = sess ? this.props.background?.[sess.slug] : null;
@@ -1221,7 +1232,7 @@ export class Component extends DCLogic {
   }
 
   buildChoice(sess, proj, selected, onPick) {
-    const st = statusMeta(sess.status);
+    const st = statusMeta(this.lookOf(sess));
     return {
       id: sess.id,
       agent: sess.agent,
@@ -1233,7 +1244,7 @@ export class Component extends DCLogic {
       projId: sess.projId,
       key: this.sessionKey(sess),
       status: sess.status,
-      tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
+      tooltip: proj.name + ' · ' + sess.title + ' (' + this.tr(st.stateText) + ')',
       selected,
       wait: sess.status === 'waiting',
       working: st.working,
@@ -1319,7 +1330,8 @@ export class Component extends DCLogic {
     const stName = this.projStatus(proj, s.sessions);
     // One tile says one thing: in the queue only when nobody else in it works.
     const queued = pSessions.some((x) => this.queueOf(x)) && !pSessions.some((x) => x.status === 'waiting' || x.status === 'error' || (x.status === 'working' && !this.queueOf(x)));
-    const st = statusMeta(queued ? 'queued' : stName);
+    const behind = stName === 'idle' && pSessions.some((x) => this.lookOf(x) === 'background');
+    const st = statusMeta(queued ? 'queued' : behind ? 'background' : stName);
     const chatPend = frameApproval(pSessions, this.props.chatPending || {});
     const expanded = s.mode !== 'grid' || !proj.collapsed;
     let panes = panesOverride;
@@ -1420,7 +1432,7 @@ export class Component extends DCLogic {
       switching: s.branchMenuId === proj.id,
       badge: st.badge,
       dot: st.dot,
-      stateText: st.stateText,
+      stateText: this.tr(st.stateText),
       // One session looks the same in every layout.
       layouts: s.mode === 'grid' && expanded && pSessions.length > 1 ? [['stack', 'Stos', IC_LAY_STACK], ['row', 'Rząd', IC_LAY_ROW], ['tabs', 'Karty', IC_LAY_TABS]].map(([id, label, icon]) => ({
         label: this.tr(label),
@@ -1540,13 +1552,15 @@ export class Component extends DCLogic {
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
                 const queue = this.queueOf(en);
-                const status = queue ? 'queued' : en.status;
+                const status = queue ? 'queued' : this.lookOf(en);
                 const tm = treeStatusMeta(status);
-                const bg = this.props.background?.[en.slug]?.row;
+                const behind = this.props.background?.[en.slug];
+                const bg = behind?.row;
                 const cloudHint = en.cloud ? cloudTreeHint(en.cloud, (t) => this.tr(t)) : '';
-                const helpers = (closed ? [] : en.helpers || []).map((h) => ({
+                const helpers = (closed ? [] : en.helpers || []).map((h) => ({ ...h, model: behind?.models[h.id] })).map((h) => ({
                   name: h.name,
-                  task: h.task,
+                  task: [h.model && modelTitle(h.model), h.task].filter(Boolean).join(' · '),
+                  price: createElement(PriceMark, { model: h.model && helperModel(h.model) }),
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony',
@@ -1581,12 +1595,13 @@ export class Component extends DCLogic {
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,
-                  bg: bg || {},
+                  bg: bg ? { ...bg, price: createElement(PriceMark, { model: bg.model && helperModel(bg.model) }) } : {},
+                  price: createElement(PriceMark, { model: en.priced }),
                   isCloud: !!en.cloud,
                   hasCloudHint: !!cloudHint,
                   cloudHint,
                   status,
-                  stateText: tm.stateText,
+                  stateText: this.tr(tm.stateText),
                   icon: tm.icon,
                   active: en.id === s.focusedSess,
                   key: this.sessionKey(en),
@@ -1650,7 +1665,7 @@ export class Component extends DCLogic {
     const scopedTabs = activeProjId ? this.projectSessions(activeProjId) : s.sessions;
     const tabs = scopedTabs.map((en) => {
       const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
-      const tm = treeStatusMeta(en.status);
+      const tm = treeStatusMeta(this.lookOf(en));
       return {
         id: en.id,
         slug: en.slug,
@@ -1659,8 +1674,8 @@ export class Component extends DCLogic {
         active: en.id === s.focusedSess,
         agent: en.agent,
         working: tm.working,
-        status: en.status,
-        stateText: tm.stateText,
+        status: this.lookOf(en),
+        stateText: this.tr(tm.stateText),
         icon: tm.icon,
         title: en.title,
         naming: this.naming(en, 'tab'),
@@ -1679,7 +1694,7 @@ export class Component extends DCLogic {
       .map((en) => {
         const key = en.projId === shownProj ? this.sessionKey(en) : '';
         const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
-        const tm = treeStatusMeta(en.status);
+        const tm = treeStatusMeta(this.lookOf(en));
         const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
         return {
           id: en.id,
@@ -1692,8 +1707,8 @@ export class Component extends DCLogic {
           key,
           color: p.color,
           project: p.name,
-          status: en.status,
-          stateText: tm.stateText,
+          status: this.lookOf(en),
+          stateText: this.tr(tm.stateText),
           icon: tm.icon,
           title: en.title,
           last: lastLog,

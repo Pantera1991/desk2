@@ -23,6 +23,7 @@ export const backgroundEn: Record<string, string> = {
   "Zatrzymane przez Ciebie.": "Stopped by you.",
   "Agent dowie się z następną wiadomością.": "The agent learns it with the next message.",
   "Agent już o tym wie.": "The agent knows.",
+  "pracuje w tle": "works in background",
   "Podagent": "Sub-agent",
   "Obserwuje": "Watches",
   "Polecenie w tle": "Command",

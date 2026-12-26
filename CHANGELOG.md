@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - "Chart": the readings of one account since the reset, with a dashed line of the forecast, for the week or for the 5 h window. Point at it to see the numbers of a moment.
   - "Timeline": the limit that ends first, with the time left, and how long each limit lasts.
   - The pace is the average since the last reset. In the first three hours of a week there is no forecast. Desk keeps the readings of model limits from this version on, so their line begins with the first one.
+- Helpers of Claude in a chat show the model they work on, for example "Fable 5.2 · Reads the docs": in the list "In background", in its row under the session, in the tooltip of the button in the header and at the helper in the session tree. The model comes from the helper itself, or from the call that started it. When neither names one, nothing is shown.
+  - A helper that the answer waits for is now on the list too, with "Stop", like a command. It does not keep the chat from sleeping and wakes nobody.
+- A model that costs much more than most has the mark "pricier", with its price per 1M tokens in the tooltip: at the session in the tree, on the model button of the message field, at a helper and in the list of models.
+  - The rule is the price alone: from 30 USD per 1M tokens of output, for models of every maker. Now that means Fable and GPT-6.3 Astra, and not Opus, Sonnet or Haiku. A model without a known price has no mark, and neither does a session in a terminal, whose model Desk does not know.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
@@ -26,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
 
 ### Changed
+- A session whose answer has ended while its helpers or commands still work says "works in background" in its header and in the tree, and no longer "idle". Only the words and the icon change: notifications, sleep and the Manager go by the same state as before.
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
   - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.

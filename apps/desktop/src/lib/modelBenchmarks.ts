@@ -1250,6 +1250,10 @@ export const FALLBACK_BENCHMARKS_SNAPSHOT: ModelBenchmarksSnapshot = {
   models: FALLBACK_BENCHMARKS,
 };
 
+/** The newest list this window has read, for a price that is needed at once. */
+let latest = FALLBACK_BENCHMARKS;
+export const latestBenchmarks = (): readonly ModelBenchmark[] => latest;
+
 export async function fetchModelBenchmarks(force = false): Promise<ModelBenchmarksSnapshot> {
   if (!isTauriRuntime()) {
     return FALLBACK_BENCHMARKS_SNAPSHOT;
@@ -1257,6 +1261,7 @@ export async function fetchModelBenchmarks(force = false): Promise<ModelBenchmar
   try {
     const snap = await invoke<ModelBenchmarksSnapshot>("model_benchmarks_get", { force });
     if (snap && Array.isArray(snap.models) && snap.models.length > 0) {
+      latest = snap.models;
       return snap;
     }
     return { ...FALLBACK_BENCHMARKS_SNAPSHOT, stale: true };

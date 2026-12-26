@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionInfo } from "@desk2/protocol";
 import type { ThreadMeta } from "./chatStore";
+import { isExpensive, modelTitle, type ModelRef } from "./modelPrice";
 import { threadModel } from "./tileChat";
 import { fill } from "./work";
 
@@ -28,7 +29,13 @@ export interface BackgroundTask {
   unsure: boolean;
   /** Nobody tells the agent that the person stopped it. */
   deaf: boolean;
+  /** The tool call that started it. */
+  call: string | null;
+  /** Of a helper: an id, or a short name such as "opus". Null: nobody has said it. */
+  model: string | null;
 }
+/** Only Claude has helpers that Desk hears of. */
+export const helperModel = (model: string): ModelRef => ({ agent: "claude", id: model });
 export interface BackgroundView {
   chatId: string;
   tasks: BackgroundTask[];
@@ -174,24 +181,36 @@ export interface SessionBackground {
   tip: string;
   alert: boolean;
   open: boolean;
+  /** Something surely works here that no answer waits for. */
+  works: boolean;
+  /** The models of its helpers, by the tool call that started each. */
+  models: Record<string, string>;
   toggle: (e: { currentTarget: EventTarget | null }) => void;
   /** The row under the session: only what works or was lost. */
-  row: { text: string; names: string; time: string; tip: string; status: string; toggle: SessionBackground["toggle"] } | null;
+  row: { text: string; names: string; model: string | null; time: string; tip: string; status: string; toggle: SessionBackground["toggle"] } | null;
 }
 
 export function sessionBackground(place: BackgroundPlace, now: number, tr: Tr, open: boolean, toggle: SessionBackground["toggle"]): SessionBackground {
   const text = countText([place], tr);
   const running = place.tasks.filter(isOpen);
   const alert = refused([place]);
-  const names = [...running.map((task) => task.name), ...place.lost];
+  // The model comes first: the end of a long name is cut off.
+  const nameOf = (task: BackgroundTask) => (task.model ? `${modelTitle(task.model)} · ${task.name}` : task.name);
+  const names = [...running.map(nameOf), ...place.lost];
+  // One name fits in the row: a helper on a pricier model has to be seen.
+  const first = running.find((task) => task.model && isExpensive(helperModel(task.model))) ?? running[0];
+  const named = first ? nameOf(first) : names[0];
   const tip = [place.blind && tr("Desk nie widzi, co ten agent robi w tle."), ...names].filter(Boolean).join("\n");
   return {
     text, alert, open, toggle, tip,
+    works: running.some((task) => !task.answer && !task.unsure),
+    models: Object.fromEntries(place.tasks.flatMap((task) => (task.call && task.model ? [[task.call, task.model]] : []))),
     label: text.endsWith("?") ? tr("Desk nie wie, co działa w tle") : text,
     row: names.length === 0 ? null : {
       text, tip, toggle,
-      names: alert ? tr("nie udało się zatrzymać") : names.length > 1 ? fill(tr("{name} i inne"), { name: names[0] }) : names[0],
-      time: running[0] ? lastedText(now - running[0].since, true) : "",
+      names: alert ? tr("nie udało się zatrzymać") : names.length > 1 ? fill(tr("{name} i inne"), { name: named }) : named,
+      model: first?.model ?? null,
+      time: first ? lastedText(now - first.since, true) : "",
       status: alert ? "error" : "",
     },
   };

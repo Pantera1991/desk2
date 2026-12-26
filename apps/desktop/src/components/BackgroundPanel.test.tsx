@@ -22,7 +22,7 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => fake.desk }));
 import { BackgroundChip, useSessionBackground } from "./BackgroundPanel";
 
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, ...over });
+  ({ id, name: `Task ${id}`, command: `run ${id}`, kind: "command", since: Date.now() - 180_000, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, call: null, model: null, ...over });
 
 let root: Root;
 let host: HTMLDivElement;
@@ -140,6 +140,17 @@ describe("the panel of one session", () => {
     await click(button("Ukryj"));
     expect(calls("background_forget")).toEqual([{ chatId: "seschat:s1" }]);
   });
+});
+
+it("a helper has its model, and a mark with the price when that one is pricier", async () => {
+  views[0].tasks = [task("h1", { kind: "helper", command: "", model: "claude-fable-5-2" }), task("h2", { kind: "helper", command: "", model: "claude-opus-5-6" }), task("h3", { kind: "helper", command: "" })];
+  await draw(<Header />);
+  await click(host.querySelector("#chip"));
+  const rows = [...panel()!.querySelectorAll<HTMLElement>(".bt-row")];
+  expect(rows.map((row) => row.querySelector(".bt-model")?.firstChild?.textContent)).toEqual(["Fable 5.2", "Opus 5.6", undefined]);
+  const marks = [...panel()!.querySelectorAll<HTMLElement>(".price-mark")];
+  expect(marks.map((mark) => [mark.closest(".bt-row") === rows[0], mark.firstChild!.textContent])).toEqual([[true, "droższy"]]);
+  expect(marks[0].title).toContain("wyjście 40 USD");
 });
 
 describe("processes", () => {
