@@ -212,6 +212,8 @@ impl Lock {
         kiosk(app, false);
         if cfg!(target_os = "macos") {
             let _ = crate::menu(app, false).and_then(|m| app.set_menu(m));
+            #[cfg(target_os = "macos")]
+            crate::fix_mac_redo_shortcut(app);
         }
         Ok(())
     }

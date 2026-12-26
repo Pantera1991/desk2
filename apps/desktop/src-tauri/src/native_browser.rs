@@ -2097,6 +2097,15 @@ pub fn native_browser_navigate(
     url: String,
 ) -> Result<NativeBrowserSnapshot, String> {
     go(&app, &tab_id, &url)?;
+    let focus_label = {
+        let st = lock();
+        st.takes_keys(&tab_id, true, None, false)
+            .then(|| st.find(&tab_id).map(|t| t.label.clone()))
+            .flatten()
+    };
+    if let Some(wv) = focus_label.and_then(|label| app.get_webview(&label)) {
+        focus_tab(&wv);
+    }
     Ok(emit_snapshot(&app))
 }
 

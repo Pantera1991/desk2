@@ -33,6 +33,10 @@ harness = false
 name = "browser_file_upload"
 harness = false
 
+[[test]]
+name = "browser_shortcuts"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
