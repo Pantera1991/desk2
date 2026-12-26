@@ -37,7 +37,7 @@ mod mac {
     /// One window, almost all of it beside the screen. Says every change of its tabs and the answer to every order;
     /// ends when its input closes.
     pub fn app() {
-        let mut app = tauri::Builder::default().build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         tauri::window::WindowBuilder::new(&app, "main")
             .position(-898.0, 200.0)
@@ -83,7 +83,14 @@ mod mac {
         match order {
             "open" => pages::native_browser_open_tab(app.clone(), Some(SESSION.into()), Some(rest.into()), Some(true)).map(|_| rest.into()),
             "open-bot" => pages::native_browser_open_tab(app.clone(), Some("bot:trial".into()), Some(rest.into()), Some(true)).map(|_| rest.into()),
-            "go" =>pages::native_browser_navigate(app.clone(), tab()?, rest.into()).map(|_| rest.into()),
+            "open-in" | "agent-in" => {
+                let (session, address) = rest.split_once(' ').ok_or("no address")?;
+                if order == "agent-in" {
+                    return trial::agent_opens(app, session, address);
+                }
+                pages::native_browser_open_tab(app.clone(), Some(session.into()), Some(address.into()), Some(true)).map(|_| address.into())
+            }
+            "go" => pages::native_browser_navigate(app.clone(), tab()?, rest.into()).map(|_| rest.into()),
             "back" => pages::native_browser_action(app.clone(), tab()?, "back".into()).map(|_| String::new()),
             "agent" => trial::agent_opens(app, SESSION, rest),
             "sees" => Ok(trial::agent_sees(SESSION).join(" ")),
@@ -169,7 +176,9 @@ mod mac {
                (async () => {
                  const { count = 0 } = await chrome.storage.local.get('count');
                  await chrome.storage.local.set({ count: count + 1 });
-                 answer(count + 1);
+                 // In memory only, as a password manager keeps an open vault.
+                 const { vault = 'locked' } = await chrome.storage.session.get('vault');
+                 answer({ count: count + 1, vault });
                })();
                return true;
              });",
@@ -177,7 +186,10 @@ mod mac {
         file(
             "content.js",
             "document.documentElement.dataset.trial = 'here';
-             chrome.runtime.sendMessage('count').then((n) => { new Image().src = `${location.origin}/say?${location.pathname} counted: ${n}`; });",
+             chrome.runtime.sendMessage('count').then(({ count, vault }) => {
+               new Image().src = `${location.origin}/say?${location.pathname} counted: ${count}`;
+               new Image().src = `${location.origin}/say?${location.pathname} vault: ${vault}`;
+             });",
         );
         file("popup.html", "<!doctype html><title>popup</title><body style='width:200px;height:100px'>Trial</body>");
         file("own.html", "<!doctype html><title>own</title><body>Own page</body>");
@@ -338,6 +350,24 @@ mod mac {
         app.quit();
     }
 
+    /// Unlocked once, it is unlocked on the pages of the person in every session. The agents there get none of it.
+    fn in_every_session() {
+        let (_home, site, _, mut app) = with_extension("add");
+        app.tell(&format!("open-in session:one {site}/one")).expect("/one extension: true").expect("/one vault: locked");
+        app.tell("popup").expect("popup: open");
+        let start = Instant::now();
+        while !app.tell("in-popup await chrome.storage.session.set({ vault: 'open' }); return 'unlocked';").line("the popup", |l| l.starts_with("in-popup")).contains("unlocked") {
+            assert!(start.elapsed() < PATIENCE, "the popup does not open.\n{}", app.log.all().join("\n"));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        app.tell(&format!("open-in session:two {site}/two")).expect("/two extension: true").expect("/two vault: open");
+        app.tell(&format!("open-in desk {site}/desk")).expect("/desk extension: true").expect("/desk vault: open");
+        for session in ["session:one", "session:two", "bot:trial"] {
+            app.tell(&format!("agent-in {session} {site}/agent")).expect("/agent extension: false");
+        }
+        app.quit();
+    }
+
     /// Whatever is open in the browser of a bot is there for the bot, also when the person opened it.
     fn not_in_the_browser_of_a_bot() {
         let (_home, site, _, mut app) = with_extension("add");
@@ -421,10 +451,11 @@ mod mac {
         if objc2::runtime::AnyClass::get(c"WKWebExtensionController").is_none() {
             return eprintln!("NOT RUN: this macOS has no extensions (15.4 is the first)");
         }
-        let cases: [(&str, fn()); 6] = [
+        let cases: [(&str, fn()); 7] = [
             ("pages of the person", on_pages_of_the_person),
             ("pages of agents", not_on_pages_of_agents),
             ("the browser of a bot", not_in_the_browser_of_a_bot),
+            ("every session", in_every_session),
             ("the popup and a page of its own", popup_and_own_page),
             ("asking on every site", asks_first),
             ("removing", forgets_its_data),

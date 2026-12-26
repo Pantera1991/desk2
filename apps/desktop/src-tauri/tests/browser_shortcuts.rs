@@ -300,7 +300,9 @@ mod mac {
         panic!("{label}: undoManager canRedo={want_redo} never became true");
     }
 
-    fn verify_target(app: &AppHandle, target_name: &str, webview_label: &str, activate_arg: &str) {
+    /// `other`: the page or field that must not notice any of it.
+    fn verify_target(app: &AppHandle, target_name: &str, webview_label: &str, activate_arg: &str, other: &str) {
+        eval_webview(app, other, "window.__prep('of the other')");
         focus_webview(app, activate_arg);
         assert_eq!(eval_webview(app, webview_label, "window.__prep('hello world')"), "hello world");
 
@@ -333,6 +335,10 @@ mod mac {
         assert!(send_key(app, "\x01", "a", M::Control, 0, false), "{target_name}: Ctrl+A dispatch failed");
         wait_state(app, webview_label, "Ctrl+A moveToBeginningOfLine", |v| v["start"] == 0 && v["end"] == 0);
 
+        let untouched: serde_json::Value = serde_json::from_str(&eval_webview(app, other, "window.__state()")).unwrap();
+        let same = untouched["value"] == "of the other" && untouched["start"] == untouched["end"] && untouched["events"] == serde_json::json!([]);
+        assert!(same, "{target_name}: a shortcut also reached {other}: {untouched}");
+
         println!("PASS {target_name}");
     }
 
@@ -341,7 +347,7 @@ mod mac {
         let desk_url = Url::parse(&format!("http://127.0.0.1:{port}/desk")).unwrap();
         let site_url = format!("http://127.0.0.1:{port}/site");
 
-        let mut app = tauri::Builder::default()
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false)
             .menu(|app| desk_lib::menu(app, false))
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -370,8 +376,8 @@ mod mac {
                 let tab_label = format!("desk-browser-tab-{}", tab_id.trim_start_matches('t'));
                 wait_ready(&handle, &tab_label);
 
-                verify_target(&handle, "browser page", &tab_label, &tab_id);
-                verify_target(&handle, "address bar", "main", "main");
+                verify_target(&handle, "browser page", &tab_label, &tab_id, "main");
+                verify_target(&handle, "address bar", "main", "main", &tab_label);
             }));
             match result {
                 Ok(()) => {

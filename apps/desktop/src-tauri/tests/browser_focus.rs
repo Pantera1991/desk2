@@ -401,7 +401,7 @@ mod mac {
     pub fn app() {
         let port: u16 = std::env::var(PORT).unwrap().parse().unwrap();
         let base = format!("http://127.0.0.1:{port}");
-        let mut app = tauri::Builder::default()
+        let mut app = tauri::Builder::default().activate_ignoring_other_apps(false)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         app.set_activation_policy(tauri::ActivationPolicy::Accessory);
