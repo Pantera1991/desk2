@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Tricky App</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; color: #111827; background: #ffffff; }
+    nav { display: flex; gap: 12px; margin-bottom: 16px; border-bottom: 1px solid #d1d5db; padding-bottom: 8px; }
+    .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; position: relative; }
+    .radix-menu { margin-top: 8px; padding: 12px; border: 1px solid #9ca3af; background: #f9fafb; display: none; }
+    .radix-menu.open { display: block; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+    .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+    .modal-backdrop.closing { opacity: 0; }
+    .modal-card { background: #fff; padding: 20px; border-radius: 8px; width: 320px; }
+    .products { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 16px 0; }
+    .product-card { border: 1px solid #d1d5db; padding: 10px; border-radius: 6px; }
+    .covered-wrap { position: relative; display: inline-block; }
+    .invisible-shield { position: absolute; inset: 0; background: rgba(255,255,255,0.01); z-index: 10; }
+    footer { margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb; }
+    .deep-spacer { height: 4200px; }
+  </style>
+</head>
+<body>
+  <nav>
+    <a href="/">Home</a>
+    <a href="/about.html">About</a>
+  </nav>
+
+  <main>
+    <h1>Tricky Storefront</h1>
+    <img src="/badge.svg" alt="Store Badge" width="80" height="40" />
+
+    <div class="toolbar">
+      <!-- Trap 1: Radix-style menu triggered ONLY on pointerdown (el.click() does NOT open it!) -->
+      <button id="radix-trigger" type="button">Account Menu</button>
+
+      <!-- Trap 2: Modal whose closing/opening relies on transitionend -->
+      <button id="open-modal-btn" type="button">Open Drawer</button>
+
+      <!-- Trap 3: Search box with Date.now()-based debounce -->
+      <input id="search-input" type="search" placeholder="Search items" />
+
+      <!-- Trap 5: Cart stored in localStorage -->
+      <button id="add-cart-btn" type="button">Add to Cart</button>
+      <span id="cart-badge">Cart: 0</span>
+
+      <!-- Trap 6: Button covered by a transparent overlay (definite dead-click!) -->
+      <div class="covered-wrap">
+        <button id="covered-btn" type="button">Covered Action</button>
+        <div id="transparent-shield" class="invisible-shield" aria-hidden="true"></div>
+      </div>
+
+      <!-- Suspected dead-click (no handler, kept separate from problems) -->
+      <button id="noop-btn" type="button">Silent Button</button>
+    </div>
+
+    <div id="radix-menu" class="radix-menu" role="menu">
+      <p>Radix PointerDown Menu Opened</p>
+      <button id="radix-profile" type="button" role="menuitem">Profile Settings</button>
+    </div>
+
+    <div id="search-results"></div>
+    <div id="product-detail"></div>
+    <div id="terms-panel"></div>
+
+    <!-- Trap 4: 30 products list BEFORE the footer button -->
+    <section aria-label="Catalog">
+      <h2>Products</h2>
+      <div id="product-list" class="products"></div>
+    </section>
+
+    <div id="transition-modal" class="modal-backdrop" role="dialog" aria-modal="true" style="display:none">
+      <div class="modal-card">
+        <h2>Animated Drawer</h2>
+        <p>Closes after transitionend fires.</p>
+        <button id="close-modal-btn" type="button">Close Drawer</button>
+      </div>
+    </div>
+
+    <!-- Footer button AFTER the 30-product list: must STILL be reached! -->
+    <footer>
+      <button id="terms-btn" type="button">Terms of Service</button>
+    </footer>
+
+    <!-- Trap: Control below 4000px must be reported in skipped, never silently dropped -->
+    <div class="deep-spacer"></div>
+    <a id="deep-link" href="/about.html">Deep Below Fold Link</a>
+  </main>
+
+  <script>
+    // 1. Radix-style pointerdown-only menu
+    const radixTrigger = document.getElementById("radix-trigger");
+    const radixMenu = document.getElementById("radix-menu");
+    radixTrigger.addEventListener("pointerdown", () => {
+      radixMenu.classList.toggle("open");
+    });
+    document.getElementById("radix-profile").addEventListener("click", () => {
+      document.getElementById("product-detail").innerHTML = "<section><h3>Profile View</h3><p>Active profile panel</p></section>";
+    });
+
+    // 2. Modal waiting on transitionend
+    const modal = document.getElementById("transition-modal");
+    document.getElementById("open-modal-btn").addEventListener("click", () => {
+      modal.style.display = "flex";
+      requestAnimationFrame(() => modal.classList.add("open"));
+    });
+    document.getElementById("close-modal-btn").addEventListener("click", () => {
+      modal.addEventListener("transitionend", () => {
+        modal.style.display = "none";
+        modal.classList.remove("closing");
+      }, { once: true });
+      modal.classList.remove("open");
+      modal.classList.add("closing");
+    });
+
+    // 3. Date.now() debounce search input
+    const searchInput = document.getElementById("search-input");
+    let debounceTimer = null;
+    let lastInputAt = 0;
+    searchInput.addEventListener("input", () => {
+      lastInputAt = Date.now();
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (Date.now() - lastInputAt >= 20) {
+          const q = searchInput.value.trim();
+          document.getElementById("search-results").innerHTML = q
+            ? `<section><h3>Search Results</h3><p>Matches for ${q}</p></section>`
+            : "";
+        }
+      }, 30);
+    });
+
+    // 4. 30 products list (all produce identical detail layout skeleton!)
+    const listEl = document.getElementById("product-list");
+    for (let i = 1; i <= 30; i++) {
+      const card = document.createElement("div");
+      card.className = "product-card";
+      card.innerHTML = `<h3>Item ${i}</h3><button type="button" data-item="${i}">Inspect Item ${i}</button>`;
+      card.querySelector("button").addEventListener("click", () => {
+        document.getElementById("product-detail").innerHTML =
+          `<article class="detail-box"><h2>Product ${i}</h2><p>Price: $${i * 10}</p></article>`;
+      });
+      listEl.appendChild(card);
+    }
+
+    // 5. Cart in localStorage
+    const cartBadge = document.getElementById("cart-badge");
+    const renderCart = () => {
+      const n = Number(localStorage.getItem("tricky_cart_count") || "0");
+      cartBadge.textContent = `Cart: ${n}`;
+    };
+    renderCart();
+    document.getElementById("add-cart-btn").addEventListener("click", () => {
+      const n = Number(localStorage.getItem("tricky_cart_count") || "0") + 1;
+      localStorage.setItem("tricky_cart_count", String(n));
+      renderCart();
+      document.getElementById("product-detail").innerHTML =
+        `<aside class="cart-box"><h2>Shopping Cart</h2><p>Items: ${n}</p></aside>`;
+    });
+
+    // Footer button below 30 products
+    document.getElementById("terms-btn").addEventListener("click", () => {
+      document.getElementById("terms-panel").innerHTML =
+        `<section class="terms-box"><h2>Terms of Service</h2><p>Full legal terms visible.</p></section>`;
+    });
+  </script>
+</body>
+</html>
