@@ -1385,13 +1385,34 @@ const DANGEROUS_PROGRAMS: &[&str] = &[
 ];
 
 /// True when `raw` mentions a dangerous program token that the lexer/rules never visited as a command.
+/// Skips `http` immediately followed by `://` (URLs) and tokens immediately preceded by `.` (extensions/dotfiles).
 fn has_unrecognized_danger(raw: &str, seen: &HashSet<String>) -> bool {
-    raw.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        .filter(|w| !w.is_empty())
-        .any(|w| {
-            let low = w.to_ascii_lowercase();
-            DANGEROUS_PROGRAMS.contains(&low.as_str()) && !seen.contains(&low)
-        })
+    let bytes = raw.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && !is_word(bytes[i]) {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && is_word(bytes[i]) {
+            i += 1;
+        }
+        if start == i {
+            break;
+        }
+        if start > 0 && bytes[start - 1] == b'.' {
+            continue;
+        }
+        let low = raw[start..i].to_ascii_lowercase();
+        if low == "http" && raw[i..].starts_with("://") {
+            continue;
+        }
+        if DANGEROUS_PROGRAMS.contains(&low.as_str()) && !seen.contains(&low) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether this is a `cat` that prints its input: `cat` or `cat -`, and not `cat file`.

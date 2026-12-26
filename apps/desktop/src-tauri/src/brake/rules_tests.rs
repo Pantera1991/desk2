@@ -1196,3 +1196,46 @@ fn lexer_bypasses_and_safety_net_refuse_hidden_commands() {
     let huge_braces = format!("rm -rf ./{}/{{x,..}}/{{x,..}}/Documents", "{.,./}".repeat(13));
     refuses(&[&huge_braces]);
 }
+
+#[test]
+fn unrecognized_danger_skips_http_urls_and_dot_suffixes_but_still_catches_programs() {
+    let empty = std::collections::HashSet::new();
+
+    // Must NOT match: `http://...` URLs and tokens immediately preceded by `.`.
+    for benign in [
+        "echo http://example.com/status",
+        "echo HTTP://LOCALHOST:8080/health",
+        "echo run.sh",
+        "cat .env",
+        "ls ~/.ssh/config",
+        "ls foo.git bar.rm baz.bash qux.curl",
+    ] {
+        assert!(!super::has_unrecognized_danger(benign, &empty), "unexpected match for {benign:?}");
+    }
+
+    // Must STILL match: path-qualified programs, `./rm`, bare `http` CLI, and real commands alongside dot-files/URLs.
+    for risky in [
+        "/bin/sh -c true",
+        "./rm -rf out",
+        "../rm file",
+        "http POST https://example.com",
+        "http://example.com && http POST https://example.com",
+        "sh run.sh",
+        "cat .env | sh",
+        "env FOO=1 echo hi",
+        "ssh host true",
+    ] {
+        assert!(super::has_unrecognized_danger(risky, &empty), "expected match for {risky:?}");
+    }
+
+    // End-to-end through the safety net (suspect escaped backticks): benign URLs/dotfiles pass, real programs refuse.
+    passes(&[
+        "echo `echo \\`echo http://example.com\\``",
+        "echo `echo \\`echo run.sh .env .ssh\\``",
+    ]);
+    refuses(&[
+        "echo `echo \\`/bin/sh -c id\\``",
+        "echo `echo \\`./rm -rf ~/Documents\\``",
+        "echo `echo \\`http POST https://example.com\\``",
+    ]);
+}
