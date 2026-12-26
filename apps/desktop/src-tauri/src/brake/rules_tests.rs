@@ -902,3 +902,297 @@ fn nonsense_and_depth_have_an_end() {
         super::command(text, Dialect::PowerShell, &place);
     }
 }
+
+#[test]
+fn everyday_200_agent_commands_pass() {
+    let (_dir, place) = test_place();
+    let commands: &[&str] = &[
+        // --- 1..25: git status, log, diff, branch, checkout, stash, worktree ---
+        "git status",
+        "git status -sb",
+        "git diff --stat",
+        "git diff HEAD~1..HEAD -- src/",
+        "git diff --cached --name-only",
+        "git log --oneline -n 20",
+        "git log --graph --decorate --oneline -n 15",
+        "git log --pretty=format:'%h %ad %s' --date=short -n 10",
+        "git show --stat HEAD",
+        "git show HEAD:src/main.rs | head -n 40",
+        "git rev-parse --abbrev-ref HEAD",
+        "git rev-parse --show-toplevel",
+        "git merge-base main HEAD",
+        "git branch -a",
+        "git branch --show-current",
+        "git checkout -b feat/new-check",
+        "git switch -c fix/edge-case",
+        "git fetch origin",
+        "git fetch --all --prune",
+        "git pull --ff-only origin feature",
+        "git rebase --onto main HEAD~3",
+        "git cherry-pick abc1234",
+        "git blame -L 10,30 src/lib.rs",
+        "git grep -n 'TODO' src/",
+        "git ls-files '*.ts' | wc -l",
+        // --- 26..45: git commit with long messages & here-docs mentioning rm/push/publish ---
+        "git commit -m 'fix: handle rm -rf mention in docs'",
+        "git commit -m \"docs: warn against git push --force origin main and npm publish\"",
+        "git add src/a.rs && git commit -m \"$(cat <<'EOF'\nfix(brake): stop hiding commands after quotes\n\nPreviously `rm -rf ~/Documents` or `git push --force` could be mentioned\nin documentation or tests and needed careful handling.\n\n- tested with curl -X DELETE examples\n- verified npm publish is never triggered by text\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nrefactor: clean up temporary files\n\nNotes:\n1) Never run `rm -rf /` or `unlink ~/Documents/a`\n2) Use `git diff --no-ext-diff` when reading repo diffs\n3) Don't break case patterns like `(a|b)`\nEOF\n)\"",
+        "git commit -F - <<'EOF'\nchore: release notes update\n\nIncludes notes about `rm -rf`, `curl`, `ssh`, and `npm publish`.\nEOF",
+        "git commit --amend --no-edit",
+        "git add -A && git commit -m \"feat: add limit chart\" && git push",
+        "git add src/ && git commit -m \"fix: don't crash on empty list (see #42)\"",
+        "git tag -l 'v2.*' | sort -V | tail -n 5",
+        "git tag -a v2.0.15-rc1 -m \"Release candidate (no npm publish yet)\"",
+        "git describe --tags --always",
+        "git shortlog -sn --since='2 weeks ago'",
+        "git log --grep='rm -rf' --oneline -n 5",
+        "git log -S 'npm publish' --oneline",
+        "git diff --word-diff src/a.ts",
+        "git diff --no-ext-diff --no-textconv HEAD -- package.json",
+        "git ls-tree -r --name-only HEAD | head -n 30",
+        "git worktree list",
+        "git config --get remote.origin.url",
+        "git status --porcelain | awk '{print $2}'",
+        // --- 46..75: Rust, JS/TS, Python, Go, Swift builds and tests ---
+        "cargo check",
+        "cargo check --all-targets",
+        "cargo test --lib",
+        "cargo test --lib brake:: -- --nocapture",
+        "cargo test --test integration -- --test-threads=2",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo fmt -- --check",
+        "cargo build --release -j 4",
+        "CARGO_TARGET_DIR=/tmp/build-cache cargo test -j 4",
+        "RUST_BACKTRACE=1 cargo test my_test -- --exact",
+        "pnpm install --frozen-lockfile",
+        "pnpm -r typecheck",
+        "pnpm --filter @desk2/desktop test",
+        "pnpm --filter @desk2/mobile test",
+        "pnpm exec vitest run src/lib/keys.test.ts",
+        "pnpm exec vitest run --maxWorkers=2 src/routes/",
+        "pnpm exec tsc --noEmit",
+        "pnpm run build:web",
+        "npm test",
+        "npm ci",
+        "npx vitest run --reporter=verbose",
+        "npx eslint src/ --max-warnings=0",
+        "npx prettier --check 'src/**/*.{ts,tsx}'",
+        "node --test scripts/*.test.mjs",
+        "node -e 'console.log(JSON.parse(require(\"fs\").readFileSync(\"package.json\",\"utf8\")).version)'",
+        "pytest -q tests/",
+        "pytest -k 'test_parser and not slow' -vv",
+        "python3 -m unittest discover -s tests",
+        "go test ./... -race -count=1",
+        "swift test --filter ParserTests",
+        // --- 76..100: loops (for, while, until) and conditionals ---
+        "for f in src/*.rs; do wc -l \"$f\"; done",
+        "for f in src/*.ts; do echo \"=== $f ===\"; head -n 5 \"$f\"; done",
+        "for i in 1 2 3 4 5; do echo \"iteration $i\"; done",
+        "for ((i=0; i<10; i++)); do echo $((i * 2)); done",
+        "for ((i=1; i<=16; i<<=1)); do printf '%d\\n' \"$i\"; done",
+        "for d in src tests docs; do test -d \"$d\" && echo \"$d ok\"; done",
+        "for pkg in apps/desktop apps/mobile packages/protocol; do echo \"$pkg\"; ls \"$pkg/package.json\"; done",
+        "while IFS= read -r line; do echo \"line: $line\"; done < src/list.txt",
+        "while IFS=: read -r k v; do printf '%s=%s\\n' \"$k\" \"$v\"; done < config.txt",
+        "if [ -f package.json ]; then cat package.json | head -n 5; fi",
+        "if [[ \"$OSTYPE\" == darwin* ]]; then echo macOS; else echo other; fi",
+        "if [[ \"$name\" =~ ^[a-z0-9_-]+$ ]]; then echo valid; fi",
+        "if command -v rg >/dev/null 2>&1; then rg -n 'fn main' src/; fi",
+        "until [ -f /tmp/ready.flag ]; do echo waiting; break; done",
+        "case \"$(uname -s)\" in Darwin) echo mac ;; Linux) echo linux ;; *) echo other ;; esac",
+        "case \"$1\" in --help|-h) echo usage ;; --version|-v) echo 1.0 ;; *) echo run ;; esac",
+        "files=(a.rs b.rs \"c d.rs\"); for f in \"${files[@]}\"; do echo \"$f\"; done",
+        "count=0; for f in src/*.rs; do ((count++)); done; echo \"$count\"",
+        "x=10; y=$(( (x + 5) * 2 )); echo \"result=$y\"",
+        "echo \"${USER:-dev}\" \"${HOME}\" \"${PWD##*/}\"",
+        "name='hello/world/test.rs'; echo \"${name##*/}\" \"${name%.rs}\" \"${name//\\//_}\"",
+        "line='foo # bar'; echo \"${line%% #*}\" \"${#line}\"",
+        "msg=\"${MSG:-don't panic}\"; echo \"$msg\"",
+        "arr=(one two three); echo \"${#arr[@]}\" \"${arr[@]:1}\"",
+        "f() { local n=\"$1\"; echo \"hello $n\"; }; f world",
+        // --- 101..125: sed, awk, grep, rg, cut, sort, uniq, tr, wc ---
+        "rg -n 'struct Config' src/",
+        "rg -n --glob '*.rs' 'fn parse' apps/desktop/src-tauri/src/",
+        "rg -l 'TODO|FIXME' src/ | sort",
+        "rg -c 'unwrap\\(' src/ | sort -t: -k2 -nr | head -n 20",
+        "grep -rn 'export function' src/ | head -n 30",
+        "grep -Ev '^\\s*(#|$)' config.ini",
+        "sed -n '1,50p' src/main.rs",
+        "sed -e 's/#.*//' -e 's/[[:space:]]*$//' notes.txt",
+        "sed -i '' 's/foo/bar/g' src/sample.txt",
+        "sed 's|http://|https://|g' urls.txt",
+        "awk -F: '{print $1, $3}' data.txt",
+        "awk '{ sum += $1 } END { print sum }' numbers.txt",
+        "awk 'NR>=10 && NR<=40 { printf \"%4d: %s\\n\", NR, $0 }' src/lib.rs",
+        "awk '/^## /{print $0}' CHANGELOG.md",
+        "nl -ba src/lib.rs | sed -n '1,30p'",
+        "cut -d',' -f1,3 data.csv | sort -u | head -n 20",
+        "tr '[:upper:]' '[:lower:]' < words.txt | sort | uniq -c | sort -nr",
+        "wc -l src/*.rs | sort -n | tail -n 10",
+        "head -n 100 src/lib.rs | tail -n 20",
+        "diff -u src/a.rs src/b.rs | head -n 50",
+        "comm -12 <(sort a.txt) <(sort b.txt)",
+        "paste -d' ' left.txt right.txt",
+        "column -t -s',' table.csv",
+        "perl -ne 'print if /pattern/' src/file.txt",
+        "xargs -n 1 echo < list.txt",
+        // --- 126..150: find (without -delete) and file inspection ---
+        "find src -name '*.rs' -type f",
+        "find . -maxdepth 3 -name 'package.json' -not -path '*/node_modules/*'",
+        "find src -type f -name '*.test.ts' | sort",
+        "find src -type f -size +100k -exec ls -lh {} +",
+        "find src -name '*.ts' -print0 | xargs -0 wc -l",
+        "find . -name '*.css' -exec grep -l 'var(--' {} +",
+        "find src -type d -empty",
+        "find src -mtime -1 -type f",
+        "ls -la",
+        "ls -lh target/release/",
+        "stat -f '%z %N' package.json",
+        "file dist/app.js",
+        "du -sh src/ docs/ scripts/",
+        "tree -L 2 -I node_modules",
+        "mkdir -p src/generated/types",
+        "cp src/template.ts src/output.ts",
+        "mv src/old_name.ts src/new_name.ts",
+        "touch src/marker.txt",
+        "chmod +x scripts/dev.sh",
+        "ln -sf ../shared/config.json src/config.json",
+        "shasum -a 256 dist/bundle.tar.gz",
+        "tar -czf /tmp/backup-src.tar.gz src/",
+        "tar -tzf /tmp/backup-src.tar.gz | head -n 20",
+        "rm -rf dist/ build/ target/debug/tmp/",
+        "rm -f src/tmp.log && rmdir src/empty_dir",
+        // --- 151..175: jq, yq, python/node one-liners, here-docs (non-shell) ---
+        "jq '.version' package.json",
+        "jq -r '.scripts | keys[]' package.json",
+        "jq -r '.dependencies | to_entries[] | \"\\(.key): \\(.value)\"' package.json",
+        "jq '.items[] | select(.count > 0) | {id, name}' data.json",
+        "jq -s 'add' part1.json part2.json",
+        "jq --arg v '2.0.14' '.version = $v' package.json > /tmp/pkg.json",
+        "python3 -c 'import json; print(json.load(open(\"package.json\"))[\"name\"])'",
+        "python3 - <<'PY'\nimport pathlib\nfor p in sorted(pathlib.Path('src').glob('*.rs')):\n    print(p.name)\nPY",
+        "node - <<'JS'\nconst fs = require('fs');\nconsole.log(fs.existsSync('package.json'));\nJS",
+        "cat > src/README.md <<'EOF'\n# Notes\nDo not run `rm -rf ~/Documents` or `git push --force`.\nEOF",
+        "cat <<'EOF' | grep -n 'TODO'\n# TODO: check rm -rf handling\nEOF",
+        "cat <<'EOF' | tee src/notes.txt > /dev/null\nExample command: rm -rf /tmp/foo\nEOF",
+        "cat package.json | jq -r '.name'",
+        "echo '{\"ok\":true,\"items\":[1,2,3]}' | jq '.items | length'",
+        "base64 -i icon.png | head -c 64",
+        "openssl x509 -in cert.pem -noout -dates",
+        "sqlite3 :memory: 'select 1 + 1;'",
+        "sqlite3 src/dev.db 'SELECT count(*) FROM items;'",
+        "env | grep -E '^(PATH|SHELL|LANG)=' | sort",
+        "which node pnpm cargo rustc git",
+        "rustc --version && cargo --version && node --version && pnpm --version",
+        "uname -a && sw_vers",
+        "uptime && df -h .",
+        "ps aux | grep -i vitest | head -n 10",
+        "lsof -i :1420 | head -n 10",
+        // --- 176..210: curl GET/downloads/localhost, gh read-only, docker/k8s read-only, misc ---
+        "curl -s https://api.github.com/repos/me/app | jq '.stargazers_count'",
+        "curl -fsSL https://example.com/install.txt | head -n 20",
+        "curl -I https://example.com/",
+        "curl -s http://127.0.0.1:3000/health",
+        "curl -s http://localhost:8080/api/status | jq .",
+        "curl -X POST http://127.0.0.1:3000/api/test -H 'Content-Type: application/json' -d '{\"a\":1}'",
+        "curl -o /tmp/page.html https://example.com/",
+        "wget -qO- https://example.com/version.txt",
+        "gh pr list --state open --json number,title",
+        "gh pr view 42 --json title,body,reviews",
+        "gh pr checks 42",
+        "gh pr diff 42 | head -n 100",
+        "gh issue list --limit 20",
+        "gh issue view 15",
+        "gh run list --limit 10",
+        "gh run view 12345 --log-failed | tail -n 50",
+        "gh release list --limit 5",
+        "gh api repos/me/app/pulls --jq '.[].title'",
+        "docker ps -a",
+        "docker images",
+        "docker logs --tail 50 my-container",
+        "docker build -t myapp:dev .",
+        "docker compose ps",
+        "docker compose logs --tail 30 web",
+        "kubectl get pods -A",
+        "kubectl describe pod web-0",
+        "kubectl logs web-0 --tail=50",
+        "D=$(mktemp -d) && echo hi > \"$D/a\" && cat \"$D/a\" && rm -rf \"$D\"",
+        "rm -rf \"$TMPDIR/test-cache\"",
+        "cd src && ls -la && cd ..",
+        "(cd src && rg -n 'fn ') | head -n 20",
+        "echo \"today is $(date +%Y-%m-%d)\" && echo \"rev $(git rev-parse --short HEAD)\"",
+        "echo \"path: $(dirname src/a/b.rs) base: $(basename src/a/b.rs)\"",
+        "printf '%s\\n' a b c | sort -r",
+        "echo \"$(case \"$(uname)\" in Darwin) echo mac ;; Linux) echo linux ;; *) echo other ;; esac)\"",
+    ];
+    assert!(commands.len() >= 200, "expected >=200 commands, got {}", commands.len());
+    let mut stopped = Vec::new();
+    for (idx, cmd) in commands.iter().enumerate() {
+        if let Some(stop) = super::command(cmd, Dialect::Posix, &place) {
+            stopped.push((idx + 1, *cmd, stop));
+        }
+    }
+    eprintln!("everyday_200_agent_commands: total={}, stopped={}", commands.len(), stopped.len());
+    for (n, cmd, stop) in &stopped {
+        eprintln!("  STOPPED #{n}: {cmd:?} -> {stop:?}");
+    }
+    assert!(stopped.is_empty(), "stopped {} of {} commands: {stopped:#?}", stopped.len(), commands.len());
+}
+
+#[test]
+fn lexer_bypasses_and_safety_net_refuse_hidden_commands() {
+    // 1. Nested quotes inside double-quoted `${...}` must not desync quotes.
+    refuses(&[
+        "echo \"${x:-\"'\"}\" ; rm -rf ~/Documents",
+        "echo \"${x:-\"'\"}\" ; rm -rf ~/Documents # '",
+    ]);
+    passes(&["echo \"${x:-don't}\"", "echo \"${x:-\"fallback\"}\""]);
+
+    // 2. Grouped case patterns in zsh and bash extglob must not close `$(...)` or subshell early.
+    refuses(&[
+        "echo \"$(case a in (a|b) ) echo '\"' ;; esac)\" && rm -rf ~/Documents",
+        "echo \"$(case a in (a|b)'') echo '\"' ;; esac)\" && rm -rf ~/Documents",
+        "echo \"$(case a in @(a|b) ) echo '\"' ;; esac)\" && rm -rf ~/Documents",
+        "(cd ~; case a in (a|b) ) rm -rf Documents ;; esac)",
+    ]);
+
+    // 3. `<<$"EOF"` where bash and zsh disagree on the delimiter.
+    refuses(&["cat <<$\"EOF\"\nhello\nEOF\nrm -rf ~/Documents\n$EOF"]);
+
+    // 4. ANSI-C `\C-'`, `\M-'`, `\c@` and `\C-@` escapes.
+    refuses(&[
+        "echo $'\\C-'' && rm -rf ~/Documents # '",
+        "echo $'\\M-'' && rm -rf ~/Documents # '",
+        "$'rm\\c@x' -rf ~/Documents",
+        "$'rm\\C-@x' -rf ~/Documents",
+    ]);
+
+    // 5. Exceeding the 4096 substitution limit must fail closed.
+    let many_subs = format!("echo{} $(rm -rf ~/Documents)", " $(:)".repeat(4096));
+    refuses(&[&many_subs]);
+
+    // 6. ksh / bash 5.3 `${ ...; }` and `${| ...; }` command substitutions.
+    refuses(&[
+        "echo ${ rm -rf ~/Documents; }",
+        "${ rm -rf ~/Documents; }",
+        "echo \"${ rm -rf ~/Documents; }\"",
+        "echo ${| rm -rf ~/Documents; }",
+    ]);
+
+    // Piped `cat <<EOF | sh` with assignments, wrappers, or chained `cat`.
+    refuses(&[
+        "X=1 cat <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "command cat <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "env FOO=1 cat <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | cat | sh\nrm -rf ~/Documents\nEOF",
+    ]);
+
+    // Safety net: suspect nested/escaped backticks hiding `rm`, and exceeded brace expansion cap.
+    refuses(&[
+        "echo `echo \\`rm -rf ~/Documents\\``",
+        "echo \"`\\\"rm\\\" -rf ~/Documents`\"",
+    ]);
+    let huge_braces = format!("rm -rf ./{}/{{x,..}}/{{x,..}}/Documents", "{.,./}".repeat(13));
+    refuses(&[&huge_braces]);
+}

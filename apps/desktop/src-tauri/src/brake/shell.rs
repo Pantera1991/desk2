@@ -38,6 +38,8 @@ pub enum Item {
     Cmd(Cmd),
     /// Stands alone: the text was too nested to be taken apart.
     TooDeep,
+    /// An ambiguous construct was seen; rules check raw text for unrecognized dangerous commands.
+    Suspect,
 }
 
 #[derive(Debug, Default, PartialEq, Clone)]
@@ -87,6 +89,8 @@ struct Lexer<'a> {
     inside: bool,
     depth: usize,
     deep: bool,
+    suspect: bool,
+    saw_case: bool,
     /// Shared by the lexers of one text.
     tries: &'a Cell<usize>,
 }
@@ -105,6 +109,8 @@ struct Case {
     /// It stands before the `)` of a pattern, with this many brackets open in it.
     pattern: bool,
     nested: usize,
+    /// Whether the first open `(` of this pattern started at word start (optional leading `(`).
+    leading: bool,
     /// `case x { … }` of zsh.
     braces: bool,
 }
@@ -121,14 +127,21 @@ pub fn parse(src: &str, dialect: Dialect) -> Vec<Item> {
     let tries = Cell::new(0);
     let mut lexer = Lexer::new(&chars, 0, dialect, &tries);
     lexer.run();
-    if lexer.deep { vec![Item::TooDeep] } else { lexer.items }
+    if lexer.deep {
+        vec![Item::TooDeep]
+    } else {
+        if lexer.suspect {
+            lexer.items.push(Item::Suspect);
+        }
+        lexer.items
+    }
 }
 
 impl<'a> Lexer<'a> {
     fn new(src: &'a [char], i: usize, dialect: Dialect, tries: &'a Cell<usize>) -> Self {
         Lexer {
             src, i, dialect, tries, items: Vec::new(), cmd: Cmd::default(), word: String::new(), in_word: false, quoted: false, named: false,
-            after_case: None, list: None, glob: None, redirect: None, waiting: Vec::new(), joined: None, endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
+            after_case: None, list: None, glob: None, redirect: None, waiting: Vec::new(), joined: None, endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false, suspect: false, saw_case: false,
         }
     }
 
@@ -173,7 +186,8 @@ impl<'a> Lexer<'a> {
                 self.cmd.words.push(word);
                 if patterns {
                     self.end_cmd(false);
-                    self.cases.push(Case { open: self.open, pattern: true, nested: 0, braces });
+                    self.saw_case = true;
+                    self.cases.push(Case { open: self.open, pattern: true, nested: 0, leading: false, braces });
                 }
             }
             Some(Redirect::Write) => self.cmd.writes.push(word),
@@ -286,10 +300,13 @@ impl<'a> Lexer<'a> {
                     let more = matches!(self.at(0), Some('&' | '|'));
                     if c == ';' && (twice || more) && let Some(case) = self.cases.last_mut().filter(|case| case.open == self.open) {
                         case.pattern = true;
+                        case.nested = 0;
+                        case.leading = false;
                         self.i += usize::from(more);
                     }
                 }
                 '(' | ')' => {
+                    let attached = self.in_word;
                     let list = c == '(' && self.in_word && self.word.len() > 1 && self.word.ends_with('=');
                     if list && posix && self.at(1) == Some('(') {
                         self.give_up();
@@ -299,7 +316,7 @@ impl<'a> Lexer<'a> {
                     // Zsh takes the `-p` of `time` for the name of a command.
                     let behind = self.named || self.redirect.is_some() || self.cmd.words.last().is_some_and(|w| w == "-p");
                     if self.in_pattern() {
-                        self.bracket_of_pattern(c);
+                        self.bracket_of_pattern(c, attached);
                     } else if c == '(' && posix && self.at(1) == Some('(') && (!self.named || self.cmd.words.last().is_some_and(|w| w == "for")) && self.arithmetic(2, ')') {
                         self.push(UNKNOWN);
                         self.end_cmd(false);
@@ -349,21 +366,71 @@ impl<'a> Lexer<'a> {
     }
 
     /// The `)` behind a pattern of a `case` begins its commands and closes nothing.
-    fn bracket_of_pattern(&mut self, c: char) {
+    fn bracket_of_pattern(&mut self, c: char, attached: bool) {
         self.i += 1;
-        // `(a|b)*)` in zsh goes on behind its bracket, `(a) ls` does not.
-        let goes_on = self.src.get(self.i..).unwrap_or_default().iter().find(|c| c.is_whitespace() || ";&(<>\"'$`)".contains(**c)) == Some(&')');
         let Some(case) = self.cases.last_mut() else { return };
         if c == '(' {
+            if case.nested == 0 && !attached && self.cmd.words.is_empty() {
+                case.leading = true;
+            }
             case.nested += 1;
             return;
         }
         let nested = case.nested;
+        let leading = case.leading;
         case.nested = nested.saturating_sub(1);
-        if nested < 2 && !(nested == 1 && goes_on) {
-            case.pattern = false;
-            self.end_of_pattern();
+        if nested >= 2 || (nested == 1 && !leading) {
+            return;
         }
+        if nested == 1 && leading {
+            // `(a|b)*)`, `(a|b)'')` and `(a|b) )` in zsh go on behind the inner `)`, while `(a) ls` ends the pattern.
+            let mut j = self.i;
+            let mut had_word = false;
+            while let Some(&ch) = self.src.get(j) {
+                if ch == '\'' {
+                    had_word = true;
+                    j += 1;
+                    while self.src.get(j).is_some_and(|&q| q != '\'') {
+                        j += 1;
+                    }
+                    j += usize::from(self.src.get(j) == Some(&'\''));
+                } else if ch == '"' {
+                    had_word = true;
+                    j += 1;
+                    while let Some(&q) = self.src.get(j) {
+                        j += 1;
+                        if q == '\\' && self.src.get(j).is_some() {
+                            j += 1;
+                        } else if q == '"' {
+                            break;
+                        }
+                    }
+                } else if ch == '\\' && self.src.get(j + 1).is_some() {
+                    had_word = true;
+                    j += 2;
+                } else if ch.is_whitespace() || ";&|<>()".contains(ch) {
+                    break;
+                } else {
+                    had_word = true;
+                    j += 1;
+                }
+            }
+            let goes_on = if had_word {
+                self.src.get(j) == Some(&')')
+            } else {
+                while matches!(self.src.get(j), Some(' ' | '\t')) {
+                    j += 1;
+                }
+                self.src.get(j) == Some(&')')
+            };
+            if goes_on {
+                case.leading = false;
+                return;
+            }
+        }
+        case.leading = false;
+        case.pattern = false;
+        self.end_of_pattern();
     }
 
     /// A pattern is one word and no command. More words are none, whatever they stand behind.
@@ -515,9 +582,14 @@ impl<'a> Lexer<'a> {
         self.in_word && !self.quoted && self.word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && (!self.named || self.cmd.words.last().is_none_or(|w| w.contains('=') || KEYWORDS.contains(&w.as_str())))
     }
 
-    /// `${…}` belongs to one word, whatever stands in it. Not `${ ls; }`, which runs a command.
+    /// `${…}` belongs to one word, whatever stands in it. `${ ls; }` and `${| ls; }` run a command in ksh/bash 5.3.
     fn parameter(&mut self) -> bool {
-        if self.at(2).is_none_or(|c| c.is_whitespace() || c == '|') {
+        if self.at(2).is_some_and(|c| c.is_whitespace() || c == '|') {
+            self.suspect = true;
+            self.give_up();
+            return true;
+        }
+        if self.at(2).is_none() {
             return false;
         }
         self.attempt(|lexer| {
@@ -544,6 +616,65 @@ impl<'a> Lexer<'a> {
             }
             false
         })
+    }
+
+    /// `${…}` inside double quotes: nested `"…"` stays inside `${…}` while `'` is a literal character.
+    fn parameter_in_double(&mut self) {
+        if self.at(2).is_some_and(|c| c.is_whitespace() || c == '|') {
+            self.suspect = true;
+            self.give_up();
+            return;
+        }
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            self.give_up();
+            self.depth -= 1;
+            return;
+        }
+        self.word.push('$');
+        self.word.push('{');
+        self.i += 2;
+        let (mut braces, mut closed) = (0usize, false);
+        while let Some(c) = self.at(0) {
+            if c == '"' {
+                self.suspect = true;
+                self.double();
+            } else if c == '\'' {
+                self.suspect = true;
+                self.word.push('\'');
+                self.i += 1;
+            } else if c == '\\' {
+                match self.at(1) {
+                    Some('$') => self.word.push(LITERAL),
+                    Some('\n') => {}
+                    Some(next) if matches!(next, '"' | '\\' | '`' | '}') => self.word.push(next),
+                    Some(next) => self.word.extend([c, next]),
+                    None => {}
+                }
+                self.i += 2;
+            } else if c == '`' {
+                self.substitution(1, '`');
+            } else if c == '$' && self.at(1) == Some('(') {
+                self.substitution(2, ')');
+            } else if c == '$' && self.at(1) == Some('{') {
+                self.parameter_in_double();
+            } else {
+                self.word.push(c);
+                self.i += 1;
+                braces += usize::from(c == '{');
+                if c == '}' {
+                    if (0..braces).any(|n| self.at(n) != Some('}')) {
+                        self.give_up();
+                    }
+                    closed = true;
+                    break;
+                }
+            }
+        }
+        self.depth -= 1;
+        if !closed {
+            self.cut_off();
+        }
     }
 
     fn redirection(&mut self, c: char) {
@@ -602,6 +733,12 @@ impl<'a> Lexer<'a> {
                 continue;
             }
             let ansi = c == '$' && self.at(1) == Some('\'');
+            if c == '$' && self.at(1) == Some('"') {
+                // Bash strips `$` from `<<$"EOF"` while zsh/sh keep it.
+                self.suspect = true;
+                self.give_up();
+                return;
+            }
             quoted |= ansi || matches!(c, '\\' | '\'' | '"');
             match c {
                 _ if ansi => self.ansi(),
@@ -694,7 +831,7 @@ impl<'a> Lexer<'a> {
                     let words = || cmd.words.iter().map(String::as_str).take_while(|w| KEYWORDS.contains(w) || OPENERS.contains(w) || CLOSERS.contains(w));
                     (words().filter(|w| OPENERS.contains(w)).count(), words().filter(|w| CLOSERS.contains(w)).count())
                 }
-                Item::TooDeep => (0, 0),
+                Item::TooDeep | Item::Suspect => (0, 0),
             };
             from = i;
             depth = (depth + closed).saturating_sub(opened);
@@ -748,9 +885,54 @@ impl<'a> Lexer<'a> {
                 '\\' => {
                     let Some(next) = self.at(0) else { break };
                     self.i += 1;
-                    // `\cJ` in bash and `\C-j` in zsh are the end of a line, `\cI` is a tab.
-                    let dash = usize::from(next == 'C' && self.at(0) == Some('-'));
-                    let control = self.at(dash).filter(|_| next == 'c' || dash == 1).map(|c| c.to_ascii_lowercase());
+                    if next == 'c' {
+                        if let Some(op) = self.at(0) {
+                            self.i += 1;
+                            if op == '\\' && self.at(0).is_some() {
+                                self.i += 1;
+                            }
+                            match op.to_ascii_lowercase() {
+                                '@' => zero = zero.or(Some(self.word.len())),
+                                'j' => self.word.push('\n'),
+                                'i' => self.word.push('\t'),
+                                '\'' => self.suspect = true,
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
+                    if matches!(next, 'C' | 'M') && self.at(0) == Some('-') {
+                        self.suspect = true;
+                        self.i += 1;
+                        let Some(op) = self.at(0) else { break };
+                        // Bash reads `\C-` / `\M-` literally while zsh consumes the operand; a quote here desyncs them.
+                        if op == '\'' {
+                            self.give_up();
+                            return;
+                        }
+                        self.i += 1;
+                        if op == '\\' && let Some(esc) = self.at(0) {
+                            self.i += 1;
+                            if matches!(esc, 'C' | 'M') && self.at(0) == Some('-') {
+                                self.i += 1;
+                                if self.at(0) == Some('\'') {
+                                    self.give_up();
+                                    return;
+                                }
+                                if self.at(0).is_some() {
+                                    self.i += 1;
+                                }
+                            }
+                        } else if next == 'C' {
+                            match op.to_ascii_lowercase() {
+                                '@' => zero = zero.or(Some(self.word.len())),
+                                'j' => self.word.push('\n'),
+                                'i' => self.word.push('\t'),
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
                     let (radix, most) = match next {
                         'x' if self.at(0) == Some('{') => {
                             self.i += 1;
@@ -761,10 +943,11 @@ impl<'a> Lexer<'a> {
                         'U' => (16, 8),
                         '0'..='7' => (8, 3),
                         _ => {
-                            let line = next == 'n' || control == Some('j');
-                            let tab = next == 't' || control == Some('i');
-                            self.i += if control.is_some() && (line || tab) { dash + 1 } else { 0 };
-                            self.word.push(if line { '\n' } else if tab { '\t' } else { next });
+                            self.word.push(match next {
+                                'n' => '\n',
+                                't' => '\t',
+                                _ => next,
+                            });
                             continue;
                         }
                     };
@@ -824,6 +1007,17 @@ impl<'a> Lexer<'a> {
                 self.substitution(1, '`');
             } else if c == '$' && self.at(1) == Some('(') {
                 self.substitution(2, ')');
+            } else if self.dialect == Dialect::Posix && c == '$' && self.at(1) == Some('{') {
+                if end == Some('"') {
+                    self.parameter_in_double();
+                } else if self.at(2).is_some_and(|ch| ch.is_whitespace() || ch == '|') {
+                    self.suspect = true;
+                    self.give_up();
+                    return;
+                } else {
+                    self.word.push(c);
+                    self.i += 1;
+                }
             } else {
                 self.word.push(c);
                 self.i += 1;
@@ -865,10 +1059,16 @@ impl<'a> Lexer<'a> {
             self.closing(start)
         };
         let text: String = self.src[start..end].iter().collect();
+        if close == '`' && (text.contains("\\`") || text.contains("\\\"")) {
+            self.suspect = true;
+        }
         self.i = end + 1;
         if let Some(mark) = char::from_u32(SUB_BASE + self.cmd.subs.len() as u32).filter(|_| self.cmd.subs.len() < 4096) {
             self.word.extend([SUB, mark]);
             self.cmd.subs.push(text);
+        } else {
+            self.suspect = true;
+            self.give_up();
         }
     }
 
@@ -881,6 +1081,9 @@ impl<'a> Lexer<'a> {
             inner.give_up();
         }
         inner.run();
+        if inner.suspect || inner.saw_case {
+            self.suspect = true;
+        }
         if inner.deep {
             self.give_up();
         }
@@ -893,6 +1096,9 @@ impl<'a> Lexer<'a> {
         let mut inner = Lexer::new(&src, 0, self.dialect, self.tries);
         inner.depth = self.depth;
         inner.text(None);
+        if inner.suspect {
+            self.suspect = true;
+        }
         if inner.deep {
             self.give_up();
         }

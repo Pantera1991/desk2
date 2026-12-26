@@ -43,7 +43,7 @@ const TOO_LONG: &str = "Desk's safety brake: this command is too deeply nested o
 pub(super) const GUARDED: &str = "Desk's safety brake: these files belong to Desk and an agent must not change them. Leave them as they are and go on with the rest of the task.";
 
 pub fn command(text: &str, dialect: Dialect, place: &Place) -> Option<Stop> {
-    let mut run = Run { place, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, known: 0, others: false, moved: false, loose: false, count: 0 };
+    let mut run = Run { place, raw_input: text, hits: Vec::new(), outside: Vec::new(), unknown: false, refuse: None, remotes: Vec::new(), cloned: false, known: 0, others: false, moved: false, loose: false, count: 0, suspect: false, seen_programs: HashSet::new() };
     let mut vars = Vars::default();
     for (name, value) in [("HOME", &place.home), ("USERPROFILE", &place.home), ("PWD", &place.cwd), ("CLAUDE_PROJECT_DIR", &place.root)] {
         vars.set(name, vec![value.display().to_string()]);
@@ -74,6 +74,7 @@ struct Scope {
 
 struct Run<'a> {
     place: &'a Place,
+    raw_input: &'a str,
     hits: Vec<Hit>,
     /// Files outside the project a command would delete, and whether the path is known for certain.
     outside: Vec<(String, bool)>,
@@ -90,6 +91,10 @@ struct Run<'a> {
     moved: bool,
     loose: bool,
     count: usize,
+    /// The lexer saw a construct it cannot guarantee to parse identically to every shell.
+    suspect: bool,
+    /// Program names actually visited by `simple()`, for the safety net.
+    seen_programs: HashSet<String>,
 }
 
 /// What stands around one simple command.
@@ -345,6 +350,9 @@ impl Run<'_> {
         if self.others || (self.moved && self.loose) || (!releases && self.known != 1) {
             self.hits.iter_mut().for_each(|hit| hit.named.clear());
         }
+        if self.hits.is_empty() && self.suspect && has_unrecognized_danger(self.raw_input, &self.seen_programs) {
+            return Some(Stop::Refuse(TOO_LONG.into()));
+        }
         (!self.hits.is_empty()).then_some(Stop::Ask(self.hits))
     }
 
@@ -400,6 +408,10 @@ impl Run<'_> {
                     self.refuse = Some(TOO_LONG.into());
                     return;
                 }
+                Item::Suspect => {
+                    self.suspect = true;
+                    continue;
+                }
                 Item::Cmd(cmd) => cmd,
             };
             if self.count > LONGEST {
@@ -409,7 +421,7 @@ impl Run<'_> {
                 self.walk(sub, dialect, &mut scope.clone(), depth + 1);
             }
             before = self.cmd(&cmd, dialect, scope, &before, shown.as_deref(), depth);
-            shown = cmd.input.filter(|_| shows_input(&before));
+            shown = cmd.input.or(shown.filter(|_| cmd.piped)).filter(|_| shows_input(&before));
         }
         if self.count > LONGEST {
             self.refuse = Some(TOO_LONG.into());
@@ -535,6 +547,7 @@ impl Run<'_> {
             return;
         }
         let p = program(&words[0]);
+        self.seen_programs.insert(p.clone());
         let args: Vec<String> = words.split_off(1);
         if self.wrapped(&p, &args, &mut around, dialect, scope) {
             return;
@@ -803,7 +816,12 @@ impl Run<'_> {
         }
         for raw_word in &paths {
             let word_exact = !around.uncertain.contains(raw_word) && (Path::new(raw_word).is_absolute() || raw_word.starts_with('~') || scope.cwd_exact);
-            for word in shell::braces(raw_word) {
+            let expanded = shell::braces(raw_word);
+            if expanded.len() > 4096 {
+                self.refuse = Some(TOO_LONG.into());
+                return;
+            }
+            for word in expanded {
                 let folder = match &scope.on {
                     On::Container => continue,
                     On::Here => self.place.folder(&word, scope.cwd.as_deref()),
@@ -1355,13 +1373,62 @@ fn reads_commands(args: &[String]) -> bool {
     true
 }
 
+/// Programs whose rules can block or ask. Used by the safety net only when the lexer flagged a suspect construct.
+const DANGEROUS_PROGRAMS: &[&str] = &[
+    "rm", "rmdir", "unlink", "srm", "shred", "remove-item", "del", "erase", "clear-recyclebin", "osascript",
+    "git", "gh", "npm", "pnpm", "yarn", "bun", "cargo", "twine", "poetry", "flit", "hatch", "uv", "gem", "pod",
+    "fastlane", "xcrun", "wrangler", "vercel", "netlify", "flyctl", "fly", "firebase", "supabase", "aws", "gcloud",
+    "az", "terraform", "tofu", "pulumi", "kubectl", "helm", "docker", "podman", "stripe",
+    "curl", "wget", "http", "xh", "scp", "rsync", "sftp", "ssh", "sendmail", "mail", "mailx", "msmtp", "nc", "ncat",
+    "socat", "psql", "mysql", "mongosh", "redis-cli", "sqlite3", "duckdb",
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs", "sudo", "doas", "env",
+];
+
+/// True when `raw` mentions a dangerous program token that the lexer/rules never visited as a command.
+fn has_unrecognized_danger(raw: &str, seen: &HashSet<String>) -> bool {
+    raw.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        .filter(|w| !w.is_empty())
+        .any(|w| {
+            let low = w.to_ascii_lowercase();
+            DANGEROUS_PROGRAMS.contains(&low.as_str()) && !seen.contains(&low)
+        })
+}
+
 /// Whether this is a `cat` that prints its input: `cat` or `cat -`, and not `cat file`.
 fn shows_input(words: &[String]) -> bool {
-    let mut words = words.iter().skip_while(|w| shell::KEYWORDS.contains(&w.as_str()));
-    let cat = words.next().is_some_and(|w| program(w) == "cat");
-    let args: Vec<String> = words.cloned().collect();
-    let files = free(&args, &[]);
-    cat && (files.is_empty() || files.contains(&"-"))
+    let mut i = 0;
+    while let Some(w) = words.get(i) {
+        if shell::KEYWORDS.contains(&w.as_str())
+            || w.split_once('=').is_some_and(|(n, _)| is_name(n.trim_end_matches('+')))
+        {
+            i += 1;
+            continue;
+        }
+        if matches!(program(w).as_str(), "command" | "env") {
+            i += 1;
+            while let Some(a) = words.get(i) {
+                if a == "--" {
+                    i += 1;
+                    break;
+                }
+                if a.starts_with('-') && a.len() > 1 {
+                    i += 1 + usize::from(matches!(a.as_str(), "-u" | "-C" | "--unset" | "--chdir"));
+                } else if a.split_once('=').is_some_and(|(n, _)| is_name(n)) {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    let Some(first) = words.get(i) else { return false };
+    if program(first) != "cat" {
+        return false;
+    }
+    let files = free(&words[i + 1..], &[]);
+    files.is_empty() || files.contains(&"-")
 }
 
 /// The files a command prints for the next one in the pipe, as far as its words tell.
