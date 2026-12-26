@@ -1,8 +1,10 @@
 use front_check::check::{CheckOptions, WarmSession};
 use front_check::discover::discover_fronts;
+use front_check::fuzz::{FuzzConfig, plan_fuzz_stub};
 use front_check::map::{MapOptions, map_project};
 use front_check::resources::CancelToken;
 use front_check::types::FrontMap;
+use front_check::variants::{VariantPreset, build_variants};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -45,6 +47,7 @@ async fn main() -> ExitCode {
         }
         "map" => run_map_cmd(&args[1..], cancel).await,
         "check" => run_check_cmd(&args[1..], cancel).await,
+        "fuzz" => run_fuzz_cmd(&args[1..]),
         other => {
             eprintln!("Unknown command `{other}`. Run `front-check --help`.");
             ExitCode::from(2)
@@ -151,6 +154,7 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
     let mut dir = PathBuf::from(".");
     let mut map_path: Option<PathBuf> = None;
     let mut repeat: usize = 1;
+    let mut variant_preset = VariantPreset::Single;
     let mut opts = CheckOptions {
         cancel,
         ..CheckOptions::default()
@@ -188,6 +192,16 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
             "--update-baseline" => {
                 opts.update_baseline = true;
                 i += 1;
+            }
+            "--variants" if i + 1 < args.len() => {
+                match VariantPreset::parse(&args[i + 1]) {
+                    Ok(p) => variant_preset = p,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
             }
             "--repeat" if i + 1 < args.len() => {
                 if let Ok(n) = args[i + 1].parse::<usize>() {
@@ -236,6 +250,7 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    opts.variants = build_variants(&map.project, variant_preset);
 
     let mut session = match WarmSession::start(
         map.project.clone(),
@@ -308,6 +323,31 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
     }
 }
 
+fn run_fuzz_cmd(args: &[String]) -> ExitCode {
+    let mut cfg = FuzzConfig::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--seed" if i + 1 < args.len() => {
+                if let Ok(s) = args[i + 1].parse() {
+                    cfg.seed = s;
+                }
+                i += 2;
+            }
+            "--duration" if i + 1 < args.len() => {
+                if let Ok(s) = args[i + 1].parse() {
+                    cfg.duration_secs = s;
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    let report = plan_fuzz_stub(&cfg);
+    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    ExitCode::SUCCESS
+}
+
 fn print_help() {
     println!(
         "front-check — automatic frontend state mapper and incremental checker\n\
@@ -315,6 +355,7 @@ fn print_help() {
          Usage:\n\
          \x20 front-check discover <dir>\n\
          \x20 front-check map <dir> [--front <subdir>] [--out <map.json>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
-         \x20 front-check check <dir> [--map <map.json>] [--changed f1,f2] [--all] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]"
+         \x20 front-check check <dir> [--map <map.json>] [--changed f1,f2] [--all] [--variants single|usual|full|data] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]\n\
+         \x20 front-check fuzz <dir> [--seed N] [--duration S]"
     );
 }
