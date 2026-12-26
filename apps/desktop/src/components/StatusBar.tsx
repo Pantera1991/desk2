@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
@@ -46,9 +47,14 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const navigate = useNavigate();
   const awake = isTauriRuntime() && !locked;
   const enabled = awake && desk.layout?.statusBar !== false;
+  const freshRef = useRef(false);
   const usageQuery = useQuery({
     queryKey: ["status-usage"],
-    queryFn: () => api.usage(["claude", "codex", "gemini", "agy", "cursor", "opencode"]),
+    queryFn: () => {
+      const fresh = freshRef.current;
+      freshRef.current = false;
+      return api.usage(["claude", "codex", "gemini", "agy", "cursor", "opencode"], fresh);
+    },
     enabled,
     refetchInterval: 60_000,
   });
@@ -108,7 +114,10 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
               aria-label={tr("Odśwież limity")}
               title={tr("Odśwież limity")}
               disabled={usageQuery.isFetching}
-              onClick={() => void usageQuery.refetch()}
+              onClick={() => {
+                freshRef.current = true;
+                void usageQuery.refetch();
+              }}
             >
               <RefreshCw size={11} className={usageQuery.isFetching ? "sbar-spin" : undefined} aria-hidden="true" />
             </button>

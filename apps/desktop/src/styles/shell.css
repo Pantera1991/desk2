@@ -20,7 +20,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 .desk-statusbar .sbar-label {
   font-size: var(--text-micro);

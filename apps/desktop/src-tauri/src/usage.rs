@@ -1,19 +1,22 @@
-//! Plan usage limits per harness. From local files:
+//! Plan usage limits per harness. From live provider reads and local files:
 //! - Claude Code passes `rate_limits` to the status line command. desk wraps
 //!   the user's status line (see `STATUSLINE_SCRIPT`), saves that input to
 //!   `state/<slug>.status` and then runs the user's own command unchanged.
-//! - Codex writes `rate_limits` into `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`.
+//! - Codex writes `rate_limits` into `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`,
+//!   and answers live via `codex app-server` (`account/rateLimits/read`), with no
+//!   model and no tokens.
 //!
-//! A session only fetches Claude's limits when it works, so desk also asks
-//! Anthropic itself every few minutes (`account`): the same usage request
-//! `/usage` makes, with Claude Code's own login. No model, no tokens.
+//! A session only fetches limits when it works, so desk also asks Anthropic and
+//! Codex themselves every few minutes (`account` / `codex_account`).
 //! Antigravity is asked with its own `agy usage`. Gemini CLI tells its limit
 //! only inside a conversation.
 
 mod claude;
+mod codex;
 pub mod history;
 
 pub use claude::Answer;
+pub use codex::Answer as CodexAnswer;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -166,6 +169,7 @@ fn now() -> u64 {
 pub(crate) mod fake {
     use super::*;
     use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
 
     thread_local! {
         /// Seconds added to the clock.
@@ -175,10 +179,38 @@ pub(crate) mod fake {
         pub static ASKED: Cell<usize> = const { Cell::new(0) };
         /// What `agy usage` answers; None: there is no agy.
         pub static AGY: RefCell<Option<Value>> = const { RefCell::new(None) };
+        /// What `codex app-server` (`account/rateLimits/read`) answers by default; None: no reading.
+        pub static CODEX: RefCell<Option<Result<Value, Problem>>> = const { RefCell::new(None) };
+        /// Per-account `CODEX_HOME` overrides for multi-account tests.
+        pub static CODEX_BY_DIR: RefCell<HashMap<PathBuf, Result<Value, Problem>>> = RefCell::new(HashMap::new());
+        pub static CODEX_ASKED: Cell<usize> = const { Cell::new(0) };
+        /// Recorded `(codex_home, is_other)` live polls in this test.
+        pub static CODEX_POLLS: RefCell<Vec<(PathBuf, bool)>> = const { RefCell::new(Vec::new()) };
+        /// Per-test `forget_answers` counter so parallel tests do not invalidate each other's caches.
+        pub static FORGET: Cell<u64> = const { Cell::new(0) };
     }
 
     pub fn answer(value: Option<Value>) {
         ANSWER.set(value);
+    }
+
+    pub fn codex_answer(value: Option<Result<Value, Problem>>) {
+        CODEX.set(value);
+    }
+
+    pub fn codex_answer_for(dir: &Path, value: Result<Value, Problem>) {
+        CODEX_BY_DIR.with_borrow_mut(|m| {
+            m.insert(dir.to_path_buf(), value);
+        });
+    }
+
+    pub(super) fn fetch_codex(dir: &Path, is_other: bool) -> Result<Value, Problem> {
+        CODEX_ASKED.set(CODEX_ASKED.get() + 1);
+        CODEX_POLLS.with_borrow_mut(|v| v.push((dir.to_path_buf(), is_other)));
+        if let Some(res) = CODEX_BY_DIR.with_borrow(|m| m.get(dir).cloned()) {
+            return res;
+        }
+        CODEX.with_borrow(Clone::clone).unwrap_or(Err(Problem::NoReading))
     }
 
     pub fn wait(secs: u64) {
@@ -211,7 +243,8 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
                 // The limits of single models are on the accounts screen: here one must not pass for the account's.
                 "claude" => Some(claude(state_dir, home, None, now).windows.into_iter().filter(|w| w.group.is_none()).collect::<Vec<_>>())
                     .filter(|w| !w.is_empty()),
-                "codex" => codex(&home.join(".codex/sessions"), now).map(|(windows, _)| windows),
+                "codex" => Some(codex(home, None, now).windows.into_iter().filter(|w| w.group.is_none()).collect::<Vec<_>>())
+                    .filter(|w| !w.is_empty()),
                 "agy" => agy_usage_json().and_then(|v| agy_windows(&v, now)),
                 _ => None,
             }?;
@@ -269,11 +302,13 @@ fn ask_agy() -> Result<Value, Problem> {
 
 /// The next reading asks the providers again, however fresh the last answer is.
 pub fn forget_answers() {
-    FORGET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     #[cfg(not(test))]
     {
+        FORGET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *AGY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    #[cfg(test)]
+    fake::FORGET.set(fake::FORGET.get() + 1);
 }
 
 /// Quota buckets of `agy usage --output-format json` as (group, windows), a group being a
@@ -347,12 +382,30 @@ const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// what they show is at most 5 minutes old.
 const ACCOUNT_EVERY: u64 = 4 * 60;
 /// Counts `forget_answers`, so that an account asked before it is asked again.
+#[cfg(not(test))]
 static FORGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The config folder of the default account.
+fn forget_count() -> u64 {
+    #[cfg(not(test))]
+    {
+        FORGET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(test)]
+    {
+        fake::FORGET.get()
+    }
+}
+
+/// The config folder of the default Claude account.
 fn default_config_dir(home: &Path) -> PathBuf {
     let own = (!cfg!(test)).then(|| std::env::var_os("CLAUDE_CONFIG_DIR")).flatten();
     own.map_or_else(|| home.join(".claude"), PathBuf::from)
+}
+
+/// The config folder of the default Codex account.
+fn default_codex_dir(home: &Path) -> PathBuf {
+    let own = (!cfg!(test)).then(|| std::env::var_os("CODEX_HOME")).flatten().filter(|v| !v.is_empty());
+    own.map_or_else(|| home.join(".codex"), PathBuf::from)
 }
 
 /// The keychain item of the login of another config folder, as Claude Code names it: with the first 8 hex
@@ -459,7 +512,7 @@ fn account(home: &Path, config_dir: Option<&Path>, now: u64) -> (Option<Answer>,
     let mut guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
     let last = guard.get_or_insert_with(HashMap::new);
     let key = config_dir.map_or_else(|| home.join(".claude"), Path::to_path_buf);
-    let asks = FORGET.load(std::sync::atomic::Ordering::SeqCst);
+    let asks = forget_count();
     if last.get(&key).is_none_or(|((at, forgot), ..)| at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks) {
         let got = claude_token(home, config_dir, now)
             .and_then(|t| fetch_account(&t).and_then(|v| Answer::new(v, now)).ok_or(Problem::Unavailable));
@@ -478,14 +531,42 @@ pub fn claude_answer(dir: &Path, is_default: bool, home: &Path) -> Option<Answer
     account(home, (!is_default).then_some(dir), now()).0
 }
 
+/// The last live answer of a Codex account (`codex app-server` `account/rateLimits/read`), asked at most every few
+/// minutes per `CODEX_HOME`. On a failure the previous good answer is kept.
+fn codex_account(home: &Path, config_dir: Option<&Path>, now: u64) -> (Option<CodexAnswer>, Option<Problem>) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Cache = HashMap<PathBuf, ((u64, u64), Option<CodexAnswer>, Option<Problem>)>;
+    static LAST: Mutex<Option<Cache>> = Mutex::new(None);
+    let mut guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let last = guard.get_or_insert_with(HashMap::new);
+    let key = config_dir.map_or_else(|| default_codex_dir(home), Path::to_path_buf);
+    let asks = forget_count();
+    if last.get(&key).is_none_or(|((at, forgot), ..)| at.abs_diff(now) >= ACCOUNT_EVERY || *forgot != asks) {
+        let got = codex::fetch(&key, config_dir.is_some())
+            .and_then(|v| CodexAnswer::new(v, now).ok_or(Problem::NoReading));
+        let known = last.remove(&key).and_then(|(_, answer, _)| answer);
+        let (answer, problem) = match got {
+            Ok(answer) => (Some(answer), None),
+            Err(problem) => (known, Some(problem)),
+        };
+        last.insert(key.clone(), ((now, asks), answer, problem));
+    }
+    last.get(&key).map_or((None, None), |(_, answer, problem)| (answer.clone(), *problem))
+}
+
+/// The last live answer of a Codex account; see `codex_account` for how often it is asked.
+pub fn codex_answer(dir: &Path, is_default: bool, home: &Path) -> Option<CodexAnswer> {
+    codex_account(home, (!is_default).then_some(dir), now()).0
+}
+
 /// What is known of one account folder's limits (see `accounts.rs`).
 pub fn account_usage(agent: &str, dir: &Path, is_default: bool, state_dir: &Path, home: &Path) -> Read {
     let now = now();
     let only = |problem| Read { problem: Some(problem), ..Read::default() };
     match agent {
         "claude" => claude(state_dir, home, (!is_default).then_some(dir), now),
-        "codex" => codex(&dir.join("sessions"), now)
-            .map_or_else(|| only(Problem::NoReading), |(windows, at)| Read { windows, checked_at: Some(at), problem: None }),
+        "codex" => codex(home, (!is_default).then_some(dir), now),
         "agy" => match agy_read() {
             (Ok(v), at) => {
                 let windows: Vec<Window> = agy_groups(&v, now).into_iter().flat_map(|(_, w)| w).collect();
@@ -575,65 +656,48 @@ pub fn claude_windows(status: &Value, now: u64) -> Option<Vec<Window>> {
     (!w.is_empty()).then_some(w)
 }
 
-/// Newest rollout with a `rate_limits` event, and when it was written; only the last few files are read.
-fn codex(sessions: &Path, now: u64) -> Option<(Vec<Window>, u64)> {
-    let mut files = Vec::new();
-    collect_rollouts(sessions, 3, &mut files);
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.iter().take(10).find_map(|(written, p)| {
-        let at = written.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let text = std::fs::read_to_string(p).ok()?;
-        text.lines()
-            .rev()
-            .filter(|l| l.contains("\"rate_limits\""))
-            .find_map(|l| {
-                let v: Value = serde_json::from_str(l).ok()?;
-                codex_windows(v.get("payload")?.get("rate_limits")?, now).map(|w| (w, at))
-            })
-    })
-}
-
-/// Walk YYYY/MM/DD newest first, collecting rollout files from at most a few days.
-fn collect_rollouts(dir: &Path, depth: usize, out: &mut Vec<(SystemTime, PathBuf)>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// The limits of a Codex account: live `account/rateLimits/read` combined with its newest rollout file.
+fn codex(home: &Path, other: Option<&Path>, now: u64) -> Read {
+    let dir = other.map_or_else(|| default_codex_dir(home), Path::to_path_buf);
+    let rollout = codex::rollout(&dir.join("sessions"), now);
+    let (answer, problem) = codex_account(home, other, now);
+    let (windows, checked_at) = codex::merge(rollout, answer.as_ref(), now);
+    let problem = if windows.is_empty() {
+        problem.or(Some(Problem::NoReading))
+    } else if let Some(a) = answer.as_ref() {
+        problem.filter(|_| now.saturating_sub(a.at) > 3 * ACCOUNT_EVERY)
+    } else {
+        problem.filter(|p| matches!(p, Problem::SignedOut))
     };
-    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    entries.reverse();
-    for p in entries {
-        if out.len() >= 10 {
-            return;
-        }
-        if depth > 0 && p.is_dir() {
-            collect_rollouts(&p, depth - 1, out);
-        } else if p.extension().is_some_and(|x| x == "jsonl")
-            && let Ok(t) = p.metadata().and_then(|m| m.modified())
-        {
-            out.push((t, p));
-        }
-    }
+    Read { windows, checked_at, problem }
 }
 
 pub fn codex_windows(rl: &Value, now: u64) -> Option<Vec<Window>> {
-    let w: Vec<Window> = ["primary", "secondary"]
+    let mut w: Vec<(u64, Window)> = ["primary", "secondary"]
         .iter()
         .filter_map(|key| {
             let x = rl.get(key)?;
-            let minutes = x.get("window_minutes")?.as_u64()?;
-            let label = if minutes <= 24 * 60 {
+            let minutes = x.get("window_minutes")?.as_u64().filter(|&m| m > 0)?;
+            let label = if minutes < 60 {
+                format!("{minutes}m")
+            } else if minutes <= 24 * 60 {
                 format!("{}h", minutes / 60)
             } else {
                 format!("{}d", minutes / (24 * 60))
             };
-            window(
-                &label,
-                x.get("used_percent")?.as_f64()?,
-                x.get("resets_at")?,
-                now,
-            )
+            Some((
+                minutes,
+                window(
+                    &label,
+                    x.get("used_percent")?.as_f64()?,
+                    x.get("resets_at")?,
+                    now,
+                )?,
+            ))
         })
         .collect();
+    w.sort_by_key(|(minutes, _)| *minutes);
+    let w: Vec<Window> = w.into_iter().map(|(_, win)| win).collect();
     (!w.is_empty()).then_some(w)
 }
 
@@ -1014,6 +1078,112 @@ mod tests {
             user_statusline(&home).as_deref(),
             Some("~/.claude/statusline.sh")
         );
+    }
+
+    #[test]
+    fn codex_early_reset_shows_within_five_minutes_without_running_a_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let state = home.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let week = fake::clock() + 4 * 86_400;
+        let five = fake::clock() + 5 * 3600;
+        let day = home.join(".codex/sessions/2026/12/26");
+        std::fs::create_dir_all(&day).unwrap();
+        let stale_rollout = json!({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": week}
+        }}});
+        std::fs::write(day.join("rollout-a.jsonl"), format!("{stale_rollout}\n")).unwrap();
+
+        let live = |p: Option<u64>, s: u64, reset: Option<u64>| {
+            let primary = p.map(|used| json!({"usedPercent": used, "windowDurationMins": 300, "resetsAt": five}));
+            json!({
+                "ordinaryUsageAllowed": s < 100,
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": primary,
+                    "secondary": {"usedPercent": s, "windowDurationMins": 10080, "resetsAt": reset}
+                }
+            })
+        };
+        let read_both = || {
+            let by_agent = usage(&["codex".into()], &state, home).pop().unwrap().windows;
+            let by_account = usage_for_account("codex", &home.join(".codex"), true, &state, home).unwrap();
+            assert_eq!(by_agent, by_account, "both ways to read Codex limits agree");
+            by_agent.into_iter().map(|w| (w.label, w.used_percent)).collect::<Vec<_>>()
+        };
+
+        fake::codex_answer(Some(Ok(live(None, 100, Some(week)))));
+        assert_eq!(read_both(), [("7d".into(), 100.0)]);
+        assert_eq!(fake::CODEX_ASKED.get(), 1);
+
+        // OpenAI resets the limit early; no Codex session runs, so the stale 100% rollout stays on disk.
+        fake::codex_answer(Some(Ok(live(Some(12), 2, Some(week)))));
+        fake::wait(239);
+        assert_eq!(read_both(), [("7d".into(), 100.0)], "not polled before 4 minutes");
+        assert_eq!(fake::CODEX_ASKED.get(), 1);
+
+        fake::wait(1);
+        assert_eq!(read_both(), [("5h".into(), 12.0), ("7d".into(), 2.0)], "fresh live read wins over stale rollout");
+        assert_eq!(fake::CODEX_ASKED.get(), 2);
+
+        // A transient failure keeps the last good live reading rather than reverting to the stale 100% rollout.
+        fake::codex_answer(Some(Err(Problem::Unavailable)));
+        fake::wait(240);
+        assert_eq!(read_both(), [("5h".into(), 12.0), ("7d".into(), 2.0)]);
+        assert_eq!(fake::CODEX_ASKED.get(), 3);
+
+        // Manual refresh forces an immediate live read.
+        fake::codex_answer(Some(Ok(live(Some(0), 0, None))));
+        fake::wait(10);
+        forget_answers();
+        assert_eq!(read_both(), [("5h".into(), 0.0), ("7d".into(), 0.0)]);
+        assert_eq!(fake::CODEX_ASKED.get(), 4);
+    }
+
+    #[test]
+    fn codex_non_default_account_refreshes_independently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let state = home.join("state");
+        let default_dir = home.join(".codex");
+        let other_dir = home.join("accounts/codex-work");
+        let week = fake::clock() + 4 * 86_400;
+
+        for dir in [&default_dir, &other_dir] {
+            let day = dir.join("sessions/2026/12/26");
+            std::fs::create_dir_all(&day).unwrap();
+            let line = json!({"payload": {"rate_limits": {
+                "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": week}
+            }}});
+            std::fs::write(day.join("rollout-a.jsonl"), format!("{line}\n")).unwrap();
+        }
+        let snap = |used: u64, reset: Option<u64>| {
+            Ok(json!({
+                "ordinaryUsageAllowed": used < 100,
+                "rateLimits": {
+                    "primary": {"usedPercent": used, "windowDurationMins": 300, "resetsAt": reset},
+                    "secondary": {"usedPercent": used, "windowDurationMins": 10080, "resetsAt": reset}
+                }
+            }))
+        };
+
+        fake::codex_answer_for(&default_dir, snap(100, Some(week)));
+        fake::codex_answer_for(&other_dir, snap(100, Some(week)));
+        assert_eq!(usage_for_account("codex", &default_dir, true, &state, home).unwrap()[1].used_percent, 100.0);
+        assert_eq!(usage_for_account("codex", &other_dir, false, &state, home).unwrap()[1].used_percent, 100.0);
+
+        // Only the non-default account resets early; the default one stays full.
+        fake::codex_answer_for(&other_dir, snap(0, None));
+        fake::wait(240);
+        let other = usage_for_account("codex", &other_dir, false, &state, home).unwrap();
+        let def = usage_for_account("codex", &default_dir, true, &state, home).unwrap();
+        assert_eq!(other.iter().map(|w| (w.label.as_str(), w.used_percent)).collect::<Vec<_>>(), [("5h", 0.0), ("7d", 0.0)]);
+        assert_eq!(def.iter().map(|w| (w.label.as_str(), w.used_percent)).collect::<Vec<_>>(), [("5h", 100.0), ("7d", 100.0)]);
+        fake::CODEX_POLLS.with_borrow(|polls| {
+            assert!(polls.iter().any(|(d, is_other)| d == &default_dir && !is_other));
+            assert!(polls.iter().any(|(d, is_other)| d == &other_dir && *is_other));
+        });
     }
 
     #[test]

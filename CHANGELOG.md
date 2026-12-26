@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone, "Talk to Desk": interim speech is submitted when the OS recognizer ends without a final event instead of staying stuck on screen; speech synthesis serializes stop and speak calls, recovers from unexpected OS interruptions, and surfaces playback errors, missing language voices, empty computer replies, recognition errors, locked Desk, account limits and missing agent binaries in plain words instead of staying silent.
 - Phone, "Talk to Desk": shorter pause detection before finalizing speech, faster progress polling (300 ms), pre-warming the agent on call start and low-effort responses on the computer reduce the delay before the first spoken word.
 - Desktop, live voice and system bar: microphone denial, account limits, missing tools and unexpected background voice exits are reported in plain words instead of falling back silently.
+- Codex limits now refresh directly from Codex every few minutes, for both the default account and additional accounts, without starting a Codex session. When a limit resets early, Desk clears the remembered exhaustion, shows the fresh numbers on the computer and the phone, and stops skipping Codex when picking an agent.
+- The bottom status bar now labels every reported limit window for every agent (for example `5h 4% · 7d 45%`), showing only the window an account actually reports when there is one. Clicking its refresh button asks the providers again immediately.
 
 ## [2.0.14] - 2026-12-26
 
