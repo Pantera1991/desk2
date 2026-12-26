@@ -61,7 +61,9 @@ export interface ChatPaneProps {
   artifactCard?: (id: string) => ReactNode;
   artifacts?: Artifact[];
   /** What happened beside the conversation (the runs of a bot), each card where it falls in time. Oldest first. */
-  events?: { at: number; card: ReactNode }[];
+  events?: { at: number; id: string; card: ReactNode }[];
+  /** A run card to show and scroll to, even when it is older than the visible turn window. */
+  focusRun?: { id: string } | null;
   /** How much of the agent's work is shown; the same in every chat. */
   view?: ChatView;
   /** The files the agent changed are open beside the conversation. */
@@ -571,7 +573,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const turnAvatar = this.props.botAvatar || (t.agent ? brandAvatarId(t.agent, turnProg) : fallbackAvatar);
     const turnModel = this.props.botName || t.model || fallbackModel;
     return {
-      agentTurn: true, user: false, running, time: hhmm(t.at),
+      agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
       model: turnModel,
       hasModelTag: Boolean(turnModel),
@@ -687,11 +689,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
     const flowCards = this.flowCards();
     const events = [...(this.props.events ?? [])];
+    const focusEvent = this.props.focusRun ? events.find((event) => event.id === this.props.focusRun!.id) : undefined;
     const eventsBefore = (at: number): Vals[] => {
       const next = events.findIndex((e) => e.at >= at);
-      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, card: e.card }));
+      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, at: e.at, card: e.card }));
     };
-    const startIdx = Math.max(0, chat.turns.length - s.visibleLimit);
+    let startIdx = Math.max(0, chat.turns.length - s.visibleLimit);
+    if (focusEvent && startIdx > 0 && focusEvent.at < chat.turns[startIdx]!.at) {
+      const afterFocus = chat.turns.findIndex((turn) => turn.at > focusEvent.at);
+      startIdx = afterFocus <= 0 ? 0 : Math.min(startIdx, afterFocus - 1);
+    }
     const hiddenTurns = startIdx;
     if (startIdx > 0 && chat.turns[startIdx]) {
       // Older side-events before the visible turn window stay hidden until earlier turns are expanded.
@@ -705,6 +712,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           ? {
               user: true,
               agentTurn: false,
+              at: t.at,
               text: t.text,
               hasText: !!t.text,
               files: t.attachments.filter((p) => !previewOf(p)).map(base),

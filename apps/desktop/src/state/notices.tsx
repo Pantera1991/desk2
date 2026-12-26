@@ -22,8 +22,8 @@ export interface Notices {
   boxOpen: boolean;
   setBoxOpen: (open: boolean) => void;
   act: (act: NoticeAct) => void;
-  /** Shows the conversation; the other cards fold into one row. */
-  open: (chat: string) => void;
+  /** Shows the conversation; the other cards fold into one row. `runId` opens one run card of a bot. */
+  open: (chat: string, runId?: string) => void;
   /** Answers exactly this request; an older or a settled one does nothing. `quiet`: the caller tells why it was not sent. */
   answer: (n: Notice, how: Answer, quiet?: boolean) => Promise<Answered>;
   /** The whole request of a conversation behind a notice, as long as it waits. */
@@ -97,7 +97,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     return () => void off.then((fn) => fn()).catch(() => {});
   }, [updateLayout]);
 
-  const open = useCallback((chat: string) => {
+  const open = useCallback((chat: string, runId?: string) => {
     setFolded((old) => new Set([...old].filter((id) => latest.current.rows.some((r) => r.id === id)).concat(latest.current.rows.filter((r) => r.card).map((r) => r.id))));
     setBoxOpen(false);
     act({ act: "seen", chat });
@@ -106,7 +106,7 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
       void restoreSessionTiles([slug]);
       setActiveSlug(slug);
       window.location.hash = "#/sessions";
-    });
+    }, runId);
   }, [act, restoreSessionTiles, setActiveSlug]);
 
   const asked = useCallback((n: Notice) => (isTauriRuntime() ? askedBy(store, n) : noticeFixtureAsked(n)), [store]);

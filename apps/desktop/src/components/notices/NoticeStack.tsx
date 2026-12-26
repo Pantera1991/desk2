@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Bell, Check, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
-import { awayText, moreText, nameOf, NARROW, placeOf, stackOf, waitsForYou } from "@/lib/notices";
+import { awayText, moreText, nameOf, NARROW, openNotice, placeOf, stackOf, waitsForYou } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
 import { Age, Body, Face, NoticeMenu, useSettled } from "./parts";
@@ -109,7 +109,7 @@ function Finished({ list, title, onMore }: { list: Notice[]; title: string; onMo
       </div>
       <div className="nz-list">
         {list.slice(0, 3).map((n) => (
-          <button key={n.id} type="button" onClick={() => open(n.chat)}><Face n={n} /><span className="cut"><strong>{nameOf(n, tr)}</strong> {n.text}</span></button>
+          <button key={n.id} type="button" onClick={() => openNotice(open, n)}><Face n={n} /><span className="cut"><strong>{nameOf(n, tr)}</strong> {n.text}</span></button>
         ))}
         {list.length > 3 && <button type="button" className="muted" onClick={onMore}><span className="nz-list-gap" aria-hidden="true" />{tr("Jeszcze {n} w skrzynce").replace("{n}", String(list.length - 3))}</button>}
       </div>
