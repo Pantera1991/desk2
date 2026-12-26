@@ -1,8 +1,12 @@
 import type {
+  FrontDataMode,
   FrontEvent,
   FrontProblem,
   FrontProject,
+  FrontRect,
+  FrontShot,
   FrontSize,
+  FrontSnapshot,
   FrontState,
   FrontView,
 } from "@desk2/protocol";
@@ -28,26 +32,23 @@ export interface DemoAiLimit {
 
 export interface DemoScenario {
   id: DemoSceneId;
-  project: FrontProject;
-  /** Applied immediately before playback begins. */
-  initialEvents: FrontEvent[];
+  snapshot: FrontSnapshot;
   /** Emitted incrementally during playback (or applied immediately when reduced motion / jump to end). */
   playbackEvents: FrontEvent[];
   stepIntervalMs: number;
   aiLimit?: DemoAiLimit;
-  startErrorLog?: string;
-  initialViewImageOverrides?: Record<string, "before" | "after">;
 }
 
 export const DEMO_PROJECT: FrontProject = {
   root: "/proj/czajnik-i-lisc",
   dir: "",
-  label: "React i Vite",
+  label: "React + Vite",
   start: "pnpm dev --port 4173",
   screens: 14,
   sizes: ["desktop", "phone"],
   themes: ["light", "dark"],
   languages: ["pl", "de"],
+  dataModes: ["normal", "empty", "long"],
   allowed: true,
 };
 
@@ -68,7 +69,68 @@ const DEMO_SCREENS: { id: string; screen: string; path: string; files: string[] 
   { id: "help", screen: "Pytania i zwroty", path: "/pomoc", files: ["src/pages/Help.tsx"] },
 ];
 
-const STATE_VARIANTS = ["domyślny", "z produktami", "po kliknięciu"] as const;
+const STATE_VARIANTS = ["", "z produktami", "po kliknięciu"] as const;
+const DATA_BY_VARIANT: FrontDataMode[] = ["normal", "long", "empty"];
+
+interface ShotSpec {
+  width: number;
+  height: number;
+  rect: FrontRect;
+}
+
+const PROBLEM_SHOT_SPECS: Record<string, ShotSpec> = {
+  "undefined-text": {
+    width: 520,
+    height: 360,
+    rect: { x: 356, y: 158, width: 120, height: 28 },
+  },
+  // Tall phone page (height 780) so detail view auto-scrolls to the button at y=636 and syncs before/after scroll!
+  "overflow-phone": {
+    width: 390,
+    height: 780,
+    rect: { x: 24, y: 634, width: 362, height: 52 },
+  },
+  "dead-click": {
+    width: 520,
+    height: 360,
+    rect: { x: 286, y: 214, width: 112, height: 50 },
+  },
+  "de-truncate": {
+    width: 520,
+    height: 360,
+    rect: { x: 40, y: 248, width: 156, height: 38 },
+  },
+  // Tall desktop guide page (height 1040) so detail view scrolls right down to the low-contrast section at y=680
+  "low-contrast": {
+    width: 520,
+    height: 1040,
+    rect: { x: 40, y: 682, width: 440, height: 112 },
+  },
+  "broken-img": {
+    width: 520,
+    height: 360,
+    rect: { x: 196, y: 104, width: 126, height: 90 },
+  },
+};
+
+function defaultShotDims(size: FrontSize): { width: number; height: number } {
+  if (size === "phone") return { width: 390, height: 680 };
+  if (size === "tablet") return { width: 768, height: 640 };
+  return { width: 520, height: 360 };
+}
+
+function makeShot(
+  viewId: string,
+  dims: { width: number; height: number },
+  tag: string,
+  detailKey?: string,
+  variant: "before" | "after" = "before",
+): FrontShot {
+  const name = detailKey
+    ? `detail:${detailKey}:${variant}:${viewId}@${tag}`
+    : `thumb:${viewId}@${tag}`;
+  return { name, width: dims.width, height: dims.height };
+}
 
 interface TeaFixture {
   states: FrontState[];
@@ -104,17 +166,21 @@ function buildTeaFixture(): TeaFixture {
         files: s.files,
       });
 
+      const dataMode = DATA_BY_VARIANT[stIdx];
       for (const size of ["desktop", "phone"] as FrontSize[]) {
         for (const theme of ["light", "dark"]) {
           for (const language of ["pl", "de"]) {
+            const viewId = `v-${s.id}-${stIdx}-${size}-${theme}-${language}`;
             views.push({
-              id: `v-${s.id}-${stIdx}-${size}-${theme}-${language}`,
+              id: viewId,
               state: stateId,
               size,
               theme,
               language,
+              data: dataMode,
               status: "ok",
               changed: false,
+              shot: makeShot(viewId, defaultShotDims(size), "v1"),
             });
           }
         }
@@ -122,36 +188,68 @@ function buildTeaFixture(): TeaFixture {
     }
   }
 
-  const matchViews = (pred: (v: FrontView) => boolean) => views.filter(pred);
+  const pickViews = (pred: (v: FrontView) => boolean, limit: number) =>
+    views.filter(pred).slice(0, limit);
 
-  const overflowViews = matchViews(
+  const attachProblem = (
+    id: string,
+    selected: FrontView[],
+    specKey: string,
+  ): { view: string; rects: FrontRect[] }[] => {
+    const spec = PROBLEM_SHOT_SPECS[specKey];
+    for (const v of selected) {
+      v.status = "problem";
+      v.shot = makeShot(v.id, { width: spec.width, height: spec.height }, "v1", specKey, "before");
+    }
+    return selected.map((v) => ({ view: v.id, rects: [spec.rect] }));
+  };
+
+  const pUndefinedViews = pickViews((v) => v.state.startsWith("st-checkout-"), 16);
+  const pOverflowViews = pickViews(
     (v) =>
-      (v.state.startsWith("st-cart-1") || v.state.startsWith("st-checkout-1") || v.state.startsWith("st-fav-1")) &&
-      v.size === "phone",
+      v.size === "phone" &&
+      (v.state === "st-cart-1" || v.state === "st-checkout-1" || v.state === "st-fav-1"),
+    12,
   );
-  const deadClickViews = matchViews((v) => v.state === "st-product-2");
-  const undefinedViews = matchViews((v) => v.state === "st-checkout-1" || v.state === "st-checkout-2");
-  const clippedDeViews = matchViews(
-    (v) => (v.state.startsWith("st-catalog-") || v.state.startsWith("st-product-")) && v.language === "de",
+  const pDeadClickViews = pickViews((v) => v.state === "st-product-2", 8);
+  const pDeTruncViews = pickViews(
+    (v) => v.language === "de" && (v.state.startsWith("st-catalog-") || v.state.startsWith("st-product-")),
+    24,
   );
-  const contrastViews = matchViews(
-    (v) =>
-      (v.state.startsWith("st-guide-0") ||
-        v.state.startsWith("st-guide-1") ||
-        v.state.startsWith("st-article-0") ||
-        v.state.startsWith("st-article-1")) &&
-      v.theme === "dark",
+  const pContrastViews = pickViews(
+    (v) => v.theme === "dark" && (v.state.startsWith("st-guide-") || v.state.startsWith("st-article-")),
+    16,
   );
-  const brokenImgViews = matchViews((v) => v.state === "st-catalog-0");
+  const pBrokenImgViews = pickViews((v) => v.state === "st-catalog-0", 8);
 
   const problems: FrontProblem[] = [
     {
-      id: "overflow-phone",
-      kind: "overflow",
+      id: "undefined-text",
+      kind: "leak",
       severity: "high",
-      title: "Przycisk „Zamawiam” wychodzi poza ekran telefonu",
-      why: "Przycisk zakupu ma stałą szerokość i wystaje 46 px poza prawą krawędź ekranu, więc klient na telefonie musi przewijać stronę w bok.",
-      places: overflowViews.map((v) => ({ view: v.id, rects: [{ x: 18, y: 204, width: 294, height: 34 }] })),
+      title: {
+        pl: "Na ekranie widać napis „undefined” zamiast ceny dostawy",
+        en: "\"undefined\" is shown instead of the shipping price",
+      },
+      places: attachProblem("undefined-text", pUndefinedViews, "undefined-text"),
+      file: "src/pages/CheckoutSummary.tsx",
+      line: 118,
+      steps: [
+        { act: "open", target: "/sklep" },
+        { act: "click", target: "Dodaj do koszyka" },
+        { act: "open", target: "/kasa" },
+      ],
+      status: "new",
+    },
+    {
+      id: "overflow-phone",
+      kind: "off-screen",
+      severity: "high",
+      title: {
+        pl: "Przycisk „Zamawiam” wychodzi poza ekran telefonu",
+        en: "The \"Order\" button extends past the phone screen",
+      },
+      places: attachProblem("overflow-phone", pOverflowViews, "overflow-phone"),
       file: "src/pages/Cart.tsx",
       line: 84,
       steps: [
@@ -163,11 +261,13 @@ function buildTeaFixture(): TeaFixture {
     },
     {
       id: "dead-click",
-      kind: "dead_click",
+      kind: "dead-click",
       severity: "high",
-      title: "Kliknięcie „Dodaj do koszyka” nic nie robi",
-      why: "Przezroczysta warstwa opisu zasłania prawą część przycisku. Po kliknięciu licznik koszyka zostaje na zerze i sklep wygląda na zepsuty.",
-      places: deadClickViews.map((v) => ({ view: v.id, rects: [{ x: 186, y: 174, width: 146, height: 34 }] })),
+      title: {
+        pl: "Kliknięcie „Dodaj do koszyka” nic nie robi",
+        en: "Clicking \"Add to cart\" does nothing",
+      },
+      places: attachProblem("dead-click", pDeadClickViews, "dead-click"),
       file: "src/components/AddToCartButton.tsx",
       line: 42,
       steps: [
@@ -177,121 +277,113 @@ function buildTeaFixture(): TeaFixture {
       status: "new",
     },
     {
-      id: "undefined-text",
-      kind: "raw_text",
-      severity: "high",
-      title: "Na ekranie widać napis „undefined” zamiast ceny dostawy",
-      why: "Przy darmowej dostawie powyżej 150 zł pojawia się surowy tekst techniczny „undefined zł”, co podważa zaufanie tuż przed płatnością.",
-      places: undefinedViews.map((v) => ({ view: v.id, rects: [{ x: 356, y: 148, width: 112, height: 22 }] })),
-      file: "src/pages/CheckoutSummary.tsx",
-      line: 61,
-      steps: [
-        { act: "open", target: "/koszyk" },
-        { act: "click", target: "Przejdź do kasy" },
-      ],
-      status: "new",
-    },
-    {
-      id: "clipped-de",
-      kind: "clipped_text",
+      id: "de-truncate",
+      kind: "text-cut",
       severity: "medium",
-      title: "Tekst ucięty w wersji niemieckiej",
-      why: "Niemiecki napis „In den Einkaufswagen” nie mieści się na wąskim przycisku dobranym pod krótkie „Do koszyka” i urywa się w połowie.",
-      places: clippedDeViews.map((v) => ({ view: v.id, rects: [{ x: 26, y: 200, width: 116, height: 28 }] })),
+      title: {
+        pl: "Tekst ucięty w wersji niemieckiej",
+        en: "Text cut off in the German version",
+      },
+      places: attachProblem("de-truncate", pDeTruncViews, "de-truncate"),
       file: "src/components/ProductCard.tsx",
-      line: 53,
-      steps: [{ act: "open", target: "/sklep?lang=de" }],
+      line: 61,
       status: "new",
     },
     {
       id: "low-contrast",
       kind: "contrast",
       severity: "medium",
-      title: "Za słaby kontrast opisu w ciemnym motywie",
-      why: "Szare litery na ciemnym tle mają kontrast 2,1:1 (wymagane minimum to 4,5:1), więc opisu temperatur i czasu parzenia prawie nie widać.",
-      places: contrastViews.map((v) => ({ view: v.id, rects: [{ x: 24, y: 114, width: 452, height: 64 }] })),
+      title: {
+        pl: "Za słaby kontrast opisu w ciemnym motywie",
+        en: "Description text has too little contrast in dark theme",
+      },
+      places: attachProblem("low-contrast", pContrastViews, "low-contrast"),
       file: "src/styles/guide.css",
       line: 29,
-      steps: [{ act: "open", target: "/parzenie" }],
       status: "new",
     },
     {
       id: "broken-img",
-      kind: "broken_image",
+      kind: "broken-image",
       severity: "medium",
-      title: "Zdjęcie herbaty się nie wczytuje",
-      why: "Brakujący plik zdjęcia dla „Oolong Górski” zostawia pustą ramkę z błędem 404 w katalogu i zniechęca do kliknięcia produktu.",
-      places: brokenImgViews.map((v) => ({ view: v.id, rects: [{ x: 184, y: 92, width: 132, height: 74 }] })),
+      title: {
+        pl: "Zdjęcie herbaty się nie wczytuje",
+        en: "Tea photo fails to load",
+      },
+      places: attachProblem("broken-img", pBrokenImgViews, "broken-img"),
       file: "src/data/catalog.ts",
-      line: 19,
-      steps: [{ act: "open", target: "/sklep" }],
+      line: 14,
       status: "new",
     },
   ];
 
-  const problemViewIds = new Set(problems.flatMap((p) => p.places.map((pl) => pl.view)));
-  for (const v of views) {
-    if (problemViewIds.has(v.id)) {
-      v.status = "problem";
-    }
-  }
-
   return { states, views, problems };
 }
 
-let cachedTea: TeaFixture | null = null;
-export function getTeaFixture(): TeaFixture {
-  if (!cachedTea) cachedTea = buildTeaFixture();
-  return cachedTea;
-}
-
-/** 3,000-view stress fixture for smoothness and lazy image loading verification. */
+/** Builds a 3,000-view stress fixture to benchmark and verify smooth virtualized wall scrolling. */
 export function buildStress3000Fixture(): TeaFixture {
   const states: FrontState[] = [];
   const views: FrontView[] = [];
   const sizes: FrontSize[] = ["desktop", "tablet", "phone"];
   const themes = ["light", "dark"];
-  const languages = ["pl", "de"];
-  // 250 states x 3 sizes x 2 themes x 2 languages = 3,000 views
+  const langs = ["pl", "de"];
+  const dataModes: FrontDataMode[] = ["normal", "empty", "long"];
+
+  // 250 states × 3 sizes × 2 themes × 2 langs = 3,000 views
   for (let i = 0; i < 250; i++) {
     const base = DEMO_SCREENS[i % DEMO_SCREENS.length];
-    const sid = `st-stress-${i}`;
+    const stId = `stress-st-${i}`;
     states.push({
-      id: sid,
+      id: stId,
       screen: `${base.screen} #${Math.floor(i / DEMO_SCREENS.length) + 1}`,
-      name: STATE_VARIANTS[i % 3],
-      steps: [{ act: "open", target: `${base.path}?p=${i}` }],
+      name: STATE_VARIANTS[i % STATE_VARIANTS.length],
+      steps: [{ act: "open", target: base.path }],
       files: base.files,
     });
+    const dm = dataModes[i % dataModes.length];
     for (const size of sizes) {
       for (const theme of themes) {
-        for (const language of languages) {
-          const id = `v-stress-${i}-${size}-${theme}-${language}`;
-          const broken = (i % 19 === 0 && size === "phone") || (i % 29 === 0 && theme === "dark");
+        for (const language of langs) {
+          const id = `stress-v-${i}-${size}-${theme}-${language}`;
           views.push({
             id,
-            state: sid,
+            state: stId,
             size,
             theme,
             language,
-            status: broken ? "problem" : "ok",
-            changed: i % 11 === 0,
+            data: dm,
+            status: "ok",
+            changed: false,
+            shot: makeShot(id, defaultShotDims(size), "v1"),
           });
         }
       }
     }
   }
 
-  const phoneBroken = views.filter((v) => v.status === "problem" && v.size === "phone");
-  const darkBroken = views.filter((v) => v.status === "problem" && v.theme === "dark" && v.size !== "phone");
+  const p1Views = views.slice(48, 120);
+  const p2Views = views.slice(300, 336);
+  const spec1 = PROBLEM_SHOT_SPECS["overflow-phone"];
+  const spec2 = PROBLEM_SHOT_SPECS["low-contrast"];
+  for (const v of p1Views) {
+    v.status = "problem";
+    v.shot = makeShot(v.id, { width: spec1.width, height: spec1.height }, "v1", "overflow-phone", "before");
+  }
+  for (const v of p2Views) {
+    v.status = "problem";
+    v.shot = makeShot(v.id, { width: spec2.width, height: spec2.height }, "v1", "low-contrast", "before");
+  }
+
   const problems: FrontProblem[] = [
     {
       id: "overflow-phone",
-      kind: "overflow",
+      kind: "off-screen",
       severity: "high",
-      title: "Przycisk „Zamawiam” wychodzi poza ekran telefonu",
-      why: "Stała szerokość przycisku wypycha stronę w bok na telefonie.",
-      places: phoneBroken.map((v) => ({ view: v.id, rects: [{ x: 18, y: 204, width: 294, height: 34 }] })),
+      title: {
+        pl: "Przycisk „Zamawiam” wychodzi poza ekran telefonu",
+        en: "The \"Order\" button extends past the phone screen",
+      },
+      places: p1Views.map((v) => ({ view: v.id, rects: [spec1.rect] })),
       file: "src/pages/Cart.tsx",
       line: 84,
       status: "new",
@@ -300,41 +392,144 @@ export function buildStress3000Fixture(): TeaFixture {
       id: "low-contrast",
       kind: "contrast",
       severity: "medium",
-      title: "Za słaby kontrast opisu w ciemnym motywie",
-      why: "Kontrast 2,1:1 na ciemnym tle utrudnia czytanie opisu.",
-      places: darkBroken.map((v) => ({ view: v.id, rects: [{ x: 24, y: 114, width: 452, height: 64 }] })),
+      title: {
+        pl: "Za słaby kontrast opisu w ciemnym motywie",
+        en: "Description text has too little contrast in dark theme",
+      },
+      places: p2Views.map((v) => ({ view: v.id, rects: [spec2.rect] })),
       file: "src/styles/guide.css",
       line: 29,
       status: "new",
     },
   ];
+
   return { states, views, problems };
 }
 
+/** Creates an updated repaired view with distinct `before` and `shot` names. */
+export function makeRepairedView(view: FrontView, problemId: string, revision: string): FrontView {
+  const spec = PROBLEM_SHOT_SPECS[problemId];
+  const beforeShot =
+    view.before ??
+    view.shot ??
+    makeShot(
+      view.id,
+      spec ? { width: spec.width, height: spec.height } : defaultShotDims(view.size),
+      "v1",
+      spec ? problemId : undefined,
+      "before",
+    );
+  const afterShot = makeShot(
+    view.id,
+    { width: beforeShot.width, height: beforeShot.height },
+    revision,
+    spec ? problemId : undefined,
+    "after",
+  );
+  return {
+    ...view,
+    status: "ok",
+    changed: true,
+    before: beforeShot,
+    shot: afterShot,
+  };
+}
+
 export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
-  const tea = getTeaFixture();
-  const baseTime = 1_766_770_000_000;
+  const baseTime = 1_740_000_000_000;
 
   if (scene === "detect") {
     return {
       id: scene,
-      project: { ...DEMO_PROJECT, allowed: false },
-      initialEvents: [],
+      snapshot: {
+        project: { ...DEMO_PROJECT, allowed: false },
+        run: null,
+        states: [],
+        views: [],
+        problems: [],
+      },
       playbackEvents: [],
-      stepIntervalMs: 120,
+      stepIntervalMs: 0,
     };
   }
 
+  const tea = buildTeaFixture();
+
   if (scene === "mapping") {
     const runId = "run-map-1";
-    const playbackEvents: FrontEvent[] = [
-      {
+    const playbackEvents: FrontEvent[] = [];
+
+    // Phase 1: MAPPING (states grow live from 0 -> 42; total views unknown at start)
+    for (let i = 0; i < tea.states.length; i += 3) {
+      const batchStates = tea.states.slice(i, i + 3);
+      const batchStateIds = new Set(batchStates.map((s) => s.id));
+      const discoveredSoFar = i + batchStates.length;
+      const batchViews = tea.views
+        .filter((v) => batchStateIds.has(v.state))
+        .map((v) => ({ ...v, status: "waiting" as const, shot: undefined }));
+
+      playbackEvents.push({
         type: "run",
         run: {
           id: runId,
+          scope: "map",
+          changedFiles: [],
           phase: "mapping",
           startedAt: baseTime,
-          ms: 500,
+          ms: Math.round((discoveredSoFar / tea.states.length) * 14_000),
+          states: discoveredSoFar,
+          views: discoveredSoFar * 8,
+          checked: 0,
+          changed: 0,
+          problems: 0,
+          skipped: [],
+        },
+      });
+      playbackEvents.push({ type: "states", run: runId, states: batchStates });
+      playbackEvents.push({ type: "views", run: runId, views: batchViews });
+    }
+
+    // Phase 2: Seamless transition to CHECKING on the exact same wall
+    const chunk = 24;
+    for (let i = 0; i < tea.views.length; i += chunk) {
+      const slice = tea.views.slice(i, i + chunk);
+      const checked = Math.min(tea.views.length, i + slice.length);
+      const revealedProblems = tea.problems.filter((_, idx) => checked >= (idx + 1) * 48);
+
+      playbackEvents.push({ type: "views", run: runId, views: slice });
+      if (revealedProblems.length > 0) {
+        playbackEvents.push({ type: "problems", run: runId, problems: revealedProblems });
+      }
+      playbackEvents.push({
+        type: "run",
+        run: {
+          id: runId,
+          scope: "map",
+          changedFiles: [],
+          phase: checked >= tea.views.length ? "done" : "checking",
+          startedAt: baseTime,
+          ms: 14_000 + Math.round((checked / tea.views.length) * 28_000),
+          states: tea.states.length,
+          views: tea.views.length,
+          checked,
+          changed: 0,
+          problems: revealedProblems.length,
+          skipped: checked >= tea.views.length ? [{ what: "Prawdziwa płatność kartą", why: "server" }] : [],
+        },
+      });
+    }
+
+    return {
+      id: scene,
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: runId,
+          scope: "map",
+          changedFiles: [],
+          phase: "mapping",
+          startedAt: baseTime,
+          ms: 0,
           states: 0,
           views: 0,
           checked: 0,
@@ -342,120 +537,34 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
           problems: 0,
           skipped: [],
         },
+        states: [],
+        views: [],
+        problems: [],
       },
-    ];
-
-    // Phase 1: Mapping (states grow from 0 -> 42; total views unknown = 0, wall expands as views are discovered)
-    const statesPerStep = 3;
-    for (let i = 0; i < tea.states.length; i += statesPerStep) {
-      const stateSlice = tea.states.slice(i, i + statesPerStep);
-      const stateIds = new Set(stateSlice.map((s) => s.id));
-      const discoveredViews = tea.views
-        .filter((v) => stateIds.has(v.state))
-        .map((v) => ({ ...v, status: "waiting" as const }));
-      const foundStates = Math.min(tea.states.length, i + statesPerStep);
-      playbackEvents.push({ type: "states", run: runId, states: stateSlice });
-      playbackEvents.push({ type: "views", run: runId, views: discoveredViews });
-      playbackEvents.push({
-        type: "run",
-        run: {
-          id: runId,
-          phase: "mapping",
-          startedAt: baseTime,
-          ms: Math.round((foundStates / tea.states.length) * 14000),
-          states: foundStates,
-          views: 0,
-          checked: 0,
-          changed: 0,
-          problems: 0,
-          skipped: [],
-        },
-      });
-    }
-
-    // Phase 2: Map is ready -> same wall transitions seamlessly into checking 336 views!
-    const viewsPerStep = 28;
-    const emittedProbIds = new Set<string>();
-    for (let i = 0; i < tea.views.length; i += viewsPerStep) {
-      const slice = tea.views.slice(i, i + viewsPerStep);
-      const checked = Math.min(tea.views.length, i + viewsPerStep);
-      playbackEvents.push({ type: "views", run: runId, views: slice });
-
-      const newlyHit = tea.problems.filter((p) => {
-        const hitSlice = p.places.some((pl) => slice.some((v) => v.id === pl.view));
-        if (hitSlice) emittedProbIds.add(p.id);
-        return hitSlice;
-      });
-      if (newlyHit.length > 0) {
-        const partialProblems = newlyHit.map((p) => ({
-          ...p,
-          places: p.places.filter((pl) => tea.views.slice(0, checked).some((v) => v.id === pl.view)),
-        }));
-        playbackEvents.push({ type: "problems", run: runId, problems: partialProblems });
-      }
-      playbackEvents.push({
-        type: "run",
-        run: {
-          id: runId,
-          phase: checked >= tea.views.length ? "done" : "checking",
-          startedAt: baseTime,
-          ms: 14000 + Math.round((checked / tea.views.length) * 28000),
-          states: tea.states.length,
-          views: tea.views.length,
-          checked,
-          changed: 0,
-          problems: emittedProbIds.size,
-          skipped: [
-            { what: "Prawdziwa płatność kartą i logowanie banku", why: "server" },
-          ],
-        },
-      });
-    }
-
-    return {
-      id: scene,
-      project: DEMO_PROJECT,
-      initialEvents: playbackEvents.slice(0, 1),
-      playbackEvents: playbackEvents.slice(1),
-      stepIntervalMs: 110,
+      playbackEvents,
+      stepIntervalMs: 180,
     };
   }
 
   if (scene === "fast") {
-    // Full map already exists (336 views), now a fast run checks only 12 views that use src/pages/Cart.tsx!
-    const baselineId = "run-base-full";
+    // Starts from a saved full-project snapshot with 6 open problems.
+    // Then runs a scope="changed" check on src/pages/Cart.tsx (12 views), fixing ONLY overflow-phone,
+    // while leaving the other 5 open problems intact so the banner truthfully reports them!
     const fastId = "run-fast-cart";
-    const cleanViews = tea.views.map((v) => ({ ...v, status: "ok" as const, changed: false }));
-    const initialEvents: FrontEvent[] = [
-      {
-        type: "run",
-        run: {
-          id: baselineId,
-          phase: "done",
-          startedAt: baseTime - 120_000,
-          ms: 42_000,
-          states: tea.states.length,
-          views: tea.views.length,
-          checked: tea.views.length,
-          changed: 0,
-          problems: 0,
-          skipped: [],
-        },
-      },
-      { type: "states", run: baselineId, states: tea.states },
-      { type: "views", run: baselineId, views: cleanViews },
-    ];
-
     const cartViews = tea.views.filter(
       (v) =>
-        (v.state === "st-cart-1" || v.state === "st-checkout-1" || v.state === "st-fav-1") &&
-        v.size === "phone",
+        v.size === "phone" &&
+        (v.state === "st-cart-1" || v.state === "st-checkout-1" || v.state === "st-fav-1"),
     );
+    const overflowProb = tea.problems.find((p) => p.id === "overflow-phone")!;
+
     const playbackEvents: FrontEvent[] = [
       {
         type: "run",
         run: {
           id: fastId,
+          scope: "changed",
+          changedFiles: ["src/pages/Cart.tsx"],
           phase: "checking",
           startedAt: baseTime,
           ms: 400,
@@ -463,37 +572,43 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
           views: cartViews.length,
           checked: 0,
           changed: 0,
-          problems: 0,
+          problems: tea.problems.length,
           skipped: [],
         },
       },
       {
         type: "views",
         run: fastId,
-        views: cartViews.map((v) => ({ ...v, status: "waiting" as const, changed: false })),
+        views: cartViews.map((v) => ({ ...v, status: "waiting" as const })),
       },
     ];
 
     for (let i = 0; i < cartViews.length; i += 2) {
-      const pair = cartViews.slice(i, i + 2).map((v) => ({
-        ...v,
-        status: "ok" as const,
-        changed: true,
-      }));
+      const pair = cartViews.slice(i, i + 2).map((v) => makeRepairedView(v, "overflow-phone", "v2"));
       const checked = Math.min(cartViews.length, i + 2);
+      const finished = checked >= cartViews.length;
       playbackEvents.push({ type: "views", run: fastId, views: pair });
+      if (finished) {
+        playbackEvents.push({
+          type: "problems",
+          run: fastId,
+          problems: [{ ...overflowProb, status: "fixed" }],
+        });
+      }
       playbackEvents.push({
         type: "run",
         run: {
           id: fastId,
-          phase: checked >= cartViews.length ? "done" : "checking",
+          scope: "changed",
+          changedFiles: ["src/pages/Cart.tsx"],
+          phase: finished ? "done" : "checking",
           startedAt: baseTime,
           ms: 400 + Math.round((checked / cartViews.length) * 2800),
           states: 3,
           views: cartViews.length,
           checked,
           changed: checked,
-          problems: 0,
+          problems: finished ? tea.problems.length - 1 : tea.problems.length,
           skipped: [],
         },
       });
@@ -501,22 +616,14 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
 
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents,
-      playbackEvents,
-      stepIntervalMs: 220,
-    };
-  }
-
-  if (scene === "repair") {
-    const runId = "run-repair";
-    const initialEvents: FrontEvent[] = [
-      {
-        type: "run",
+      snapshot: {
+        project: DEMO_PROJECT,
         run: {
-          id: runId,
+          id: "run-base-map",
+          scope: "all",
+          changedFiles: [],
           phase: "done",
-          startedAt: baseTime,
+          startedAt: baseTime - 60_000,
           ms: 42_000,
           states: tea.states.length,
           views: tea.views.length,
@@ -525,14 +632,20 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
           problems: tea.problems.length,
           skipped: [],
         },
+        states: tea.states,
+        views: tea.views,
+        problems: tea.problems,
       },
-      { type: "states", run: runId, states: tea.states },
-      { type: "views", run: runId, views: tea.views },
-      { type: "problems", run: runId, problems: tea.problems },
-    ];
+      playbackEvents,
+      stepIntervalMs: 220,
+    };
+  }
 
+  if (scene === "repair") {
+    const runId = "run-repair";
     const playbackEvents: FrontEvent[] = [];
     let fixedCount = 0;
+
     for (const prob of tea.problems) {
       playbackEvents.push({
         type: "problems",
@@ -551,7 +664,7 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
         run: runId,
         views: tea.views
           .filter((v) => fixedViewIds.has(v.id))
-          .map((v) => ({ ...v, status: "ok" as const, changed: true })),
+          .map((v) => makeRepairedView(v, prob.id, "v2")),
       });
       playbackEvents.push({
         type: "problems",
@@ -562,6 +675,8 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
         type: "run",
         run: {
           id: runId,
+          scope: "all",
+          changedFiles: [],
           phase: "done",
           startedAt: baseTime,
           ms: 42_000 + fixedCount * 3000,
@@ -577,69 +692,88 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
 
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents,
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: runId,
+          scope: "all",
+          changedFiles: [],
+          phase: "done",
+          startedAt: baseTime,
+          ms: 42_000,
+          states: tea.states.length,
+          views: tea.views.length,
+          checked: tea.views.length,
+          changed: 0,
+          problems: tea.problems.length,
+          skipped: [],
+        },
+        states: tea.states,
+        views: tea.views,
+        problems: tea.problems,
+      },
       playbackEvents,
-      stepIntervalMs: 320,
+      stepIntervalMs: 300,
     };
   }
 
   if (scene === "stress3000") {
     const stress = buildStress3000Fixture();
-    const runId = "run-stress-3000";
     return {
       id: scene,
-      project: { ...DEMO_PROJECT, screens: 250, sizes: ["desktop", "tablet", "phone"] },
-      initialEvents: [
-        {
-          type: "run",
-          run: {
-            id: runId,
-            phase: "done",
-            startedAt: baseTime,
-            ms: 118_000,
-            states: stress.states.length,
-            views: stress.views.length,
-            checked: stress.views.length,
-            changed: 24,
-            problems: stress.problems.length,
-            skipped: [],
-          },
+      snapshot: {
+        project: { ...DEMO_PROJECT, screens: 250, sizes: ["desktop", "tablet", "phone"] },
+        run: {
+          id: "run-stress-3000",
+          scope: "all",
+          changedFiles: [],
+          phase: "done",
+          startedAt: baseTime,
+          ms: 118_000,
+          states: stress.states.length,
+          views: stress.views.length,
+          checked: stress.views.length,
+          changed: 24,
+          problems: stress.problems.length,
+          skipped: [],
         },
-        { type: "states", run: runId, states: stress.states },
-        { type: "views", run: runId, views: stress.views },
-        { type: "problems", run: runId, problems: stress.problems },
-      ],
+        states: stress.states,
+        views: stress.views,
+        problems: stress.problems,
+      },
       playbackEvents: [],
       stepIntervalMs: 0,
     };
   }
 
   if (scene === "edge-failed") {
+    // Demonstrates item #12: failed run shows banner + collapsible log on top while previous results remain below!
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents: [
-        {
-          type: "run",
-          run: {
-            id: "run-failed",
-            phase: "failed",
-            startedAt: baseTime,
-            ms: 2100,
-            states: 0,
-            views: 0,
-            checked: 0,
-            changed: 0,
-            problems: 0,
-            reason: "Projekt nie uruchomił się na lokalnym porcie: brakuje pakietu „vite-plugin-svg” po ostatniej zmianie w package.json.",
-            skipped: [],
-          },
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: "run-failed",
+          scope: "changed",
+          changedFiles: ["vite.config.ts"],
+          phase: "failed",
+          startedAt: baseTime,
+          ms: 2100,
+          states: 0,
+          views: 0,
+          checked: 0,
+          changed: 0,
+          problems: tea.problems.length,
+          reason: "packages",
+          log: "$ pnpm dev --port 4173\nError: Cannot find module 'vite-plugin-svg'\n  imported from vite.config.ts:4",
+          skipped: [],
         },
-      ],
+        states: tea.states,
+        views: tea.views,
+        problems: tea.problems,
+      },
       playbackEvents: [],
       stepIntervalMs: 0,
-      startErrorLog: "$ pnpm dev --port 4173\nError: Cannot find module 'vite-plugin-svg'\n  imported from vite.config.ts:4",
     };
   }
 
@@ -647,30 +781,29 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
     const publicViews = tea.views.slice(0, 240);
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents: [
-        {
-          type: "run",
-          run: {
-            id: "run-login",
-            phase: "done",
-            startedAt: baseTime,
-            ms: 31_000,
-            states: 30,
-            views: 240,
-            checked: 240,
-            changed: 0,
-            problems: 2,
-            skipped: [
-              { what: "Moje konto, Historia zamówień i Ulubione (72 widoki)", why: "login" },
-              { what: "Płatność i status przesyłki na żywo (24 widoki)", why: "server" },
-            ],
-          },
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: "run-login",
+          scope: "all",
+          changedFiles: [],
+          phase: "done",
+          startedAt: baseTime,
+          ms: 31_000,
+          states: 30,
+          views: 240,
+          checked: 240,
+          changed: 0,
+          problems: 2,
+          skipped: [
+            { what: "Moje konto, Historia zamówień i Ulubione (72 widoki)", why: "login" },
+            { what: "Płatność i status przesyłki na żywo (24 widoki)", why: "server" },
+          ],
         },
-        { type: "states", run: "run-login", states: tea.states.slice(0, 30) },
-        { type: "views", run: "run-login", views: publicViews },
-        { type: "problems", run: "run-login", problems: tea.problems.slice(0, 2) },
-      ],
+        states: tea.states.slice(0, 30),
+        views: publicViews,
+        problems: tea.problems.slice(0, 2),
+      },
       playbackEvents: [],
       stepIntervalMs: 0,
     };
@@ -680,28 +813,26 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
     const okViews = tea.views.map((v) => ({ ...v, status: "ok" as const }));
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents: [
-        {
-          type: "run",
-          run: {
-            id: "run-clean",
-            phase: "done",
-            startedAt: baseTime,
-            ms: 41_000,
-            states: tea.states.length,
-            views: okViews.length,
-            checked: okViews.length,
-            changed: 0,
-            problems: 0,
-            skipped: [
-              { what: "Prawdziwa płatność kartą i logowanie banku", why: "server" },
-            ],
-          },
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: "run-clean",
+          scope: "all",
+          changedFiles: [],
+          phase: "done",
+          startedAt: baseTime,
+          ms: 41_000,
+          states: tea.states.length,
+          views: okViews.length,
+          checked: okViews.length,
+          changed: 0,
+          problems: 0,
+          skipped: [{ what: "Prawdziwa płatność kartą i logowanie banku", why: "server" }],
         },
-        { type: "states", run: "run-clean", states: tea.states },
-        { type: "views", run: "run-clean", views: okViews },
-      ],
+        states: tea.states,
+        views: okViews,
+        problems: [],
+      },
       playbackEvents: [],
       stepIntervalMs: 0,
     };
@@ -709,32 +840,31 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
 
   if (scene === "edge-stopped") {
     const partialViews = tea.views.map((v, idx) =>
-      idx < 184 ? v : { ...v, status: "waiting" as const },
+      idx < 184 ? v : { ...v, status: "waiting" as const, shot: undefined },
     );
     return {
       id: scene,
-      project: DEMO_PROJECT,
-      initialEvents: [
-        {
-          type: "run",
-          run: {
-            id: "run-stopped",
-            phase: "stopped",
-            startedAt: baseTime,
-            ms: 23_000,
-            states: tea.states.length,
-            views: tea.views.length,
-            checked: 184,
-            changed: 0,
-            problems: 3,
-            reason: "Przerwano w trakcie sprawdzania (zmieniono pliki w projekcie).",
-            skipped: [{ what: "152 niesprawdzone widoki", why: "time" }],
-          },
+      snapshot: {
+        project: DEMO_PROJECT,
+        run: {
+          id: "run-stopped",
+          scope: "all",
+          changedFiles: [],
+          phase: "stopped",
+          startedAt: baseTime,
+          ms: 23_000,
+          states: tea.states.length,
+          views: tea.views.length,
+          checked: 184,
+          changed: 0,
+          problems: 3,
+          reason: "person",
+          skipped: [{ what: "152 niesprawdzone widoki", why: "time" }],
         },
-        { type: "states", run: "run-stopped", states: tea.states },
-        { type: "views", run: "run-stopped", views: partialViews },
-        { type: "problems", run: "run-stopped", problems: tea.problems.slice(0, 3) },
-      ],
+        states: tea.states,
+        views: partialViews,
+        problems: tea.problems.slice(0, 3),
+      },
       playbackEvents: [],
       stepIntervalMs: 0,
     };
@@ -744,27 +874,26 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
   const runId = scene === "edge-ai-limit" ? "run-ai-limit" : "run-result";
   return {
     id: scene,
-    project: DEMO_PROJECT,
-    initialEvents: [
-      {
-        type: "run",
-        run: {
-          id: runId,
-          phase: "done",
-          startedAt: baseTime,
-          ms: 42_000,
-          states: tea.states.length,
-          views: tea.views.length,
-          checked: tea.views.length,
-          changed: 14,
-          problems: tea.problems.length,
-          skipped: [{ what: "Prawdziwa płatność kartą", why: "server" }],
-        },
+    snapshot: {
+      project: DEMO_PROJECT,
+      run: {
+        id: runId,
+        scope: "all",
+        changedFiles: [],
+        phase: "done",
+        startedAt: baseTime,
+        ms: 42_000,
+        states: tea.states.length,
+        views: tea.views.length,
+        checked: tea.views.length,
+        changed: 14,
+        problems: tea.problems.length,
+        skipped: [{ what: "Prawdziwa płatność kartą", why: "server" }],
       },
-      { type: "states", run: runId, states: tea.states },
-      { type: "views", run: runId, views: tea.views },
-      { type: "problems", run: runId, problems: tea.problems },
-    ],
+      states: tea.states,
+      views: tea.views,
+      problems: tea.problems,
+    },
     playbackEvents: [],
     stepIntervalMs: 0,
     aiLimit:
@@ -774,15 +903,15 @@ export function buildDemoScenario(scene: DemoSceneId): DemoScenario {
   };
 }
 
-// ---- Lazy SVG Thumbnail & Full Detail Image Provider (keyed by viewId) ----
+// ---- Clean Shot SVG Renderer (keyed strictly by shot.name; ZERO baked-in highlight boxes!) ----
 
 function toSvgUri(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
-function buildThumbSvg(view: FrontView): string {
-  const isDark = view.theme === "dark";
-  const isPhone = view.size === "phone";
+function buildThumbSvgFromShotName(shotName: string): string {
+  const isDark = shotName.includes("-dark-");
+  const isPhone = shotName.includes("-phone-");
   const bg = isDark ? "#1A201D" : "#FAF7F0";
   const nav = isDark ? "#131715" : "#EDE7DA";
   const accent = isDark ? "#589C74" : "#264B37";
@@ -791,7 +920,7 @@ function buildThumbSvg(view: FrontView): string {
 
   const rx = isPhone ? 22 : 2;
   const rw = isPhone ? 52 : 92;
-  const hash = [...view.state].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const hash = [...shotName].reduce((a, c) => a + c.charCodeAt(0), 0);
   const kind = hash % 4;
 
   let body = "";
@@ -800,268 +929,243 @@ function buildThumbSvg(view: FrontView): string {
             <rect x="${rx + 4}" y="43" width="${(rw - 12) / 2}" height="20" rx="2" fill="${muted}"/>
             <rect x="${rx + 8 + (rw - 12) / 2}" y="43" width="${(rw - 12) / 2}" height="20" rx="2" fill="${muted}"/>`;
   } else if (kind === 1) {
-    const cols = isPhone ? 2 : 3;
-    const cw = (rw - 8 - (cols - 1) * 4) / cols;
-    for (let c = 0; c < cols; c++) {
-      const cx = rx + 4 + c * (cw + 4);
-      const broken = c === 1 && view.status === "problem" && view.state.includes("catalog-0");
-      body += `<rect x="${cx}" y="18" width="${cw}" height="28" rx="2" fill="${broken ? "#C53030" : muted}"/>
-               <rect x="${cx}" y="50" width="${cw * 0.75}" height="4" rx="1" fill="${text}"/>`;
-    }
+    const cw = (rw - 16) / 3;
+    body = `<rect x="${rx + 4}" y="17" width="${cw}" height="20" rx="2" fill="${muted}"/>
+            <rect x="${rx + 8 + cw}" y="17" width="${cw}" height="20" rx="2" fill="${muted}"/>
+            <rect x="${rx + 12 + cw * 2}" y="17" width="${cw}" height="20" rx="2" fill="${muted}"/>
+            <rect x="${rx + 4}" y="42" width="${rw - 8}" height="8" rx="2" fill="${text}" opacity="0.45"/>
+            <rect x="${rx + 4}" y="54" width="${rw * 0.55}" height="8" rx="2" fill="${accent}"/>`;
   } else if (kind === 2) {
-    body = `<rect x="${rx + 4}" y="18" width="${rw * 0.38}" height="42" rx="2" fill="${muted}"/>
-            <rect x="${rx + 8 + rw * 0.38}" y="20" width="${rw * 0.44}" height="5" rx="1" fill="${text}"/>
-            <rect x="${rx + 8 + rw * 0.38}" y="30" width="${rw * 0.32}" height="4" rx="1" fill="${muted}"/>
-            <rect x="${rx + 8 + rw * 0.38}" y="44" width="${rw * 0.42}" height="12" rx="2" fill="${accent}"/>`;
+    body = `<rect x="${rx + 4}" y="17" width="${rw * 0.44}" height="44" rx="2" fill="${muted}"/>
+            <rect x="${rx + 8 + rw * 0.44}" y="19" width="${rw * 0.44}" height="6" rx="1" fill="${text}" opacity="0.7"/>
+            <rect x="${rx + 8 + rw * 0.44}" y="30" width="${rw * 0.34}" height="5" rx="1" fill="${text}" opacity="0.45"/>
+            <rect x="${rx + 8 + rw * 0.44}" y="46" width="${rw * 0.42}" height="12" rx="2" fill="${accent}"/>`;
   } else {
-    body = `<rect x="${rx + 4}" y="18" width="${rw - 8}" height="5" rx="1" fill="${muted}"/>
-            <rect x="${rx + 4}" y="27" width="${rw * 0.75}" height="5" rx="1" fill="${muted}"/>
-            <rect x="${rx + 4}" y="36" width="${rw * 0.65}" height="5" rx="1" fill="${muted}"/>
-            <rect x="${rx + 4}" y="48" width="${rw * 0.6}" height="11" rx="2" fill="${accent}"/>`;
+    body = `<rect x="${rx + 4}" y="18" width="${rw - 8}" height="7" rx="1" fill="${text}" opacity="0.65"/>
+            <rect x="${rx + 4}" y="29" width="${rw * 0.78}" height="5" rx="1" fill="${text}" opacity="0.4"/>
+            <rect x="${rx + 4}" y="38" width="${rw * 0.85}" height="5" rx="1" fill="${text}" opacity="0.4"/>
+            <rect x="${rx + 4}" y="49" width="${rw * 0.4}" height="11" rx="2" fill="${accent}"/>`;
   }
 
   return toSvgUri(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 68" width="96" height="68">
-      <rect width="96" height="68" fill="${isDark ? "#0F1210" : "#EAEAEF"}"/>
-      <rect x="${rx}" y="2" width="${rw}" height="64" rx="${isPhone ? 5 : 3}" fill="${bg}" stroke="${isDark ? "#2D3631" : "#D5CFC2"}" stroke-width="1"/>
+      <rect width="96" height="68" fill="${isDark ? "#0D100E" : "#E3DDD1"}"/>
+      <rect x="${rx}" y="2" width="${rw}" height="64" rx="${isPhone ? 6 : 2}" fill="${bg}"/>
       <rect x="${rx}" y="2" width="${rw}" height="11" rx="2" fill="${nav}"/>
-      <rect x="${rx + 4}" y="5" width="${Math.max(12, rw * 0.25)}" height="4" rx="1" fill="${accent}"/>
+      <rect x="${rx + 4}" y="5.5" width="${Math.min(24, rw * 0.45)}" height="4" rx="1" fill="${accent}"/>
       ${body}
     </svg>`,
   );
 }
 
-function buildDetailSvg(problemId: string, variant: "before" | "after"): string {
+/**
+ * Clean realistic page screenshots WITHOUT any baked-in red highlight overlays!
+ * The app draws defect highlights dynamically from `places[].rects` scaled by `shot.width`.
+ */
+function buildDetailSvg(detailKey: string, variant: "before" | "after"): string {
+  const font = "-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif";
   const isAfter = variant === "after";
-  const font = "Inter, -apple-system, sans-serif";
 
-  if (problemId === "overflow-phone") {
-    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-      <rect width="520" height="300" fill="#141618"/>
-      <rect x="112" y="16" width="268" height="268" rx="18" fill="#FAF8F3" stroke="#2D332F" stroke-width="4"/>
-      <rect x="114" y="18" width="264" height="32" rx="14" fill="#EFEAE0"/>
-      <text x="128" y="38" font-family="${font}" font-size="12" font-weight="700" fill="#264B37">Czajnik i Liść</text>
-      <text x="364" y="38" font-family="${font}" font-size="11" text-anchor="end" fill="#5C6660">Koszyk (2)</text>
-      <text x="128" y="76" font-family="${font}" font-size="15" font-weight="700" fill="#1F2421">Twój koszyk</text>
-      <text x="128" y="108" font-family="${font}" font-size="12" fill="#4A544E">Zielona Sencha 100 g</text>
-      <text x="364" y="108" font-family="${font}" font-size="12" font-weight="600" text-anchor="end" fill="#1F2421">48,00 zł</text>
-      <line x1="128" y1="120" x2="364" y2="120" stroke="#E5DFD3"/>
-      <text x="128" y="142" font-family="${font}" font-size="12" fill="#4A544E">Dzbanek żeliwny 0,8 l</text>
-      <text x="364" y="142" font-family="${font}" font-size="12" font-weight="600" text-anchor="end" fill="#1F2421">129,00 zł</text>
-      <line x1="128" y1="154" x2="364" y2="154" stroke="#E5DFD3"/>
-      <text x="128" y="178" font-family="${font}" font-size="13" font-weight="700" fill="#1F2421">Razem</text>
-      <text x="364" y="178" font-family="${font}" font-size="13" font-weight="700" text-anchor="end" fill="#1F2421">177,00 zł</text>
+  if (detailKey === "overflow-phone") {
+    // Tall mobile cart page (390 x 780) so detail view auto-scrolls to the bottom button
+    // and Before/After scroll synchronously!
+    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 780" width="390" height="780">
+      <rect width="390" height="780" fill="#FAF7F0"/>
+      <rect width="390" height="56" fill="#EDE7DA"/>
+      <text x="24" y="34" font-family="${font}" font-size="16" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+      <text x="366" y="34" font-family="${font}" font-size="13" text-anchor="end" fill="#5C6660">Koszyk (4)</text>
+
+      <text x="24" y="102" font-family="${font}" font-size="22" font-weight="700" fill="#1F2421">Twój koszyk</text>
+      <text x="24" y="128" font-family="${font}" font-size="13" fill="#5C6660">Darmowa dostawa od 150 zł — już zakwalifikowano</text>
+
+      <rect x="24" y="152" width="342" height="76" rx="10" fill="#FFFFFF" stroke="#E5DFD3"/>
+      <text x="40" y="182" font-family="${font}" font-size="14" font-weight="600" fill="#1F2421">Zielona Sencha 100 g</text>
+      <text x="40" y="206" font-family="${font}" font-size="12" fill="#5C6660">Zbiór wiosenny · 1 szt.</text>
+      <text x="350" y="194" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">48,00 zł</text>
+
+      <rect x="24" y="240" width="342" height="76" rx="10" fill="#FFFFFF" stroke="#E5DFD3"/>
+      <text x="40" y="270" font-family="${font}" font-size="14" font-weight="600" fill="#1F2421">Dzbanek żeliwny 0,8 l</text>
+      <text x="40" y="294" font-family="${font}" font-size="12" fill="#5C6660">Czarny mat z sitkiem · 1 szt.</text>
+      <text x="350" y="282" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">129,00 zł</text>
+
+      <rect x="24" y="328" width="342" height="76" rx="10" fill="#FFFFFF" stroke="#E5DFD3"/>
+      <text x="40" y="358" font-family="${font}" font-size="14" font-weight="600" fill="#1F2421">Oolong Górski 50 g</text>
+      <text x="40" y="382" font-family="${font}" font-size="12" fill="#5C6660">Tajwan · 1 szt.</text>
+      <text x="350" y="370" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">62,00 zł</text>
+
+      <rect x="24" y="416" width="342" height="76" rx="10" fill="#FFFFFF" stroke="#E5DFD3"/>
+      <text x="40" y="446" font-family="${font}" font-size="14" font-weight="600" fill="#1F2421">Czarka porcelanowa</text>
+      <text x="40" y="470" font-family="${font}" font-size="12" fill="#5C6660">120 ml · 2 szt.</text>
+      <text x="350" y="458" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">58,00 zł</text>
+
+      <line x1="24" y1="528" x2="366" y2="528" stroke="#D8D1C3"/>
+      <text x="24" y="562" font-family="${font}" font-size="14" fill="#5C6660">Dostawa kurierem</text>
+      <text x="366" y="562" font-family="${font}" font-size="14" font-weight="600" text-anchor="end" fill="#264B37">0,00 zł</text>
+      <text x="24" y="600" font-family="${font}" font-size="17" font-weight="700" fill="#1F2421">Razem</text>
+      <text x="366" y="600" font-family="${font}" font-size="17" font-weight="700" text-anchor="end" fill="#1F2421">297,00 zł</text>
+
       ${
         isAfter
-          ? `<rect x="128" y="204" width="236" height="36" rx="7" fill="#264B37"/>
-             <text x="246" y="226" font-family="${font}" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Zamawiam i płacę · 177 zł</text>`
-          : `<line x1="380" y1="18" x2="380" y2="282" stroke="#E05252" stroke-width="2" stroke-dasharray="5 4"/>
-             <rect x="128" y="204" width="302" height="36" rx="7" fill="#264B37" stroke="#E05252" stroke-width="2.5"/>
-             <text x="279" y="226" font-family="${font}" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Zamawiam i płacę · 177,00 zł →</text>
-             <rect x="388" y="168" width="114" height="24" rx="5" fill="#C53030"/>
-             <text x="445" y="184" font-family="${font}" font-size="11" font-weight="600" text-anchor="middle" fill="#FFFFFF">Wystaje 46 px</text>`
+          ? `<rect x="24" y="636" width="342" height="48" rx="10" fill="#264B37"/>
+             <text x="195" y="666" font-family="${font}" font-size="15" font-weight="600" text-anchor="middle" fill="#FFFFFF">Zamawiam · 297 zł</text>`
+          : `<rect x="24" y="636" width="412" height="48" rx="10" fill="#264B37"/>
+             <text x="230" y="666" font-family="${font}" font-size="15" font-weight="600" text-anchor="middle" fill="#FFFFFF">Zamawiam i płacę · 297,00 zł</text>`
       }
+      <text x="24" y="726" font-family="${font}" font-size="12" fill="#5C6660">Zwrot w ciągu 14 dni bez podawania przyczyny.</text>
     </svg>`);
   }
 
-  if (problemId === "dead-click") {
-    // Fix #3 from mockup critique: translucent hatch over button edge + callout cleanly ABOVE button so "Dodaj do koszyka" stays 100% readable!
-    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-      <rect width="520" height="300" fill="#141618"/>
-      <rect x="20" y="18" width="480" height="264" rx="12" fill="#FAF8F3" stroke="#D7D0C2"/>
-      <rect x="20" y="18" width="480" height="34" rx="12" fill="#EFEAE0"/>
-      <text x="38" y="39" font-family="${font}" font-size="12" font-weight="700" fill="#264B37">Czajnik i Liść</text>
-      <text x="480" y="39" font-family="${font}" font-size="12" font-weight="700" text-anchor="end" fill="${isAfter ? "#2F855A" : "#C53030"}">Koszyk (${isAfter ? "1" : "0"})</text>
-      <rect x="42" y="76" width="128" height="148" rx="10" fill="#E8EFE9"/>
-      <rect x="74" y="106" width="64" height="82" rx="8" fill="#264B37"/>
-      <rect x="82" y="96" width="48" height="12" rx="4" fill="#3B6E52"/>
-      <circle cx="106" cy="147" r="14" fill="#EAE4D3"/>
-      <text x="192" y="98" font-family="${font}" font-size="17" font-weight="700" fill="#1F2421">Biała Piwonia (Pai Mu Tan)</text>
-      <text x="192" y="120" font-family="${font}" font-size="12" fill="#5C6660">Delikatne liście z wiosennego zbioru · 100 g</text>
-      <text x="192" y="150" font-family="${font}" font-size="18" font-weight="700" fill="#1F2421">54,00 zł</text>
+  if (detailKey === "undefined-text") {
+    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360">
+      <rect width="520" height="360" fill="#FAF7F0"/>
+      <rect width="520" height="48" fill="#EDE7DA"/>
+      <text x="24" y="30" font-family="${font}" font-size="15" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+      <text x="496" y="30" font-family="${font}" font-size="12" text-anchor="end" fill="#5C6660">Krok 2 z 3 · Kasa</text>
+      <text x="40" y="92" font-family="${font}" font-size="19" font-weight="700" fill="#1F2421">Podsumowanie zamówienia</text>
+      <text x="40" y="138" font-family="${font}" font-size="14" fill="#3D4640">Produkty (3)</text>
+      <text x="470" y="138" font-family="${font}" font-size="14" font-weight="600" text-anchor="end" fill="#1F2421">184,00 zł</text>
+      <text x="40" y="176" font-family="${font}" font-size="14" fill="#3D4640">Dostawa (powyżej 150 zł)</text>
       ${
         isAfter
-          ? `<rect x="192" y="184" width="168" height="38" rx="7" fill="#264B37"/>
-             <text x="276" y="207" font-family="${font}" font-size="13" font-weight="600" text-anchor="middle" fill="#FFFFFF">Dodaj do koszyka</text>
-             <rect x="372" y="190" width="108" height="26" rx="5" fill="#2F855A"/>
-             <text x="426" y="207" font-family="${font}" font-size="11" font-weight="600" text-anchor="middle" fill="#FFFFFF">Dodano (1)</text>`
-          : `<rect x="192" y="184" width="168" height="38" rx="7" fill="#264B37"/>
-             <text x="276" y="207" font-family="${font}" font-size="13" font-weight="600" text-anchor="middle" fill="#FFFFFF">Dodaj do koszyka</text>
-             <rect x="276" y="178" width="94" height="50" rx="6" fill="rgba(224,82,82,0.18)" stroke="#C53030" stroke-width="2" stroke-dasharray="4 3"/>
-             <rect x="276" y="148" width="204" height="24" rx="5" fill="#C53030"/>
-             <text x="378" y="164" font-family="${font}" font-size="11" font-weight="600" text-anchor="middle" fill="#FFFFFF">Niewidoczna warstwa zasłania klik</text>`
+          ? `<text x="470" y="176" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#264B37">Darmowa (0 zł)</text>`
+          : `<text x="470" y="176" font-family="monospace" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">undefined zł</text>`
       }
+      <line x1="40" y1="204" x2="480" y2="204" stroke="#DDD6C7"/>
+      <text x="40" y="236" font-family="${font}" font-size="16" font-weight="700" fill="#1F2421">Do zapłaty</text>
+      <text x="470" y="236" font-family="${font}" font-size="16" font-weight="700" text-anchor="end" fill="#1F2421">184,00 zł</text>
+      <rect x="40" y="270" width="210" height="44" rx="8" fill="#264B37"/>
+      <text x="145" y="297" font-family="${font}" font-size="14" font-weight="600" text-anchor="middle" fill="#FFFFFF">Potwierdź i zapłać</text>
     </svg>`);
   }
 
-  if (problemId === "undefined-text") {
-    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-      <rect width="520" height="300" fill="#141618"/>
-      <rect x="20" y="18" width="480" height="264" rx="12" fill="#FAF8F3" stroke="#D7D0C2"/>
-      <rect x="20" y="18" width="480" height="34" rx="12" fill="#EFEAE0"/>
-      <text x="38" y="39" font-family="${font}" font-size="12" font-weight="700" fill="#264B37">Czajnik i Liść</text>
-      <text x="480" y="39" font-family="${font}" font-size="11" text-anchor="end" fill="#5C6660">Kasa · krok 2 z 2</text>
-      <text x="38" y="80" font-family="${font}" font-size="16" font-weight="700" fill="#1F2421">Podsumowanie zamówienia</text>
-      <text x="38" y="112" font-family="${font}" font-size="12" fill="#4A544E">Zielona Sencha (100 g)</text>
-      <text x="480" y="112" font-family="${font}" font-size="12" font-weight="600" text-anchor="end" fill="#1F2421">48,00 zł</text>
-      <text x="38" y="138" font-family="${font}" font-size="12" fill="#4A544E">Dzbanek żeliwny 0,8 l</text>
-      <text x="480" y="138" font-family="${font}" font-size="12" font-weight="600" text-anchor="end" fill="#1F2421">129,00 zł</text>
-      <line x1="38" y1="152" x2="480" y2="152" stroke="#E2DDD2"/>
-      <text x="38" y="176" font-family="${font}" font-size="12" fill="#4A544E">Dostawa (paczkomat)</text>
-      ${
-        isAfter
-          ? `<rect x="348" y="160" width="132" height="24" rx="5" fill="#DCFCE7" stroke="#2F855A"/>
-             <text x="414" y="176" font-family="${font}" font-size="11" font-weight="600" text-anchor="middle" fill="#166534">0,00 zł (darmowa)</text>`
-          : `<rect x="372" y="160" width="108" height="24" rx="5" fill="#FEE2E2" stroke="#C53030" stroke-width="2"/>
-             <text x="426" y="176" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle" fill="#B91C1C">undefined zł</text>`
-      }
-      <text x="38" y="216" font-family="${font}" font-size="14" font-weight="700" fill="#1F2421">Do zapłaty</text>
-      <text x="480" y="216" font-family="${font}" font-size="14" font-weight="700" text-anchor="end" fill="#1F2421">177,00 zł</text>
-      <rect x="326" y="232" width="154" height="34" rx="7" fill="#264B37"/>
-      <text x="403" y="253" font-family="${font}" font-size="12" font-weight="600" text-anchor="middle" fill="#FFFFFF">Potwierdź zamówienie</text>
+  if (detailKey === "dead-click") {
+    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360">
+      <rect width="520" height="360" fill="#FAF7F0"/>
+      <rect width="520" height="48" fill="#EDE7DA"/>
+      <text x="24" y="30" font-family="${font}" font-size="15" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+      <text x="496" y="30" font-family="${font}" font-size="12" font-weight="600" text-anchor="end" fill="${isAfter ? "#264B37" : "#5C6660"}">${isAfter ? "Koszyk (1)" : "Koszyk (0)"}</text>
+      <rect x="36" y="84" width="144" height="190" rx="10" fill="#E3EAE4"/>
+      <rect x="74" y="130" width="68" height="96" rx="10" fill="#2E543E"/>
+      <circle cx="108" cy="178" r="14" fill="#E8DFC8"/>
+      <text x="206" y="118" font-family="${font}" font-size="18" font-weight="700" fill="#1F2421">Biała Piwonia (Pai Mu Tan)</text>
+      <text x="206" y="144" font-family="${font}" font-size="13" fill="#5C6660">Delikatne liście z wiosennego zbioru · 100 g</text>
+      <text x="206" y="184" font-family="${font}" font-size="20" font-weight="700" fill="#1F2421">54,00 zł</text>
+      <rect x="206" y="220" width="184" height="40" rx="8" fill="#264B37"/>
+      <text x="298" y="245" font-family="${font}" font-size="14" font-weight="600" text-anchor="middle" fill="#FFFFFF">Dodaj do koszyka</text>
     </svg>`);
   }
 
-  if (problemId === "clipped-de") {
-    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-      <rect width="520" height="300" fill="#141618"/>
-      <rect x="20" y="18" width="480" height="264" rx="12" fill="#FAF8F3" stroke="#D7D0C2"/>
-      <rect x="20" y="18" width="480" height="34" rx="12" fill="#EFEAE0"/>
-      <text x="38" y="39" font-family="${font}" font-size="12" font-weight="700" fill="#264B37">Teekanne &amp; Blatt</text>
-      <text x="480" y="39" font-family="${font}" font-size="11" text-anchor="end" fill="#5C6660">Shop · DE · Warenkorb</text>
-      <text x="38" y="80" font-family="${font}" font-size="16" font-weight="700" fill="#1F2421">Grüner Tee · Katalog</text>
-      ${[0, 1, 2]
-        .map((c) => {
-          const x = 38 + c * 150;
-          const names = ["Grüner Sencha", "Oolong Bergtee", "Schwarzer Assam"];
-          const prices = ["11,50 €", "14,90 €", "9,20 €"];
-          return `<rect x="${x}" y="98" width="138" height="162" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
-            <rect x="${x + 10}" y="108" width="118" height="66" rx="6" fill="#E9F0EA"/>
-            <circle cx="${x + 69}" cy="141" r="18" fill="${c === 0 ? "#2F6B48" : c === 1 ? "#9A6B32" : "#6E3B2B"}"/>
-            <text x="${x + 10}" y="192" font-family="${font}" font-size="12" font-weight="600" fill="#1F2421">${names[c]}</text>
-            <text x="${x + 10}" y="209" font-family="${font}" font-size="11" fill="#5C6660">${prices[c]}</text>
-            ${
-              isAfter
-                ? `<rect x="${x + 10}" y="220" width="118" height="28" rx="6" fill="#264B37"/>
-                   <text x="${x + 69}" y="238" font-family="${font}" font-size="11" font-weight="600" text-anchor="middle" fill="#FFFFFF">In den Warenkorb</text>`
-                : `<rect x="${x + 10}" y="220" width="96" height="28" rx="6" fill="#264B37" stroke="#E05252" stroke-width="2"/>
-                   <text x="${x + 16}" y="238" font-family="${font}" font-size="11" font-weight="600" fill="#FFFFFF">In den Einkaufs</text>`
-            }`;
-        })
-        .join("")}
+  if (detailKey === "de-truncate") {
+    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360">
+      <rect width="520" height="360" fill="#FAF7F0"/>
+      <rect width="520" height="48" fill="#EDE7DA"/>
+      <text x="24" y="30" font-family="${font}" font-size="15" font-weight="700" fill="#264B37">Czajnik i Liść · DE</text>
+      <rect x="36" y="76" width="212" height="236" rx="10" fill="#FFFFFF" stroke="#E5DFD3"/>
+      <rect x="48" y="88" width="188" height="96" rx="6" fill="#E5EBE4"/>
+      <text x="48" y="208" font-family="${font}" font-size="14" font-weight="700" fill="#1F2421">Grüner Tee Sencha</text>
+      <text x="48" y="228" font-family="${font}" font-size="13" fill="#5C6660">12,50 €</text>
+      <rect x="48" y="250" width="${isAfter ? 188 : 138}" height="34" rx="7" fill="#264B37"/>
+      <text x="${isAfter ? 142 : 56}" y="272" font-family="${font}" font-size="12" font-weight="600" ${isAfter ? 'text-anchor="middle"' : ""} fill="#FFFFFF">${isAfter ? "In den Warenkorb" : "In den Einkaufswa…"}</text>
     </svg>`);
   }
 
-  if (problemId === "low-contrast") {
-    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-      <rect width="520" height="300" fill="#0C0E0D"/>
-      <rect x="20" y="18" width="480" height="264" rx="12" fill="#1A201D" stroke="#2F3833"/>
-      <rect x="20" y="18" width="480" height="34" rx="12" fill="#141916"/>
-      <text x="38" y="39" font-family="${font}" font-size="12" font-weight="700" fill="#8AC4A0">Czajnik i Liść</text>
-      <text x="480" y="39" font-family="${font}" font-size="11" text-anchor="end" fill="#9DA8A1">Poradnik · Ciemny motyw</text>
-      <text x="38" y="84" font-family="${font}" font-size="17" font-weight="700" fill="#EAECE9">Jak parzyć zieloną Senchę</text>
-      <text x="38" y="106" font-family="${font}" font-size="12" fill="#8AC4A0">75 °C · 2 minuty · 2 g na filiżankę</text>
-      <rect x="34" y="122" width="452" height="84" rx="8" fill="#1A201D" stroke="${isAfter ? "#2F855A" : "#E05252"}" stroke-width="2"/>
-      <text x="46" y="146" font-family="${font}" font-size="12" fill="${isAfter ? "#DCE3DF" : "#3E4541"}">Zalej liście wodą o temperaturze 75 °C. Zbyt gorąca woda wydobędzie</text>
-      <text x="46" y="166" font-family="${font}" font-size="12" fill="${isAfter ? "#DCE3DF" : "#3E4541"}">goryczkę zamiast słodkiego, trawiastego aromatu. Drugie parzenie</text>
-      <text x="46" y="186" font-family="${font}" font-size="12" fill="${isAfter ? "#DCE3DF" : "#3E4541"}">skróć do 45 sekund.</text>
-      <text x="38" y="238" font-family="${font}" font-size="12" font-weight="600" fill="${isAfter ? "#5BB98C" : "#E07A76"}">${isAfter ? "Kontrast 9,4 : 1 — czytelny" : "Kontrast 2,1 : 1 — za niski (min. 4,5 : 1)"}</text>
+  if (detailKey === "low-contrast") {
+    // Tall dark-mode brewing guide page (520 x 1040) so detail auto-scrolls to y=682!
+    return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 1040" width="520" height="1040">
+      <rect width="520" height="1040" fill="#161A18"/>
+      <rect width="520" height="52" fill="#101311"/>
+      <text x="24" y="32" font-family="${font}" font-size="15" font-weight="700" fill="#6BB389">Czajnik i Liść</text>
+      <text x="496" y="32" font-family="${font}" font-size="12" text-anchor="end" fill="#8E9C94">Poradnik parzenia</text>
+
+      <text x="40" y="108" font-family="${font}" font-size="22" font-weight="700" fill="#EEF2EF">Jak parzyć herbatę liściastą</text>
+      <text x="40" y="142" font-family="${font}" font-size="14" fill="#B5C0B9">Temperatura wody i czas parzenia decydują o słodyczy naparu.</text>
+
+      <rect x="40" y="176" width="440" height="140" rx="10" fill="#1D2320" stroke="#2D3631"/>
+      <text x="60" y="212" font-family="${font}" font-size="16" font-weight="600" fill="#EEF2EF">1. Herbata zielona (Sencha, Lung Ching)</text>
+      <text x="60" y="244" font-family="${font}" font-size="13" fill="#B5C0B9">Woda o temperaturze 75–80°C przez 2 minuty. Zbyt gorąca woda</text>
+      <text x="60" y="266" font-family="${font}" font-size="13" fill="#B5C0B9">wydobywa gorycz i zasłania roślinny aromat liści.</text>
+
+      <rect x="40" y="340" width="440" height="140" rx="10" fill="#1D2320" stroke="#2D3631"/>
+      <text x="60" y="376" font-family="${font}" font-size="16" font-weight="600" fill="#EEF2EF">2. Herbata biała (Pai Mu Tan)</text>
+      <text x="60" y="408" font-family="${font}" font-size="13" fill="#B5C0B9">Woda 80–85°C przez 3–4 minuty. Można parzyć te same liście</text>
+      <text x="60" y="430" font-family="${font}" font-size="13" fill="#B5C0B9">nawet trzy razy, wydłużając każde kolejne parzenie o minutę.</text>
+
+      <rect x="40" y="504" width="440" height="140" rx="10" fill="#1D2320" stroke="#2D3631"/>
+      <text x="60" y="540" font-family="${font}" font-size="16" font-weight="600" fill="#EEF2EF">3. Herbata czarna (Assam, Darjeeling)</text>
+      <text x="60" y="572" font-family="${font}" font-size="13" fill="#B5C0B9">Świeżo zagotowana woda 95°C przez 3 minuty w ogrzanym dzbanku.</text>
+      <text x="60" y="594" font-family="${font}" font-size="13" fill="#B5C0B9">Po czasie parzenia zawsze oddziel liście od naparu.</text>
+
+      <text x="40" y="704" font-family="${font}" font-size="17" font-weight="700" fill="#EEF2EF">4. Herbata Oolong — parametry wody</text>
+      <text x="40" y="738" font-family="${font}" font-size="14" fill="${isAfter ? "#C8D4CD" : "#303834"}">Temperatura 88–92°C, czas parzenia 2–3 minuty, najlepiej w miękkiej</text>
+      <text x="40" y="762" font-family="${font}" font-size="14" fill="${isAfter ? "#C8D4CD" : "#303834"}">wodzie filtrowanej. Liście rozwijają się stopniowo w kolejnych naparach.</text>
+
+      <rect x="40" y="832" width="440" height="120" rx="10" fill="#1D2320" stroke="#2D3631"/>
+      <text x="60" y="868" font-family="${font}" font-size="15" font-weight="600" fill="#EEF2EF">Przechowywanie</text>
+      <text x="60" y="900" font-family="${font}" font-size="13" fill="#B5C0B9">Trzymaj herbatę w szczelnej puszce z dala od światła i przypraw.</text>
     </svg>`);
   }
 
   // broken-img
-  return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300">
-    <rect width="520" height="300" fill="#141618"/>
-    <rect x="20" y="18" width="480" height="264" rx="12" fill="#FAF8F3" stroke="#D7D0C2"/>
-    <rect x="20" y="18" width="480" height="34" rx="12" fill="#EFEAE0"/>
-    <text x="38" y="39" font-family="${font}" font-size="12" font-weight="700" fill="#264B37">Czajnik i Liść</text>
-    <text x="480" y="39" font-family="${font}" font-size="11" text-anchor="end" fill="#5C6660">Katalog · 14 herbat</text>
-    <text x="38" y="80" font-family="${font}" font-size="16" font-weight="700" fill="#1F2421">Katalog herbat liściastych</text>
-    <rect x="38" y="98" width="138" height="156" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
-    <rect x="48" y="108" width="118" height="82" rx="6" fill="#E9F0EA"/>
-    <circle cx="107" cy="149" r="20" fill="#2F6B48"/>
-    <text x="48" y="212" font-family="${font}" font-size="12" font-weight="600" fill="#1F2421">Zielona Sencha</text>
-    <text x="48" y="232" font-family="${font}" font-size="11" fill="#5C6660">48,00 zł</text>
+  return toSvgUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 360" width="520" height="360">
+    <rect width="520" height="360" fill="#FAF7F0"/>
+    <rect width="520" height="48" fill="#EDE7DA"/>
+    <text x="24" y="30" font-family="${font}" font-size="15" font-weight="700" fill="#264B37">Czajnik i Liść</text>
+    <text x="36" y="84" font-family="${font}" font-size="17" font-weight="700" fill="#1F2421">Katalog herbat</text>
 
-    <rect x="190" y="98" width="138" height="156" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
+    <rect x="36" y="102" width="142" height="180" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
+    <rect x="46" y="112" width="122" height="82" rx="6" fill="#E4ECE5"/>
+    <circle cx="107" cy="153" r="20" fill="#3B6E4C"/>
+    <text x="46" y="218" font-family="${font}" font-size="13" font-weight="600" fill="#1F2421">Zielona Sencha</text>
+    <text x="46" y="240" font-family="${font}" font-size="12" fill="#5C6660">48,00 zł</text>
+
+    <rect x="190" y="102" width="142" height="180" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
     ${
       isAfter
-        ? `<rect x="200" y="108" width="118" height="82" rx="6" fill="#F3EBDD"/>
-           <circle cx="259" cy="149" r="20" fill="#9A6B32"/>`
-        : `<rect x="200" y="108" width="118" height="82" rx="6" fill="#F4E6E6" stroke="#C53030" stroke-width="2" stroke-dasharray="4 3"/>
-           <text x="259" y="146" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle" fill="#C53030">✕ 404</text>
-           <text x="259" y="164" font-family="monospace" font-size="10" text-anchor="middle" fill="#C53030">oolong.webp</text>`
+        ? `<rect x="200" y="112" width="122" height="82" rx="6" fill="#EFE7D8"/>
+           <circle cx="261" cy="153" r="20" fill="#9A6B32"/>`
+        : `<rect x="200" y="112" width="122" height="82" rx="6" fill="#F2EFE8" stroke="#CFC7B8"/>
+           <text x="261" y="150" font-family="monospace" font-size="11" text-anchor="middle" fill="#767D78">404</text>
+           <text x="261" y="168" font-family="monospace" font-size="10" text-anchor="middle" fill="#767D78">oolong.webp</text>`
     }
-    <text x="200" y="212" font-family="${font}" font-size="12" font-weight="600" fill="#1F2421">Oolong Górski</text>
-    <text x="200" y="232" font-family="${font}" font-size="11" fill="#5C6660">62,00 zł</text>
+    <text x="200" y="218" font-family="${font}" font-size="13" font-weight="600" fill="#1F2421">Oolong Górski</text>
+    <text x="200" y="240" font-family="${font}" font-size="12" fill="#5C6660">62,00 zł</text>
 
-    <rect x="342" y="98" width="138" height="156" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
-    <rect x="352" y="108" width="118" height="82" rx="6" fill="#EFE4DC"/>
-    <circle cx="411" cy="149" r="20" fill="#6E3B2B"/>
-    <text x="352" y="212" font-family="${font}" font-size="12" font-weight="600" fill="#1F2421">Czarna Assam</text>
-    <text x="352" y="232" font-family="${font}" font-size="11" fill="#5C6660">39,00 zł</text>
+    <rect x="344" y="102" width="142" height="180" rx="8" fill="#FFFFFF" stroke="#E5DFD3"/>
+    <rect x="354" y="112" width="122" height="82" rx="6" fill="#EFE4DC"/>
+    <circle cx="415" cy="153" r="20" fill="#6E3B2B"/>
+    <text x="354" y="218" font-family="${font}" font-size="13" font-weight="600" fill="#1F2421">Czarna Assam</text>
+    <text x="354" y="240" font-family="${font}" font-size="12" fill="#5C6660">39,00 zł</text>
   </svg>`);
 }
 
-export interface DemoImageResolver {
-  getViewImage: (viewId: string, variant: "thumb" | "before" | "after") => string;
-  stats: () => { thumbsGenerated: number; detailGenerated: number };
+export interface DemoShotResolver {
+  getShotImage: (shotName: string) => string;
+  stats: () => { shotsGenerated: number };
 }
 
 /**
- * Resolves thumbnail and before/after images lazily by view id.
- * Only tiles rendered inside the virtualized viewport ever trigger thumbnail generation.
+ * Lazily resolves demo images strictly by `shot.name` / `before.name` (never `view.id`).
  */
-export function createDemoImageResolver(
-  viewsOrGetter: Record<string, FrontView> | (() => Record<string, FrontView>),
-  problemsOrGetter: Record<string, FrontProblem> | (() => Record<string, FrontProblem>),
-): DemoImageResolver {
-  const thumbCache = new Map<string, string>();
-  const detailCache = new Map<string, string>();
-
-  const getViews = typeof viewsOrGetter === "function" ? viewsOrGetter : () => viewsOrGetter;
-  const getProblems = typeof problemsOrGetter === "function" ? problemsOrGetter : () => problemsOrGetter;
-
-  const findProblemForView = (viewId: string): string => {
-    for (const p of Object.values(getProblems())) {
-      if (p.places.some((pl) => pl.view === viewId)) return p.id;
-    }
-    if (viewId.includes("cart") || viewId.includes("fav")) return "overflow-phone";
-    if (viewId.includes("checkout")) return "undefined-text";
-    if (viewId.includes("product")) return "dead-click";
-    if (viewId.includes("guide") || viewId.includes("article")) return "low-contrast";
-    return "broken-img";
-  };
+export function createDemoShotResolver(): DemoShotResolver {
+  const cache = new Map<string, string>();
 
   return {
-    getViewImage(viewId, variant) {
-      if (variant === "thumb") {
-        const hit = thumbCache.get(viewId);
-        if (hit) return hit;
-        const view = getViews()[viewId] ?? {
-          id: viewId,
-          state: viewId,
-          size: "desktop" as const,
-          theme: "light",
-          language: "pl",
-          status: "ok" as const,
-          changed: false,
-        };
-        const uri = buildThumbSvg(view);
-        thumbCache.set(viewId, uri);
-        return uri;
-      }
-
-      const probId = findProblemForView(viewId);
-      const key = `${probId}:${variant}`;
-      const hit = detailCache.get(key);
+    getShotImage(shotName: string) {
+      const hit = cache.get(shotName);
       if (hit) return hit;
-      const uri = buildDetailSvg(probId, variant);
-      detailCache.set(key, uri);
+
+      let uri: string;
+      if (shotName.startsWith("detail:")) {
+        const [, detailKey, variant] = shotName.split(":");
+        uri = buildDetailSvg(detailKey, variant === "after" ? "after" : "before");
+      } else {
+        uri = buildThumbSvgFromShotName(shotName);
+      }
+      cache.set(shotName, uri);
       return uri;
     },
     stats() {
-      return { thumbsGenerated: thumbCache.size, detailGenerated: detailCache.size };
+      return { shotsGenerated: cache.size };
     },
   };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { FastForward, Pause, Play, RotateCcw } from "lucide-react";
 import type { FrontEvent } from "@desk2/protocol";
 import { makeTr } from "@/i18n/tpl";
@@ -6,14 +6,15 @@ import type { Lang } from "@/i18n";
 import { applyWindowTheme } from "@/lib/windowThemes";
 import {
   buildDemoScenario,
-  createDemoImageResolver,
+  createDemoShotResolver,
+  makeRepairedView,
   type DemoAiLimit,
   type DemoSceneId,
 } from "./frontDemo";
 import {
   applyFrontEvent,
   applyFrontEvents,
-  createFrontStoreState,
+  hydrateFrontSnapshot,
   setProblemKept,
   type FrontStoreState,
 } from "./frontState";
@@ -68,12 +69,11 @@ interface PreviewRuntime {
   stepMs: number;
   playing: boolean;
   aiLimit?: DemoAiLimit;
-  startErrorLog?: string;
 }
 
 function initRuntime(scene: DemoSceneId, immediateEnd: boolean): PreviewRuntime {
   const scenario = buildDemoScenario(scene);
-  let state = applyFrontEvents(createFrontStoreState(scenario.project), scenario.initialEvents);
+  let state = hydrateFrontSnapshot(scenario.snapshot);
   let cursor = 0;
   if (immediateEnd && scenario.playbackEvents.length > 0) {
     state = applyFrontEvents(state, scenario.playbackEvents);
@@ -88,13 +88,13 @@ function initRuntime(scene: DemoSceneId, immediateEnd: boolean): PreviewRuntime 
     stepMs: scenario.stepIntervalMs || 220,
     playing,
     aiLimit: scenario.aiLimit,
-    startErrorLog: scenario.startErrorLog,
   };
 }
 
 /**
- * Standalone non-Tauri preview of the "Ekrany" (Screens) screen.
- * Accessible at `/?preview=front` or `/#/front-preview` in Vite dev/preview without Tauri.
+ * Dev-only standalone preview of the "Ekrany" (Screens) screen.
+ * Served exclusively via `apps/desktop/front.html` (`http://localhost:1420/front.html`)
+ * and excluded from production `vite build`.
  */
 export function FrontPreviewPage() {
   const initial = useMemo(() => readQuery(), []);
@@ -112,41 +112,23 @@ export function FrontPreviewPage() {
 
   const tr = useMemo(() => makeTr(lang), [lang]);
 
-  // Apply Desk window theme + lang
   useEffect(() => {
     applyWindowTheme(theme);
     document.documentElement.lang = lang;
   }, [theme, lang]);
 
-  // Track visibility so playback pauses completely when tab is hidden (zero background CPU)
   useEffect(() => {
     const onVis = () => setPageHidden(document.hidden);
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
-  // Keep lazy image resolver stable for the current scene's views/problems
-  const viewsRef = useRef(runtime.state.views);
-  const problemsRef = useRef(runtime.state.problems);
-  viewsRef.current = runtime.state.views;
-  problemsRef.current = runtime.state.problems;
-
   const resolver = useMemo(() => {
     void sceneKey;
-    return createDemoImageResolver(
-      () => viewsRef.current,
-      () => problemsRef.current,
-    );
+    return createDemoShotResolver();
   }, [sceneKey]);
 
-  const getViewImage = useCallback(
-    (viewId: string, variant: "thumb" | "before" | "after") => {
-      return resolver.getViewImage(viewId, variant);
-    },
-    [resolver],
-  );
-
-  // Expose lightweight perf snapshot on window for headless Chrome measurements
+  // Expose lightweight perf snapshot for headless Chrome measurements
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>;
     win.__frontPreviewMetrics = () => ({
@@ -162,7 +144,7 @@ export function FrontPreviewPage() {
     };
   }, [runtime.scene, runtime.state.viewOrder.length, runtime.playing, resolver]);
 
-  // Playback timer: completely idle (no timer scheduled) when paused, finished, or tab hidden
+  // Playback timer: completely idle when paused, finished, or tab hidden
   useEffect(() => {
     if (!runtime.playing || pageHidden || runtime.cursor >= runtime.queue.length) return;
     const id = window.setTimeout(() => {
@@ -194,7 +176,6 @@ export function FrontPreviewPage() {
   const handleReplay = useCallback(() => {
     setStatusNote("");
     setSceneKey((k) => k + 1);
-    // Explicit user Replay plays even if reduced motion was detected on load
     setRuntime(initRuntime(runtime.scene, false));
   }, [runtime.scene]);
 
@@ -211,11 +192,12 @@ export function FrontPreviewPage() {
     });
   }, []);
 
-  // Build synthetic repair event queue for interactive "Napraw" / "Napraw wszystkie"
+  // Synthetic repair event sequence for interactive "Napraw" / "Napraw wszystkie"
   const enqueueRepair = useCallback((problemIds: string[]) => {
     setRuntime((prev) => {
       const runId = prev.state.run?.id ?? "run-demo-fix";
       const events: FrontEvent[] = [];
+      let rev = 2;
       for (const pid of problemIds) {
         const prob = prev.state.problems[pid];
         if (!prob || prob.status === "fixed" || prob.status === "kept") continue;
@@ -224,7 +206,7 @@ export function FrontPreviewPage() {
         const viewUpdates = prob.places
           .map((pl) => prev.state.views[pl.view])
           .filter((v): v is NonNullable<typeof v> => Boolean(v))
-          .map((v) => ({ ...v, status: "ok" as const, changed: true }));
+          .map((v) => makeRepairedView(v, prob.id, `v${rev++}`));
         if (viewUpdates.length > 0) {
           events.push({ type: "views", run: runId, views: viewUpdates });
         }
@@ -268,7 +250,7 @@ export function FrontPreviewPage() {
             run: {
               ...prev.state.run,
               phase: "stopped",
-              reason: "Przerwano sprawdzanie na prośbę użytkownika.",
+              reason: "person",
             },
           };
           return {
@@ -364,7 +346,7 @@ export function FrontPreviewPage() {
               aria-pressed={theme === "obsidian"}
               onClick={() => setTheme("obsidian")}
             >
-              {tr("Ciemny")}
+              {lang === "en" ? "Dark" : "Ciemny"}
             </button>
             <button
               type="button"
@@ -372,7 +354,7 @@ export function FrontPreviewPage() {
               aria-pressed={theme === "light"}
               onClick={() => setTheme("light")}
             >
-              {tr("Jasny")}
+              {lang === "en" ? "Light" : "Jasny"}
             </button>
           </div>
           <div className="fr-row-wrap" role="group" aria-label={tr("Język")}>
@@ -401,11 +383,11 @@ export function FrontPreviewPage() {
           <FrontScreensView
             key={`${runtime.scene}-${sceneKey}`}
             state={runtime.state}
-            getViewImage={getViewImage}
+            getShotImage={resolver.getShotImage}
             actions={actions}
             aiLimit={runtime.aiLimit}
-            startErrorLog={runtime.startErrorLog}
             initialProblemId={initialProblemId}
+            lang={lang}
             tr={tr}
           />
         </div>
