@@ -27,27 +27,36 @@ function pluralChecks(n: number, tr: Tr): string {
 /** Short status line for the summary row of "Gotowe". */
 export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): string {
   if (!view) return tr("bez dowodu");
+  let base: string;
   switch (view.overall) {
     case "passed": {
       const n = view.run?.checks.filter((c) => c.status === "passed").length ?? 0;
-      return n > 0 ? pluralChecks(n, tr) : tr("bez dowodu");
+      base = n > 0 ? pluralChecks(n, tr) : tr("bez dowodu");
+      break;
     }
     case "failed": {
       const bad = view.run?.checks.filter((c) => c.status === "failed").length ?? 0;
-      return bad > 1 ? fill(tr("nie przeszło ({n})"), { n: bad }) : tr("nie przeszło");
+      base = bad > 1 ? fill(tr("nie przeszło ({n})"), { n: bad }) : tr("nie przeszło");
+      break;
     }
     case "running":
-      return tr("Desk sprawdza…");
+      base = tr("Desk sprawdza…");
+      break;
     case "stale":
-      return tr("nieaktualny (kod się zmienił)");
+      base = tr("nieaktualny (kod się zmienił)");
+      break;
     case "aborted":
-      return tr("przerwane");
+      base = tr("przerwane");
+      break;
     case "notRun":
     default:
-      if (Object.keys(view.scriptChanges).length > 0) return tr("skrypt zmieniony — wymaga potwierdzenia");
-      if (view.needsConfirmation) return tr("wymaga potwierdzenia sprawdzeń");
-      return tr("bez dowodu");
+      if (Object.keys(view.scriptChanges).length > 0) base = tr("skrypt zmieniony — wymaga potwierdzenia");
+      else if (view.needsConfirmation) base = tr("wymaga potwierdzenia sprawdzeń");
+      else base = tr("bez dowodu");
+      break;
   }
+  const warns = view.testAudit?.warnings.length ?? 0;
+  return warns > 0 ? `${base} · ${tr("uwaga: zmienione testy")}` : base;
 }
 
 export function useProof(cwd: string | null | undefined, baseRef?: string | null) {
@@ -330,6 +339,37 @@ export function ProofCard({
       )}
 
       {summary && <p className="dw-co">{summary}</p>}
+
+      {view.testAudit && view.testAudit.warnings.length > 0 && (
+        <aside className="dw-warn" role="note" aria-label={tr("Ostrzeżenie o zmianach w istniejących testach")}>
+          <p className="dw-warn-head">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>
+              {fill(tr("Zmieniono istniejące testy ({n})"), { n: view.testAudit.warnings.length })}
+            </span>
+          </p>
+          <p className="dw-m">
+            {tr("Informacja z różnicy git — to nie jest blokada, bo zmiana testu bywa słuszna.")}
+          </p>
+          <ul>
+            {view.testAudit.warnings.map((w) => {
+              const kindLabel =
+                w.kind === "deleted"
+                  ? tr("usunięto")
+                  : w.kind === "disabled"
+                    ? tr("wyłączono")
+                    : w.kind === "removed"
+                      ? tr("usunięto test")
+                      : tr("zmieniono");
+              return (
+                <li key={`${w.path}:${w.kind}`}>
+                  <code>{w.path}</code> — <b>{kindLabel}</b> ({w.detail})
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+      )}
 
       {view.overall === "stale" && (
         <div className="dw-brak">

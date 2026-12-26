@@ -533,6 +533,19 @@ export interface ProofRun {
   checks: ProofCheckRun[];
 }
 
+export type ProofTestWarningKind = "modified" | "deleted" | "removed" | "disabled";
+
+export interface ProofTestWarning {
+  path: string;
+  kind: ProofTestWarningKind;
+  detail: string;
+}
+
+export interface ProofTestAudit {
+  baseRef: string | null;
+  warnings: ProofTestWarning[];
+}
+
 export interface ProofView {
   projectRoot: string;
   cwd: string;
@@ -544,6 +557,7 @@ export interface ProofView {
   run: ProofRun | null;
   stale: boolean;
   overall: ProofOverall;
+  testAudit: ProofTestAudit;
 }
 
 export interface UsageWindow {

@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProofView } from "@desk2/protocol";
+
+vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
+
 import { ProofCard, proofMark, proofSummaryText } from "./ProofCard";
 
 const tr = (s: string) => s;
@@ -17,6 +20,7 @@ function baseView(over: Partial<ProofView> = {}): ProofView {
     run: null,
     stale: false,
     overall: "notRun",
+    testAudit: { baseRef: null, warnings: [] },
     ...over,
   };
 }
@@ -79,5 +83,48 @@ describe("ProofCard", () => {
     const tamperedHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={tampered} />);
     expect(tamperedHtml).toContain("Skrypt albo konfiguracja sprawdzenia zmieniły się");
     expect(tamperedHtml).toContain("Potwierdź zmienione i uruchom");
+  });
+
+  it("shows non-blocking warning when existing tests were modified, deleted, or disabled", () => {
+    const warned = baseView({
+      overall: "passed",
+      testAudit: {
+        baseRef: "abcdef1",
+        warnings: [
+          { path: "src/a.test.ts", kind: "disabled", detail: "Wyłączono test." },
+          { path: "src/b.test.ts", kind: "deleted", detail: "Usunięto plik testowy." },
+        ],
+      },
+      run: {
+        runId: "r2",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef1", dirty: true, fingerprint: "fp1", label: "abcdef1 + zmiany robocze" },
+        startedAtMs: 1000,
+        finishedAtMs: 2000,
+        checks: [{
+          id: "pkg-test",
+          name: "pnpm test",
+          command: "pnpm test",
+          source: "package.json",
+          cwd: ".",
+          status: "passed",
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 500,
+          output: "ok",
+          finishedAtMs: 2000,
+        }],
+      },
+    });
+    expect(proofMark(warned.overall)).toBe("done");
+    expect(proofSummaryText(warned, tr)).toContain("uwaga: zmienione testy");
+    const html = renderToStaticMarkup(<ProofCard cwd="/p" initialView={warned} />);
+    expect(html).toContain("Zmieniono istniejące testy (2)");
+    expect(html).toContain("to nie jest blokada");
+    expect(html).toContain("src/a.test.ts");
+    expect(html).toContain("wyłączono");
+    expect(html).toContain("src/b.test.ts");
+    expect(html).toContain("usunięto");
   });
 });

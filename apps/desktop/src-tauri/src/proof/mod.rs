@@ -8,11 +8,13 @@ pub mod config;
 pub mod discover;
 pub mod fingerprint;
 pub mod runner;
+pub mod test_audit;
 
 use config::{ConfigStore, ConfirmedCheck, ScriptChange, detect_script_changes, resolve_run_dir};
 use discover::{DiscoveredCheck, discover_checks};
 use fingerprint::{CodeState, snapshot};
 use runner::{CheckStatus, DEFAULT_TIMEOUT_SECS, NotRunReason, canonical_key, execute};
+use test_audit::{TestAudit, audit_tests};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -106,6 +108,8 @@ pub struct ProofView {
     pub stale: bool,
     /// "passed" | "failed" | "running" | "aborted" | "stale" | "notRun"
     pub overall: &'static str,
+    /// Informational audit of existing tests modified, removed, or disabled in git diff. Never blocks `overall`.
+    pub test_audit: TestAudit,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -270,6 +274,7 @@ impl ProofEngine {
             Some(run) => run.overall(stale),
             None => "notRun",
         };
+        let test_audit = audit_tests(cwd, base_ref);
 
         ProofView {
             project_root,
@@ -282,6 +287,7 @@ impl ProofEngine {
             run: latest_run,
             stale,
             overall,
+            test_audit,
         }
     }
 

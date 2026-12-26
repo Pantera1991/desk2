@@ -79,6 +79,31 @@
 .dw-brak > p:first-child {
   font-weight: 600;
 }
+.dw-warn {
+  background: color-mix(in srgb, var(--amber) 12%, var(--elevated));
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+.dw-warn-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.dw-warn-head svg {
+  color: var(--amber);
+  flex: none;
+}
+.dw-warn ul {
+  display: grid;
+  gap: 4px;
+}
+.dw-warn li {
+  font-size: 12px;
+  line-height: 16px;
+}
 .dw-listy {
   display: grid;
   gap: 12px;
