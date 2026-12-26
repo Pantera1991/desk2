@@ -73,10 +73,14 @@ function RollingSeconds({ seconds, animate }: { seconds: number; animate: boolea
 /** Smooth height disclosure via `grid-template-rows`; unmounts content after collapse finishes. */
 function Fold({ open, animate, children }: { open: boolean; animate: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const prevOpenRef = useRef(open);
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open);
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open === wasOpen) return;
     if (open) {
       setMounted(true);
       if (!animate || typeof requestAnimationFrame !== "function") {
@@ -94,7 +98,6 @@ function Fold({ open, animate, children }: { open: boolean; animate: boolean; ch
         cancelAnimationFrame(raf2);
       };
     }
-    if (!mounted) return;
     if (!animate || !hasCssTransition(ref.current)) {
       setShown(false);
       setMounted(false);
@@ -103,7 +106,7 @@ function Fold({ open, animate, children }: { open: boolean; animate: boolean; ch
     setShown(false);
     const timer = window.setTimeout(() => setMounted(false), MOTION_MS.enter + 40);
     return () => window.clearTimeout(timer);
-  }, [open, animate, mounted]);
+  }, [open, animate]);
 
   if (!mounted) return null;
   const closing = !open;
@@ -192,6 +195,18 @@ function Line({
 
 /** Spinning arc while running, smoothly morphing into a checkmark once finished live. */
 function StepStateIcon({ status, wasRunning }: { status: ToolStatus; wasRunning: boolean }) {
+  const [spinMounted, setSpinMounted] = useState(status === "running");
+
+  useEffect(() => {
+    if (status === "running") {
+      setSpinMounted(true);
+      return;
+    }
+    if (!spinMounted) return;
+    const timer = window.setTimeout(() => setSpinMounted(false), MOTION_MS.base);
+    return () => window.clearTimeout(timer);
+  }, [status, spinMounted]);
+
   if (status === "running") {
     return (
       <span className="cx-step-ico" data-state="running" aria-hidden="true">
@@ -203,7 +218,7 @@ function StepStateIcon({ status, wasRunning }: { status: ToolStatus; wasRunning:
   if (status === "ok" && wasRunning) {
     return (
       <span className="cx-step-ico" data-state="done" aria-hidden="true">
-        <svg className="cx-ico-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56" /></svg>
+        {spinMounted && <svg className="cx-ico-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56" /></svg>}
         <svg className="cx-ico-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={D.done} /></svg>
       </span>
     );

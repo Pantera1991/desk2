@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useVisibleChats } from "@/lib/visibleChats";
 
 /** Shared chat motion durations in ms; mirrors `styles/motion.css` (`--m-*`). */
@@ -15,28 +15,50 @@ export function prefersReducedMotion(): boolean {
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(prefersReducedMotion);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(mq.matches);
-    update();
-    mq.addEventListener?.("change", update);
-    return () => mq.removeEventListener?.("change", update);
-  }, []);
-  return reduced;
+// Single shared media-query subscription across all chat turns (avoids O(turns) matchMedia listeners).
+const reducedListeners = new Set<() => void>();
+let reducedMq: MediaQueryList | null = null;
+const onReducedChange = () => {
+  for (const fn of reducedListeners) fn();
+};
+function subscribeReduced(fn: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  if (reducedListeners.size === 0) {
+    reducedMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    reducedMq.addEventListener?.("change", onReducedChange);
+  }
+  reducedListeners.add(fn);
+  return () => {
+    reducedListeners.delete(fn);
+    if (reducedListeners.size === 0 && reducedMq) {
+      reducedMq.removeEventListener?.("change", onReducedChange);
+      reducedMq = null;
+    }
+  };
 }
 
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReduced, prefersReducedMotion, () => false);
+}
+
+// Single shared visibilitychange subscription across all chat turns.
+const visListeners = new Set<() => void>();
+const onVisChange = () => {
+  for (const fn of visListeners) fn();
+};
+function subscribePageVisible(fn: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (visListeners.size === 0) document.addEventListener("visibilitychange", onVisChange);
+  visListeners.add(fn);
+  return () => {
+    visListeners.delete(fn);
+    if (visListeners.size === 0) document.removeEventListener("visibilitychange", onVisChange);
+  };
+}
+const getPageVisible = () => (typeof document === "undefined" ? true : !document.hidden);
+
 export function usePageVisible(): boolean {
-  const [visible, setVisible] = useState(() => (typeof document === "undefined" ? true : !document.hidden));
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
+  return useSyncExternalStore(subscribePageVisible, getPageVisible, () => true);
 }
 
 /**

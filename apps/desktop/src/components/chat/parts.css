@@ -157,9 +157,7 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 .cx-step-ico[data-state="done"] .cx-ico-spin { opacity:0; transform:scale(0.7) }
 .cx-step-ico .cx-ico-check { color:var(--emerald); opacity:0; transform:scale(0.75); transition:opacity var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) }
 .cx-step-ico[data-state="done"] .cx-ico-check { opacity:1; transform:scale(1) }
-.cx-step-ico[data-state="done"] .cx-ico-check path { stroke-dasharray:22; stroke-dashoffset:0; animation:cxCheckDraw var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes cxArcSpin { to { transform:rotate(360deg) } }
-@keyframes cxCheckDraw { from { stroke-dashoffset:22 } to { stroke-dashoffset:0 } }
 
 .cx-clock { display:inline-flex; align-items:baseline; gap:2px; font-family:var(--font-mono); font-size:var(--text-caption); font-variant-numeric:tabular-nums; color:var(--fg-subtle) }
 .cx-dslot { position:relative; display:inline-block; width:0.65em; height:1.25em; overflow:hidden; vertical-align:-0.22em }
@@ -171,6 +169,6 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 
 @media (prefers-reduced-motion: reduce) {
   .cx-chev, .cx-fold, .cx-step-ico .cx-ico-spin, .cx-step-ico .cx-ico-check, .cx-shimmer-glint { transition:none }
-  .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-step-ico[data-state="done"] .cx-ico-check path, .cx-dcur.is-roll, .cx-dprev { animation:none }
+  .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
   .cx-shimmer-glint, .cx-dprev { display:none }
 }

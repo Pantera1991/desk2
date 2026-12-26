@@ -43,12 +43,17 @@ function useAnimatedNumber(target: number, animate: boolean): number {
       return;
     }
     let raf = 0;
+    let last = startVal;
     const t0 = performance.now();
     const tick = (now: number) => {
       const p = Math.min(1, (now - t0) / MOTION_MS.count);
       const eased = 1 - Math.pow(1 - p, 3);
-      setShown(Math.round(startVal + (target - startVal) * eased));
-      if (p < 1) raf = requestAnimationFrame(tick);
+      const next = Math.round(startVal + (target - startVal) * eased);
+      if (next !== last) {
+        last = next;
+        setShown(next);
+      }
+      if (p < 1 && next !== target) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
