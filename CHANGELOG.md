@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.15] - 2026-12-27
+
 ### Added
 - The name of a session in a chat, such as `desk2-claude3-6281feec`, is a link: a click opens that session, like a click in the tree. It works in answers (also in inline code), in the rows about sub-sessions and in messages between sessions, in the chat view and in tiles.
   - The tooltip has the title of the session, and the link is reached with the keyboard too.
