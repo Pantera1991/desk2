@@ -1,6 +1,7 @@
 import { heatEn } from "./heat";
 import { cloudEn } from "./cloud";
 import { backgroundEn } from "./background";
+import { frontEn } from "./front";
 import { workEn } from "./work";
 import { screensEn } from "./screens.en";
 import { tplEn } from "./tpl.en";
@@ -18,6 +19,6 @@ export function makeTr(lang: Lang): (text: string) => string {
   const en = tplEn as Record<string, string>;
   return (s) => {
     const k = KEY_OF.get(s);
-    return (k && en[k]) ?? screensEn[s] ?? heatEn[s] ?? workEn[s] ?? cloudEn[s] ?? backgroundEn[s] ?? s;
+    return (k && en[k]) ?? frontEn[s] ?? screensEn[s] ?? heatEn[s] ?? workEn[s] ?? cloudEn[s] ?? backgroundEn[s] ?? s;
   };
 }
