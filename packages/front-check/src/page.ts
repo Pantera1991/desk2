@@ -44,8 +44,8 @@ export interface PageNode {
   /** Rotated or scaled, so its rectangle says little. */
   twisted: boolean;
   disabled: boolean;
-  /** aria-hidden or inert here or above. */
-  silent: boolean;
+  /** aria-hidden or inert here or above: a screen reader skips it. Only the second one also takes no clicks. */
+  silent: false | "hidden" | "inert";
   /** The nearest fixed, sticky, dialog, menu or popover: it is meant to lie over the page. */
   layer: PageNode | null;
   /** Inside code, a terminal or an editor. */
@@ -271,7 +271,7 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         moving: isMoving,
         twisted: (parent?.twisted ?? false) || twists(style),
         disabled: (parent?.disabled ?? false) || isDisabled(el, tag) || style.cursor === "not-allowed",
-        silent: (parent?.silent ?? false) || el.getAttribute("aria-hidden") === "true" || el.hasAttribute("inert"),
+        silent: el.hasAttribute("inert") ? "inert" : parent?.silent || (el.getAttribute("aria-hidden") === "true" && "hidden"),
         layer: parent?.layer ?? null,
         typed: (parent?.typed ?? false) || isTyped(el),
         code: (parent?.code ?? false) || CODE.has(tag) || (el as HTMLElement).isContentEditable === true || isEditor(el),

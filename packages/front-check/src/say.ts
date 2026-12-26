@@ -55,10 +55,12 @@ function one(kind: Kind, variant: string | undefined, d: Numbers, n: Named): Sai
       return variant === "field"
         ? { pl: `${pl(n)} jest ucięty przez krawędź i nie da się go przewinąć (nie widać ${d.hidden}%).`, en: `${en(n)} is cut by an edge and cannot be scrolled into view (${d.hidden}% is hidden).` }
         : { pl: `${pl(n)} wystaje poza ekran i nie da się do niego przewinąć (nie widać ${d.hidden}%).`, en: `${en(n)} sticks out of the screen and cannot be scrolled into view (${d.hidden}% is hidden).` };
-    case "contrast":
-      return variant === "unknown"
-        ? { pl: `${pl(text)} może być słabo widoczny: leży na zdjęciu albo na tle o wielu kolorach.`, en: `${en(text)} may be hard to read: it lies on a picture or on a background of many colours.` }
-        : { pl: `${pl(text)} słabo widać na tle: kontrast ${comma(d.ratio)}, a potrzeba co najmniej ${comma(d.need)}.`, en: `${en(text)} is hard to see on its background: contrast ${d.ratio}, and at least ${d.need} is needed.` };
+    case "contrast": {
+      if (variant === "unknown") return { pl: `${pl(text)} może być słabo widoczny: leży na zdjęciu albo na tle o wielu kolorach.`, en: `${en(text)} may be hard to read: it lies on a picture or on a background of many colours.` };
+      const pale = { pl: `${pl(text)} słabo widać na tle: kontrast ${comma(d.ratio)}, a potrzeba co najmniej ${comma(d.need)}.`, en: `${en(text)} is hard to see on its background: contrast ${d.ratio}, and at least ${d.need} is needed.` };
+      if (variant === "hidden") return { pl: `${pale.pl} Czytnik ekranu go pomija, więc może to być tylko ozdoba.`, en: `${pale.en} A screen reader skips it, so it may be only a decoration.` };
+      return pale;
+    }
     case "touch-target":
       return { pl: `${pl(n)} trudno trafić palcem: ma ${d.width} × ${d.height} px, a obok są inne. Potrzeba ${d.need} × ${d.need} px albo odstępu.`, en: `${en(n)} is hard to hit with a finger: ${d.width} × ${d.height} px with others right next to it. It needs ${d.need} × ${d.need} px or more room around.` };
     case "broken-image":

@@ -112,16 +112,33 @@ function look(node: PageNode, color: Color, box: Box, floors: PageNode[]): Spot[
   return spots.map((s) => ({ letter: over(s.letter, canvas), ground: over(s.ground, canvas) }));
 }
 
+/** Which of the texts that a screen reader skips are ordinary ones, like the head of a table made of plain boxes. */
+function ordinary(page: PageModel): (node: PageNode, box: Box) => boolean {
+  const marked = (node: PageNode) => {
+    let n = node;
+    while (n.parent?.silent) n = n.parent;
+    return n;
+  };
+  // With a button inside it is the page behind an open window, not a text hidden by itself.
+  const parts = new Set(page.controls.filter((c) => c.silent).map(marked));
+  const fields = page.nodes.filter((n) => n.typed && !n.parent?.typed);
+  // On a field it may be a copy of what a person has typed there, and that never goes to the report.
+  const onField = (box: Box) => fields.some(({ box: f }) => f.left < box.right && f.right > box.left && f.top < box.bottom && f.bottom > box.top);
+  return (node, box) => node.silent === "hidden" && !parts.has(marked(node)) && !onField(box);
+}
+
 export function contrast(page: PageModel): Finding[] {
   const found: Finding[] = [];
   const below = floors(page);
+  const isOrdinary = ordinary(page);
 
   const judge = (node: PageNode, style: CSSStyleDeclaration, box: Box, opacity: number) => {
     if (style.backgroundClip === "text" || style.textShadow !== "none") return;
     const fill = parseColor(style.webkitTextFillColor || style.color);
     if (!fill || fill[3] < 0.05) return;
     const spots = look(node, fade(fill, opacity), box, below);
-    if (!spots) return;
+    // Hidden from a screen reader and on a picture: two suspicions about one text are only noise.
+    if (!spots || (node.silent && spots === "unknown")) return;
     const size = px(style.fontSize);
     const bold = Number(style.fontWeight) >= 700;
     const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
@@ -138,22 +155,25 @@ export function contrast(page: PageModel): Finding[] {
     const between = spots.length > 1 && Math.min(...grounds) < letter && letter < Math.max(...grounds);
     if (worst >= need && !between) return;
     const at = spots[each.indexOf(best)];
-    const sure = best < need && !between;
+    const pale = best < need && !between;
+    if (node.silent && !pale) return;
+    const sure = pale && !node.silent;
     found.push({
       kind: "contrast",
       severity: !sure ? "low" : best < 2 ? "high" : best < need * 0.67 ? "medium" : "low",
       sure, node, box,
-      numbers: { ratio: round(sure ? best : worst, 2), need, color: hex(at.letter), background: hex(at.ground) },
-      variant: sure ? undefined : "unknown",
+      numbers: { ratio: round(pale ? best : worst, 2), need, color: hex(at.letter), background: hex(at.ground) },
+      variant: sure ? undefined : pale ? "hidden" : "unknown",
       // One pale colour used in forty places is one thing to repair. For white and black the background is at fault.
-      cause: sure ? hex(fill) + (light(fill) > 0.85 || light(fill) < 0.015 ? `/${hex(at.ground)}` : "") + (node.opacity < 1 ? `@${round(node.opacity, 1)}` : "") : undefined,
+      cause: pale ?hex(fill) + (light(fill) > 0.85 || light(fill) < 0.015 ? `/${hex(at.ground)}` : "") + (node.opacity < 1 ? `@${round(node.opacity, 1)}` : "") : undefined,
     });
   };
 
   for (const node of page.texts) {
-    if (node.moving || node.disabled || node.silent || letters(node.text) === 0) continue;
+    if (node.moving || node.disabled || letters(node.text) === 0) continue;
     let box = node.lines[0];
     for (const line of node.lines) if (area(line) > area(box)) box = line;
+    if (node.silent && !isOrdinary(node, box)) continue;
     judge(node, node.style, box, 1);
   }
   for (const node of page.controls) {
