@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, reopened, startAfresh, takeLoose } from "./keptChats";
+import { forgetTileChat, keptTurns, KeptChats, looseRows, moveTileChat, pastTiles, reopened, startAfresh, takeLoose } from "./keptChats";
+import { tileChatId } from "./tileChat";
 
 const memory = (limit = Infinity) => {
   const data = new Map<string, string>();
@@ -380,5 +381,29 @@ describe("looseRows", () => {
     expect(rows.map((r) => [r.id, r.title, r.open])).toEqual([
       ["c3", "", true], ["c1", "Otwarta", true], ["session:s9", "Z terminala", false], ["c2", "Zamknięta", false],
     ]);
+  });
+});
+
+describe("forgetTileChat", () => {
+  it("stores the earliest timestamp across meta.createdAt and turns[0].at", () => {
+    const store = memory();
+    vi.stubGlobal("localStorage", store);
+    try {
+      store.setItem(
+        `desk2.loose.${tileChatId("demo-claude-1")}`,
+        JSON.stringify({ meta: { title: "Surowy", createdAt: 500 }, sessionId: "s-1", turns: [{ at: 900 }] }),
+      );
+      forgetTileChat("demo-claude-1");
+      expect(pastTiles()).toEqual([{ slug: "demo-claude-1", conversation: "s-1", title: "Surowy", since: 500 }]);
+
+      store.setItem(
+        `desk2.loose.${tileChatId("demo-claude-2")}`,
+        JSON.stringify({ meta: { title: "Wznowiona", createdAt: 900 }, sessionId: "s-2", turns: [{ at: 300 }] }),
+      );
+      forgetTileChat("demo-claude-2");
+      expect(pastTiles().find((p) => p.slug === "demo-claude-2")?.since).toBe(300);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

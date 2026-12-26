@@ -125,7 +125,8 @@ export function forgetTileChat(slug: string) {
     const stored = JSON.parse(localStorage.getItem(key) ?? "null") as Stored | null;
     localStorage.removeItem(key);
     if (!stored?.sessionId) return;
-    const since = stored.turns?.[0]?.at ?? stored.meta?.createdAt ?? 0;
+    const times = [stored.meta?.createdAt, stored.turns?.[0]?.at].filter((t): t is number => !!t);
+    const since = times.length ? Math.min(...times) : 0;
     const past = { slug, conversation: stored.sessionId, title: stored.meta?.title ?? "", since };
     localStorage.setItem(PAST_KEY, JSON.stringify([...pastTiles().filter((p) => p.conversation !== past.conversation), past].slice(-MAX_PAST)));
   } catch { /* no storage, or a full one: nothing is kept */ }

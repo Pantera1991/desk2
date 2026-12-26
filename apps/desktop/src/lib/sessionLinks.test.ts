@@ -85,4 +85,15 @@ describe("what is kept of a closed session", () => {
     expect(chatStart(chat("c", 800))).toBe(800);
     expect(chatStart(null)).toBeUndefined();
   });
+
+  it("keeps the user's custom title from closedRecords over pastTiles for the same conversation", () => {
+    const holders = closedHolders(
+      SLUG,
+      [record({ info: info({ born: 400 }), title: "Własny tytuł", chat: chat("c1", 500, 600, "Surowy tytuł") })],
+      null,
+      [{ slug: SLUG, conversation: "c1", title: "Surowy tytuł", since: 500 }],
+    );
+    expect(holders).toEqual([{ conversation: "c1", title: "Własny tytuł", since: 400 }]);
+    expect(sessionTarget(700, null, holders)).toEqual({ kind: "closed", title: "Własny tytuł", conversation: "c1" });
+  });
 });

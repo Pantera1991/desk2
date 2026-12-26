@@ -100,8 +100,19 @@ export function chatStart(raw: string | null): number | undefined {
  */
 export function closedHolders(slug: string, records: ClosedRecord[], kept: string | null, past: PastTile[] = []): ClosedHolder[] {
   const holders: ClosedHolder[] = [];
+  const byConversation = new Map<string, ClosedHolder>();
   const add = (conversation: string | null | undefined, title: string, since: number | undefined) => {
-    if (conversation) holders.push({ conversation, title: title.replace(TASK, "").trim(), since: since ?? 0 });
+    if (!conversation) return;
+    const clean = title.replace(TASK, "").trim();
+    const existing = byConversation.get(conversation);
+    if (existing) {
+      if (!existing.title && clean) existing.title = clean;
+      existing.since = earliest(existing.since, since) ?? 0;
+      return;
+    }
+    const holder: ClosedHolder = { conversation, title: clean, since: since ?? 0 };
+    byConversation.set(conversation, holder);
+    holders.push(holder);
   };
   for (const record of records) {
     for (const s of record.sessions) {
