@@ -472,7 +472,7 @@ export function ChatPane({
   useEffect(() => (ready && paneRef.current ? watchVisibleChat(paneRef.current, threadId) : undefined), [threadId, ready]);
 
   const cardEnv = useMemo<ChatCardEnv>(() => {
-    const busy = Boolean(thread?.chat.busy || store.isSuspended(threadId));
+    const busy = Boolean(thread?.chat.busy || store.isSuspended?.(threadId));
     return {
       threadId,
       turnId: "",

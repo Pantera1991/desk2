@@ -259,6 +259,7 @@
     "allow-chat-send",
     "allow-chat-pick-attachments",
     "allow-chat-keep-image",
+    "allow-chat-card-image",
     "allow-pasted-paths",
     "allow-chat-interrupt",
     "allow-chat-steer",
