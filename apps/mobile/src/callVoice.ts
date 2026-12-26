@@ -25,6 +25,70 @@ export function ttsOptionsForPlatform(lang: string, os: string = Platform.OS): {
   return os === 'ios' ? { language, useApplicationAudioSession: true } : { language };
 }
 
+/** iOS AVAudioSession configuration shared by recognition and speech playback. */
+export function iosAudioCategoryOptions(speaker: boolean): {
+  category: 'playAndRecord';
+  categoryOptions: Array<'defaultToSpeaker' | 'allowBluetooth'>;
+  mode: 'voiceChat';
+} {
+  return {
+    category: 'playAndRecord',
+    categoryOptions: speaker ? ['defaultToSpeaker', 'allowBluetooth'] : ['allowBluetooth'],
+    mode: 'voiceChat',
+  };
+}
+
+/**
+ * Ensures the iOS audio session is in `playAndRecord` (`voiceChat`, with `defaultToSpeaker` when
+ * `speaker` is enabled) before `AVSpeechSynthesizer` starts speaking. Without this, TTS played
+ * while muted or before recognition setup can fall back to `.soloAmbient` (silenced by the
+ * hardware mute switch) or route to the quiet top earpiece.
+ */
+export function prepareAudioSessionForSpeech(
+  recognition: {
+    setCategoryIOS?: (opts: ReturnType<typeof iosAudioCategoryOptions>) => void;
+    setAudioSessionActiveIOS?: (active: boolean) => void;
+  },
+  speaker: boolean,
+  os: string = Platform.OS,
+): void {
+  if (os !== 'ios') return;
+  try {
+    recognition.setCategoryIOS?.(iosAudioCategoryOptions(speaker));
+    recognition.setAudioSessionActiveIOS?.(true);
+  } catch {
+    // Best-effort: older builds or simulators may not support explicit category changes.
+  }
+}
+
+export type SpeakErrorReason = 'failed' | 'no-voice' | 'timeout';
+
+/** Checks whether the OS TTS engine has any voice matching the requested language subtag. */
+export async function checkVoiceAvailability(
+  speech: { getAvailableVoicesAsync?: () => Promise<Array<{ language?: string }>> },
+  lang: string,
+): Promise<'ok' | 'failed' | 'no-voice'> {
+  if (typeof speech.getAvailableVoicesAsync !== 'function') return 'ok';
+  try {
+    const voices = await speech.getAvailableVoicesAsync();
+    if (!Array.isArray(voices)) return 'ok';
+    if (voices.length === 0) return 'failed';
+    const wanted = (lang.trim() || CALL_LANG).split(/[-_]/)[0].toLowerCase();
+    const hasMatch = voices.some((v) => {
+      const tag = (v.language ?? '').trim().toLowerCase();
+      return tag === wanted || tag.startsWith(`${wanted}-`) || tag.startsWith(`${wanted}_`);
+    });
+    return hasMatch ? 'ok' : 'no-voice';
+  } catch {
+    return 'ok';
+  }
+}
+
+export interface SpeakOptions {
+  speaker?: boolean;
+  onError?: (reason: SpeakErrorReason) => void;
+}
+
 export interface ListenHandlers {
   onInterim(text: string): void;
   onFinal(text: string): void;
@@ -42,7 +106,7 @@ export interface CallVoice {
   finishListening?(): void;
   stopListening(): void;
   /** Speaks the pieces one after another; `onDone` fires after the last (or on an error), not after `stopSpeaking`. */
-  speak(chunks: string[], onDone: () => void, lang: string): void;
+  speak(chunks: string[], onDone: () => void, lang: string, opts?: SpeakOptions): void;
   stopSpeaking(): void;
 }
 
@@ -71,6 +135,7 @@ export function loadCallVoice(): CallVoice | null {
   let speakGen = 0;
   let stopping: Promise<void> = Promise.resolve();
   let speakTimer: ReturnType<typeof setTimeout> | undefined;
+  const voiceChecks = new Map<string, Promise<'ok' | 'failed' | 'no-voice'>>();
   const clearSpeakTimer = () => {
     if (speakTimer !== undefined) {
       clearTimeout(speakTimer);
@@ -114,11 +179,7 @@ export function loadCallVoice(): CallVoice | null {
           addsPunctuation: true,
           // Cancels the agent's own voice picked up by the microphone (barge-in by speaking).
           iosVoiceProcessingEnabled: true,
-          iosCategory: {
-            category: 'playAndRecord',
-            categoryOptions: opts.speaker ? ['defaultToSpeaker', 'allowBluetooth'] : ['allowBluetooth'],
-            mode: 'voiceChat',
-          },
+          iosCategory: iosAudioCategoryOptions(opts.speaker),
         });
       } catch (e) {
         dropListeners();
@@ -144,7 +205,7 @@ export function loadCallVoice(): CallVoice | null {
       }
     },
 
-    speak(chunks, onDone, lang) {
+    speak(chunks, onDone, lang, opts) {
       if (chunks.length === 0) {
         onDone();
         return;
@@ -152,13 +213,33 @@ export function loadCallVoice(): CallVoice | null {
       clearSpeakTimer();
       const gen = ++speakGen;
       const baseOpts = ttsOptionsForPlatform(lang);
+      const speaker = opts?.speaker ?? true;
       let settled = false;
+      let errored = false;
+      const reportError = (reason: SpeakErrorReason) => {
+        if (errored || speakGen !== gen) return;
+        errored = true;
+        opts?.onError?.(reason);
+      };
       const finish = () => {
         if (settled || speakGen !== gen) return;
         settled = true;
         clearSpeakTimer();
         onDone();
       };
+      const failAndFinish = (reason: SpeakErrorReason) => {
+        reportError(reason);
+        finish();
+      };
+      const langKey = (lang.trim() || CALL_LANG).split(/[-_]/)[0].toLowerCase();
+      let check = voiceChecks.get(langKey);
+      if (!check) {
+        check = checkVoiceAvailability(Speech, lang);
+        voiceChecks.set(langKey, check);
+      }
+      void check.then((status) => {
+        if (status !== 'ok') reportError(status);
+      });
       const speakAt = (index: number) => {
         if (settled || speakGen !== gen) return;
         if (index >= chunks.length) {
@@ -171,16 +252,17 @@ export function loadCallVoice(): CallVoice | null {
             ...baseOpts,
             onDone: next,
             onStopped: finish,
-            onError: finish,
+            onError: () => failAndFinish('failed'),
           });
         } catch {
-          finish();
+          failAndFinish('failed');
         }
       };
       // Wait for any in-flight `Speech.stop()` so it never cancels the newly queued utterance.
       void stopping.then(() => {
         if (settled || speakGen !== gen) return;
-        speakTimer = setTimeout(finish, maxSpeakMs(chunks));
+        prepareAudioSessionForSpeech(Recognition, speaker);
+        speakTimer = setTimeout(() => failAndFinish('timeout'), maxSpeakMs(chunks));
         speakAt(0);
       });
     },

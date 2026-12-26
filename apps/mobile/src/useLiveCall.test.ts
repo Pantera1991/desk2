@@ -852,4 +852,97 @@ describe('the call the user starts', () => {
       rt.unmount();
     }
   });
+
+  it('submits captured interim speech when the recognizer ends without onFinal instead of leaving words stuck on screen', async () => {
+    const sent: string[] = [];
+    const voice = fakeVoice();
+    const { view } = mount(client({ callSay: async (_: string, text: string) => (sent.push(text), 'Gotowe.') }), voice);
+    view().open();
+    await connecting(view);
+    expect(view().state.phase).toBe('listening');
+
+    // Recognizer emits interim words, then terminates with no-speech + onEnd (no onFinal).
+    voice.handlers.onInterim('Sprawdź status projektu');
+    view();
+    expect(view().state.heard).toBe('Sprawdź status projektu');
+    voice.handlers.onError('no-speech', 'No speech was detected.');
+    voice.handlers.onEnd();
+    await flush();
+    view();
+
+    expect(sent).toEqual(['Sprawdź status projektu']);
+    expect(view().state.lines).toEqual([
+      { id: 'cl-1', who: 'u', text: 'Sprawdź status projektu' },
+      { id: 'cl-2', who: 'a', text: 'Gotowe.' },
+    ]);
+    expect(view().state.heard).toBe('');
+  });
+
+  it('surfaces plain-language notes on empty desktop reply, TTS playback failure, and missing Polish voice', async () => {
+    let speakOpts: { speaker?: boolean; onError?: (reason: 'failed' | 'no-voice' | 'timeout') => void } | undefined;
+    const order: string[] = [];
+    let pendingReply: ((text: string) => void) | null = null;
+    const base = fakeVoice();
+    const origListen = base.listen;
+    const voice = Object.assign(base, {
+      listen: (h: Parameters<typeof base.listen>[0], o: Parameters<typeof base.listen>[1]) => {
+        order.push('listen');
+        origListen(h, o);
+      },
+      speak: (
+        _chunks: string[],
+        onDone: () => void,
+        _lang: string,
+        opts?: { speaker?: boolean; onError?: (reason: 'failed' | 'no-voice' | 'timeout') => void },
+      ) => {
+        order.push('speak');
+        speakOpts = opts;
+        onDone();
+      },
+    });
+    const { view, opts } = mount(
+      client({ callSay: () => new Promise<string>((resolve) => { pendingReply = resolve; }) }),
+      voice,
+    );
+    opts.speaker = true;
+    opts.texts = {
+      emptyReply: 'Komputer nie przysłał odpowiedzi.',
+      ttsFailed: 'Telefon nie odtworzył głosu.',
+      ttsNoVoice: 'Brak polskiego głosu.',
+    };
+    view().open();
+    await connecting(view);
+
+    // 1) Empty reply from desktop surfaces emptyReply instead of silently going back to listening.
+    voice.handlers.onFinal('Halo?');
+    view();
+    expect(view().state.phase).toBe('thinking');
+    pendingReply!('');
+    await flush();
+    view();
+    expect(view().state).toMatchObject({ phase: 'listening', error: 'Komputer nie przysłał odpowiedzi.' });
+
+    // 2) Normal reply after a thinking phase runs listen BEFORE speak (for iOS audio session ordering) and forwards speaker flag.
+    voice.handlers.onFinal('Jak tam?');
+    view();
+    expect(view().state.phase).toBe('thinking');
+    order.length = 0;
+    pendingReply!('Wszystko działa.');
+    await flush();
+    view();
+    expect(order.slice(0, 2)).toEqual(['listen', 'speak']);
+    expect(speakOpts?.speaker).toBe(true);
+
+    // 3) TTS missing language voice warns once per call; TTS failure always surfaces ttsFailed.
+    speakOpts?.onError?.('no-voice');
+    view();
+    expect(view().state.error).toBe('Brak polskiego głosu.');
+    view().dismissProblem();
+    speakOpts?.onError?.('no-voice');
+    view();
+    expect(view().state.error).toBeNull();
+    speakOpts?.onError?.('failed');
+    view();
+    expect(view().state.error).toBe('Telefon nie odtworzył głosu.');
+  });
 });

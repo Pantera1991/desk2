@@ -184,7 +184,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [lines, setLines] = useState<Record<string, string>>({});
   const [lineError, setLineError] = useState('');
 
-  const [speaker, setSpeaker] = useState(false);
+  const [speaker, setSpeaker] = useState(true);
   const [dictated, setDictated] = useState<{ text: string; id: number } | null>(null);
 
   const notify = useCallback((text: string) => {
@@ -852,7 +852,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     noPermission: t.callNoPermission, noVoice: t.callNoVoice, voiceError: t.callVoiceError,
     voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
     locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
-    callGone: t.callGone, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
+    callGone: t.callGone, emptyReply: t.callEmptyReply, ttsFailed: t.callTtsFailed, ttsNoVoice: t.callTtsNoVoice,
+    unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
   }), [t]);
   const openCall = useRef(() => {});
   /** "Done for today" and "I'm back", said or written in a call. */

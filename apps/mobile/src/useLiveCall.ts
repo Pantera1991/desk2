@@ -18,7 +18,7 @@ import {
   type CallState,
   type PendingRing,
 } from './callLogic';
-import { CALL_LANG, loadCallVoice } from './callVoice';
+import { CALL_LANG, loadCallVoice, type SpeakErrorReason } from './callVoice';
 import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
@@ -41,6 +41,9 @@ export interface LiveCallTexts {
   limit?: string;
   noEngine?: string;
   callGone?: string;
+  emptyReply?: string;
+  ttsFailed?: string;
+  ttsNoVoice?: string;
   unreachable: string;
   timeout: string;
   /** Said once when a job takes longer. */
@@ -178,6 +181,19 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
   const running = useRef<{ callId: string; lineId: string | null; settled: Promise<void> } | null>(null);
   /** Text Desk is speaking or just finished speaking, used to reject loudspeaker self-echo. */
   const spokenRef = useRef({ text: '', endedAt: 0 });
+  /** Warn at most once per call when the system has no voice installed for the app language. */
+  const warnedNoVoice = useRef(false);
+  const handleSpeakError = useCallback((reason: SpeakErrorReason) => {
+    const t = live.current.texts;
+    if (reason === 'no-voice') {
+      if (warnedNoVoice.current) return;
+      warnedNoVoice.current = true;
+      if (t.ttsNoVoice) send({ type: 'note', message: t.ttsNoVoice });
+      return;
+    }
+    const msg = t.ttsFailed || t.voiceError;
+    if (msg) send({ type: 'note', message: msg });
+  }, [send]);
   const rememberSpoken = useCallback((chunks: string[]) => {
     const added = chunks.join(' ').trim();
     if (!added) return;
@@ -223,7 +239,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         stream.current.speakingChunk = false;
         markSpokenEnd();
         pumpStream(gen);
-      }, live.current.lang);
+      }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
       return;
     }
     if (st.done && st.active) {
@@ -231,7 +247,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       markSpokenEnd();
       send({ type: 'spoken' });
     }
-  }, [markSpokenEnd, rememberSpoken, send, voice]);
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, send, voice]);
 
   const speakActivity = useCallback((gen: number, activity: string) => {
     const st = stream.current;
@@ -249,8 +265,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         stream.current.activitySpeaking = false;
         markSpokenEnd();
       }
-    }, live.current.lang);
-  }, [markSpokenEnd, rememberSpoken, voice]);
+    }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, voice]);
 
   const runTurn = useCallback(
     async (callId: string, text: string) => {
@@ -361,7 +377,11 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           pumpStream(gen);
         } else {
           st.active = false;
+          const hadStreamLine = stateRef.current.streamLineId !== null;
           send({ type: 'reply', text: reply });
+          if (!reply.trim() && !hadStreamLine && live.current.texts.emptyReply) {
+            send({ type: 'note', message: live.current.texts.emptyReply });
+          }
         }
       } catch (e) {
         stopPoll();
@@ -410,6 +430,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     // This attempt belongs to the desktop it starts on and to no other attempt.
     const peer = live.current.transport;
     const attempt = ++attemptGen.current;
+    warnedNoVoice.current = false;
     callTransport.current = peer;
     const mine = () => attemptGen.current === attempt;
     const voiceMissing = !textOnly && real && !voice;
@@ -619,30 +640,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     return () => clearInterval(id);
   }, [isLive, send]);
 
-  // The agent's reply, spoken sentence by sentence; leaving the phase silences it.
-  // When streaming TTS already owns the current turn, it drives `voice.speak` chunk by chunk.
-  const lastAgentLine = state.lines.filter((l) => l.who === 'a').at(-1)?.id ?? '';
-  useEffect(() => {
-    if (phase !== 'speaking') return;
-    if (stream.current.active) return;
-    const text = stateRef.current.lines.at(-1)?.text ?? '';
-    if (!voice || stateRef.current.typing) {
-      send({ type: 'spoken' });
-      return;
-    }
-    const chunks = splitSentences(text);
-    rememberSpoken(chunks);
-    voice.speak(chunks, () => {
-      markSpokenEnd();
-      send({ type: 'spoken' });
-    }, live.current.lang);
-    return () => {
-      markSpokenEnd();
-      voice.stopSpeaking();
-    };
-  }, [phase, lastAgentLine, markSpokenEnd, rememberSpoken, send, voice]);
-
   // Listening: while the call is live (also while the agent talks, so speaking over it interrupts it).
+  // Runs before the `speaking` effect so iOS configures the shared audio session before TTS starts.
   const wantListen = real && !!voice && !state.typing && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
   useEffect(() => {
     if (!wantListen || !voice) return;
@@ -650,6 +649,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pauseTimer: ReturnType<typeof setTimeout> | undefined;
     let errors = 0;
+    let lastInterim = '';
+    let gotFinal = false;
     const clearPause = () => {
       if (pauseTimer !== undefined) {
         clearTimeout(pauseTimer);
@@ -666,15 +667,18 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const begin = () => {
       if (stopped) return;
       clearPause();
+      lastInterim = '';
+      gotFinal = false;
       voice.listen(
         {
           onInterim: (text) => {
             errors = 0;
             if (isEchoNow(text)) return;
             if (stateRef.current.phase === 'speaking' && text.trim().length >= 4) bargeIn();
+            lastInterim = text.trim();
             send({ type: 'interim', text });
             clearPause();
-            if (voice.finishListening && text.trim().length > 0) {
+            if (voice.finishListening && lastInterim.length > 0) {
               pauseTimer = setTimeout(() => {
                 pauseTimer = undefined;
                 if (!stopped) voice.finishListening?.();
@@ -685,7 +689,12 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           onFinal: (text) => {
             clearPause();
             errors = 0;
-            if (isEchoNow(text)) return;
+            gotFinal = true;
+            lastInterim = '';
+            if (isEchoNow(text)) {
+              if (stateRef.current.heard) send({ type: 'interim', text: '' });
+              return;
+            }
             if (stateRef.current.phase === 'speaking') bargeIn();
             submit(text);
           },
@@ -694,17 +703,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             const t = live.current.texts;
             if (code === 'not-allowed' || code === 'service-not-allowed') {
               stopped = true;
+              lastInterim = '';
               send({ type: 'typing', on: true });
               send({ type: 'note', message: t.noPermission });
               return;
             }
             if (code === 'language-not-supported') {
               stopped = true;
+              lastInterim = '';
               send({ type: 'typing', on: true });
               send({ type: 'note', message: t.voiceUnsupported || t.voiceError || message });
               return;
             }
             if (code === 'no-speech' || code === 'aborted' || code === 'busy' || code === 'speech-timeout') return;
+            lastInterim = '';
             errors += 1;
             if (code === 'audio-capture') {
               send({ type: 'note', message: t.micBusy || t.voiceError || message });
@@ -717,6 +729,20 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           onEnd: () => {
             clearPause();
             if (stopped) return;
+            const pending = !gotFinal ? lastInterim : '';
+            lastInterim = '';
+            gotFinal = false;
+            // Some OS recognizers (Android `ERROR_NO_MATCH` / `nomatch`, iOS `stop()` after silence)
+            // emit partial text and end without `isFinal`. Submit that text instead of leaving it stuck on screen.
+            if (pending && stateRef.current.phase === 'listening' && !stateRef.current.muted && !stateRef.current.typing) {
+              if (!isEchoNow(pending)) {
+                submit(pending);
+                return;
+              }
+              send({ type: 'interim', text: '' });
+            } else if (stateRef.current.heard) {
+              send({ type: 'interim', text: '' });
+            }
             timer = setTimeout(begin, Math.min(5000, 250 * 2 ** Math.min(errors, 5)));
           },
         },
@@ -731,6 +757,29 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       voice.stopListening();
     };
   }, [wantListen, voice, speaker, lang, bargeIn, submit, send]);
+
+  // The agent's reply, spoken sentence by sentence; leaving the phase silences it.
+  // When streaming TTS already owns the current turn, it drives `voice.speak` chunk by chunk.
+  const lastAgentLine = state.lines.filter((l) => l.who === 'a').at(-1)?.id ?? '';
+  useEffect(() => {
+    if (phase !== 'speaking') return;
+    if (stream.current.active) return;
+    const text = stateRef.current.lines.at(-1)?.text ?? '';
+    if (!voice || stateRef.current.typing) {
+      send({ type: 'spoken' });
+      return;
+    }
+    const chunks = splitSentences(text);
+    rememberSpoken(chunks);
+    voice.speak(chunks, () => {
+      markSpokenEnd();
+      send({ type: 'spoken' });
+    }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
+    return () => {
+      markSpokenEnd();
+      voice.stopSpeaking();
+    };
+  }, [phase, lastAgentLine, handleSpeakError, markSpokenEnd, rememberSpoken, send, voice]);
 
   // Dev builds only, iOS simulator: the simulator has no microphone, so a script on the Mac can
   // drive a call. The app polls http://127.0.0.1:8765/ for one command per request:
