@@ -121,6 +121,17 @@ describe("what works in the background", () => {
   const state = (slug: string) => item(slug).querySelector<HTMLElement>(".se-state")!;
   const headers = () => [...host.querySelectorAll<HTMLElement>(".frame-head .se-status")].map((e) => e.textContent);
 
+  it("a terminal says so by what its hook left, and a chat also after its terminal has ended", async () => {
+    desk.sessions = desk.sessions.filter((s: any) => ["lead", "two"].includes(s.slug)).map((s: any) => (s.slug === "two" ? { ...s, orphan: true } : s));
+    const hook = (slug: string, over: object) => ({ slug, state: "idle", event: "Stop", ts: 1, message: null, sessionId: null, ...over });
+    desk.states = [hook("lead", { background: [{ id: "b1", name: "Build" }] }), hook("two", { state: "exited", event: "SessionEnd" })];
+    await render();
+    expect([state("lead").dataset.status, state("two").dataset.status]).toEqual(["background", "finished"]);
+    background.rows = { two: works() };
+    await render();
+    expect(state("two").getAttribute("aria-label")).toBe("pracuje w tle");
+  });
+
   it("an ended answer with work beside it says so in the tree and in the header, and nothing else changes", async () => {
     desk.sessions = desk.sessions.filter((s: any) => ["lead", "two"].includes(s.slug));
     await render();

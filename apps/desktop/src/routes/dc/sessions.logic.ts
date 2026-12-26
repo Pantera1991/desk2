@@ -1112,7 +1112,9 @@ export class Component extends DCLogic {
 
   /** The state to show: the answer has ended, but a helper or a command of it still works. Who acts on a state reads `status`. */
   lookOf(sess) {
-    return sess.status === 'idle' && this.props.background?.[sess.slug]?.works ? 'background' : sess.status;
+    // A chat works on also after the terminal behind it has ended.
+    const rests = sess.status === 'idle' || (sess.status === 'finished' && sess.orphan);
+    return rests && (sess.openWork || this.props.background?.[sess.slug]?.works) ? 'background' : sess.status;
   }
 
   /** What works in the background of a session, for the button of its header. */

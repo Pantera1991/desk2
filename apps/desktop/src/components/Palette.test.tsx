@@ -55,6 +55,20 @@ describe("a project removed from the list in the palette", () => {
   });
 });
 
+describe("a project with work beside an ended answer", () => {
+  it("says so instead of idle", async () => {
+    const session = { slug: "s1", path: "/p/crm", agent: "claude", instance: 1 };
+    await act(async () => root.render(
+      <Palette
+        projects={[project("crm")]} sessions={[session]} states={[]} works={new Set(["s1"])} colors={{}}
+        autostart={[]} agents={[]} actions={[]} onOpenProject={onOpenProject} onToggleAuto={onToggleAuto}
+        onKill={() => {}} onNewProject={onNewProject} onClose={() => {}}
+      />,
+    ));
+    expect(document.body.textContent).toContain("works in background");
+  });
+});
+
 describe("the arrows in the palette", () => {
   const onKill = vi.fn();
   const runs = [vi.fn(), vi.fn()];

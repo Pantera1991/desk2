@@ -189,20 +189,30 @@ export class ChildReports {
   private now(slug: string): Now {
     if (this.held(slug)) return { kind: "work", key: "work" };
     const id = tileChatId(slug);
-    const thread = this.store.get(id);
-    // A terminal with a chat beside it is still a terminal.
-    if (!thread || thread.meta.mirror) return terminalNow(this.states.get(slug));
-    const now = chatNow(thread, taskWaits(this.queue, id));
+    const chat = this.chat(slug);
+    const now = chat ? chatNow(chat, taskWaits(this.queue, id)) : terminalNow(this.states.get(slug));
     // What was known of its background is from before this answer.
-    if (now.kind === "work") this.background.delete(id);
-    return now.kind === "done" && this.wakes(id, thread) ? { kind: "work", key: "work" } : now;
+    if (chat && now.kind === "work") this.background.delete(id);
+    if (now.kind !== "done") return now;
+    const end = chat ? lastTurn(chat)?.endedAt ?? 0 : this.states.get(slug)!.ts * 1000;
+    return this.wakes(id, this.open(slug), end) ? { kind: "work", key: "work" } : now;
   }
 
-  /** Something in the background of this chat will still wake its agent. */
-  private wakes(id: string, thread: Thread): boolean {
-    const open = this.background.get(id) ?? [];
+  /** The chat of a session. A terminal with a chat beside it is still a terminal. */
+  private chat(slug: string): Thread | undefined {
+    const thread = this.store.get(tileChatId(slug));
+    return thread && !thread.meta.mirror ? thread : undefined;
+  }
+
+  /** What still works for a session: a chat is asked for it, a terminal has told it by its hook at the end of its answer. */
+  private open(slug: string): OpenTask[] {
+    return this.chat(slug) ? this.background.get(tileChatId(slug)) ?? [] : this.states.get(slug)?.background ?? [];
+  }
+
+  /** Something in the background of this chat or terminal will still wake its agent. */
+  private wakes(id: string, open: OpenTask[], end: number): boolean {
     if (!open.length) return false;
-    const [at, end] = [this.clock(), lastTurn(thread)?.endedAt ?? 0];
+    const at = this.clock();
     const keys = open.map((task) => `${id} ${task.id}`);
     for (const key of keys) if (!this.since.has(key)) this.since.set(key, at);
     if (keys.some((key) => at < Math.min(end + QUIET_MS, this.since.get(key)! + LONGEST_MS))) {
@@ -218,8 +228,10 @@ export class ChildReports {
     const [open, made] = await Promise.all([answer(background?.(), new Map<string, OpenTask[]>()), answer(commits?.(), {} as Record<string, number>)]);
     this.background = new Map(open);
     const known = new Set([...open].flatMap(([id, tasks]) => tasks.map((task) => `${id} ${task.id}`)));
+    // A terminal names its tasks only at the end of an answer, so its count stays: an id of a task is not used again.
+    const asked = new Set(this.sessions.filter((s) => !this.chat(s.slug)).map((s) => tileChatId(s.slug)));
     // No answer: what has already hidden an end for long enough must not begin anew.
-    if (open.size) for (const key of this.since.keys()) if (!known.has(key)) this.since.delete(key);
+    if (open.size) for (const key of this.since.keys()) if (!known.has(key) && !asked.has(key.split(" ")[0])) this.since.delete(key);
     // git counts in whole seconds.
     for (const { slug, parent } of this.sessions) if (parent && made[slug]) this.progress(parent, Math.min(made[slug] * 1000 + 999, this.clock()));
     this.scan();
@@ -387,7 +399,7 @@ export class ChildReports {
 
   /** What an end no longer waits for, by name. */
   private stillWorks(child: string): string {
-    const names = (this.background.get(tileChatId(child)) ?? []).map((task) => (task.name ? quote(task.name) : "polecenie bez nazwy"));
+    const names = this.open(child).map((task) => (task.name ? quote(task.name) : "polecenie bez nazwy"));
     if (!names.length) return "";
     return ` W tle działa jeszcze: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` i ${names.length - 3} więcej` : ""}.`;
   }

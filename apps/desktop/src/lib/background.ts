@@ -79,6 +79,11 @@ type Tr = (text: string) => string;
 export const isOpen = (task: BackgroundTask) => task.stage === "running" || task.stage === "stopping" || task.stage === "refused";
 /** What "Stop" can ask for. */
 export const canStop = (task: BackgroundTask) => !task.unsure && (task.stage === "running" || task.stage === "refused");
+/** Something surely works that no answer waits for. */
+const worksIn = (tasks: BackgroundTask[]) => tasks.some((task) => isOpen(task) && !task.answer && !task.unsure);
+/** The chats where something does, and the sessions of those by their slug. */
+export const workingIn = (views: BackgroundView[]) =>
+  new Set(views.filter((view) => worksIn(view.tasks)).flatMap((view) => [view.chatId, view.chatId.replace(/^(seschat|tile):/, "")]));
 
 /** A session or a conversation, and what Desk knows about its background. */
 export interface BackgroundPlace {
@@ -203,7 +208,7 @@ export function sessionBackground(place: BackgroundPlace, now: number, tr: Tr, o
   const tip = [place.blind && tr("Desk nie widzi, co ten agent robi w tle."), ...names].filter(Boolean).join("\n");
   return {
     text, alert, open, toggle, tip,
-    works: running.some((task) => !task.answer && !task.unsure),
+    works: worksIn(place.tasks),
     models: Object.fromEntries(place.tasks.flatMap((task) => (task.call && task.model ? [[task.call, task.model]] : []))),
     label: text.endsWith("?") ? tr("Desk nie wie, co działa w tle") : text,
     row: names.length === 0 ? null : {
