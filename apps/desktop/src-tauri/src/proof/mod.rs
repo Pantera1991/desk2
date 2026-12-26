@@ -269,8 +269,9 @@ impl ProofEngine {
         let needs_confirmation = confirmed.is_empty() && !discovered.is_empty();
         let stale = latest_run
             .as_ref()
-            .is_some_and(|r| r.code_state.fingerprint != code_state.fingerprint);
+            .is_some_and(|r| r.code_state.fingerprint != code_state.fingerprint || !script_changes.is_empty());
         let overall = match &latest_run {
+            Some(run) if !run.is_active() && !script_changes.is_empty() => "notRun",
             Some(run) => run.overall(stale),
             None => "notRun",
         };
@@ -389,6 +390,7 @@ impl ProofEngine {
         }
 
         let all_blocked = checks_to_run.is_empty();
+        let fingerprint = code_state.fingerprint.clone();
         let proof_run = ProofRun {
             run_id: run_id.clone(),
             project_root: project_root.clone(),
@@ -421,7 +423,7 @@ impl ProofEngine {
             let _ = std::thread::Builder::new()
                 .name("desk-proof".into())
                 .spawn(move || {
-                    engine.worker(&run_id, &cwd_key, &root_bg, &cwd_bg, checks_to_run, cancel);
+                    engine.worker(&run_id, &cwd_key, &root_bg, &cwd_bg, &fingerprint, checks_to_run, cancel);
                 });
         }
 
@@ -434,6 +436,7 @@ impl ProofEngine {
         cwd_key: &str,
         project_root: &Path,
         cwd: &Path,
+        fingerprint: &str,
         checks: Vec<ConfirmedCheck>,
         cancel: Arc<AtomicBool>,
     ) {
@@ -479,18 +482,39 @@ impl ProofEngine {
             self.host.changed(cwd_key);
 
             let run_dir = resolve_run_dir(cwd, &check.cwd);
-            let res = execute(
+            let mut change = None;
+            let mut res = execute(
                 project_root,
                 &run_dir,
                 &self.support_dir,
                 &check.command,
                 self.timeout,
                 cancel.clone(),
+                || {
+                    let same_code = snapshot(cwd).fingerprint == fingerprint;
+                    change = detect_script_changes(&check, cwd, None);
+                    same_code && change.is_none()
+                },
             );
             self.host.release_slot(&slot_id);
 
+            // Never cache success for the original version if the test ran across an edit.
+            if res.status == CheckStatus::Passed
+                && (snapshot(cwd).fingerprint != fingerprint || detect_script_changes(&check, cwd, None).is_some())
+            {
+                res.status = CheckStatus::Aborted;
+            }
+
             let done_at = chrono::Utc::now().timestamp_millis();
             self.update_check(run_id, &check.id, |c| {
+                if let Some(change) = change {
+                    c.status = CheckStatus::NotRun;
+                    c.not_run_reason = Some(NotRunReason::ScriptChanged);
+                    c.script_change = Some(change);
+                    c.waiting_reason = None;
+                    c.finished_at_ms = Some(done_at);
+                    return;
+                }
                 c.status = res.status;
                 c.exit_code = res.exit_code;
                 c.timed_out = res.timed_out;
@@ -735,6 +759,63 @@ mod tests {
         assert_eq!(run.checks[0].not_run_reason, Some(NotRunReason::ScriptChanged));
         assert!(run.checks[0].script_change.is_some());
         assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn regression_queue_edit() {
+        queue_edit(false);
+        queue_edit(true);
+    }
+
+    fn queue_edit(config_only: bool) {
+        let proj = tempfile::tempdir().unwrap();
+        let cwd = proj.path();
+        let support = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeHost::new());
+        host.held.store(true, Ordering::SeqCst);
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        make_project(cwd, "echo ok > ran.txt");
+        std::fs::write(cwd.join("vitest.config.ts"), "export default {}").unwrap();
+        let id = engine.view(cwd, None).discovered[0].id.clone();
+        engine.confirm(cwd, &[id]).unwrap();
+        engine.run(cwd, None, false).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while engine.view(cwd, None).run.unwrap().checks[0].waiting_reason.is_none() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let edited = if config_only {
+            std::fs::write(cwd.join("vitest.config.ts"), "export default { test: {} }").unwrap();
+            "vitest.config.ts"
+        } else {
+            make_project(cwd, "echo changed > ran.txt");
+            "package.json"
+        };
+        host.held.store(false, Ordering::SeqCst);
+        let view = wait_done(&engine, cwd);
+        assert!(!cwd.join("ran.txt").exists());
+        assert_ne!(view.overall, "passed");
+        let check = &view.run.unwrap().checks[0];
+        assert_eq!(check.not_run_reason, Some(NotRunReason::ScriptChanged));
+        assert_eq!(check.script_change.as_ref().unwrap().files, [edited]);
+        assert!(view.script_changes.contains_key(&check.id));
+        assert_eq!(host.slots_released.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn regression_changed_during_test() {
+        let proj = tempfile::tempdir().unwrap();
+        let cwd = proj.path();
+        let support = tempfile::tempdir().unwrap();
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), Arc::new(FakeHost::new())));
+        make_project(cwd, "echo changed > index.js");
+        let id = engine.view(cwd, None).discovered[0].id.clone();
+        engine.confirm(cwd, &[id]).unwrap();
+        engine.run(cwd, None, false).unwrap();
+        let view = wait_done(&engine, cwd);
+        assert!(view.stale);
+        std::fs::write(cwd.join("index.js"), "console.log('hi');\n").unwrap();
+        assert_ne!(engine.view(cwd, None).overall, "passed");
     }
 
     #[test]

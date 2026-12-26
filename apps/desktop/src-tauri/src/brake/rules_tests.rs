@@ -36,9 +36,52 @@ fn refuses(commands: &[&str]) {
 }
 
 #[test]
+fn regression_shell_options() {
+    for shell in ["bash", "sh", "zsh", "dash", "ksh"] {
+        for opts in ["-ce", "-ecx", "-lc", "-o pipefail -c", "-c -o pipefail", "-co pipefail", "-oc pipefail", "+o history -c", "-c --"] {
+            let cmd = format!("{shell} {opts} 'npm publish'");
+            assert!(run(&cmd).is_some(), "{cmd}");
+        }
+    }
+    for prefix in [
+        "sudo -u root bash -c -O extglob",
+        "env LANG=C bash --rcfile init -ce",
+        "timeout 2 bash --init-file init -c",
+        "xargs -n 1 sh -ce",
+        "xargs -I{} sh -c",
+        "command bash -ce",
+        "env bash -c -O extglob",
+        "sudo -nu root env -i bash -xec",
+        "xargs -0n 1 sh -ec",
+        "env - bash -c",
+        "env -S 'bash -ec'",
+        "bash +c",
+    ] {
+        let cmd = format!("{prefix} 'npm publish'");
+        asks(Kind::Publish, &[(&cmd, "")]);
+    }
+}
+
+#[test]
+fn regression_uncertain_script() {
+    refuses(&["bash -c", "bash -c -o pipefail", "bash -c $UNKNOWN_SCRIPT", "bash -c --unknown 'echo ok'"]);
+}
+
+#[test]
 fn everyday_commands_pass() {
     passes(&[
         "",
+        "bash -ce 'git status'",
+        "bash -euo pipefail -c 'pnpm test'",
+        "bash -c -O extglob 'echo ok'",
+        "env CI=1 sh -ec 'cargo test'",
+        "sudo -u test bash --norc -lc 'ls -la'",
+        "xargs -n 1 sh -c 'echo ok'",
+        "env -S 'bash -ec' 'git status'",
+        "xargs -0n 1 bash -c 'echo ok'",
+        "bash --init-file init -ce 'git status'",
+        "bash -c +o history 'echo ok'",
+        "sh build.sh -c 'npm publish'",
         "ls -la && git status",
         r#"git commit -m "remove: rm -rf ~/Documents; npm publish; git push --force origin main""#,
         "git commit -F - <<'EOF'\nrm -rf ~/Documents\ngh release create v1.0\nEOF",
