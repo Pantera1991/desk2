@@ -1282,3 +1282,17 @@ fn unrecognized_danger_skips_http_urls_and_dot_suffixes_but_still_catches_progra
         "echo `echo \\`http POST https://example.com\\``",
     ]);
 }
+
+#[test]
+fn scripts_named_by_a_variable_run() {
+    passes(&[
+        r#"for f in scripts/*.sh; do bash -n "$f"; done"#,
+        r#"bash "$DIR/check.sh""#,
+        r#"bash "$(git rev-parse --show-toplevel)/scripts/check.sh""#,
+        "find . -name '*.sh' | xargs -n1 bash -n",
+        "docker compose exec app sh -lc 'ls'",
+        "bash <(echo ok)",
+        r#"bash "$SCRIPT""#,
+    ]);
+    refuses(&[r#"bash "$HOW" 'echo ok'"#, r#"bash -c "$WHAT""#, r#"bash -$X 'echo ok'"#]);
+}

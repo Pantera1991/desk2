@@ -1409,7 +1409,9 @@ fn shell_input<'a>(shell: &str, args: &'a [String], uncertain: &HashSet<String>)
     let mut words = args.iter().peekable();
     while let Some(&word) = words.peek() {
         if !known(word) {
-            return Err(());
+            // A path, or the only word left, names a file whatever stands in it: no option looks like that and still has a script.
+            let file = !inline && !stdin && !word.starts_with(['-', '+']) && (word.contains('/') || words.len() == 1);
+            return if file { Ok(ShellInput::File) } else { Err(()) };
         }
         if !word.starts_with(['-', '+']) {
             break;
