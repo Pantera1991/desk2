@@ -825,6 +825,7 @@ export const tplPl = {
   "bar.openNo": "Nie otwieraj",
   "bar.trust": "Nie pytaj więcej",
   "bar.yours": "Teraz sterujesz Ty",
+  "bar.yielded": "Pauza, mysz jest Twoja",
   "bar.resume": "Wznów",
   "bar.stopped": "Zatrzymane",
   "bar.denied": "Dobrze, nie robię tego",

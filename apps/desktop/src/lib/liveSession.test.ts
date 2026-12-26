@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ScreenCapture } from "@desk2/protocol";
-import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
-import type { LiveAction, LiveHistoryEntry } from "./screenLive";
+import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
+import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
+import type { LiveAction, LiveHistoryEntry, LookItem } from "./screenLive";
 import type { QuickIntent } from "./quickCommands";
 import type { QuickPlan, QuickReport } from "./quickBar";
 
@@ -21,7 +21,7 @@ function setup(replies: string[], extra: Partial<LiveDeps> = {}) {
   const saved: LiveHistoryEntry[] = [];
   const calls = { guard: [] as string[], interrupt: 0 };
   let clock = 1000;
-  let pos = { x: 10, y: 10, keyIdleSecs: 100 };
+  let pos: ScreenActivity = { x: 10, y: 10, keyIdleSecs: 100 };
   const deps: LiveDeps = {
     capture: async () => shot,
     exec: async (a) => void executed.push(a),
@@ -37,6 +37,7 @@ function setup(replies: string[], extra: Partial<LiveDeps> = {}) {
     every: () => () => {},
     now: () => (clock += 10),
     settle: async () => {},
+    sleep: async (ms) => void (clock += ms),
     save: (e) => void saved.push(e),
     ...extra,
   };
@@ -361,11 +362,12 @@ describe("LiveSession", () => {
 
   it("told not to ask at all it clicks, types and opens at once, also in the next session", async () => {
     const t = setup([
-      reply([click()]), reply([{ type: "type", text: "10:00" }]), reply([{ type: "open", app: "Kalendarz" }], true), reply([click()], true),
+      reply([click()]), reply([{ type: "type", text: "10:00" }]), reply([{ type: "open", app: "Kalendarz" }], true), reply([], true), reply([click()], true),
     ]);
     await t.session.start({ ...opts, free: true });
     t.session.say("dopisz godzinę");
-    await until(() => t.executed.length === 3);
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.executed).toHaveLength(3);
     t.session.stop();
     await t.session.start(t.session.getState().options);
     t.session.say("jeszcze raz");
@@ -516,7 +518,7 @@ describe("LiveSession", () => {
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij Dalej");
     await until(() => t.session.getState().outcome !== null);
-    expect(t.session.getState().outcome).toMatchObject({ say: "Nie wiem, czy kliknięcie zadziałało.", done: true });
+    expect(t.session.getState().outcome).toMatchObject({ say: "Nie wiem, czy kliknięcie zadziałało.", done: false });
     expect(t.prompts).toEqual([]);
     t.session.stop();
   });
@@ -552,8 +554,13 @@ describe("LiveSession", () => {
     const statuses: string[] = [];
     const replies = [byNumberReply, reply([], true, "Gotowe")];
     const prompts: string[] = [];
+    let look = listedOne;
     const t = setup([], {
-      look: async () => listedOne,
+      look: async () => look,
+      exec: async (a) => {
+        t.executed.push(a);
+        look = { ...look, items: look.items.slice(1) };
+      },
       ask: async (prompt, image) => {
         prompts.push(prompt);
         images.push(image);
@@ -718,10 +725,11 @@ describe("LiveSession", () => {
   });
 
   it("asks again before clicks as soon as the person takes the free ones back", async () => {
-    const t = setup([reply([click()], true), reply([click()], true)]);
+    const t = setup([reply([click()], true), reply([], true), reply([click()], true)]);
     await t.session.start({ ...opts, takeover: false, freeClicks: true });
     t.session.say("kliknij");
-    await until(() => t.executed.length === 1);
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.executed).toHaveLength(1);
     t.session.updateOptions({ freeClicks: false });
     t.session.say("jeszcze raz");
     await until(() => t.session.getState().consent !== null);
@@ -748,7 +756,7 @@ describe("LiveSession", () => {
 
   it("shows what it does at the moment and nothing once it is over", async () => {
     let release!: () => void;
-    const t = setup([reply([click(100, 100, "Wyślij")], true)], { exec: () => new Promise<void>((r) => (release = r)) });
+    const t = setup([reply([click(100, 100, "Wyślij")], true), reply([], true)], { exec: () => new Promise<void>((r) => (release = r)) });
     await t.session.start({ ...opts, ask: false });
     t.session.say("wyślij");
     expect(t.session.getState().status).toBe("looking"); // at once, before the first picture
@@ -899,7 +907,7 @@ describe("LiveSession", () => {
 
   it("a window that nobody could name at first does not hold the click up", async () => {
     let current: LiveTarget | null = null;
-    const t = setup([reply([click(10, 10)], true)], { target: async () => current });
+    const t = setup([reply([click(10, 10)], true), reply([], true)], { target: async () => current });
     await t.session.start({ ...opts, takeover: false });
     t.session.say("go");
     await until(() => t.session.getState().consent !== null);
@@ -912,7 +920,7 @@ describe("LiveSession", () => {
 
   it("opens an application whatever window is in front by then", async () => {
     let current = { app: "Terminal", window: "staging" };
-    const t = setup([reply([{ type: "open", app: "Kalendarz" }], true)], { target: async () => current });
+    const t = setup([reply([{ type: "open", app: "Kalendarz" }], true), reply([], true)], { target: async () => current });
     await t.session.start({ ...opts, takeover: false });
     t.session.say("go");
     await until(() => t.session.getState().consent !== null);
@@ -1127,7 +1135,7 @@ describe("LiveSession", () => {
   });
 
   it("writing the next task is not a takeover", async () => {
-    const t = setup([reply([click(10, 10)], true), reply([click(20, 20)], true)]);
+    const t = setup([reply([click(10, 10)], true), reply([], true), reply([click(20, 20)], true), reply([], true)]);
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij");
     await until(() => t.session.getState().outcome !== null);
@@ -1155,7 +1163,7 @@ describe("LiveSession", () => {
     expect(t.session.getState().phase).toBe("running");
     t.session.stop();
 
-    const asked = setup([reply([click(10, 10)]), reply([click(20, 20)], true)]);
+    const asked = setup([reply([click(10, 10)]), reply([click(20, 20)], true), reply([], true)]);
     await asked.session.start(opts);
     asked.session.say("klikaj");
     await until(() => asked.session.getState().consent !== null);
@@ -1272,6 +1280,551 @@ describe("LiveSession", () => {
     await tick();
     expect(t.session.getState().phase).toBe("paused");
     expect(t.executed).toHaveLength(0);
+    t.session.stop();
+  });
+});
+
+/**
+ * A screen that answers: what is on it, what a click on each thing does (by its name), and an agent whose answer is written
+ * in front of the person, piece by piece.
+ */
+function screenful(names: (string | LookItem)[], acts: Record<string, () => void> = {}, extra: Partial<LiveDeps> = {}) {
+  const thing = (n: string | LookItem, i: number): LookItem =>
+    typeof n === "string" ? { role: "button", name: n, state: "", x: 100, y: 40 + i * 50, w: 80, h: 30 } : n;
+  const s = {
+    app: "Poczta", window: "Odebrane", dialog: false,
+    items: names.map(thing),
+    show: (...more: (string | LookItem)[]) => void (s.items = [...s.items, ...more.map((n, i) => thing(n, s.items.length + i))]),
+    clicked: [] as string[],
+    typed: [] as string[],
+    prompts: [] as string[],
+    images: [] as (string | null)[],
+    frames: [] as string[],
+    /** Runs whenever Desk waits; the argument: how long it has waited altogether. */
+    waits: (_: number) => {},
+    /** The answers under way: `write` gives all of the text so far. */
+    write: (_: string) => {},
+    finish: (_: string) => {},
+  };
+  const answers: string[] = [];
+  let waited = 0;
+  let frame = 0;
+  const t = setup([], {
+    capture: async () => {
+      s.frames.push(`frame${++frame}`);
+      return { ...shot, path: `frame${frame}`, targetApp: s.app, targetWindow: s.window, targetId: 1 };
+    },
+    target: async () => ({ app: s.app, window: s.window, id: s.app === "Poczta" ? 1 : 2 }),
+    look: async () => ({ app: s.app, window: s.window, dialog: s.dialog, complete: true, items: s.items }),
+    exec: async (a) => {
+      t.executed.push(a);
+      if (a.type === "type") {
+        s.typed.push(a.text);
+        s.items = s.items.map((i) => (i.focused ? { ...i, state: "filled", mark: `${i.mark}${a.text}` } : i));
+      }
+      if (a.type !== "click") return;
+      const on = s.items.find((i) => Math.abs(i.x + i.w / 2 - a.x * 2) < 4 && Math.abs(i.y + i.h / 2 - a.y * 2) < 4);
+      s.clicked.push(on?.name ?? "?");
+      if (on?.role === "field") s.items = s.items.map((i) => ({ ...i, focused: i.name === on.name && i.role === "field" }));
+      if (on) (acts[on.name] ?? (() => {}))();
+    },
+    sleep: async (ms) => {
+      t.later(ms);
+      s.waits((waited += ms));
+      await tick();
+    },
+    ask: (prompt, image, _proceed, heard) => {
+      s.prompts.push(prompt);
+      s.images.push(image);
+      const ready = answers.shift();
+      if (ready !== undefined) return Promise.resolve(ready);
+      return new Promise<string>((r) => {
+        s.write = (text) => heard?.(text);
+        s.finish = r;
+      });
+    },
+    ...extra,
+  });
+  return Object.assign(t, { screen: s, answers });
+}
+const plan = (actions: unknown[], say = "Zrobione.") => JSON.stringify({ actions, done: true, say });
+const press = (on: string) => ({ type: "click", on });
+const nothing = plan([], "Koniec.");
+const free = { ...opts, ask: false };
+const field = (name: string, y: number): LookItem => ({ role: "field", name, state: "empty", x: 100, y, w: 200, h: 30, mark: "0" });
+
+describe("a plan carried out by Desk", () => {
+  it("starts with the first step that is whole, long before the answer ends", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Zapisz") });
+    await t.session.start(free);
+    t.session.say("zapisz nową");
+    await until(() => t.screen.prompts.length === 1);
+    t.screen.write('{"actions":[{"type":"click","on":"Nowa"}');
+    for (let i = 0; i < 20; i++) await tick();
+    expect(t.executed).toEqual([]); // nothing says yet that the step is whole
+    t.screen.write('{"actions":[{"type":"click","on":"Nowa"},{"type":"cli');
+    await until(() => t.screen.clicked.length === 1);
+    for (let i = 0; i < 20; i++) await tick();
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.session.getState().outcome).toBeNull();
+    t.screen.finish(plan([press("Nowa"), press("Zapisz")]));
+    await until(() => t.screen.clicked.length === 2);
+    t.session.stop();
+  });
+
+  it("does the whole of it on one question, waits for what is not there yet and says that it is done after a look", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {
+      Nowa: () => {
+        t.screen.show({ role: "text", name: "Sprawdzam…", state: "", x: 100, y: 300, w: 90, h: 20 });
+        let since = -1;
+        t.screen.waits = (now) => {
+          if (since < 0) since = now;
+          if (now - since < 1200) return;
+          t.screen.waits = () => {};
+          t.screen.items = [...t.screen.items.slice(0, 3)];
+          t.screen.show(field("Temat", 200), "Zapisz");
+        };
+      },
+      Zapisz: () => t.screen.show({ role: "text", name: "Zapisano.", state: "", x: 100, y: 400, w: 90, h: 20 }),
+    });
+    t.answers.push(plan([press("Nowa"), { type: "type", on: "Temat", text: "Obiad" }, press("Zapisz")]));
+    await t.session.start(free);
+    t.session.say("nowa z tematem Obiad");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.screen.clicked).toEqual(["Nowa", "Temat", "Zapisz"]);
+    expect(t.screen.typed).toEqual(["Obiad"]);
+    expect(t.screen.prompts).toHaveLength(1);
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true });
+    t.session.stop();
+  });
+
+  it("does not guess when the name fits two things, and goes back to the agent", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Usuń", "Usuń") });
+    t.answers.push(plan([press("Nowa"), press("Usuń")]), nothing);
+    await t.session.start(free);
+    t.session.say("usuń");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.screen.prompts[1]).toContain('kilka elementów "Usuń"');
+    // What it was going to say had it worked is not said.
+    expect(t.session.getState().lines.map((l) => l.text)).toEqual(["usuń", "Koniec."]);
+    t.session.stop();
+  });
+
+  it("gives up waiting for a name that never comes", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Inny") });
+    t.answers.push(plan([press("Nowa"), press("Zapisz")]), nothing);
+    await t.session.start(free);
+    t.session.say("zapisz");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.screen.prompts[1]).toContain('nie ma elementu "Zapisz"');
+    t.session.stop();
+  });
+
+  it("the first step without an effect stops the rest, and the agent gets the new view with the reason", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    t.answers.push(plan([press("Nowa"), press("Kosz")]), nothing);
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.screen.prompts[1]).toContain("nic się nie zmieniło");
+    expect(t.screen.prompts[1]).toContain('1 button "Nowa"');
+    t.session.stop();
+  });
+
+  it.each([
+    ["an error", () => ({ items: [{ role: "text", name: "Nie udało się otworzyć.", state: "", x: 100, y: 300, w: 200, h: 20 }] }), "komunikat"],
+    ["a question in a new window", () => ({ window: "Uwaga", dialog: true, items: [{ role: "button", name: "Zamknij", state: "", x: 500, y: 300, w: 80, h: 30 }] }), "Pojawiło się okno"],
+    ["another program", () => ({ app: "Aktualizacje", window: "Nowa wersja", items: [] }), "inny program"],
+  ])("stops for %s", async (_, came, why) => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => void Object.assign(t.screen, came()) });
+    t.answers.push(plan([press("Nowa"), press("Kosz")]), nothing);
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.screen.prompts[1]).toContain(why);
+    t.session.stop();
+  });
+
+  it("a key does not go into a window that the plan did not reckon with", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {
+      Nowa: () => void Object.assign(t.screen, { window: "Nowości", dialog: true, items: [{ role: "button", name: "Zamknij", state: "", x: 500, y: 300, w: 80, h: 30 }] }),
+    });
+    t.answers.push(plan([press("Nowa"), { type: "key", key: "return" }]), nothing);
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.executed.map((a) => a.type)).toEqual(["click"]);
+    expect(t.screen.prompts[1]).toContain('Pojawiło się okno "Nowości"');
+    t.session.stop();
+  });
+
+  it("opens an application and goes on in it, on a new picture", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Zapisz: () => t.screen.show("Zapisano") }, {
+      exec: async (a, on) => {
+        t.executed.push(a);
+        if (a.type === "open") Object.assign(t.screen, { app: "Notatki", window: "Lista", items: ["Zapisz", "Szukaj", "Usuń"].map((name, i) => ({ role: "button", name, state: "", x: 300, y: 100 + i * 50, w: 80, h: 30 })) });
+        else t.screen.show(`po ${on.path}`);
+      },
+    });
+    t.answers.push(plan([{ type: "open", app: "Notatki" }, { type: "move", on: "Szukaj" }, press("Zapisz")]));
+    await t.session.start(free);
+    t.session.say("zapisz w notatkach");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.executed.map((a) => a.type)).toEqual(["open", "move", "click"]);
+    expect(t.screen.items.at(-1)?.name).toBe("po frame2");
+    expect(t.session.getState().outcome?.done).toBe(true);
+    t.session.stop();
+  });
+
+  it("asks on a new picture when the screen changed while the agent was thinking", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    await t.session.start(opts);
+    t.session.say("kosz");
+    await until(() => t.screen.prompts.length === 1);
+    t.screen.items = [...t.screen.items].reverse().map((i, n) => ({ ...i, y: 40 + n * 50 }));
+    t.screen.finish(plan([{ type: "click", id: 1 }]));
+    await until(() => t.session.getState().consent !== null);
+    // "Nowa" is the last one now, and the question is about where it is.
+    expect(t.session.getState().consent).toMatchObject({ frame: "frame2", action: { x: 70, y: 77 } });
+    t.session.stop();
+  });
+
+  it("an error a moment after the last step is noticed too, and nothing has passed for done", async () => {
+    const t = screenful(["Zapisz", "Kosz", "Wróć"], {
+      Zapisz: () => {
+        t.screen.show({ role: "text", name: "Zapisuję…", state: "", x: 100, y: 300, w: 90, h: 20 });
+        t.screen.waits = (now) => {
+          if (now > 700) t.screen.items = [...t.screen.items.slice(0, 3), { role: "text", name: "Błąd zapisu", state: "", x: 100, y: 300, w: 90, h: 20 }];
+        };
+      },
+    });
+    t.answers.push(plan([press("Zapisz")], "Zapisane."));
+    await t.session.start(free);
+    t.session.say("zapisz");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.prompts[1]).toContain("Błąd zapisu");
+    expect(t.session.getState().outcome).toBeNull();
+    expect(t.session.getState().lines.map((l) => l.text)).toEqual(["zapisz"]);
+    t.session.stop();
+  });
+
+  it("does not believe the agent about a step that nobody could check", async () => {
+    const t = setup([reply([click()], true, "Gotowe"), reply([], true, "Teraz gotowe")]);
+    await t.session.start(free);
+    t.session.say("kliknij");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.prompts[1]).toContain("czy zadanie jest skończone");
+    expect(t.session.getState().outcome).toMatchObject({ say: "Teraz gotowe", done: true });
+    t.session.stop();
+  });
+
+  const cuts: [string, (t: ReturnType<typeof screenful>) => void][] = [
+    ["Stop", (t) => t.session.stop()],
+    ["a pause", (t) => t.session.pause()],
+    ["a pause and Wznów", (t) => (t.session.pause(), t.session.resume())],
+    ["a new task", (t) => t.session.say("jednak nie")],
+    ["asking switched on", (t) => t.session.updateOptions({ ask: true })],
+  ];
+  it.each(cuts)("nothing of a flowing answer runs after %s", async (_, cut) => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Zapisz") });
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => t.screen.prompts.length === 1);
+    t.screen.write('{"actions":[{"type":"click","on":"Nowa"},');
+    await until(() => t.screen.clicked.length === 1);
+    const { write, finish } = t.screen;
+    cut(t);
+    write('{"actions":[{"type":"click","on":"Nowa"},{"type":"click","on":"Kosz"},');
+    finish(plan([press("Nowa"), press("Kosz"), press("Zapisz")]));
+    for (let i = 0; i < 60; i++) await tick();
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    t.session.stop();
+  });
+
+  it.each(cuts)("a step that is being prepared does not run after %s", async (_, cut) => {
+    let release: (() => void) | undefined;
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {}, { risk: () => new Promise((r) => (release = () => r(null))) });
+    t.answers.push(plan([press("Nowa")]));
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => release !== undefined);
+    cut(t);
+    release!();
+    for (let i = 0; i < 20; i++) await tick();
+    expect(t.executed).toEqual([]);
+    t.session.stop();
+  });
+
+  it.each([
+    ["is cut short", '{"actions":[{"type":"click","on":"Nowa"},{"type":"click","on":"Kosz"', false],
+    ["turns into something else", '{"actions":[{"type":"click","on":"Kosz"},{"type":"click","on":"Kosz"}],"done":true}', false],
+    ["has a step that Desk does not know", '{"actions":[{"type":"click","on":"Nowa"},{"type":"run","on":"Kosz"},{"type":"click","on":"Kosz"}],"done":true}', true],
+  ])("an answer that %s runs nothing more and is not done", async (_, rest, refused) => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Zapisz") });
+    await t.session.start(free);
+    t.session.say("nowa");
+    await until(() => t.screen.prompts.length === 1);
+    t.screen.write('{"actions":[{"type":"click","on":"Nowa"},');
+    await until(() => t.screen.clicked.length === 1);
+    t.screen.finish(rest);
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.screen.prompts[1]).toContain(refused ? "odrzucono" : "nie była poprawnym obiektem JSON");
+    expect(t.screen.prompts[1]).toContain("kliknięto");
+    t.session.stop();
+  });
+
+  it("a question stops the steps after it, is about a fresh picture, and a no ends the plan", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Wyślij", "Zamknij") }, {
+      risk: async (a) => (a.type === "click" && a.why === "Wyślij" ? { kind: "send", label: "Wyślij", about: "", seen: "okno" } : null),
+    });
+    t.answers.push(plan([press("Nowa"), press("Wyślij"), press("Zamknij")]));
+    await t.session.start({ ...free, free: true });
+    t.session.say("wyślij");
+    await until(() => t.session.getState().consent !== null);
+    for (let i = 0; i < 20; i++) await tick();
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.session.getState().consent).toMatchObject({ frame: "frame2", risk: { kind: "send", label: "Wyślij" } });
+    t.session.deny();
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    expect(t.session.getState().outcome).toMatchObject({ denied: true, acted: 1 });
+    t.session.stop();
+  });
+
+  it("every step of the plan is asked about by itself, each on its own picture", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"], { Nowa: () => t.screen.show("Zapisz"), Zapisz: () => t.screen.show("Koniec") });
+    t.answers.push(plan([press("Nowa"), press("Zapisz")]));
+    await t.session.start(opts);
+    t.session.say("zapisz");
+    await until(() => t.session.getState().consent !== null);
+    const first = t.session.getState().consent!.frame;
+    t.session.allow(false, first);
+    await until(() => t.screen.clicked.length === 1 && t.session.getState().consent !== null);
+    const second = t.session.getState().consent!.frame;
+    expect(second).not.toBe(first);
+    t.session.allow(false, first); // a late click on the first card
+    for (let i = 0; i < 20; i++) await tick();
+    expect(t.screen.clicked).toEqual(["Nowa"]);
+    t.session.allow(false, second);
+    await until(() => t.session.getState().outcome?.done === true);
+    expect(t.screen.clicked).toEqual(["Nowa", "Zapisz"]);
+    t.session.stop();
+  });
+
+  it("a yes does not count when the thing has moved meanwhile", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    t.answers.push(plan([press("Nowa")]), nothing);
+    await t.session.start(opts);
+    t.session.say("nowa");
+    await until(() => t.session.getState().consent !== null);
+    t.screen.items = [...t.screen.items].reverse().map((i, n) => ({ ...i, y: 40 + n * 50 }));
+    t.session.allow();
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.executed).toEqual([]);
+    expect(t.screen.prompts[1]).toContain("Nic nie wykonano");
+    t.session.stop();
+  });
+
+  it("a no that comes together with new words is still a no", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    t.answers.push(plan([press("Nowa")]), nothing);
+    await t.session.start(opts);
+    t.session.say("nowa");
+    await until(() => t.session.getState().consent !== null);
+    t.session.deny();
+    t.session.say("lepiej kosz");
+    await until(() => t.screen.prompts.length === 2);
+    expect(t.screen.prompts[1]).toContain("użytkownik odrzucił");
+    expect(t.screen.prompts[1]).toContain("Użytkownik: lepiej kosz");
+    expect(t.executed).toEqual([]);
+    t.session.stop();
+  });
+
+  it("in the preview it runs nothing, shows what is there and does not wait for the rest", async () => {
+    const t = screenful(["Nowa", "Kosz", "Wróć"]);
+    t.answers.push(plan([press("Nowa"), press("Zapisz")]));
+    await t.session.start({ ...opts, preview: true });
+    t.session.say("nowa");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.executed).toEqual([]);
+    expect(t.session.getState().labels.map((l) => l.text)).toEqual(["Nowa"]);
+    t.session.stop();
+  });
+
+  it("asked by the agent to look once more at a picture, it does", async () => {
+    const t = setup(['{"look":true}', reply([], true, "Już widać.")]);
+    await t.session.start(free);
+    t.session.say("co tu jest");
+    await until(() => t.session.getState().outcome?.say === "Już widać.");
+    t.session.stop();
+  });
+});
+
+describe("the mouse is the person's", () => {
+  /** At work on an answer that does not come, its hands off the mouse. */
+  async function working(extra: Partial<LiveDeps> = {}, more: Partial<LiveOptions> = {}) {
+    const guards: string[] = [];
+    const t = setup([], { guard: async (mode) => void guards.push(mode), ...extra });
+    await t.session.start({ ...free, ...more });
+    t.session.say("zrób");
+    await until(() => t.prompts.length === 1);
+    await t.session.checkTakeover();
+    return Object.assign(t, { guards, phase: () => [t.session.getState().phase, t.session.getState().yielded] });
+  }
+  const still = { x: 400, y: 400, keyIdleSecs: 100 };
+
+  it("lets go at once, comes back after 2 s of rest and looks anew", async () => {
+    const t = await working();
+    t.move(still);
+    await t.session.checkTakeover();
+    expect(t.phase()).toEqual(["paused", true]);
+    await t.session.tryReturn();
+    t.later(1500);
+    await t.session.tryReturn();
+    expect(t.phase()).toEqual(["paused", true]);
+    t.move({ ...still, x: 450 }); // moves again: counted from here
+    await t.session.tryReturn();
+    t.later(1500);
+    await t.session.tryReturn();
+    expect(t.phase()).toEqual(["paused", true]);
+    t.later(600);
+    await t.session.tryReturn();
+    expect(t.phase()).toEqual(["running", false]);
+    expect(t.guards.slice(-2)).toEqual(["listening", "returning"]);
+    await until(() => t.prompts.length === 2);
+    t.session.stop();
+  });
+
+  it("waits 4 s after a key or a click, and as long as a button is held", async () => {
+    for (const pressed of [{ keyIdleSecs: 3 }, { clickIdleSecs: 3 }, { held: true }]) {
+      const t = await working();
+      t.move({ ...still, keyIdleSecs: 0 });
+      await t.session.checkTakeover();
+      expect(t.phase()).toEqual(["paused", true]);
+      t.move({ ...still, ...pressed });
+      await t.session.tryReturn();
+      t.later(3000);
+      await t.session.tryReturn();
+      expect(t.phase()).toEqual(["paused", true]);
+      t.move({ ...still, clickIdleSecs: 4.1, keyIdleSecs: 4.1 });
+      await t.session.tryReturn();
+      expect(t.phase()).toEqual(["running", false]);
+      t.session.stop();
+    }
+  });
+
+  it("a twitch does not count", async () => {
+    const t = await working();
+    t.move({ x: 15, y: 13, keyIdleSecs: 100 });
+    await t.session.checkTakeover();
+    expect(t.phase()).toEqual(["running", false]);
+    t.session.stop();
+  });
+
+  it("a pause of the person and Stop never end by themselves", async () => {
+    const paused = await working();
+    paused.session.pause();
+    paused.later(60_000);
+    await paused.session.tryReturn();
+    expect(paused.phase()).toEqual(["paused", false]);
+    paused.session.stop();
+    paused.later(60_000);
+    await paused.session.tryReturn();
+    expect(paused.phase()).toEqual(["idle", false]);
+    expect(paused.guards).not.toContain("returning");
+
+    // Pressed when Desk has already let go by itself, it means the same.
+    const both = await working();
+    both.move(still);
+    await both.session.checkTakeover();
+    both.session.pause();
+    both.later(60_000);
+    await both.session.tryReturn();
+    expect(both.phase()).toEqual(["paused", false]);
+    both.session.stop();
+  });
+
+  it("a pause pressed at the very moment of the return wins, also in the core", async () => {
+    let let_go = () => {};
+    const guards: string[] = [];
+    const t = await working({
+      guard: async (mode) => {
+        guards.push(mode);
+        if (mode === "returning") await new Promise<void>((r) => (let_go = r));
+      },
+    });
+    t.move(still);
+    await t.session.checkTakeover();
+    await t.session.tryReturn();
+    t.later(5000);
+    const back = t.session.tryReturn();
+    await until(() => guards.at(-1) === "returning");
+    t.session.pause();
+    let_go();
+    await back;
+    expect(t.phase()).toEqual(["paused", false]);
+    expect(guards.at(-1)).toBe("listening");
+    t.session.stop();
+  });
+
+  it("does not come back when the core has been stopped with Esc Esc", async () => {
+    const t = await working({
+      guard: async (mode) => {
+        if (mode === "returning") throw new Error("Zatrzymano.");
+      },
+    });
+    t.move(still);
+    await t.session.checkTakeover();
+    await t.session.tryReturn();
+    t.later(5000);
+    await t.session.tryReturn();
+    expect(t.phase()).toEqual(["paused", false]);
+    expect(t.prompts).toHaveLength(1);
+    t.session.stop();
+  });
+
+  it("a click that met the person's hand is a pause, not a refusal of the Mac", async () => {
+    let tries = 0;
+    const t = setup([reply([click()]), reply([click()]), reply([], true)], {
+      exec: async () => {
+        if (++tries <= 2) throw new LiveTaken("Mysz się poruszyła");
+      },
+    });
+    await t.session.start(free);
+    t.session.say("kliknij");
+    for (const asked of [1, 2]) {
+      await until(() => t.session.getState().yielded);
+      expect(t.prompts).toHaveLength(asked);
+      await t.session.tryReturn();
+      t.later(5000);
+      await t.session.tryReturn();
+    }
+    await until(() => t.session.getState().outcome !== null || t.prompts.length === 3);
+    expect(t.session.getState().stopReason).toBeNull();
+    t.session.stop();
+  });
+
+  it("an answer that was on its way does not run after the return", async () => {
+    let answer = (_: string) => {};
+    let asked = 0;
+    const t = setup([], { ask: () => (asked++ ? new Promise<string>(() => {}) : new Promise<string>((r) => (answer = r))) });
+    await t.session.start(free);
+    t.session.say("zrób");
+    await until(() => asked === 1);
+    await t.session.checkTakeover();
+    t.move(still);
+    await t.session.checkTakeover();
+    await t.session.tryReturn();
+    t.later(5000);
+    await t.session.tryReturn();
+    answer(reply([click()], true));
+    await until(() => asked === 2);
+    expect(t.executed).toEqual([]);
     t.session.stop();
   });
 });

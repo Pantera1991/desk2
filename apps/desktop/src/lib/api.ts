@@ -2651,7 +2651,7 @@ export const api = {
       ? invoke("screen_ground_target", { target, preferLocal })
       : null,
   /** Esc Esc guard: while on, two Escapes within 600 ms emit live://stop. */
-  liveGuard: async (mode: "off" | "listening" | "working"): Promise<void> => {
+  liveGuard: async (mode: "off" | "listening" | "working" | "returning"): Promise<void> => {
     if (isTauriRuntime()) await invoke("live_guard", { mode });
   },
   onLiveStop: async (cb: () => void): Promise<() => void> =>

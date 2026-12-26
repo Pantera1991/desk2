@@ -1,22 +1,31 @@
-// The Ekran na żywo session: capture -> ask the agent -> validate -> (consent) -> execute -> repeat.
+// The Ekran na żywo session: look -> ask the agent -> validate -> (consent) -> execute -> check -> the next step.
+// The agent writes its whole plan at once and Desk carries it out while it is being written; the agent is asked again
+// only when a step did not work, something unexpected came up, or nobody could check the end.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
+import { isBusy, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
 import { parseQuick, type QuickIntent } from "./quickCommands";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
   actionNote,
   buildStepPrompt,
   consentText,
+  isInDisplay,
   type LiveAction,
   type LiveHistoryEntry,
+  LiveReply,
+  type LookItem,
   MAX_SESSION_ACTIONS,
+  middleOf,
   needsConsent,
   oneLine,
-  parseReply,
+  type PlanStep,
+  RestingHands,
   type ScreenLook,
   toPicturePoint,
   tookOver,
   usableLook,
+  wholeLook,
 } from "./screenLive";
 
 export interface LiveTarget {
@@ -48,8 +57,11 @@ export interface LiveRisk {
   seen?: string;
 }
 
-/** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
-export type LiveGuard = "off" | "listening" | "working";
+/**
+ * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "returning": work again
+ * after the person has let go of the mouse; unlike "working" it does not lift a stop.
+ */
+export type LiveGuard = "off" | "listening" | "working" | "returning";
 
 export interface LiveDeps {
   capture(): Promise<ScreenCapture>;
@@ -81,8 +93,11 @@ export interface LiveDeps {
   look?(): Promise<ScreenLook | null>;
   /** Looks for the exact place of the agent's click on the screenshot; null when it finds nothing better. */
   aim?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<{ x: number; y: number } | null>;
-  /** Sends the prompt, with the screenshot unless `imagePath` is null, to the agent chat; resolves with its answer. */
-  ask(prompt: string, imagePath: string | null, shouldProceed?: () => boolean): Promise<string>;
+  /**
+   * Sends the prompt, with the screenshot unless `imagePath` is null, to the agent chat; resolves with its answer.
+   * `heard` gets all of the answer written so far, as often as there is more of it.
+   */
+  ask(prompt: string, imagePath: string | null, shouldProceed?: () => boolean, heard?: (textSoFar: string) => void): Promise<string>;
   /** Stops the agent's running turn. */
   interrupt(): void;
   /**
@@ -93,7 +108,8 @@ export interface LiveDeps {
   /** Calls fn every ms until the returned function is called. */
   every(ms: number, fn: () => void): () => void;
   now(): number;
-  /** Time for the screen to settle after an action. */
+  sleep(ms: number): Promise<void>;
+  /** Time for the screen to settle after an action that nobody could check. */
   settle(): Promise<void>;
   /** Saves a finished session. */
   save(entry: LiveHistoryEntry): void;
@@ -127,12 +143,14 @@ export interface LiveOutcome {
   acted: number;
   /** The last thing Desk asked about was refused. */
   denied: boolean;
-  /** The agent said it had finished; false when it only ran out of ideas. */
+  /** Finished, and seen on the screen to be so; false when the agent only ran out of ideas or nobody knows. */
   done: boolean;
 }
 
 export interface LiveState {
   phase: "idle" | "running" | "paused";
+  /** The pause is Desk's own: the person has the mouse, and Desk goes on once their hands have rested. */
+  yielded: boolean;
   /** What Desk is doing right now; "connecting" is the first question of a session, "thinking" the later ones. */
   status: "idle" | "listening" | "looking" | "connecting" | "thinking" | "acting";
   shot: ScreenCapture | null;
@@ -140,7 +158,7 @@ export interface LiveState {
   labels: { x: number; y: number; text: string }[];
   cursor: { x: number; y: number } | null;
   consent: LiveConsent | null;
-  /** The action running at the moment. */
+  /** The action running at the moment, or the one whose effect Desk is checking. */
   doing: LiveAction | null;
   /** Set while the session waits after a task, until the next one. */
   outcome: LiveOutcome | null;
@@ -159,6 +177,7 @@ const DEFAULT_OPTIONS: LiveOptions = { model: "", ask: true, takeover: true, dra
 
 export const IDLE_STATE: LiveState = {
   phase: "idle",
+  yielded: false,
   status: "idle",
   shot: null,
   labels: [],
@@ -176,7 +195,8 @@ export const IDLE_STATE: LiveState = {
   trusted: false,
 };
 
-const POLL_MS = 400;
+/** How often Desk looks at the person's hands. */
+const POLL_MS = 200;
 /** Consecutive steps without an executed action before the session waits for the person. */
 const MAX_IDLE_STEPS = 4;
 const MAX_BAD_REPLIES = 3;
@@ -188,24 +208,120 @@ const MAX_NAME_CHARS = 80;
 /** How long a yes to a risky step holds. */
 const SURE_MS = 30_000;
 
+/** A look at the window counts as the present one for this long. */
+const FRESH_MS = 250;
+const LOOK_AGAIN_MS = 150;
+/** How long Desk waits for a thing that has a name but is not there yet, and for one that was on the list. */
+const WAIT_NAMED_MS = 3000;
+const WAIT_LISTED_MS = 1000;
+/** How long a new window may take to show what the plan wants from it. */
+const WAIT_WINDOW_MS = 700;
+/** How long the effect of a step may take. */
+const EFFECT_MS = { click: 1500, type: 1000, key: 1200, open: 5000, move: 0, label: 0 };
+/** Before "done" the screen has to show the same thing for this long, and the plan waits for that at most so long. */
+const STILL_MS = 600;
+const CALM_MS = 4500;
+
+const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
+const NEW_WORDS = "Użytkownik powiedział coś nowego. Reszta poprzedniego planu nie została wykonana.";
+const CHANGED = "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+const OTHER_WINDOW = "Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.";
+const UNREADABLE = "Desk nie może teraz odczytać tego okna. Reszta planu nie została wykonana.";
+const UNCHECKED = "Desk nie sprawdził jeszcze, czy zadanie jest skończone. Zobacz to na tym widoku: jeśli tak, odpowiedz bez akcji i ustaw \"done\": true, a jeśli nie, dokończ.";
+
 /** Null when a yes to a risky step still holds; otherwise what the agent is told, and nothing is done. */
 function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
   if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
   if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-  if (now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about) {
-    return "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-  }
-  return null;
+  return now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about ? CHANGED : null;
 }
+
+const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
   a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
 const message = (e: unknown): string => String(e instanceof Error ? e.message : e);
+const percent = (p: { x: number; y: number }, shot: ScreenCapture) => ({ x: (p.x / shot.width) * 100, y: (p.y / shot.height) * 100 });
 
 class Stopped extends Error {}
 
 /** Nothing can be done on the Mac until the person changes something, for example gives a permission. */
 export class LiveBlocked extends Error {}
+
+/** Desk did not click, because the person was moving the mouse at that moment. */
+export class LiveTaken extends Error {}
+
+/** The answer of the agent on its way. */
+class Incoming {
+  ended = false;
+  failure: { error: unknown } | null = null;
+  /** The agent has got the question. */
+  heard = false;
+  /** Desk wants no more of it. */
+  dropped = false;
+  private wakes: (() => void)[] = [];
+  constructor(readonly reply: LiveReply, private readonly began: () => void) {}
+
+  hear = (text: string) => {
+    if (this.ended || this.dropped || !text) return;
+    if (!this.heard) this.began();
+    this.heard = true;
+    this.reply.feed(text);
+    this.nudge();
+  };
+  finish = (text: string) => {
+    if (this.ended) return;
+    if (text) this.heard = true;
+    this.reply.end(text);
+    this.ended = true;
+    this.nudge();
+  };
+  fail = (error: unknown) => {
+    this.ended = true;
+    this.failure = { error };
+    this.nudge();
+  };
+  nudge = () => {
+    for (const wake of this.wakes.splice(0)) wake();
+  };
+  /** Until there is more of it, it ends, or the work is cut short. */
+  more = () => new Promise<void>((r) => void this.wakes.push(r));
+}
+
+/** The front window as Desk last saw it. */
+interface Glance {
+  look: ScreenLook;
+  /** All of the window was read; otherwise only the program and the window are known. */
+  whole: boolean;
+  target: LiveTarget | null;
+  at: number;
+}
+
+/** What one answer of the agent works on. */
+interface View {
+  shot: ScreenCapture;
+  target: LiveTarget | null;
+  /** The list that went to the agent in place of the picture. */
+  asked: ScreenLook | null;
+  /** The list as it is now, and as it was right before the last step. */
+  now: ScreenLook | null;
+  base: ScreenLook | null;
+  at: number;
+  /** The last step was to open an application: another program in front is what it was for. */
+  opened: boolean;
+}
+
+interface Run {
+  executed: number;
+  acted: number;
+  /** Desk has seen the effect of the last step. */
+  verified: boolean;
+  /**
+   * What ended it before the plan did: "cut" by the person or a setting, "view" for the agent to look again, "refused" by
+   * the Mac, "denied" by the person.
+   */
+  stopped: "cut" | "view" | "refused" | "denied" | null;
+}
 
 export class LiveSession {
   private state: LiveState = IDLE_STATE;
@@ -217,10 +333,17 @@ export class LiveSession {
   private wake: (() => void) | null = null;
   private resumeWake: (() => void) | null = null;
   private consentWake: ((v: "allow" | "always" | "deny" | "cancel") => void) | null = null;
+  private streamWake: (() => void) | null = null;
   private trusted = false;
   private epoch = 0;
+  /** What has cut the work short last. */
+  private cutBy: "hands" | "words" = "hands";
   private expected: { x: number; y: number } | null = null;
   private lastActionAt = 0;
+  /** Desk itself moves the pointer or types, or the person has just agreed to it with the mouse in their hand. */
+  private ownHand = false;
+  private resting: RestingHands | null = null;
+  private returning = false;
   private refusals = 0;
   private guarded: LiveGuard = "off";
   private stopPoll: (() => void) | null = null;
@@ -250,6 +373,13 @@ export class LiveSession {
     this.expected = null;
     this.lastActionAt = this.deps.now();
   }
+  /** Nothing that was begun before may happen from now on. */
+  private cut(by: "hands" | "words" = "hands") {
+    this.epoch++;
+    this.cutBy = by;
+    this.consentWake?.("cancel");
+    this.streamWake?.();
+  }
   /** The guard of the work that goes on after a pause. */
   private watched: Promise<void> = Promise.resolve();
   private async watch(mode: LiveGuard): Promise<void> {
@@ -267,7 +397,7 @@ export class LiveSession {
     if (this.active && this.opts.takeover) {
       if (!this.stopPoll) {
         this.handsOff();
-        this.stopPoll = this.deps.every(POLL_MS, () => void this.checkTakeover());
+        this.stopPoll = this.deps.every(POLL_MS, () => void (this.state.yielded ? this.tryReturn() : this.checkTakeover()));
       }
     } else if (this.stopPoll) {
       this.stopPoll();
@@ -281,16 +411,14 @@ export class LiveSession {
     this.opts = { ...this.opts, ...patch };
     if (patch.ask === true) {
       this.trusted = false;
-      if (this.active) {
-        this.epoch++;
-        this.consentWake?.("cancel");
-      }
+      if (this.active) this.cut();
     } else if (patch.ask === false && prevAsk && this.active) {
-      this.epoch++;
-      this.consentWake?.("cancel");
+      this.cut();
     }
     if (patch.takeover !== undefined && this.active) {
       this.syncPoll();
+      // Nobody watches the hands any more, so nobody can tell when to go on.
+      if (!this.opts.takeover && this.state.yielded) this.set({ yielded: false });
     }
     this.set({ options: { ...this.opts }, trusted: this.trusted, ...(patch.ask !== undefined && this.active ? { consent: null, cursor: null } : {}) });
   }
@@ -306,6 +434,7 @@ export class LiveSession {
     this.epoch = 0;
     this.expected = null;
     this.lastActionAt = this.startedAt;
+    this.ownHand = false;
     this.title = "";
     this.log = [];
     this.state = { ...IDLE_STATE, phase: "running", status: "listening", options: { ...this.opts }, trusted: false };
@@ -314,25 +443,25 @@ export class LiveSession {
     void this.loop(id);
   }
 
-  /** What the person said (voice final or typed). */
+  /** What the person said (voice final or typed). New words in the middle of the work end the plan made before them. */
   say(text: string) {
     const t = text.trim();
     if (!t || !this.active) return;
     this.pending = this.pending ? `${this.pending} ${t}` : t;
     if (this.state.status === "listening") this.set({ status: "looking", outcome: null });
+    else if (this.state.phase === "running") this.cut("words");
     this.wake?.();
   }
 
   stop(reason: StopReason = "user") {
     if (!this.active) return;
     this.runId++;
-    this.epoch++;
     this.trusted = false;
     this.stopPoll?.();
     this.stopPoll = null;
     this.wake?.();
     this.resumeWake?.();
-    this.consentWake?.("cancel");
+    this.cut();
     this.deps.interrupt();
     void this.watch("off");
     const s = this.state;
@@ -365,11 +494,17 @@ export class LiveSession {
     this.listeners.forEach((l) => l());
   }
 
+  /** The person's own pause: it lasts until they end it, also when Desk had already let go of the mouse. */
   pause() {
+    if (this.state.yielded) return this.set({ yielded: false });
+    this.halt(false);
+  }
+
+  private halt(yielded: boolean) {
     if (this.state.phase !== "running") return;
-    this.epoch++;
-    this.consentWake?.("cancel");
-    this.set({ phase: "paused", consent: null, cursor: null });
+    this.cut();
+    this.set({ phase: "paused", yielded, consent: null, cursor: null });
+    this.resting = yielded ? new RestingHands(this.deps.now()) : null;
     void this.watch("listening");
   }
 
@@ -377,8 +512,51 @@ export class LiveSession {
     if (this.state.phase !== "paused") return;
     this.handsOff();
     if (this.state.status !== "listening") this.watched = this.watch("working");
-    this.set({ phase: "running" });
+    this.goOn();
+  }
+
+  private goOn() {
+    this.set({ phase: "running", yielded: false });
     this.resumeWake?.();
+  }
+
+  /** One poll while the person has the mouse; public for the timer and the tests. The work starts from a new look. */
+  async tryReturn(): Promise<void> {
+    if (this.returning || !this.state.yielded || this.state.phase !== "paused") return;
+    const id = this.runId;
+    const epoch = this.epoch;
+    const mine = () => this.alive(id) && this.epoch === epoch && this.state.yielded && this.state.phase === "paused";
+    this.returning = true;
+    try {
+      const a = await this.deps.activity();
+      if (!mine() || !this.resting?.rested(a, this.deps.now())) return;
+      // From here on a pause or Stop has to tell the core again, whatever it knew before.
+      this.guarded = "returning";
+      let allowed = true;
+      await this.deps.guard("returning").catch(() => (allowed = false));
+      if (!mine()) {
+        // The person's own pause came first: the core must not be left working. (Stop and "Wznów" have told it already.)
+        if (allowed && this.alive(id) && this.getState().phase === "paused") {
+          this.guarded = "working";
+          await this.watch("listening");
+        }
+        return;
+      }
+      if (!allowed) {
+        // Esc Esc has been pressed, or it cannot be watched: only the person can end this pause.
+        this.guarded = "listening";
+        this.set({ yielded: false });
+        return;
+      }
+      this.guarded = "working";
+      this.watched = Promise.resolve();
+      this.handsOff();
+      this.goOn();
+    } catch {
+      /* no reading: the person still has the mouse */
+    } finally {
+      this.returning = false;
+    }
   }
 
   allow(always = false, frame?: string) {
@@ -406,17 +584,20 @@ export class LiveSession {
    */
   async checkTakeover(expectedEpoch?: number): Promise<boolean> {
     if (this.state.phase !== "running" || !this.opts.takeover || (this.asks("click") && !this.opts.preview)) return false;
-    const waiting = this.state.status === "looking" || this.state.status === "connecting" || this.state.status === "thinking";
-    if (expectedEpoch === undefined && !waiting) return false;
+    const skip = () => expectedEpoch === undefined && (this.state.status === "listening" || this.state.consent !== null || this.ownHand);
+    if (skip()) return false;
     const id = this.runId;
     const epoch = expectedEpoch ?? this.epoch;
     if (this.epoch !== epoch) return true;
+    const acted = this.lastActionAt;
     try {
       const a = await this.deps.activity();
       if (!this.alive(id) || this.state.phase !== "running" || this.epoch !== epoch) return false;
+      // Desk has moved meanwhile, or the person has answered a question: the reading is about something else.
+      if (skip() || this.lastActionAt !== acted) return false;
       if (this.expected === null) this.expected = { x: a.x, y: a.y };
       if (tookOver(this.expected, a, (this.deps.now() - this.lastActionAt) / 1000)) {
-        this.pause();
+        this.halt(true);
         return true;
       }
     } catch {
@@ -473,6 +654,10 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
+  private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null> {
+    return this.deps.risk ? this.deps.risk(action, shot).catch(NOBODY_CAN_TELL) : Promise.resolve(null);
+  }
+
   /**
    * What the core can do by itself. "agent": not such a command, or nothing was done and an agent may try. After a
    * step whose end nobody knows there is no second try.
@@ -489,9 +674,9 @@ export class LiveSession {
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
-    const finish = (say: string) => {
+    const finish = (say: string, done = true) => {
       this.line("Agent", say, "ln-a");
-      this.set({ doing: null, outcome: { ...task, say, done: true } });
+      this.set({ doing: null, ...(!this.pending && { outcome: { ...task, say, done } }) });
       return "done" as const;
     };
     if ("refused" in found) return finish(found.refused);
@@ -513,10 +698,7 @@ export class LiveSession {
         this.set({ shot });
       }
       if (this.opts.preview) {
-        if (shot && plan.asks) {
-          const at = toPicturePoint(plan, shot);
-          this.set({ labels: [{ x: (at.x / shot.width) * 100, y: (at.y / shot.height) * 100, text: plan.label }] });
-        }
+        if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
         this.line("Agent", `Podgląd: ${text}`, "ln-a");
         this.set({ outcome: { ...task, say: "", done: true } });
         return "done";
@@ -525,13 +707,14 @@ export class LiveSession {
         const risk: LiveRisk | null = plan.risk && { kind: plan.risk, label: plan.label, about: "" };
         const verdict = await this.consent(action, shot, { app: plan.app, window: plan.window }, risk);
         if (!this.alive(id)) return "done";
-        if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
-        task.denied = verdict === "deny";
         if (verdict === "deny") {
-          this.set({ outcome: { ...task, done: true } });
+          task.denied = true;
+          if (!this.pending) this.set({ outcome: { ...task, done: true } });
           notes.push(`użytkownik odrzucił: ${text}`);
           return "done";
         }
+        if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
+        task.denied = false;
       }
       if (!(await this.untilRunning(id))) return "done";
       if (!this.current(id, epoch) || (await this.checkTakeover(epoch))) return "interrupted";
@@ -542,6 +725,7 @@ export class LiveSession {
       }
       this.set({ status: "acting", doing: action });
       let report: QuickReport;
+      this.ownHand = true;
       try {
         report = await rules.run(plan.id);
       } catch {
@@ -549,6 +733,8 @@ export class LiveSession {
         if (!this.alive(id)) return "done";
         this.set({ doing: null });
         return this.current(id, epoch) ? "agent" : "interrupted";
+      } finally {
+        if (this.alive(id)) this.ownHand = false;
       }
       if (!this.alive(id)) return "done";
       if (report.state === "ask" && report.plan) {
@@ -567,15 +753,14 @@ export class LiveSession {
       notes.push(note);
       this.log.push(note);
       this.set({ actions: this.state.actions + 1 });
-      return finish(report.text);
+      // Whatever nobody could check has not passed for done.
+      return finish(report.text, report.state === "done");
     }
   }
 
   private consent(
     action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
   ): Promise<"allow" | "always" | "deny" | "cancel"> {
-    // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
-    const marker = action.type === "click" ? { x: (action.x / shot.width) * 100, y: (action.y / shot.height) * 100 } : null;
     this.set({
       consent: {
         action,
@@ -585,7 +770,8 @@ export class LiveSession {
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
       },
-      cursor: marker,
+      // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
+      cursor: action.type === "click" ? percent(action, shot) : null,
     });
     return new Promise((resolve) => {
       this.consentWake = (v) => {
@@ -600,12 +786,23 @@ export class LiveSession {
   private async loop(id: number) {
     let first = true;
     let continuing = false;
+    /** What the agent has not been told yet. */
     let notes: string[] = [];
     let idleSteps = 0;
     let badReplies = 0;
+    let picture = false;
     let task = { say: "", acted: 0, denied: false };
     /** What the person said and the agent has not heard yet. */
     let unsent: string | null = null;
+    /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
+    const goOn = async (): Promise<boolean> => {
+      if (!(await this.untilRunning(id))) return false;
+      const why = this.cutBy === "words" ? NEW_WORDS : TAKEN;
+      if (notes.at(-1) !== why) notes.push(why);
+      // New words make a new task, unless the agent has not heard the beginning of it yet.
+      continuing = !(this.pending && unsent === null);
+      return true;
+    };
     try {
       while (this.alive(id)) {
         const fresh = !continuing;
@@ -618,6 +815,7 @@ export class LiveSession {
           task = { say: "", acted: 0, denied: false };
           this.refusals = 0;
           this.handsOff();
+          if (!(await this.untilRunning(id))) return;
           await this.watch("working");
           if (!this.alive(id)) return;
         } else if (this.pending) {
@@ -638,230 +836,94 @@ export class LiveSession {
           if (!this.alive(id)) return;
           if (ran === "done") continue;
           if (ran === "interrupted") {
-            if (!(await this.untilRunning(id))) return;
-            notes.push("Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu.");
-            continuing = true;
+            if (!(await goOn())) return;
             continue;
           }
         }
 
-        this.set({ status: "looking", labels: [], consent: null });
-        // Read while the screenshot is taken: the list goes to the agent in its place when it says enough.
-        const looking = this.deps.look?.().catch(() => null);
-        const shot = await this.deps.capture();
+        this.set({ status: "looking", labels: [], consent: null, doing: null });
+        const view = await this.view(id, epoch);
         if (!this.alive(id)) return;
-        if (!this.current(id, epoch)) {
-          if (!(await this.untilRunning(id))) return;
-          notes = ["Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu."];
-          continuing = true;
+        if (!view || !this.current(id, epoch)) {
+          if (!(await goOn())) return;
           continue;
         }
-        let shotTarget: LiveTarget | null = shot.targetApp
-          ? { app: shot.targetApp, window: shot.targetWindow ?? "", id: shot.targetId }
-          : null;
-        if (shotTarget === null && this.deps.target) {
-          shotTarget = await this.deps.target().catch(() => null);
+        if (picture) view.asked = null;
+        picture = false;
+
+        let incoming: Incoming;
+        let run: Run;
+        for (;;) {
+          this.set({ shot: view.shot, cursor: null, status: first ? "connecting" : "thinking", steps: this.state.steps + 1 });
+          const sent = notes;
+          notes = [];
+          incoming = this.question(id, epoch, buildStepPrompt({ first, utterance: unsent, notes: sent, look: view.asked ?? undefined }), view);
+          run = await this.carryOut(id, epoch, incoming, view, task, notes);
           if (!this.alive(id)) return;
-          if (!this.current(id, epoch)) {
-            if (!(await this.untilRunning(id))) return;
-            notes = ["Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu."];
-            continuing = true;
-            continue;
+          const askPicture = !run.stopped && !incoming.failure && !run.executed && view.asked !== null && incoming.reply.look;
+          if (incoming.heard) first = false;
+          else notes = [...sent, ...notes];
+          if (!askPicture) {
+            if (incoming.heard) unsent = null;
+            break;
           }
-        }
-        const read = await looking;
-        if (!this.alive(id)) return;
-        let list = read ? usableLook(read, shot) : null;
-        this.set({ shot, cursor: null, status: first ? "connecting" : "thinking" });
-        if (!this.current(id, epoch)) {
-          if (!(await this.untilRunning(id))) return;
-          notes = ["Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu."];
-          continuing = true;
-          continue;
-        }
-
-        const question = () => this.deps.ask(
-          buildStepPrompt({ first, utterance: unsent, notes, look: list ?? undefined }),
-          list ? null : shot.path,
-          () => this.current(id, epoch),
-        );
-        let reply = await question();
-        if (!this.alive(id)) return;
-        this.set({ steps: this.state.steps + 1 });
-        let parsed = parseReply(reply, shot, list?.items);
-        if (list && parsed.look && this.current(id, epoch)) {
           // The same step again, with the picture.
-          first = false;
-          notes = [];
-          list = null;
-          this.set({ status: "thinking" });
-          reply = await question();
-          if (!this.alive(id)) return;
-          this.set({ steps: this.state.steps + 1 });
-          parsed = parseReply(reply, shot);
+          view.asked = null;
         }
-        if (this.current(id, epoch)) {
-          first = false;
-          unsent = null;
-          notes = [];
+        if (run.stopped && !incoming.ended) {
+          incoming.dropped = true;
+          this.deps.interrupt();
         }
-
-        if (!this.current(id, epoch)) {
-          // The person took over or policy changed while the agent was thinking: look again.
-          if (!(await this.untilRunning(id))) return;
-          notes = ["Użytkownik przejął sterowanie i je oddał. Ekran mógł się zmienić, poprzednia odpowiedź została odrzucona."];
-          continuing = true;
+        if (run.stopped === "cut") {
+          this.set({ doing: null });
+          if (!(await goOn())) return;
           continue;
         }
+        if (incoming.failure && !run.stopped) throw incoming.failure.error;
 
-        if (parsed.error) {
+        const { reply } = incoming;
+        if (!run.stopped && reply.error) {
           if (++badReplies > MAX_BAD_REPLIES) throw new Error("Agent odpowiada w złym formacie (oczekiwany JSON).");
-          notes = [`Odpowiedź nie była poprawnym obiektem JSON (${parsed.error}). Odpowiedz samym obiektem JSON z polami say, actions, done.`];
+          notes.push(`Odpowiedź nie była poprawnym obiektem JSON (${reply.error}). Odpowiedz samym obiektem JSON z polami actions, done, say.`);
+          this.set({ doing: null });
           continuing = true;
           continue;
         }
         badReplies = 0;
-        this.line("Agent", parsed.say, "ln-a");
-        if (parsed.say) task.say = parsed.say;
-        notes.push(...parsed.rejected.map((r) => `odrzucono: ${r}`));
+        if (!run.stopped) notes.push(...reply.rejected.map((r) => `odrzucono: ${r}`));
+        // Asked for with a picture already there, it means that the screen is not ready: a moment later there is a new one.
+        if (reply.look && !run.stopped) notes.push("Oto nowy widok ekranu.");
+        picture = reply.look;
 
-        let executed = 0;
-        let refused = false;
-        let interrupted = false;
-        let needRecapture = false;
-        for (let idx = 0; idx < parsed.actions.length; idx++) {
-          let action = parsed.actions[idx];
+        let done = false;
+        if (!run.stopped && reply.done) {
+          // Nothing was touched after the look on which the agent says so, or Desk sees it for itself.
+          const open = !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
-            interrupted = true;
-            break;
+            this.set({ doing: null });
+            if (!(await goOn())) return;
+            continue;
           }
-          if (this.state.actions >= MAX_SESSION_ACTIONS) {
-            this.fail(id, "limit");
-            return;
-          }
-          // A click from the list is already in the middle of its control.
-          if (action.type === "click" && !list && this.deps.aim) {
-            // Before the question, so the person sees and agrees to the very place that gets the click.
-            const place = await this.deps.aim(action, shot).catch(() => null);
-            if (!this.alive(id)) return;
-            if (!this.current(id, epoch)) {
-              interrupted = true;
-              break;
-            }
-            if (place) action = { ...action, ...place };
-          }
-          // What may send, publish, buy or delete is asked about in every mode.
-          let risk: LiveRisk | null = null;
-          if (needsConsent(action) && action.type !== "open" && !this.opts.preview && this.deps.risk) {
-            risk = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
-            if (!this.alive(id)) return;
-            if (!this.current(id, epoch)) {
-              interrupted = true;
-              break;
-            }
-          }
-          const asked = risk !== null || (needsConsent(action) && this.asks(action.type));
-          const agreed = asked ? await this.receiver(action, shot, shotTarget) : null;
-          if (!this.alive(id)) return;
-          if (!this.current(id, epoch)) {
-            interrupted = true;
-            break;
-          }
-          const askedAt = this.deps.now();
-          if (asked) {
-            const verdict = await this.consent(action, shot, agreed, risk);
-            if (!this.alive(id)) return;
-            if (!this.current(id, epoch) || verdict === "cancel") {
-              interrupted = true;
-              break;
-            }
-            task.denied = verdict === "deny";
-            if (verdict === "deny") {
-              notes.push(`użytkownik odrzucił: ${consentText(action)}`);
-              break;
-            }
-          }
-          if (!(await this.untilRunning(id))) return;
-          if (!this.current(id, epoch)) {
-            interrupted = true;
-            break;
-          }
-          if (await this.checkTakeover(epoch)) {
-            interrupted = true;
-            break;
-          }
-          if (!this.alive(id)) return;
-          if (!this.current(id, epoch)) {
-            interrupted = true;
-            break;
-          }
-          if (needsConsent(action) && action.type !== "open") {
-            const front = shotTarget && this.deps.target ? await this.deps.target().catch(() => null) : shotTarget;
-            const gets = asked ? await this.receiver(action, shot, agreed) : agreed;
-            if (!this.alive(id)) return;
-            if (!this.current(id, epoch)) {
-              interrupted = true;
-              break;
-            }
-            if (!sameTarget(shotTarget, front) || !sameTarget(agreed, gets)) {
-              notes.push("Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.");
-              needRecapture = true;
-              break;
-            }
-            // The question was about the window as it was, and was answered at some time. What looked ordinary then
-            // may be risky now.
-            if (asked && this.deps.risk) {
-              const now = await this.deps.risk(action, shot).catch((): LiveRisk => ({ kind: "unnamed", label: "", about: "" }));
-              if (!this.alive(id)) return;
-              if (!this.current(id, epoch)) {
-                interrupted = true;
-                break;
-              }
-              const why = risk
-                ? spoiled(risk, now, this.deps.now() - askedAt)
-                : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-              if (why) {
-                notes.push(why);
-                needRecapture = true;
-                break;
-              }
-            }
-          }
-          const result = await this.perform(id, epoch, action, shot, agreed, notes);
-          if (!this.alive(id)) return;
-          this.set({ doing: null });
-          if (result === "interrupted") {
-            interrupted = true;
-            break;
-          }
-          if (result === "refused") {
-            refused = true;
-            break;
-          }
-          if (result === "shown") continue;
-          executed++;
-          if (needsConsent(action)) task.acted++;
-          if (needsConsent(action) && idx < parsed.actions.length - 1) {
-            notes.push("Wykonano akcję mogącą zmienić ekran. Przed kolejną wykonuję nowy zrzut.");
-            needRecapture = true;
-            break;
-          }
+          if (open) notes.push(open);
+          done = open === null;
         }
-        if (needRecapture && !interrupted && this.opts.takeover) {
-          if (await this.checkTakeover(epoch)) interrupted = true;
-          if (!this.alive(id)) return;
-          if (!this.current(id, epoch)) interrupted = true;
+        this.set({ doing: null });
+        // Words about how it went count only when it went so.
+        if (!reply.saidFirst && !run.stopped && !reply.spoiled && (done || !reply.done)) this.hearWords(reply.say, task);
+
+        // The hand that moved right after the last step is noticed before the next question, not after it.
+        if (run.acted && !done && ((await this.checkTakeover(epoch)) || !this.current(id, epoch))) {
+          if (!this.alive(id) || !(await goOn())) return;
+          continue;
         }
-        if (interrupted) {
-          if (!(await this.untilRunning(id))) return;
-          notes.push("Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu.");
-        }
-        idleSteps = executed ? 0 : idleSteps + 1;
-        continuing = (needRecapture || interrupted || refused || (!parsed.done && notes.length + executed > 0)) && idleSteps < MAX_IDLE_STEPS;
+
+        idleSteps = run.executed ? 0 : idleSteps + 1;
+        const refusedByPerson = run.stopped === "denied" && reply.done;
+        continuing = !done && !refusedByPerson && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
         // Something new said in the meantime replaces the task: it goes on without an ending.
-        if (!continuing && !this.pending) this.set({ outcome: { ...task, done: parsed.done } });
-        if (continuing && executed && this.current(id, epoch)) await this.deps.settle();
+        if (!continuing && !this.pending) this.set({ outcome: { ...task, done: done || refusedByPerson } });
+        if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {
       if (e instanceof Stopped || !this.alive(id)) return;
@@ -876,6 +938,315 @@ export class LiveSession {
     this.stop(reason);
   }
 
+  private hearWords(say: string, task: { say: string }) {
+    this.line("Agent", say, "ln-a");
+    if (say) task.say = say;
+  }
+
+  /** The picture and the list of the front window, taken at the same time; null when the work was cut short. */
+  private async view(id: number, epoch: number): Promise<View | null> {
+    // Read while the screenshot is taken: the list goes to the agent in its place when it says enough.
+    const looking = this.deps.look?.().catch(() => null);
+    const shot = await this.deps.capture();
+    if (!this.current(id, epoch)) return null;
+    const target = shot.targetApp
+      ? { app: shot.targetApp, window: shot.targetWindow ?? "", id: shot.targetId }
+      : ((await this.deps.target?.().catch(() => null)) ?? null);
+    const read = (await looking) ?? null;
+    const asked = read && usableLook(read, shot);
+    return { shot, target, asked, now: asked, base: asked, at: this.deps.now(), opened: false };
+  }
+
+  private ahead: { at: number; glance: Promise<Glance | null> } | null = null;
+  private question(id: number, epoch: number, prompt: string, view: View): Incoming {
+    const list = view.asked;
+    this.ahead = null;
+    const incoming = new Incoming(new LiveReply(view.shot, list?.items), () => {
+      // The first step will want to know what is there now: this look is ready when the step is.
+      if (list && this.current(id, epoch)) this.ahead = { at: this.deps.now(), glance: this.glance(view.shot) };
+    });
+    this.streamWake = incoming.nudge;
+    void this.deps
+      .ask(prompt, list ? null : view.shot.path, () => this.current(id, epoch) && !incoming.dropped, incoming.hear)
+      .then(incoming.finish, incoming.fail);
+    return incoming;
+  }
+
+  /** The front window as it is now; null when it changed under the look or could not be read. */
+  private async glance(shot: ScreenCapture): Promise<Glance | null> {
+    const front = () => (this.deps.target ? this.deps.target().catch(() => null) : Promise.resolve(null));
+    const before = await front();
+    const look = (await this.deps.look?.().catch(() => null)) ?? null;
+    const target = await front();
+    if (!look || !sameTarget(before, target)) return null;
+    const whole = wholeLook(look, shot);
+    return { look: whole ?? { ...look, items: [] }, whole: whole !== null, target, at: this.deps.now() };
+  }
+
+  /** Whether the plan goes on, and why not. */
+  private async find(
+    id: number, epoch: number, step: PlanStep, view: View, asked: ScreenLook, base: ScreenLook,
+  ): Promise<{ item: LookItem | null } | { why: string } | "cut"> {
+    const began = this.deps.now();
+    const placed = step.named !== undefined || step.item !== undefined;
+    const wait = step.named ? WAIT_NAMED_MS : WAIT_LISTED_MS;
+    let strangerSince: number | null = null;
+    // Also what the last step has brought up is looked at with this step in mind.
+    let known = view.now !== null && !view.opened && this.deps.now() - view.at <= FRESH_MS && !surprise(base, view.now, false, step, asked);
+    const found = (item: LookItem | null) => {
+      view.base = view.now;
+      return { item };
+    };
+    for (;;) {
+      let why: string | null = null;
+      if (!known) {
+        const ahead = this.ahead;
+        this.ahead = null;
+        const waited = this.deps.now() - began;
+        let glance: Glance | null;
+        if (view.opened) {
+          // Another program may be on another display: the picture is taken anew too, for the places on it.
+          const next = await this.view(id, epoch);
+          if (!next || !this.current(id, epoch)) return "cut";
+          glance = next.asked && { look: next.asked, whole: true, target: next.target, at: next.at };
+          if (glance) {
+            view.shot = next.shot;
+            this.set({ shot: next.shot });
+          }
+        } else {
+          glance = await (ahead && this.deps.now() - ahead.at <= FRESH_MS * 2 ? ahead.glance : this.glance(view.shot));
+          if (!this.current(id, epoch)) return "cut";
+        }
+        if (glance) {
+          const came = surprise(base, glance.look, view.opened, step, asked);
+          if (came?.sure) return came;
+          if (came) {
+            strangerSince ??= this.deps.now();
+            if (this.deps.now() - strangerSince >= WAIT_WINDOW_MS) return came;
+            why = came.why;
+          } else if (glance.whole) {
+            view.now = glance.look;
+            view.at = glance.at;
+            view.target = glance.target ?? view.target;
+            known = true;
+          }
+        }
+        if (!known) {
+          if (waited >= WAIT_NAMED_MS) return { why: why ?? UNREADABLE };
+          await this.deps.sleep(LOOK_AGAIN_MS);
+          if (!this.current(id, epoch)) return "cut";
+          continue;
+        }
+        view.opened = false;
+      }
+      if (!placed) return found(null);
+      const place = locate(step, view.now!, asked);
+      if (typeof place === "object") return found(place);
+      if (place === "many" || this.deps.now() - began >= wait) return { why: `${lost(step, place)} Reszta planu nie została wykonana.` };
+      known = false;
+      await this.deps.sleep(LOOK_AGAIN_MS);
+      if (!this.current(id, epoch)) return "cut";
+    }
+  }
+
+  /** Looks until the effect of the step shows; otherwise what the agent is told. */
+  private async verify(id: number, epoch: number, action: LiveAction, item: LookItem | null, before: ScreenLook, view: View, asked: ScreenLook): Promise<null | string | "cut"> {
+    const began = this.deps.now();
+    for (;;) {
+      const glance = await this.glance(view.shot);
+      if (!this.current(id, epoch)) return "cut";
+      if (glance) {
+        const opened = action.type === "open";
+        const came = surprise(before, glance.look, opened, null, asked);
+        if (came?.sure) return `${came.why} Reszta planu nie została wykonana.`;
+        if ((glance.whole || opened) && worked(action, before, glance.look, item)) {
+          view.now = glance.look;
+          view.at = glance.at;
+          view.target = glance.target ?? view.target;
+          view.opened = opened;
+          return null;
+        }
+      }
+      if (this.deps.now() - began >= EFFECT_MS[action.type]) {
+        return glance ? "Po tej akcji nic się nie zmieniło na ekranie, więc mogła nie zadziałać. Reszta planu nie została wykonana." : UNREADABLE;
+      }
+      await this.deps.sleep(LOOK_AGAIN_MS);
+      if (!this.current(id, epoch)) return "cut";
+    }
+  }
+
+  /** Waits until the screen rests after the last step. Null when nothing speaks against "done". */
+  private async calm(id: number, epoch: number, view: View): Promise<string | null> {
+    const began = this.deps.now();
+    const base = view.base!;
+    let look = view.now!;
+    let since = view.at;
+    for (;;) {
+      const came = surprise(base, look, view.opened, null, view.asked!);
+      if (came) return came.why;
+      const now = this.deps.now();
+      if (now - since >= STILL_MS && !isBusy(base, look)) return null;
+      if (now - began >= CALM_MS) return UNCHECKED;
+      await this.deps.sleep(LOOK_AGAIN_MS);
+      if (!this.current(id, epoch)) return null;
+      const glance = await this.glance(view.shot);
+      if (!this.current(id, epoch)) return null;
+      if (!glance?.whole) {
+        since = this.deps.now();
+        continue;
+      }
+      if (print(glance.look) !== print(look)) since = glance.at;
+      look = glance.look;
+    }
+  }
+
+  /**
+   * Carries out the steps of an answer, each as soon as it is whole. Every one passes the same checks right before it
+   * runs, whenever it was written.
+   */
+  private async carryOut(id: number, epoch: number, incoming: Incoming, view: View, task: { say: string; acted: number; denied: boolean }, notes: string[]): Promise<Run> {
+    const { reply } = incoming;
+    const { asked } = view;
+    const run: Run = { executed: 0, acted: 0, verified: false, stopped: null };
+    const end = (stopped: Run["stopped"], why?: string): Run => {
+      if (why) notes.push(why);
+      run.stopped = stopped;
+      return run;
+    };
+    const here = () => this.current(id, epoch);
+    /** The picture has been used up: a step has run since, or a question with this picture has been answered. */
+    let oldShot = false;
+    let spoke = false;
+    for (let idx = 0; ; idx++) {
+      while (here() && !incoming.ended && !reply.spoiled && reply.steps.length <= idx) await incoming.more();
+      if (!here()) return end("cut");
+      if (!spoke && reply.saidFirst && !reply.spoiled) {
+        spoke = true;
+        this.hearWords(reply.say, task);
+      }
+      if (incoming.failure || reply.spoiled || reply.look || idx >= reply.steps.length) return run;
+      const step = reply.steps[idx];
+      let { action } = step;
+      let item: LookItem | null = null;
+      if (run.acted && !asked) return end("view", "Wykonano akcję mogącą zmienić ekran. Przed kolejną wykonuję nowy zrzut.");
+      if (this.state.actions >= MAX_SESSION_ACTIONS) {
+        this.fail(id, "limit");
+        return end("cut");
+      }
+      if (asked && this.opts.preview) {
+        // Nothing runs, so what the plan only expects never comes.
+        const place = step.named || step.item ? locate(step, asked, asked) : null;
+        if (typeof place === "string") {
+          notes.push(`podgląd: ${nameOf(step)} pojawiłby się dopiero po poprzednich akcjach`);
+          continue;
+        }
+        item = place;
+      } else if (asked) {
+        const found = await this.find(id, epoch, step, view, asked, view.base ?? asked);
+        if (!here() || found === "cut") return end("cut");
+        if ("why" in found) return end("view", found.why);
+        item = found.item;
+        // Something has changed since the picture was taken, for example while the agent was thinking.
+        oldShot ||= print(view.now!) !== print(asked);
+      }
+      const put = () => {
+        if (!item || !("x" in action)) return true;
+        const middle = middleOf(item);
+        action = { ...action, ...toPicturePoint(middle, view.shot) };
+        return isInDisplay(middle, view.shot);
+      };
+      if (!put()) return end("view", lost(step, "none"));
+      // A click from the list is already in the middle of its control.
+      if (action.type === "click" && !asked && this.deps.aim) {
+        // Before the question, so the person sees and agrees to the very place that gets the click.
+        const place = await this.deps.aim(action, view.shot).catch(() => null);
+        if (!here()) return end("cut");
+        if (place) action = { ...action, ...place };
+      }
+      const touches = needsConsent(action);
+      const judged = touches && action.type !== "open";
+      // What may send, publish, buy or delete is asked about in every mode.
+      const risk = judged && !this.opts.preview ? await this.riskOf(action, view.shot) : null;
+      if (!here()) return end("cut");
+      const consents = risk !== null || (touches && this.asks(action.type));
+      if (consents && oldShot) {
+        // The person sees the place on a picture of the screen as it is, and answers for that picture.
+        const shot = await this.deps.capture();
+        if (!here()) return end("cut");
+        view.shot = shot;
+        this.set({ shot });
+        if (!put()) return end("view", lost(step, "none"));
+      }
+      const agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
+      if (!here()) return end("cut");
+      const askedAt = this.deps.now();
+      if (consents) {
+        oldShot = true;
+        const verdict = await this.consent(action, view.shot, agreed, risk);
+        if (!this.alive(id)) return end("cut");
+        if (verdict === "deny") {
+          task.denied = true;
+          return end(here() ? "denied" : "cut", `użytkownik odrzucił: ${consentText(action)}`);
+        }
+        if (!here() || verdict === "cancel") return end("cut");
+        task.denied = false;
+        // The hand that has pressed "Zezwól" still holds the mouse.
+        this.ownHand = true;
+      }
+      try {
+        if (consents && asked && action.type !== "open") {
+          const glance = await this.glance(view.shot);
+          if (!here()) return end("cut");
+          if (!glance?.whole) return end("view", CHANGED);
+          const came = surprise(view.now!, glance.look, false, step, asked);
+          const place = item && locate(step, glance.look, asked);
+          const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
+          if (came || moved) return end("view", came ? `${came.why} Nic nie wykonano.` : CHANGED);
+          view.now = glance.look;
+          view.at = glance.at;
+        }
+        if (consents) this.handsOff();
+        if (await this.checkTakeover(epoch)) return end("cut");
+        if (!here()) return end("cut");
+        if (judged) {
+          const front = view.target && this.deps.target ? await this.deps.target().catch(() => null) : view.target;
+          const gets = consents ? await this.receiver(action, view.shot, agreed) : agreed;
+          if (!here()) return end("cut");
+          if (!sameTarget(view.target, front) || !sameTarget(agreed, gets)) return end("view", OTHER_WINDOW);
+          // The question was about the window as it was, and was answered at some time. What looked ordinary then
+          // may be risky now.
+          if (consents && this.deps.risk) {
+            const now = await this.riskOf(action, view.shot);
+            if (!here()) return end("cut");
+            const why = risk
+              ? spoiled(risk, now, this.deps.now() - askedAt)
+              : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
+            if (why) return end("view", why);
+          }
+        }
+        const before = view.now;
+        const result = await this.perform(id, epoch, action, view.shot, agreed, notes);
+        if (result === "interrupted") return end("cut");
+        if (result === "refused") return end("refused");
+        if (result === "shown") continue;
+        run.executed++;
+        if (!touches) continue;
+        run.acted++;
+        task.acted++;
+        oldShot = true;
+        run.verified = false;
+        this.ownHand = false;
+        if (!asked || !before) continue;
+        const failed = await this.verify(id, epoch, action, item, before, view, asked);
+        if (!here() || failed === "cut") return end("cut");
+        if (failed) return end("view", failed);
+        run.verified = !isSilent(action);
+      } finally {
+        if (this.alive(id)) this.ownHand = false;
+      }
+    }
+  }
+
   /**
    * "interrupted": paused or superseded before the action was complete. "refused": the Mac did not run it.
    * "shown": the preview, nothing was run.
@@ -883,59 +1254,52 @@ export class LiveSession {
   private async perform(
     id: number, epoch: number, action: LiveAction, shot: ScreenCapture, agreed: LiveTarget | null, notes: string[],
   ): Promise<"done" | "interrupted" | "refused" | "shown"> {
-    const pct = (p: { x: number; y: number }) => ({ x: (p.x / shot.width) * 100, y: (p.y / shot.height) * 100 });
     if (!this.alive(id)) throw new Stopped();
     if (!this.current(id, epoch)) return "interrupted";
     this.set({ status: "acting", doing: action });
     if (this.opts.preview && needsConsent(action)) {
-      if (action.type === "click") this.set({ labels: [...this.state.labels, { ...pct(action), text: action.why || "Tutaj" }] });
+      if (action.type === "click") this.set({ labels: [...this.state.labels, { ...percent(action, shot), text: action.why || "Tutaj" }] });
       notes.push(`podgląd: nie wykonano, tylko pokazano: ${consentText(action)}`);
       return "shown";
     }
+    let stillCurrent = true;
     if (action.type === "label") {
-      if (this.opts.draw) this.set({ labels: [...this.state.labels, { ...pct(action), text: action.text }] });
+      if (this.opts.draw) this.set({ labels: [...this.state.labels, { ...percent(action, shot), text: action.text }] });
       else notes.push(`podpis pominięty (rysowanie wyłączone): „${action.text}”`);
     } else {
-      // The last look before touching the Mac: nothing runs once stopped, paused, or superseded.
-      if (!this.alive(id)) throw new Stopped();
-      if (!this.current(id, epoch)) return "interrupted";
+      this.ownHand = true;
       try {
         await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
       } catch (e) {
         if (!this.alive(id)) throw new Stopped();
+        this.ownHand = false;
         if (!this.current(id, epoch)) return "interrupted";
-        if (e instanceof LiveBlocked || ++this.refusals >= MAX_REFUSALS) throw e;
+        const taken = e instanceof LiveTaken;
+        if (e instanceof LiveBlocked || (!taken && ++this.refusals >= MAX_REFUSALS)) throw e;
         notes.push(`nie wykonano: ${consentText(action)} (${message(e)})`);
-        return "refused";
+        if (!taken || !this.opts.takeover) return "refused";
+        this.halt(true);
+        return "interrupted";
       }
       this.refusals = 0;
       // Stop + Start while the action was running: this run is over, it must not write into the new session.
       if (!this.alive(id)) throw new Stopped();
-      const stillCurrent = this.current(id, epoch);
-      if (stillCurrent && (action.type === "click" || action.type === "move")) {
-        this.set({ cursor: pct(action) });
-      }
+      stillCurrent = this.current(id, epoch);
       if (stillCurrent) {
-        try {
-          const a = await this.deps.activity();
-          if (!this.alive(id)) throw new Stopped();
-          if (this.current(id, epoch)) {
-            this.expected = { x: a.x, y: a.y };
-            this.lastActionAt = this.deps.now();
-          }
-        } catch (e) {
-          if (e instanceof Stopped) throw e;
-          if (this.current(id, epoch)) this.expected = null;
+        if (action.type === "click" || action.type === "move") this.set({ cursor: percent(action, shot) });
+        const a = await this.deps.activity().catch(() => null);
+        if (!this.alive(id)) throw new Stopped();
+        stillCurrent = this.current(id, epoch);
+        if (stillCurrent) {
+          this.expected = a && { x: a.x, y: a.y };
+          this.lastActionAt = this.deps.now();
         }
       }
-      notes.push(actionNote(action));
-      this.log.push(actionNote(action));
-      this.set({ actions: this.state.actions + 1 });
-      return stillCurrent ? "done" : "interrupted";
+      this.ownHand = false;
     }
     notes.push(actionNote(action));
     this.log.push(actionNote(action));
     this.set({ actions: this.state.actions + 1 });
-    return "done";
+    return stillCurrent ? "done" : "interrupted";
   }
 }
