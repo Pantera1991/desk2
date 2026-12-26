@@ -13,6 +13,8 @@ Options: `--only <regular expression>`, `--full` (12 combinations instead of 6),
 
 `screens:diff` prints a short list and writes `index.html` with before, after and the difference. The list names a cut-out picture for every change, so an agent can open only those. The same change on many screens is described once. Exit codes: `0` nothing changed, `1` something changed, `2` the check did not succeed.
 
+One pass is 300 states and 1800 pictures. It took 74 s on a free machine with 8 slow cores, and 90 to 110 s on a Mac that other programs kept busy; on a Mac that is fully busy it can take ten minutes. A commit is photographed once, later comparisons use the kept pictures.
+
 You need Google Chrome. The tool starts it without a window and with an empty profile of its own.
 
 ## What it covers
@@ -52,5 +54,5 @@ After a change to the tool itself run `pnpm --filter @desk2/desktop screens:test
 
 - Anything that the browser preview leaves out, because it needs the real application: the status bar and its panels (background work, temperature, heavy work), the external disk, the update window, native windows (the quick bar, marks on the screen) and the web pages in the browser panel.
 - Movement: animations are off, so only the state after them is checked.
-- WebKit. Desk on macOS draws with WebKit, the tool with Chrome. `--browser webkit` works after `pnpm --filter @desk2/desktop exec playwright-core install webkit` (about 320 MB).
+- WebKit. Desk on macOS draws with WebKit, the tool with Chrome. `--browser webkit` works after `pnpm --filter @desk2/desktop exec playwright-core install webkit` (about 320 MB). It takes about three times as long, so keep it for a look before a release, not for every change.
 - The phone app.
