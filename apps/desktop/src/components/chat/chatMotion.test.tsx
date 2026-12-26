@@ -3,14 +3,21 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileChange, ProofView } from "@desk2/protocol";
+import { DcView } from "@/dc/logic";
 import { answerParts } from "@/lib/answerParts";
 import { api } from "@/lib/api";
-import type { Block, ToolBlock } from "@/lib/chatModel";
+import { emptyChat, type Block, type ToolBlock } from "@/lib/chatModel";
+import type { Thread } from "@/lib/chatStore";
+import { MessageQueue, type QueuedMessage } from "@/lib/messageQueue";
 import { registerVisibleChat } from "@/lib/visibleChats";
 import { setPrefs } from "@/state/prefs";
 import { ProofCard } from "@/components/ProofCard";
-import { AnswerParts } from "./AnswerParts";
+import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
+import { Component as ChatLogic, type ChatPaneProps } from "./chat.logic";
+import chatTpl from "./chat.tpl.html?raw";
 import { Counts } from "./DiffLines";
+import { QuestionBar } from "./QuestionBar";
+import { QueueBar } from "./QueueBar";
 import { advanceStreamSplit, EMPTY_STREAM_STATE, RichMarkdown, streamTextLength } from "./RichMarkdown";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -358,5 +365,216 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     expect(host.querySelector(".cx-out")).toBe(outEl);
     expect(host.querySelector(".cx-card")).toBe(cardEl);
     expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("handles ProofCard transitioning from null (loading) to a populated ProofView without hook-order errors", async () => {
+    vi.spyOn(api, "proofView").mockResolvedValue(null as unknown as ProofView);
+    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
+    const codeState = { head: "abc", dirty: false, fingerprint: "abc", label: "main" };
+    const populated: ProofView = {
+      projectRoot: "/p",
+      cwd: "/p",
+      codeState,
+      discovered: [],
+      confirmed: [],
+      scriptChanges: {},
+      needsConfirmation: false,
+      overall: "passed",
+      stale: false,
+      run: {
+        runId: "r-new",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState,
+        startedAtMs: Date.now() - 500,
+        finishedAtMs: Date.now() - 100,
+        checks: [],
+      },
+      testAudit: { baseRef: null, warnings: [] },
+    };
+    // First render returns null (no data yet), second render gets a ProofView: hook count must remain constant.
+    await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={null} />));
+    expect(host.querySelector(".dw")).toBeNull();
+    await act(async () => root.render(<ProofCard cwd="/p" inChat initialView={populated} />));
+    expect(host.querySelector(".dw")).not.toBeNull();
+    expect(host.querySelector(".dw")?.classList.contains("dw-enter")).toBe(true);
+  });
+
+  it("animates only locally sent messages, handles first-frame approval with focus recovery, and keeps one shimmer across AnswerParts + WorkStatusLine", async () => {
+    const makeThread = (turns: Thread["chat"]["turns"], extra: Partial<Thread["chat"]> = {}): Thread => ({
+      meta: {
+        id: "t-partb",
+        title: "Cennik",
+        cwd: "/p",
+        projectPath: "/p",
+        projectName: "Piekarnia",
+        modelIdx: 0,
+        effort: 2,
+        perm: "ask",
+        tile: null,
+        started: true,
+        createdAt: 1000,
+        mirror: false,
+      },
+      chat: { ...emptyChat(), turns, ...extra },
+    });
+
+    const answerSpy = vi.fn();
+    let thread = makeThread([
+      { id: "u-old", role: "user", text: "Stara wiadomość", attachments: [], at: 1000 },
+      { id: "a-old", role: "agent", blocks: [{ kind: "text", text: "Stara odpowiedź" }], at: 1100, endedAt: 1200, running: false, interrupted: false, error: null },
+    ]);
+
+    const sendSpy = vi.fn((text: string) => {
+      thread = makeThread([
+        ...thread.chat.turns,
+        { id: "u-local", role: "user", text, attachments: [], at: 2000 },
+      ]);
+    });
+
+    const makeProps = (): ChatPaneProps => ({
+      thread,
+      files: [],
+      skills: [],
+      mcp: [],
+      projects: [],
+      cleanDir: "/tmp",
+      branch: "main",
+      tile: false,
+      tr,
+      lang: "pl",
+      toast: vi.fn(),
+      actions: {
+        send: sendSpy,
+        interrupt: vi.fn(),
+        answer: answerSpy,
+        configure: vi.fn(() => true),
+        setFolder: vi.fn(),
+        pickFiles: vi.fn(async () => []),
+        openFolder: vi.fn(),
+        workflow: vi.fn(),
+      },
+    });
+
+    const renderPane = () =>
+      act(async () => {
+        root.render(
+          <div className="dc-talk">
+            <div className="chat-appearance">
+              <DcView template={chatTpl} logic={ChatLogic} props={makeProps()} />
+            </div>
+          </div>,
+        );
+      });
+
+    // 1. Old conversation opens with zero send animations.
+    await renderPane();
+    expect(host.querySelectorAll(".user-turn.is-sent")).toHaveLength(0);
+
+    // 2. Typing and sending locally marks ONLY the locally sent bubble with `.is-sent`.
+    const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Nowa lokalna");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sendBtn = host.querySelector<HTMLButtonElement>("button.send")!;
+    await act(async () => sendBtn.click());
+    await renderPane();
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    const sentBubbles = [...host.querySelectorAll(".user-turn.is-sent")];
+    expect(sentBubbles).toHaveLength(1);
+    expect(sentBubbles[0]?.textContent).toContain("Nowa lokalna");
+
+    // 3. A message arriving from outside (e.g. phone/other session) does NOT get `.is-sent`.
+    thread = makeThread([
+      ...thread.chat.turns,
+      { id: "u-phone", role: "user", text: "Z telefonu", attachments: [], at: 3000 },
+    ]);
+    await renderPane();
+    expect(host.querySelectorAll(".user-turn.is-sent")).toHaveLength(1);
+
+    // 4. Approval bar enters and its button works on frame 1, collapsing to 1 line and returning focus to composer.
+    thread = makeThread(
+      [
+        ...thread.chat.turns,
+        { id: "a-live", role: "agent", blocks: [{ kind: "tool", id: "tool-1", name: "Bash", input: '{"command":"ls"}', status: "running" }], at: 3100, endedAt: null, running: true, interrupted: false, error: null },
+      ],
+      { busy: true, pending: { id: "perm-1", tool: "Bash", summary: "ls" } },
+    );
+    await renderPane();
+    const approveBar = host.querySelector(".approve-bar");
+    expect(approveBar?.classList.contains("is-enter")).toBe(true);
+    const allowBtn = approveBar!.querySelector<HTMLButtonElement>("button.allow")!;
+    allowBtn.focus();
+    await act(async () => allowBtn.click());
+    expect(answerSpy).toHaveBeenCalledWith("perm-1", true, false);
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+
+    // Once pending clears, the 1-line confirmation row is rendered.
+    thread = makeThread(thread.chat.turns, { busy: true, pending: null });
+    await renderPane();
+    expect(host.querySelector(".approve-bar")).toBeNull();
+    expect(host.querySelector(".approve-done")).not.toBeNull();
+
+    // 5. At most one active shimmer across AnswerParts + WorkStatusLine.
+    const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];
+    expect(hasActivePartShimmer(runningToolBlocks, "normal", true)).toBe(true);
+    await act(async () =>
+      root.render(
+        <div>
+          <AnswerParts chatId="c-shimmer" turnId="t1" blocks={runningToolBlocks} view="normal" root="/p" running />
+          <WorkStatusLine chatId="c-shimmer" agent="claude" avatarState="thinking" running label="Pracuje" elapsedMs={5000} showElapsed allowShimmer={!hasActivePartShimmer(runningToolBlocks, "normal", true)} />
+        </div>,
+      ),
+    );
+    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(1);
+  });
+
+  it("answers QuestionBar on the first frame without waiting and restores focus on reject, and animates only newly added QueueBar items", async () => {
+    const onAnswer = vi.fn(async () => true);
+    const onReject = vi.fn();
+    await act(async () =>
+      root.render(
+        <div className="composer-wrap">
+          <QuestionBar
+            threadId="q-frame1"
+            pending={{ id: "ask-1", tool: "AskUserQuestion", summary: JSON.stringify({ questions: [{ question: "Kolor?", options: [{ label: "Jasny" }, { label: "Ciemny" }] }] }) }}
+            mirror={false}
+            onAnswer={onAnswer}
+            onReject={onReject}
+          />
+          <div className="composer"><textarea /></div>
+        </div>,
+      ),
+    );
+    // Frame 1: option and reject buttons are immediately interactive.
+    const rejectBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Odrzuć"))!;
+    rejectBtn.focus();
+    await act(async () => rejectBtn.click());
+    expect(onReject).toHaveBeenCalledWith("ask-1");
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+
+    // QueueBar: initial item on mount has no `.is-enter`; newly pushed item gets `.is-enter`.
+    const listeners = new Set<() => void>();
+    let list: QueuedMessage[] = [{ id: "q1", text: "Już w kolejce", attachments: [], mode: "after" }];
+    const fakeQueue = {
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      list: () => list,
+      setMode: vi.fn(async () => {}),
+      sendNow: vi.fn(),
+      release: vi.fn(async () => true),
+      take: vi.fn(() => list[0]),
+    } as unknown as MessageQueue;
+
+    await act(async () =>
+      root.render(<QueueBar queue={fakeQueue} threadId="q-thread" root="/p" busy onEdit={vi.fn()} />),
+    );
+    expect(host.querySelectorAll(".queue-item.is-enter")).toHaveLength(0);
+
+    list = [...list, { id: "q2", text: "Świeżo dopisana", attachments: [], mode: "during" }];
+    await act(async () => { for (const fn of listeners) fn(); });
+    const entered = [...host.querySelectorAll(".queue-item.is-enter")];
+    expect(entered).toHaveLength(1);
+    expect(entered[0]?.textContent).toContain("Świeżo dopisana");
   });
 });
