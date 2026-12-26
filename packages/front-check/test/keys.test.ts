@@ -46,4 +46,12 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
     expect(await page.evaluate((s) => document.querySelector(s)?.textContent, problems[0].element!.selector)).toBeTruthy();
     expect(JSON.stringify(problems)).not.toMatch(/4111|secret|private/);
   });
+
+  test("code editors, terminals and names borrowed from a field give nothing away", async () => {
+    const problems = await look(`<div class="monaco-editor"><div class="view-line" style="color:#bbb">private key</div></div><div class="xterm"><span style="color:#bcc">private token</span></div>
+      <div id="letter" contenteditable="true">private letter</div><textarea id="note" aria-label="Note">private note</textarea><p id="around">Around <span role="textbox">private answer</span></p>
+      <button aria-labelledby="letter" style="color:#ccb">1</button><button aria-labelledby="note" style="color:#cbb">2</button><button aria-labelledby="around" style="color:#cbc">3</button>`);
+    expect(problems.filter((p) => p.kind === "contrast").length).toBeGreaterThanOrEqual(5);
+    expect(JSON.stringify(problems)).not.toContain("private");
+  });
 });

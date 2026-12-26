@@ -45,14 +45,16 @@ function inStrip(node: PageNode, hider: PageNode | null): boolean {
   return false;
 }
 
+/** Moved from its place. A library often leaves a transform that moves nothing. */
+const shifted = (style: CSSStyleDeclaration) =>
+  (style.transform !== "none" && style.transform !== "matrix(1, 0, 0, 1, 0, 0)") || (style.translate !== "none" && !/^0px( 0px)*$/.test(style.translate)) || style.willChange.includes("transform");
+
 /** Something between the node and the one that hides it slides on purpose. */
 export function slides(node: PageNode, hider: PageNode | null): boolean {
   let n: PageNode | null = node;
   while (n) {
     const { style, el } = n;
-    if (n !== hider || hider === null) {
-      if (style.transform !== "none" || style.translate !== "none" || style.willChange.includes("transform")) return true;
-    }
+    if (n !== hider && shifted(style)) return true;
     if (style.scrollSnapAlign !== "none" || style.scrollSnapType !== "none") return true;
     if (SLIDER.test(el.getAttribute("class") ?? "") || SLIDER.test(el.getAttribute("aria-roledescription") ?? "")) return true;
     if (n === hider) break;

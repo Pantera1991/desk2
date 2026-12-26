@@ -42,6 +42,7 @@ function one(kind: Kind, variant: string | undefined, d: Numbers, n: Named): Sai
       return { pl: `${pl(text)} jest skrócony wielokropkiem i nie widać, gdzie przeczytać całość.`, en: `${en(text)} is shortened with dots, and nothing shows where to read all of it.` };
     case "overlap":
       if (variant === "controls") return { pl: `${pl(n)} nachodzi na ${d.other ? `„${d.other}”` : "sąsiedni przycisk"}.`, en: `${en(n)} lies on ${d.other ? `“${d.other}”` : "the button next to it"}.` };
+      if (variant === "drawing") return { pl: `Rysunek może wchodzić na tekst „${n.text}” (${d.pixels} px).`, en: `A drawing may run into the text “${n.text}” (${d.pixels} px).` };
       if (variant === "covered") return { pl: `${pl(text)} jest częściowo zasłonięty${d.other ? ` przez „${d.other}”` : ""}.`, en: `${en(text)} is partly covered${d.other ? ` by “${d.other}”` : ""}.` };
       return { pl: `Dwa teksty nachodzą na siebie: „${n.text}” i „${d.other}”.`, en: `Two texts lie on each other: “${n.text}” and “${d.other}”.` };
     case "off-screen":
@@ -72,8 +73,8 @@ function one(kind: Kind, variant: string | undefined, d: Numbers, n: Named): Sai
       if (variant === "field") return { pl: "Pole nie ma nazwy: osoba z czytnikiem ekranu nie dowie się, co wpisać.", en: "A field has no name: somebody with a screen reader will not learn what to type." };
       if (variant === "link") return { pl: "Link nie ma nazwy: osoba z czytnikiem ekranu nie dowie się, dokąd prowadzi.", en: "A link has no name: somebody with a screen reader will not learn where it leads." };
       return { pl: "Przycisk nie ma nazwy: osoba z czytnikiem ekranu nie dowie się, co robi.", en: "A button has no name: somebody with a screen reader will not learn what it does." };
-    case "odd-one":
-      return { pl: `${pl(n)} nie pasuje do sąsiadów: różnica ${d.off} px.`, en: `${en(n)} does not match the ones next to it: ${d.off} px of difference.` };
+    case "squashed":
+      return { pl: `Kółko jest spłaszczone: ma ${d.width} × ${d.height} px, bo obok zabrakło miejsca.`, en: `A circle is pressed flat: it is ${d.width} × ${d.height} px, because there was no room next to it.` };
     case "js-error":
       return { pl: `Na stronie wystąpił błąd programu: ${d.message}`, en: `A program error happened on the page: ${d.message}` };
     case "request-failed":

@@ -93,6 +93,18 @@ export const cross = (a: Box, b: Box): Box => ({
 export const holds = (a: Box, b: Box, slack = 1) => a.left <= b.left + slack && a.top <= b.top + slack && a.right >= b.right - slack && a.bottom >= b.bottom - slack;
 export const px = (value: string) => Number.parseFloat(value) || 0;
 
+const EDITOR = /\b(monaco|cm-editor|CodeMirror|xterm|ace_editor)/;
+
+const isEditor = (el: Element) => EDITOR.test(el.getAttribute("class") ?? "");
+
+/** A person writes here, or a program that they run: a field, an editor, a terminal. */
+export function isTyped(el: Element): boolean {
+  const { localName } = el;
+  if (localName === "input" || localName === "textarea" || localName === "select" || (el as HTMLElement).isContentEditable === true) return true;
+  const role = el.getAttribute("role");
+  return role === "textbox" || role === "searchbox" || (role === "combobox" && localName !== "button") || isEditor(el);
+}
+
 export function isControl(node: PageNode): boolean {
   const { el, tag } = node;
   if (tag === "button" || tag === "select" || tag === "textarea" || tag === "summary") return true;
@@ -254,8 +266,8 @@ export function readPage(options: { touch?: boolean; waitedMs?: number }): PageM
         disabled: (parent?.disabled ?? false) || isDisabled(el, tag) || style.cursor === "not-allowed",
         silent: (parent?.silent ?? false) || el.getAttribute("aria-hidden") === "true" || el.hasAttribute("inert"),
         layer: parent?.layer ?? null,
-        typed: (parent?.typed ?? false) || (el as HTMLElement).isContentEditable === true || role === "textbox" || role === "searchbox" || (role === "combobox" && tag !== "button") || tag === "input" || tag === "textarea" || tag === "select",
-        code: (parent?.code ?? false) || CODE.has(tag) || (el as HTMLElement).isContentEditable === true ||/\b(monaco|cm-editor|CodeMirror|xterm|ace_editor)/.test(el.getAttribute("class") ?? ""),
+        typed: (parent?.typed ?? false) || isTyped(el),
+        code: (parent?.code ?? false) || CODE.has(tag) || (el as HTMLElement).isContentEditable === true || isEditor(el),
         text: "",
         lines: [],
         lost: false,

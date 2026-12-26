@@ -21,6 +21,7 @@ const [listFile, out] = process.argv.slice(2);
 const targets = JSON.parse(fs.readFileSync(listFile, "utf8")) as Target[];
 fs.rmSync(path.join(out, "shots"), { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "shots"), { recursive: true });
+for (const file of fs.readdirSync(out)) if (/^sheet-\d+\.png$/.test(file)) fs.rmSync(path.join(out, file));
 
 const browser = await openBrowser();
 const rows = new Map<string, Row>();

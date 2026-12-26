@@ -102,7 +102,7 @@ export function overlaps(page: PageModel): Finding[] {
   }
   items.sort((a, b) => a.box.top - b.box.top);
 
-  const found: Finding[] = [];
+  const found: Finding[] = [...drawnOver(page, items), ...buried(page, items)];
   const active: Item[] = [];
   for (const item of items) {
     let kept = 0;
@@ -119,8 +119,56 @@ export function overlaps(page: PageModel): Finding[] {
   return found;
 }
 
+/** The edge of a drawing or a photo runs through a line of text. Only a suspicion: its edge may be transparent. */
+function drawnOver(page: PageModel, items: Item[]): Finding[] {
+  const found: Finding[] = [];
+  for (const media of page.media) {
+    const box = cross(media.box, media.clip.see);
+    if (media.moving || media.twisted || media.opacity < 0.15 || width(box) < 40 || height(box) < 30) continue;
+    for (const { node, box: line, text } of items) {
+      if (line.top >= box.bottom) break;
+      if (!text || line.bottom <= box.top || line.left >= box.right || line.right <= box.left) continue;
+      const common = cross(line, box);
+      if (width(common) < 6 || width(common) > width(line) * 0.6 || height(common) < height(line) * 0.6) continue;
+      if (node.layer !== media.layer || isWithin(node, media)) continue;
+      found.push({ kind: "overlap", severity: "medium", sure: false, node, box: common, numbers: { pixels: round(width(common)) }, variant: "drawing" });
+    }
+  }
+  return found;
+}
+
+/** A text runs out of its own box and under the card next to it. */
+function buried(page: PageModel, items: Item[]): Finding[] {
+  const found: Finding[] = [];
+  const done = new Set<PageNode>();
+  for (const { node, box, text } of items) {
+    if (!text || done.has(node) || node.silent || (box.right <= node.box.right + 3 && box.left >= node.box.left - 3)) continue;
+    // What comes later in the page is painted later, when neither is lifted by hand.
+    for (let i = node.order + 1; i < page.nodes.length; i++) {
+      const lid = page.nodes[i];
+      const common = cross(lid.box, box);
+      if (width(common) < 4 || height(common) < height(box) * 0.6 || lid.position !== "static" || lid.layer !== node.layer || lid.moving || !solid(lid) || isWithin(lid, node)) continue;
+      const share = width(common) / width(box);
+      if (share > 0.92 || !isAbove(lid, node)) continue;
+      done.add(node);
+      found.push({ kind: "overlap", severity: "high", sure: true, node, box, numbers: { hidden: Math.max(1, round(share * 100)) }, variant: "covered" });
+      break;
+    }
+  }
+  return found;
+}
+
+/** Two bars that float on their own: a text shows through another one when neither has a background. */
+function through(top: Item, low: Item, way: PageNode[]): Finding | null {
+  if (!top.text || !low.text) return null;
+  const common = cross(top.box, low.box);
+  if (area(common) < Math.min(area(top.box), area(low.box)) * 0.12) return null;
+  if (way.some((n) => painted(n) || n.style.backdropFilter !== "none" || n.style.maskImage !== "none")) return null;
+  return { kind: "overlap", severity: "medium", sure: false, node: top.node, box: common, numbers: { other: wordsOf(low.node), pixels: round(Math.min(width(common), height(common))) }, variant: "texts" };
+}
+
 function pair(a: Item, b: Item): Finding | null {
-  if (a.node === b.node || a.node.layer !== b.node.layer) return null;
+  if (a.node === b.node) return null;
   const common = cross(a.box, b.box);
   if (width(common) < 3 || height(common) < 3) return null;
   if (isWithin(a.node, b.node) || isWithin(b.node, a.node)) return null;
@@ -128,6 +176,7 @@ function pair(a: Item, b: Item): Finding | null {
   const aOver = isAbove(a.node, b.node, ways);
   const [top, low] = aOver ? [a, b] : [b, a];
   const way = aOver ? ways.a : ways.b;
+  if (a.node.layer !== b.node.layer) return through(top, low, way);
   // What the upper one brings with it hides the lower one.
   const lid = way.find((n) => solid(n) && area(cross(n.box, common)) > area(common) * 0.6);
 

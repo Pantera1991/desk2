@@ -12,7 +12,7 @@ export type Kind =
   | "loading"
   | "leak"
   | "no-name"
-  | "odd-one"
+  | "squashed"
   | "js-error"
   | "request-failed";
 

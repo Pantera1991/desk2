@@ -1,19 +1,29 @@
 // What an element is called: for a screen reader, and for a sentence in the report.
-import type { PageNode } from "./page";
+import { isTyped, type PageNode } from "./page";
 
+/** A name borrowed from other elements; what somebody has written in one of them is not a name. */
 const byId = (el: Element, ids: string) =>
-  ids.split(/\s+/).map((id) => (el.getRootNode() as Document | ShadowRoot).getElementById?.(id)?.textContent ?? "").join(" ").trim();
+  ids.split(/\s+/).map((id) => {
+    const from = (el.getRootNode() as Document | ShadowRoot).getElementById?.(id);
+    if (!from) return "";
+    return isTyped(from) ? (from.getAttribute("aria-label") ?? "") : from.getAttribute("aria-label")?.trim() || content(from, true);
+  }).join(" ").trim();
 
-/** The words that a screen reader finds inside. */
-function content(el: Element): string {
+/** The words that a screen reader finds inside. A borrowed name does not borrow again: it could go round in a circle. */
+function content(el: Element, borrowed = false): string {
   let text = "";
   const list = el.localName === "slot" && (el as HTMLSlotElement).assignedNodes().length ? (el as HTMLSlotElement).assignedNodes() : (el.shadowRoot ?? el).childNodes;
   for (const child of list) {
     if (child.nodeType === 3) text += child.nodeValue;
     else if (child.nodeType === 1) {
       const c = child as Element;
-      if (c.getAttribute("aria-hidden") === "true" || /^(style|script|textarea|select)$/.test(c.localName) || (c as HTMLElement).isContentEditable) continue;
-      text += ` ${named(c) || content(c)}`;
+      if (c.getAttribute("aria-hidden") === "true" || c.localName === "style" || c.localName === "script") continue;
+      // Its own name may count, its content never.
+      if (isTyped(c)) {
+        text += ` ${c.getAttribute("aria-label") ?? ""}`;
+        continue;
+      }
+      text += ` ${named(c, borrowed) || content(c, borrowed)}`;
     }
     if (/\S/.test(text)) break;
   }
@@ -21,8 +31,8 @@ function content(el: Element): string {
 }
 
 /** Given on purpose: a label, not the content. */
-function named(el: Element): string {
-  const from = el.getAttribute("aria-labelledby");
+function named(el: Element, borrowed = false): string {
+  const from = borrowed ? null : el.getAttribute("aria-labelledby");
   return (from && byId(el, from)) || el.getAttribute("aria-label")?.trim() || el.getAttribute("alt")?.trim() || (el.localName === "title" ? "" : el.getAttribute("title")?.trim()) || "";
 }
 

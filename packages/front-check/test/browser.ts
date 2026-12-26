@@ -51,6 +51,8 @@ export interface Target {
   /** localStorage before the page starts. */
   storage?: Record<string, string>;
   wait?: number;
+  /** Runs in the page before the check, for example to break it on purpose. */
+  before?: string;
   options?: Options;
   touch?: boolean;
 }
@@ -79,6 +81,7 @@ export async function withTarget(browser: Browser, target: Target, use: (page: P
     // A public page may never finish loading its counters.
     await page.goto(target.url, { waitUntil: "load", timeout: 30_000 }).catch((e: Error) => { if (!/Timeout/.test(e.message)) throw e; });
     await page.waitForTimeout(target.wait ?? 1500);
+    if (target.before) await page.evaluate(target.before);
     await use(page);
   } finally {
     await context.close();

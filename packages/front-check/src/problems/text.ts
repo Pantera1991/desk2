@@ -182,6 +182,13 @@ function cropped(page: PageModel, hider: PageNode, cuts: Finding[]): boolean {
   const different = new Set(cuts.map((f) => signature(f.node)));
   const { reach } = hider.inside;
   const media = new Set(page.media);
+  // Everything around the text sticks out on both sides: moved there by hand, or centred to be cropped.
+  for (const f of cuts) {
+    if (f.node === hider) continue;
+    for (let n = f.node!.parent; n && n !== hider; n = n.parent) {
+      if (f.variant === "side" ? n.box.left < reach.left - 8 && n.box.right > reach.right + 8 : n.box.top < reach.top - 8 && n.box.bottom > reach.bottom + 8) return true;
+    }
+  }
   let above = false;
   let below = false;
   for (let i = hider.order + 1; i < page.nodes.length; i++) {

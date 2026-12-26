@@ -4,6 +4,7 @@ import { emptyScreen, leaks, pictures } from "./problems/content";
 import { contrast } from "./problems/contrast";
 import { nameless, touchTargets } from "./problems/controls";
 import { offScreen, overlaps, wide } from "./problems/layout";
+import { squashed } from "./problems/shapes";
 import { textProblems } from "./problems/text";
 import { gather } from "./report";
 import type { Options, Report } from "./types";
@@ -11,7 +12,7 @@ import type { Options, Report } from "./types";
 export { acrossViews, fromError, fromRequest, steady } from "./outside";
 export type { Kind, Options, Problem, Rect, Report, Severity } from "./types";
 
-const SEARCHES: ((page: PageModel) => Finding[])[] = [wide, textProblems, offScreen, overlaps, contrast, touchTargets, pictures, emptyScreen, leaks, nameless];
+const SEARCHES: ((page: PageModel) => Finding[])[] = [wide, textProblems, offScreen, overlaps, contrast, touchTargets, pictures, squashed, emptyScreen, leaks, nameless];
 
 /** A button that sticks out of the screen has a cut label too: the first one says it all. */
 function withoutEchoes(findings: Finding[]): Finding[] {
