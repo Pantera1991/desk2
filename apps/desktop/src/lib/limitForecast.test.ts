@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Account } from "@desk2/protocol";
 import type { UsageSample } from "./accountDataApi";
-import { about, roomiest, runsOut } from "./limitForecast";
+import { about, roomiest, runsOut, limitPace } from "./limitForecast";
 
 const NOW = new Date(2027, 0, 10, 22).getTime();
 const MIN = 60_000;
@@ -28,6 +28,8 @@ describe("when an account runs out", () => {
     expect(hours([read(20, 30), read(10, 50), read(0, 90)]), "all within minutes").toBeNull();
     expect(hours([read(115, 30), read(90, 50), read(60, 80)]), "an old reading").toBeNull();
     expect(runsOut([read(120, 20), read(60, 30), read(0, 40)], "b", NOW), "another account").toBeNull();
+    const model = { label: "7d", group: "Fable" };
+    expect(hours([read(120, 20, model), read(60, 30, model), read(0, 40, model)]), "the limit of one model").toBeNull();
   });
   it("says nothing of an account that lasts", () => {
     expect(hours([read(120, 40), read(60, 40), read(0, 40)])).toBeNull();
@@ -45,6 +47,49 @@ describe("when an account runs out", () => {
   it("is said to ten minutes", () => {
     expect(new Date(about(new Date(2027, 0, 11, 1, 57).getTime())).getHours()).toBe(2);
     expect(new Date(about(new Date(2027, 0, 11, 2, 4).getTime())).getMinutes()).toBe(0);
+  });
+});
+
+describe("the pace of a limit", () => {
+  const DAY = 86_400, now = NOW / 1000;
+  /** A week that renewed so many days ago. */
+  const week = (days: number, percent: number) => ({ label: "7d" as const, percent, resetsAt: now + (7 - days) * DAY });
+
+  it("is the average since the renewal and says when the limit ends", () => {
+    const pace = limitPace(week(2, 40), now);
+    expect(pace.elapsed).toBeCloseTo(200 / 7);
+    expect(pace.rate).toBeCloseTo(20);
+    expect(pace.atReset).toBeCloseTo(140);
+    expect((pace.runsOutAt! - now) / DAY).toBeCloseTo(3);
+    expect(pace.budget).toBeCloseTo(12);
+  });
+  it("ends sooner at a higher pace, and after the renewal at a low one", () => {
+    expect(limitPace(week(2, 60), now).runsOutAt!).toBeLessThan(limitPace(week(2, 40), now).runsOutAt!);
+    const slow = limitPace(week(2, 10), now);
+    expect(slow.atReset).toBeCloseTo(35);
+    expect(slow.runsOutAt!).toBeGreaterThan(week(2, 10).resetsAt);
+  });
+  it("counts an old reading from when it was read", () => {
+    const pace = limitPace(week(3, 40), now, now - DAY);
+    expect(pace.rate).toBeCloseTo(20);
+    expect((pace.runsOutAt! - now) / DAY).toBeCloseTo(2);
+    expect(pace.elapsed).toBeCloseTo(300 / 7);
+  });
+  it("is said by the hour in a window of five hours", () => {
+    const pace = limitPace({ label: "5h", percent: 40, resetsAt: now + 3 * 3600 }, now);
+    expect(pace.elapsed).toBeCloseTo(40);
+    expect(pace.rate).toBeCloseTo(20);
+    expect(pace.atReset).toBeCloseTo(100);
+    expect((pace.runsOutAt! - now) / 3600).toBeCloseTo(3);
+    expect(pace.budget).toBeCloseTo(20);
+    expect(limitPace({ label: "5h", percent: 3, resetsAt: now + 4.9 * 3600 }, now).rate, "just begun").toBeNull();
+    expect(limitPace({ label: "5h", percent: 3, resetsAt: now + 1800 }, now).budget, "the last hour").toBeNull();
+  });
+  it("invents nothing for a new week, an unused limit or the last day", () => {
+    expect(limitPace(week(0.1, 2), now)).toMatchObject({ rate: null, atReset: null, runsOutAt: null });
+    expect(limitPace(week(2, 0), now)).toMatchObject({ rate: 0, atReset: 0, runsOutAt: null });
+    expect(limitPace(week(6.5, 50), now).budget).toBeNull();
+    expect(limitPace(week(2, 100), now)).toMatchObject({ runsOutAt: now, budget: 0 });
   });
 });
 

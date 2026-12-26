@@ -87,7 +87,7 @@ beforeEach(async () => {
     layout,
     projects: [{ path: "/p/crm", name: "crm", worktreeOf: null }, { path: "/p/crm-wt", name: "crm-wt", worktreeOf: "/p/crm" }, { path: "/p/shop", name: "shop", worktreeOf: null }],
     get sessions() { return live; }, hiddenSessions: [], states: [], activeSlug: "kid",
-    killSession: vi.fn(async (slug: string) => { live = live.filter((s) => s.slug !== slug); forgetTileChat(slug); }),
+    killSession: vi.fn(async (slug: string) => { live = live.filter((s) => s.slug !== slug); if (!fake.desk.layout.slept.some((s: SessionInfo) => s.slug === slug)) forgetTileChat(slug); }),
     hideSessions: vi.fn(async () => {}),
     restoreSessionTiles: vi.fn(async () => {}),
     updateLayout: vi.fn(async (patch: any) => { fake.desk.layout = { ...fake.desk.layout, ...(typeof patch === "function" ? patch(fake.desk.layout) : patch) }; }),
@@ -121,7 +121,7 @@ describe("the question before closing", () => {
     expect(text).toContain("Teraz pracują: Temat kid.");
     expect(text).toContain("Kierownik „Temat lead”. Jego otwarte podsesje: 1.");
     expect(text).toContain("Niewysłane wiadomości w kolejce: 1.");
-    expect([...dialog()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Anuluj", "Schowaj projekt", "Zakończ sesje"]);
+    expect([...dialog()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Anuluj", "Schowaj projekt", "Uśpij", "Zakończ i usuń z listy", "Zakończ sesje"]);
     expect(fake.desk.killSession).not.toHaveBeenCalled();
   });
 
@@ -162,6 +162,30 @@ describe("the question before closing", () => {
   it("asks about the project when its last session is closed", async () => {
     await ask({ kind: "session", slug: "shop" });
     expect(dialog()!.textContent).toContain("Zamknąć projekt shop?");
+    expect(dialog()!.textContent).toContain("Usunąć też projekt z listy?");
+    await click("Zakończ sesje");
+    expect(live.map((s) => s.slug)).not.toContain("shop");
+    expect(fake.desk.layout.hiddenProjects ?? []).toEqual([]);
+  });
+
+  it("ends the last session and takes the project off the list in one step", async () => {
+    await ask({ kind: "session", slug: "shop" });
+    await click("Zakończ i usuń z listy");
+    expect(dialog()).toBeNull();
+    expect(live.map((s) => s.slug)).not.toContain("shop");
+    expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
+  });
+
+  it("asks once more when removing would also take what the question did not name", async () => {
+    fake.desk.layout.slept = [{ slug: "old", path: "/p/shop", agent: "claude", instance: 3 }];
+    await ask({ kind: "session", slug: "shop" });
+    await click("Zakończ i usuń z listy");
+    expect(fake.desk.killSession).not.toHaveBeenCalled();
+    expect(dialog()!.textContent).toContain("Usunąć projekt shop z Deska?");
+    expect(dialog()!.textContent).toContain("Uśpione sesje: 1.");
+    expect(document.activeElement).toBe(button("Anuluj"));
+    await click("Zakończ i usuń");
+    expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
   });
 
   it("removes a project without sessions with no question, and can bring it back", async () => {
@@ -201,6 +225,62 @@ describe("the question before closing", () => {
     await click("Zakończ sesje");
     expect(fake.toast.mock.calls.at(-1)![0]).toContain("Nie udało się zakończyć");
     expect(closedRecords.list()[0].sessions).toHaveLength(2);
+  });
+});
+
+describe("putting to sleep", () => {
+  const slept = () => fake.desk.layout.slept.map((s: SessionInfo) => s.slug);
+
+  it("⌘Q puts one session to sleep without a question, also one that works, and keeps the conversation of its first answer", async () => {
+    const KID = "33333333-3333-4333-8333-333333333333";
+    vi.spyOn(api, "tileConversations").mockResolvedValue({ kid: KID });
+    await act(async () => { await chat("kid", {}, true); });
+    await ask({ kind: "session", slug: "kid", sleep: true });
+    expect(dialog()).toBeNull();
+    expect(fake.desk.killSession.mock.calls).toEqual([["kid"]]);
+    expect(slept()).toEqual(["kid"]);
+    expect(fake.toast.mock.calls.at(-1)![0]).toContain("Uśpiono sesję Temat kid.");
+    expect(JSON.parse(fake.chats.kept.pack("kid")!)).toMatchObject({ sessionId: KID, meta: { title: "Temat kid" } });
+    // It is not closed, so there is nothing to bring back.
+    expect(closedRecords.list()).toEqual([]);
+  });
+
+  it("puts the last session of a project to sleep without asking about the project", async () => {
+    await ask({ kind: "session", slug: "shop", sleep: true });
+    expect(dialog()).toBeNull();
+    expect(slept()).toEqual(["shop"]);
+  });
+
+  it("does nothing with a session that sleeps already", async () => {
+    await ask({ kind: "session", slug: "gone", sleep: true });
+    expect(fake.desk.killSession).not.toHaveBeenCalled();
+    expect(fake.desk.updateLayout).not.toHaveBeenCalled();
+  });
+
+  it("the window of ⌘⇧Q offers it for a session", async () => {
+    await ask({ kind: "session", slug: "idle", ask: true });
+    expect([...dialog()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Anuluj", "Schowaj sesję", "Uśpij", "Zakończ sesję"]);
+    await click("Uśpij");
+    expect(dialog()).toBeNull();
+    expect(slept()).toEqual(["idle"]);
+  });
+
+  it("the window puts all sessions of a project to sleep, but not when the project leaves the list", async () => {
+    await ask({ ...PROJECT, remove: true });
+    expect(button("Uśpij")).toBeUndefined();
+    await click("Anuluj");
+    await ask(PROJECT);
+    await click("Uśpij");
+    expect(slept()).toEqual(["lead", "kid", "idle"]);
+    expect(live.map((s) => s.slug)).toEqual(["shop"]);
+    expect(fake.toast.mock.calls.at(-1)![0]).toContain("Uśpiono sesje projektu crm: 3.");
+  });
+
+  it("does not take a session for sleeping when it could not be ended", async () => {
+    fake.desk.killSession.mockImplementationOnce(async () => { throw new Error("tmux"); });
+    await ask({ kind: "session", slug: "idle", sleep: true });
+    expect(slept()).toEqual([]);
+    expect(fake.toast.mock.calls.at(-1)![0]).toBe("Nie udało się uśpić: Porządki. Error: tmux");
   });
 });
 

@@ -14,6 +14,8 @@ export interface SesProject {
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
   approvalPending: boolean; weight: number; worktrees: SesWorktree[];
   pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
+  /** The icon the person picked for it. */
+  icon?: string | null;
   /** Not a repository but the folder of conversations without a project. */
   talks: boolean;
   /** Its sessions that run but were taken off the screen. */
@@ -301,7 +303,8 @@ export function buildSesModel(input: SesInput): SesModel {
       talks,
       hidden: hiddenLive.filter((s) => rootPathOf(s.path, i.projects) === path).map((s) => s.slug),
       hostId: "local",
-      color: projectColor(root, i.layout.colors),
+      color: projectColor(root, i.layout.colors, i.layout.projectColors),
+      icon: i.layout.projectIcons?.[path] ?? null,
       path,
       branch: i.branches.get(path) ?? "",
       branches: [],

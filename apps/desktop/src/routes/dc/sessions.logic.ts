@@ -5,6 +5,7 @@ import { alwaysText } from "@/lib/chatModel";
 import { TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
+import { projectIconPath } from "@/lib/projectIcons";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
@@ -30,8 +31,6 @@ const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2
 const IC_LAY_STACK = 'M3 4h18v7H3zM3 13h18v7H3z';
 const IC_LAY_ROW = 'M3 4h8v16H3zM13 4h8v16h-8z';
 const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 5v4';
-const IC_FOLDER = 'M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18';
-const IC_TALK = 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z';
 const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
 
 const HOSTS = [
@@ -314,7 +313,11 @@ export class Component extends DCLogic {
     const ended = [...prevS.keys()].filter((id) => !present.has(id) && this.state.folds.has('session:' + id)).map((id) => 'session:' + id);
     if (ended.length) storeFolds(ended, false);
     const requested = sessions.find((x) => x.slug === active);
-    const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
+    // A session that has just fallen asleep gives the focus to an awake one, so that the next ⌘Q has something to act on.
+    const last = sessions.find((x) => x.id === this.state.focusedSess);
+    const awake = last?.slept && prevS.has(last.id) && !prevS.get(last.id).slept
+      ? sessions.find((x) => !x.slept && x.projId === last.projId) || sessions.find((x) => !x.slept) : null;
+    const fs = (externalFocus && requested) || awake || last || requested || sessions[0];
     const live = projects.find((p) => p.inGrid && !p.empty);
     if (externalFocus && requested) {
       const target = projects.find((p) => p.id === requested.projId);
@@ -441,10 +444,12 @@ export class Component extends DCLogic {
     void this.runCloudAction(run, 'close');
   }
 
-  closeFocused() {
+  /** ⌘Q. A run in the cloud cannot sleep: it is closed, as by its ×. */
+  sleepFocused() {
     const s = this.state;
     const sess = s.sessions.find((x) => x.id === s.focusedSess && x.projId === s.focusedProj);
-    if (sess) this.closeSession(sess);
+    if (sess?.cloud) this.closeSession(sess);
+    else if (sess) this.props.actions.sleepSession(sess.slug);
   }
 
   restoreTile() {
@@ -887,7 +892,7 @@ export class Component extends DCLogic {
       if (session) this.props.actions.switchAccount?.(session.slug);
       return true;
     }
-    if (id === 'close') { this.closeFocused(); return true; }
+    if (id === 'close') { this.sleepFocused(); return true; }
     if (id === 'sidebar') { this.toggleTree(); return true; }
     if (id === 'prevProject' || id === 'nextProject') { this.stepProject(id === 'nextProject' ? 1 : -1); return true; }
     // `session3` is ⌘3: the third session of the shown project. A number that it has not is nobody else's.
@@ -1021,8 +1026,9 @@ export class Component extends DCLogic {
     }
   }
 
+  /** The chat of a tile is an agent of its own, so it works also where Desk holds the terminals itself (no tmux). */
   canChat(sess) {
-    return !!sess && this.props.persistent !== false && !this.props.unavailable?.has(sess.slug)
+    return !!sess && !this.props.unavailable?.has(sess.slug)
       && ['auto', 'claude', 'codex', 'gemini', 'agy', 'antigravity', 'opencode'].includes(sess.agent);
   }
 
@@ -1597,7 +1603,7 @@ export class Component extends DCLogic {
             path: p.path,
             name: p.name,
             color: p.color,
-            icon: p.talks ? IC_TALK : IC_FOLDER,
+            icon: projectIconPath(p.icon, p.talks),
             // Conversations have no branches to show.
             repo: !p.talks,
             pinned: !!p.pinned,

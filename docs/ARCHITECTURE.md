@@ -231,10 +231,12 @@ Konto Claude Desk pyta co 5 minut.
 Funkcje: `usage`, `run_statusline`, `user_statusline`, `account_windows`, `claude_windows`, `codex_windows`.
 
 **`prompt_ai.rs`** — Ctrl+G w Claude Code przepisuje szkic polecenia.
+Skrót w Desku jest w Opcjach (`polish` w `keys.ts`, domyślnie ⌘G). W terminalu Desk zamienia go na Ctrl+G, a w rozmowie woła `chat_rewrite`.
 Zamiast edytora otwiera się serwer LLM zgodny z OpenAI.
 Ustawienia są w `PromptAi` z `layout.rs`.
 Funkcje: `install`, `run`, `save_vpn`, `vpn_endpoint`, `request_body`, `parse_reply`.
-Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
+Reguły (`DEFAULT_INSTRUCTIONS`, `EXAMPLES`) są te same co w klasycznym Desku: zadania mają szablon z celem, zgodami i stałym zakończeniem, a dalszy ciąg rozmowy, pytania i pomysły go nie mają.
+Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu: z katalogu tymczasowego albo z prywatnego `/tmp/claude-host-<uid>`. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
 
 **`wg_tunnel.rs`** — Tunel WireGuard wewnątrz procesu Deska.
 Nie rusza systemowego VPN.
@@ -442,8 +444,8 @@ Funkcja `check_password` sprawdza hasło.
 Używany tylko na Linux.
 
 **`mac_keys.rs`** — Klawisze ⌘Q i ⌘⇧Q na macOS.
-⌘Q zamyka kafelek.
-⌘⇧Q zabija sesję.
+⌘Q usypia sesję.
+⌘⇧Q pyta, czy sesję schować, uśpić czy zakończyć.
 Funkcja `install` łapie klawisze przed menu.
 Wysyła zdarzenie `shortcut` do okna `main`.
 Używany tylko na macOS.
@@ -555,6 +557,7 @@ Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_f
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
+Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
 Pola: pasy, autostart, foldery własne, agenci własni, komendy `run`, `PromptAi`.
 Funkcje: `load` i `save`.
 Domyślnie 4 pasy.

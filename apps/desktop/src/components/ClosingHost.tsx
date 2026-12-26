@@ -7,7 +7,7 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { isReport } from "@/lib/childReports";
 import { clearClose, closeFacts, connectRestore, needsQuestion, useClosing, type CloseFacts, type CloseRequest, type CloseView } from "@/lib/closing";
 import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, withConversation, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
-import { applyRemoveProject, belongsToProject } from "@/lib/contextMenu";
+import { applyRemoveProject, belongsToProject, withSlept } from "@/lib/contextMenu";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
@@ -156,6 +156,37 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     toast(t(req.kind === "project" ? "close.hidProject" : "close.hidSession", { name: hidden.name }), ...undo(hidden.id));
   };
 
+  /** The agents end, the sessions stay on the list and go on with their conversations once they are woken. */
+  const sleep = async (req: CloseRequest) => {
+    const own = ownOf(req);
+    if (!layout || !own.length) return;
+    const name = nameOf(req);
+    // Managers first, so that none of them is woken by the end of its sessions.
+    const leadsFirst = own.map(view).toSorted((a, b) => Number(b.manager) - Number(a.manager));
+    const packs = new Map(own.map((s) => [s.slug, kept.pack(s.slug)]));
+    const held = await api.tileConversations().catch((): Record<string, string> => ({}));
+    // Written first: `killSession` keeps the chat only of a session that sleeps.
+    await desk.updateLayout((now) => ({ slept: withSlept(now, own) }));
+    const failed: { slug: string; title: string; error: string }[] = [];
+    await Promise.all(leadsFirst.map(async ({ slug, title }) => {
+      try {
+        void store.close(tileChatId(slug));
+        await desk.killSession(slug);
+      } catch (e) {
+        failed.push({ slug, title, error: String(e) });
+      }
+      const chat = withConversation(packs.get(slug) ?? null, held[slug]);
+      if (chat) kept.unpack(slug, chat);
+    }));
+    if (failed.length) {
+      await desk.updateLayout((now) => ({ slept: (now.slept ?? []).filter((s) => !failed.some((f) => f.slug === s.slug)) }));
+      for (const { slug } of failed) kept.revive(slug);
+      toast(t("close.notSlept", { list: failed.map((f) => f.title).join(", "), e: failed[0].error }));
+      return;
+    }
+    toast(req.kind === "project" ? t("close.sleptProject", { name, n: own.length }) : t("close.sleptSession", { name }));
+  };
+
   const show = async (r: ClosedRecord, slugs: string[]) => {
     const active = r.active && slugs.includes(r.active) ? r.active : slugs[0];
     if (slugs.length) await desk.restoreSessionTiles([active, ...slugs.filter((s) => s !== active)]);
@@ -228,6 +259,10 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   useEffect(() => {
     if (!request) return setAsked(null);
     if (locked) return clearClose();
+    if (request.kind === "session" && request.sleep) {
+      clearClose();
+      return run(sleep(request));
+    }
     const req = whole(request);
     if (needsQuestion(req, factsOf(req)) || sleptOf(req)) setAsked(req);
     else {
@@ -238,20 +273,32 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   }, [request, locked]);
 
   if (!asked || !request || locked) return null;
+  const remove = (req: CloseRequest) => {
+    if (req.kind !== "project") return;
+    const all = { ...req, remove: true };
+    // Sessions that sleep or lie in a project inside this folder go too: the person has not been told about them yet.
+    if (sleptOf(all) || ownOf(all).length > ownOf(req).length) return setAsked(all);
+    clearClose();
+    run(end(all));
+  };
   return (
-    <CloseDialog request={asked} name={nameOf(asked)} facts={factsOf(asked)} slept={sleptOf(asked)}
+    <CloseDialog key={String(asked.kind === "project" && !!asked.remove)} request={asked} name={nameOf(asked)} facts={factsOf(asked)} slept={sleptOf(asked)}
       onHide={() => { clearClose(); run(hide(asked)); }}
-      onEnd={() => { clearClose(); run(end(asked)); }} />
+      onSleep={() => { clearClose(); run(sleep(asked)); }}
+      onEnd={() => { clearClose(); run(end(asked)); }}
+      onRemove={() => remove(asked)} />
   );
 }
 
-export function CloseDialog({ request, name, facts, slept, onHide, onEnd }: {
+export function CloseDialog({ request, name, facts, slept, onHide, onSleep, onEnd, onRemove }: {
   request: CloseRequest;
   name: string;
   facts: CloseFacts;
   slept: number;
   onHide: () => void;
+  onSleep: () => void;
   onEnd: () => void;
+  onRemove: () => void;
 }) {
   const t = useT();
   const id = useId();
@@ -306,12 +353,16 @@ export function CloseDialog({ request, name, facts, slept, onHide, onEnd }: {
           <ul>{lines.filter(Boolean).map((line, i) => <li key={i}>{line}</li>)}</ul>
           <div className="muted">
             {facts.sessions > 0 && <p>{t("close.aboutHide")}</p>}
+            {facts.sessions > 0 && !remove && <p>{t("close.aboutSleep")}</p>}
             <p>{t(remove ? "close.aboutRemove" : "close.aboutEnd")}</p>
           </div>
+          {project && !remove && <p>{t("close.alsoRemove")}</p>}
         </div>
         <div className="row close-ways">
           <button ref={remove ? first : undefined} type="button" className="btn-ghost" onClick={clearClose}>{t("common.cancel")}</button>
           {facts.sessions > 0 && <button type="button" className="btn-ghost" onClick={onHide}>{t(project ? "close.hideProject" : "close.hideSession")}</button>}
+          {facts.sessions > 0 && !remove && <button type="button" className="btn-ghost" onClick={onSleep}>{t("ctx.sleep")}</button>}
+          {project && !remove && <button type="button" className="btn-ghost" onClick={onRemove}>{t("close.endRemoveList")}</button>}
           <button ref={remove ? undefined : first} type="button" className="btn-primary" onClick={onEnd}>{t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}</button>
         </div>
       </div>

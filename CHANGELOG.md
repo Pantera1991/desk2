@@ -6,11 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- "Accounts and limits" shows how fast the weekly limits and the limits of single models are used, and when they run out at this pace. There are three views, and Desk remembers the one you chose last:
+  - "Bars": a row for every limit with what is used, what will be used by the reset, how much of the week has passed, and how much a day you can use to last until then.
+  - "Chart": the readings of one account since the reset, with a dashed line of the forecast, for the week or for the 5 h window. Point at it to see the numbers of a moment.
+  - "Timeline": the limit that ends first, with the time left, and how long each limit lasts.
+  - The pace is the average since the last reset. In the first three hours of a week there is no forecast. Desk keeps the readings of model limits from this version on, so their line begins with the first one.
 - "In background" also lists the command that the answer of Claude in a chat waits for now, once it takes more than a few seconds: its name, the command, how long it has worked, its last lines and "Stop". Stopping it ends only that command, and the answer goes on.
 - On a Mac "In background" also shows what agents do not tell about: commands in terminals and of other agents, and what a finished command left behind, such as a server started with `&` or `nohup`. Each has its command, how long it has worked and "Stop", also after the agent or its session is gone.
   - Stopping one ends only that one. It is asked to end first and ended by force after five seconds. An agent, a terminal, Desk itself and programs of other users never get a signal.
   - What Desk cannot recognize or tie to a session is shown without "Stop", with its folder when that is known. That includes most of what was started before Desk.
   - The output of these is not shown, and an agent in a terminal is not told that you stopped something. Containers and other computers are not seen. On Linux and Windows nothing changes.
+- "+" of a project has three choices: "Chat", "Chat CLI" (the agent in its own terminal) and "Terminal (CLI)", which now opens a plain shell. A remembered "Terminal" goes on opening the agent's CLI. With chats turned off the menu offers the other two.
+- Closing all sessions of a project, or its last one, also asks whether to take the project off the list. "End and remove from the list" does both at once; the folder on disk stays, and "Undo" brings it all back.
+- The question of ⌘⇧Q before closing a session or a project also has "Sleep": the agents stop, the sessions stay on the list and go on with their conversations once you wake them.
+- "Edit details" has 16 colors instead of 6, ordered by hue. Projects keep the color they have.
+- "Edit details" of a project also takes any color of your own, from the color picker or written as #RRGGBB, and one of 24 icons that the list of projects shows instead of the folder. An emptied color field gives back the earlier color. Closing a project and "Undo" keep both.
+- Arrow up in an empty message field of a chat brings a message back to be changed: the newest one that waits in the queue, or else the last one you sent. More arrows up go to older messages, arrow down to newer ones. A changed message goes out as a new one; the old one stays in the conversation. Its images and files come back with it.
+- The shortcut that improves the prompt can be changed in Options, Shortcuts. The new key works in chats and in terminals; ⌘G stays the default. Ctrl+G in a terminal belongs to Claude Code and goes on working there.
+- While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
 
 ### Changed
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
@@ -18,6 +31,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
+- ⌘Q puts the selected session to sleep at once, also one that works, instead of closing it. The next awake session gets the focus. ⌘⇧Q asks as before.
+- The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
+
+### Fixed
+- The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
+- ⌘Enter (Ctrl+Enter on Windows and Linux) starts a new line in the message field of a chat, as Shift+Enter does. Before, it sent the message.
+- The message field of a chat grows with its text. Before, it stayed at two lines, so after "Improve prompt" only the end of the text could be seen. A very long text scrolls inside and starts from its beginning.
+- ⌘G improves the prompt in a chat too. Before, the message field of a chat knew only Ctrl+G.
+- Improving the prompt works in terminals with the current Claude Code again. It keeps the draft in a new folder, which Desk did not know, so a text editor opened instead.
+- Questions of agents in a tile of Sessions show their answers in full. Long descriptions ran out of the frame in one line.
+- When only one answer to an ordinary question cannot be taken back, only that one has to be held. Before, all of them had to be, and the description of a harmless answer stood above them as a warning.
+- The Claude that Desk starts only to read the commands or the context of a chat no longer gets the hooks of the queue of heavy work.
+- `pnpm check` passes on Node 26, whose own `localStorage` hid the one of the tests, and on a computer where Desk has written its queue settings.
+- A consent with a long command no longer pushes "Allow" and "Reject" out of its tile. The command scrolls inside the bar and the answers stay in sight, also in a small tile.
+- The right-click menu of a session closes that session. Before, it offered to remove and group the whole project.
+- Chats in tiles work without tmux. Before, Desk without tmux opened the CLI of the agent whenever you picked "Chat".
+- Without tmux, closing a session no longer holds up the other terminals, and a new shell does not wait for git.
+- A terminal with an agent no longer comes back empty when you switch to it. Desk restored the screen from before the agent started, and it stayed blank until the agent drew something.
+- Switching between terminals, and closing one, no longer freezes the window for up to half a second. A hidden terminal keeps its graphics context until another one needs it.
+- "Edit details" and "New group" open in the middle of the window again, not in its top left corner under the window buttons. "Edit details" shows the saved color, and saving only a new name no longer changes the color.
+- Switching sessions with ⌘1–9 shows the chosen one at once. Before, the tile could go on showing the previous session for up to 15 seconds.
+- "+" and "Chat" opens the chat from the first moment. Before, the tile could start with the agent's default view, or as the terminal of an older workflow with the same name, and show its CLI instead.
+- ⌘A selects all the text of the field you write in, such as the message field of a chat. Before, it did nothing on macOS.
 
 ## [2.0.14] - 2026-12-26
 

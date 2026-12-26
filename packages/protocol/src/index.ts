@@ -195,6 +195,10 @@ export interface Layout {
   notifications: boolean;
   notices?: NoticeSettings;
   colors: Record<string, number>;
+  /** Colors that are not on the list, "#RRGGBB" by project path; they go before `colors`. Older versions read only numbers there. */
+  projectColors?: Record<string, string>;
+  /** Icons picked for projects, by path (ids of `projectIcons.ts`). */
+  projectIcons?: Record<string, string>;
   agents: CustomAgent[];
   projectsDir: string | null;
   runs: Record<string, string>;

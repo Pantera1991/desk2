@@ -214,6 +214,7 @@ export function ChatPane({
       view,
       changesOpen,
       tile,
+      keys: layout?.keys,
       botAvatar,
       botName,
       actions: {

@@ -126,6 +126,22 @@ describe("new and restored session view", () => {
     expect(update(true)).toBe("chat");
   });
 
+  it.each(["chat", "term"] as const)("opens a new session as the %s the person picked, whatever the agent's default and older runs say", (view) => {
+    const c = sessions("claude", { launchModes: { claude: view === "chat" ? "cli" : "chat" } });
+    c.tileViews.choose("new", view);
+    const update = (ids: string[]) => {
+      c.props = { ...c.props, model: { projects: [], sessions: ids.map((id) => ({ id, slug: id, agent: "claude", workflow: id === "new" })) } };
+      c.sync();
+      return c.state.sessions.find((x: { id: string }) => x.id === "new")?.view;
+    };
+    // Something else changes before the new session is on the list.
+    expect(update(["sample"])).toBeUndefined();
+    expect(update(["sample", "new"])).toBe(view);
+    // Once it was there and ended, the choice is forgotten.
+    update(["sample"]);
+    expect(c.tileViews.peek("new", "claude")).toBe("chat");
+  });
+
   // Desk gives the task to the chat or to the terminal by the same settings (`startsInChat`).
   it.each([
     ["claude", {}, "chat"],

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readPrefs } from "@/state/prefs";
+import { startsNewLine } from "./newLine";
 import { missingComma, missingEnd, plain } from "./punctuation";
 
 /**
@@ -255,6 +256,8 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
       return keep(key, el.value);
     }
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    // Only a new line there: the text is not sent yet.
+    if (e.target instanceof HTMLElement && e.target.dataset.modEnter === "newline" && startsNewLine(e)) return;
     if (writing && e.target === writing) beforeSend(writing);
     // Elsewhere plain Enter only starts a new line. A list of commands or people takes Enter for itself.
     if (typed && e.target === typed && (e.metaKey || e.ctrlKey || typed.closest(".composer")) && !typed.getAttribute("aria-activedescendant")) finish(typed);

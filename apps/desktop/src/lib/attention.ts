@@ -1,7 +1,7 @@
 import { goesOut, passesLong, passesOf, type Passes } from "@desk2/protocol";
 
 /** A yes to this has to be deliberate: it goes outside or cannot be taken back. */
-export { isConsent } from "@desk2/protocol";
+export { goesOut, isConsent } from "@desk2/protocol";
 
 const MAX_INLINE_CHARS = 400;
 const MAX_INLINE_LINES = 6;

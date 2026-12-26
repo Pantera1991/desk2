@@ -25,6 +25,7 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
     reopen: vi.fn(async () => {}),
     closeProject: vi.fn(),
     closeSession: vi.fn(),
+    sleepSession: vi.fn(),
     showSessions: vi.fn(async () => {}),
     restoreClosed: vi.fn(),
     focus: vi.fn(),
@@ -163,7 +164,15 @@ describe("sessions.logic controller regressions", () => {
     expect(actions.open).not.toHaveBeenCalled();
   });
 
-  it.each([["shell", true], ["custom", true], ["codex", false]] as const)(
+  it.each(["claude", "codex"])("shows the chat of %s also without tmux", (agent) => {
+    const { c } = makeController({}, { persistent: false });
+    Object.assign(c.state.sessions[0], { agent, view: "chat" });
+    const html = renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    expect(html).toContain('data-chat="s1"');
+    expect(html).not.toContain('data-xterm="s1"');
+  });
+
+  it.each([["shell", true], ["custom", true], ["shell", false]] as const)(
     "keeps %s in the terminal when chat is unavailable (tmux %s)", (agent, persistent) => {
       for (const lang of ["pl", "en"] as const) {
         const tr = makeTr(lang);
@@ -219,6 +228,15 @@ describe("sessions.logic controller regressions", () => {
     expect(html).toContain('class="sess-head" data-account="true"');
     expect(html).toContain("Studio test");
     expect(styles).toContain(".sess-head:not([data-account=true]):has(.se-agents[data-many=false]){display:none}");
+  });
+  it("keeps the answers of a consent in sight under a long command", () => {
+    // The bar grew with the command and pushed "Allow" and "Reject" out of the tile, which cuts what does not fit.
+    const rule = (name: string) => new RegExp(`^\\.se \\.${name}\\{([^}]*)\\}`, "m").exec(styles)?.[1] ?? "";
+    expect(rule("approve-bar")).toMatch(/flex:0 1 auto;min-height:0;max-height:\d+%/);
+    expect(rule("se-question")).toContain("min-height:0;overflow:auto");
+    expect(rule("se-approval-text")).toMatch(/max-height:\d+px;overflow:auto/);
+    expect(rule("se-decision")).toContain("flex:none");
+    expect(template).toContain('<span class="se-approval-text">{{frame.approvalText}}</span>');
   });
   it("routes the account label and shortcut to the selected tile, including terminal focus", () => {
     const switchAccount = vi.fn();
@@ -448,10 +466,11 @@ describe("sessions.logic controller regressions", () => {
   it("handles forwarded mac_keys shortcut actions for close and kill", () => {
     const { c, actions } = makeController();
     expect(c.runShortcutAction("kill")).toBe(true);
-    // ⌘⇧Q always asks, ⌘Q only when there is something to lose.
+    // ⌘⇧Q always asks, ⌘Q puts to sleep.
     expect(actions.closeSession).toHaveBeenLastCalledWith("s1", true);
     expect(c.runShortcutAction("close")).toBe(true);
-    expect(actions.closeSession).toHaveBeenLastCalledWith("s1");
+    expect(actions.sleepSession.mock.calls).toEqual([["s1"]]);
+    expect(actions.closeSession).toHaveBeenCalledOnce();
   });
 
   it("✕ of a tile and its menu ask about the project, ✕ of a tab about its session; none closes by itself", () => {
@@ -511,10 +530,28 @@ describe("sessions.logic controller regressions", () => {
 
     expect(c.runShortcutAction("close")).toBe(true);
     expect(c.runShortcutAction("kill")).toBe(true);
-    expect(actions.closeSession.mock.calls).toEqual([["s2"], ["s2", true]]);
+    expect(actions.sleepSession.mock.calls).toEqual([["s2"]]);
+    expect(actions.closeSession.mock.calls).toEqual([["s2", true]]);
     expect(actions.closeProject).not.toHaveBeenCalled();
     expect(c.runShortcutAction("restore")).toBe(true);
     expect(actions.restoreClosed).toHaveBeenCalledOnce();
+  });
+
+  it("a session that falls asleep gives the focus to the next awake one of its project; one opened asleep keeps it", () => {
+    const { c } = makeController();
+    const base = c.props.model;
+    const one = base.sessions[0];
+    const other = { ...one, id: "s0", slug: "s0", projId: "/p/zzz" };
+    const s2 = { ...one, id: "s2", slug: "s2" };
+    const show = (activeSlug: string | null, sessions: unknown[]) => {
+      c.props = { ...c.props, activeSlug, model: { ...base, sessions } };
+      c.renderVals();
+      return c.state.focusedSess;
+    };
+    expect(show("s1", [other, one, s2])).toBe("s1");
+    expect(show(null, [other, { ...one, slept: true }, s2])).toBe("s2");
+    expect(show("s1", [other, { ...one, slept: true }, s2])).toBe("s1");
+    expect(show("s1", [other, { ...one, slept: true }, { ...s2 }])).toBe("s1");
   });
 
   it("routes shortcuts from xterm's hidden textarea without consuming plain Escape", () => {

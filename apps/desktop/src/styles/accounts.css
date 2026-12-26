@@ -21,6 +21,88 @@
 .desk-accounts .day:hover .column>div,.desk-accounts .day:focus-visible .column>div{outline:2px solid var(--hairline-strong);outline-offset:2px}
 .desk-accounts .day .readout{position:absolute;bottom:calc(100% - 13px);padding:2px 4px;border-radius:5px;background:var(--rail);color:var(--fg);opacity:0}
 .desk-accounts .day:hover .readout,.desk-accounts .day:focus-visible .readout{opacity:1}
+.desk-accounts .lim{gap:12px;--lim-1:#338ced;--lim-2:#d868b8;--lim-3:#e76624;--lim-4:#00a888}
+[data-theme-mode="light"] .desk-accounts .lim{--lim-1:#257de0;--lim-2:#c2499b;--lim-3:#d9591a;--lim-4:#008f73}
+.desk-accounts .lim .card{padding:16px 20px}
+.desk-accounts .lim-views{display:flex;gap:2px;padding:2px;border-radius:11px;border:1px solid var(--hairline);background:var(--elevated)}
+.desk-accounts .lim-views label{position:relative;display:flex;gap:8px;align-items:center;padding:4px 12px;border-radius:8px;font-size:12px;line-height:18px;font-weight:500;color:var(--fg-muted);white-space:nowrap}
+.desk-accounts .lim-views label:hover{color:var(--fg)}
+.desk-accounts .lim-views input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+.desk-accounts .lim-views label:has(:checked){background:var(--elevated-2);color:var(--fg);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
+.desk-accounts .lim-views label:has(:focus-visible){outline:2px solid var(--focus-ring);outline-offset:1px}
+.desk-accounts .lim-name{display:flex;gap:10px;align-items:center;min-width:0;overflow-wrap:anywhere}
+.desk-accounts .lim .ui-strong{font-size:13px;line-height:18px}
+.desk-accounts .lim-dot{flex:none;width:6px;height:6px;border-radius:9px}
+.desk-accounts .lim-num{font:600 16px/22px var(--font-mono);letter-spacing:-.03em;text-align:right}
+.desk-accounts .lim-end{display:flex;align-items:baseline;gap:10px;font-size:13px;line-height:19px}
+.desk-accounts .lim-end .lim-dot{transform:translateY(-1px)}
+.desk-accounts .lim-key{display:flex;flex-wrap:wrap;gap:4px 16px}
+.desk-accounts .lim-key span{display:flex;gap:8px;align-items:center}
+.desk-accounts .lim-key em{width:18px;height:8px;border-radius:9px;background:var(--emerald)}
+.desk-accounts .lim-key .k-next{opacity:.35}
+.desk-accounts .lim-key .k-now{width:2px;height:14px;background:var(--fg)}
+.desk-accounts .lim-key .k-line{width:20px;height:0;border-radius:0;background:none;border-top:2px solid var(--fg-muted)}
+.desk-accounts .lim-key .k-dash{border-top-style:dashed}
+.desk-accounts .lim-row{display:grid;grid-template-columns:150px minmax(120px,1fr) 56px minmax(200px,290px) 110px;gap:20px;align-items:center;padding:12px 0;border-top:1px solid var(--hairline)}
+.desk-accounts .lim-head{padding:0 0 10px;border:0}
+.desk-accounts .lim-head span:last-child,.desk-accounts .lim-pace{text-align:right}
+.desk-accounts .lim-pace{font-family:var(--font-mono);font-size:12px}
+.desk-accounts .lim-pace .caption{font-family:inherit}
+.desk-accounts .lim-say .caption{padding-left:16px}
+.desk-accounts .lim-track{position:relative;height:10px;border-radius:9px;background:color-mix(in oklab,var(--fg) 9%,transparent)}
+.desk-accounts .lim-track :is(u,b){position:absolute;inset:0 auto 0 0;border-radius:9px}
+.desk-accounts .lim-track u{opacity:.3}
+.desk-accounts .lim-track s{position:absolute;top:-6px;width:2px;height:22px;margin-left:-1px;border-radius:2px;background:var(--fg);box-shadow:0 0 0 2px var(--elevated)}
+.desk-accounts .lim-bars .lim-key{border-top:1px solid var(--hairline);padding-top:12px}
+.desk-accounts .lim-chart{display:flex;flex-direction:column;gap:12px}
+.desk-accounts .lim-chips{display:flex;flex-wrap:wrap;gap:4px}
+.desk-accounts .lim-chips button{display:flex;gap:8px;align-items:center;padding:4px 12px 4px 6px;border-radius:10px;border:1px solid transparent;color:var(--fg-muted);font-size:12px;font-weight:500}
+.desk-accounts .lim-chips button[aria-pressed="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
+.desk-accounts .lim-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px}
+.desk-accounts .lim-plot{position:relative;padding:28px 0 24px 40px}
+.desk-accounts .lim-area{position:relative;height:236px;touch-action:pan-y}
+.desk-accounts .lim-area svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.desk-accounts .lim-area path{fill:none;vector-effect:non-scaling-stroke}
+.desk-accounts .lim-area .grid{stroke:var(--hairline)}
+.desk-accounts .lim-area .full{stroke:var(--fg-subtle)}
+.desk-accounts .lim-area .now{stroke:var(--hairline-strong)}
+.desk-accounts .lim-area .gone{fill:var(--amber);opacity:.07}
+.desk-accounts .lim-area .line{stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.desk-accounts .lim-area .next{stroke-dasharray:5 6}
+.desk-accounts .lim-pt{position:absolute;width:9px;height:9px;transform:translate(-50%,-50%);border-radius:9px;box-shadow:0 0 0 2px var(--elevated)}
+.desk-accounts .lim-lb{position:absolute;display:flex;gap:6px;align-items:center;font-size:11px;line-height:16px;white-space:nowrap;pointer-events:none}
+.desk-accounts .lim-out{top:-24px;transform:translateX(-50%)}
+.desk-accounts .lim-cross{position:absolute;inset:0 auto 0 0;width:1px;background:var(--fg-muted);pointer-events:none}
+.desk-accounts .lim-tip{position:absolute;z-index:3;top:24px;padding:6px 10px;border-radius:8px;border:1px solid var(--hairline-strong);background:var(--elevated-2);white-space:nowrap;pointer-events:none}
+.desk-accounts .lim-tip i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:3px}
+.desk-accounts .lim-y{position:absolute;left:32px;top:28px;height:236px}
+.desk-accounts .lim-y span{position:absolute;right:0;transform:translateY(-50%);font-family:var(--font-mono)}
+.desk-accounts .lim-x{position:absolute;inset:auto 0 0 40px;height:18px}
+.desk-accounts .lim-x span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.desk-accounts .lim-sides{display:flex;flex-direction:column;justify-content:center;gap:16px}
+.desk-accounts .lim-side+.lim-side{border-top:1px solid var(--hairline);padding-top:16px}
+.desk-accounts .lim-side .row{gap:10px}
+.desk-accounts .lim-side .row i{width:10px;height:10px;border-radius:3px}
+.desk-accounts .lim-side>:not(.between){padding-left:20px}
+.desk-accounts .lim-side .lim-num{font-size:18px}
+.desk-accounts .lim-time{display:grid;grid-template-columns:260px minmax(0,1fr);gap:32px}
+.desk-accounts .lim-hero{display:flex;flex-direction:column;gap:2px;padding-right:28px;border-right:1px solid var(--hairline);font-size:13px;line-height:19px}
+.desk-accounts .lim-hero .lim-name{flex-wrap:wrap}
+.desk-accounts .lim-hero .lim-name b{font-size:16px}
+.desk-accounts .lim-big{margin-top:6px;font:600 28px/36px var(--font-mono);letter-spacing:-.05em}
+.desk-accounts .lim-hint{margin-top:auto;padding-top:12px}
+.desk-accounts .lim-lane{display:grid;grid-template-columns:130px 48px minmax(0,1fr);gap:16px;align-items:center;padding:6px 0}
+.desk-accounts .lim-lane>:last-child{position:relative;height:36px}
+.desk-accounts .lim-axis{padding:0 0 4px}
+.desk-accounts .lim-axis>span{text-align:right}
+.desk-accounts .lim-axis>:last-child{height:18px}
+.desk-accounts .lim-axis div span{position:absolute;white-space:nowrap}
+.desk-accounts .lim-lane em{position:absolute;top:-6px;bottom:-6px;width:1px;background:var(--hairline-strong)}
+.desk-accounts .lim-span{position:absolute;inset:3px auto 3px 0;display:flex;gap:8px;align-items:center;padding:0 12px;border-radius:8px;border:1px solid var(--tone-line);background:var(--tone);font-size:12px;overflow:hidden;--tone:color-mix(in oklab,var(--emerald) 16%,var(--elevated));--tone-line:color-mix(in oklab,var(--emerald) 38%,transparent)}
+.desk-accounts .lim-span span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.desk-accounts .lim-span[data-tone="ends"]{--tone:color-mix(in oklab,var(--amber) 24%,var(--elevated));--tone-line:color-mix(in oklab,var(--amber) 60%,transparent)}
+.desk-accounts .lim-span[data-tone="new"]{--tone:var(--elevated-2);--tone-line:var(--hairline-strong)}
+.desk-accounts .lim-span[data-tone="gone"]{border-style:dashed;color:var(--fg-muted);--tone-line:var(--hairline-strong);background:repeating-linear-gradient(135deg,var(--elevated) 0 6px,color-mix(in oklab,var(--fg) 5%,var(--elevated)) 6px 12px)}
 .desk-accounts .advice{justify-content:space-between}
 .desk-accounts .advice .body{font-size:14px;line-height:21px;text-wrap:pretty}
 .desk-accounts .advice .btn-ghost{border-color:transparent;color:var(--fg-muted)}
@@ -58,17 +140,34 @@
   .desk-accounts .accounts .account{grid-column:span 3}
   .desk-accounts .accounts .account:last-child:nth-child(odd){grid-column:1/-1}
   .desk-accounts .usage{gap:10px}
+  .desk-accounts .lim-head{display:none}
+  .desk-accounts .lim-bars .lim-row:nth-child(2){border-top:0;padding-top:0}
+  .desk-accounts .lim-row{grid-template-columns:140px minmax(0,1fr) 104px;gap:8px 16px}
+  .desk-accounts .lim-say{grid-column:1/3}
+  .desk-accounts .lim-split{grid-template-columns:minmax(0,1fr);gap:16px}
+  .desk-accounts .lim-time{grid-template-columns:minmax(0,1fr);gap:16px}
+  .desk-accounts .lim-hero{padding:0 0 16px;border-right:0;border-bottom:1px solid var(--hairline)}
 }
 @container (max-width:780px){
   .desk-accounts .page{padding:20px 16px}
   .desk-accounts .overview{grid-template-columns:minmax(0,1fr)}
   .desk-accounts .accounts .account{grid-column:1/-1}
   .desk-accounts .legend{gap:10px}
+  .desk-accounts .lim-lane{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}
+  .desk-accounts .lim-lane>:last-child{grid-column:1/-1}
+  .desk-accounts :is(.lim-axis>span,.lim-axis .late,.lim-gap){display:none}
+  .desk-accounts .lim-out{left:auto!important;right:0;transform:none}
+  .desk-accounts .lim-lane em{top:0;bottom:0}
+  .desk-accounts .lim-span{padding:0 8px;font-size:11px}
+  .desk-accounts .lim-span .lim-dot{display:none}
 }
 @container (max-width:470px){
   .desk-accounts .usage{grid-template-columns:minmax(0,1fr)}
   .desk-accounts .usage .stat{flex-direction:row;align-items:center;gap:12px}
   .desk-accounts .advice .row{flex-wrap:wrap}
   .desk-accounts .account{padding:12px}
+  .desk-accounts .lim .card{padding:12px}
+  .desk-accounts .lim-row{grid-template-columns:104px minmax(0,1fr) 104px}
+  .desk-accounts .lim-x span:nth-child(even){display:none}
   .desk-accounts .avatar-name{flex-wrap:wrap}
 }

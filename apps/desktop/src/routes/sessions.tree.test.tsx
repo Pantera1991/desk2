@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
+import { PROJECT_ICONS } from "@/lib/projectIcons";
 import { setPrefs } from "@/state/prefs";
 import { SessionsView } from "./sessions";
 
@@ -91,6 +92,29 @@ beforeEach(async () => {
   await mount();
 });
 afterEach(unmount);
+
+it("changes the icon and the color of a project in \"Edytuj szczegóły\" and shows them in the tree", async () => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  const icon = () => $('.se-proj[data-ctx-id="/p/one"] .se-project .row');
+  const shape = (id: string) => PROJECT_ICONS.find((i) => i.id === id)!.path;
+  expect(icon().querySelector("path")!.getAttribute("d")).toBe(shape("folder"));
+  await act(async () => { $('.se-proj[data-ctx-id="/p/one"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
+  await click(button("Edytuj szczegóły"));
+  await click(button("Rakieta"));
+  const hex = document.querySelector<HTMLInputElement>(".se-ctx-hex")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(hex, "#12ab34");
+    hex.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(button("Zapisz"));
+  const saved = desk.updateLayout.mock.lastCall![0];
+  expect(saved).toMatchObject({ projectIcons: { "/p/one": "rocket" }, projectColors: { "/p/one": "#12AB34" } });
+  desk.layout = saved;
+  await render();
+  expect(icon().querySelector("path")!.getAttribute("d")).toBe(shape("rocket"));
+  expect(icon().getAttribute("style")).toMatch(/#12AB34|rgb\(18, 171, 52\)/i);
+});
 
 describe("what works in the background", () => {
   it("has a row under its session and a button in the header; an agent Desk does not follow says so and has no row", async () => {
@@ -230,12 +254,15 @@ describe("the menu of a row", () => {
     expect(host.querySelector(".se-side [data-ctx-more]")).toBeNull();
   });
 
-  it.each(Object.entries(rows))("of a %s is the same with the right button, Shift+F10 and the menu key", async (_, row) => {
+  it.each(Object.entries(rows))("of a %s is the same with the right button, Shift+F10 and the menu key", async (kind, row) => {
     const button = $(`${row} button`);
     await act(async () => void button.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
     const whole = labels();
-    expect(whole).toEqual(expect.arrayContaining(["Uśpij", "Oznacz jako nieprzeczytane", "Wycisz powiadomienia", "Usuń projekt", "Edytuj szczegóły", "Przypnij",
-      "Przenieś do statusu", "Otwórz w nowym oknie", "Otwórz w", "Kopiuj", "Grupa projektu"]));
+    expect(whole).toEqual(expect.arrayContaining(["Uśpij", "Oznacz jako nieprzeczytane", "Wycisz powiadomienia", "Edytuj szczegóły", "Przypnij",
+      "Przenieś do statusu", "Otwórz w nowym oknie", "Otwórz w", "Kopiuj"]));
+    // The project is not removed or grouped from the menu of one of its sessions.
+    const own = ["Grupa projektu", "Usuń projekt", "Zakończ sesję"].filter((label) => whole.includes(label));
+    expect(own).toEqual(kind === "session" ? ["Zakończ sesję"] : ["Grupa projektu", "Usuń projekt"]);
     for (const init of [{ key: "F10", shiftKey: true }, { key: "ContextMenu" }]) {
       await key(document.querySelector<HTMLElement>(".se-ctx-layer")!, { key: "Escape" });
       expect(labels()).toEqual([]);
@@ -256,6 +283,18 @@ describe("+ of a project", () => {
   const pick = (view: string) => act(async () => ask()!.querySelector<HTMLElement>(`[data-view="${view}"]`)!.click());
   const keep = () => act(async () => ask()!.querySelector<HTMLElement>("input")!.click());
   const opened = () => desk.openProjectSession.mock.calls.map((c: any[]) => [c[0], c[2].view]);
+  const choices = () => [...ask()!.querySelectorAll("[data-view]")].map((b) => b.textContent);
+
+  it("offers a chat, the agent's own CLI and a plain shell, and remembers the shell too", async () => {
+    await plus();
+    expect(choices()).toEqual(["Czat", "Czat CLI", "Terminal (CLI)"]);
+    await keep();
+    await pick("shell");
+    expect(desk.openProjectSession).toHaveBeenLastCalledWith("/p/one", "shell", { view: "term" });
+    await plus();
+    expect(ask()).toBeNull();
+    expect(desk.openProjectSession.mock.calls.map((c: any[]) => c[1])).toEqual(["shell", "shell"]);
+  });
 
   it("asks for a chat or a terminal every time, until the answer is remembered; Shift asks again", async () => {
     await plus();
@@ -289,11 +328,14 @@ describe("+ of a project", () => {
     expect(opened()).toEqual([]);
   });
 
-  it("asks nothing when chats are turned off", async () => {
+  it("offers no chat when chats are turned off, also when it was remembered", async () => {
+    localStorage.setItem("desk-new-session-view", "chat");
     desk.layout = { ...desk.layout, chatUi: false };
     await render();
-    await plus(true);
-    expect(ask()).toBeNull();
-    expect(opened()).toHaveLength(1);
+    await plus();
+    expect(choices()).toEqual(["Czat CLI", "Terminal (CLI)"]);
+    expect((document.activeElement as HTMLElement).dataset.view).toBe("term");
+    await pick("term");
+    expect(opened()).toEqual([["/p/one", "term"]]);
   });
 });
