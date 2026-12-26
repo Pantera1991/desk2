@@ -383,6 +383,10 @@ impl Run<'_> {
                     }
                     continue;
                 }
+                Item::TooDeep => {
+                    self.refuse = Some(TOO_LONG.into());
+                    return;
+                }
                 Item::Cmd(cmd) => cmd,
             };
             if self.count > LONGEST {

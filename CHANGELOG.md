@@ -19,6 +19,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
+### Fixed
+- Safety brake: some ways to write a command hid what stood behind it, so it ran without a question. The brake now sees it.
+  - A commit or a pull request with its text in `"$(cat <<'EOF' … EOF)"`: an apostrophe, a bracket or a lone quote in that text hid the rest of the line, for example `&& git push --force origin main` or `&& npm publish`. The same went for a comment or a `case` inside `$( )`.
+  - Arithmetic with a shift, such as `((1<<2))`, hid all lines after it. So did a here-document with an unusual end word. When its end is not found, its lines are now checked as commands.
+  - A here-document for a group, such as `(bash) <<EOF`, is checked, and so are letters written as numbers in more forms, such as `$'\U00000072m'`.
+  - A command with more nested or unclear brackets than can be checked is refused, and the agent is asked to split it.
+- Mistral Vibe asks Desk about every command in every mode. Before, outside full rights, it ran some by their first word, and some versions let `echo x > file` through that way.
+- A question for a consent with several choices that let something through now says for each choice what Desk will let through. Before, it said that the safety brake would ask anyway.
+
 ## [2.0.14] - 2026-12-26
 
 ### Changed
