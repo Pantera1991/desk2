@@ -81,6 +81,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - A terminal session no longer stays marked "works in background" after its background tasks finish or the session is put to sleep.
 - Clickable session names in chat now keep a sleeping session open instead of jumping back to the first awake session, leave sleeping sessions of hidden projects as plain text, keep older mentions pointing to history when a slug is reused by a sleeping session, let you drag-select part of a name to copy without switching sessions, and preserve your custom title for closed sessions.
+- Pale labels, placeholders, keyboard shortcuts, filter counts, and status tags now have enough contrast against their backgrounds in all twelve window themes. Also fixed the theme picker circles flattening in narrow windows, the voice wave crossing the status text, the model name getting cut off in Sessions at medium widths, and layout overlaps with longer text in Docker, Skills, Start, and Bots.
 - In a split view, a session opened from outside the tree (for example from a workflow) takes the pane that has the focus. Before, it could get the focus and stay off the screen.
 - A chat whose terminal has ended while its own command still works says "works in background", not "finished".
 - The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
