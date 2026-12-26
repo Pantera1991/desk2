@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -7,6 +7,7 @@ import rehypeHighlight from "rehype-highlight";
 import DOMPurify from "dompurify";
 import { useTr } from "@/dc/useTr";
 import { copyText } from "@/lib/clipboard";
+import { MOTION_MS } from "@/lib/chatMotion";
 import { openLink } from "@/lib/links";
 import { mayHaveSlug, rehypeSessionSlugs, SLUG_TAG } from "@/lib/sessionLinks";
 import { SessionLink } from "./SessionLink";
@@ -96,6 +97,123 @@ const REF_DEF_RE = /^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S/m;
 const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 const LIST_OR_QUOTE_START_RE = /^[ \t]*(?:[-*+]|\d+[.)]|>)(?:[ \t]|$)/;
 const CLOSED_FENCE_RE = /(?:^|\n)[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]{0,3}\1[ \t]*(?:\n|$)/;
+const SKIP_STREAM_TAGS = new Set(["pre", "code", "table", "thead", "tbody", "tr", "td", "th", "svg", "math"]);
+
+export interface StreamSplitState {
+  blockIndex: number;
+  /** Characters before this offset are settled plain text and never animate again. */
+  settled: number;
+  /** Length of the active block at the end of the current fresh tail. */
+  length: number;
+  /** Monotonic wave index: alternates CSS keyframe name so a single tail span fades in each wave. */
+  wave: number;
+  /** Timestamp (ms) when the current wave opened. */
+  waveStartMs: number;
+}
+
+export const EMPTY_STREAM_STATE: StreamSplitState = { blockIndex: -1, settled: 0, length: 0, wave: 0, waveStartMs: 0 };
+
+/** Approximate plain-text length of a Markdown block so streaming cut offsets align with HAST text nodes. */
+export function streamTextLength(block: string): number {
+  return block
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~)/g, "")
+    .length;
+}
+
+/**
+ * Splits the actively growing Markdown block into already-settled plain text (`0..settled`) and a
+ * single freshly arrived tail (`settled..length`). Waves advance at most once every `MOTION_MS.fast`
+ * so settled text never re-animates and peak DOM overhead stays at one helper span per chat.
+ */
+export function advanceStreamSplit(
+  prev: StreamSplitState,
+  blockIndex: number,
+  blockLength: number,
+  nowMs: number = typeof performance !== "undefined" ? performance.now() : Date.now(),
+): StreamSplitState {
+  if (blockIndex < 0 || blockLength <= 0) return EMPTY_STREAM_STATE;
+  if (prev.blockIndex === -1) return { blockIndex, settled: blockLength, length: blockLength, wave: 0, waveStartMs: nowMs };
+  if (blockIndex > prev.blockIndex) return { blockIndex, settled: 0, length: blockLength, wave: prev.wave + 1, waveStartMs: nowMs };
+  if (blockIndex < prev.blockIndex) return { blockIndex, settled: blockLength, length: blockLength, wave: prev.wave, waveStartMs: nowMs };
+  if (blockLength === prev.length) return prev;
+  if (blockLength < prev.length) return { blockIndex, settled: blockLength, length: blockLength, wave: prev.wave, waveStartMs: nowMs };
+  if (prev.settled < prev.length && nowMs - prev.waveStartMs < MOTION_MS.fast) {
+    return { ...prev, length: blockLength };
+  }
+  return { blockIndex, settled: prev.length, length: blockLength, wave: prev.wave + 1, waveStartMs: nowMs };
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function hasKatexClass(node: HastNode): boolean {
+  const cls = node.properties?.className;
+  if (Array.isArray(cls)) return cls.some((c) => typeof c === "string" && c.includes("katex"));
+  return typeof cls === "string" && cls.includes("katex");
+}
+
+/**
+ * Rehype plugin that wraps only the newly arrived prose tail (after `settled`) in a single
+ * `<span class="rm-fresh rm-fresh-a|b">` while leaving code, tables, math, and settled text untouched.
+ * Reads live `{ settled, wave }` from `getSplit()` so `rehypePlugins` stays referentially stable.
+ */
+export function rehypeStreamFresh(getSplit: () => { settled: number; wave: number } | null) {
+  return () => (tree: HastNode) => {
+    const split = getSplit();
+    if (!split) return;
+    const { settled, wave } = split;
+    const waveClass = wave % 2 === 0 ? "rm-fresh-a" : "rm-fresh-b";
+    let pos = 0;
+    const visit = (node: HastNode) => {
+      if (!node.children) return;
+      if (node.type === "element" && ((node.tagName && SKIP_STREAM_TAGS.has(node.tagName)) || hasKatexClass(node))) {
+        return;
+      }
+      // Keep sibling indices stable when an inline image shares a paragraph so ChatImage never remounts on stream end.
+      const hasInlineImg = node.children.some((c) => c.type === "element" && c.tagName === "img");
+      const next: HastNode[] = [];
+      for (const child of node.children) {
+        if (child.type !== "text" || typeof child.value !== "string" || !child.value.length) {
+          visit(child);
+          next.push(child);
+          continue;
+        }
+        const text = child.value;
+        const start = pos;
+        const end = start + text.length;
+        pos = end;
+        if (hasInlineImg || end <= settled) {
+          next.push(child);
+          continue;
+        }
+        if (start < settled) {
+          next.push({ type: "text", value: text.slice(0, settled - start) });
+          next.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["rm-fresh", waveClass] },
+            children: [{ type: "text", value: text.slice(settled - start) }],
+          });
+        } else {
+          next.push({
+            type: "element",
+            tagName: "span",
+            properties: { className: ["rm-fresh", waveClass] },
+            children: [{ type: "text", value: text }],
+          });
+        }
+      }
+      node.children = next;
+    };
+    visit(tree);
+  };
+}
 
 /**
  * Splits Markdown into independent top-level blocks so completed blocks stay
@@ -180,24 +298,40 @@ export function splitMarkdownBlocks(text: string): string[] {
 const MarkdownBlock = memo(function MarkdownBlock({
   block,
   components,
+  streamSettled,
+  streamWave,
 }: {
   block: string;
   components: Components;
+  streamSettled?: number;
+  streamWave?: number;
 }) {
   const hasMath = block.includes("$");
   const hasCode = block.includes("```") || block.includes("~~~");
   const highlight = hasCode && CLOSED_FENCE_RE.test(block);
   const remarkPlugins = hasMath ? REMARK_MATH : REMARK_BASE;
-  const rehypePlugins = hasMath
+  const baseRehype = hasMath
     ? highlight
       ? REHYPE_BOTH
       : REHYPE_KATEX
     : highlight
       ? REHYPE_HL
       : REHYPE_NONE;
+  const splitRef = useRef<{ settled: number; wave: number } | null>(null);
+  splitRef.current =
+    streamSettled !== undefined && streamWave !== undefined
+      ? { settled: streamSettled, wave: streamWave }
+      : null;
+  const active = splitRef.current !== null;
+  const hasSlugs = mayHaveSlug(block);
+  const baseWithSlugs = hasSlugs ? (WITH_SLUGS.get(baseRehype) ?? baseRehype) : baseRehype;
+  const rehypePlugins = useMemo(() => {
+    if (!active) return baseWithSlugs;
+    return [...baseWithSlugs, rehypeStreamFresh(() => splitRef.current)] as typeof REMARK_BASE;
+  }, [baseWithSlugs, active]);
 
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={mayHaveSlug(block) ? WITH_SLUGS.get(rehypePlugins) : rehypePlugins} components={components}>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
       {block}
     </ReactMarkdown>
   );
@@ -212,9 +346,33 @@ function shortAddress(href: string): string {
     return href;
   }
 }
-export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short = false }: {text: string; root?: string; short?: boolean}) {
+export const RichMarkdown = memo(function RichMarkdown({
+  text,
+  root = "",
+  short = false,
+  streaming = false,
+}: {
+  text: string;
+  root?: string;
+  short?: boolean;
+  /** True only while this text block is actively growing and motion is enabled; false leaves zero helper spans. */
+  streaming?: boolean;
+}) {
   const content = useMemo(() => text.slice(0, 1_000_000), [text]);
   const blocks = useMemo(() => splitMarkdownBlocks(content), [content]);
+  const streamRef = useRef<StreamSplitState>(EMPTY_STREAM_STATE);
+  let streamSettled: number | undefined;
+  let streamWave: number | undefined;
+  if (streaming && blocks.length > 0) {
+    const lastIdx = blocks.length - 1;
+    streamRef.current = advanceStreamSplit(streamRef.current, lastIdx, streamTextLength(blocks[lastIdx]!));
+    if (streamRef.current.settled < streamRef.current.length) {
+      streamSettled = streamRef.current.settled;
+      streamWave = streamRef.current.wave;
+    }
+  } else {
+    streamRef.current = EMPTY_STREAM_STATE;
+  }
   const components = useMemo<Components>(() => ({
     code: Code, img: ChatImage, pre: CodeBlock,
     // An element of its own, made by `rehypeSessionSlugs`.
@@ -229,7 +387,13 @@ export const RichMarkdown = memo(function RichMarkdown({ text, root = "", short 
   return (
     <div className="rich-markdown">
       {blocks.map((block, i) => (
-        <MarkdownBlock key={i} block={block} components={components} />
+        <MarkdownBlock
+          key={i}
+          block={block}
+          components={components}
+          streamSettled={i === blocks.length - 1 ? streamSettled : undefined}
+          streamWave={i === blocks.length - 1 ? streamWave : undefined}
+        />
       ))}
     </div>
   );

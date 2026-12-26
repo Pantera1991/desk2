@@ -15,16 +15,25 @@ import {
   MAX_ACTIONS_PER_REPLY,
   MAX_TYPED_CHARS,
   needsConsent,
-  parseReply,
+  LiveReply,
+  RestingHands,
   toPicturePoint,
   toScreenPoint,
   tookOver,
   validateAction,
   validKeyCombo,
   type LiveHistoryEntry,
+  type LiveScreen,
+  type LookItem,
 } from "./screenLive";
 
 const screen = { width: 1000, height: 500, screenWidth: 2000, screenHeight: 1000 };
+/** The whole answer at once. */
+function parseReply(text: string, on: LiveScreen, list?: LookItem[]) {
+  const r = new LiveReply(on, list);
+  r.end(text);
+  return { say: r.say, done: r.done, look: r.look, error: r.error, rejected: r.rejected, actions: r.spoiled ? [] : r.steps.map((s) => s.action) };
+}
 const store = () => {
   const m = new Map<string, string>();
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
@@ -266,7 +275,7 @@ describe("a window told as a list", () => {
 
   it("is answered with a request for the picture when it is not enough", () => {
     expect(parseReply('{"look":true}', shot, look.items)).toMatchObject({ look: true, actions: [], error: null, done: false });
-    expect(parseReply('{"say":"Gotowe","done":true}', shot, look.items).look).toBeUndefined();
+    expect(parseReply('{"say":"Gotowe","done":true}', shot, look.items).look).toBe(false);
   });
 });
 

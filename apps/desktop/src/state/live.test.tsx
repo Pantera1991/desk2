@@ -197,7 +197,7 @@ describe("a Live session on the Mac", () => {
     expect(api.screenMove).toHaveBeenCalledWith(200, 100);
     expect(api.screenType).toHaveBeenCalledWith("dzień dobry");
     act(() => live.say("zatwierdź to"));
-    await wait(20);
+    await wait(700); // the screen settles after a step that nobody could check
     expect(api.screenKey).toHaveBeenCalledWith("return");
   });
 
@@ -275,7 +275,7 @@ describe("a Live session on the Mac", () => {
     expect(api.screenClick).toHaveBeenCalledOnce();
     act(() => setClickApprovalMode("ask"));
     act(() => live.say("jeszcze raz"));
-    await wait(20);
+    await wait(700); // the screen settles after a step that nobody could check
     expect(live.state.consent).not.toBeNull();
     expect(api.screenClick).toHaveBeenCalledOnce();
   });

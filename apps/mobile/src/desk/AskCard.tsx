@@ -5,6 +5,7 @@ import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { FONTS } from '../theme';
 import { Act, Kard, NARROW, Pair, Pos, Radio, Stack, TOUCH, Txt } from './chatKit';
 import { agentName } from './logic';
+import { MotionEnter, motionTokens, useChatMotion } from './motion';
 import { C, ICON, themed } from './ui';
 import type { Words } from './words';
 
@@ -84,35 +85,40 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
     const timer = setTimeout(() => setReady(true), 700);
     return () => clearTimeout(timer);
   }, []);
+  const motion = useChatMotion();
   const { height } = useWindowDimensions();
   const who = ask.who ?? agentName(agent, w);
-  if (ask.questions?.length) return <Questions w={w} who={who} questions={ask.questions} busy={busy} ready={ready} onAnswer={onAnswer} />;
-  const wait = busy || !ready;
-  const note = [ask.title && w.wants(who), ask.where].filter(Boolean).join(', ');
-  return (
-    <Kard
-      d={ICON.shieldCheck} tone="waiting" title={ask.title || w.wants(who)} note={note}
-      footer={(
-        <>
-          {ask.block ? <Act label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
-            : <Pair side={{ label: w.reject, disabled: busy, onPress: () => onAnswer(false) }} main={{ label: w.allow, disabled: wait, onPress: () => onAnswer(true) }} />}
-          {ask.always && !ask.block ? (
-            <>
-              <Act kind="text" label={w.conv.allowAlways} say={`${w.conv.allowAlways}. ${ask.always}`} disabled={wait} onPress={() => onAnswer(true, undefined, true)} />
-              <Txt selectable size="xs" muted style={{ paddingHorizontal: 12, textAlign: 'center' }}>{ask.always}</Txt>
-            </>
-          ) : null}
-        </>
-      )}
-    >
-      {ask.view.full ? (
-        <ScrollView nestedScrollEnabled style={[s.asked, { maxHeight: height * 0.28 }]} contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16 }}>
-          <Txt selectable mono size="sm">{ask.view.full}</Txt>
-        </ScrollView>
-      ) : null}
-      {ask.reason ? <Txt size="sm" color={C.waiting} style={{ paddingHorizontal: 4 }}>{ask.reason}</Txt> : null}
-    </Kard>
-  );
+  const content = ask.questions?.length ? (
+    <Questions w={w} who={who} questions={ask.questions} busy={busy} ready={ready} onAnswer={onAnswer} />
+  ) : (() => {
+    const wait = busy || !ready;
+    const note = [ask.title && w.wants(who), ask.where].filter(Boolean).join(', ');
+    return (
+      <Kard
+        d={ICON.shieldCheck} tone="waiting" title={ask.title || w.wants(who)} note={note}
+        footer={(
+          <>
+            {ask.block ? <Act label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
+              : <Pair side={{ label: w.reject, disabled: busy, onPress: () => onAnswer(false) }} main={{ label: w.allow, disabled: wait, onPress: () => onAnswer(true) }} />}
+            {ask.always && !ask.block ? (
+              <>
+                <Act kind="text" label={w.conv.allowAlways} say={`${w.conv.allowAlways}. ${ask.always}`} disabled={wait} onPress={() => onAnswer(true, undefined, true)} />
+                <Txt selectable size="xs" muted style={{ paddingHorizontal: 12, textAlign: 'center' }}>{ask.always}</Txt>
+              </>
+            ) : null}
+          </>
+        )}
+      >
+        {ask.view.full ? (
+          <ScrollView nestedScrollEnabled style={[s.asked, { maxHeight: height * 0.28 }]} contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16 }}>
+            <Txt selectable mono size="sm">{ask.view.full}</Txt>
+          </ScrollView>
+        ) : null}
+        {ask.reason ? <Txt size="sm" color={C.waiting} style={{ paddingHorizontal: 4 }}>{ask.reason}</Txt> : null}
+      </Kard>
+    );
+  })();
+  return <MotionEnter active={motion} fromY={10} duration={motionTokens().enter}>{content}</MotionEnter>;
 }
 
 const s = themed(() => StyleSheet.create({
