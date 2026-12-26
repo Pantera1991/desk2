@@ -152,9 +152,30 @@ pub fn loggable(args: &Value) -> Value {
     args
 }
 
-/// A bot's chat has the id of its browser.
-fn session_of(chat: &str) -> String {
-    if chat.starts_with("bot:") { pages::sanitize_session_id(Some(chat)) } else { SHARED.into() }
+fn is_bot(session: &str) -> bool {
+    session.starts_with("bot:")
+}
+
+/// Each conversation gets its own browser session, just like bots do.
+/// Bots keep `bot:<id>` (isolated tabs and logins); regular sessions get `session:<id>`
+/// (isolated tabs and control, sharing the owner's login store via `native_browser::storage_session`).
+pub fn session_of(chat: &str) -> String {
+    let trimmed = chat.trim();
+    if trimmed.is_empty() {
+        return SHARED.into();
+    }
+    if trimmed.starts_with("bot:") || trimmed.starts_with("profile:") || trimmed.starts_with("session:") || trimmed == SHARED {
+        return pages::sanitize_session_id(Some(trimmed));
+    }
+    let bare = trimmed
+        .strip_prefix("seschat:")
+        .or_else(|| trimmed.strip_prefix("tile:"))
+        .unwrap_or(trimmed);
+    if bare.is_empty() {
+        SHARED.into()
+    } else {
+        pages::sanitize_session_id(Some(&format!("session:{bare}")))
+    }
 }
 
 #[derive(Default)]
@@ -248,10 +269,10 @@ fn names_of(screen: &str) -> impl Iterator<Item = (String, String)> + '_ {
     })
 }
 
-/// The tab the chat works in. A bot without one takes what is open in its own browser. In the shared browser
-/// that page is the person's, and only `switch` leads there.
+/// The tab the chat works in. A bot without one takes what is open in its own browser. In a person's
+/// session browser, tabs opened manually by the person are only entered after an explicit `switch`.
 fn current_of<'a>(session: &str, tabs: &'a [Tab], own: Option<&str>) -> Option<&'a Tab> {
-    tabs.iter().find(|t| Some(t.id.as_str()) == own).or_else(|| tabs.iter().find(|t| t.current && session != SHARED))
+    tabs.iter().find(|t| Some(t.id.as_str()) == own).or_else(|| tabs.iter().find(|t| t.current && is_bot(session)))
 }
 
 /// Does a step. One that presses a button needs what `pressed` said to it: only that button is pressed.
@@ -332,8 +353,8 @@ impl Worker<'_> {
             }
         };
         if step.action == Action::Close {
-            // In the shared browser the other tabs are the person's.
-            if self.session == SHARED && memory().opened.get(&tab.id).is_none_or(|by| by != self.chat) {
+            // In a person's session browser, tabs opened by the person stay theirs to close.
+            if !is_bot(&self.session) && memory().opened.get(&tab.id).is_none_or(|by| by != self.chat) {
                 return Err("The person opened this tab. Only they close it.".into());
             }
             pages::close(self.app, &tab.id);
@@ -409,8 +430,7 @@ impl Worker<'_> {
                 (id, before)
             }
             None => {
-                let mine = self.session != SHARED || pages::tabs(&self.session).is_empty();
-                let id = pages::open_in(self.app, &self.session, url, mine)?;
+                let id = pages::open_in(self.app, &self.session, url, false)?;
                 memory().opened.insert(id.clone(), self.chat.to_string());
                 (id, None)
             }
@@ -423,9 +443,7 @@ impl Worker<'_> {
     /// From now on the chat works in this tab. `show` opens the pane beside the chat on it.
     fn take(&self, id: &str, show: bool) {
         memory().current.insert(self.chat.to_string(), id.to_string());
-        if self.session != SHARED {
-            let _ = pages::activate(self.app, id);
-        }
+        let _ = pages::follow(self.app, id);
         pages::keep_awake(self.app, id);
         if show {
             let _ = self.app.emit_to("main", EVENT_BESIDE, json!({ "chat": self.chat, "session": self.session, "tab": id }));
@@ -444,7 +462,7 @@ impl Worker<'_> {
             return "No tabs. Use open with an address.".into();
         }
         let memory = memory();
-        let own = |t: &Tab| self.session != SHARED || memory.opened.get(&t.id).is_some_and(|by| by == self.chat);
+        let own = |t: &Tab| is_bot(&self.session) || memory.opened.get(&t.id).is_some_and(|by| by == self.chat);
         framed("", &[&tab_lines(tabs, current.map(|t| t.id.as_str()), own)], rand::random())
     }
 
@@ -699,19 +717,46 @@ mod tests {
     }
 
     #[test]
-    fn a_bot_works_in_its_own_browser_and_other_chats_in_the_shared_one() {
+    fn every_session_gets_its_own_browser_while_regular_sessions_share_owner_logins() {
         assert_eq!(session_of("bot:a1-b2"), "bot:a1-b2");
-        assert_eq!(session_of("chat-7"), "desk");
-        assert_eq!(session_of("voice-live-1"), "desk");
         assert_eq!(session_of("bot:../../x y"), "bot:xy");
+        assert_eq!(session_of("seschat:proj-claude-0"), "session:proj-claude-0");
+        assert_eq!(session_of("seschat:proj-claude-1"), "session:proj-claude-1");
+        assert_eq!(session_of("tile:proj-claude-0"), "session:proj-claude-0");
+        assert_eq!(session_of("seschat:proj-lead"), "session:proj-lead");
+        assert_eq!(session_of("seschat:proj-worker-1"), "session:proj-worker-1");
+        assert_eq!(session_of("chat-7"), "session:chat-7");
+        assert_eq!(session_of("voice-live-1"), "session:voice-live-1");
+        assert_eq!(session_of(""), "desk");
+
+        // Two sessions in the same project and Manager + sub-session have separate browsers...
+        let s0 = session_of("seschat:proj-claude-0");
+        let s1 = session_of("seschat:proj-claude-1");
+        let lead = session_of("seschat:proj-lead");
+        let sub = session_of("seschat:proj-sub-1");
+        assert_ne!(s0, s1);
+        assert_ne!(lead, sub);
+        assert_ne!(s0, SHARED);
+
+        // ...while sharing the owner's login store, and bots stay isolated in both tabs and logins.
+        let owner_store = pages::store_id_for_session(SHARED);
+        assert_eq!(pages::store_id_for_session(&s0), owner_store);
+        assert_eq!(pages::store_id_for_session(&s1), owner_store);
+        assert_eq!(pages::store_id_for_session(&lead), owner_store);
+        assert_eq!(pages::store_id_for_session(&sub), owner_store);
+        assert_ne!(pages::store_id_for_session(&session_of("bot:a1-b2")), owner_store);
     }
 
     #[test]
     fn a_chat_stays_in_its_tab_while_the_person_looks_at_another() {
         let tabs = [tab("t1", false), tab("t2", true)];
-        assert_eq!(current_of(SHARED, &tabs, Some("t1")).unwrap().id, "t1");
+        for session in [SHARED, "session:proj-claude-0"] {
+            assert_eq!(current_of(session, &tabs, Some("t1")).unwrap().id, "t1");
+            for own in [None, Some("closed")] {
+                assert!(current_of(session, &tabs, own).is_none(), "never the page of the person by itself ({session})");
+            }
+        }
         for own in [None, Some("closed")] {
-            assert!(current_of(SHARED, &tabs, own).is_none(), "never the page of the person by itself");
             assert_eq!(current_of("bot:a", &tabs, own).unwrap().id, "t2");
         }
         assert!(current_of("bot:a", &[], Some("t1")).is_none());

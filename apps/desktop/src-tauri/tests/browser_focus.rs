@@ -617,9 +617,9 @@ mod mac {
             // ── Scenario 4: Live 25.12 regression — user actively typing in Desk chat while a Desk chat agent
             // clicks a menu item opening a `<dialog>` with autofocus + deferred `input.focus()`.
             let chat = "chat-live-dialog";
-            pages::native_browser_select_session(handle.clone(), "desk".into(), None).unwrap();
-            // Close user's own tab first so follow_tab shows the agent's tab beside the chat.
+            let chat_session = browser_tool::session_of(chat);
             pages::native_browser_close_tab(handle.clone(), user_tab_id).unwrap();
+            pages::native_browser_select_session(handle.clone(), chat_session, None).unwrap();
             focus_main(&handle);
             eval_main(&handle, "(() => { const c = document.getElementById('chat'); c.value = ''; c.focus(); return 'ok'; })()");
 

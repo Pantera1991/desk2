@@ -37,6 +37,10 @@ harness = false
 name = "browser_shortcuts"
 harness = false
 
+[[test]]
+name = "browser_sessions"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

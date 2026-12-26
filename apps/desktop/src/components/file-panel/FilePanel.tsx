@@ -28,7 +28,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { displayCombo } from "@/lib/keys";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
-import { DESK_SESSION } from "@/lib/nativeBrowser";
+import { DESK_SESSION, sessionBrowserId } from "@/lib/nativeBrowser";
 import { usePageStage } from "@/lib/pageStage";
 import type { Turn } from "@/lib/chatModel";
 import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
@@ -100,9 +100,10 @@ export function FilePanelLayout({
   const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([]);
   const [activeFileTab, setActiveFileTab] = useState<string | null>(null);
   const { open, request } = useLinks();
-  const beside = open.has(DESK_SESSION);
+  const browserSession = sessionBrowserId(sessionKey);
+  const beside = open.has(browserSession);
   const artifact = useShownArtifact("panel");
-  useEffect(() => registerBesideHost(), []);
+  useEffect(() => registerBesideHost(browserSession), [browserSession]);
   useEffect(() => registerArtifactPanel(), []);
   // One pane at a time: a page asked for takes the place of the artifact, and comes back when the artifact is closed.
   const asked = useRef(request);
@@ -260,7 +261,7 @@ export function FilePanelLayout({
         )}
       </div>
 
-      {artifact && !desk.locked ? <ArtifactPanel id={artifact.id} version={artifact.version} /> : beside && <SessionBrowser blocked={blocked} />}
+      {artifact && !desk.locked ? <ArtifactPanel id={artifact.id} version={artifact.version} /> : beside && <SessionBrowser key={browserSession} session={browserSession} blocked={blocked} />}
 
       <FilePanel
         key={sessionKey + "\0" + root}
@@ -286,10 +287,10 @@ export function FilePanelLayout({
  * Shows and hides the browser beside a session. It stands at the right edge of the window, beside the pane, so the page
  * never lies over it.
  */
-function BrowserToggle({ disabled }: { disabled?: boolean }) {
+function BrowserToggle({ session = DESK_SESSION, disabled }: { session?: string; disabled?: boolean }) {
   const t = useT();
   const keys = useDesk().layout?.keys;
-  const wanted = useLinks().open.has(DESK_SESSION);
+  const wanted = useLinks().open.has(session);
   // An artifact takes the place of the browser: the button then brings the browser back.
   const artifact = useShownArtifact("panel");
   const shown = wanted && !artifact;
@@ -298,7 +299,7 @@ function BrowserToggle({ disabled }: { disabled?: boolean }) {
   return (
     <button type="button" className="icon-btn" aria-pressed={shown} aria-label={label}
       title={combo ? `${label} · ${combo}` : label} disabled={disabled}
-      onClick={() => (shown ? closeBeside() : void openBeside())}>
+      onClick={() => (shown ? closeBeside(session) : void openBeside())}>
       <Globe size={16} />
     </button>
   );
@@ -561,7 +562,7 @@ function FilePanel({
         >
           <PanelRight size={18} />
         </button>
-        <BrowserToggle disabled={blocked} />
+        <BrowserToggle session={sessionBrowserId(sessionKey)} disabled={blocked} />
         {root && (
           <button
             className="icon-btn fp-mem-rail-btn"
@@ -673,7 +674,7 @@ function FilePanel({
             <RefreshCw size={15} />
           </button>
         )}
-        <BrowserToggle />
+        <BrowserToggle session={sessionBrowserId(sessionKey)} />
         <button className="icon-btn" aria-label={t("filePanel.close")} onClick={() => patch({ open: false })}>
           <X size={17} />
         </button>

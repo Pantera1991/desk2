@@ -7,7 +7,7 @@ import type { Bootstrap, Layout } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { closeBeside, openBeside, useLinks } from "@/lib/links";
-import { DESK_SESSION, nativeBrowser } from "@/lib/nativeBrowser";
+import { nativeBrowser, sessionBrowserId } from "@/lib/nativeBrowser";
 import { usePageStage } from "@/lib/pageStage";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
@@ -90,7 +90,8 @@ export function SessionsView() {
   const tauri = isTauriRuntime();
   // An artifact in the panel covers the browser: ⌘W then shows the browser, not closes it.
   const covered = !!useShownArtifact("panel");
-  const browserOpen = useLinks().open.has(DESK_SESSION) && !covered;
+  const browserSession = sessionBrowserId(activeSlug);
+  const browserOpen = useLinks().open.has(browserSession) && !covered;
   const activeChat = tileChatId(activeSlug ?? "");
   const changesOpen = useChangesPane(activeChat).open;
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
@@ -485,7 +486,7 @@ export function SessionsView() {
       await api.previewVisible(true).catch(() => {});
     },
     openBrowser: (url?: string) => void openBeside(url),
-    closeBrowser: () => closeBeside(),
+    closeBrowser: () => closeBeside(browserSession),
     hideNativePreview: () => {
       setNativeFile(false);
       if (tauri) void api.previewVisible(false).catch(() => {});
@@ -524,7 +525,7 @@ export function SessionsView() {
     setMenu(null);
     try {
       if (id === "closeBrowser") {
-        closeBeside();
+        closeBeside(browserSession);
         return;
       }
       if (isDestructiveAction(id)) {

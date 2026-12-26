@@ -161,6 +161,15 @@ fn lock() -> MutexGuard<'static, ManagerState> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+fn fnv1a32(s: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in s.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
 pub fn sanitize_session_id(raw: Option<&str>) -> String {
     let trimmed = raw.unwrap_or("desk").trim();
     if trimmed.is_empty() {
@@ -169,12 +178,15 @@ pub fn sanitize_session_id(raw: Option<&str>) -> String {
     let clean: String = trimmed
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
-        .take(64)
         .collect();
     if clean.is_empty() {
         "desk".into()
-    } else {
+    } else if clean.len() <= 64 {
         clean
+    } else {
+        // Keep the prefix (including `bot:` / `profile:` / `session:`) and add a deterministic
+        // hash suffix so long project/session names never collide when capped to 64 chars.
+        format!("{}-{:08x}", &clean[..55], fnv1a32(&clean))
     }
 }
 
@@ -499,7 +511,11 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, from_page: Option<FromPage>)
             awake_until: new.agent.then(|| Instant::now() + AWAKE),
             ..Default::default()
         });
-        if new.activate || !st.active_tab_by_session.contains_key(&session) {
+        let keep_owner = new.agent
+            && st
+                .on_screen()
+                .is_some_and(|t| t.session_id == session && t.awake_until.is_none());
+        if (new.activate && !keep_owner) || !st.active_tab_by_session.contains_key(&session) {
             st.active_tab_by_session.insert(session.clone(), tab_id.clone());
         }
         if new.foreground {
@@ -905,21 +921,17 @@ pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), S
     Ok(())
 }
 
-/// Make the tab the current one of its session, unless the person is actively typing in another tab on screen.
-pub(crate) fn activate(app: &AppHandle, tab_id: &str) -> Result<(), String> {
+/// Make the tab the current one of its session, unless the person is reading a page of their own
+/// or actively typing in another tab on screen. Never changes `active_session` or steals keyboard focus.
+pub(crate) fn follow(app: &AppHandle, tab_id: &str) -> Result<bool, String> {
     let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
     let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(app, l, false));
-    {
-        let mut st = lock();
-        let session = st.find(tab_id).ok_or_else(no_tab)?.session_id.clone();
-        if screen_has_keys && st.on_screen().is_some_and(|t| t.session_id == session && t.id != tab_id) {
-            return Ok(());
-        }
-        st.active_tab_by_session.insert(session, tab_id.to_string());
+    let moved = lock().follow(tab_id, screen_has_keys)?;
+    if moved {
+        apply_places(app);
+        emit_snapshot(app);
     }
-    apply_places(app);
-    emit_snapshot(app);
-    Ok(())
+    Ok(moved)
 }
 
 pub(crate) fn close(app: &AppHandle, tab_id: &str) {
@@ -2044,11 +2056,7 @@ pub fn native_browser_activate_tab(
 /// The chat of an agent is on screen and the agent opened this tab.
 #[tauri::command]
 pub fn native_browser_follow_tab(app: AppHandle, tab_id: String) -> Result<NativeBrowserSnapshot, String> {
-    let on_screen_label = lock().on_screen().filter(|t| t.id != tab_id).map(|t| t.label.clone());
-    let screen_has_keys = on_screen_label.as_deref().is_some_and(|l| tab_has_keys(&app, l, false));
-    if lock().follow(&tab_id, screen_has_keys)? {
-        apply_places(&app);
-    }
+    follow(&app, &tab_id)?;
     Ok(emit_snapshot(&app))
 }
 
@@ -2218,6 +2226,10 @@ mod tests {
     fn regular_sessions_share_the_owner_store_while_bots_and_profiles_stay_isolated() {
         let desk = store_id_for_session("desk");
         assert_eq!(store_id_for_session("session-a"), desk);
+        assert_eq!(store_id_for_session("session:proj-claude-0"), desk);
+        assert_eq!(store_id_for_session("session:proj-claude-1"), desk);
+        assert_eq!(store_id_for_session("session:proj-lead"), desk);
+        assert_eq!(store_id_for_session("session:proj-worker-1"), desk);
         assert_eq!(store_id_for_session("chat-42"), desk);
         assert_eq!(store_id_for_session(""), desk);
         assert_ne!(store_id_for_session("bot:helper"), desk);
@@ -2229,8 +2241,24 @@ mod tests {
         let support = Path::new("/tmp/desk-support");
         assert_eq!(data_dir_for_session(support, "desk"), support.join("native-browser").join("desk"));
         assert_eq!(data_dir_for_session(support, "session-a"), support.join("native-browser").join("desk"));
+        assert_eq!(data_dir_for_session(support, "session:proj-claude-0"), support.join("native-browser").join("desk"));
         assert_eq!(data_dir_for_session(support, "bot:helper"), support.join("native-browser").join("bot_helper"));
         assert_eq!(data_dir_for_session(support, "profile:work"), support.join("native-browser").join("profile_work"));
+    }
+
+    #[test]
+    fn long_session_ids_stay_bounded_and_distinct() {
+        let base = "session:very-long-project-name-with-many-segments-for-testing-alpha";
+        let a = sanitize_session_id(Some(&format!("{base}-claude-0")));
+        let b = sanitize_session_id(Some(&format!("{base}-claude-1")));
+        assert_eq!(a.len(), 64);
+        assert_eq!(b.len(), 64);
+        assert!(a.starts_with("session:"));
+        assert!(b.starts_with("session:"));
+        assert_ne!(a, b);
+        assert_eq!(a, sanitize_session_id(Some(&format!("{base}-claude-0"))));
+        assert_eq!(store_id_for_session(&a), store_id_for_session("desk"));
+        assert_eq!(store_id_for_session(&b), store_id_for_session("desk"));
     }
 
     #[test]
