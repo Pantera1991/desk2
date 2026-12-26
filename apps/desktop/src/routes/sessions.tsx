@@ -28,6 +28,7 @@ import {
   applyStatus,
   applyUnread,
   applyWake,
+  belongsToProject,
   CONTEXT_STATUSES,
   isDestructiveAction,
   targetFromDataset,
