@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock, mpsc, oneshot};
 use tokio_websockets::{ClientBuilder, Message};
 
@@ -194,33 +194,77 @@ impl CdpBrowser {
         let stats = Arc::new(Mutex::new(PageNetStats::default()));
         let scripts = Arc::new(Mutex::new(HashMap::<String, ScriptInfo>::new()));
         let stylesheets = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+        let in_flight = Arc::new(Mutex::new(HashMap::<String, Instant>::new()));
 
         let browser_bg = self.clone();
         let sid_bg = session_id.clone();
         let stats_bg = stats.clone();
         let scripts_bg = scripts.clone();
         let styles_bg = stylesheets.clone();
+        let in_flight_bg = in_flight.clone();
         let mocks_bg = mocks.clone();
         let data_mode_bg = data_mode.clone();
 
         // Background event handler for this page session:
         // - Intercepts every network request via `Fetch.requestPaused`
+        // - Tracks in-flight network requests (`Network.requestWillBeSent` / `loadingFinished` / `loadingFailed`)
+        //   so `wait_network_idle()` waits for lazy ES module chunks (`React.lazy`, Vue `defineAsyncComponent`, etc.)
         // - Tracks parsed scripts (`Debugger.scriptParsed`) and stylesheets (`CSS.styleSheetAdded`)
         // - Records console/page errors
         let bg_task = tokio::spawn(async move {
             while let Some(evt) = evt_rx.recv().await {
                 match evt.method.as_str() {
                     "Fetch.requestPaused" => {
-                        handle_fetch_paused(
-                            &browser_bg,
-                            &sid_bg,
-                            &evt.params,
-                            allowed_port,
-                            &mocks_bg,
-                            *data_mode_bg.read().await,
-                            &stats_bg,
-                        )
-                        .await;
+                        let browser_c = browser_bg.clone();
+                        let sid_c = sid_bg.clone();
+                        let params_c = evt.params;
+                        let mocks_c = mocks_bg.clone();
+                        let mode_c = *data_mode_bg.read().await;
+                        let stats_c = stats_bg.clone();
+                        let in_flight_c = in_flight_bg.clone();
+                        tokio::spawn(async move {
+                            let net_id = params_c
+                                .get("networkId")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                            let fulfilled_or_failed = handle_fetch_paused(
+                                &browser_c,
+                                &sid_c,
+                                &params_c,
+                                allowed_port,
+                                &mocks_c,
+                                mode_c,
+                                &stats_c,
+                            )
+                            .await;
+                            if fulfilled_or_failed && let Some(nid) = net_id {
+                                in_flight_c.lock().await.remove(&nid);
+                            }
+                        });
+                    }
+                    "Network.requestWillBeSent" => {
+                        if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str) {
+                            let rtype = evt.params.get("type").and_then(Value::as_str).unwrap_or("");
+                            // Ignore long-lived EventSource/WebSocket (e.g. Vite HMR socket) and blocked external pings.
+                            let req_url = evt
+                                .params
+                                .pointer("/request/url")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            if !matches!(rtype, "WebSocket" | "EventSource")
+                                && is_local_project_url(req_url, allowed_port)
+                            {
+                                in_flight_bg.lock().await.insert(rid.to_string(), Instant::now());
+                            }
+                        }
+                    }
+                    "Network.loadingFinished" | "Network.loadingFailed" | "Network.requestServedFromCache" => {
+                        if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str) {
+                            in_flight_bg.lock().await.remove(rid);
+                        }
+                    }
+                    "Page.frameStartedLoading" => {
+                        in_flight_bg.lock().await.clear();
                     }
                     "Debugger.scriptParsed" => {
                         if let Some(script_id) = evt.params.get("scriptId").and_then(Value::as_str) {
@@ -286,14 +330,16 @@ impl CdpBrowser {
             stats,
             scripts,
             stylesheets,
+            in_flight,
             data_mode,
             bg_task,
         };
 
-        // Enable core CDP domains + Fetch interception immediately.
+        // Enable core CDP domains + Network tracking + Fetch interception immediately.
         page.call("Page.enable", json!({}), Duration::from_secs(4)).await?;
         page.call("Runtime.enable", json!({}), Duration::from_secs(4)).await?;
         page.call("DOM.enable", json!({}), Duration::from_secs(4)).await?;
+        page.call("Network.enable", json!({}), Duration::from_secs(4)).await?;
         page.call(
             "Fetch.enable",
             json!({ "patterns": [{ "urlPattern": "*" }] }),
@@ -333,11 +379,39 @@ pub struct CdpPage {
     pub stats: Arc<Mutex<PageNetStats>>,
     pub scripts: Arc<Mutex<HashMap<String, ScriptInfo>>>,
     pub stylesheets: Arc<Mutex<HashMap<String, String>>>,
+    pub in_flight: Arc<Mutex<HashMap<String, Instant>>>,
     pub data_mode: Arc<RwLock<FrontDataMode>>,
     bg_task: tokio::task::JoinHandle<()>,
 }
 
 impl CdpPage {
+    /// Returns true if any fresh (<2s old) local HTTP/module request is still in flight.
+    pub async fn has_active_in_flight(&self) -> bool {
+        let mut g = self.in_flight.lock().await;
+        g.retain(|_, started| started.elapsed() < Duration::from_secs(2));
+        !g.is_empty()
+    }
+
+    /// Wait until all active local HTTP/module/fetch requests finish (up to `max_wait`).
+    pub async fn wait_network_idle(&self, max_wait: Duration) {
+        let deadline = Instant::now() + max_wait;
+        let mut quiet_ticks = 0u8;
+        while Instant::now() < deadline {
+            if !self.has_active_in_flight().await {
+                quiet_ticks += 1;
+                if quiet_ticks >= 2 {
+                    return;
+                }
+            } else {
+                quiet_ticks = 0;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    pub async fn clear_in_flight(&self) {
+        self.in_flight.lock().await.clear();
+    }
     pub async fn call(
         &self,
         method: &str,
@@ -498,9 +572,9 @@ async fn handle_fetch_paused(
     mocks: &MockConfig,
     data_mode: FrontDataMode,
     stats: &Arc<Mutex<PageNetStats>>,
-) {
+) -> bool {
     let Some(request_id) = params.get("requestId").and_then(Value::as_str) else {
-        return;
+        return false;
     };
     let url = params
         .pointer("/request/url")
@@ -527,7 +601,7 @@ async fn handle_fetch_paused(
                 .push(format!("{status} {url}"));
         }
         fulfill_fetch(browser, session_id, request_id, status, &rule.content_type, &body_str).await;
-        return;
+        return true;
     }
 
     // 2. External origin without mock -> block completely!
@@ -545,7 +619,7 @@ async fn handle_fetch_paused(
                 Duration::from_secs(2),
             )
             .await;
-        return;
+        return true;
     }
 
     // 3. Local project mutating request (POST/PUT/PATCH/DELETE) -> intercept safely so clicking
@@ -568,7 +642,7 @@ async fn handle_fetch_paused(
             &body_str,
         )
         .await;
-        return;
+        return true;
     }
 
     // 4. Local `/api/*` GET requests under non-normal data modes (`empty`, `error`, `long`).
@@ -614,7 +688,7 @@ async fn handle_fetch_paused(
             &synthetic.1,
         )
         .await;
-        return;
+        return true;
     }
 
     // 5. Regular local dev asset / page -> continue normally.
@@ -626,6 +700,7 @@ async fn handle_fetch_paused(
             Duration::from_secs(2),
         )
         .await;
+    false
 }
 
 /// Transform a JSON mock body according to the active deterministic data mode.

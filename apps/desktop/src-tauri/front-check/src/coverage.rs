@@ -100,8 +100,11 @@ impl CoverageCollector {
                     .and_then(|s| s.source_map_url.clone());
                 if let Some(rel) = self.normalize_url_to_project_file(url) {
                     files.insert(rel);
-                } else if is_bundled_chunk(url) && sm_url.is_some() {
-                    bundle_candidates.push((url.to_string(), sm_url));
+                } else if is_bundled_chunk(url) {
+                    // Use explicit sourceMapURL if reported by Debugger.scriptParsed,
+                    // otherwise probe `<chunk_url>.map` on the local dev server.
+                    let candidate_sm = sm_url.or_else(|| Some(format!("{url}.map")));
+                    bundle_candidates.push((url.to_string(), candidate_sm));
                 }
             }
         }
@@ -151,7 +154,54 @@ impl CoverageCollector {
             self.bench.sourcemap_samples += 1;
         }
 
+        // 5. Static SSR route attribution for file-system routers (e.g. Next.js Server Components
+        //    whose code runs only on Node and never ships JS to the browser).
+        if let Ok(href_val) = page.eval_json("location.pathname", Duration::from_secs(1)).await
+            && let Some(pathname) = href_val.as_str()
+        {
+            for rel in self.static_ssr_route_files(pathname) {
+                files.insert(rel);
+            }
+        }
+
         files.into_iter().collect()
+    }
+
+    fn static_ssr_route_files(&self, pathname: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let front_abs = if self.front_dir.is_empty() {
+            Path::new(&self.project_root).to_path_buf()
+        } else {
+            Path::new(&self.project_root).join(&self.front_dir)
+        };
+        let trimmed = pathname.trim_matches('/');
+        for app_prefix in ["app", "src/app"] {
+            let route_dir = if trimmed.is_empty() {
+                front_abs.join(app_prefix)
+            } else {
+                front_abs.join(app_prefix).join(trimmed)
+            };
+            for ext in ["tsx", "jsx", "ts", "js"] {
+                let page_file = route_dir.join(format!("page.{ext}"));
+                if page_file.is_file() {
+                    let rel = if trimmed.is_empty() {
+                        format!("{app_prefix}/page.{ext}")
+                    } else {
+                        format!("{app_prefix}/{trimmed}/page.{ext}")
+                    };
+                    out.push(self.prefix_front_dir(&rel));
+                }
+                let layout_file = front_abs.join(app_prefix).join(format!("layout.{ext}"));
+                if layout_file.is_file() {
+                    out.push(self.prefix_front_dir(&format!("{app_prefix}/layout.{ext}")));
+                }
+            }
+            let globals = front_abs.join(app_prefix).join("globals.css");
+            if globals.is_file() {
+                out.push(self.prefix_front_dir(&format!("{app_prefix}/globals.css")));
+            }
+        }
+        out
     }
 
     /// Map a dev-server URL like `http://127.0.0.1:5173/src/App.tsx?t=123` to project-relative path.
@@ -304,10 +354,22 @@ async fn fetch_local_json(port: u16, path: &str) -> Option<Value> {
     let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).await.ok()?;
     let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_millis(1200), stream.read_to_end(&mut raw))
-        .await
-        .ok()?
-        .ok()?;
+    let mut buf = [0u8; 8192];
+    let deadline = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(300), stream.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    && let Ok(val) = serde_json::from_slice::<Value>(&raw[split + 4..])
+                {
+                    return Some(val);
+                }
+            }
+            _ => break,
+        }
+    }
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     serde_json::from_slice(&raw[split + 4..]).ok()
 }

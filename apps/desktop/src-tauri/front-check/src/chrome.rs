@@ -207,7 +207,7 @@ impl HeadlessChrome {
             child: Some(child),
         };
 
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             if let Some(ref mut ch) = instance.child
                 && let Ok(Some(status)) = ch.try_wait()
@@ -260,11 +260,27 @@ async fn query_browser_ws(port: u16) -> Option<String> {
         "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).await.ok()?;
-    let mut raw = Vec::new();
-    tokio::time::timeout(Duration::from_millis(600), stream.read_to_end(&mut raw))
-        .await
-        .ok()?
-        .ok()?;
+    let mut raw = Vec::with_capacity(1024);
+    let mut buf = [0u8; 2048];
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(250), stream.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let body = &raw[split + 4..];
+                    if let Ok(json) = serde_json::from_slice::<serde_json::Value>(body)
+                        && let Some(ws) = json.get("webSocketDebuggerUrl").and_then(|v| v.as_str())
+                    {
+                        let prefix = format!("ws://127.0.0.1:{port}/devtools/browser/");
+                        return ws.starts_with(&prefix).then(|| ws.to_string());
+                    }
+                }
+            }
+            _ => break,
+        }
+    }
     let text = String::from_utf8_lossy(&raw);
     let body = text.split_once("\r\n\r\n")?.1;
     let json: serde_json::Value = serde_json::from_str(body).ok()?;

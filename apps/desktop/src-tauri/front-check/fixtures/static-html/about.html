@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Static Demo — O projekcie</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <nav>
+      <a href="/">Start</a>
+      <a href="/pricing.html">Cennik</a>
+      <a href="/about.html">O projekcie</a>
+    </nav>
+  </header>
+  <main class="container">
+    <h1>O projekcie</h1>
+    <p>Strona informacyjna z celowym uszkodzonym obrazkiem.</p>
+    <!-- Intentional bug: broken image -->
+    <img src="/missing-team.png" alt="Zespół projektu" width="240" height="120" />
+    <div>
+      <button id="toggle-details" type="button">Pokaż szczegóły</button>
+    </div>
+    <section id="extra-details" hidden>
+      <h2>Szczegóły techniczne</h2>
+      <p>Renderowane bez frameworka, czysty HTML/CSS/JS.</p>
+    </section>
+  </main>
+  <script src="/about.js"></script>
+</body>
+</html>

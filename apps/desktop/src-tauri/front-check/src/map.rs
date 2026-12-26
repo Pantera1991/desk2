@@ -176,6 +176,7 @@ pub async fn map_project(
             .unwrap_or_else(|| "en".into()),
         data: FrontDataMode::Normal,
     };
+    let _ = crate::check::apply_variant_pre_nav(&page, &default_variant).await;
 
     run.phase = FrontPhase::Mapping;
     emit(&mut on_event, FrontEvent::Run { run: run.clone() });
@@ -383,6 +384,7 @@ pub async fn map_project(
             }
 
             let _ = page.take_stats().await;
+            reset_coverage(&page).await;
             let action_res = execute_action(
                 &page,
                 &action.act,
@@ -395,7 +397,7 @@ pub async fn map_project(
             if action_res.is_err() {
                 continue;
             }
-            let _ = settle_page(&page, 400).await;
+            let _ = settle_page(&page, 450).await;
 
             let Ok(insp) = inspect_page(&page, opts.step_timeout).await else {
                 current_fp = None;
@@ -425,10 +427,12 @@ pub async fn map_project(
             if !seen_fp.contains_key(&new_fp) {
                 let mut child_files: BTreeSet<String> =
                     coverage.collect_state_files(&page, &insp.vite_css).await.into_iter().collect();
-                // Keep route-level parent files if we stayed on the same route (e.g. modal/tab inside same screen).
+                // Inherit shared shell/style files from parent, but NOT sibling view components.
                 if insp.route_key == route_key_from_url(&parent_meta.url) {
                     for f in &parent_files {
-                        child_files.insert(f.clone());
+                        if is_shared_affecting_file(f, &project.dir) {
+                            child_files.insert(f.clone());
+                        }
                     }
                 }
                 let step = FrontStep {
@@ -638,6 +642,7 @@ async fn capture_baseline_and_probe(
     snapshot_ms_total: &mut u64,
     probe_ms_total: &mut u64,
 ) {
+    let _ = crate::check::apply_variant_post_nav(page, variant).await;
     let view_id = format!("{}:{}", state.id, variant.key());
     let mut status = FrontViewStatus::Ok;
 
@@ -758,6 +763,22 @@ pub async fn navigate_and_settle(
     url: &str,
     timeout: Duration,
 ) -> Result<(), String> {
+    // Detect hash-only navigation on the same document vs full document load.
+    let current_href = page
+        .eval_json("location.href", Duration::from_secs(2))
+        .await
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default();
+
+    let is_hash_only = same_doc_different_hash(&current_href, url);
+    if !is_hash_only {
+        // Mark the previous document so we never mistake its `complete` readyState for the new page.
+        let _ = page
+            .eval_json("globalThis.__frontPrevDoc = 1", Duration::from_secs(1))
+            .await;
+    }
+
     let nav = page
         .call("Page.navigate", json!({ "url": url }), timeout)
         .await?;
@@ -766,28 +787,75 @@ pub async fn navigate_and_settle(
     {
         return Err(err.to_string());
     }
+
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(state) = page
-            .eval_json("document.readyState", Duration::from_secs(2))
-            .await
-            && matches!(state.as_str(), Some("complete") | Some("interactive"))
-        {
-            break;
+    if is_hash_only {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    } else {
+        // Wait for the new document to commit and reach `complete` readyState.
+        while Instant::now() < deadline {
+            let ready = page
+                .eval_json(
+                    "!globalThis.__frontPrevDoc && document.readyState === 'complete'",
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        // Wait for SPA frameworks (React/Vue/Vite cold module transform) to mount visible content.
+        let mount_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+        while Instant::now() < mount_deadline {
+            let mounted = page
+                .eval_json(
+                    "Boolean(document.body && ((document.body.innerText || '').trim().length > 0 || document.querySelector('a,button,input,img,svg,canvas,h1,h2,main')))",
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if mounted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
-    settle_page(page, 600).await?;
+    settle_page(page, 450).await?;
     Ok(())
 }
 
+fn same_doc_different_hash(a: &str, b: &str) -> bool {
+    let (a_base, a_hash) = a.split_once('#').unwrap_or((a, ""));
+    let (b_base, b_hash) = b.split_once('#').unwrap_or((b, ""));
+    !a_base.is_empty() && a_base == b_base && a_hash != b_hash
+}
+
 pub async fn settle_page(page: &CdpPage, ms: u64) -> Result<(), String> {
+    // 1. Let framework click/route handlers run so lazy ES imports & useEffect fetches start.
     let expr = format!(
         "(async () => globalThis.__frontEngine ? await globalThis.__frontEngine.settle({ms}) : null)()"
     );
     let _ = page
         .eval_json(&expr, Duration::from_millis(ms + 2500))
         .await?;
+    // 2. Yield briefly so CDP Network events report newly started lazy chunks/fetches,
+    //    then wait up to 1.5s if any local module/API request is in flight.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    if page.has_active_in_flight().await {
+        page.wait_network_idle(Duration::from_millis(1500)).await;
+        let _ = page
+            .eval_json(
+                "(async () => globalThis.__frontEngine ? await globalThis.__frontEngine.settle(200) : null)()",
+                Duration::from_secs(3),
+            )
+            .await;
+    }
     Ok(())
 }
 
@@ -807,7 +875,7 @@ pub async fn replay_steps(
             FrontStepAct::Click => {
                 let sel = selectors.get(idx).map(String::as_str).unwrap_or("");
                 execute_action(page, "click", sel, &step.target, None, step_timeout).await?;
-                settle_page(page, 350).await?;
+                settle_page(page, 220).await?;
             }
             FrontStepAct::Type => {
                 let sel = selectors.get(idx).map(String::as_str).unwrap_or("");
@@ -820,7 +888,7 @@ pub async fn replay_steps(
                     step_timeout,
                 )
                 .await?;
-                settle_page(page, 250).await?;
+                settle_page(page, 180).await?;
             }
             FrontStepAct::Key => {
                 execute_action(
@@ -832,7 +900,7 @@ pub async fn replay_steps(
                     step_timeout,
                 )
                 .await?;
-                settle_page(page, 250).await?;
+                settle_page(page, 180).await?;
             }
         }
     }

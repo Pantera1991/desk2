@@ -86,6 +86,18 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
     errors.push(`unhandledrejection: ${reason}`);
   });
 
+  // --- Track in-flight fetch() calls so settle() waits for async API/mock responses ---
+  let inFlightFetches = 0;
+  if (typeof window.fetch === "function") {
+    const realFetch = window.fetch.bind(window);
+    window.fetch = (...args) => {
+      inFlightFetches++;
+      return realFetch(...args).finally(() => {
+        inFlightFetches = Math.max(0, inFlightFetches - 1);
+      });
+    };
+  }
+
   // --- Mutation quiescence helper ---
   let mutations = 0;
   let observer = null;
@@ -100,23 +112,23 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
   const waitFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  const settle = async (maxMs = 800) => {
+  const settle = async (maxMs = 600) => {
     injectStillStyle();
     ensureObserver();
     const start = performance.now();
-    // Wait for fonts & visible images briefly (bounded).
-    while (performance.now() - start < Math.min(maxMs, 600)) {
+    // Wait briefly for in-flight fetches, visible images & fonts.
+    while (performance.now() - start < Math.min(maxMs, 450)) {
       const imgsBusy = Array.from(document.images).some((img) => !img.complete && img.offsetWidth > 0);
       const fontsBusy = document.fonts && document.fonts.status === "loading";
-      if (!imgsBusy && !fontsBusy) break;
-      await sleep(16);
+      if (inFlightFetches === 0 && !imgsBusy && !fontsBusy) break;
+      await sleep(12);
     }
     let stableRounds = 0;
     while (performance.now() - start < maxMs && stableRounds < 2) {
       const before = mutations;
       await waitFrame();
-      await sleep(24);
-      if (mutations === before) stableRounds++;
+      await sleep(14);
+      if (inFlightFetches === 0 && mutations === before) stableRounds++;
       else stableRounds = 0;
     }
     await waitFrame();
@@ -182,7 +194,7 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   const isVisible = (el) => {
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName;
-    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "HEAD") return false;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "HEAD" || tag === "NEXTJS-PORTAL" || tag === "NEXT-ROUTE-ANNOUNCER") return false;
     const style = getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.01) return false;
     const r = el.getBoundingClientRect();
@@ -209,7 +221,9 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     }
 
     const childSigs = [];
+    const closedDetails = tag === "details" && !el.open;
     for (const ch of el.children) {
+      if (closedDetails && ch.tagName !== "SUMMARY") continue;
       if (!isVisible(ch)) continue;
       const s = structuralSig(ch, depth + 1);
       if (s) childSigs.push(s);
@@ -320,18 +334,11 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
 
   const seenSlots = new Set();
   const actions = [];
-  const rawEls = Array.from(document.querySelectorAll(interactiveSelector));
-
-  // If a modal/dialog is open, prioritize elements inside it first.
-  const dialog = Array.from(document.querySelectorAll("dialog[open], [role='dialog'], [aria-modal='true']")).find(isVisible);
-  rawEls.sort((a, b) => {
-    if (dialog) {
-      const aIn = dialog.contains(a) ? 0 : 1;
-      const bIn = dialog.contains(b) ? 0 : 1;
-      if (aIn !== bIn) return aIn - bIn;
-    }
-    return 0;
-  });
+  // If a modal dialog is open, only interact with controls inside the topmost visible modal
+  // (never click elements obscured behind the modal backdrop).
+  const dialogs = Array.from(document.querySelectorAll("dialog[open], [role='dialog'], [aria-modal='true']")).filter(isVisible);
+  const scopeRoot = dialogs.length > 0 ? dialogs[dialogs.length - 1] : document;
+  const rawEls = Array.from(scopeRoot.querySelectorAll(interactiveSelector));
 
   for (const el of rawEls) {
     if (actions.length >= 28) break;
@@ -366,8 +373,8 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     });
   }
 
-  // Also detect up to 2 visible text/search inputs for form exploration.
-  const inputs = Array.from(document.querySelectorAll("input[type='text'], input[type='search'], input:not([type]), textarea"));
+  // Also detect up to 2 visible text/search inputs inside active scope for form exploration.
+  const inputs = Array.from(scopeRoot.querySelectorAll("input[type='text'], input[type='search'], input:not([type]), textarea"));
   let addedInputs = 0;
   for (const el of inputs) {
     if (addedInputs >= 2) break;

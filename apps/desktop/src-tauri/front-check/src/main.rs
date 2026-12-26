@@ -297,6 +297,9 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                     t.screenshot_ms,
                     t.probe_ms,
                 );
+                for v in outcome.views.iter().filter(|v| v.changed) {
+                    println!("  [changed] {} (state={})", v.id, v.state);
+                }
                 for p in &outcome.problems {
                     println!("  [{}] {} ({}) — {} view(s)", p.kind, p.title, p.why, p.places.len());
                 }

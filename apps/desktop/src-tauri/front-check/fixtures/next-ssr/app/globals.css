@@ -1,0 +1,19 @@
+:root {
+  --bg: #ffffff;
+  --fg: #0f172a;
+  --card: #f1f5f9;
+}
+:root[data-theme="dark"], :root.dark {
+  --bg: #0f172a;
+  --fg: #f8fafc;
+  --card: #1e293b;
+}
+body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+.topbar { padding: 12px 20px; background: var(--card); }
+.topbar nav { display: flex; gap: 16px; }
+.topbar a { color: #2563eb; text-decoration: none; font-weight: 600; }
+.page { max-width: 900px; margin: 0 auto; padding: 20px; }
+.card { padding: 12px; background: var(--card); border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; }
+.modal-box { background: var(--bg); padding: 20px; border-radius: 10px; min-width: 300px; }
+.wide-bug { width: 1500px; background: #fee2e2; color: #991b1b; padding: 12px; }

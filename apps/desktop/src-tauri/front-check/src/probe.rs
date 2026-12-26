@@ -301,6 +301,7 @@ pub const STUB_PROBE_JS: &str = r#"globalThis.__frontCheck = {
       for (const el of document.querySelectorAll("h1,h2,h3,p,button,a,span,div")) {
         if (cutCount >= 5) break;
         if (el.children.length > 0) continue;
+        if (el.closest("details:not([open])") && !el.closest("summary")) continue;
         const txt = (el.textContent || "").trim();
         if (txt.length < 6) continue;
         const st = getComputedStyle(el);
