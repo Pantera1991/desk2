@@ -343,23 +343,65 @@ fn a_cut_run_starts_once_more_and_costs_no_try() {
 #[test]
 fn after_three_tries_a_person_reads_in_one_sentence_what_was_tried() {
     let t = Test::new();
+    // Each fix round reduces the number of failing checks (3 -> 2 -> 1), then hits the upper cap of 3 tries.
+    t.world().report = Some(report("a", vec![check(1, "t1", Outcome::Failed), check(2, "t2", Outcome::Failed), check(3, "t3", Outcome::Failed)]));
     t.tick();
-    for sha in ["b", "c"] {
-        t.push(sha, failure(sha));
-        t.after(30).after(FIRST);
-    }
+    t.push("b", report("b", vec![check(1, "t1", Outcome::Failed), check(2, "t2", Outcome::Failed), check(3, "t3", Outcome::Passed)]));
+    t.after(30).after(FIRST);
+    t.push("c", report("c", vec![check(1, "t1", Outcome::Failed), check(2, "t2", Outcome::Passed), check(3, "t3", Outcome::Passed)]));
+    t.after(30).after(FIRST);
     assert_eq!((t.sent(), t.watch.view(P, B).attempt), (3, 3));
     assert!(t.text(2).contains("próba 3 z 3"));
-    t.push("d", failure("d"));
+    t.push("d", report("d", vec![check(1, "t1", Outcome::Failed), check(2, "t2", Outcome::Passed), check(3, "t3", Outcome::Passed)]));
     t.after(30).after(FIRST);
     assert_eq!((t.sent(), t.state()), (3, "tried"));
-    assert_eq!(t.told(), ["Testy na gałęzi feat/x nie przechodzą po 3 próbach agenta: „Change b”, „Change c”, „Change d”. Nadal padają: test."]);
+    assert_eq!(t.told(), ["Testy na gałęzi feat/x nie przechodzą po 3 próbach agenta: „Change b”, „Change c”, „Change d”. Nadal padają: t1."]);
     t.after(WAITS).after(WAITS);
     assert_eq!((t.sent(), t.told().len()), (3, 1), "told once");
     // The next change does not begin the count again by itself.
     t.push("e", failure("e"));
     t.after(30).after(FIRST);
     assert_eq!((t.sent(), t.told().len(), t.settled().len()), (3, 2, 1));
+}
+
+#[test]
+fn two_rounds_without_progress_ask_to_change_plan_then_escalate_to_human() {
+    let t = Test::new();
+    // Initial failure (a): sends raw error + logs.
+    t.tick();
+    assert_eq!((t.sent(), t.logs()), (1, 1));
+    // Fix round 1 (b): same failure -> 1st stagnant fix round, sends raw error.
+    t.push("b", failure("b"));
+    t.after(30).after(FIRST);
+    assert_eq!((t.sent(), t.logs()), (2, 2));
+    // Fix round 2 (c): 2nd consecutive round with same error -> stops sending raw logs and asks to change plan.
+    t.push("c", failure("c"));
+    t.after(30).after(FIRST);
+    assert_eq!((t.sent(), t.logs()), (3, 2), "no raw logs fetched when asking to change plan");
+    assert!(t.text(2).contains("Zmień plan"), "{}", t.text(2));
+    assert!(t.text(2).contains("próba 3 z 3"), "counts toward upper cap: {}", t.text(2));
+    // Fix round 3 (d): plan change did not help -> escalates to the human.
+    t.push("d", failure("d"));
+    t.after(30).after(FIRST);
+    assert_eq!((t.sent(), t.state()), (3, "noProgress"));
+    assert_eq!(t.told().len(), 1);
+    assert!(t.told()[0].contains("Brak postępu") && t.told()[0].contains("zmiany planu"), "{}", t.told()[0]);
+}
+
+#[test]
+fn non_decreasing_failed_check_count_also_triggers_plan_change() {
+    let t = Test::new();
+    t.world().report = Some(report("a", vec![check(1, "lint", Outcome::Failed)]));
+    t.tick();
+    // Different failing check, but failure count grew (1 -> 2): stagnant round 1.
+    t.push("b", report("b", vec![check(2, "unit", Outcome::Failed), check(3, "e2e", Outcome::Failed)]));
+    t.after(30).after(FIRST);
+    assert_eq!(t.logs(), 3);
+    // Different failing checks, count still non-decreasing (2 -> 2): stagnant round 2 -> change plan without logs.
+    t.push("c", report("c", vec![check(4, "typecheck", Outcome::Failed), check(5, "build", Outcome::Failed)]));
+    t.after(30).after(FIRST);
+    assert_eq!(t.logs(), 3, "stopped fetching logs on 2nd non-decreasing round");
+    assert!(t.text(2).contains("Zmień plan"), "{}", t.text(2));
 }
 
 #[test]

@@ -84,7 +84,7 @@ export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
   const bot = n.kind === "failed" && n.id.startsWith("bot:run-") ? n.chat.slice("bot:".length) : null;
   const run = () => {
     setBusy(true);
-    void api.automationsRunNow(bot!).then(() => open(n.chat)).finally(() => setBusy(false));
+    void api.automationsRunNow(bot!, n.id.slice("bot:".length)).then(() => open(n.chat)).finally(() => setBusy(false));
   };
   return [
     ...(can.allow ? [{ text: tr("Zezwól"), does: "allow" as const, disabled, press: () => say({ allow: true }) }] : []),

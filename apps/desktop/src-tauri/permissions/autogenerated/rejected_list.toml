@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rejected-list"
+description = "Enables the rejected_list command without any pre-configured scope."
+commands.allow = ["rejected_list"]
+
+[[permission]]
+identifier = "deny-rejected-list"
+description = "Denies the rejected_list command without any pre-configured scope."
+commands.deny = ["rejected_list"]

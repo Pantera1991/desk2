@@ -8,6 +8,7 @@ import { runHeader } from "@/lib/botMemory";
 import { fmtDuration, fmtRunTime, TRIGGER_LABELS } from "@/routes/automationsModel";
 import { CaseGroup, CopyIcon, StateIcon } from "./reportParts";
 import { readRun, runNotes, runTitle, runTrouble } from "./runView";
+import { wokeBy } from "./wakeWords";
 
 const GROUPS = ["urgent", "important", "info"] as const;
 
@@ -87,7 +88,7 @@ export function RunCard({ run, now, onRun, busy, fullAccess, onEdit, onDiscuss, 
         <div className="br-heading">
           <h3>{title}</h3>
           <p className="br-meta">
-            {tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
+            {wokeBy(run, tr) ?? tr(TRIGGER_LABELS[run.trigger] ?? run.trigger)}
             {others > 0 && ` · ${tr("poza tym {n} {w}").replace("{n}", String(others)).replace("{w}", plural(others, tr("inna"), tr("inne"), tr("innych")))}`}
           </p>
         </div>

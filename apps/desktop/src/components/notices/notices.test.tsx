@@ -126,7 +126,7 @@ describe("a routine that did not finish", () => {
     expect(button("Uruchom teraz").disabled).toBe(true);
     await act(async () => vi.advanceTimersByTime(800));
     await click("Uruchom teraz");
-    expect(run).toHaveBeenCalledWith("bot-1");
+    expect(run).toHaveBeenCalledWith("bot-1", "run-1");
     expect(notices.open).toHaveBeenCalledWith("bot:bot-1");
   });
 

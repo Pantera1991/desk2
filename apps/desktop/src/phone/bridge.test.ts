@@ -844,6 +844,19 @@ describe("bots", () => {
     }));
   });
 
+  it("keeps the folder that wakes a bot, and how it is woken", async () => {
+    const watching: Bot = {
+      ...bot(), triggers: [{ kind: "fileChange", glob: "**/*.pdf", folder: "/invoices", added: true, task: "List the sums" }],
+      wake: { pace: "daily", limit: 5, night: false },
+    };
+    vi.mocked(api.automationsList).mockResolvedValue([watching]);
+    const { bridge } = setup();
+    // The phone sends its form back as JSON.
+    const shown = JSON.parse(JSON.stringify(await form(bridge))) as PhoneBotForm;
+    await bridge.answer({ kind: "saveBot", id: "b1", bot: { ...shown, name: "Nowa nazwa" } });
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({ name: "Nowa nazwa", triggers: watching.triggers, wake: watching.wake }));
+  });
+
   it("saves in the bot the permission chosen in its chat", async () => {
     const { bridge, store, chat } = setup();
     await chat("bot:b1");

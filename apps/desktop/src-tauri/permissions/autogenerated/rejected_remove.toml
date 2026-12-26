@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rejected-remove"
+description = "Enables the rejected_remove command without any pre-configured scope."
+commands.allow = ["rejected_remove"]
+
+[[permission]]
+identifier = "deny-rejected-remove"
+description = "Denies the rejected_remove command without any pre-configured scope."
+commands.deny = ["rejected_remove"]

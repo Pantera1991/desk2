@@ -37,7 +37,31 @@ const STOP = "Niczego więcej nie zlecaj. Napisz właścicielowi, co zrobione, c
 const LAST = {
   quiet: `Zatrzymaj się teraz: to ${MAX_ROUNDS}. taka wiadomość z rzędu bez postępu, czyli bez nowego commita podsesji, bez zamkniętej podsesji i bez słowa od właściciela. Desk nie obudzi Cię znowu, dopóki coś z tego się nie zmieni. ${STOP}`,
   total: `Zatrzymaj się teraz: to ${MAX_TOTAL}. taka wiadomość z rzędu bez słowa od właściciela. Desk nie obudzi Cię znowu, dopóki właściciel nie napisze, także gdy praca idzie naprzód. ${STOP}`,
+  noProgress: `Zatrzymaj się teraz: zmiana planu nie zmniejszyła liczby błędów w podsesjach. Desk przestaje odsyłać błędy i nie obudzi Cię znowu, dopóki właściciel nie odpowie. ${STOP}`,
 };
+const CHANGE_PLAN =
+  "Dwie kolejne rundy poprawek kończą się tym samym błędem albo liczba nieudanych sprawdzeń nie maleje. Desk przestaje odsyłać surowe błędy: zmień plan i podejście zamiast powtarzać podobną poprawkę. Jeśli to też nie pomoże, zatrzymaj się i zapytaj właściciela.";
+
+interface Stagnation {
+  ownerTurnId: string | null;
+  lastSig: string;
+  lastFailed: number;
+  noProgress: number;
+  planAsked: boolean;
+  escalated: boolean;
+}
+
+/** Normalizes failure text so identical errors across fix rounds match despite timestamps or SHAs. */
+function normalizeError(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\b[0-9a-f]{7,40}\b/g, "<sha>")
+    .replace(/\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}\S*/g, "<ts>")
+    .replace(/\b\d+\s*ms\b/g, "<ms>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
 const FULL = "Desk czekał z tą wiadomością, bo limit Twojego konta był wyczerpany.";
 /** Kept in the message itself: a long conversation comes back after a restart without its beginning. */
 const count = (n: number) => `Wiadomość ${n} z ${MAX_TOTAL} od ostatniego słowa właściciela.`;
@@ -124,14 +148,16 @@ export class ChildReports {
   /** By lead: its sessions that it has not been told about. */
   private news = new Map<string, Set<string>>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  /** By lead: the message in its queue, and whom it is about. */
-  private sent = new Map<string, { item: string; slugs: string[]; last: boolean }>();
+  /** By lead: the message in its queue, whom it is about, and the stagnation state before it was queued. */
+  private sent = new Map<string, { item: string; slugs: string[]; last: boolean; prevStagnation?: Stagnation }>();
   private background = new Map<string, OpenTask[]>();
   /** By chat and task: when an answer first ended with it at work. -Infinity: it no longer hides an end. */
   private since = new Map<string, number>();
   private looking: ReturnType<typeof setTimeout> | undefined;
   /** By lead: when its work last moved. */
   private moved: Map<string, number>;
+  /** By lead: consecutive rounds with identical errors or non-decreasing failure count. */
+  private stagnation = new Map<string, Stagnation>();
   /** Leads whose account has no room. */
   private full = new Set<string>();
   private started: number;
@@ -313,9 +339,28 @@ export class ChildReports {
     return !this.full.has(slug) && this.ready(slug);
   }
 
+  /** Latest turn written by the owner in `lead` (excluding Desk's own automatic notes/reports). */
+  private ownerTurnId(lead: Thread): string | null {
+    for (const t of lead.chat.turns.toReversed()) {
+      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text) || isAccountNote(t.text) || isCiNote(t.text) || isReport(t.text)) continue;
+      return t.id;
+    }
+    return null;
+  }
+
+  private stagnationFor(slug: string, lead: Thread): Stagnation {
+    const ownerTurnId = this.ownerTurnId(lead);
+    const cur = this.stagnation.get(slug);
+    if (cur && cur.ownerTurnId === ownerTurnId) return cur;
+    const fresh: Stagnation = { ownerTurnId, lastSig: "", lastFailed: 0, noProgress: 0, planAsked: false, escalated: false };
+    this.stagnation.set(slug, fresh);
+    return fresh;
+  }
+
   private ready(slug: string): boolean {
     const lead = this.lead(slug);
     if (!lead || !this.alive(slug)) return false;
+    if (this.stagnationFor(slug, lead).escalated) return false;
     const { quiet, total } = this.rounds(slug, lead);
     return quiet < MAX_ROUNDS && total < MAX_TOTAL;
   }
@@ -332,7 +377,9 @@ export class ChildReports {
   private takeBack(lead: string): string[] {
     const sent = this.sent.get(lead);
     this.sent.delete(lead);
-    return sent && this.queue.take(tileChatId(lead), sent.item) ? sent.slugs : [];
+    if (!sent || !this.queue.take(tileChatId(lead), sent.item)) return [];
+    if (sent.prevStagnation) this.stagnation.set(lead, { ...sent.prevStagnation });
+    return sent.slugs;
   }
 
   private async tell(slug: string) {
@@ -360,12 +407,15 @@ export class ChildReports {
     this.news.delete(slug);
     const slugs: string[] = [];
     const lines: string[] = [];
+    const failedSlugs: string[] = [];
+    const failedSigs: string[] = [];
     for (const child of about) {
       if (!this.sessions.some((s) => s.slug === child && s.parent === slug)) continue;
       const now = this.now(child);
       const last = now.kind === "done" ? words.get(child) : undefined;
       const limit = typeof last === "object" ? last.limit : now.kind === "failed" && isSpent(now.text ?? "") ? now.text : undefined;
-      const text = quote(limit ?? now.text ?? (typeof last === "string" ? last : ""));
+      const rawError = limit ?? now.text ?? (typeof last === "string" ? last : "");
+      const text = quote(rawError);
       const failed = now.kind === "failed" || limit !== undefined;
       const again = limit === undefined ? ""
         : [now.idle ? " Limit konta zatrzymał ją, zanim cokolwiek zrobiła: zadanie czeka, zleć je jeszcze raz w nowej sesji."
@@ -376,13 +426,60 @@ export class ChildReports {
       if (!line) continue;
       slugs.push(child);
       lines.push(`- ${child}: ${line}`);
+      // Account limits are handled by account switching, not code-fix stagnation.
+      if (failed && limit === undefined) {
+        failedSlugs.push(child);
+        failedSigs.push(`${child}:${normalizeError(rawError)}`);
+      }
     }
     if (!lines.length) return;
-    const { quiet, total } = this.rounds(slug, this.lead(slug)!);
-    const last = total === MAX_TOTAL - 1 ? LAST.total : quiet === MAX_ROUNDS - 1 ? LAST.quiet : "";
-    const text = [HEADER, ...(late ? [FULL] : []), ...lines, RULES, count(total + 1), ...(last ? [last] : [])].join("\n");
+    const leadThread = this.lead(slug)!;
+    const { quiet, total } = this.rounds(slug, leadThread);
+    const st = this.stagnationFor(slug, leadThread);
+    const prevStagnation: Stagnation = { ...st };
+    let stopMode: "none" | "changePlan" | "escalate" = "none";
+    if (failedSlugs.length > 0) {
+      const sig = [...failedSigs].sort().join("|");
+      const stagnant = st.lastFailed > 0 && (sig === st.lastSig || failedSlugs.length >= st.lastFailed);
+      if (st.planAsked && stagnant) {
+        st.escalated = true;
+        stopMode = "escalate";
+      } else if (stagnant) {
+        st.noProgress += 1;
+        if (st.noProgress >= 2) {
+          st.planAsked = true;
+          stopMode = "changePlan";
+        }
+      } else {
+        st.noProgress = 0;
+        st.planAsked = false;
+      }
+      st.lastSig = sig;
+      st.lastFailed = failedSlugs.length;
+    } else {
+      st.lastSig = "";
+      st.lastFailed = 0;
+      st.noProgress = 0;
+      st.planAsked = false;
+    }
+
+    const last =
+      total === MAX_TOTAL - 1
+        ? LAST.total
+        : stopMode === "escalate"
+          ? LAST.noProgress
+          : quiet === MAX_ROUNDS - 1
+            ? LAST.quiet
+            : "";
+    // When stopping on no-progress or escalating, Desk stops forwarding raw error lines.
+    const bodyLines =
+      stopMode === "none"
+        ? lines
+        : failedSlugs.map((child) => `- ${child}: kolejna nieudana próba bez postępu (surowy błąd pominięty).`);
+    const advice = stopMode === "changePlan" ? [CHANGE_PLAN] : [];
+    const text = [HEADER, ...(late ? [FULL] : []), ...bodyLines, ...advice, RULES, count(total + 1), ...(last ? [last] : [])].join("\n");
     const item = this.queue.add(tileChatId(slug), text, [], "after");
-    this.sent.set(slug, { item, slugs, last: last === LAST.quiet });
+    this.sent.set(slug, { item, slugs, last: last === LAST.quiet, prevStagnation });
   }
 
   /** What an end no longer waits for, by name. */

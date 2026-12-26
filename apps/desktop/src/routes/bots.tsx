@@ -21,6 +21,7 @@ import {
   Trash2,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import { clipText, splitRun, type Bot, type BotPermissionMode, type BotRun, type BotSpec, type BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -35,6 +36,10 @@ import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
+import type { AskRoutine } from "@/components/bots/Routines";
+import { WakeCard } from "@/components/bots/WakeCard";
+import { firstEvent } from "@/components/bots/RoutineForm";
+import { isEvent, listLine, stateOf } from "@/components/bots/wakeWords";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
@@ -504,7 +509,11 @@ export function BotsView() {
   const [deleting, setDeleting] = useState<{ id: string; at: "list" | "head"; bin: HTMLElement } | null>(null);
   const native = isTauriRuntime();
 
-  const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
+  const { data: rawAutomations = [], isPending: loading } = useQuery({
+    queryKey: ["automations"], queryFn: api.automationsList,
+    // What Desk has checked is only counted and tells nobody.
+    refetchInterval: (query) => (query.state.data?.some((b) => b.wakes) ? 30_000 : false),
+  });
   // Only show personal bots (not scheduled Automatyzacje jobs) so Boty and Automatyzacje never duplicate.
   const bots = useMemo(() => rawAutomations.filter(isPersonalBot), [rawAutomations]);
   const { data: templates = [] } = useQuery({ queryKey: ["automation-templates"], queryFn: api.automationsTemplates });
@@ -605,6 +614,8 @@ export function BotsView() {
   /** The run whose card the conversation should scroll to, and when it was asked for. */
   const [focusRun, setFocusRun] = useState<{ botId: string; id: string; at: number } | null>(null);
   const focusRunAgain = useRef(0);
+  const [askRoutine, setAskRoutine] = useState<AskRoutine | null>(null);
+  const askedRoutine = useCallback(() => setAskRoutine(null), []);
   const [runningBot, setRunningBot] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bot | null>(null);
@@ -686,10 +697,7 @@ export function BotsView() {
     staleTime: 60_000,
   });
 
-  const activeSchedules = useMemo(
-    () => (activeBot ? activeBot.triggers.filter((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule") : []),
-    [activeBot],
-  );
+  const activeRoutines = activeBot?.triggers.filter((t) => t.kind !== "manual").length ?? 0;
   const activeMemoryCount = useMemo(() => parseBotMemory(activeMemory).items.length, [activeMemory]);
   const activeBotRunning = Boolean(
     activeBot && (liveRunningIds.has(activeBot.id) || activeRuns.some((r) => r.status === "running")),
@@ -745,11 +753,13 @@ export function BotsView() {
     }
   };
 
-  const runBotNow = async (bot: Bot) => {
+  const runBotNow = (bot: Bot, run?: BotRun) => startBot(bot, () => api.automationsRunNow(bot.id, run?.id));
+  const wakeBot = (bot: Bot, sample = false) => startBot(bot, () => api.automationsWake(bot.id, sample));
+  const startBot = async (bot: Bot, start: () => Promise<void>) => {
     if (runningBot) return;
     setRunningBot(true);
     try {
-      await api.automationsRunNow(bot.id);
+      await start();
       await qc.invalidateQueries({ queryKey: ["automation-runs", bot.id] });
       toast(tr("Uruchomiono bota · {name}").replace("{name}", bot.name));
     } catch (e) {
@@ -790,6 +800,12 @@ export function BotsView() {
     void store.send(activeThread.meta.id, `${tr("Omówmy tę sprawę z raportu:")} ${what}`);
   };
 
+  const openRoutine = (ask: AskRoutine) => {
+    setInspectorTab("routines");
+    setInspectorOpen(true);
+    setAskRoutine({ ...ask, trigger: ask.trigger ?? (activeBot ? firstEvent(activeBot) : undefined) });
+  };
+
   const focusForBot = activeBot && focusRun?.botId === activeBot.id ? focusRun : null;
   const shownRuns = activeBot
     ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at)
@@ -806,11 +822,20 @@ export function BotsView() {
     ? visibleRuns.map((run) => ({
         at: run.startedMs,
         id: run.id,
-        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)}
+        card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot, run)}
           fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onDiscuss={discussCase}
           onDiscussRun={() => discussRunInChat(run)} focus={focusForBot?.id === run.id ? focusForBot.at : undefined} />,
       }))
     : [];
+  if (activeBot && !activeBotRunning && stateOf(activeBot)) {
+    runEvents.push({
+      // After everything that was said.
+      at: Number.MAX_SAFE_INTEGER,
+      id: "wake",
+      card: <WakeCard key="wake" bot={activeBot} now={Date.now()} busy={runningBot} onWake={() => void wakeBot(activeBot)}
+        onLook={() => void api.automationsLook().catch((e) => toast(String(e)))} onRoutine={openRoutine} onEdit={() => openEdit(activeBot)} />,
+    });
+  }
 
   const activeBotContext = useMemo(() => {
     if (!activeBot) return "";
@@ -1203,6 +1228,8 @@ export function BotsView() {
             const isRunning = liveRunningIds.has(bot.id) || chatWorking.has(bot.id);
             const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind !== "manual");
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
+            const asleep = listLine(bot, tr);
+            const Sign = bot.triggers.some(isEvent) ? Zap : Clock;
             return (
               <Fragment key={bot.id}>
               <div className="bots-row" data-active={active} data-unread={dots.has(bot.id) || undefined}
@@ -1223,7 +1250,7 @@ export function BotsView() {
                     <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" busy={isRunning} />
                     <span
                       className="bots-state-dot"
-                      data-state={isRunning ? "busy" : hasRoutine ? "active" : "idle"}
+                      data-state={isRunning ? "busy" : hasRoutine && !asleep?.idle ? "active" : "idle"}
                       aria-hidden="true"
                     />
                   </span>
@@ -1231,12 +1258,14 @@ export function BotsView() {
                     <span className="row" style={{ gap: 4, minWidth: 0 }}>
                       <span className="ui-strong clip">{bot.name}</span>
                       {mutedBots.has(bot.id) && <MutedMark />}
-                      {hasRoutine && <Clock size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
+                      {hasRoutine && <Sign size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
                     </span>
-                    <span className="muted clip bots-row-sub">
-                      {badge}
-                      {bot.projectPath ? ` · ${baseName(bot.projectPath)}` : ""}
-                    </span>
+                    {asleep ? <span className="clip bots-row-sub bz-teraz" data-zle={asleep.tone}>{asleep.text}</span> : (
+                      <span className="muted clip bots-row-sub">
+                        {badge}
+                        {bot.projectPath ? ` · ${baseName(bot.projectPath)}` : ""}
+                      </span>
+                    )}
                   </span>
                 </button>
                 <div className="bots-row-acts">
@@ -1367,7 +1396,7 @@ export function BotsView() {
                 >
                   <Clock size={13} aria-hidden="true" />
                   <span>{tr("Rutyny")}</span>
-                  {activeSchedules.length > 0 && <span className="bots-routines-count mono">{activeSchedules.length}</span>}
+                  {activeRoutines > 0 && <span className="bots-routines-count mono">{activeRoutines}</span>}
                 </button>
                 <button
                   type="button"
@@ -1434,6 +1463,9 @@ export function BotsView() {
                   onCopyWebhook={copyBotWebhook}
                   onOpenRun={openRun}
                   openRunId={focusRun?.botId === activeBot.id ? focusRun.id : undefined}
+                  askRoutine={askRoutine}
+                  onAskedRoutine={askedRoutine}
+                  onSample={(b) => void wakeBot(b, true)}
                   tr={tr}
                   toast={toast}
                 />

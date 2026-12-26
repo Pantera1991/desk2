@@ -300,6 +300,8 @@ pub struct Work {
     standby: bool,
     /// Desk quits: nobody waits any more.
     ended: bool,
+    /// Proof checks currently run by Desk itself, counted against the test limit.
+    desk_tests: HashMap<String, (String, Instant)>,
 }
 
 impl Work {
@@ -325,6 +327,7 @@ impl Work {
             hot: false,
             standby: false,
             ended: false,
+            desk_tests: HashMap::new(),
         }
     }
 
@@ -476,9 +479,42 @@ impl Work {
         if self.gate.is_none() || !self.smooth.on || self.standby || self.ended {
             return false;
         }
-        let full = self.queue.used(kind) >= self.limits().of(kind) && !self.pace.room(self.let_in, Instant::now());
+        let desk_used = if kind == Kind::Test { self.desk_tests.len() as u32 } else { 0 };
+        let full = self.queue.used(kind) + desk_used >= self.limits().of(kind) && !self.pace.room(self.let_in, Instant::now());
         let held = self.hot || self.powered() || self.pace.low() && !self.queue.idle();
         held || full || self.queue.waiting().iter().any(|a| a.kind == kind)
+    }
+
+    /// Tries to reserve one slot of the test limit for a check run by Desk itself.
+    /// Respects "Smooth work", "I need the power", thermal guard, and low-memory guard.
+    pub fn try_take_desk_test(&mut self, id: &str, owner: &str) -> Result<(), Reason> {
+        if self.desk_tests.contains_key(id) {
+            return Ok(());
+        }
+        if !self.smooth.on || self.standby || self.ended {
+            self.desk_tests.insert(id.into(), (owner.into(), Instant::now()));
+            return Ok(());
+        }
+        if self.powered() {
+            return Err(Reason::Power);
+        }
+        if self.hot {
+            return Err(Reason::Hot);
+        }
+        let used = self.queue.used(Kind::Test) + self.desk_tests.len() as u32;
+        if self.pace.low() && (!self.queue.idle() || !self.desk_tests.is_empty()) {
+            return Err(Reason::Memory);
+        }
+        let limit = self.limits().tests;
+        if used >= limit {
+            return Err(Reason::Full { used, limit: limit.max(used) });
+        }
+        self.desk_tests.insert(id.into(), (owner.into(), Instant::now()));
+        Ok(())
+    }
+
+    pub fn release_desk_test(&mut self, id: &str) {
+        self.desk_tests.remove(id);
     }
 
     fn limit_compilers(&mut self, want: Option<(u32, bool)>) {
@@ -597,7 +633,7 @@ impl Work {
     /// Does a build or a whole test suite run under these roots, or wait for its turn? Also with smooth work turned off.
     pub fn goes_on(&mut self, roots: &[(String, u32)]) -> bool {
         self.look(roots, Instant::now());
-        !self.queue.running().is_empty() || self.somebody_waits()
+        !self.queue.running().is_empty() || !self.desk_tests.is_empty() || self.somebody_waits()
     }
 
     pub fn somebody_waits(&self) -> bool {

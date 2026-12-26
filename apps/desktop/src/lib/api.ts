@@ -82,7 +82,7 @@ import {
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
-import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes } from "@desk2/protocol";
+import { ARTIFACT_EVENT, PROOF_CHANGED_EVENT, REJECTED_CHANGED_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes, type ProofView, type RejectedIdea, type RejectedSource } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
@@ -2093,9 +2093,16 @@ export const api = {
   automationsUpdate: async (id: string, spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_update", { id, spec }),
   automationsDelete: async (id: string): Promise<void> => invoke<void>("automations_delete", { id }),
   automationsPause: async (id: string, paused: boolean): Promise<Bot> => invoke<Bot>("automations_pause", { id, paused }),
-  automationsRunNow: async (id: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke<void>("automations_run_now", { id });
+  /** `run`: again after that run, with the things that had woken it. */
+  automationsRunNow: async (id: string, run?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("automations_run_now", { id, run: run ?? null });
   },
+  /** Wakes a bot now with what waits for it; `sample`: a try on the newest file. */
+  automationsWake: async (id: string, sample = false): Promise<void> => invoke<void>("automations_wake", { id, sample }),
+  /** The sources of all bots are read now, also those that wait after an error. */
+  automationsLook: async (): Promise<void> => invoke<void>("automations_look"),
+  /** How often the files of the last week would have woken a bot. */
+  automationsWeek: async (folder: string, glob: string, added: boolean): Promise<number> => invoke<number>("automations_week", { folder, glob, added }),
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
   automationsMemory: async (id: string): Promise<string> =>
@@ -2395,6 +2402,40 @@ export const api = {
   },
   ciReturnStop: async (path: string, stop: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke<void>("ci_return_stop", { path, stop });
+  },
+
+  // --- Desk-verified proof (proof/) ---
+  proofView: async (cwd: string, baseRef?: string | null): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null }) : null,
+  proofConfirm: async (cwd: string, checkIds: string[]): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_confirm", { cwd, checkIds }) : null,
+  proofRun: async (cwd: string, baseRef?: string | null, force = false): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_run", { cwd, baseRef: baseRef ?? null, force }) : null,
+  proofCancel: async (cwd: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("proof_cancel", { cwd }) : false,
+  onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
+  },
+
+  // --- Rejected ideas list (rejected.rs) ---
+  rejectedList: async (project?: string | null, chat?: string | null): Promise<RejectedIdea[]> =>
+    isTauriRuntime() ? invoke<RejectedIdea[]>("rejected_list", { project: project ?? null, chat: chat ?? null }) : [],
+  rejectedAdd: async (
+    project: string,
+    source: RejectedSource,
+    subject: string,
+    text: string,
+    chat?: string | null,
+  ): Promise<RejectedIdea | null> =>
+    isTauriRuntime()
+      ? invoke<RejectedIdea | null>("rejected_add", { project, chat: chat ?? null, source, subject, text })
+      : null,
+  rejectedRemove: async (id: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("rejected_remove", { id }) : false,
+  onRejectedChanged: async (cb: () => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<void>(REJECTED_CHANGED_EVENT, () => cb());
   },
 
   // --- servers (servers.rs) ---

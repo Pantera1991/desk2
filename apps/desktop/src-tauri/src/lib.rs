@@ -69,6 +69,8 @@ pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
+pub mod proof;
+pub mod rejected;
 pub mod native;
 pub mod browser_extensions;
 pub mod browser_tool;
@@ -764,6 +766,16 @@ impl remote::Bridge for AppBridge {
     fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
         #[cfg(feature = "voice")]
         {
+            if self.call_voice_engine() != remote_audio_codex::CALL_VOICE_LOCAL
+                && self.call_voice_consent() == remote_audio_codex::CALL_VOICE_CONSENT_ALLOW
+                && voice::native_dictate::codex_hears_calls()
+            {
+                match voice::native_dictate::transcribe_with_codex(&self.app, &samples) {
+                    Ok(text) => return Ok(text),
+                    // The call goes on with the model on this computer.
+                    Err(e) => eprintln!("call: Codex did not hear: {e}"),
+                }
+            }
             let stt = self
                 .app
                 .try_state::<voice::stt::Stt>()
@@ -2382,6 +2394,9 @@ struct BotListItem {
     bot: automations::Bot,
     #[serde(skip_serializing_if = "Option::is_none")]
     webhook_url: Option<String>,
+    /// How it sleeps, for a bot that things can wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wakes: Option<automations::wakes::View>,
 }
 
 #[tauri::command]
@@ -2393,7 +2408,8 @@ fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotList
         .into_iter()
         .map(|bot| {
             let webhook_url = a.0.webhook_url(&bot.id);
-            BotListItem { bot, webhook_url }
+            let wakes = a.0.wake_view(&bot);
+            BotListItem { bot, webhook_url, wakes }
         })
         .collect())
 }
@@ -2458,6 +2474,7 @@ fn automations_run_now(
     a: State<automations::AppAutomations>,
     lock: State<lock::Lock>,
     id: String,
+    run: Option<String>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
@@ -2465,11 +2482,48 @@ fn automations_run_now(
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(err) = engine.run_blocking(&id, "manual", false) {
+        if let Err(err) = engine.run_now(&id, run) {
             let _ = handle.emit_to("main", "automations://error", err);
         }
     });
     Ok(())
+}
+
+/// Wakes a bot now with what waits for it. `sample`: a try on the newest file.
+#[tauri::command]
+fn automations_wake(
+    handle: AppHandle,
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    sample: bool,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    if !a.0.list().iter().any(|b| b.id == id) {
+        return Err("no such bot".into());
+    }
+    let engine = a.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = if sample { engine.wake_try(&id) } else { engine.wake_now(&id, None) } {
+            let _ = handle.emit_to("main", "automations://error", err);
+        }
+    });
+    Ok(())
+}
+
+/// The sources of all bots are read now, also those that wait after an error.
+#[tauri::command]
+fn automations_look(a: State<automations::AppAutomations>, lock: State<lock::Lock>) -> Result<(), String> {
+    unlocked(&lock)?;
+    a.0.look_again();
+    Ok(())
+}
+
+/// How often the files of the last week would have woken a bot. Only counts, before the owner saves the choice.
+#[tauri::command]
+async fn automations_week(lock: State<'_, lock::Lock>, folder: String, glob: String, added: bool) -> Result<usize, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || automations::folder::week(&folder, &glob, added)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -4480,6 +4534,8 @@ pub fn run() {
             evening::watch(app.handle());
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
+            proof::setup(app.handle(), &support);
+            rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -4527,6 +4583,13 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
+            proof::proof_view,
+            proof::proof_confirm,
+            proof::proof_run,
+            proof::proof_cancel,
+            rejected::rejected_list,
+            rejected::rejected_add,
+            rejected::rejected_remove,
             child_commits,
             chat::background::background_view,
             chat::background::background_busy,
@@ -4935,6 +4998,9 @@ pub fn run() {
             automations_delete,
             automations_pause,
             automations_run_now,
+            automations_wake,
+            automations_look,
+            automations_week,
             automations_runs,
             automations_templates,
             automations_channels,
@@ -5067,6 +5133,9 @@ pub fn run() {
                 }
                 if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
                     guardian.0.shutdown();
+                }
+                if let Some(proof) = handle.try_state::<proof::AppProof>() {
+                    proof.0.shutdown();
                 }
                 handle
                     .state::<DockerLogs>()
@@ -5658,6 +5727,9 @@ mod acl_tests {
             "review_undo",
             "review_untracked_diff",
             "automations_workspace",
+            "automations_wake",
+            "automations_look",
+            "automations_week",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);

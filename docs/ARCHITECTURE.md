@@ -302,7 +302,7 @@ Limit dzienny liczy osobno `daily_counts`, a działające przebiegi śledzi `act
 Błąd odczytu lub wyższa wersja `automations.json` ustawia `init_error`, blokuje zapis i wysyła zdarzenie `automations://error`.
 Funkcje: `templates`, `start`, `due_fire`, `cli_command`, `now_ms`.
 Typ `Automations` ma m.in. `create`, `update`, `delete`, `set_paused`, `run_blocking`, `due`, `try_due`, `fire_event` i `init_error`.
-Komendy Tauri: `automations_list`, `automations_create`, `automations_update`, `automations_delete`, `automations_pause`, `automations_run_now`, `automations_runs`, `automations_templates`.
+Komendy Tauri: `automations_list`, `automations_create`, `automations_update`, `automations_delete`, `automations_pause`, `automations_run_now`, `automations_wake`, `automations_look`, `automations_week`, `automations_runs`, `automations_templates`.
 Zdarzenia wysyłane do `main`: `automations://run` (`AUTOMATIONS_RUN_EVENT`) i `automations://error`.
 
 **`workflow.rs`** — Model przepływów wielu agentów.

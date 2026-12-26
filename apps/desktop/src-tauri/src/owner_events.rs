@@ -352,7 +352,7 @@ pub fn pressed(app: &AppHandle, chat: String, entry: String, press: Press) {
     let (allow, text) = match press {
         Press::Open => return open(app, &chat),
         Press::Run => {
-            run_now(app, &chat);
+            run_now(app, &chat, &entry);
             return open(app, &chat);
         }
         Press::Allow => (Some(true), None),
@@ -371,14 +371,14 @@ pub fn pressed(app: &AppHandle, chat: String, entry: String, press: Press) {
 }
 
 /// "Run now" of a notification, by the rule of the button in the app: a locked Desk starts nothing.
-fn run_now(app: &AppHandle, chat: &str) {
+fn run_now(app: &AppHandle, chat: &str, entry: &str) {
     if app.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked()) {
         return;
     }
     let (Some(bot), Some(automations)) = (chat.strip_prefix("bot:"), app.try_state::<crate::automations::AppAutomations>()) else { return };
-    let (engine, bot) = (automations.0.clone(), bot.to_string());
+    let (engine, bot, run) = (automations.0.clone(), bot.to_string(), entry.strip_prefix("bot:").map(String::from));
     std::thread::spawn(move || {
-        if let Err(err) = engine.run_blocking(&bot, "manual", false) {
+        if let Err(err) = engine.run_now(&bot, run) {
             eprintln!("notifications: run {bot}: {err}");
         }
     });

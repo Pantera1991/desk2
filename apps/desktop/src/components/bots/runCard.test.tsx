@@ -78,6 +78,11 @@ describe("a report with the agreed headings", () => {
     expect(host.textContent).not.toContain("Dalej:");
   });
 
+  it("says what woke the bot in the place of the kind of the start", async () => {
+    await show({ trigger: "file-change", summary: SHAPED, woke: { by: [{ key: "a", what: "added", name: "a.pdf", folder: "/home/me/Faktury", atMs: now }] } });
+    expect(host.querySelector(".br-meta")?.textContent).toBe("Obudził go plik a.pdf w folderze Faktury · poza tym 2 inne");
+  });
+
   it("shows the important cases whole when nothing is urgent", async () => {
     await show({ summary: `${HEAD}## Ważne\n- **Kolejka rośnie.** 120 czeka.` });
     expect(title()).toBe("1 ważna sprawa");

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-look"
+description = "Enables the automations_look command without any pre-configured scope."
+commands.allow = ["automations_look"]
+
+[[permission]]
+identifier = "deny-automations-look"
+description = "Denies the automations_look command without any pre-configured scope."
+commands.deny = ["automations_look"]

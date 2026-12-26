@@ -479,6 +479,105 @@ export interface EveningMorning {
   results: Omit<Notice, "part" | "card" | "muted">[];
 }
 
+export const PROOF_CHANGED_EVENT = "proof://changed";
+
+export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
+export type ProofNotRunReason = "noChecks" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
+export type ProofOverall = "passed" | "failed" | "running" | "aborted" | "stale" | "notRun";
+
+export interface ProofCodeState {
+  head: string | null;
+  dirty: boolean;
+  fingerprint: string;
+  label: string;
+}
+
+export interface ProofDiscoveredCheck {
+  id: string;
+  name: string;
+  command: string;
+  source: string;
+  cwd: string;
+}
+
+export interface ProofConfirmedCheck extends ProofDiscoveredCheck {
+  confirmedAtMs: number;
+  baseline: Record<string, string>;
+}
+
+export interface ProofScriptChange {
+  files: string[];
+  diff: string;
+}
+
+export interface ProofCheckRun {
+  id: string;
+  name: string;
+  command: string;
+  source: string;
+  cwd: string;
+  status: ProofCheckStatus;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  output: string;
+  notRunReason?: ProofNotRunReason;
+  waitingReason?: string;
+  scriptChange?: ProofScriptChange;
+  finishedAtMs: number | null;
+}
+
+export interface ProofRun {
+  runId: string;
+  projectRoot: string;
+  cwd: string;
+  codeState: ProofCodeState;
+  startedAtMs: number;
+  finishedAtMs: number | null;
+  checks: ProofCheckRun[];
+}
+
+export type ProofTestWarningKind = "modified" | "deleted" | "removed" | "disabled";
+
+export interface ProofTestWarning {
+  path: string;
+  kind: ProofTestWarningKind;
+  detail: string;
+}
+
+export interface ProofTestAudit {
+  baseRef: string | null;
+  warnings: ProofTestWarning[];
+}
+
+export interface ProofView {
+  projectRoot: string;
+  cwd: string;
+  codeState: ProofCodeState;
+  discovered: ProofDiscoveredCheck[];
+  confirmed: ProofConfirmedCheck[];
+  needsConfirmation: boolean;
+  scriptChanges: Record<string, ProofScriptChange>;
+  run: ProofRun | null;
+  stale: boolean;
+  overall: ProofOverall;
+  testAudit: ProofTestAudit;
+}
+
+export const REJECTED_CHANGED_EVENT = "rejected://changed";
+
+export type RejectedSource = "mockup" | "task";
+
+export interface RejectedIdea {
+  id: string;
+  project: string;
+  chat?: string;
+  source: RejectedSource;
+  subject: string;
+  text: string;
+  createdAtMs: number;
+}
+
 export interface UsageWindow {
   label: string;
   usedPercent: number;
@@ -1081,8 +1180,46 @@ export type BotTrigger =
   | { kind: "gitPush"; branch: string | null }
   | { kind: "gitPr" }
   | { kind: "webhook"; path: string }
-  | { kind: "fileChange"; glob: string }
+  /** `glob` is relative to `folder`, and without one to the project. `added`: only files that come. `task`: what the bot does with them. */
+  | { kind: "fileChange"; glob: string; folder?: string; added?: boolean; task?: string }
   | { kind: "manual" };
+
+/** How things that happen wake a bot (automations/wakes.rs). Schedules do not ask here. */
+export interface BotWake {
+  pace: "now" | "hourly" | "daily";
+  /** Times a day; the rest waits for tomorrow. */
+  limit: number;
+  /** Collect in the night and wake the bot once in the morning. */
+  night: boolean;
+}
+
+export interface BotHappening {
+  key: string;
+  what: "added" | "changed" | "removed" | "push" | "pull" | "call";
+  /** A path in the folder, a branch or a number. */
+  name: string;
+  folder?: string;
+  atMs: number;
+}
+
+/** Why the bot sleeps although something may have happened. */
+export type BotHold = "ready" | "nothing" | "merging" | "night" | "limit" | "stopped" | "pace" | "working" | "own";
+
+/** How a bot sleeps now; only on a bot that things can wake. */
+export interface BotSleep {
+  hold: BotHold;
+  untilMs: number | null;
+  waiting: number;
+  /** Since when the oldest of them waits. */
+  sinceMs: number | null;
+  /** Today. */
+  woken: number;
+  /** Looks of today that found nothing for the agent. */
+  checks: number;
+  checkedMs: number;
+  /** `source`: "folder|<path>", "git", "github" or "webhook". */
+  trouble: { source: string; sinceMs: number; text: string } | null;
+}
 
 /** `call`: the bot calls and says the result. */
 export type BotReply = "inApp" | "notification" | "phonePush" | "email" | "call";
@@ -1122,6 +1259,7 @@ export interface BotSpec {
   remoteReport?: boolean;
   /** Runs per local day; null is unlimited */
   dailyLimit: number | null;
+  wake?: BotWake;
   paused: boolean;
 }
 
@@ -1130,6 +1268,7 @@ export interface Bot extends BotSpec {
   createdMs: number;
   /** Current live loopback webhook URL (no secret), when listening. */
   webhookUrl?: string | null;
+  wakes?: BotSleep;
 }
 
 export type BotRunStatus = "running" | "ok" | "failed" | "skipped";
@@ -1145,6 +1284,8 @@ export interface BotRun {
   summary: string;
   /** A schedule that fired late: when it was due, and whether the Mac slept (false: Desk was not running). */
   late?: { dueMs: number; asleep: boolean };
+  /** What had happened, for a run that this has woken. `night`: it had waited for the morning. */
+  woke?: { by: BotHappening[]; night?: boolean };
 }
 
 export interface BotTemplate {

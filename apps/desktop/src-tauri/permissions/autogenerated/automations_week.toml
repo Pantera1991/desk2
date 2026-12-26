@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-week"
+description = "Enables the automations_week command without any pre-configured scope."
+commands.allow = ["automations_week"]
+
+[[permission]]
+identifier = "deny-automations-week"
+description = "Denies the automations_week command without any pre-configured scope."
+commands.deny = ["automations_week"]

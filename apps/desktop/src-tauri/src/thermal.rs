@@ -978,6 +978,16 @@ impl Guard {
         self.work().goes_on(roots)
     }
 
+    /// Reserves one slot of the "Smooth work" test limit for a Desk verification check.
+    pub fn try_take_desk_test(&self, id: &str, owner: &str) -> Result<(), crate::heavy::Reason> {
+        self.work().try_take_desk_test(id, owner)
+    }
+
+    pub fn release_desk_test(&self, id: &str) {
+        self.work().release_desk_test(id);
+        self.wake();
+    }
+
     /// The thread of the queue (heavy/).
     pub fn spawn_work(&self, step: impl FnMut() -> bool + Send + 'static) {
         let folder = self.work().watched();

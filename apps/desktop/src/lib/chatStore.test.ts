@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
+import { addRejectedIdea, clearRejectedIdeasCache, getRejectedIdeas, removeRejectedIdea } from "./rejectedIdeas";
 import { setAcpAgents, setFreeAgents } from "./tileChat";
 
 const backend = (fileBases: string[] = []) => {
@@ -1256,5 +1257,52 @@ describe("another account for a conversation", () => {
     expect(said(s, id)).toContain("cała druga odpowiedź");
     expect(b.carry).toHaveBeenCalledExactlyOnceWith("/p", undefined, "claude-work", "sess-1");
     expect(lastStart(calls)).toMatch(/ resume sess-1$/);
+  });
+
+  it("re-injects rejected ideas on start, after compaction, and when a permission is denied", async () => {
+    clearRejectedIdeasCache();
+    const { s, id, b } = mk();
+    const m = addRejectedIdea("/p", "mockup", "Ekran", "Bez karuzeli", id)!;
+    await s.send(id, "pierwsze");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("[Odrzucone pomysły");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("[Makieta: Ekran] Bez karuzeli");
+
+    // Second turn without changes does not spam the same list again.
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.send(id, "drugie");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("drugie");
+
+    // After conversation compaction completes, Desk re-injects the rejected list automatically.
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "compaction", state: "done", before: 40_000, after: 10_000 }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.send(id, "po skróceniu");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("[Odrzucone pomysły");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("Bez karuzeli");
+
+    // Denying a permission automatically adds it to rejected ideas and injects it next turn.
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "permission_request", id: "req-1", tool: "Bash", summary: "npm run migrate" }));
+    s.flush();
+    await s.answer(id, "req-1", false);
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    expect(getRejectedIdeas("/p", id).some((x) => x.text.includes("npm run migrate"))).toBe(true);
+    await s.send(id, "kolejne");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("[Zadanie: Bash] npm run migrate");
+
+    // Deleting the mockup entry stops injecting it after another compaction.
+    removeRejectedIdea(m.id);
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "compaction", state: "done" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.send(id, "po usunięciu");
+    expect(vi.mocked(b.send).mock.lastCall![1]).not.toContain("Bez karuzeli");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toContain("npm run migrate");
+    clearRejectedIdeasCache();
   });
 });
