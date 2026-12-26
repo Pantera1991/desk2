@@ -83,6 +83,37 @@ describe("ProofCard", () => {
     const tamperedHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={tampered} />);
     expect(tamperedHtml).toContain("Skrypt albo konfiguracja sprawdzenia zmieniły się");
     expect(tamperedHtml).toContain("Potwierdź zmienione i uruchom");
+
+    const timedOut = baseView({
+      overall: "aborted",
+      run: {
+        runId: "r-timeout",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef123456", dirty: false, fingerprint: "fp1", label: "abcdef1" },
+        startedAtMs: 1000,
+        finishedAtMs: 1801000,
+        checks: [{
+          id: "pkg-test",
+          name: "cargo test",
+          command: "cargo test",
+          source: "Cargo.toml",
+          cwd: ".",
+          status: "aborted",
+          exitCode: null,
+          timedOut: true,
+          durationMs: 1800000,
+          output: "Przerwane: sprawdzenie trwało za długo.",
+          finishedAtMs: 1801000,
+        }],
+      },
+    });
+    expect(proofMark(timedOut.overall)).toBe("bez");
+    expect(proofSummaryText(timedOut, tr)).toBe("przerwane: za długo");
+    const timedOutHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={timedOut} />);
+    expect(timedOutHtml).toContain("Przerwane: za długo");
+    expect(timedOutHtml).toContain("przerwane: za długo");
+    expect(timedOutHtml).not.toContain("Sprawdzenie nie przeszło");
   });
 
   it("shows non-blocking warning when existing tests were modified, deleted, or disabled", () => {

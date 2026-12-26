@@ -762,4 +762,118 @@ mod tests {
         assert_eq!(aborted.overall, "aborted");
         assert_eq!(aborted.run.as_ref().unwrap().checks[0].status, CheckStatus::Aborted);
     }
+
+    #[test]
+    fn confirming_one_long_command_does_not_confirm_sibling_with_same_prefix() {
+        let proj = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeHost::new());
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host));
+        let prefix = "test:very-long-script-name-exceeding-sixty-four-characters-for-collision-check";
+        let a = format!("{prefix}-first");
+        let b = format!("{prefix}-second");
+        std::fs::write(
+            proj.path().join("package.json"),
+            serde_json::json!({
+                "name": "sample",
+                "scripts": { &a: "echo first", &b: "echo second" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let before = engine.view(proj.path(), None);
+        assert_eq!(before.discovered.len(), 2);
+        assert_ne!(before.discovered[0].id, before.discovered[1].id);
+
+        let chosen_id = before.discovered[0].id.clone();
+        let after = engine.confirm(proj.path(), &[chosen_id.clone()]).unwrap();
+        assert_eq!(after.confirmed.len(), 1);
+        assert_eq!(after.confirmed[0].id, chosen_id);
+    }
+
+    #[test]
+    fn timeout_marks_run_as_aborted_timed_out_not_failed() {
+        let proj = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+        let host = Arc::new(FakeHost::new());
+        let engine = Arc::new(ProofEngine::with_timeout(
+            support.path().to_path_buf(),
+            host,
+            Duration::from_millis(150),
+        ));
+        make_project(proj.path(), "sleep 5");
+        let id = engine.view(proj.path(), None).discovered[0].id.clone();
+        engine.confirm(proj.path(), &[id]).unwrap();
+        engine.run(proj.path(), None, false).unwrap();
+        let done = wait_done(&engine, proj.path());
+        assert_eq!(done.overall, "aborted");
+        let check = &done.run.as_ref().unwrap().checks[0];
+        assert_eq!(check.status, CheckStatus::Aborted);
+        assert!(check.timed_out);
+    }
+
+    #[test]
+    fn reentrant_host_and_concurrent_run_view_never_deadlock() {
+        struct ReentrantHost {
+            engine: Mutex<Option<Arc<ProofEngine>>>,
+            views_from_callbacks: AtomicUsize,
+        }
+        impl Host for ReentrantHost {
+            fn try_take_slot(&self, _id: &str, owner: &str) -> Result<(), crate::heavy::Reason> {
+                if let Some(e) = self.engine.lock().unwrap().clone() {
+                    let _ = e.view(Path::new(owner), None);
+                    self.views_from_callbacks.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+            fn release_slot(&self, _id: &str) {}
+            fn changed(&self, cwd: &str) {
+                // Calling `view` directly inside `host.changed` would deadlock if any method held `self.inner`.
+                if let Some(e) = self.engine.lock().unwrap().clone() {
+                    let _ = e.view(Path::new(cwd), None);
+                    self.views_from_callbacks.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let proj = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+        make_project(proj.path(), "echo ok");
+
+        let host = Arc::new(ReentrantHost {
+            engine: Mutex::new(None),
+            views_from_callbacks: AtomicUsize::new(0),
+        });
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        *host.engine.lock().unwrap() = Some(Arc::clone(&engine));
+
+        // 1. Unconfirmed `run()` calling `view()` (this exact path previously deadlocked).
+        let unconfirmed = engine.run(proj.path(), None, false).unwrap();
+        assert_eq!(unconfirmed.overall, "notRun");
+
+        // 2. `confirm()` invokes `host.changed()` (which calls `view()`) and then `view()`.
+        let id = unconfirmed.discovered[0].id.clone();
+        let confirmed = engine.confirm(proj.path(), &[id]).unwrap();
+        assert_eq!(confirmed.confirmed.len(), 1);
+
+        // 3. Concurrent `run()` + `view()` + `cancel()` while callbacks also invoke `view()`.
+        let e1 = Arc::clone(&engine);
+        let p1 = proj.path().to_path_buf();
+        let viewer = std::thread::spawn(move || {
+            for _ in 0..15 {
+                let _ = e1.view(&p1, None);
+            }
+        });
+        let _ = engine.run(proj.path(), None, false).unwrap();
+        // Deduplicated `run()` hitting `already_done` -> calls `view()`.
+        let _ = engine.run(proj.path(), None, false).unwrap();
+        viewer.join().unwrap();
+
+        let done = wait_done(&engine, proj.path());
+        assert_eq!(done.overall, "passed");
+        assert!(host.views_from_callbacks.load(Ordering::SeqCst) > 0);
+        // Break reference cycle before drop.
+        *host.engine.lock().unwrap() = None;
+    }
 }

@@ -46,7 +46,9 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       base = tr("nieaktualny (kod się zmienił)");
       break;
     case "aborted":
-      base = tr("przerwane");
+      base = view.run?.checks.some((c) => c.timedOut)
+        ? tr("przerwane: za długo")
+        : tr("przerwane");
       break;
     case "notRun":
     default:
@@ -170,7 +172,8 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
     parts.push(c.timedOut ? tr("przekroczono limit czasu") : c.exitCode !== null ? fill(tr("kod wyjścia {code}"), { code: c.exitCode }) : tr("błąd uruchomienia"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "aborted") {
-    parts.push(tr("przerwane"));
+    parts.push(c.timedOut ? tr("przerwane: za długo") : tr("przerwane"));
+    if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "running") {
     parts.push(tr("trwa…"));
   } else if (c.status === "queued") {
@@ -218,7 +221,9 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
     case "aborted":
       return {
         stan: "przerwane",
-        title: tr("Sprawdzenie przerwane"),
+        title: view.run?.checks.some((c) => c.timedOut)
+          ? tr("Przerwane: za długo")
+          : tr("Sprawdzenie przerwane"),
         subtitle: code,
       };
     case "notRun":
@@ -291,7 +296,8 @@ export function ProofCard({
   const passedChecks = checks.filter((c) => c.status === "passed");
   const failedChecks = checks.filter((c) => c.status === "failed");
   const activeChecks = checks.filter((c) => c.status === "running" || c.status === "queued");
-  const notRunChecks = checks.filter((c) => c.status === "notRun" || c.status === "aborted");
+  const abortedChecks = checks.filter((c) => c.status === "aborted");
+  const notRunChecks = checks.filter((c) => c.status === "notRun");
 
   const toggle = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -473,6 +479,16 @@ export function ProofCard({
               </ul>
             </section>
           )}
+          {abortedChecks.length > 0 && (
+            <section>
+              <h4>{tr("Przerwane")}</h4>
+              <ul className="is-nie">
+                {abortedChecks.map((c) => (
+                  <CheckRow key={c.id} c={c} tr={tr} stale={false} />
+                ))}
+              </ul>
+            </section>
+          )}
           {notRunChecks.length > 0 && (
             <section>
               <h4>{tr("Niesprawdzone")}</h4>
@@ -548,7 +564,7 @@ function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }
         </span>
       </div>
       {c.output.trim() && (
-        <details className="dw-log-details" open={c.status === "failed"}>
+        <details className="dw-log-details" open={c.status === "failed" || c.timedOut}>
           <summary>{tr("Pokaż wynik")}</summary>
           <pre className="dw-cmd">{c.output}</pre>
         </details>

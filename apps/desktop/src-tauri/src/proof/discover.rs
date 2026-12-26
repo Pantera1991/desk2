@@ -70,19 +70,38 @@ fn script_arg(name: &str) -> String {
 }
 
 fn slug_id(source: &str, cwd: &str, command: &str) -> String {
+    use sha2::{Digest, Sha256};
+
     let raw = format!("{source}:{cwd}:{command}");
-    let mut out = String::with_capacity(raw.len().min(64));
+    let mut prefix = String::with_capacity(48);
     for c in raw.chars() {
         if c.is_ascii_alphanumeric() {
-            out.push(c.to_ascii_lowercase());
-        } else if !out.ends_with('-') {
-            out.push('-');
+            prefix.push(c.to_ascii_lowercase());
+        } else if !prefix.ends_with('-') {
+            prefix.push('-');
         }
-        if out.len() >= 64 {
+        if prefix.len() >= 48 {
             break;
         }
     }
-    out.trim_matches('-').to_string()
+    let prefix = prefix.trim_matches('-');
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(cwd.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(command.as_bytes());
+    let digest = hasher.finalize();
+    let mut hash = String::with_capacity(12);
+    for b in &digest[..6] {
+        use std::fmt::Write;
+        let _ = write!(&mut hash, "{b:02x}");
+    }
+    if prefix.is_empty() {
+        hash
+    } else {
+        format!("{prefix}-{hash}")
+    }
 }
 
 /// Discovers verification checks defined in `root`. Read-only.
@@ -295,5 +314,37 @@ mod tests {
     fn empty_project_discovers_nothing() {
         let dir = tempfile::tempdir().unwrap();
         assert!(discover_checks(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn long_commands_with_same_prefix_get_distinct_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let shared = "test:very-long-package-script-name-that-exceeds-sixty-four-characters-prefix";
+        let script_a = format!("{shared}-alpha");
+        let script_b = format!("{shared}-beta");
+        std::fs::write(
+            root.join("package.json"),
+            serde_json::json!({
+                "scripts": {
+                    &script_a: "echo alpha",
+                    &script_b: "echo beta",
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let found = discover_checks(root);
+        assert_eq!(found.len(), 2);
+        assert_ne!(
+            found[0].id, found[1].id,
+            "long commands sharing a >64 char prefix must never share the same id"
+        );
+        // Same inputs remain deterministic.
+        assert_eq!(
+            slug_id("package.json", ".", &found[0].command),
+            found[0].id
+        );
     }
 }

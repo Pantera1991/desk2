@@ -11,13 +11,15 @@ use serde_json::json;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 const OUTPUT_MAX_BYTES: usize = 64 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
+const READER_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const GROUP_KILL_GRACE: Duration = Duration::from_millis(500);
 
 /// Explicit check statuses. Missing checks or aborted runs never look like success.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +171,7 @@ impl TailBuffer {
         self.buf.extend_from_slice(data);
     }
 
-    fn finish(self) -> String {
+    fn snapshot_text(&self) -> String {
         let text = String::from_utf8_lossy(&self.buf).into_owned();
         let redacted = crate::automations::redact(&text);
         if self.truncated {
@@ -180,18 +182,35 @@ impl TailBuffer {
     }
 }
 
-fn spawn_reader<R: Read + Send + 'static>(mut reader: R) -> std::thread::JoinHandle<TailBuffer> {
+struct ReaderHandle {
+    done: mpsc::Receiver<()>,
+    buf: Arc<Mutex<TailBuffer>>,
+}
+
+fn spawn_reader<R: Read + Send + 'static>(mut reader: R) -> ReaderHandle {
+    let buf = Arc::new(Mutex::new(TailBuffer::new(OUTPUT_MAX_BYTES)));
+    let buf_bg = Arc::clone(&buf);
+    let (tx, done) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut tail = TailBuffer::new(OUTPUT_MAX_BYTES);
         let mut chunk = [0u8; 4096];
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => tail.push(&chunk[..n]),
+                Ok(n) => {
+                    let mut g = buf_bg.lock().unwrap_or_else(|e| e.into_inner());
+                    g.push(&chunk[..n]);
+                }
             }
         }
-        tail
-    })
+        let _ = tx.send(());
+    });
+    ReaderHandle { done, buf }
+}
+
+fn collect_reader(handle: ReaderHandle, budget: Duration) -> String {
+    let _ = handle.done.recv_timeout(budget);
+    let g = handle.buf.lock().unwrap_or_else(|e| e.into_inner());
+    g.snapshot_text()
 }
 
 /// Executes `command` in `run_dir` with safety brake check, scrubbed env, timeout, and cancel support.
@@ -270,6 +289,7 @@ pub fn execute(
         }
     };
 
+    let child_pid = child.id();
     let stdout_h = child.stdout.take().map(spawn_reader);
     let stderr_h = child.stderr.take().map(spawn_reader);
 
@@ -300,19 +320,20 @@ pub fn execute(
         }
     };
 
+    // Terminate any leftover processes in the command's process group (e.g. background servers
+    // that kept stdout/stderr open after the main test command exited) so readers never hang.
+    cleanup_group(child_pid);
+
+    let drain_deadline = Instant::now() + READER_DRAIN_TIMEOUT;
     let mut combined = String::new();
-    if let Some(h) = stdout_h
-        && let Ok(buf) = h.join()
-    {
-        let out = buf.finish();
+    if let Some(h) = stdout_h {
+        let out = collect_reader(h, drain_deadline.saturating_duration_since(Instant::now()));
         if !out.is_empty() {
             combined.push_str(&out);
         }
     }
-    if let Some(h) = stderr_h
-        && let Ok(buf) = h.join()
-    {
-        let err = buf.finish();
+    if let Some(h) = stderr_h {
+        let err = collect_reader(h, drain_deadline.saturating_duration_since(Instant::now()));
         if !err.is_empty() {
             if !combined.is_empty() && !combined.ends_with('\n') {
                 combined.push('\n');
@@ -336,9 +357,12 @@ pub fn execute(
         if !combined.is_empty() {
             combined.push('\n');
         }
-        combined.push_str(tr!("Przekroczono limit czasu sprawdzenia.", "Check time limit exceeded."));
+        combined.push_str(tr!(
+            "Przerwane: sprawdzenie trwało za długo.",
+            "Aborted: check took too long."
+        ));
         return ExecResult {
-            status: CheckStatus::Failed,
+            status: CheckStatus::Aborted,
             exit_code: None,
             timed_out: true,
             duration_ms,
@@ -382,12 +406,12 @@ fn kill_tree(child: &mut std::process::Child) {
             unsafe {
                 libc::kill(-pgid, libc::SIGTERM);
             }
-            let deadline = Instant::now() + Duration::from_secs(2);
+            let deadline = Instant::now() + GROUP_KILL_GRACE;
             while Instant::now() < deadline {
                 if matches!(child.try_wait(), Ok(Some(_))) {
-                    return;
+                    break;
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(25));
             }
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
@@ -401,6 +425,46 @@ fn kill_tree(child: &mut std::process::Child) {
             .status();
     }
     let _ = child.kill();
+}
+
+/// Ends any surviving members of the spawned process group after the main process has exited.
+/// For normal commands with no lingering children, returns immediately without sleeping.
+fn cleanup_group(pid: u32) {
+    #[cfg(unix)]
+    {
+        let pgid = pid as libc::pid_t;
+        if pgid <= 0 {
+            return;
+        }
+        // SAFETY: `kill(-pgid, 0)` only probes whether any process still exists in our own process group.
+        let alive = || unsafe { libc::kill(-pgid, 0) == 0 };
+        if !alive() {
+            return;
+        }
+        unsafe {
+            libc::kill(-pgid, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + GROUP_KILL_GRACE;
+        while Instant::now() < deadline {
+            if !alive() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if alive() {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill.exe")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// Ensures canonical path normalization for map keys.
@@ -459,6 +523,7 @@ mod tests {
 
     #[test]
     fn enforces_timeout_and_cancellation() {
+        assert_eq!(DEFAULT_TIMEOUT_SECS, 1800);
         let dir = tempfile::tempdir().unwrap();
         let support = tempfile::tempdir().unwrap();
 
@@ -470,7 +535,7 @@ mod tests {
             Duration::from_millis(150),
             Arc::new(AtomicBool::new(false)),
         );
-        assert_eq!(timed.status, CheckStatus::Failed);
+        assert_eq!(timed.status, CheckStatus::Aborted);
         assert!(timed.timed_out);
 
         let cancel = Arc::new(AtomicBool::new(false));
@@ -489,5 +554,75 @@ mod tests {
         );
         handle.join().unwrap();
         assert_eq!(aborted.status, CheckStatus::Aborted);
+        assert!(!aborted.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminates_lingering_background_child_after_normal_exit_timeout_and_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+
+        // 1. Main command exits 0 immediately while leaving a background process holding stdout open.
+        let pid_file = dir.path().join("bg.pid");
+        let cmd = format!("sleep 30 & echo $! > '{}' && echo main-done", pid_file.display());
+        let started = Instant::now();
+        let res = execute(
+            dir.path(),
+            dir.path(),
+            support.path(),
+            &cmd,
+            Duration::from_secs(10),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(res.status, CheckStatus::Passed);
+        assert!(res.output.contains("main-done"), "output={}", res.output);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "execute must not hang on lingering background child holding stdout ({:?})",
+            started.elapsed()
+        );
+        if let Ok(text) = std::fs::read_to_string(&pid_file)
+            && let Ok(bg_pid) = text.trim().parse::<libc::pid_t>()
+        {
+            std::thread::sleep(Duration::from_millis(50));
+            let still_alive = unsafe { libc::kill(bg_pid, 0) == 0 };
+            assert!(!still_alive, "background child pid {bg_pid} should have been terminated");
+        }
+
+        // 2. Timeout with background child also finishes promptly as Aborted + timed_out.
+        let t0 = Instant::now();
+        let timed = execute(
+            dir.path(),
+            dir.path(),
+            support.path(),
+            "sleep 30 & sleep 30",
+            Duration::from_millis(150),
+            Arc::new(AtomicBool::new(false)),
+        );
+        assert_eq!(timed.status, CheckStatus::Aborted);
+        assert!(timed.timed_out);
+        assert!(t0.elapsed() < Duration::from_secs(5));
+
+        // 3. Cancel with background child also finishes promptly as Aborted.
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel2 = cancel.clone();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            cancel2.store(true, Ordering::SeqCst);
+        });
+        let c0 = Instant::now();
+        let aborted = execute(
+            dir.path(),
+            dir.path(),
+            support.path(),
+            "sleep 30 & sleep 30",
+            Duration::from_secs(10),
+            cancel,
+        );
+        h.join().unwrap();
+        assert_eq!(aborted.status, CheckStatus::Aborted);
+        assert!(!aborted.timed_out);
+        assert!(c0.elapsed() < Duration::from_secs(5));
     }
 }
