@@ -20,7 +20,7 @@ Open only those that fit the platform and the kind of screen, and read them befo
 - What each step of a spacing scale is for: [Atlassian, Spacing](https://atlassian.design/foundations/spacing)
 - A second scale to compare with, and spacing at breakpoints: [Carbon, Spacing](https://www.carbondesignsystem.com/building-blocks/foundations/spacing/overview)
 
-The pages of Apple and Material need a browser that runs scripts. If a page cannot be opened, say which one, do not guess what it says, and go on with the rest.
+The pages of Apple and Material need a browser that runs scripts. Without one, add `.md` to the address of Apple to get its text. If a page cannot be opened, say which one, do not guess what it says, and go on with the rest.
 
 ## 3. Rules to check the mockup against
 
