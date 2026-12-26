@@ -84,6 +84,8 @@ pub fn sanitized_env(isolated_home: &Path, isolated_tmp: &Path, port: u16) -> Ve
     env.push(("CI".into(), "1".into()));
     env.push(("NEXT_TELEMETRY_DISABLED".into(), "1".into()));
     env.push(("NO_UPDATE_NOTIFIER".into(), "1".into()));
+    env.push(("COREPACK_ENABLE_DOWNLOAD_PROMPT".into(), "0".into()));
+    env.push(("pnpm_config_offline".into(), "true".into()));
     env
 }
 
@@ -376,12 +378,17 @@ impl RunningServer {
                 ));
             }
 
-            let probe_port = detected_port
-                .lock()
-                .ok()
-                .and_then(|g| *g)
-                .unwrap_or(running.port);
-            if http_ready(probe_port).await {
+            let detected = detected_port.lock().ok().and_then(|g| *g);
+            let probe_port = detected.unwrap_or(running.port);
+            let ready = if detected.is_some() {
+                // Once the dev server prints its localhost URL (e.g. Vite/Next Ready),
+                // a successful TCP connect confirms it is listening without triggering
+                // repeated cold SSR route compiles during startup polling.
+                tcp_ready(probe_port).await
+            } else {
+                http_ready(probe_port).await
+            };
+            if ready {
                 running.port = probe_port;
                 running.base_url = format!("http://127.0.0.1:{probe_port}");
                 let server_ms = srv_start.elapsed().as_millis() as u64;
@@ -461,20 +468,30 @@ fn build_dev_command(
     if words.is_empty() {
         return Err("Empty start command".into());
     }
-    let mut cmd = Command::new(&words[0]);
+    // pnpm v11 auto-runs `pnpm install` when `node_modules` is symlinked into an isolated temp copy,
+    // which wastes ~60s and attempts network access. Use `npm run <script>` when `node_modules` is
+    // already linked so the script runs immediately and offline.
+    let (program, script_args, needs_double_dash) =
+        if words[0] == "pnpm" && words.len() == 2 && front_root.join("node_modules").exists() {
+            ("npm".to_string(), vec!["run".to_string(), words[1].clone()], true)
+        } else {
+            let is_npm = words[0] == "npm";
+            (words[0].clone(), words[1..].to_vec(), is_npm)
+        };
+
+    let mut cmd = Command::new(&program);
     cmd.current_dir(front_root);
-    cmd.args(&words[1..]);
+    cmd.args(&script_args);
 
     // Pass explicit port & loopback host for common bundlers so we never clash with user servers.
     let lower_label = project.label.to_ascii_lowercase();
-    let is_npm = words[0] == "npm";
     if lower_label.contains("vite") {
-        if is_npm {
+        if needs_double_dash {
             cmd.arg("--");
         }
         cmd.args(["--port", &port.to_string(), "--host", "127.0.0.1", "--strictPort"]);
     } else if lower_label.contains("next") {
-        if is_npm {
+        if needs_double_dash {
             cmd.arg("--");
         }
         cmd.args(["-p", &port.to_string(), "-H", "127.0.0.1"]);
@@ -540,6 +557,17 @@ fn strip_ansi(s: &str) -> String {
         }
     }
     out
+}
+
+async fn tcp_ready(port: u16) -> bool {
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port)),
+        )
+        .await,
+        Ok(Ok(_))
+    )
 }
 
 async fn http_ready(port: u16) -> bool {

@@ -47,8 +47,8 @@ impl Default for MapOptions {
             max_states: 80,
             max_depth: 4,
             timeout: Duration::from_secs(180),
-            step_timeout: Duration::from_secs(6),
-            server_timeout: Duration::from_secs(40),
+            step_timeout: Duration::from_secs(8),
+            server_timeout: Duration::from_secs(75),
             probe: ProbeConfig::default(),
             run_probe_during_map: true,
             cancel: CancelToken::new(),
@@ -113,6 +113,7 @@ pub async fn map_project(
     let discover_ms = disc_start.elapsed().as_millis() as u64;
 
     let project = select_front(&fronts, opts.front_dir.as_deref())?;
+    let initial_timeout = opts.step_timeout.max(Duration::from_secs(25));
     let mut run = FrontRun {
         id: run_id.clone(),
         phase: FrontPhase::Starting,
@@ -216,7 +217,7 @@ pub async fn map_project(
         let target_url = join_route_url(&server.base_url, &route);
         reset_coverage(&page).await;
         let _ = page.take_stats().await;
-        if let Err(err) = navigate_and_settle(&page, &target_url, opts.step_timeout).await {
+        if let Err(err) = navigate_and_settle(&page, &target_url, initial_timeout).await {
             record_skip(
                 &mut skipped,
                 &mut skipped_keys,
@@ -225,7 +226,7 @@ pub async fn map_project(
             );
             continue;
         }
-        let Ok(insp) = inspect_page(&page, opts.step_timeout).await else {
+        let Ok(insp) = inspect_page(&page, initial_timeout).await else {
             record_skip(&mut skipped, &mut skipped_keys, route, SkipWhy::Unreachable);
             continue;
         };
@@ -791,6 +792,9 @@ pub async fn navigate_and_settle(
     let deadline = Instant::now() + timeout;
     if is_hash_only {
         tokio::time::sleep(Duration::from_millis(60)).await;
+        if page.has_active_in_flight().await {
+            page.wait_network_idle(Duration::from_secs(4)).await;
+        }
     } else {
         // Wait for the new document to commit and reach `complete` readyState.
         while Instant::now() < deadline {
@@ -808,8 +812,9 @@ pub async fn navigate_and_settle(
             }
             tokio::time::sleep(Duration::from_millis(40)).await;
         }
-        // Wait for SPA frameworks (React/Vue/Vite cold module transform) to mount visible content.
-        let mount_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+        // Wait for SPA frameworks (React/Vue/Vite cold module transform, Tailwind v4) to mount visible content.
+        // Exits immediately (in ~0ms) once content is visible; waits up to 20s only on cold heavy bundles.
+        let mount_deadline = deadline.min(Instant::now() + Duration::from_secs(20));
         while Instant::now() < mount_deadline {
             let mounted = page
                 .eval_json(

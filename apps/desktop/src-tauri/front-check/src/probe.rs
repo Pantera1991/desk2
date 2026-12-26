@@ -301,11 +301,12 @@ pub const STUB_PROBE_JS: &str = r#"globalThis.__frontCheck = {
       for (const el of document.querySelectorAll("h1,h2,h3,p,button,a,span,div")) {
         if (cutCount >= 5) break;
         if (el.children.length > 0) continue;
+        if (el.classList && el.classList.contains("sr-only")) continue;
         if (el.closest("details:not([open])") && !el.closest("summary")) continue;
         const txt = (el.textContent || "").trim();
         if (txt.length < 6) continue;
         const st = getComputedStyle(el);
-        if (st.display === "none" || st.visibility === "hidden") continue;
+        if (st.display === "none" || st.visibility === "hidden" || el.clientWidth <= 2 || el.clientHeight <= 2) continue;
         if ((st.overflowX === "hidden" || st.overflow === "hidden") && st.textOverflow !== "ellipsis") {
           if (el.scrollWidth > el.clientWidth + 6 && el.clientWidth > 0) {
             cutCount++;

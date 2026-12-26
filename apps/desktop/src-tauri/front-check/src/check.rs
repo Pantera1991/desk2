@@ -54,8 +54,8 @@ impl Default for CheckOptions {
             changed_files: Vec::new(),
             all_states: false,
             variants: Vec::new(),
-            step_timeout: Duration::from_secs(6),
-            server_timeout: Duration::from_secs(40),
+            step_timeout: Duration::from_secs(8),
+            server_timeout: Duration::from_secs(75),
             concurrency: None,
             probe: ProbeConfig::default(),
             force_screenshots: false,
@@ -249,7 +249,11 @@ impl WarmSession {
         let server_port = self.server.port;
         let variants_arc = Arc::new(variants);
         let cancel = opts.cancel.clone();
-        let step_timeout = opts.step_timeout;
+        let step_timeout = if self.project.label.contains("SSR") {
+            opts.step_timeout.max(Duration::from_secs(25))
+        } else {
+            opts.step_timeout
+        };
         let force_shots = opts.force_screenshots;
         let probe_unchanged = opts.probe_unchanged;
         let shots_dir = opts.save_screenshots_dir.clone();

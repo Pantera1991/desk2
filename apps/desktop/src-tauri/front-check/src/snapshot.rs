@@ -213,7 +213,7 @@ fn strip_query_timestamps(s: &str) -> String {
     while i < bytes.len() {
         if i + 3 < bytes.len()
             && (bytes[i] == b'?' || bytes[i] == b'&')
-            && bytes[i + 1] == b't'
+            && (bytes[i + 1] == b't' || bytes[i + 1] == b'v')
             && bytes[i + 2] == b'='
             && bytes[i + 3].is_ascii_digit()
         {

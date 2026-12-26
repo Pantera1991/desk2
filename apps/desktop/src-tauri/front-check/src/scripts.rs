@@ -261,7 +261,7 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   const bodyTextSample = (body?.innerText || "").slice(0, 800);
   const serverError =
     /\b(500\s*Internal Server Error|Application error: a server-side exception|__next_error__|Unhandled Runtime Error)\b/i.test(bodyTextSample)
-    || Boolean(document.querySelector("nextjs-portal"));
+    || Boolean(document.querySelector(".next-error-h1"));
 
   // Build unique CSS selector for reliable replay.
   const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/([^\w-])/g, "\\$1"));
