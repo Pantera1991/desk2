@@ -19,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
+### Fixed
+- Built-in browser sign-ins now stay shared across regular sessions and survive restarts, including session-only cookies (without an expiration date) and Windows WebView2 data directories. Bots keep their own isolated stores, older per-session macOS stores are safely adopted without deleting them, and signing out clarifies that it affects all regular browser sessions while leaving bots and Chrome untouched.
+- Built-in browser profile import and Chrome sign-in windows now pass all headless switches before `about:blank`, wait longer for background cookie reads, skip expired cookies, fail with a clear reason if no active sign-ins can be saved or if a sign-in window closes prematurely, and close the profile panel reliably after sign-out.
+- On macOS, `Cmd+A`, `Cmd+C`, `Cmd+V`, `Cmd+X`, `Cmd+Z`, and `Cmd+Shift+Z` now work in built-in browser pages and address bars (`Ctrl+A` keeps standard macOS beginning-of-line behavior), while focused terminals keep `Cmd+A` inside the terminal and ignore `Cmd+Z` / `Cmd+Shift+Z`. Submitting the address bar returns keyboard focus to the page.
+
 ## [2.0.14] - 2026-12-26
 
 ### Changed
