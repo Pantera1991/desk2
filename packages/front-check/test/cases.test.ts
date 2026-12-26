@@ -11,8 +11,8 @@ describe.skipIf(!chromePath)("test pages in a real Chrome", () => {
   beforeAll(async () => {
     browser = await openBrowser();
     page = await browser.newPage();
-  }, 60_000);
-  afterAll(() => browser?.close(), 60_000);
+  });
+  afterAll(() => browser?.close());
 
   for (const c of [...bad, ...good]) {
     test(c.id, async () => {
