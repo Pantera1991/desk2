@@ -62,6 +62,8 @@ struct Host {
     group: u32,
     claude: bool,
     told: bool,
+    /// Arguments of the host itself: before a forked child calls `exec`, it still carries these.
+    args: Option<Vec<String>>,
 }
 
 /// A process group that a child of an agent began.
@@ -73,6 +75,7 @@ struct Group {
     /// It is a command of the agent, or began in one. Only such a one can be stopped.
     known: bool,
     command: Option<String>,
+    host_args: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -262,7 +265,7 @@ impl State {
                 // another agent is still a command.
                 if above.is_some() && agent.is_none() { continue; }
                 if let Some(claude) = agent {
-                    hosts.entry(pid).or_insert_with(|| Host { owner: root.owner.clone(), group: p.group, claude, told: root.told });
+                    hosts.entry(pid).or_insert_with(|| Host { owner: root.owner.clone(), group: p.group, claude, told: root.told, args: read.args(pid) });
                 }
                 if depth < 5 {
                     stack.extend(kids.get(&pid).into_iter().flatten().map(|kid| (*kid, depth + 1, agent.or(above))));
@@ -278,26 +281,29 @@ impl State {
     /// A child of an agent: from now on its group belongs to that session.
     fn born(&mut self, parent: u32, child: &Proc, read: &dyn Read) {
         let Some(host) = self.hosts.get(&parent).filter(|_| !self.hosts.contains_key(&child.id.pid)) else { return };
-        let group = self.groups.entry(child.id.pid).or_insert_with(|| Group { owner: host.owner.clone(), leader: child.id, claude: host.claude, known: false, command: None });
+        let make = || Group { owner: host.owner.clone(), leader: child.id, claude: host.claude, known: false, command: None, host_args: host.args.clone() };
+        let group = self.groups.entry(child.id.pid).or_insert_with(make);
         if group.leader != child.id {
-            *group = Group { owner: host.owner.clone(), leader: child.id, claude: host.claude, known: false, command: None };
+            *group = make();
         }
-        self.recognize(child.id.pid, read);
+        self.recognize(child.id.pid, read, false);
     }
 
     fn caught(&mut self, caught: &Caught) {
         match caught.parent {
             Some(parent) => self.born(parent, &caught.p, caught),
-            None if self.groups.get(&caught.p.id.pid).is_some_and(|group| group.leader == caught.p.id) => self.recognize(caught.p.id.pid, caught),
+            None if self.groups.get(&caught.p.id.pid).is_some_and(|group| group.leader == caught.p.id) => self.recognize(caught.p.id.pid, caught, true),
             None => {}
         }
     }
 
-    /// Now that it may have become its program.
-    fn recognize(&mut self, leader: u32, read: &dyn Read) {
-        let Some(group) = self.groups.get_mut(&leader).filter(|group| !group.known) else { return };
-        // Before it becomes its program it has the arguments of the agent. An agent is no command.
-        let Some(command) = read.args(leader).filter(|args| agent(args).is_none()).and_then(|args| given(&args, group.claude)) else { return };
+    /// Now that it may have become its program. `execed`: after `NOTE_EXEC`, so a real command replaces a wrapper.
+    fn recognize(&mut self, leader: u32, read: &dyn Read, execed: bool) {
+        let Some(group) = self.groups.get_mut(&leader).filter(|group| execed || !group.known) else { return };
+        // Before it becomes its program it still has the arguments of the agent. An agent is no command.
+        let Some(args) = read.args(leader) else { return };
+        if agent(&args).is_some() || group.host_args.as_deref() == Some(args.as_slice()) { return; }
+        let Some(command) = given(&args, group.claude) else { return };
         if group.claude || !read.fed(leader) {
             (group.known, group.command) = (true, Some(command));
         }
@@ -323,7 +329,7 @@ impl State {
             if self.groups.contains_key(&p.group) || self.hosts.contains_key(&p.id.pid) || self.roots.contains(&p.id.pid) { continue; }
             let Some(from) = by.get(&p.parent).and_then(|parent| self.groups.get(&parent.group)).filter(|group| group.known) else { continue };
             let known = !read.args(p.id.pid).is_none_or(|args| spared(&args));
-            let group = Group { owner: from.owner.clone(), leader: p.id, claude: from.claude, known, command: None };
+            let group = Group { owner: from.owner.clone(), leader: p.id, claude: from.claude, known, command: None, host_args: None };
             self.groups.insert(p.group, group);
         }
         let mut members: HashMap<u32, Vec<&Proc>> = HashMap::new();
@@ -557,7 +563,7 @@ impl Shells {
         let mut state = self.state();
         state.chats.push((Root { owner: chat.into(), pid, agent: Some(claude), told }, p.id));
         state.owners.insert(chat.into());
-        state.hosts.insert(pid, Host { owner: chat.into(), group: p.group, claude, told });
+        state.hosts.insert(pid, Host { owner: chat.into(), group: p.group, claude, told, args: table::args(pid) });
         births.watch(pid);
     }
 
