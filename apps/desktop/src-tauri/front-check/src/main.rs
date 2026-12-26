@@ -1,6 +1,8 @@
+use front_check::check::{CheckOptions, WarmSession};
 use front_check::discover::discover_fronts;
 use front_check::map::{MapOptions, map_project};
 use front_check::resources::CancelToken;
+use front_check::types::FrontMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -42,6 +44,7 @@ async fn main() -> ExitCode {
             }
         }
         "map" => run_map_cmd(&args[1..], cancel).await,
+        "check" => run_check_cmd(&args[1..], cancel).await,
         other => {
             eprintln!("Unknown command `{other}`. Run `front-check --help`.");
             ExitCode::from(2)
@@ -109,10 +112,10 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
             if let Some(parent) = map_file.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            if let Ok(json) = serde_json::to_string_pretty(&outcome.map) {
-                if let Err(e) = std::fs::write(&map_file, json) {
-                    eprintln!("Warning: failed to write {}: {e}", map_file.display());
-                }
+            if let Ok(json) = serde_json::to_string_pretty(&outcome.map)
+                && let Err(e) = std::fs::write(&map_file, json)
+            {
+                eprintln!("Warning: failed to write {}: {e}", map_file.display());
             }
             let t = &outcome.map.timing_ms;
             println!(
@@ -144,6 +147,167 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
     }
 }
 
+async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
+    let mut dir = PathBuf::from(".");
+    let mut map_path: Option<PathBuf> = None;
+    let mut repeat: usize = 1;
+    let mut opts = CheckOptions {
+        cancel,
+        ..CheckOptions::default()
+    };
+
+    let mut i = 0;
+    let mut got_dir = false;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--map" if i + 1 < args.len() => {
+                map_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--changed" if i + 1 < args.len() => {
+                opts.changed_files.extend(
+                    args[i + 1]
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                );
+                i += 2;
+            }
+            "--all" => {
+                opts.all_states = true;
+                i += 1;
+            }
+            "--force-shots" => {
+                opts.force_screenshots = true;
+                i += 1;
+            }
+            "--probe-unchanged" => {
+                opts.probe_unchanged = true;
+                i += 1;
+            }
+            "--update-baseline" => {
+                opts.update_baseline = true;
+                i += 1;
+            }
+            "--repeat" if i + 1 < args.len() => {
+                if let Ok(n) = args[i + 1].parse::<usize>() {
+                    repeat = n.max(1);
+                }
+                i += 2;
+            }
+            "--pages" if i + 1 < args.len() => {
+                if let Ok(n) = args[i + 1].parse::<usize>() {
+                    opts.concurrency = Some(n);
+                }
+                i += 2;
+            }
+            "--probe" if i + 1 < args.len() => {
+                opts.probe.bundle_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--shots" if i + 1 < args.len() => {
+                opts.save_screenshots_dir = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            arg if !arg.starts_with('-') && !got_dir => {
+                dir = PathBuf::from(arg);
+                got_dir = true;
+                i += 1;
+            }
+            other => {
+                eprintln!("Unknown option: {other}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let map_file = map_path.unwrap_or_else(|| dir.join(".front-check/map.json"));
+    let text = match std::fs::read_to_string(&map_file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Cannot read map {}: {e} (run `front-check map` first)", map_file.display());
+            return ExitCode::from(2);
+        }
+    };
+    let mut map: FrontMap = match serde_json::from_str(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("Invalid map JSON in {}: {e}", map_file.display());
+            return ExitCode::from(2);
+        }
+    };
+
+    let mut session = match WarmSession::start(
+        map.project.clone(),
+        opts.server_timeout,
+        opts.concurrency,
+    )
+    .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("front-check warm session failed to start: {e}");
+            return ExitCode::from(2);
+        }
+    };
+
+    println!(
+        "Warm session ready (copy {}ms, server {}ms, chrome {}ms, {} page(s))",
+        session.copy_ms,
+        session.server_start_ms,
+        session.browser_start_ms,
+        session.pages.len()
+    );
+
+    let mut last_changed = 0usize;
+    let mut last_problems = 0usize;
+    for pass in 1..=repeat {
+        match session.check(&mut map, &opts, None).await {
+            Ok(outcome) => {
+                let t = &outcome.timing;
+                last_changed = t.views_changed;
+                last_problems = outcome.problems.len();
+                println!(
+                    "Pass {pass}/{repeat}: checked {}/{} states ({} views), {} changed, {} shots, {} problems in {} ms (impact {}ms, replay {}ms, snap {}ms, shot {}ms, probe {}ms)",
+                    t.states_selected,
+                    t.states_total,
+                    t.views_checked,
+                    t.views_changed,
+                    t.screenshots_taken,
+                    outcome.problems.len(),
+                    t.total_ms,
+                    t.impact_ms,
+                    t.replay_ms,
+                    t.snapshot_ms,
+                    t.screenshot_ms,
+                    t.probe_ms,
+                );
+                for p in &outcome.problems {
+                    println!("  [{}] {} ({}) — {} view(s)", p.kind, p.title, p.why, p.places.len());
+                }
+            }
+            Err(e) => {
+                eprintln!("front-check pass {pass} failed: {e}");
+                session.close().await;
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    if opts.update_baseline
+        && let Ok(json) = serde_json::to_string_pretty(&map)
+    {
+        let _ = std::fs::write(&map_file, json);
+    }
+
+    session.close().await;
+    if last_changed > 0 || last_problems > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn print_help() {
     println!(
         "front-check — automatic frontend state mapper and incremental checker\n\
@@ -151,6 +315,6 @@ fn print_help() {
          Usage:\n\
          \x20 front-check discover <dir>\n\
          \x20 front-check map <dir> [--front <subdir>] [--out <map.json>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
-         \x20 front-check check <dir> [options]"
+         \x20 front-check check <dir> [--map <map.json>] [--changed f1,f2] [--all] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]"
     );
 }
