@@ -1885,4 +1885,13 @@ export const screensEn: Record<string, string> = {
   "Potwierdź zmienione i uruchom": "Confirm changed and run",
   "Uruchom sprawdzenia": "Run checks",
   "Sprawdź ponownie": "Check again",
+  "Odrzucone pomysły": "Rejected ideas",
+  "To, na co się nie zgodziłeś w zadaniach i makietach tego projektu. Przetrwa skrócenie rozmowy i ponowne uruchomienie Deska — agent dostaje tę listę z powrotem.": "What you declined in tasks and mockups of this project. Survives conversation compaction and restarts — the agent gets this list back.",
+  "Usunięto wpis z listy odrzuconych.": "Removed entry from rejected ideas.",
+  "Brak odrzuconych pomysłów w tym projekcie. Wpisy pojawiają się tu automatycznie po kliknięciu „Do poprawy” na makiecie albo odrzuceniu propozycji w rozmowie.": "No rejected ideas in this project. Entries appear here automatically after clicking “Changes needed” on a mockup or denying a proposal in chat.",
+  "Makieta": "Mockup",
+  "Zadanie": "Task",
+  "Z oceny makiety (Do poprawy)": "From mockup review (Changes needed)",
+  "Z odrzuconego kroku w rozmowie": "From a denied step in chat",
+  "Usuń odrzucony pomysł": "Remove rejected idea",
 };
