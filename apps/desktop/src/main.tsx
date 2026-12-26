@@ -29,39 +29,19 @@ for (const type of ["dragover", "drop"] as const) {
   });
 }
 
-function isFrontPreview(): boolean {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("preview") === "front" || window.location.hash.startsWith("#/front-preview");
-}
-
-const root = ReactDOM.createRoot(document.getElementById("root")!);
-
-if (isFrontPreview()) {
-  const LazyFrontPreview = React.lazy(() =>
-    import("@/components/front/FrontPreviewPage").then((m) => ({ default: m.FrontPreviewPage })),
-  );
-  root.render(
-    <React.StrictMode>
-      <React.Suspense fallback={null}>
-        <LazyFrontPreview />
-      </React.Suspense>
-    </React.StrictMode>,
-  );
-} else {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: 1,
-        refetchOnWindowFocus: false,
-      },
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
     },
-  });
+  },
+});
 
-  root.render(
-    <React.StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    </React.StrictMode>,
-  );
-}
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  </React.StrictMode>,
+);
