@@ -178,6 +178,10 @@ fn wrapper_path(support_dir: &Path, home: &Path, temp: &Path) -> PathBuf {
 /// and shells started by Claude). Only the composer's own temporary .md
 /// draft may be sent to the rewriter, never a project file or symlink.
 fn is_composer_draft(path: &Path, temp: &Path) -> bool {
+    is_composer_draft_in(path, temp, Path::new("/tmp"))
+}
+
+fn is_composer_draft_in(path: &Path, temp: &Path, claude_root: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
@@ -193,23 +197,28 @@ fn is_composer_draft(path: &Path, temp: &Path) -> bool {
         (Ok(path), Ok(temp)) => path.starts_with(temp),
         _ => false,
     };
-    in_temp || path.parent().is_some_and(is_claude_folder)
+    in_temp || path.parent().is_some_and(|dir| is_claude_folder(dir, claude_root))
 }
 
 /// Newer Claude Code keeps drafts in a folder of its own, `/tmp/claude-host-<uid>`,
 /// also when TMPDIR says otherwise. It counts only when it is a real folder of
-/// this user that nobody else can get into.
+/// this user directly inside `root` (`/tmp`) that nobody else can get into.
 #[cfg(unix)]
-fn is_claude_folder(dir: &Path) -> bool {
+fn is_claude_folder(dir: &Path, root: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: only reads the id of the user.
     let uid = unsafe { libc::geteuid() };
-    dir.file_name().is_some_and(|name| name == format!("claude-host-{uid}").as_str())
+    let in_root = match (dir.parent().and_then(|p| p.canonicalize().ok()), root.canonicalize().ok()) {
+        (Some(parent), Some(root)) => parent == root,
+        _ => false,
+    };
+    in_root
+        && dir.file_name().is_some_and(|name| name == format!("claude-host-{uid}").as_str())
         && std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
 }
 
 #[cfg(not(unix))]
-fn is_claude_folder(_: &Path) -> bool {
+fn is_claude_folder(_: &Path, _: &Path) -> bool {
     false
 }
 
@@ -575,18 +584,20 @@ mod tests {
         };
         std::fs::create_dir(&temp).unwrap();
         let host = folder(dir.path().join(format!("claude-host-{uid}")), 0o700);
-        assert!(is_composer_draft(&host.join(name), &temp));
+        assert!(is_composer_draft_in(&host.join(name), &temp, dir.path()));
+        // A matching folder outside `/tmp` must not be accepted as a Claude draft folder.
+        assert!(!is_composer_draft(&host.join(name), &temp));
         std::fs::write(host.join("notes.md"), "x").unwrap();
-        assert!(!is_composer_draft(&host.join("notes.md"), &temp));
+        assert!(!is_composer_draft_in(&host.join("notes.md"), &temp, dir.path()));
         // Of another user, open to others, or only a link to such a folder.
         let other = folder(dir.path().join(format!("claude-host-{}", uid + 1)), 0o700);
-        assert!(!is_composer_draft(&other.join(name), &temp));
+        assert!(!is_composer_draft_in(&other.join(name), &temp, dir.path()));
         let open = folder(dir.path().join("open").join(format!("claude-host-{uid}")), 0o777);
-        assert!(!is_composer_draft(&open.join(name), &temp));
+        assert!(!is_composer_draft_in(&open.join(name), &temp, dir.path()));
         std::fs::create_dir(dir.path().join("linked")).unwrap();
         let link = dir.path().join("linked").join(format!("claude-host-{uid}"));
         symlink(&host, &link).unwrap();
-        assert!(!is_composer_draft(&link.join(name), &temp));
+        assert!(!is_composer_draft_in(&link.join(name), &temp, dir.path()));
     }
 
     #[test]
