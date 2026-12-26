@@ -297,6 +297,10 @@ fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<bool, 
             format!("The profile {name} has no active sign-ins (no cookies or all expired).")
         ));
     }
+    // The folder of the sign-in window holds the other person's sign-ins too, and would bring them back.
+    if other {
+        login::forget(&support, session)?;
+    }
     let stored = native_browser::fill_session(app, session, other, cookies)?;
     if stored == 0 {
         return Err(tr!(
