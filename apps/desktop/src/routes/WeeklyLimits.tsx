@@ -183,7 +183,7 @@ function Time({ limits, now, tr }: ViewProps) {
   const names = marks.length > 4 ? shortDays(tr) : longDays(tr);
   const rows = first ? [first, ...limits.filter((l) => l !== first)] : limits;
   // With nothing that ends, the one that comes nearest to its limit.
-  const tight = [...limits].sort((a, b) => (b.pace.atReset ?? 0) - (a.pace.atReset ?? 0))[0];
+  const tight = [...limits].sort((a, b) => (b.pace.atReset ?? b.percent) - (a.pace.atReset ?? a.percent))[0];
   const lead = first ?? tight;
   const w = words(lead, now, tr);
   const hero: { over: string; big: string; under: string } = !first

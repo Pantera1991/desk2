@@ -129,5 +129,9 @@ describe("which questions ask for a consent", () => {
     expect(isRefusal("Nie, wdróż od razu")).toBe(false);
     expect(isRefusal("No, order it now")).toBe(false);
     expect(isRefusal("Nie teraz")).toBe(true);
+    // Still does not promise auto-pass when brake/consent.rs rejects options starting with a refusal word.
+    const q = { question: "Wydać 2.0.14 w me/app?", header: "Zgoda", options: ["Nie, opublikuj 2.0.14", "Nie teraz"], details: ["", ""], multi: false };
+    expect(letsThrough(q, "Nie, opublikuj 2.0.14")).toBeNull();
+    expect(passText(q, (t) => t)).toBe("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
   });
 });

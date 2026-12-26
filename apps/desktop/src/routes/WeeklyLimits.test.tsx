@@ -86,3 +86,10 @@ it("stands in every view with limits that are spent, unused, new or all last", a
   await show([row("Codex", { ...week(5), label: "5h" })]);
   expect(host.innerHTML, "nothing without a weekly limit").toBe("");
 });
+
+it("ranks a new high-usage limit above a low lasting limit in Timeline view", async () => {
+  const freshHigh = { label: "7d" as const, percent: 85, resetsAt: NOW + 7 * DAY - 600, group: "Fable" };
+  await show([row("Claude", week(5), freshHigh)]);
+  await pick("Oś czasu");
+  expect(host.querySelector(".lim-hero")!.textContent).toContain("Fable");
+});

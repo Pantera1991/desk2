@@ -71,7 +71,7 @@ export function percentAt(l: AccountLimit, at: number): number | null {
   const line = end ? [...l.points, end] : l.points;
   if (at < line[0][0] || at > l.resetsAt) return null;
   const next = line.findIndex((p) => p[0] >= at);
-  if (next < 0) return end && end[1] >= 100 ? 100 : null;
+  if (next < 0) return l.percent >= 100 || (end && end[1] >= 100) ? 100 : null;
   if (next === 0) return line[0][1];
   const [[t0, v0], [t1, v1]] = [line[next - 1], line[next]];
   return t1 === t0 ? v1 : v0 + ((v1 - v0) * (at - t0)) / (t1 - t0);

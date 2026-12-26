@@ -43,6 +43,17 @@ describe("⌘A", () => {
     expect(selected(el)).toBe("");
   });
 
+  it("leaves chat panes and non-text inputs alone", () => {
+    const chat = field('<div class="cx-talk"><textarea>chat text</textarea></div>');
+    expect(press(chat).defaultPrevented).toBe(false);
+    for (const type of ["radio", "checkbox", "range", "color", "button"]) {
+      document.body.innerHTML = `<input type="${type}" value="v">`;
+      const el = document.querySelector<HTMLInputElement>("input")!;
+      el.focus();
+      expect(press(el).defaultPrevented, type).toBe(false);
+    }
+  });
+
   it("does nothing outside a field", () => {
     document.body.innerHTML = "<button>b</button>";
     expect(press(document.querySelector("button")!).defaultPrevented).toBe(false);

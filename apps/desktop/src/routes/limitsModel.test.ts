@@ -44,6 +44,7 @@ describe("weekly limits", () => {
     expect(percentAt(l, NOW - DAY)).toBeCloseTo(56);
     expect(percentAt(l, NOW + DAY)).toBeCloseTo(90);
     expect(percentAt(l, NOW + 2.5 * DAY), "after it has run out").toBe(100);
+    expect(percentAt(one(week(100)), NOW + DAY), "already spent stays 100% until reset").toBe(100);
     expect(percentAt(one(week(0)), NOW + DAY), "no forecast").toBeNull();
     expect(forecastEnd(one(week(28)))).toEqual([NOW + 3 * DAY, 49]);
   });

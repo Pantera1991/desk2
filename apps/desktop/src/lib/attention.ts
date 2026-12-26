@@ -62,7 +62,8 @@ export const takesConsents = (agent: string): boolean => agent === "claude";
 /** What the safety brake lets through with this answer, null when it asks by itself. */
 export const letsThrough = (q: Question, answer: string): Passes | null => {
   const at = q.options.indexOf(answer);
-  return at < 0 || isRefusal(answer, q.details[at]) ? null : passesOf(q, answer);
+  // Matches brake/consent.rs, which rejects any option beginning with a refusal word.
+  return at < 0 || REFUSAL.test(answer.trim()) || isRefusal(answer, q.details[at]) ? null : passesOf(q, answer);
 };
 
 const KIND = { send: "wysłanie", pay: "płatność", publish: "publikacja", delete: "usunięcie" } as const;
