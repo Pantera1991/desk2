@@ -483,8 +483,9 @@ export function ChatPane({
       busy,
       sendMessage: (text, attachments) => {
         if (!props) return;
-        if (busy) props.actions.enqueue(text, attachments);
-        else props.actions.send(text, attachments);
+        const list = attachments ?? [];
+        if (busy) props.actions.enqueue?.(text, list);
+        else props.actions.send(text, list);
       },
       prepareSketchAttachment: async (base64Png) => {
         if (!isTauriRuntime()) {

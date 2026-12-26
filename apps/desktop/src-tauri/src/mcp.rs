@@ -2364,6 +2364,7 @@ impl McpEngine {
                     "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }]
                 })),
                 inspect: false,
+                cards_prompt: None,
             };
         } else {
             let Some(reg) = self.register_cli_session(&slug, agent, project_path, home, account_env, &[], 0, chat)? else {
@@ -2378,6 +2379,7 @@ impl McpEngine {
                 args,
                 acp: None,
                 inspect: false,
+                cards_prompt: None,
             };
         }
         Ok(Some((config, ChatProcessSession { engine: Arc::downgrade(self), slug })))

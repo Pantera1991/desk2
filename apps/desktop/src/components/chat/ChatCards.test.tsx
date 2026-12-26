@@ -9,7 +9,7 @@ import { SAMPLE_CARDS } from "@/lib/chatCards.test";
 
 vi.mock("@/dc/useTr", () => ({ useTr: () => (s: string) => s }));
 vi.mock("@/state/prefs", () => ({ usePrefs: () => ({ lang: "pl" }) }));
-const copyMock = vi.fn(async () => {});
+const copyMock = vi.fn<(t: string) => Promise<void>>(async () => {});
 vi.mock("@/lib/clipboard", () => ({ copyText: (t: string) => copyMock(t) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

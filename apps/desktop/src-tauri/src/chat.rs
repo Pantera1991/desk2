@@ -2251,12 +2251,9 @@ pub fn chat_start(
     // A quick question in the overlay is not a conversation to come back to.
     let support = (!chat_id.starts_with("freefall-")).then(crate::env::support_dir);
     if permission != Permission::Read && screen != Some(true) {
-        let (cards_on, lang) = crate::layout::load(&crate::env::support_dir())
-            .ok()
-            .map(|l| (l.chat_cards, l.language))
-            .unwrap_or((true, "pl".into()));
-        if cards_on {
-            config.mcp.cards_prompt = Some(chat_cards_prompt(&lang));
+        let layout = crate::layout::load(&crate::env::support_dir());
+        if layout.chat_cards {
+            config.mcp.cards_prompt = Some(chat_cards_prompt(&layout.language));
         }
     }
     let opened = open_chat(&handle, chat_id.clone(), config, resume, desk_mcp, support, limits);
