@@ -155,6 +155,12 @@ mod mac {
                     <main><p id="marker">BOT-ONLY</p><p id="auth">AUTH:{auth}</p></main>"#
                 ),
             ),
+            // Signs in long after it has loaded, with a cookie that has no date.
+            "/late-login" => (
+                "",
+                r#"<!doctype html><meta charset="utf-8"><title>Late</title><main><p id="late">WAITING</p></main>
+                <script>setTimeout(() => { document.cookie = "owner_auth=ok; path=/"; document.getElementById("late").textContent = "LATE-IN"; }, 1200)</script>"#.to_string(),
+            ),
             _ => ("", "<!doctype html><title>404</title>".to_string()),
         };
         let response = format!(
@@ -438,6 +444,15 @@ mod mac {
             check(&mut failures, step(&handle, bot, json!({ "action": "tabs" })).contains("No tabs"), "a deleted bot has no tabs");
             step(&handle, bot, json!({ "action": "open", "url": format!("{base}/bot-check") }));
             check(&mut failures, step(&handle, bot, json!({ "action": "read" })).contains("AUTH:ANON"), "sign-in of a deleted bot is gone");
+            // Closing a tab prolongs such a cookie. It must not come back after the store was emptied.
+            for round in 1..=4 {
+                step(&handle, bot, json!({ "action": "open", "url": format!("{base}/late-login") }));
+                step(&handle, bot, json!({ "action": "wait", "text": "LATE-IN" }));
+                pages::forget_bot(&handle, "isolated-worker").unwrap();
+                std::thread::sleep(Duration::from_millis(300));
+                step(&handle, bot, json!({ "action": "open", "url": format!("{base}/bot-check") }));
+                check(&mut failures, step(&handle, bot, json!({ "action": "read" })).contains("AUTH:ANON"), format!("a late sign-in of a deleted bot is gone ({round})"));
+            }
             step(&handle, sub, json!({ "action": "open", "url": format!("{base}/sub-task") }));
             check(&mut failures, step(&handle, sub, json!({ "action": "read" })).contains("AUTH:SIGNED_IN"), "sign-in of the owner stays");
 

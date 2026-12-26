@@ -1751,6 +1751,13 @@ mod mac {
     thread_local! {
         /// The stores that `fill` wrote to, one for a store at most. Only on the main thread.
         static HELD: std::cell::RefCell<Vec<Retained<AnyObject>>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// The stores in the order they were emptied. What was read from one before that must not be written back.
+        static EMPTIED: RefCell<Vec<[u8; 16]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// How many times this store was emptied. Only on the main thread.
+    fn times_emptied(store_id: [u8; 16]) -> usize {
+        EMPTIED.with_borrow(|all| all.iter().filter(|id| **id == store_id).count())
     }
 
     unsafe fn store_for_id(store_id: [u8; 16]) -> Retained<AnyObject> {
@@ -1775,10 +1782,11 @@ mod mac {
         jar: Retained<AnyObject>,
         cookies: Rc<Vec<Retained<NSHTTPCookie>>>,
         offset: usize,
+        go_on: Rc<dyn Fn() -> bool>,
         done_all: Rc<dyn Fn()>,
     ) {
         const BATCH: usize = 64;
-        if offset >= cookies.len() {
+        if offset >= cookies.len() || !go_on() {
             done_all();
             return;
         }
@@ -1788,6 +1796,7 @@ mod mac {
             let cookie = &cookies[idx];
             let jar_next = jar.clone();
             let cookies_next = cookies.clone();
+            let go_on_next = go_on.clone();
             let done_next = done_all.clone();
             let left_next = left.clone();
             let one = RcBlock::new(move || {
@@ -1796,7 +1805,7 @@ mod mac {
                 if rem == 0 {
                     // SAFETY: main thread, valid jar and cookies.
                     unsafe {
-                        set_cookies_batched(jar_next.clone(), cookies_next.clone(), end, done_next.clone());
+                        set_cookies_batched(jar_next.clone(), cookies_next.clone(), end, go_on_next.clone(), done_next.clone());
                     }
                 }
             });
@@ -1834,6 +1843,7 @@ mod mac {
             let store = store_for_id(store_id);
             let jar: Retained<AnyObject> = msg_send![&*store, httpCookieStore];
             let jar_for_get = jar.clone();
+            let before = times_emptied(store_id);
             let block = RcBlock::new(move |arr: *const AnyObject| {
                 if arr.is_null() {
                     on_done();
@@ -1851,7 +1861,13 @@ mod mac {
                 if promoted.is_empty() {
                     on_done();
                 } else {
-                    set_cookies_batched(jar_for_get.clone(), Rc::new(promoted), 0, on_done.clone());
+                    set_cookies_batched(
+                        jar_for_get.clone(),
+                        Rc::new(promoted),
+                        0,
+                        Rc::new(move || times_emptied(store_id) == before),
+                        on_done.clone(),
+                    );
                 }
             });
             let _: () = msg_send![&*jar, getAllCookies: &*block];
@@ -1912,12 +1928,14 @@ mod mac {
                         jar.clone(),
                         Rc::new(native),
                         0,
+                        Rc::new(|| true),
                         Rc::new(move || {
                             let _ = tx_done.send(accepted);
                         }),
                     );
                 });
                 if fresh {
+                    EMPTIED.with_borrow_mut(|all| all.push(store_id));
                     let all: Retained<AnyObject> = msg_send![class!(WKWebsiteDataStore), allWebsiteDataTypes];
                     let start = NSDate::dateWithTimeIntervalSince1970(0.0);
                     let _: () = msg_send![&*store, removeDataOfTypes: &*all, modifiedSince: &*start, completionHandler: &*put];

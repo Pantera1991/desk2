@@ -326,9 +326,10 @@ fn sign_out(app: &AppHandle, session: &str) -> Result<bool, String> {
 pub(crate) fn forget_bot(app: &AppHandle, bot: &str) -> Result<(), String> {
     let support = env::support_dir();
     let session = native_browser::sanitize_session_id(Some(&format!("bot:{bot}")));
-    login::forget(&support, &session)?;
-    native_browser::forget_bot(app, bot)?;
-    save_used(&support, &session, None)
+    // Each on its own: a sign-in window that is open elsewhere must not keep the sign-ins of this bot.
+    let steps = [native_browser::forget_bot(app, bot), login::forget(&support, &session), save_used(&support, &session, None)];
+    let failed: Vec<String> = steps.into_iter().filter_map(Result::err).collect();
+    if failed.is_empty() { Ok(()) } else { Err(failed.join(" ")) }
 }
 
 async fn then_state(session: String, act: impl FnOnce(&str) -> Result<bool, String> + Send + 'static) -> Result<Profiles, String> {
