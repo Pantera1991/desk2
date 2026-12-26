@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useVisibleChats } from "@/lib/visibleChats";
+import { useVisibleChats, visibleChats } from "@/lib/visibleChats";
 
 /** Shared chat motion durations in ms; mirrors `styles/motion.css` (`--m-*`). */
 export const MOTION_MS = {
@@ -71,6 +71,14 @@ export function useChatMotionActive(chatId: string): boolean {
   const visibleChats = useVisibleChats();
   if (reduced || !pageVisible) return false;
   return visibleChats.size === 0 || visibleChats.has(chatId);
+}
+
+/** Imperative check matching `useChatMotionActive(chatId)` for non-hook callers (e.g. `chat.logic.ts`). */
+export function isChatMotionActive(chatId: string): boolean {
+  if (prefersReducedMotion()) return false;
+  if (typeof document !== "undefined" && document.hidden) return false;
+  const visible = visibleChats();
+  return visible.size === 0 || visible.has(chatId);
 }
 
 /** True when CSS transitions are enabled on `el` (false under reduced motion or when no stylesheet is attached). */
