@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { chromeOptions } from "../src/browser.mjs";
 import { agree, allVariants, compare, doubtful, html, mistakes, nameOf, text } from "../src/index.mjs";
 
 /** A shop that the engine has never heard of. */
@@ -21,6 +22,17 @@ describe("the engine", () => {
     const files = fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(mjs|js|css)$/.test(f));
     expect(files.length).toBeGreaterThan(8);
     expect(files.filter((f) => /desk|tauri|chatSeed|obsidian/i.test(fs.readFileSync(path.join(dir, f), "utf8")))).toEqual([]);
+  });
+});
+
+describe("Chrome", () => {
+  it("leaves no copy of itself on a Mac, and keeps what Playwright turns off", async () => {
+    const { args, ignoreDefaultArgs } = await chromeOptions();
+    const off = args.filter((a) => a.startsWith("--disable-features="));
+    expect(off).toHaveLength(1);
+    expect(ignoreDefaultArgs).toHaveLength(1);
+    expect(off[0]).toBe(`${ignoreDefaultArgs[0]},MacAppCodeSignClone`);
+    expect(ignoreDefaultArgs[0]).toContain("PaintHolding");
   });
 });
 

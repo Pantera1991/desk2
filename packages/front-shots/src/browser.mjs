@@ -12,9 +12,23 @@ const ARGS = [
   "--disable-checker-imaging",
 ];
 
+const OFF = "--disable-features=";
+
+/**
+ * On a Mac, Chrome copies its whole program at every start (MacAppCodeSignClone), and without a window it leaves the
+ * copy behind. Chrome obeys only the last --disable-features, so ours carries Playwright's list as well. Playwright does
+ * not publish that list: it is read from its own arguments, so that an update cannot make it stale.
+ */
+export async function chromeOptions() {
+  const { chromium } = playwright;
+  const own = (await chromium._connection.toImpl(chromium).defaultArgs({}, false, "")).filter((a) => a.startsWith(OFF));
+  const features = [...own.map((a) => a.slice(OFF.length)), "MacAppCodeSignClone"].join(",");
+  return { channel: "chrome", headless: true, ignoreDefaultArgs: own, args: [...ARGS, OFF + features] };
+}
+
 export async function openBrowser(kind = "chrome") {
   if (kind === "webkit") return playwright.webkit.launch({ headless: true });
-  return playwright.chromium.launch({ channel: "chrome", headless: true, args: ARGS });
+  return playwright.chromium.launch(await chromeOptions());
 }
 
 /** Up to `pages` empty pages do the work of `jobs` together. They can fetch the files of `dir`. */
