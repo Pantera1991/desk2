@@ -69,9 +69,6 @@ struct Lexer<'a> {
     /// The name of the command was read; behind `case` also how many words came after it.
     named: bool,
     after_case: Option<usize>,
-    /// This word has the `=` of an assignment, and nothing but such words and keywords came before it.
-    assigns: bool,
-    prefix: bool,
     /// The brackets of `x=(…)`, where no word is a command or a keyword.
     list: Option<usize>,
     /// The next word belongs to a redirection.
@@ -127,7 +124,7 @@ impl<'a> Lexer<'a> {
     fn new(src: &'a [char], i: usize, dialect: Dialect, tries: &'a Cell<usize>) -> Self {
         Lexer {
             src, i, dialect, tries, items: Vec::new(), cmd: Cmd::default(), word: String::new(), in_word: false, quoted: false, named: false,
-            after_case: None, list: None, assigns: false, prefix: true, redirect: None, waiting: Vec::new(), endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
+            after_case: None, list: None, redirect: None, waiting: Vec::new(), endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
         }
     }
 
@@ -142,7 +139,6 @@ impl<'a> Lexer<'a> {
 
     fn end_word(&mut self) {
         let plain = !std::mem::take(&mut self.quoted);
-        let assigns = std::mem::take(&mut self.assigns);
         if !std::mem::take(&mut self.in_word) {
             return;
         }
@@ -161,7 +157,6 @@ impl<'a> Lexer<'a> {
                 // What follows `for` is a name.
                 let time = word == "-p" && self.cmd.words.last().is_some_and(|w| w == "time");
                 self.named |= !plain || matches!(word.as_str(), "for" | "select") || !(time || KEYWORDS.contains(&word.as_str()));
-                self.prefix &= assigns || !self.named;
                 let braces = word == "{";
                 self.cmd.words.push(word);
                 if patterns {
@@ -182,7 +177,7 @@ impl<'a> Lexer<'a> {
     fn end_cmd(&mut self, pipe: bool) {
         self.end_word();
         self.redirect = None;
-        (self.named, self.prefix, self.after_case) = (self.list == Some(self.open), true, None);
+        (self.named, self.after_case) = (self.list == Some(self.open), None);
         let cmd = std::mem::take(&mut self.cmd);
         self.cmd.piped = pipe;
         if !cmd.words.is_empty() || !cmd.subs.is_empty() || !cmd.writes.is_empty() || self.waiting.iter().any(|doc| doc.at == self.items.len()) {
@@ -228,7 +223,7 @@ impl<'a> Lexer<'a> {
             }
             match c {
                 '@' if !posix && !self.in_word && matches!(self.at(1), Some('\'' | '"')) => self.here_text(),
-                '[' if posix && self.is_name() && self.arithmetic(1, ']') => self.push('+'),
+                '[' if posix && self.may_be_array() && self.arithmetic(1, ']') => self.push('+'),
                 // `(#)` can be a pattern in zsh.
                 '#' if !self.in_word && !(self.in_pattern() && self.i > 0 && self.src[self.i - 1] == '(') => {
                     while self.at(0).is_some_and(|c| c != '\n') {
@@ -306,7 +301,6 @@ impl<'a> Lexer<'a> {
                     self.i += 1;
                 }
                 _ => {
-                    self.assigns |= c == '=' && self.is_name();
                     self.push(c);
                     self.i += 1;
                 }
@@ -407,7 +401,7 @@ impl<'a> Lexer<'a> {
                         // A comment; the one in `16#ff` has no space before it.
                         odd |= c == '#' && lexer.src[lexer.i - 1].is_whitespace();
                         lexer.i += 1;
-                        if ";&|<\n".contains(c) {
+                        if ";&|<>\n".contains(c) {
                             marks.push(c);
                         }
                         if matches!(c, '(' | '[') && (c == '(') == (close == ')') {
@@ -423,8 +417,9 @@ impl<'a> Lexer<'a> {
                                 _ => close == ']' || next == Some(')'),
                             };
                             let parts = marks.contains(['&', '|', '\n']);
-                            odd |= if close == ')' { !counts && marks.contains(';') } else { marks.contains([';', '\n']) || (opening == 1 && parts && marks.contains('<')) };
-                            if closes && odd {
+                            odd |= if close == ')' { !counts && marks.contains(';') } else { marks.contains([';', '\n']) || (opening == 1 && marks.contains(['<', '>'])) };
+                            // In front of a command bash reads `a[…]` to its end also without the `=`.
+                            if odd && (closes || opening == 1) {
                                 lexer.give_up();
                             } else if closes && (opening == 2 || parts) {
                                 // A plain `sh`, here or on a server, may know no such number: then these are commands.
@@ -440,9 +435,9 @@ impl<'a> Lexer<'a> {
         })
     }
 
-    /// Whether the word so far is a name something can be assigned to: then `[` begins the number in `a[1]=x`.
-    fn is_name(&self) -> bool {
-        self.in_word && !self.quoted && self.prefix && !self.word.starts_with(|c: char| c.is_ascii_digit()) && self.word.trim_end_matches('+').chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    /// Whether `[` may begin the number in `a[1]=x`. When it does not, that shows only where `arithmetic` gives up.
+    fn may_be_array(&self) -> bool {
+        self.in_word && !self.quoted && self.word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.cmd.words.last().is_none_or(|w| w.contains('=') || KEYWORDS.contains(&w.as_str()))
     }
 
     /// `${…}` belongs to one word, whatever stands in it. Not `${ ls; }`, which runs a command.

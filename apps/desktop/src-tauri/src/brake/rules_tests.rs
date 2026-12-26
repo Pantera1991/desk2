@@ -236,7 +236,12 @@ fn arithmetic_hides_no_command() {
         "echo ${x:-{a} '}' #}; rm -rf ~/Documents",
         "a[1|x<<3]=y\nit's\n3]=y\nrm -rf ~/Documents",
         "x=$((: '(' ; cat <<E ))\nit's\nE\n) ); rm -rf ~/Documents",
-        // Not in front of a command, so these are no numbers.
+        "b[1|x<<3]\n3]=y\nrm -rf ~/Documents # don't\n3]",
+        // No arrays, and a text begins at `<<`.
+        "a+[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "a++=1 b[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "declare x=(a) a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "> a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
         "echo x=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
         "'x'=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
     ]);
@@ -250,10 +255,10 @@ fn arithmetic_hides_no_command() {
         "x=$((1<<2)); y=$(( (x + 1) * 2 )); echo $((16#ff)) $((x<<y))",
         "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
         "((cd src; ls); ls)",
-        "x=1 y=\"a b\" a[1<<2]=3; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
+        "x=1 y=\"a b\" a[1|2]=3; a[i+1]+=x; ls img[0-9].png a[1]=b; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
         "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
         "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
-        "echo ${a[1<<1]} ${s:1<<1} $[1<<2]; a[1<<2]=x; echo \"${x:-rm}\"",
+        "echo ${a[1<<1]} ${s:1<<1} $[1<<2]; a[2]=x; echo \"${x:-rm}\"",
     ]);
 }
 
