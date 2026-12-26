@@ -16,8 +16,22 @@ const CHROME = [
 /** Null when this computer has no Chrome; the tests then say that they were skipped. */
 export const chromePath = CHROME ?? null;
 
-/** Always without a window and with an empty profile that Playwright removes afterwards. */
-export const openBrowser = (): Promise<Browser> => chromium.launch({ executablePath: CHROME, headless: true });
+const OFF = "--disable-features=";
+
+type Internal = { _connection: { toImpl(type: typeof chromium): { defaultArgs(options: object, persistent: boolean, profile: string): Promise<string[]> } } };
+
+/**
+ * Always without a window and with an empty profile that Playwright removes afterwards.
+ *
+ * On a Mac, Chrome copies its whole program at every start (MacAppCodeSignClone), and without a window it leaves
+ * the copy behind. Chrome obeys only the last --disable-features, so ours has to carry Playwright's list as well.
+ * Playwright does not publish that list; it is read from its own arguments, so that an update cannot make it stale.
+ */
+export async function openBrowser(): Promise<Browser> {
+  const own = (await (chromium as unknown as Internal)._connection.toImpl(chromium).defaultArgs({}, false, "")).filter((a) => a.startsWith(OFF));
+  const features = [...own.map((a) => a.slice(OFF.length)), "MacAppCodeSignClone"].join(",");
+  return chromium.launch({ executablePath: CHROME, headless: true, ignoreDefaultArgs: own, args: [OFF + features] });
+}
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGNkYGD4z8DAwMDEAAUADigBA//q8XQAAAAASUVORK5CYII=", "base64");
 const SVG = (size: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"${size}><rect width="20" height="10" fill="#357"/></svg>`;
