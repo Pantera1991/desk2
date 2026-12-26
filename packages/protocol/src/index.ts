@@ -2799,6 +2799,7 @@ export interface TranscriptionAnswer {
 export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
+export * from "./front";
 export * from "./report";
 export interface AutomationChannels {
   smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;
