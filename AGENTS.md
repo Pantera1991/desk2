@@ -10,6 +10,15 @@ Use a language server in every session when your tools offer one:
 - Before you rename a symbol or change its signature: find its references with the LSP tool.
 - `rg` is for text that is not a symbol (copy, config keys, log lines), for the `*.tpl.html` templates, and for files that no language server covers.
 
+## Mockups and layout
+
+Before you draw a mockup or change a screen, read `docs/LAYOUT.md`: it has Desk's own scale of spacing and type, and it comes first. For what it does not settle, open the guidelines that fit the screen:
+
+- macOS and iPhone: [Apple, Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
+- Android, and the arrangement of a whole screen: [Material 3, Canonical layouts](https://m3.material.io/foundations/layout/canonical-examples/overview)
+- Dense panels, forms and tables: [Ant Design, Layout](https://ant.design/docs/spec/layout), [Fluent 2, Layout](https://fluent2.microsoft.design/layout)
+- The scale of spacing: [Atlassian, Spacing](https://atlassian.design/foundations/spacing), [Carbon, Spacing](https://www.carbondesignsystem.com/building-blocks/foundations/spacing/overview)
+
 ## Checks
 
 While you work and before you call a task done, run `pnpm check`. It compares your branch, with uncommitted files, with the nearest `release/*` or `main` and runs only what the change can break: the types of the changed apps, the tests that import the changed files, and Rust only after a change in Rust.
