@@ -1050,7 +1050,7 @@ Pomiar planu z 2026-12-26 (`apps/desktop/scripts/live-bench`, 26 zadań po polsk
 | przed: jeden krok na odpowiedź (3 przebiegi) | 123 | 5 / 10 | 77/78 | 0 | 0 |
 | po: cały plan, sprawdzany przez Deska (1 przebieg) | 50 | 2 / 6 | 26/26 | 0 | 0 |
 
-Czasów nie da się jeszcze porównać. Przed: pierwsza akcja 1,9 / 3,9 s, całe zadanie 10,7 / 24,3 s przy obciążeniu Maca ok. 5. Po: 5,4 / 31,2 s i 15,1 / 55,5 s, ale przy obciążeniu ok. 50 na 18 rdzeni, przez inny program.
+Czasów nie da się jeszcze porównać. Przed: pierwsza akcja 1,9 / 3,9 s, całe zadanie 10,7 / 24,3 s; Mac był na początku wolny (obciążenie ok. 5), a przez ostatnie 4 z 11 minut działał już inny ciężki program. Po: 5,4 / 31,2 s i 15,1 / 55,5 s, ale z tym programem przez cały czas (obciążenie ok. 50 na 18 rdzeni).
 
 Na moim oknie testowym (build debug): odczyt drzewa z 86 pozycjami ok. 0,25 s, zdjęcie z zapisem PNG ok. 0,22 s. Krok, po którym na ekranie nic widocznego się nie zmienia, trwa 1,7–2,4 s, bo `screen/quick/run.rs` czeka na potwierdzenie skutku. Okna z 3000 elementów nie dało się przeczytać w `1,5 s` (7 prób na 7), więc tam polecenie idzie przez agenta i obraz. Lokalny model wyboru kontrolki zmierzony i opisany w `docs/local-ground-model.md`; nie jest w Desku.
 
