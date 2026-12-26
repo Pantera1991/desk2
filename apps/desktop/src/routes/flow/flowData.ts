@@ -66,11 +66,13 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
   const navigate = useNavigate();
   const toast = useToast();
   const tr = useTr();
-  const { hiddenSessions, restoreSessionTiles, setActiveSlug } = useDesk();
+  const { hiddenSessions, restoreSessionTiles, setActiveSlug, layout } = useDesk();
+  const slept = layout?.slept;
   return useCallback(
     async (slug, view) => {
       const all = await qc.fetchQuery({ queryKey: ["sessions"], queryFn: () => api.listSessions(), staleTime: 0 });
-      if (!slug || !all.some((s) => s.slug === slug)) {
+      // A sleeping session has no terminal now and is still on the list.
+      if (!slug || !(all.some((s) => s.slug === slug) || slept?.some((s) => s.slug === slug))) {
         toast(tr("Ta sesja jest już zamknięta."));
         return;
       }
@@ -79,7 +81,7 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
       else setActiveSlug(slug);
       void navigate({ to: SCREEN_ROUTE.sesje });
     },
-    [hiddenSessions, navigate, qc, restoreSessionTiles, setActiveSlug, toast, tr],
+    [hiddenSessions, navigate, qc, restoreSessionTiles, setActiveSlug, slept, toast, tr],
   );
 }
 

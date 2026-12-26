@@ -111,7 +111,8 @@ export class ClosedRecords {
 }
 
 export const closedRecords = new ClosedRecords((() => { try { return localStorage; } catch { return null; } })());
-export const useClosedRecords = () => useSyncExternalStore(closedRecords.subscribe, closedRecords.list);
+// The third argument: the chat is also drawn without a window, in tests of its markup.
+export const useClosedRecords = () => useSyncExternalStore(closedRecords.subscribe, closedRecords.list, closedRecords.list);
 
 // --- places in the layout ---
 

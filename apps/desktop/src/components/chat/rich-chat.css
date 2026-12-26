@@ -51,6 +51,11 @@
 .chat-diagram svg { max-width: 100%; height: auto; }
 .reply-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .chat-file-link { font: inherit; color: var(--accent); text-decoration: underline; border: 0; background: none; cursor: pointer; }
+/* A session named in a conversation: its name can still be selected and copied. In a tool row it lies over the button of the row. */
+.chat-session-link { position: relative; z-index: 1; max-width: 100%; padding: 0; text-align: left; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+:is(.cx-what, .cx-name) > .chat-session-link { overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+/* Inside the row: names in tool rows are cut where they overflow, and so would be a ring around them. */
+.chat-session-link.chat-file-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; border-radius: 4px; }
 /* Skip offscreen layout & paint in long conversations without changing visible appearance. */
 .turns > .user-turn,
 .turns > .agent-turn {

@@ -99,6 +99,12 @@ function isReducedMotion() {
   return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** In a split view a session asked for that is in neither pane takes the pane that has the focus. */
+function splitSlot(state, id) {
+  if (!state.split || state.mode !== 'full' || id === state.pairA || id === state.pairB) return {};
+  return state.focusedSess === state.pairB ? { pairB: id } : { pairA: id };
+}
+
 function statusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
   // A build or a test suite of it stands in the queue of heavy work.
@@ -330,7 +336,8 @@ export class Component extends DCLogic {
       if (target) target.collapsed = false;
     }
     this.state = {
-      ...this.state, projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
+      ...this.state, ...(externalFocus && requested ? splitSlot(this.state, requested.id) : {}),
+      projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
       focusedProj: fs?.projId ?? live?.id ?? null,
       activeTabByProj: fs ? { ...this.state.activeTabByProj, [fs.projId]: fs.id } : this.state.activeTabByProj,
     };
@@ -363,8 +370,7 @@ export class Component extends DCLogic {
     if (!sess) return;
     if (this.props.actions) this.props.actions.focus(sess.slug);
     this.setState((prev) => ({
-      ...(prev.split && prev.mode === 'full' && sess.id !== prev.pairA && sess.id !== prev.pairB
-        ? (prev.focusedSess === prev.pairB ? { pairB: sess.id } : { pairA: sess.id }) : {}),
+      ...splitSlot(prev, sess.id),
       focusedSess: sess.id,
       focusedProj: sess.projId,
       drawer: false,

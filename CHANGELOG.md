@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- The name of a session in a chat, such as `desk2-claude3-6281feec`, is a link: a click opens that session, like a click in the tree. It works in answers (also in inline code), in the rows about sub-sessions and in messages between sessions, in the chat view and in tiles.
+  - The tooltip has the title of the session, and the link is reached with the keyboard too.
+  - A closed session is a link while Desk knows its conversation and the history has it: a click goes back to it, as from "/resume". Otherwise its name stays text.
+  - A name that a later session got still means the earlier one in older answers, or stays text: it never opens the newer session in its place.
+  - Names in blocks of code stay text.
 - "Accounts and limits" shows how fast the weekly limits and the limits of single models are used, and when they run out at this pace. There are three views, and Desk remembers the one you chose last:
   - "Bars": a row for every limit with what is used, what will be used by the reset, how much of the week has passed, and how much a day you can use to last until then.
   - "Chart": the readings of one account since the reset, with a dashed line of the forecast, for the week or for the 5 h window. Point at it to see the numbers of a moment.
@@ -40,6 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
 
 ### Fixed
+- In a split view, a session opened from outside the tree (for example from a workflow) takes the pane that has the focus. Before, it could get the focus and stay off the screen.
 - The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
 - ⌘Enter (Ctrl+Enter on Windows and Linux) starts a new line in the message field of a chat, as Shift+Enter does. Before, it sent the message.
 - The message field of a chat grows with its text. Before, it stayed at two lines, so after "Improve prompt" only the end of the text could be seen. A very long text scrolls inside and starts from its beginning.
