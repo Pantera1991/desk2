@@ -38,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
 ### Fixed
+- Phone calls with continuous audio: when dictation in Desk is set to Codex, the same service recognizes what you say in a call, and the sound of the call goes to OpenAI for that. If it does not answer, the model on the computer takes over.
 - Phone calls with continuous audio: the voice is no longer distorted in either direction, which also helps Desk recognize words. Desk keeps the first syllables when you interrupt it, goes quiet at once, does not take its own voice for yours at the end of an answer, and a long answer no longer looks like a weak connection.
 - Phone calls with continuous audio on Android: with the earpiece or a headset the microphone no longer goes through two noise reductions, which took the consonants away and made Desk hear other words.
 - Phone calls with continuous audio understand you better: a quiet voice and a one-word answer are heard, and a short sentence is no longer repeated in the text many times. Dictation with Whisper no longer repeats a short sentence either.

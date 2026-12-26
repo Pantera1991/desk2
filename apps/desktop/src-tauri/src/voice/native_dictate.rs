@@ -2577,6 +2577,54 @@ fn record(
     Ok(None)
 }
 
+/// Does the ear of a call belong to ChatGPT? Its sound goes to OpenAI then, so only for who has chosen that for dictation.
+pub(crate) fn codex_hears_calls() -> bool {
+    std::env::var_os("DESK_CALLS_HEARD_BY_CODEX").is_some() || saved_provider() == Some(NativeDictateProvider::Codex)
+}
+
+/// The words of 16 kHz mono sound that did not come from the microphone of this computer, by the same service as the
+/// dictation of Codex. Empty when it heard none.
+pub(crate) fn transcribe_with_codex(app: &AppHandle, samples: &[f32]) -> Result<String, String> {
+    let audio = super::mic::prepare_stt_audio(samples, super::stt::RATE);
+    if audio.is_empty() {
+        return Ok(String::new());
+    }
+    let hub = app.state::<NativeDictateHub>();
+    let env = hub.cached_codex_env();
+    let words = codex_words(&env, &encode_wav_pcm16_mono(&audio, super::stt::RATE));
+    if words.is_err() {
+        hub.invalidate_codex_env_cache();
+    }
+    words
+}
+
+fn codex_words(env: &[(String, String)], wav: &[u8]) -> Result<String, String> {
+    let bin = find_provider_bin(NativeDictateProvider::Codex).ok_or("Codex is not installed")?;
+    let home = crate::env::home();
+    let codex_home = codex_home_dir(&home, env);
+    let is_default_home = codex_home == home.join(".codex");
+    let work_dir = resolve_work_dir(NativeDictateProvider::Codex, &home, env);
+    let never = AtomicBool::new(false);
+    let renewed = || {
+        refresh_codex_auth_via_app_server(&bin, env, &work_dir, &never)?;
+        load_codex_auth(&codex_home, is_default_home)
+    };
+    let mut auth = load_codex_auth(&codex_home, is_default_home)?;
+    if auth.exp_secs.is_some_and(|exp| exp <= unix_now_secs().saturating_add(60)) {
+        auth = renewed()?;
+    }
+    let config = fs::read_to_string(codex_home.join("config.toml")).ok();
+    let url = resolve_codex_transcribe_url(config.as_deref(), auth.is_fedramp);
+    let mut answer = post_codex_transcribe(&url, &auth, wav, &never)?;
+    if matches!(answer, Err((401, _))) {
+        answer = post_codex_transcribe(&url, &renewed()?, wav, &never)?;
+    }
+    match answer {
+        Ok(body) => parse_codex_transcribe_response(&body),
+        Err((status, body)) => Err(diagnose_codex_http_error(status, &body)),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_codex_dictation(
     app: &AppHandle,
