@@ -13,6 +13,8 @@ import {
 
 export interface FrontProblemDetailProps {
   problem: FrontProblem;
+  /** The view the person came from: the problem opens there, not at its first place. */
+  viewId?: string | null;
   views: Record<string, FrontView>;
   states: Record<string, FrontState>;
   /** Resolves an image URL strictly by shot.name / before.name. */
@@ -88,6 +90,7 @@ function placeOptionLabel(
  */
 export function FrontProblemDetail({
   problem,
+  viewId = null,
   views,
   states,
   getShotImage,
@@ -100,7 +103,7 @@ export function FrontProblemDetail({
   tr,
   lang,
 }: FrontProblemDetailProps) {
-  const [placeIdx, setPlaceIdx] = useState(0);
+  const [placeIdx, setPlaceIdx] = useState(() => Math.max(0, problem.places.findIndex((pl) => pl.view === viewId)));
   const [sliderPos, setSliderPos] = useState(50);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 

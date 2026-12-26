@@ -219,13 +219,9 @@ export function FrontScreensView({
 
   const handleSelectView = (view: FrontView) => {
     setSelectedViewId(view.id);
-    const hit = openByView.get(view.id)?.[0];
-    if (hit) {
-      setSelectedProblemId(hit.id);
-      return;
-    }
-    const anyProb = sortedProblems.find((p) => p.places.some((pl) => pl.view === view.id));
-    if (anyProb) setSelectedProblemId(anyProb.id);
+    // Sorted, so of several problems of this view the most important open one comes first.
+    const hit = sortedProblems.find((p) => p.places.some((pl) => pl.view === view.id));
+    if (hit) setSelectedProblemId(hit.id);
   };
 
   return (
@@ -419,6 +415,7 @@ export function FrontScreensView({
       {selectedProblem ? (
         <FrontProblemDetail
           problem={selectedProblem}
+          viewId={selectedViewId}
           views={state.views}
           states={state.states}
           getShotImage={getShotImage}

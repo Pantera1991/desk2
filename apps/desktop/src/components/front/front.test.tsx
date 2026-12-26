@@ -10,7 +10,7 @@ import {
   createDemoShotResolver,
   type DemoSceneId,
 } from "./frontDemo";
-import { applyFrontEvents, hydrateFrontSnapshot, type FrontStoreState } from "./frontState";
+import { applyFrontEvents, hydrateFrontSnapshot, selectSortedProblems, type FrontStoreState } from "./frontState";
 import { FrontScreensView, type FrontActions } from "./FrontView";
 
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
@@ -270,6 +270,24 @@ describe("FrontScreensView", () => {
     expect(rectEl.style.width).toBe("20%");
     expect(rectEl.style.height).toBe("20%");
 
+    unmount();
+  });
+
+  it("opens the most important problem of the clicked view, at that view", () => {
+    const { state } = buildState("result");
+    const { container, unmount } = mountView(
+      <FrontScreensView state={state} getShotImage={createDemoShotResolver().getShotImage} lang="pl" tr={trPl} />,
+    );
+    const sorted = selectSortedProblems(state);
+    const placesOf = (viewId: string) =>
+      sorted.flatMap((p) => p.places.flatMap((pl, at) => (pl.view === viewId ? [{ problem: p, at }] : [])));
+    const tiles = Array.from(container.querySelectorAll<HTMLButtonElement>("button[data-view-id]"));
+    const tile = tiles.find((t) => (placesOf(t.dataset.viewId!)[0]?.at ?? 0) > 0)!;
+    const { problem, at } = placesOf(tile.dataset.viewId!)[0];
+
+    act(() => tile.click());
+    expect(container.querySelector(".fr-info-title")?.textContent).toBe(problem.title.pl);
+    expect(container.querySelector(".fr-place-nav")?.textContent).toContain(`${at + 1} / ${problem.places.length}`);
     unmount();
   });
 
