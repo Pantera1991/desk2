@@ -156,9 +156,9 @@ fn is_bot(session: &str) -> bool {
     session.starts_with("bot:")
 }
 
-/// Each conversation gets its own browser session, just like bots do.
-/// Bots keep `bot:<id>` (isolated tabs and logins); regular sessions get `session:<id>`
-/// (isolated tabs and control, sharing the owner's login store via `native_browser::storage_session`).
+/// The browser of a chat. A bot has its own tabs and logins (`bot:<id>`), also when it answers in the channel of the
+/// team. Any other chat with a page beside it has its own tabs (`session:<id>`) and the logins of the owner. The voice
+/// has no such place, so its pages open in the browser the person can look into (`SHARED`).
 pub fn session_of(chat: &str) -> String {
     let trimmed = chat.trim();
     if trimmed.is_empty() {
@@ -166,6 +166,12 @@ pub fn session_of(chat: &str) -> String {
     }
     if trimmed.starts_with("bot:") || trimmed.starts_with("profile:") || trimmed.starts_with("session:") || trimmed == SHARED {
         return pages::sanitize_session_id(Some(trimmed));
+    }
+    if let Some(bot) = trimmed.strip_prefix("bot-team:") {
+        return pages::sanitize_session_id(Some(&format!("bot:{bot}")));
+    }
+    if trimmed.starts_with("voice-live-") {
+        return SHARED.into();
     }
     let bare = trimmed
         .strip_prefix("seschat:")
@@ -443,7 +449,10 @@ impl Worker<'_> {
     /// From now on the chat works in this tab. `show` opens the pane beside the chat on it.
     fn take(&self, id: &str, show: bool) {
         memory().current.insert(self.chat.to_string(), id.to_string());
-        let _ = pages::follow(self.app, id);
+        // In the shared browser the interface decides: only when the person sees the chat.
+        if self.session != SHARED {
+            let _ = pages::follow(self.app, id);
+        }
         pages::keep_awake(self.app, id);
         if show {
             let _ = self.app.emit_to("main", EVENT_BESIDE, json!({ "chat": self.chat, "session": self.session, "tab": id }));
@@ -726,7 +735,8 @@ mod tests {
         assert_eq!(session_of("seschat:proj-lead"), "session:proj-lead");
         assert_eq!(session_of("seschat:proj-worker-1"), "session:proj-worker-1");
         assert_eq!(session_of("chat-7"), "session:chat-7");
-        assert_eq!(session_of("voice-live-1"), "session:voice-live-1");
+        assert_eq!(session_of("voice-live-1"), "desk", "its pages open where the person can see them");
+        assert_eq!(session_of("bot-team:a1-b2"), "bot:a1-b2", "in the channel of the team a bot has its own logins, not those of the owner");
         assert_eq!(session_of(""), "desk");
 
         // Two sessions in the same project and Manager + sub-session have separate browsers...
