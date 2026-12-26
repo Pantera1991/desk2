@@ -13,17 +13,17 @@ let host: HTMLDivElement;
 let root: Root;
 const onRun = vi.fn();
 const onEdit = vi.fn();
-const onRead = vi.fn();
 const onDiscuss = vi.fn();
+const onDiscussRun = vi.fn();
 const now = new Date(2026, 11, 24, 10, 0).getTime();
 const HEAD = "claude / opus / low: Wybór ręczny\nTokeny: 1994\n";
 const run = (over: Partial<BotRun>): BotRun => ({ id: "run-1", botId: "bot-1", trigger: "schedule", startedMs: now - 3_600_000, endedMs: now, status: "ok", summary: "", ...over });
-const show = (over: Partial<BotRun>, busy = false, fullAccess = true) =>
-  act(async () => root.render(<RunCard run={run(over)} now={now} busy={busy} onRun={onRun} fullAccess={fullAccess} onEdit={onEdit} onRead={onRead} onDiscuss={onDiscuss} />));
-const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
+const show = (over: Partial<BotRun>, busy = false, fullAccess = true, focus?: number) =>
+  act(async () => root.render(<RunCard run={run(over)} now={now} busy={busy} onRun={onRun} fullAccess={fullAccess} onEdit={onEdit} onDiscuss={onDiscuss} onDiscussRun={onDiscussRun} focus={focus} />));
+const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
 const title = () => host.querySelector("h3")?.textContent;
 const state = () => host.querySelector("article")?.dataset.state;
-const click = (text: string) => act(async () => button(text).click());
+const click = (text: string) => act(async () => button(text)!.click());
 
 const SHAPED = `${HEAD}Płatności wymagają reakcji dziś.
 
@@ -63,20 +63,19 @@ describe("a report with the agreed headings", () => {
     expect(host.textContent).toContain("Zrób: włącz zapasową bramkę.");
     expect(host.querySelector(".br-cmd code")?.textContent).toBe("shop gateway use backup");
     expect(host.querySelector('a[href="https://example.com/p"]')?.textContent).toBe("Panel płatności");
-    expect(host.textContent).not.toMatch(/##|\*\*|Tokeny/);
+    const reportText = [...host.querySelectorAll(".br-body, .br-group")].map((el) => el.textContent).join("\n");
+    expect(reportText).not.toMatch(/##|\*\*|Tokeny/);
+    expect(host.querySelector("details.br-tech")?.textContent).toContain("1994");
   });
 
-  it("keeps the rest short and opens the reader at it", async () => {
+  it("shows every group and every section in full, without a separate reader", async () => {
     await show({ summary: SHAPED });
-    expect(host.textContent).not.toContain("120 czeka.");
-    expect(host.textContent).not.toContain("Obrót w normie.");
+    expect(host.textContent).toContain("120 czeka.");
+    expect(host.textContent).toContain("Obrót w normie.");
     expect(host.querySelector("details")?.open).toBe(false);
-    await click("Kolejka maili rośnie");
-    expect(onRead).toHaveBeenLastCalledWith("important");
-    await click("Liczby");
-    expect(onRead).toHaveBeenLastCalledWith("liczby");
-    await click("Czytaj cały raport");
-    expect(onRead).toHaveBeenLastCalledWith(undefined);
+    expect(host.querySelector(".br-clamp")).toBeNull();
+    expect(button("Czytaj cały raport")).toBeUndefined();
+    expect(host.textContent).not.toContain("Dalej:");
   });
 
   it("shows the important cases whole when nothing is urgent", async () => {
@@ -87,10 +86,25 @@ describe("a report with the agreed headings", () => {
     expect(title()).toBe("Nic pilnego");
   });
 
-  it("asks about one case", async () => {
+  it("asks about one case or about the whole report", async () => {
     await show({ summary: SHAPED });
     await click("Omów");
     expect(onDiscuss).toHaveBeenCalledWith("Karta odrzuca klientów. 14 nieudanych prób. Zrób: włącz zapasową bramkę.");
+    await click("Omów w czacie");
+    expect(onDiscussRun).toHaveBeenCalledOnce();
+    expect(host.querySelector('button[aria-label="Kopiuj raport"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Uruchom ponownie"]')!.click());
+    expect(onRun).toHaveBeenCalledOnce();
+  });
+
+  it("scrolls into view and takes focus when requested, including again", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    await show({ summary: SHAPED }, false, true, 1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(host.querySelector("article"));
+    await show({ summary: SHAPED }, false, true, 2);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
   });
 
   it("asks in the language of Desk", async () => {
@@ -106,33 +120,49 @@ describe("a report in any other shape", () => {
   it("shows a short one whole, as a document", async () => {
     await show({ summary: `${HEAD}Kontrola przeszła.` });
     expect(title()).toBe("Raport");
-    expect(host.textContent).toContain("Kontrola przeszła.");
-    expect(host.textContent).not.toContain("Tokeny");
-    expect(button("Czytaj cały raport")).toBeUndefined();
+    expect(host.querySelector(".br-body")?.textContent).toContain("Kontrola przeszła.");
+    expect(host.querySelector(".br-body")?.textContent).not.toContain("Tokeny");
+    expect(host.querySelector<HTMLDetailsElement>("details.br-tech")?.open).toBe(false);
     expect(button("Uruchom teraz")).toBeUndefined();
   });
 
-  it("takes its own title and offers the sections that did not fit", async () => {
+  it("takes its own title and shows every section in full", async () => {
     const long = `${HEAD}# Przegląd opinii\n\nTydzień spokojny.\n\n## Skargi\n${"Długie zdanie o dostawie. ".repeat(30)}\n\n## Pochwały\nMontaż.`;
     await show({ summary: long });
     expect(title()).toBe("Przegląd opinii");
     expect(host.textContent).toContain("Tydzień spokojny.");
-    expect(host.textContent).not.toContain("Długie zdanie");
-    await click("Pochwały");
-    expect(onRead).toHaveBeenLastCalledWith("pochwaly");
+    expect(host.textContent).toContain("Długie zdanie o dostawie.");
+    expect(host.textContent).toContain("Montaż.");
+    expect(host.querySelector(".br-clamp")).toBeNull();
+    expect(button("Czytaj cały raport")).toBeUndefined();
   });
 
-  it("does not offer as further reading what it already shows", async () => {
-    await show({ summary: `${HEAD}## Skargi\n${"Długie zdanie o dostawie. ".repeat(30)}\n\n## Pochwały\nMontaż.` });
-    expect([...host.querySelectorAll(".br-more .br-link")].map((b) => b.textContent)).toEqual(["Pochwały"]);
-  });
-
-  it("clamps a wall of text and says how long it reads", async () => {
-    await show({ summary: HEAD + "słowo ".repeat(400) });
-    expect(host.querySelector(".br-clamp")).not.toBeNull();
-    expect(host.textContent).toContain("około 2 min czytania");
-    await click("Czytaj cały raport");
-    expect(onRead).toHaveBeenCalledOnce();
+  it("shows a report longer than 420 characters with all three case groups and sections", async () => {
+    const long = [
+      `${HEAD}Krótkie podsumowanie.`,
+      "## Pilne",
+      `- **Pierwsza pilna sprawa.** ${"x".repeat(180)}`,
+      `- **Druga pilna sprawa.** ${"y".repeat(100)}`,
+      "## Ważne",
+      `- **Ważna sprawa.** ${"z".repeat(140)}`,
+      "## Do wiadomości",
+      `- Pierwsza informacja. ${"a".repeat(70)}`,
+      `- Druga informacja. ${"b".repeat(70)}`,
+      "## Pierwsza sekcja",
+      `Treść pierwszej sekcji. ${"c".repeat(100)}`,
+      "## Druga sekcja",
+      `Treść drugiej sekcji. ${"d".repeat(100)}`,
+    ].join("\n\n");
+    expect(long.length).toBeGreaterThan(420);
+    await show({ summary: long });
+    for (const text of ["Krótkie podsumowanie.", "Pierwsza pilna sprawa", "Druga pilna sprawa", "Ważna sprawa", "Pierwsza informacja.", "Druga informacja.", "Pierwsza sekcja", "Druga sekcja", "Treść pierwszej sekcji.", "Treść drugiej sekcji."]) {
+      expect(host.textContent).toContain(text);
+    }
+    expect([...host.querySelectorAll(".br-group")].map((group) => group.getAttribute("data-group"))).toEqual(["urgent", "important", "info"]);
+    expect(host.querySelectorAll(".br-section")).toHaveLength(2);
+    expect(host.querySelector(".br-clamp")).toBeNull();
+    expect(button("Czytaj cały raport")).toBeUndefined();
+    expect(host.textContent).not.toContain("Dalej:");
   });
 });
 
@@ -188,6 +218,8 @@ describe("a run without a report", () => {
     expect(done?.querySelector("h4")?.textContent).toBe("Co bot zdążył zrobić");
     expect(done?.textContent).toContain("Wykonane kroki: 4 (polecenia w terminalu).");
     expect(done?.textContent).toContain("Sprawdzone dwa źródła.");
+    expect(done?.querySelector(".br-clamp")).toBeNull();
+    expect(button("Czytaj cały raport")).toBeUndefined();
   });
 
   it("adds nothing when a run out of time left nothing", async () => {
@@ -204,7 +236,7 @@ describe("a run without a report", () => {
   it("says why one was skipped and runs it anyway", async () => {
     await show({ status: "skipped", summary: "daily run limit reached" }, true);
     expect(title()).toBe("Pominięty: wyczerpany dzienny limit");
-    expect(button("Uruchom teraz").disabled).toBe(true);
+    expect(button("Uruchom teraz")?.disabled).toBe(true);
     await click("Zmień limit");
     expect(onEdit).toHaveBeenCalledOnce();
   });

@@ -35,7 +35,6 @@ import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { AskDeleteBot } from "@/components/bots/AskDeleteBot";
 import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
 import { RunCard } from "@/components/bots/RunCard";
-import { RunReader } from "@/components/bots/RunReader";
 import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
@@ -603,8 +602,9 @@ export function BotsView() {
     return () => narrow.removeEventListener?.("change", fit);
   }, []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
-  /** The report read in the place of the conversation. */
-  const [reading, setReading] = useState<{ botId: string; runId: string; section?: string } | null>(null);
+  /** The run whose card the conversation should scroll to, and when it was asked for. */
+  const [focusRun, setFocusRun] = useState<{ botId: string; id: string; at: number } | null>(null);
+  const focusRunAgain = useRef(0);
   const [runningBot, setRunningBot] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bot | null>(null);
@@ -632,8 +632,12 @@ export function BotsView() {
     // Not before the bots are here: the choice below would take the first one.
     const show = () => {
       if (!bots.length) return;
-      const id = takeBot();
-      if (id) setSelectedId(id);
+      const wanted = takeBot();
+      if (wanted) {
+        setSelectedId(wanted.id);
+        focusRunAgain.current += 1;
+        setFocusRun(wanted.runId ? { botId: wanted.id, id: wanted.runId, at: focusRunAgain.current } : null);
+      }
     };
     show();
     window.addEventListener(SHOW_BOT, show);
@@ -658,8 +662,8 @@ export function BotsView() {
   const isTeamSelected = bots.length > 0 && selectedId === TEAM_CHANNEL_ID;
   const activeBot = isDotSelected || isTeamSelected ? null : bots.find((b) => b.id === selectedId) ?? null;
 
-  // Another bot, another conversation: nothing stays open over it.
-  useEffect(() => setReading(null), [activeBot?.id]);
+  // Another bot, another conversation: the card to scroll to belongs to the previous one.
+  useEffect(() => setFocusRun((current) => current?.botId === activeBot?.id ? current : null), [activeBot?.id]);
 
   const { data: activeRuns = [] } = useQuery({
     queryKey: ["automation-runs", activeBot?.id],
@@ -775,25 +779,36 @@ export function BotsView() {
   const threadId = activeBot ? `bot:${activeBot.id}` : "";
   const activeThread = threads.find((t) => t.meta.id === threadId);
 
-  const readingRun = activeBot && reading?.botId === activeBot.id ? activeRuns.find((r) => r.id === reading.runId) : undefined;
-  const readReport = (run: BotRun, section?: string) => {
-    if (!activeBot) return;
-    setReading({ botId: activeBot.id, runId: run.id, section });
-    // In a narrow window the panel lies over the conversation, and so over the reader.
+  const openRun = useCallback((run: BotRun) => {
+    focusRunAgain.current += 1;
+    setFocusRun({ botId: run.botId, id: run.id, at: focusRunAgain.current });
+    setSelectedId(run.botId);
     if (window.innerWidth <= INSPECTOR_BESIDE) setInspectorOpen(false);
-  };
+  }, []);
   const discussCase = (what: string) => {
     if (!activeThread) return;
-    setReading(null);
     void store.send(activeThread.meta.id, `${tr("Omówmy tę sprawę z raportu:")} ${what}`);
   };
 
-  // The runs of the bot show in its own conversation: a report, or why there is none and a button to run it again.
+  const focusForBot = activeBot && focusRun?.botId === activeBot.id ? focusRun : null;
+  const shownRuns = activeBot
+    ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at)
+    : [];
+  const requestedRun = focusForBot && !shownRuns.some((r) => r.id === focusForBot.id)
+    ? activeRuns.find((r) => r.id === focusForBot.id)
+    : undefined;
+  const visibleRuns = requestedRun
+    ? [...shownRuns, requestedRun].sort((a, b) => a.startedMs - b.startedMs)
+    : shownRuns;
+
+  // The runs of the bot show in its own conversation: the whole report, or why there is none and a button to run it again.
   const runEvents = activeBot
-    ? chatRuns(activeRuns, !!activeBot.quietWhenNoAction, activeThread?.chat.turns[0]?.at).map((run) => ({
+    ? visibleRuns.map((run) => ({
         at: run.startedMs,
+        id: run.id,
         card: <RunCard key={run.id} run={run} now={Date.now()} busy={runningBot || activeBotRunning} onRun={() => void runBotNow(activeBot)}
-          fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onRead={(section) => readReport(run, section)} onDiscuss={discussCase} />,
+          fullAccess={activeBot.permissions?.mode === "yolo"} onEdit={() => openEdit(activeBot)} onDiscuss={discussCase}
+          onDiscussRun={() => discussRunInChat(run)} focus={focusForBot?.id === run.id ? focusForBot.at : undefined} />,
       }))
     : [];
 
@@ -832,7 +847,6 @@ export function BotsView() {
 
   const discussRunInChat = (run: BotRun) => {
     if (!activeBot || !activeThread) return;
-    setReading(null);
     const msg = `Omówmy wynik uruchomienia (${run.trigger}, status: ${run.status}):\n\n${clipText(splitRun(run.summary, run.status).answer, 3500)}\n\nCo z tego jest najważniejsze i jakie proponujesz kolejne kroki?`;
     void store.send(activeThread.meta.id, msg);
   };
@@ -1375,24 +1389,17 @@ export function BotsView() {
             </header>
             {askDelete(activeBot, "head")}
             <div className="bots-body-split">
-              <div className="chat-host grow" data-reading={readingRun ? "" : undefined}>
+              <div className="chat-host grow">
                 {activeThread && (
-                  // Under the reader the conversation keeps its place, but takes no clicks or keys.
-                  <div style={{ display: "contents" }} inert={!!readingRun}>
-                    <ChatPane
-                      threadId={activeThread.meta.id}
-                      botAvatar={activeBot.avatar || "bot-blob-yellow"}
-                      botName={activeBot.name}
-                      onUserMessage={handleBotUserMessage}
-                      events={runEvents}
-                      go={(to) => void navigate({ to: to === "pliki" ? SCREEN_ROUTE.pliki : SCREEN_ROUTE.workflow })}
-                    />
-                  </div>
-                )}
-                {readingRun && (
-                  <RunReader key={readingRun.id} run={readingRun} now={Date.now()} section={reading?.section} onClose={() => setReading(null)}
-                    busy={runningBot || activeBotRunning} fullAccess={activeBot.permissions?.mode === "yolo"} onRun={() => void runBotNow(activeBot)}
-                    onEdit={() => openEdit(activeBot)} onDiscuss={discussCase} onDiscussRun={() => discussRunInChat(readingRun)} />
+                  <ChatPane
+                    threadId={activeThread.meta.id}
+                    botAvatar={activeBot.avatar || "bot-blob-yellow"}
+                    botName={activeBot.name}
+                    onUserMessage={handleBotUserMessage}
+                    events={runEvents}
+                    focusRun={focusRun?.botId === activeBot.id ? focusRun : null}
+                    go={(to) => void navigate({ to: to === "pliki" ? SCREEN_ROUTE.pliki : SCREEN_ROUTE.workflow })}
+                  />
                 )}
               </div>
               {botBrowser}
@@ -1425,8 +1432,8 @@ export function BotsView() {
                   onOpenBrowser={toggleBotBrowser}
                   onOpenWorkspace={(dir) => void api.revealPath(dir).catch((e) => toast(String(e)))}
                   onCopyWebhook={copyBotWebhook}
-                  onOpenRun={readReport}
-                  openRunId={readingRun?.id}
+                  onOpenRun={openRun}
+                  openRunId={focusRun?.botId === activeBot.id ? focusRun.id : undefined}
                   tr={tr}
                   toast={toast}
                 />

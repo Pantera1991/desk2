@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { BellOff, Check, CircleAlert, HardDrive, MoreHorizontal, ShieldCheck } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { answersOf, canMute, KINDS, nameOf, openText, placeOf } from "@/lib/notices";
+import { answersOf, canMute, KINDS, nameOf, openNotice, openText, placeOf } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
@@ -91,7 +91,7 @@ export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
     ...(can.deny ? [{ text: tr("Odrzuć"), does: "deny" as const, disabled, press: () => say({ allow: false }) }] : []),
     ...can.ready.map((text) => ({ text, does: "ready" as const, disabled, press: () => say({ text }) })),
     ...(bot ? [{ text: tr("Uruchom teraz"), does: "run" as const, disabled, press: run }] : []),
-    { text: tr(bot ? "Otwórz" : openText(n)), does: "open", disabled: false, press: () => open(n.chat) },
+    { text: tr(bot ? "Otwórz" : openText(n)), does: "open", disabled: false, press: () => openNotice(open, n) },
   ];
 }
 
@@ -194,7 +194,7 @@ export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean;
       <Face n={n} />
       <div className="ns-text">
         <div className="ns-head">
-          <button type="button" className="ns-name cut" onClick={() => open(n.chat)}>{nameOf(n, tr)}</button>
+          <button type="button" className="ns-name cut" onClick={() => openNotice(open, n)}>{nameOf(n, tr)}</button>
           {place && <span className="muted cut">{place}</span>}
           <span className="grow" />
           {n.muted && <MutedMark />}
@@ -202,7 +202,7 @@ export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean;
         </div>
         {old ? <p className="muted">{n.done || n.text}</p> : <Body n={n} ready={ready} actions={n.part === "waiting"} />}
       </div>
-      {n.part === "finished" && <button type="button" className="btn-ghost btn-sm" onClick={() => open(n.chat)} aria-label={`${tr("Otwórz")}: ${nameOf(n, tr)}`}>{tr("Otwórz")}</button>}
+      {n.part === "finished" && <button type="button" className="btn-ghost btn-sm" onClick={() => openNotice(open, n)} aria-label={`${tr("Otwórz")}: ${nameOf(n, tr)}`}>{tr("Otwórz")}</button>}
       <NoticeMenu n={n} onSettings={onSettings} />
     </div>
   );

@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The output of these is not shown, and an agent in a terminal is not told that you stopped something. Containers and other computers are not seen. On Linux and Windows nothing changes.
 
 ### Changed
+- Bot run cards on the computer and the phone now show the whole report directly in the conversation — lead, all case groups expanded, and all sections — without a separate "Read the whole report" view or truncated partial output. Opening a run from a notice or the run list scrolls the conversation to that run's card.
 - A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
   - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.

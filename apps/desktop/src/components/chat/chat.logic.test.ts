@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPrefs } from "@/state/prefs";
@@ -24,7 +24,7 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
 
 describe("cards of what happened beside the conversation", () => {
   const user = (at: number, text: string) => ({ role: "user" as const, id: String(at), text, attachments: [], at });
-  const event = (at: number, text: string) => ({ at, card: createElement("b", null, text) });
+  const event = (at: number, text: string) => ({ at, id: `run-${at}`, card: createElement("b", null, text) });
 
   it("stand where they fall in time", () => {
     const s = screen(false);
@@ -41,6 +41,32 @@ describe("cards of what happened beside the conversation", () => {
     s.logic.props.events = [event(5, "karta A")];
     expect(s.html()).toContain("karta A");
     expect((s.view() as unknown as { empty: boolean }).empty).toBe(false);
+  });
+
+  it("brings a requested old run card into the conversation and keeps its place in time", () => {
+    const s = screen(false);
+    s.logic.props.thread.chat.turns = Array.from({ length: 40 }, (_, i) => user((i + 1) * 10, `wiadomość ${i + 1}`));
+    s.logic.props.events = [event(5, "stara karta"), event(155, "nowa karta")];
+    s.logic.props.focusRun = { id: "run-5" };
+    const vals = s.logic.renderVals() as unknown as { turns: { event?: boolean; at: number; card?: ReactNode }[] };
+    const cards = vals.turns.filter((turn) => turn.event);
+    expect(cards.map((turn) => turn.at)).toEqual([5, 155]);
+    expect(vals.turns.findIndex((turn) => turn.at === 5)).toBeLessThan(vals.turns.findIndex((turn) => turn.at === 10));
+    expect(s.html()).toContain("stara karta");
+    expect(s.html()).toContain("nowa karta");
+  });
+
+  it("keeps a requested visible run card once and keeps the rest of the visible window", () => {
+    const s = screen(false);
+    s.logic.props.thread.chat.turns = Array.from({ length: 40 }, (_, i) => user((i + 1) * 10, `wiadomość ${i + 1}`));
+    s.logic.props.events = [event(5, "stara karta"), event(355, "świeża karta")];
+    s.logic.props.focusRun = { id: "run-355" };
+    const vals = s.logic.renderVals() as unknown as { turns: { event?: boolean; user?: boolean; at: number }[] };
+    const cards = vals.turns.filter((turn) => turn.event);
+    expect(cards.map((turn) => turn.at)).toEqual([355]);
+    expect(vals.turns.filter((turn) => turn.user).length).toBeGreaterThan(10);
+    expect(vals.turns.findIndex((turn) => turn.at === 350)).toBeLessThan(vals.turns.findIndex((turn) => turn.at === 355));
+    expect(vals.turns.findIndex((turn) => turn.at === 355)).toBeLessThan(vals.turns.findIndex((turn) => turn.at === 360));
   });
 });
 

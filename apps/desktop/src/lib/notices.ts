@@ -34,6 +34,17 @@ export const openText = (n: Pick<Notice, "chat" | "kind">): string => OPEN_PLACE
 /** Whether it is about something with a voice of its own, which can be muted. */
 export const canMute = (chat: string) => !/^(mockup|flow|disk|guardian|update):/.test(chat);
 
+/** The run named by a bot notice, when its id is `bot:<run id>`; `chat` still names only the bot. */
+export const noticeRunId = (n: Pick<Notice, "id" | "chat">): string | undefined =>
+  n.chat.startsWith("bot:") && n.id.startsWith("bot:run-") ? n.id.slice("bot:".length) : undefined;
+
+/** Opens the conversation of a notice, passing the run id only when it names a bot run. */
+export function openNotice(open: (chat: string, runId?: string) => void, n: Pick<Notice, "id" | "chat">) {
+  const runId = noticeRunId(n);
+  if (runId) open(n.chat, runId);
+  else open(n.chat);
+}
+
 /** A short answer leaves its card after so long. */
 export const SHORT_MS = 8_000;
 /** Below this width of the window one card stays whole, so the message field is not covered. */

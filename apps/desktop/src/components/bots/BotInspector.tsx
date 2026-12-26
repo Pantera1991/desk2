@@ -87,7 +87,7 @@ export interface BotInspectorProps {
   onOpenBrowser: () => void;
   onOpenWorkspace: (path: string) => void;
   onCopyWebhook: (bot: Bot) => Promise<void>;
-  /** Opens the report of a run in the place of the conversation. */
+  /** Scrolls the conversation to the card of a run. */
   onOpenRun: (run: BotRun) => void;
   openRunId?: string;
   tr: (s: string) => string;
