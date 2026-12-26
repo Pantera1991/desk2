@@ -1,28 +1,46 @@
 //! Browser-side injected scripts:
-//! 1. `DETERMINISM_INIT_JS` — freezes Date, Math.random, crypto, CSS animations/caret,
-//!    stubs native dialogs (`alert`/`confirm`/`prompt`/`open`), and provides `settle()`.
-//! 2. `INSPECT_STATE_JS` — computes the text-free structural layout fingerprint (with repeated
-//!    sibling row collapse), discovers deduplicated interactive actions, detects login/server
-//!    error states, and reads Vite CSS dev IDs.
+//! 1. `DETERMINISM_INIT_JS`:
+//!    - Running clock starting from a fixed UTC instant (`FIXED_EPOCH + performance.now()`) via
+//!      `Proxy(Date)` so `Date()` without `new` returns a string and `lodash.debounce`/timers work.
+//!    - Deterministic PRNG (`Math.random`, `crypto.getRandomValues`, `crypto.randomUUID`).
+//!    - 1ms CSS animation/transition durations so `transitionend` / `animationend` still fire.
+//!    - Safe stubs for `alert`/`confirm`/`prompt`/`open`.
+//!    - Storage digest (`storageDigest()`), framework element source lookup (`sourceOf()`),
+//!      compile error overlay detection, and `settle()`.
+//! 2. `INSPECT_STATE_JS`:
+//!    - Structural layout fingerprint without texts/numbers (collapsing repeated sibling rows).
+//!    - Deduplicated interactive actions scoped to topmost modal when a modal is open.
+//!    - Compile-error overlay detection (Vite & Next.js) -> `FrontReason::Code`.
 
 /// Injected via `Page.addScriptToEvaluateOnNewDocument` before any page code runs.
-pub const DETERMINISM_INIT_JS: &str = r#"(() => {
+pub const DETERMINISM_INIT_JS: &str = r##"(() => {
   if (globalThis.__frontEngineInstalled) return;
   globalThis.__frontEngineInstalled = true;
 
-  // --- Deterministic clock (Date only; timers stay real so frameworks hydrate cleanly) ---
+  // --- Running deterministic clock (fixed start + elapsed performance.now()) via Proxy ---
+  // Starts at a fixed instant so timestamps are predictable, keeps ticking so debounce/timers
+  // work, and handles both `new Date(...)` AND `Date()` without `new` (returning a string).
   const FIXED_EPOCH = Date.UTC(2026, 9, 14, 8, 30, 0);
   const RealDate = Date;
-  class FrozenDate extends RealDate {
-    constructor(...args) {
-      if (args.length === 0) super(FIXED_EPOCH);
-      else super(...args);
-    }
-    static now() { return FIXED_EPOCH; }
-  }
-  FrozenDate.UTC = RealDate.UTC;
-  FrozenDate.parse = RealDate.parse;
-  try { globalThis.Date = FrozenDate; } catch {}
+  const realPerfNow = performance.now.bind(performance);
+  const currentMs = () => FIXED_EPOCH + Math.floor(realPerfNow());
+
+  const DateProxy = new Proxy(RealDate, {
+    construct(target, args, newTarget) {
+      if (args.length === 0) {
+        return Reflect.construct(target, [currentMs()], newTarget);
+      }
+      return Reflect.construct(target, args, newTarget);
+    },
+    apply(_target, _thisArg, _args) {
+      return new RealDate(currentMs()).toString();
+    },
+    get(target, prop, receiver) {
+      if (prop === "now") return currentMs;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  try { globalThis.Date = DateProxy; } catch {}
 
   // --- Deterministic PRNG (mulberry32) ---
   let seed = 0x2f6e2b1;
@@ -53,18 +71,18 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
   window.prompt = () => "";
   window.open = () => null;
 
-  // --- Freeze CSS animations, transitions, and blinking text caret ---
+  // --- Near-instant CSS transitions/animations (1ms, NOT 0s!) so transitionend/animationend still fire ---
   const injectStillStyle = () => {
     if (document.getElementById("__front_engine_still_css")) return;
     const style = document.createElement("style");
     style.id = "__front_engine_still_css";
     style.textContent = `
       *, *::before, *::after {
-        animation-duration: 0s !important;
-        animation-delay: 0s !important;
+        animation-duration: 1ms !important;
+        animation-delay: 0ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0s !important;
-        transition-delay: 0s !important;
+        transition-duration: 1ms !important;
+        transition-delay: 0ms !important;
         scroll-behavior: auto !important;
         caret-color: transparent !important;
       }
@@ -79,11 +97,15 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
   window.addEventListener("error", (e) => {
     const msg = String(e.message || e.error || "JS error");
     if (/ResizeObserver loop/i.test(msg)) return;
-    errors.push(`${msg}${e.filename ? ` (${e.filename}:${e.lineno || 0})` : ""}`);
+    errors.push({
+      message: msg,
+      source: e.filename || null,
+      line: e.lineno || null,
+    });
   });
   window.addEventListener("unhandledrejection", (e) => {
     const reason = e.reason ? String(e.reason.message || e.reason) : "unhandled rejection";
-    errors.push(`unhandledrejection: ${reason}`);
+    errors.push({ message: reason, source: null, line: null });
   });
 
   // --- Track in-flight fetch() calls so settle() waits for async API/mock responses ---
@@ -115,16 +137,15 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
   const settle = async (maxMs = 600) => {
     injectStillStyle();
     ensureObserver();
-    const start = performance.now();
-    // Wait briefly for in-flight fetches, visible images & fonts.
-    while (performance.now() - start < Math.min(maxMs, 450)) {
+    const start = realPerfNow();
+    while (realPerfNow() - start < Math.min(maxMs, 450)) {
       const imgsBusy = Array.from(document.images).some((img) => !img.complete && img.offsetWidth > 0);
       const fontsBusy = document.fonts && document.fonts.status === "loading";
       if (inFlightFetches === 0 && !imgsBusy && !fontsBusy) break;
       await sleep(12);
     }
     let stableRounds = 0;
-    while (performance.now() - start < maxMs && stableRounds < 2) {
+    while (realPerfNow() - start < maxMs && stableRounds < 2) {
       const before = mutations;
       await waitFrame();
       await sleep(14);
@@ -132,7 +153,91 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
       else stableRounds = 0;
     }
     await waitFrame();
-    return { settledMs: Math.round(performance.now() - start) };
+    return { settledMs: Math.round(realPerfNow() - start) };
+  };
+
+  // --- Storage digest so cheap-return only happens when storage/cookies didn't mutate ---
+  const storageDigest = () => {
+    try {
+      const dump = (st) => {
+        const keys = [];
+        for (let i = 0; i < st.length; i++) keys.push(st.key(i));
+        keys.sort();
+        return keys.map((k) => `${k}=${st.getItem(k)}`).join("\u0000");
+      };
+      return `L:${dump(localStorage)}\u0001S:${dump(sessionStorage)}\u0001C:${document.cookie || ""}`;
+    } catch {
+      return "";
+    }
+  };
+
+  // --- Extract genuine component source file & line from React / Vue / Svelte dev metadata ---
+  // Returns `{ file, line }` ONLY when framework debug metadata exists; otherwise `null`.
+  const sourceFromElement = (el) => {
+    let cur = el;
+    let steps = 0;
+    while (cur && cur.nodeType === 1 && steps < 8) {
+      steps++;
+      // 1. Svelte (`__svelte_meta.loc`)
+      if (cur.__svelte_meta && cur.__svelte_meta.loc && cur.__svelte_meta.loc.file) {
+        return {
+          file: String(cur.__svelte_meta.loc.file),
+          line: Number(cur.__svelte_meta.loc.line) || null,
+        };
+      }
+      // 2. Vue 3 (`__vueParentComponent.type.__file`)
+      let vcomp = cur.__vueParentComponent;
+      let vDepth = 0;
+      while (vcomp && vDepth < 8) {
+        vDepth++;
+        const vf = vcomp.type && vcomp.type.__file;
+        if (vf) return { file: String(vf), line: null };
+        vcomp = vcomp.parent;
+      }
+      // 3. React 18/19 (`__reactFiber$...` -> `_debugSource` or `_debugStack`)
+      const fiberKey = Object.keys(cur).find(
+        (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
+      );
+      if (fiberKey) {
+        let fiber = cur[fiberKey];
+        let fDepth = 0;
+        while (fiber && fDepth < 12) {
+          fDepth++;
+          if (fiber._debugSource && fiber._debugSource.fileName) {
+            return {
+              file: String(fiber._debugSource.fileName),
+              line: Number(fiber._debugSource.lineNumber) || null,
+            };
+          }
+          const stack =
+            typeof fiber._debugStack === "string"
+              ? fiber._debugStack
+              : fiber._debugStack && typeof fiber._debugStack.stack === "string"
+                ? fiber._debugStack.stack
+                : null;
+          if (stack) {
+            const m = stack.match(/(?:https?:\/\/[^/\s)]+\/|file:\/\/)([^\s:?)]+\.(?:tsx|jsx|ts|js|vue|svelte))(?:\?[^:)]*)?:(\d+)/);
+            if (m && !m[1].includes("node_modules")) {
+              return { file: m[1], line: Number(m[2]) || null };
+            }
+          }
+          fiber = fiber.return;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  };
+
+  const sourceOf = (selector) => {
+    if (!selector) return null;
+    try {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      return sourceFromElement(el);
+    } catch {
+      return null;
+    }
   };
 
   // --- Long-text stress helper (for static/client-only apps in `long` data mode) ---
@@ -149,7 +254,7 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") continue;
       const text = (node.nodeValue || "").trim();
       if (text.length >= 4 && text.length <= 60) {
-        node.nodeValue = `${text} — BardzoDługiTekstTestowyBezSpacjiSprawdzającyPrzepełnienie`;
+        node.nodeValue = `${text} — VeryLongSyntheticOverflowCheckTokenWithoutSpacesToStressLayoutWrapping`;
         count++;
       }
     }
@@ -159,16 +264,43 @@ pub const DETERMINISM_INIT_JS: &str = r#"(() => {
     settle,
     errors,
     takeErrors: () => errors.splice(0, errors.length),
+    storageDigest,
+    sourceOf,
+    sourceFromElement,
     applyLongTextStress,
   };
-})();"#;
+})();"##;
+
+/// Detect Vite or Next.js compile-error overlay in the current document.
+pub const DETECT_COMPILE_ERROR_JS: &str = r##"(() => {
+  // 1. Vite error overlay (`<vite-error-overlay>` custom element with shadow DOM)
+  const viteOverlay = document.querySelector("vite-error-overlay");
+  if (viteOverlay) {
+    const text = (viteOverlay.shadowRoot ? viteOverlay.shadowRoot.textContent : viteOverlay.textContent) || "Vite compile error";
+    return text.trim().slice(0, 1200);
+  }
+  // 2. Next.js compile/build error overlay inside `<nextjs-portal>` shadow DOM or error page
+  const nextPortal = document.querySelector("nextjs-portal");
+  if (nextPortal && nextPortal.shadowRoot) {
+    const txt = (nextPortal.shadowRoot.textContent || "").trim();
+    if (/Failed to compile|Build Error|Module not found|SyntaxError|Parsing ecmascript source code/i.test(txt)) {
+      return txt.slice(0, 1200);
+    }
+  }
+  const bodyTxt = (document.body?.innerText || "").slice(0, 1200);
+  if (/^\s*(Failed to compile|Build Error|\[plugin:vite:|Internal server error:)/im.test(bodyTxt)) {
+    return bodyTxt.trim();
+  }
+  return null;
+})()"##;
 
 /// Evaluates inside the current page to produce:
 /// - `skeleton`: layout fingerprint without texts/numbers, collapsing repeated sibling rows to 1
 /// - `routeKey`: normalized URL path/hash with numeric/UUID segments replaced by `:id`
-/// - `screen`: human-readable screen title
+/// - `screen`: human-readable screen heading or route address (in the project's own words)
 /// - `loginDetected`: whether this view looks like an auth/login wall
 /// - `serverError`: whether this view shows a 500/SSR error screen
+/// - `compileError`: Vite/Next compile error overlay text if present
 /// - `viteCss`: list of Vite `<style data-vite-dev-id>` paths
 /// - `actions`: deduplicated visible interactive targets with human-readable labels & selectors
 pub const INSPECT_STATE_JS: &str = r##"(() => {
@@ -194,7 +326,7 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   const isVisible = (el) => {
     if (!el || el.nodeType !== 1) return false;
     const tag = el.tagName;
-    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "HEAD" || tag === "NEXTJS-PORTAL" || tag === "NEXT-ROUTE-ANNOUNCER") return false;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "META" || tag === "LINK" || tag === "HEAD" || tag === "NEXTJS-PORTAL" || tag === "NEXT-ROUTE-ANNOUNCER" || tag === "VITE-ERROR-OVERLAY") return false;
     const style = getComputedStyle(el);
     if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") <= 0.01) return false;
     const r = el.getBoundingClientRect();
@@ -213,7 +345,6 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       if (v !== null && v !== "" && v !== "false") stateFlags.push(`${attr}=${v}`);
     }
     if (el.disabled) stateFlags.push("disabled");
-    // Quantize coarse layout slot (128px buckets) for landmark/dialog containers only, ignoring text/numbers.
     let box = "";
     if (depth <= 3 || role === "dialog" || tag === "dialog" || tag === "nav" || tag === "main" || tag === "aside" || tag === "form") {
       const r = el.getBoundingClientRect();
@@ -229,7 +360,6 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       if (s) childSigs.push(s);
     }
 
-    // Collapse repeated identical sibling structures (e.g. table rows, list items, product cards) to 1!
     const collapsed = [];
     for (let i = 0; i < childSigs.length; i++) {
       const cur = childSigs[i];
@@ -253,17 +383,34 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   const routeKey = normalizeRoute();
   const screen = h1Text || titleText || routeKey || "/";
 
-  // Heuristic detection of login gates and SSR server errors.
   const hasPasswordInput = Array.from(document.querySelectorAll("input[type='password']")).some(isVisible);
   const routeLooksLogin = /\/(login|signin|sign-in|auth|logowanie)\b/i.test(routeKey);
   const loginDetected = hasPasswordInput || routeLooksLogin;
 
-  const bodyTextSample = (body?.innerText || "").slice(0, 800);
+  const bodyTextSample = (body?.innerText || "").slice(0, 1000);
   const serverError =
     /\b(500\s*Internal Server Error|Application error: a server-side exception|__next_error__|Unhandled Runtime Error)\b/i.test(bodyTextSample)
     || Boolean(document.querySelector(".next-error-h1"));
 
-  // Build unique CSS selector for reliable replay.
+  // Compile error overlay check (Vite / Next.js)
+  let compileError = null;
+  const viteOverlay = document.querySelector("vite-error-overlay");
+  if (viteOverlay) {
+    const txt = (viteOverlay.shadowRoot ? viteOverlay.shadowRoot.textContent : viteOverlay.textContent) || "Vite compile error";
+    compileError = txt.trim().slice(0, 1200);
+  } else {
+    const nextPortal = document.querySelector("nextjs-portal");
+    if (nextPortal && nextPortal.shadowRoot) {
+      const txt = (nextPortal.shadowRoot.textContent || "").trim();
+      if (/Failed to compile|Build Error|Module not found|SyntaxError|Parsing ecmascript source code/i.test(txt)) {
+        compileError = txt.slice(0, 1200);
+      }
+    }
+  }
+  if (!compileError && /^\s*(Failed to compile|Build Error|\[plugin:vite:|Internal server error:)/im.test(bodyTextSample)) {
+    compileError = bodyTextSample.trim();
+  }
+
   const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : s.replace(/([^\w-])/g, "\\$1"));
   const selectorFor = (el) => {
     if (el.id) return `#${cssEscape(el.id)}`;
@@ -302,7 +449,6 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
   };
 
   const slotKeyFor = (el) => {
-    // Structural path ignoring sibling index of repeated list/table containers so 20 rows collapse to 1 action!
     const parts = [];
     let cur = el;
     while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 6) {
@@ -334,8 +480,6 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
 
   const seenSlots = new Set();
   const actions = [];
-  // If a modal dialog is open, only interact with controls inside the topmost visible modal
-  // (never click elements obscured behind the modal backdrop).
   const dialogs = Array.from(document.querySelectorAll("dialog[open], [role='dialog'], [aria-modal='true']")).filter(isVisible);
   const scopeRoot = dialogs.length > 0 ? dialogs[dialogs.length - 1] : document;
   const rawEls = Array.from(scopeRoot.querySelectorAll(interactiveSelector));
@@ -356,7 +500,6 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     }
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) continue;
-    // Skip elements completely outside reasonable scroll area.
     if (r.bottom < -50 || r.right < -50 || r.top > 4000) continue;
 
     const slot = slotKeyFor(el);
@@ -369,11 +512,9 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       selector: selectorFor(el),
       slot,
       isLink: el.tagName === "A",
-      href: el.tagName === "A" ? el.getAttribute("href") : null,
     });
   }
 
-  // Also detect up to 2 visible text/search inputs inside active scope for form exploration.
   const inputs = Array.from(scopeRoot.querySelectorAll("input[type='text'], input[type='search'], input:not([type]), textarea"));
   let addedInputs = 0;
   for (const el of inputs) {
@@ -387,12 +528,10 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
       value: "test",
       slot: slotKeyFor(el),
       isLink: false,
-      href: null,
     });
     addedInputs++;
   }
 
-  // Collect Vite dev CSS ids (`<style data-vite-dev-id="...">`).
   const viteCss = Array.from(document.querySelectorAll("style[data-vite-dev-id]"))
     .map((s) => s.getAttribute("data-vite-dev-id"))
     .filter(Boolean);
@@ -404,6 +543,7 @@ pub const INSPECT_STATE_JS: &str = r##"(() => {
     screen,
     loginDetected,
     serverError,
+    compileError,
     viteCss,
     actions,
   };
@@ -467,7 +607,6 @@ pub fn perform_action_js(act: &str, selector: &str, label: &str, value: Option<&
     return {{ ok: true }};
   }}
 
-  // Click action
   el.click();
   if (document.activeElement && document.activeElement !== document.body && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {{
     try {{ document.activeElement.blur(); }} catch {{}}

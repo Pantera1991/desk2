@@ -3,7 +3,7 @@ use front_check::discover::discover_fronts;
 use front_check::fuzz::{FuzzConfig, plan_fuzz_stub};
 use front_check::map::{MapOptions, map_project};
 use front_check::resources::CancelToken;
-use front_check::types::FrontMap;
+use front_check::types::{FrontMap, FrontPhase, load_snapshot};
 use front_check::variants::{VariantPreset, build_variants};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -47,6 +47,22 @@ async fn main() -> ExitCode {
         }
         "map" => run_map_cmd(&args[1..], cancel).await,
         "check" => run_check_cmd(&args[1..], cancel).await,
+        "snapshot" => {
+            let map_file = args
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(".front-check/map.json"));
+            match load_snapshot(&map_file) {
+                Ok(snap) => {
+                    println!("{}", serde_json::to_string_pretty(&snap).unwrap_or_default());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("front-check snapshot failed: {e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         "fuzz" => run_fuzz_cmd(&args[1..]),
         other => {
             eprintln!("Unknown command `{other}`. Run `front-check --help`.");
@@ -71,8 +87,16 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                 opts.front_dir = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--config" if i + 1 < args.len() => {
+                opts.config_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
             "--out" if i + 1 < args.len() => {
                 out_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--shots" if i + 1 < args.len() => {
+                opts.save_screenshots_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--max-states" if i + 1 < args.len() => {
@@ -141,7 +165,11 @@ async fn run_map_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                 t.probe_ms,
             );
             println!("Map saved to {}", map_file.display());
-            ExitCode::SUCCESS
+            if outcome.run.phase == FrontPhase::Failed {
+                ExitCode::from(2)
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Err(e) => {
             eprintln!("front-check map failed: {e}");
@@ -166,6 +194,10 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
         match args[i].as_str() {
             "--map" if i + 1 < args.len() => {
                 map_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--config" if i + 1 < args.len() => {
+                opts.config_path = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             "--changed" if i + 1 < args.len() => {
@@ -239,7 +271,10 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
     let text = match std::fs::read_to_string(&map_file) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("Cannot read map {}: {e} (run `front-check map` first)", map_file.display());
+            eprintln!(
+                "Cannot read map {}: {e} (run `front-check map` first)",
+                map_file.display()
+            );
             return ExitCode::from(2);
         }
     };
@@ -254,6 +289,7 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
 
     let mut session = match WarmSession::start(
         map.project.clone(),
+        opts.config_path.as_deref(),
         opts.server_timeout,
         opts.concurrency,
     )
@@ -267,29 +303,34 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
     };
 
     println!(
-        "Warm session ready (copy {}ms, server {}ms, chrome {}ms, {} page(s))",
+        "Warm session ready (copy {}ms, server {}ms, chrome {}ms, {} page(s), sandbox: {:?})",
         session.copy_ms,
         session.server_start_ms,
         session.browser_start_ms,
-        session.pages.len()
+        session.pages.len(),
+        session.server.sandbox.kind,
     );
 
     let mut last_changed = 0usize;
     let mut last_problems = 0usize;
+    let mut last_failed = false;
     for pass in 1..=repeat {
         match session.check(&mut map, &opts, None).await {
             Ok(outcome) => {
                 let t = &outcome.timing;
                 last_changed = t.views_changed;
-                last_problems = outcome.problems.len();
+                last_problems = outcome.run.problems;
+                last_failed = outcome.run.phase == FrontPhase::Failed;
                 println!(
-                    "Pass {pass}/{repeat}: checked {}/{} states ({} views), {} changed, {} shots, {} problems in {} ms (impact {}ms, replay {}ms, snap {}ms, shot {}ms, probe {}ms)",
+                    "Pass {pass}/{repeat}: phase={:?} reason={:?} checked {}/{} states ({} views), {} changed, {} shots, {} open problems in {} ms (impact {}ms, replay {}ms, snap {}ms, shot {}ms, probe {}ms)",
+                    outcome.run.phase,
+                    outcome.run.reason,
                     t.states_selected,
                     t.states_total,
                     t.views_checked,
                     t.views_changed,
                     t.screenshots_taken,
-                    outcome.problems.len(),
+                    outcome.run.problems,
                     t.total_ms,
                     t.impact_ms,
                     t.replay_ms,
@@ -301,7 +342,13 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
                     println!("  [changed] {} (state={})", v.id, v.state);
                 }
                 for p in &outcome.problems {
-                    println!("  [{}] {} ({}) — {} view(s)", p.kind, p.title, p.why, p.places.len());
+                    println!(
+                        "  [{:?}/{:?}] {} — {} view(s)",
+                        p.status,
+                        p.kind,
+                        p.title.en,
+                        p.places.len()
+                    );
                 }
             }
             Err(e) => {
@@ -312,14 +359,14 @@ async fn run_check_cmd(args: &[String], cancel: CancelToken) -> ExitCode {
         }
     }
 
-    if opts.update_baseline
-        && let Ok(json) = serde_json::to_string_pretty(&map)
-    {
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
         let _ = std::fs::write(&map_file, json);
     }
 
     session.close().await;
-    if last_changed > 0 || last_problems > 0 {
+    if last_failed {
+        ExitCode::from(2)
+    } else if last_changed > 0 || last_problems > 0 {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
@@ -357,8 +404,9 @@ fn print_help() {
          \n\
          Usage:\n\
          \x20 front-check discover <dir>\n\
-         \x20 front-check map <dir> [--front <subdir>] [--out <map.json>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
-         \x20 front-check check <dir> [--map <map.json>] [--changed f1,f2] [--all] [--variants single|usual|full|data] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]\n\
+         \x20 front-check map <dir> [--front <subdir>] [--config <file>] [--out <map.json>] [--shots <dir>] [--max-states N] [--max-depth N] [--timeout S] [--probe <js>]\n\
+         \x20 front-check check <dir> [--map <map.json>] [--config <file>] [--changed f1,f2] [--all] [--variants single|usual|full|data] [--repeat N] [--pages N] [--force-shots] [--update-baseline] [--probe <js>] [--shots <dir>]\n\
+         \x20 front-check snapshot <map.json>\n\
          \x20 front-check fuzz <dir> [--seed N] [--duration S]"
     );
 }

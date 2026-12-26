@@ -3,8 +3,9 @@
 //! - Item 4: Headless Chrome with dead proxy + bypass list + `Network.setBypassServiceWorker`
 //!   blocks `fetch`, `WebSocket`, and Service Worker requests to any other localhost port.
 
-use front_check::cdp::{CdpBrowser, MockConfig};
+use front_check::cdp::CdpBrowser;
 use front_check::chrome::HeadlessChrome;
+use front_check::config::FrontConfig;
 use front_check::discover::discover_fronts;
 use front_check::launch::RunningServer;
 use front_check::sandbox::{SandboxKind, create_temp_dir};
@@ -120,7 +121,7 @@ window.__probe = (async () => {{
     let page = cdp
         .new_page(
             server.port,
-            Arc::new(MockConfig::default()),
+            Arc::new(FrontConfig::default()),
             Arc::new(RwLock::new(FrontDataMode::Normal)),
         )
         .await

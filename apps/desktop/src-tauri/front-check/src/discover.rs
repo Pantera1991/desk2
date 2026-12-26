@@ -185,7 +185,7 @@ fn inspect_front(root: &Path, dir: &Path, rel: &str) -> Option<FrontProject> {
         let detected_start = detect_start_command(root, dir, pkg_json)?;
         (detected_label, detected_start)
     } else if has_index_html {
-        ("Statyczny HTML".to_string(), "builtin:static".to_string())
+        ("HTML".to_string(), "builtin:static".to_string())
     } else {
         return None;
     };
@@ -256,10 +256,10 @@ fn detect_framework_label(pkg: &Value, dir: &Path) -> Option<String> {
     let has_svelte = has("svelte");
 
     if has_next {
-        return Some("Next.js (SSR)".into());
+        return Some("Next.js".into());
     }
     if has_nuxt {
-        return Some("Nuxt (Vue SSR)".into());
+        return Some("Nuxt".into());
     }
     if has_sveltekit {
         return Some("SvelteKit".into());
@@ -275,13 +275,13 @@ fn detect_framework_label(pkg: &Value, dir: &Path) -> Option<String> {
     }
     if has_vite {
         if has_react {
-            return Some("React i Vite".into());
+            return Some("React + Vite".into());
         }
         if has_vue {
-            return Some("Vue i Vite".into());
+            return Some("Vue + Vite".into());
         }
         if has_svelte {
-            return Some("Svelte i Vite".into());
+            return Some("Svelte + Vite".into());
         }
         return Some("Vite".into());
     }
@@ -289,7 +289,7 @@ fn detect_framework_label(pkg: &Value, dir: &Path) -> Option<String> {
         return Some("React (CRA)".into());
     }
     if dir.join("index.html").is_file() {
-        return Some("Statyczny HTML".into());
+        return Some("HTML".into());
     }
     None
 }
@@ -713,7 +713,7 @@ mod tests {
         fs::write(dir.path().join("about.html"), "<html><body>About</body></html>").unwrap();
         let fronts = discover_fronts(dir.path()).unwrap();
         assert_eq!(fronts.len(), 1);
-        assert_eq!(fronts[0].label, "Statyczny HTML");
+        assert_eq!(fronts[0].label, "HTML");
         assert_eq!(fronts[0].start, "builtin:static");
         assert_eq!(fronts[0].screens, 2);
     }
@@ -758,12 +758,12 @@ mod tests {
         let fronts = discover_fronts(dir.path()).unwrap();
         assert_eq!(fronts.len(), 2);
         let site = fronts.iter().find(|f| f.dir == "apps/site").unwrap();
-        assert_eq!(site.label, "Next.js (SSR)");
+        assert_eq!(site.label, "Next.js");
         assert_eq!(site.start, "pnpm dev");
         assert_eq!(site.screens, 2);
 
         let react_front = fronts.iter().find(|f| f.dir == "apps/web").unwrap();
-        assert_eq!(react_front.label, "React i Vite");
+        assert_eq!(react_front.label, "React + Vite");
         assert_eq!(react_front.start, "pnpm dev");
         assert_eq!(react_front.screens, 3); // /, /cart, /settings
     }

@@ -171,7 +171,7 @@ mod tests {
         FrontProject {
             root: "/repo".into(),
             dir: "".into(),
-            label: "React i Vite".into(),
+            label: "React + Vite".into(),
             start: "pnpm dev".into(),
             screens: 4,
             sizes: vec![FrontSize::Desktop, FrontSize::Phone],

@@ -175,6 +175,23 @@ impl CoverageCollector {
             Path::new(&self.project_root).join(&self.front_dir)
         };
         let trimmed = pathname.trim_matches('/');
+        if trimmed.is_empty() {
+            if front_abs.join("index.html").is_file() {
+                out.push(self.prefix_front_dir("index.html"));
+            }
+        } else if trimmed.ends_with(".html") {
+            if front_abs.join(trimmed).is_file() {
+                out.push(self.prefix_front_dir(trimmed));
+            }
+        } else {
+            let html_direct = format!("{trimmed}.html");
+            let html_index = format!("{trimmed}/index.html");
+            if front_abs.join(&html_direct).is_file() {
+                out.push(self.prefix_front_dir(&html_direct));
+            } else if front_abs.join(&html_index).is_file() {
+                out.push(self.prefix_front_dir(&html_index));
+            }
+        }
         for app_prefix in ["app", "src/app"] {
             let route_dir = if trimmed.is_empty() {
                 front_abs.join(app_prefix)

@@ -1,14 +1,15 @@
-//! Persistent multiplexed CDP connection over a single browser WebSocket,
-//! supporting multiple flattened page sessions plus CDP `Fetch` network isolation
-//! and deterministic mock/data-mode interception.
+//! Persistent multiplexed CDP connection over a single browser WebSocket:
+//! - Each page tab owns its own isolated `BrowserContext` (`Target.createBrowserContext`) so
+//!   concurrent tabs never share `localStorage`, `sessionStorage`, or cookies.
+//! - Provides `clear_browser_state(origin)` to reset storage/cookies before replaying any path.
+//! - Enforces CDP `Fetch` interception + `Network.setBypassServiceWorker` using `FrontConfig`.
 
+use crate::config::FrontConfig;
 use crate::types::FrontDataMode;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -20,6 +21,22 @@ pub struct CdpEvent {
     pub session_id: Option<String>,
     pub method: String,
     pub params: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct FailedRequest {
+    pub url: String,
+    pub method: String,
+    pub status: Option<u16>,
+    pub error: Option<String>,
+    pub resource_type: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct JsRuntimeError {
+    pub message: String,
+    pub source: Option<String>,
+    pub line: Option<u32>,
 }
 
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
@@ -49,7 +66,6 @@ impl CdpBrowser {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let event_routes: EventRouter = Arc::new(Mutex::new(HashMap::new()));
 
-        // Writer loop.
         tokio::spawn(async move {
             while let Some(msg) = rx.recv().await {
                 if sink.send(Message::text(msg)).await.is_err() {
@@ -59,7 +75,6 @@ impl CdpBrowser {
             let _ = sink.close().await;
         });
 
-        // Reader loop.
         let pending_r = pending.clone();
         let routes_r = event_routes.clone();
         tokio::spawn(async move {
@@ -100,7 +115,6 @@ impl CdpBrowser {
                     }
                 }
             }
-            // Fail any remaining waiters on disconnect.
             let mut map = pending_r.lock().await;
             for (_, waiter) in map.drain() {
                 let _ = waiter.send(Err("DevTools connection closed".into()));
@@ -145,23 +159,45 @@ impl CdpBrowser {
             Ok(Err(_)) => Err(format!("CDP channel dropped for {method}")),
             Err(_) => {
                 self.pending.lock().await.remove(&id);
-                Err(format!("CDP timeout ({}ms) calling {method}", timeout.as_millis()))
+                Err(format!(
+                    "CDP timeout ({}ms) calling {method}",
+                    timeout.as_millis()
+                ))
             }
         }
     }
 
-    /// Create a new page tab and attach a flattened CDP session with network isolation.
+    /// Create a new page tab inside its own dedicated incognito `BrowserContext` so tabs
+    /// never share cookies or `localStorage`, attach a flattened CDP session, bypass Service
+    /// Workers, and enable CDP Fetch network isolation.
     pub async fn new_page(
         &self,
         allowed_port: u16,
-        mocks: Arc<MockConfig>,
+        config: Arc<FrontConfig>,
         data_mode: Arc<RwLock<FrontDataMode>>,
     ) -> Result<CdpPage, String> {
+        let ctx_res = self
+            .call(
+                None,
+                "Target.createBrowserContext",
+                json!({ "disposeOnDetach": true }),
+                Duration::from_secs(5),
+            )
+            .await?;
+        let browser_context_id = ctx_res
+            .get("browserContextId")
+            .and_then(Value::as_str)
+            .ok_or("Target.createBrowserContext missing browserContextId")?
+            .to_string();
+
         let created = self
             .call(
                 None,
                 "Target.createTarget",
-                json!({ "url": "about:blank" }),
+                json!({
+                    "url": "about:blank",
+                    "browserContextId": browser_context_id,
+                }),
                 Duration::from_secs(5),
             )
             .await?;
@@ -195,6 +231,7 @@ impl CdpBrowser {
         let scripts = Arc::new(Mutex::new(HashMap::<String, ScriptInfo>::new()));
         let stylesheets = Arc::new(Mutex::new(HashMap::<String, String>::new()));
         let in_flight = Arc::new(Mutex::new(HashMap::<String, Instant>::new()));
+        let req_meta = Arc::new(Mutex::new(HashMap::<String, (String, String, Option<String>)>::new()));
 
         let browser_bg = self.clone();
         let sid_bg = session_id.clone();
@@ -202,15 +239,10 @@ impl CdpBrowser {
         let scripts_bg = scripts.clone();
         let styles_bg = stylesheets.clone();
         let in_flight_bg = in_flight.clone();
-        let mocks_bg = mocks.clone();
+        let req_meta_bg = req_meta.clone();
+        let config_bg = config.clone();
         let data_mode_bg = data_mode.clone();
 
-        // Background event handler for this page session:
-        // - Intercepts every network request via `Fetch.requestPaused`
-        // - Tracks in-flight network requests (`Network.requestWillBeSent` / `loadingFinished` / `loadingFailed`)
-        //   so `wait_network_idle()` waits for lazy ES module chunks (`React.lazy`, Vue `defineAsyncComponent`, etc.)
-        // - Tracks parsed scripts (`Debugger.scriptParsed`) and stylesheets (`CSS.styleSheetAdded`)
-        // - Records console/page errors
         let bg_task = tokio::spawn(async move {
             while let Some(evt) = evt_rx.recv().await {
                 match evt.method.as_str() {
@@ -218,7 +250,7 @@ impl CdpBrowser {
                         let browser_c = browser_bg.clone();
                         let sid_c = sid_bg.clone();
                         let params_c = evt.params;
-                        let mocks_c = mocks_bg.clone();
+                        let config_c = config_bg.clone();
                         let mode_c = *data_mode_bg.read().await;
                         let stats_c = stats_bg.clone();
                         let in_flight_c = in_flight_bg.clone();
@@ -232,7 +264,7 @@ impl CdpBrowser {
                                 &sid_c,
                                 &params_c,
                                 allowed_port,
-                                &mocks_c,
+                                &config_c,
                                 mode_c,
                                 &stats_c,
                             )
@@ -244,30 +276,95 @@ impl CdpBrowser {
                     }
                     "Network.requestWillBeSent" => {
                         if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str) {
-                            let rtype = evt.params.get("type").and_then(Value::as_str).unwrap_or("");
-                            // Ignore long-lived EventSource/WebSocket (e.g. Vite HMR socket) and blocked external pings.
+                            let rtype = evt
+                                .params
+                                .get("type")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
                             let req_url = evt
                                 .params
                                 .pointer("/request/url")
                                 .and_then(Value::as_str)
-                                .unwrap_or("");
-                            if !matches!(rtype, "WebSocket" | "EventSource")
-                                && is_local_project_url(req_url, allowed_port)
+                                .unwrap_or("")
+                                .to_string();
+                            let method = evt
+                                .params
+                                .pointer("/request/method")
+                                .and_then(Value::as_str)
+                                .unwrap_or("GET")
+                                .to_string();
+                            req_meta_bg
+                                .lock()
+                                .await
+                                .insert(rid.to_string(), (req_url.clone(), method, rtype.clone()));
+                            if !matches!(rtype.as_deref(), Some("WebSocket") | Some("EventSource"))
+                                && is_local_project_url(&req_url, allowed_port)
                             {
-                                in_flight_bg.lock().await.insert(rid.to_string(), Instant::now());
+                                in_flight_bg
+                                    .lock()
+                                    .await
+                                    .insert(rid.to_string(), Instant::now());
                             }
                         }
                     }
-                    "Network.loadingFinished" | "Network.loadingFailed" | "Network.requestServedFromCache" => {
+                    "Network.responseReceived" => {
+                        if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str)
+                            && let Some(status) = evt
+                                .params
+                                .pointer("/response/status")
+                                .and_then(Value::as_u64)
+                            && status >= 400
+                        {
+                            let meta = req_meta_bg.lock().await.get(rid).cloned();
+                            if let Some((url, method, rtype)) = meta
+                                && is_local_project_url(&url, allowed_port)
+                            {
+                                stats_bg.lock().await.failed_requests.push(FailedRequest {
+                                    url,
+                                    method,
+                                    status: Some(status as u16),
+                                    error: None,
+                                    resource_type: rtype,
+                                });
+                            }
+                        }
+                    }
+                    "Network.loadingFinished" | "Network.requestServedFromCache" => {
                         if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str) {
                             in_flight_bg.lock().await.remove(rid);
+                            req_meta_bg.lock().await.remove(rid);
+                        }
+                    }
+                    "Network.loadingFailed" => {
+                        if let Some(rid) = evt.params.get("requestId").and_then(Value::as_str) {
+                            in_flight_bg.lock().await.remove(rid);
+                            let meta = req_meta_bg.lock().await.remove(rid);
+                            let err_text = evt
+                                .params
+                                .get("errorText")
+                                .and_then(Value::as_str)
+                                .unwrap_or("net::ERR_FAILED")
+                                .to_string();
+                            if let Some((url, method, rtype)) = meta
+                                && is_local_project_url(&url, allowed_port)
+                                && !err_text.contains("ERR_BLOCKED_BY_CLIENT")
+                            {
+                                stats_bg.lock().await.failed_requests.push(FailedRequest {
+                                    url,
+                                    method,
+                                    status: None,
+                                    error: Some(err_text),
+                                    resource_type: rtype,
+                                });
+                            }
                         }
                     }
                     "Page.frameStartedLoading" => {
                         in_flight_bg.lock().await.clear();
                     }
                     "Debugger.scriptParsed" => {
-                        if let Some(script_id) = evt.params.get("scriptId").and_then(Value::as_str) {
+                        if let Some(script_id) = evt.params.get("scriptId").and_then(Value::as_str)
+                        {
                             let url = evt
                                 .params
                                 .get("url")
@@ -312,11 +409,22 @@ impl CdpBrowser {
                             .or_else(|| evt.params.pointer("/exceptionDetails/text"))
                             .and_then(Value::as_str)
                             .unwrap_or("Uncaught JS exception");
-                        stats_bg
-                            .lock()
-                            .await
-                            .js_errors
-                            .push(desc.lines().next().unwrap_or(desc).to_string());
+                        let source = evt
+                            .params
+                            .pointer("/exceptionDetails/url")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        let line = evt
+                            .params
+                            .pointer("/exceptionDetails/lineNumber")
+                            .and_then(Value::as_u64)
+                            .map(|n| (n + 1) as u32);
+                        stats_bg.lock().await.js_errors.push(JsRuntimeError {
+                            message: desc.lines().next().unwrap_or(desc).to_string(),
+                            source,
+                            line,
+                        });
                     }
                     _ => {}
                 }
@@ -325,6 +433,7 @@ impl CdpBrowser {
 
         let page = CdpPage {
             browser: self.clone(),
+            browser_context_id,
             target_id,
             session_id,
             stats,
@@ -335,11 +444,14 @@ impl CdpBrowser {
             bg_task,
         };
 
-        // Enable core CDP domains + Network tracking + bypass Service Workers + Fetch interception.
-        page.call("Page.enable", json!({}), Duration::from_secs(4)).await?;
-        page.call("Runtime.enable", json!({}), Duration::from_secs(4)).await?;
-        page.call("DOM.enable", json!({}), Duration::from_secs(4)).await?;
-        page.call("Network.enable", json!({}), Duration::from_secs(4)).await?;
+        page.call("Page.enable", json!({}), Duration::from_secs(4))
+            .await?;
+        page.call("Runtime.enable", json!({}), Duration::from_secs(4))
+            .await?;
+        page.call("DOM.enable", json!({}), Duration::from_secs(4))
+            .await?;
+        page.call("Network.enable", json!({}), Duration::from_secs(4))
+            .await?;
         page.call(
             "Network.setBypassServiceWorker",
             json!({ "bypass": true }),
@@ -373,13 +485,14 @@ pub struct ScriptInfo {
 pub struct PageNetStats {
     pub blocked_external: Vec<String>,
     pub mocked_requests: Vec<String>,
-    pub failed_requests: Vec<String>,
-    pub js_errors: Vec<String>,
+    pub failed_requests: Vec<FailedRequest>,
+    pub js_errors: Vec<JsRuntimeError>,
 }
 
-/// One browser tab attached via a flattened CDP session on the shared `CdpBrowser`.
+/// One browser tab inside its own dedicated `BrowserContext`, attached via a flattened CDP session.
 pub struct CdpPage {
     pub browser: CdpBrowser,
+    pub browser_context_id: String,
     pub target_id: String,
     pub session_id: String,
     pub stats: Arc<Mutex<PageNetStats>>,
@@ -418,6 +531,28 @@ impl CdpPage {
     pub async fn clear_in_flight(&self) {
         self.in_flight.lock().await.clear();
     }
+
+    /// Clear cookies and web storage (`localStorage`, `sessionStorage`, IndexedDB, CacheStorage)
+    /// for `origin` before replaying a path from step 0 so no prior state leaks across paths.
+    pub async fn clear_browser_state(&self, origin: &str) {
+        let _ = self
+            .call("Network.clearBrowserCookies", json!({}), Duration::from_secs(2))
+            .await;
+        let _ = self
+            .call(
+                "Storage.clearDataForOrigin",
+                json!({ "origin": origin, "storageTypes": "all" }),
+                Duration::from_secs(2),
+            )
+            .await;
+        let _ = self
+            .eval_json(
+                "try { localStorage.clear(); sessionStorage.clear(); } catch {}",
+                Duration::from_secs(1),
+            )
+            .await;
+    }
+
     pub async fn call(
         &self,
         method: &str,
@@ -449,10 +584,7 @@ impl CdpPage {
                 .unwrap_or("JS evaluation exception");
             return Err(msg.to_string());
         }
-        Ok(res
-            .pointer("/result/value")
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(res.pointer("/result/value").cloned().unwrap_or(Value::Null))
     }
 
     pub async fn add_init_script(&self, source: &str) -> Result<(), String> {
@@ -490,61 +622,15 @@ impl CdpPage {
                 Duration::from_secs(2),
             )
             .await;
-    }
-}
-
-/// Optional mock definition file (`front-check.mocks.json`) in project root.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MockConfig {
-    #[serde(default)]
-    pub rules: Vec<MockRule>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MockRule {
-    /// Substring or glob-like prefix matched against request URL (e.g. `"/api/items"` or `"https://api.example.com"`).
-    pub match_url: String,
-    #[serde(default)]
-    pub method: Option<String>,
-    #[serde(default = "default_status")]
-    pub status: u16,
-    #[serde(default = "default_content_type")]
-    pub content_type: String,
-    #[serde(default)]
-    pub body: Value,
-}
-
-fn default_status() -> u16 {
-    200
-}
-
-fn default_content_type() -> String {
-    "application/json; charset=utf-8".into()
-}
-
-impl MockConfig {
-    pub fn load_for_project(project_root: &Path) -> Self {
-        for name in ["front-check.mocks.json", ".front-check.mocks.json"] {
-            let p = project_root.join(name);
-            if let Ok(text) = std::fs::read_to_string(&p)
-                && let Ok(cfg) = serde_json::from_str::<Self>(&text)
-            {
-                return cfg;
-            }
-        }
-        Self::default()
-    }
-
-    pub fn find_match(&self, url: &str, method: &str) -> Option<&MockRule> {
-        self.rules.iter().find(|r| {
-            let method_ok = r
-                .method
-                .as_deref()
-                .is_none_or(|m| m.eq_ignore_ascii_case(method));
-            method_ok && url.contains(&r.match_url)
-        })
+        let _ = self
+            .browser
+            .call(
+                None,
+                "Target.disposeBrowserContext",
+                json!({ "browserContextId": self.browser_context_id }),
+                Duration::from_secs(2),
+            )
+            .await;
     }
 }
 
@@ -575,7 +661,7 @@ async fn handle_fetch_paused(
     session_id: &str,
     params: &Value,
     allowed_port: u16,
-    mocks: &MockConfig,
+    config: &FrontConfig,
     data_mode: FrontDataMode,
     stats: &Arc<Mutex<PageNetStats>>,
 ) -> bool {
@@ -590,9 +676,13 @@ async fn handle_fetch_paused(
         .pointer("/request/method")
         .and_then(Value::as_str)
         .unwrap_or("GET");
+    let resource_type = params
+        .get("resourceType")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
     // 1. Explicit mock rule always takes precedence (safe even for external URLs or mutations).
-    if let Some(rule) = mocks.find_match(url, method) {
+    if let Some(rule) = config.find_match(url, method) {
         let (status, body_str) = apply_data_mode(rule.status, &rule.body, data_mode);
         stats
             .lock()
@@ -600,13 +690,23 @@ async fn handle_fetch_paused(
             .mocked_requests
             .push(format!("{method} {url}"));
         if status >= 400 {
-            stats
-                .lock()
-                .await
-                .failed_requests
-                .push(format!("{status} {url}"));
+            stats.lock().await.failed_requests.push(FailedRequest {
+                url: url.to_string(),
+                method: method.to_string(),
+                status: Some(status),
+                error: None,
+                resource_type,
+            });
         }
-        fulfill_fetch(browser, session_id, request_id, status, &rule.content_type, &body_str).await;
+        fulfill_fetch(
+            browser,
+            session_id,
+            request_id,
+            status,
+            &rule.content_type,
+            &body_str,
+        )
+        .await;
         return true;
     }
 
@@ -628,8 +728,7 @@ async fn handle_fetch_paused(
         return true;
     }
 
-    // 3. Local project mutating request (POST/PUT/PATCH/DELETE) -> intercept safely so clicking
-    //    "Delete" or "Pay" can never mutate real data or fail unpredictably.
+    // 3. Local project mutating request (POST/PUT/PATCH/DELETE) -> intercept safely.
     let is_mutation = !matches!(method, "GET" | "HEAD" | "OPTIONS");
     if is_mutation {
         let base = json!({ "ok": true, "mocked": true });
@@ -639,6 +738,15 @@ async fn handle_fetch_paused(
             .await
             .mocked_requests
             .push(format!("{method} {url}"));
+        if status >= 400 {
+            stats.lock().await.failed_requests.push(FailedRequest {
+                url: url.to_string(),
+                method: method.to_string(),
+                status: Some(status),
+                error: None,
+                resource_type,
+            });
+        }
         fulfill_fetch(
             browser,
             session_id,
@@ -657,15 +765,15 @@ async fn handle_fetch_paused(
             FrontDataMode::Empty => (200, r#"{"items":[],"data":[]}"#.to_string()),
             FrontDataMode::Error => (
                 500,
-                r#"{"error":"Simulated server error (front-check)"}"#.to_string(),
+                r#"{"error":"Simulated server error"}"#.to_string(),
             ),
             FrontDataMode::Long => (
                 200,
                 json!({
                     "items": [{
                         "id": "long-1",
-                        "title": "Bardzo długi tytuł elementu testowego bez przerw_w_słowie_który_sprawdza_zawijanie_i_przepełnienie_układu_na_ekranie_telefonu_oraz_komputera",
-                        "description": "Powtórzony długi opis testowy sprawdzający ucinanie tekstu oraz nachodzenie na sąsiednie elementy interfejsu w różnych rozdzielczościach. ".repeat(4),
+                        "title": "VeryLongSyntheticTitleWithoutSpacesCheckingHorizontalOverflowAndWrappingOnPhoneAndDesktop",
+                        "description": "Repeated long synthetic description testing clipping and overlap across layouts. ".repeat(4),
                         "price": 99999999
                     }]
                 })
@@ -674,11 +782,13 @@ async fn handle_fetch_paused(
             FrontDataMode::Normal => unreachable!(),
         };
         if synthetic.0 >= 400 {
-            stats
-                .lock()
-                .await
-                .failed_requests
-                .push(format!("{} {url}", synthetic.0));
+            stats.lock().await.failed_requests.push(FailedRequest {
+                url: url.to_string(),
+                method: method.to_string(),
+                status: Some(synthetic.0),
+                error: None,
+                resource_type,
+            });
         }
         stats
             .lock()
@@ -764,7 +874,7 @@ fn stretch_json(v: &Value) -> Value {
                 Value::String(s.clone())
             } else {
                 Value::String(format!(
-                    "{s} — BardzoDługiCiągTestowyBezSpacjiDoSprawdzaniaPrzepełnieniaUkładu oraz dodatkowy długi opis sprawdzający zawijanie wierszy w karcie i tabeli"
+                    "{s} — VeryLongSyntheticStringWithoutSpacesCheckingOverflowAndWrappingAcrossCardsAndTables"
                 ))
             }
         }
@@ -812,10 +922,22 @@ mod tests {
 
     #[test]
     fn allows_only_matching_loopback_port() {
-        assert!(is_local_project_url("http://127.0.0.1:4123/src/App.tsx", 4123));
-        assert!(is_local_project_url("http://localhost:4123/api/items", 4123));
-        assert!(!is_local_project_url("http://127.0.0.1:9999/other", 4123));
-        assert!(!is_local_project_url("https://api.stripe.com/v1/charges", 4123));
+        assert!(is_local_project_url(
+            "http://127.0.0.1:4123/src/App.tsx",
+            4123
+        ));
+        assert!(is_local_project_url(
+            "http://localhost:4123/api/items",
+            4123
+        ));
+        assert!(!is_local_project_url(
+            "http://127.0.0.1:9999/other",
+            4123
+        ));
+        assert!(!is_local_project_url(
+            "https://api.stripe.com/v1/charges",
+            4123
+        ));
         assert!(is_local_project_url("data:image/png;base64,AAA", 4123));
     }
 
