@@ -224,7 +224,8 @@ impl<'a> Lexer<'a> {
             match c {
                 '@' if !posix && !self.in_word && matches!(self.at(1), Some('\'' | '"')) => self.here_text(),
                 '[' if posix && self.may_be_array() && self.arithmetic(1, ']') => self.push('+'),
-                // `(#)` can be a pattern in zsh.
+                // `(#i)a` and `(#)` are patterns in zsh.
+                '#' if !self.in_word && !self.in_pattern() && self.i > 0 && self.src[self.i - 1] == '(' => self.give_up(),
                 '#' if !self.in_word && !(self.in_pattern() && self.i > 0 && self.src[self.i - 1] == '(') => {
                     while self.at(0).is_some_and(|c| c != '\n') {
                         self.i += 1;
@@ -276,6 +277,10 @@ impl<'a> Lexer<'a> {
                 }
                 '(' | ')' => {
                     let list = c == '(' && self.in_word && self.word.len() > 1 && self.word.ends_with('=');
+                    if list && posix && self.at(1) == Some('(') {
+                        self.give_up();
+                        break;
+                    }
                     self.end_word();
                     if self.in_pattern() {
                         self.bracket_of_pattern(c);
@@ -370,74 +375,105 @@ impl<'a> Lexer<'a> {
     /// about all of it: what no number has in it, and one of them could run, is not taken apart at all.
     fn arithmetic(&mut self, opening: usize, close: char) -> bool {
         let counts = opening == 2 && self.cmd.words.last().is_some_and(|w| w == "for");
+        let start = self.i + opening;
         self.attempt(|lexer| {
-            let (word, mut depth, mut odd, mut marks) = (lexer.word.len(), 0, false, String::new());
-            lexer.i += opening;
-            let start = lexer.i;
-            while let Some(c) = lexer.at(0) {
-                let quote = lexer.word.len();
-                match c {
-                    // Zsh counts a bracket behind this and in quotes, and bash does not.
-                    '\\' => {
-                        odd |= lexer.at(1).is_some_and(|c| "()[]".contains(c));
-                        lexer.i += 2;
+            let closes = lexer.number(opening, close, counts);
+            // A quote without its pair hides the end from this reading, and not from the shell.
+            if closes.is_none_or(|closes| !closes && opening != 1) && [true, false].iter().any(|escapes| lexer.ends_bare(start, close, *escapes)) {
+                lexer.give_up();
+            }
+            closes == Some(true)
+        })
+    }
+
+    /// Whether it closes when quotes are letters like any other, and has one. Zsh does not always count a bracket behind `\`.
+    fn ends_bare(&self, start: usize, close: char, escapes: bool) -> bool {
+        let (mut depth, mut quote) = (0, false);
+        for (i, c) in self.src.iter().enumerate().skip(start) {
+            quote |= matches!(c, '\'' | '"');
+            if escapes && i > start && self.src[i - 1] == '\\' {
+                continue;
+            }
+            if matches!(c, '(' | '[') && (*c == '(') == (close == ')') {
+                depth += 1;
+            } else if *c == close && depth > 0 {
+                depth -= 1;
+            } else if *c == close {
+                return quote && (close == ']' || self.src.get(i + 1) == Some(&')'));
+            }
+        }
+        false
+    }
+
+    /// Reads it for `arithmetic`: whether it closes the right way, and nothing when it has no end.
+    fn number(&mut self, opening: usize, close: char, counts: bool) -> Option<bool> {
+        let (word, mut depth, mut odd, mut marks) = (self.word.len(), 0, false, String::new());
+        self.i += opening;
+        let start = self.i;
+        while let Some(c) = self.at(0) {
+            let quote = self.word.len();
+            match c {
+                // Zsh counts a bracket behind this and in quotes, and bash does not.
+                '\\' => {
+                    odd |= self.at(1).is_some_and(|c| "()[]".contains(c));
+                    self.i += 2;
+                }
+                '\'' => {
+                    let text: String = self.src[self.i + 1..].iter().take_while(|c| **c != '\'').collect();
+                    self.i += text.chars().count() + 2;
+                    odd |= text.contains(['(', ')', '[', ']', '`']);
+                }
+                '"' => {
+                    self.double();
+                    odd |= self.word.get(quote..).is_some_and(|text| text.contains(['(', ')', '[', ']']));
+                }
+                '`' => self.substitution(1, '`'),
+                '$' if self.at(1) == Some('\'') => {
+                    self.ansi();
+                    odd = true;
+                }
+                '$' if self.at(1) == Some('(') => self.substitution(2, ')'),
+                _ => {
+                    // A comment; the one in `16#ff` has no space before it.
+                    let before = self.src[self.i - 1];
+                    odd |= c == '#' && (before.is_whitespace() || ";&|<>".contains(before));
+                    self.i += 1;
+                    if ";&|<>\n".contains(c) {
+                        marks.push(c);
                     }
-                    '\'' => {
-                        let text: String = lexer.src[lexer.i + 1..].iter().take_while(|c| **c != '\'').collect();
-                        lexer.i += text.chars().count() + 2;
-                        odd |= text.contains(['(', ')', '[', ']', '`']);
-                    }
-                    '"' => {
-                        lexer.double();
-                        odd |= lexer.word.get(quote..).is_some_and(|text| text.contains(['(', ')', '[', ']']));
-                    }
-                    '`' => lexer.substitution(1, '`'),
-                    '$' if lexer.at(1) == Some('\'') => {
-                        lexer.ansi();
-                        odd = true;
-                    }
-                    '$' if lexer.at(1) == Some('(') => lexer.substitution(2, ')'),
-                    _ => {
-                        // A comment; the one in `16#ff` has no space before it.
-                        odd |= c == '#' && lexer.src[lexer.i - 1].is_whitespace();
-                        lexer.i += 1;
-                        if ";&|<>\n".contains(c) {
-                            marks.push(c);
+                    if matches!(c, '(' | '[') && (c == '(') == (close == ')') {
+                        depth += 1;
+                    } else if c == close && depth > 0 {
+                        depth -= 1;
+                    } else if c == close {
+                        self.word.truncate(word);
+                        let next = self.at(0);
+                        let text = &self.src[start..self.i - 1];
+                        let closes = match opening {
+                            1 => next == Some('=') || (next == Some('+') && self.at(1) == Some('=')),
+                            _ => close == ']' || next == Some(')'),
+                        };
+                        let parts = marks.contains(['&', '|', '\n']);
+                        odd |= if close == ')' { !counts && marks.contains(';') } else { marks.contains([';', '\n']) || (opening == 1 && (marks.contains(['<', '>']) || (parts && !closes))) };
+                        // In front of a command bash reads `a[…]` to its end also without the `=`.
+                        if odd && (closes || opening == 1) {
+                            self.give_up();
+                        } else if closes && (opening == 2 || parts) {
+                            // A plain `sh`, here or on a server, may know no such number: then these are commands.
+                            self.cmd.subs.push(text.iter().collect());
                         }
-                        if matches!(c, '(' | '[') && (c == '(') == (close == ')') {
-                            depth += 1;
-                        } else if c == close && depth > 0 {
-                            depth -= 1;
-                        } else if c == close {
-                            lexer.word.truncate(word);
-                            let next = lexer.at(0);
-                            let text = &lexer.src[start..lexer.i - 1];
-                            let closes = match opening {
-                                1 => next == Some('=') || (next == Some('+') && lexer.at(1) == Some('=')),
-                                _ => close == ']' || next == Some(')'),
-                            };
-                            let parts = marks.contains(['&', '|', '\n']);
-                            odd |= if close == ')' { !counts && marks.contains(';') } else { marks.contains([';', '\n']) || (opening == 1 && marks.contains(['<', '>'])) };
-                            // In front of a command bash reads `a[…]` to its end also without the `=`.
-                            if odd && (closes || opening == 1) {
-                                lexer.give_up();
-                            } else if closes && (opening == 2 || parts) {
-                                // A plain `sh`, here or on a server, may know no such number: then these are commands.
-                                lexer.cmd.subs.push(text.iter().collect());
-                            }
-                            lexer.i += usize::from(close == ')');
-                            return closes;
-                        }
+                        self.i += usize::from(close == ')');
+                        return Some(closes);
                     }
                 }
             }
-            false
-        })
+        }
+        None
     }
 
     /// Whether `[` may begin the number in `a[1]=x`. When it does not, that shows only where `arithmetic` gives up.
     fn may_be_array(&self) -> bool {
-        self.in_word && !self.quoted && self.word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && self.cmd.words.last().is_none_or(|w| w.contains('=') || KEYWORDS.contains(&w.as_str()))
+        self.in_word && !self.quoted && self.word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && (!self.named || self.cmd.words.last().is_none_or(|w| w.contains('=') || KEYWORDS.contains(&w.as_str())))
     }
 
     /// `${…}` belongs to one word, whatever stands in it. Not `${ ls; }`, which runs a command.
