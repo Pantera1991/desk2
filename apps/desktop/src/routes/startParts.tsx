@@ -4,11 +4,11 @@ import type { Notice } from "@desk2/protocol";
 import type { NoticeButton } from "@/components/notices/parts";
 import { durationText, fill, type Tr } from "./startText";
 
-type State = "wait" | "work" | "bad" | "done" | "miss" | "idle";
+type State = "wait" | "work" | "bad" | "done" | "miss" | "idle" | "bez";
 /** The state is a shape and a sign as well as a colour; its word stands beside it. */
 export function Mark({ is }: { is: State }) {
   const Icon = is === "work" ? Play : is === "done" ? Check : is === "bad" || is === "miss" ? X : null;
-  return <span className={`st-i is-${is}`} aria-hidden="true">{Icon ? <Icon size={12} strokeWidth={3} /> : is === "wait" ? "!" : null}</span>;
+  return <span className={`st-i is-${is}`} aria-hidden="true">{Icon ? <Icon size={12} strokeWidth={3} /> : is === "wait" ? "!" : is === "bez" ? "?" : null}</span>;
 }
 
 export function Head({ children, link, onLink }: { children: ReactNode; link?: string; onLink?: () => void }) {
