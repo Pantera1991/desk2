@@ -15,6 +15,32 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
+pub(super) fn is_denied() -> bool {
+    use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else {
+        return false;
+    };
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio).0 };
+    // 1 = Restricted, 2 = Denied. 0 (NotDetermined) and 3 (Authorized) are not denied.
+    status == 1 || status == 2
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn is_denied() -> bool {
+    false
+}
+
+/// Calls measure live loudness while Desk speaks so the user can barge in, while still
+/// resetting VAD so Desk's own TTS echo is never transcribed. Other owners emit silence.
+pub(super) fn level_while_speaking(owner: Option<super::MicOwner>, block: &Block) -> super::vad::Level {
+    if owner == Some(super::MicOwner::Call) {
+        super::vad::Level::from_block(block)
+    } else {
+        super::vad::Level::silent()
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn permission() -> Result<(), String> {
     use block2::RcBlock;
     use objc2::runtime::Bool;
@@ -176,7 +202,8 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             if session.owner != Some(super::MicOwner::Wake) {
                 let now = Instant::now();
                 if now >= next_level {
-                    crate::freefall::emit_ui(app, "voice://level", super::vad::Level::silent().event());
+                    let level = level_while_speaking(session.owner, &block);
+                    crate::freefall::emit_ui(app, "voice://level", level.event());
                     next_level = now + Duration::from_nanos(1_000_000_000 / 15);
                 }
             }
@@ -283,4 +310,13 @@ fn resampler_length() {
         assert_eq!(out.len(), 16000);
         assert!(out.iter().all(|&x| x == 0.5));
     }
+}
+
+#[test]
+fn call_owner_keeps_live_level_while_speaking_so_barge_in_works() {
+    let loud: Block = [0.06; N];
+    let call_level = level_while_speaking(Some(super::MicOwner::Call), &loud);
+    assert!(call_level.rms() > 0.05, "Call owner must measure mic loudness for barge-in");
+    let live_level = level_while_speaking(Some(super::MicOwner::Live), &loud);
+    assert_eq!(live_level.rms(), 0.0, "Non-call owners stay silent while Desk speaks");
 }

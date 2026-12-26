@@ -64,25 +64,45 @@ pub fn phase(screen: &str) -> Option<Phase> {
 
 /// Why there is no call (any more), for the person. None: the screen says nothing about it.
 pub fn trouble(screen: &str) -> Option<&'static str> {
-    const REASONS: [(&str, &str); 12] = [
+    const REASONS: [(&str, &str); 20] = [
         ("needs a claude.ai login", "Rozmowa z Claude wymaga zalogowania na konto claude.ai."),
         ("Your login has expired", "Logowanie Claude wygasło. Uruchom w terminalu: claude auth login."),
         ("Voice mode is turned off", "Administrator konta Claude wyłączył rozmowy głosowe."),
         ("No microphone found", "Claude nie widzi mikrofonu."),
         ("No speaker found", "Claude nie widzi głośnika."),
         ("can't use the microphone", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
+        ("Microphone access is denied", "Claude nie ma zgody na mikrofon. Włącz ją w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."),
+        ("No audio detected from microphone", "Claude nie ma zgody na mikrofon lub mikrofon jest wyciszony."),
         ("Couldn't open the microphone", "Nie udało się włączyć mikrofonu lub głośnika."),
+        ("No audio recording tool found", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
+        ("install sox", "Claude wymaga narzędzia SoX do nagrywania głosu (brew install sox)."),
+        ("hit your limit", "Skończył się limit konta Claude."),
+        ("usage limit", "Skończył się limit konta Claude."),
+        ("rate limit", "Skończył się limit konta Claude."),
         ("The voice service is busy", "Usługa głosowa Claude jest zajęta. Spróbuj za chwilę."),
         ("Call ended after a long silence", "Claude rozłączył się po dłuższej ciszy."),
+        ("Voice mode is not available", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
+        ("Unknown skill: voice", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
         ("Voice calls", "Rozmowy głosowe Claude nie są dostępne na tym koncie lub komputerze."),
         ("Couldn't start the call", "Nie udało się połączyć z Claude. Sprawdź internet."),
-        ("Call ended", "Połączenie z Claude zostało przerwane."),
     ];
     // The newest message counts: an earlier call in the same window may have ended badly too.
     screen.lines().rev().find_map(|line| {
         let line = line.trim_start().strip_prefix('⎿').unwrap_or(line);
-        REASONS.iter().find(|(words, _)| line.contains(words)).map(|(_, reason)| *reason)
+        let lower = line.to_ascii_lowercase();
+        REASONS
+            .iter()
+            .find(|(words, _)| lower.contains(&words.to_ascii_lowercase()))
+            .map(|(_, reason)| *reason)
+            .or_else(|| line.contains("Call ended").then_some("Połączenie z Claude zostało przerwane."))
     })
+}
+
+/// True when the error means `/voice call` simply is not enabled on this account/CLI,
+/// so falling back to Claude dictation (`/voice hold`) makes sense.
+/// False for microphone, login, rate-limit, or network failures where a second PTY would also fail.
+pub fn can_fall_back_to_dictation(reason: &str) -> bool {
+    reason.contains("nie są dostępne")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,7 +199,13 @@ mod tests {
         assert_eq!(trouble(&screen("")), None);
         assert!(trouble("  ⎿  Voice calls aren't available yet.").unwrap().contains("nie są dostępne"));
         assert!(trouble("Claude Code can't use the microphone. Allow it in system settings.").unwrap().contains("zgody na mikrofon"));
+        assert!(trouble("Microphone access is denied.").unwrap().contains("zgody na mikrofon"));
+        assert!(trouble("You've hit your usage limit.").unwrap().contains("limit"));
+        assert!(trouble("No audio recording tool found. Please install sox.").unwrap().contains("SoX"));
         assert!(trouble("Call ended because the conversation got too long.\n  ⎿  Call ended after a long silence.").unwrap().contains("ciszy"));
+        assert!(can_fall_back_to_dictation(trouble("Voice calls aren't available yet.").unwrap()));
+        assert!(!can_fall_back_to_dictation(trouble("You've hit your usage limit.").unwrap()));
+        assert!(!can_fall_back_to_dictation(trouble("Microphone access is denied.").unwrap()));
     }
 
     #[test]

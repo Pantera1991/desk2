@@ -19,6 +19,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
+### Fixed
+- Phone, "Talk to Desk": loudspeaker echo of Desk's own speech no longer interrupts the answer or sends Desk's words back as a new turn; iOS shares the voice-processing audio session with speech synthesis so echo cancellation works, and Android passes the primary language subtag so Polish is spoken with a Polish voice instead of falling back to the system default.
+- Phone, "Talk to Desk": speech synthesis serializes stop and speak calls and recovers from unexpected OS interruptions instead of getting stuck in "Speaking"; speech recognition errors, missing speech modules, locked Desk, account limits and missing agent binaries are shown in plain words instead of staying silent.
+- Phone, "Talk to Desk": shorter pause detection before finalizing speech, faster progress polling (300 ms) and low-effort responses on the computer reduce the delay before the first spoken word.
+- Desktop, live voice and system bar: microphone denial, account limits, missing tools and unexpected background voice exits are reported in plain words instead of falling back silently; barge-in works again in local calls and Claude voice fallback by measuring microphone loudness while Desk speaks.
+
 ## [2.0.14] - 2026-12-26
 
 ### Changed

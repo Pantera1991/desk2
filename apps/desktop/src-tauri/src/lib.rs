@@ -506,7 +506,7 @@ impl remote::Bridge for AppBridge {
                 program,
                 cwd: cwd.clone(),
                 model: None,
-                effort: None,
+                effort: Some("low".into()),
                 permission,
                 env: env_vars,
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
@@ -521,6 +521,12 @@ impl remote::Bridge for AppBridge {
                 ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
                 ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
                     sink.set_activity(Some(remote::compacting_activity()));
+                }
+                ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+                    sink.fail(tr!(
+                        "Skończył się limit konta Claude na komputerze.",
+                        "The Claude account limit on the computer is used up."
+                    ).into());
                 }
                 ChatEvent::Error { message } => sink.fail(message),
                 ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),

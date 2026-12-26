@@ -41,6 +41,15 @@ impl Level {
         }
     }
 
+    pub fn from_block(x: &Block) -> Self {
+        let rms = (x.iter().map(|s| s * s).sum::<f32>() / N as f32).sqrt();
+        Self {
+            rms,
+            floor: 0.0015,
+            thr: 0.010,
+        }
+    }
+
     pub fn rms(self) -> f32 {
         self.rms
     }
