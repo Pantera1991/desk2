@@ -40,7 +40,7 @@ import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles"
 import { LoginBar } from "@/components/links/LoginBar";
 import { PageFailed } from "@/components/links/PageFailed";
 import { useBrowserExtensions } from "@/lib/browserExtensions";
-import { DESK_SESSION, isBotSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
+import { DESK_SESSION, isBotSession, isChatSession, isPrivateBrowserSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { usePageStage } from "@/lib/pageStage";
 import { useTr } from "@/dc/useTr";
@@ -158,6 +158,7 @@ export function BrowserView() {
     () => parseBrowserHashParams(typeof window !== "undefined" ? window.location.hash : ""),
     [],
   );
+  const [hashProfile, setHashProfile] = useState<string | null>(initialHash.profileId);
 
   const [snapshot, setSnapshot] = useState<NativeBrowserSnapshot>({
     activeSession: initialHash.profileId || "desk",
@@ -198,11 +199,14 @@ export function BrowserView() {
     [snapshot.tabs, snapshot.activeTabId],
   );
 
-  // A bot's page is on screen until the shared browser is selected: it never shows here.
+  // A bot's or session's own page shows only beside its chat, unless explicitly opened via hash deep-link.
+  const allowedSession =
+    !isBotSession(snapshot.activeSession) &&
+    (!isChatSession(snapshot.activeSession) || hashProfile === snapshot.activeSession);
   usePageStage(
     "browser",
     () => stageRef.current,
-    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport && !panel,
+    !importedProfileId && allowedSession && Boolean(activeTab) && !activeTab?.failed && !showImport && !panel,
   );
 
   // Keep address bar synced with active tab URL when user is not editing it.
@@ -272,8 +276,11 @@ export function BrowserView() {
       try {
         const current = await invoke<NativeBrowserSnapshot>("native_browser_state");
         if (!alive) return;
-        // A bot's browser shows only beside that bot's chat, even when it was the last one on screen.
-        const targetSession = initialHash.profileId || (isBotSession(current.activeSession) ? DESK_SESSION : current.activeSession) || DESK_SESSION;
+        // A bot's or session's own browser shows only beside its chat, unless explicitly deep-linked here.
+        const targetSession =
+          initialHash.profileId ||
+          (isPrivateBrowserSession(current.activeSession) ? DESK_SESSION : current.activeSession) ||
+          DESK_SESSION;
         const selected = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId: targetSession,
           defaultUrl: initialHash.url,
@@ -301,6 +308,7 @@ export function BrowserView() {
       if (!isTauriRuntime()) return;
       const { profileId, url } = parseBrowserHashParams(window.location.hash);
       if (!profileId) return;
+      setHashProfile(profileId);
       void invoke<NativeBrowserSnapshot>("native_browser_select_session", {
         sessionId: profileId,
         defaultUrl: url,
@@ -649,7 +657,10 @@ export function BrowserView() {
         count: snapshot.sessionCounts[id] ?? 0,
       });
     }
-    if (!isBotSession(snapshot.activeSession) && !pills.some((p) => p.id === snapshot.activeSession)) {
+    if (
+      (!isPrivateBrowserSession(snapshot.activeSession) || hashProfile === snapshot.activeSession) &&
+      !pills.some((p) => p.id === snapshot.activeSession)
+    ) {
       pills.push({
         id: snapshot.activeSession,
         label: initialHash.name || snapshot.activeSession,
@@ -658,7 +669,7 @@ export function BrowserView() {
       });
     }
     return pills;
-  }, [agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
+  }, [agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name, hashProfile]);
 
   const isSecure = Boolean(activeTab?.url.startsWith("https://"));
   const zoomPct = Math.round((activeTab?.zoom ?? 1) * 100);

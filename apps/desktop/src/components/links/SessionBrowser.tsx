@@ -35,7 +35,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
-  const [width, resizeTo] = usePaneWidth(WIDTH_KEY, 520, widest);
+  const widthKey = session === DESK_SESSION ? WIDTH_KEY : `${WIDTH_KEY}.${session}`;
+  const [width, resizeTo] = usePaneWidth(widthKey, 520, widest);
   const native = isTauriRuntime();
 
   const own = isBotSession(session);
@@ -74,7 +75,10 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
     void nativeBrowser.onState((s) => alive && setSnapshot(s)).then((fn) => (alive ? (off = fn) : fn()));
     // Back on a session with the pane still open: show its last page.
     const timer = window.setTimeout(() => {
-      void nativeBrowser.select(start, session).then((s) => alive && setSnapshot((cur) => cur ?? s)).catch((e) => alive && setError(String(e)));
+      void nativeBrowser
+        .select(start, session)
+        .then((s) => alive && setSnapshot((cur) => (cur?.activeSession === session ? cur : s)))
+        .catch((e) => alive && setError(String(e)));
     }, 0);
     return () => {
       alive = false;
@@ -135,7 +139,23 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
         <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />
         <ProfileButton session={session} tab={active} open={panel === "profile"} onToggle={() => toggle("profile")} className="icon-btn" />
         <button type="button" className="icon-btn" title={t("link.system")} aria-label={t("link.system")} disabled={!address} onClick={() => openInSystemBrowser(active?.url ?? address)}><ExternalLink size={15} /></button>
-        {!own && <button type="button" className="icon-btn" title={t("link.full")} aria-label={t("link.full")} onClick={() => void navigate({ to: SCREEN_ROUTE.przegladarka })}><Maximize2 size={14} /></button>}
+        {!own && (
+          <button
+            type="button"
+            className="icon-btn"
+            title={t("link.full")}
+            aria-label={t("link.full")}
+            onClick={() =>
+              void navigate(
+                session === DESK_SESSION
+                  ? { to: SCREEN_ROUTE.przegladarka }
+                  : { to: SCREEN_ROUTE.przegladarka, search: { profile: session } as never },
+              )
+            }
+          >
+            <Maximize2 size={14} />
+          </button>
+        )}
         <button type="button" className="icon-btn" title={t("link.close")} aria-label={t("link.close")} onClick={() => closeBeside(session)}><X size={16} /></button>
       </header>
       {tabs.length > 1 && (

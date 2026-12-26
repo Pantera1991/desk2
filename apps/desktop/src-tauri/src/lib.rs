@@ -3787,14 +3787,16 @@ pub(crate) fn known_project_paths(
 
 /// While locked only Edit remains: no Hide, Minimize, Full Screen or Quit
 /// that could take the window off screen.
-pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
+pub fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
     if locked {
         let edit =
             Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::copy(app, None)?])?;
         return Menu::with_items(app, &[&edit]);
     }
-    // No "Close Window" (⌘W toggles the preview) and no Select All / Undo, which
-    // would act on the page instead of the focused terminal.
+    // No "Close Window" (⌘W toggles the preview). Edit includes Undo/Redo/Select All so
+    // standard macOS shortcuts work in native browser pages, address bars and inputs;
+    // terminals intercept ⌘A (term.selectAll) and ⌘Z/⇧⌘Z in liveTerminal.ts so they
+    // never act on Desk's outer DOM.
     let app_menu = Submenu::with_items(
         app,
         "desk",
@@ -3814,9 +3816,13 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
         "Edit",
         true,
         &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -3828,7 +3834,48 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &window])
+    let built = Menu::with_items(app, &[&app_menu, &edit, &window])?;
+    #[cfg(target_os = "macos")]
+    fix_mac_redo_shortcut(app);
+    Ok(built)
+}
+
+/// muda sets `PredefinedMenuItem::redo` with lowercase `"z"` + Command|Shift, which fails to
+/// match real macOS Cmd+Shift+Z `NSEvent`s (`charactersIgnoringModifiers == "Z"`).
+/// Patch the live `NSMenuItem` to uppercase `"Z"` on the next main-loop turn after Tauri installs `NSApp.mainMenu`.
+#[cfg(target_os = "macos")]
+pub(crate) fn fix_mac_redo_shortcut(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = app.run_on_main_thread(|| {
+            use objc2::rc::Retained;
+            use objc2::runtime::AnyObject;
+            use objc2::{class, msg_send, sel};
+            use objc2_app_kit::NSEventModifierFlags;
+            use objc2_foundation::NSString;
+            unsafe {
+                let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+                let Some(main_menu): Option<Retained<AnyObject>> = msg_send![&*ns_app, mainMenu] else { return };
+                let top_items: Retained<AnyObject> = msg_send![&*main_menu, itemArray];
+                let top_count: usize = msg_send![&*top_items, count];
+                for i in 0..top_count {
+                    let top: Retained<AnyObject> = msg_send![&*top_items, objectAtIndex: i];
+                    let Some(sub): Option<Retained<AnyObject>> = msg_send![&*top, submenu] else { continue };
+                    let sub_items: Retained<AnyObject> = msg_send![&*sub, itemArray];
+                    let sub_count: usize = msg_send![&*sub_items, count];
+                    for j in 0..sub_count {
+                        let item: Retained<AnyObject> = msg_send![&*sub_items, objectAtIndex: j];
+                        let action: Option<objc2::runtime::Sel> = msg_send![&*item, action];
+                        if action == Some(sel!(redo:)) {
+                            let _: () = msg_send![&*item, setKeyEquivalent: &*NSString::from_str("Z")];
+                            let mask = NSEventModifierFlags::Command | NSEventModifierFlags::Shift;
+                            let _: () = msg_send![&*item, setKeyEquivalentModifierMask: mask];
+                        }
+                    }
+                }
+            }
+        });
+    });
 }
 
 /// Does Desk's page start now? The window of a single session shows the same app
@@ -4743,6 +4790,7 @@ pub fn run() {
                 api.prevent_exit();
             }
             if let RunEvent::Exit = event {
+                native_browser::persist_session_cookies_on_exit();
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
                 agent_calls::talk::hang_up_all(handle);
                 #[cfg(feature = "voice")]
