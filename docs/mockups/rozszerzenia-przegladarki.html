@@ -29,8 +29,8 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .bar .app svg{width:12px;height:12px}
 .body{flex:1;min-height:0;overflow:auto;padding:16px}
 .card{border:1px solid var(--hairline);background:var(--elevated);border-radius:16px;padding:20px 16px;display:flex;flex-direction:column;gap:12px}
-h3{margin:0;font-size:14px;font-weight:600}
-h4{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--fg-muted)}
+h2{margin:0;font-size:14px;font-weight:600}
+h3{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--fg-muted)}
 p{margin:0}
 .m{color:var(--fg-muted);font-size:12px}
 .head{display:flex;flex-direction:column;gap:2px}
@@ -65,14 +65,14 @@ p{margin:0}
 .opt b{display:block;font-weight:500}
 .ok{color:var(--emerald)}.bad{color:var(--rose)!important}
 .page{background:#F6F6F4;color:#1B1B1B;padding:44px 28px;font-size:14px}
-.page h2{margin:0 0 20px;font-size:22px}
+.page .big{font-weight:600;margin:0 0 20px;font-size:22px}
 .page label{display:block;margin:0 0 4px;font-size:12px;color:#55555F}
 .page .in{height:38px;border:1px solid #C9C9CE;border-radius:8px;background:#fff;padding:8px 12px;margin-bottom:14px}
 .page .go{display:inline-block;background:#1B1B1B;color:#fff;border-radius:8px;padding:9px 18px}
 .pop{position:absolute;top:50px;right:78px;width:286px;border:1px solid var(--hairline-strong);border-radius:14px;background:#101A2B;box-shadow:0 18px 50px rgba(0,0,0,.5);overflow:hidden;color:#EAF0FA}
 .pop header{padding:12px 14px;font-weight:600;font-size:15px;border-bottom:1px solid #26344B}
 .pop .in{margin:12px 14px 4px;padding:7px 10px;border:1px solid #3A4A64;border-radius:9px;color:#9AA9C0;font-size:12px}
-.pop h4{margin:12px 14px 6px;color:#EAF0FA}
+.pop h3{margin:12px 14px 6px;color:#EAF0FA}
 .pop .it{margin:0 14px 14px;padding:9px 10px;border:1px solid #2E3D56;border-radius:9px;display:flex;align-items:center;gap:8px}
 .pop .it div{flex:1;min-width:0}
 .pop .it small{display:block;color:#9AA9C0}
@@ -80,6 +80,7 @@ p{margin:0}
 .old{align-items:flex-start}
 .old .app{width:44px;height:44px;border-radius:12px;background:var(--elevated-2);color:var(--amber)}
 .old .app svg{width:22px;height:22px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style>
 </head>
 <body>
@@ -98,6 +99,7 @@ p{margin:0}
 <symbol id="o" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
 <symbol id="u" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
 </svg>
+<h1 class="sr">Przeglądarka: rozszerzenia</h1>
 <main>
 
 <section>
@@ -105,7 +107,7 @@ p{margin:0}
 <div class="pane">
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
 <div class="body"><div class="card">
-<div class="head"><h3>Rozszerzenia</h3><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
+<div class="head"><h2>Rozszerzenia</h2><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
 <div class="rows"><div class="row"><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Hasła. Nie ma go jeszcze na tym Macu.</small></div><button class="pri">Pokaż w App Store</button></div></div>
 <p class="m">Po instalacji rozszerzenie pojawi się tutaj samo. Nie trzeba włączać go w Safari.</p>
 <div class="line"></div>
@@ -118,8 +120,8 @@ p{margin:0}
 <div class="pane">
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
 <div class="body"><div class="card">
-<div class="head"><h3>Rozszerzenia</h3><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
-<h4>Znalezione na tym Macu</h4>
+<div class="head"><h2>Rozszerzenia</h2><p class="m">Desk używa rozszerzeń Safari z aplikacji zainstalowanych na tym Macu.</p></div>
+<h3>Znalezione na tym Macu</h3>
 <div class="rows">
 <div class="row"><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Hasła · Bitwarden Inc</small></div><button class="pri">Dodaj</button></div>
 <div class="row"><span class="app g"><svg><use href="#k"/></svg></span><div><strong>Bez reklam</strong><small>Blokowanie reklam · Przykład sp. z o.o.</small></div><button class="pri">Dodaj</button></div>
@@ -134,14 +136,14 @@ p{margin:0}
 <div class="pane">
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
 <div class="body"><div class="card">
-<div class="between" style="justify-content:flex-start"><span class="app"><svg><use href="#s"/></svg></span><div class="head"><h3>Dodać Bitwarden?</h3><p class="m">Bitwarden Inc · <span class="ok">podpis sprawdzony</span></p></div></div>
-<h4>Będzie mogło</h4>
+<div class="between" style="justify-content:flex-start"><span class="app"><svg><use href="#s"/></svg></span><div class="head"><h2>Dodać Bitwarden?</h2><p class="m">Bitwarden Inc · <span class="ok">podpis sprawdzony</span></p></div></div>
+<h3>Będzie mogło</h3>
 <ul class="can">
 <li><svg><use href="#e"/></svg><div><b>Czytać i zmieniać strony</b><span class="m">Bez tego nie wpisze hasła. Widzi też to, co wpisujesz.</span></div></li>
 <li><svg><use href="#t"/></svg><div><b>Widzieć adresy otwartych kart</b><span class="m">Tylko w przeglądarce Deska.</span></div></li>
 <li><svg><use href="#h"/></svg><div><b>Zapisywać swoje dane na tym Macu</b><span class="m">Desk ich nie czyta i nie wysyła na telefon.</span></div></li>
 </ul>
-<h4>Gdzie ma działać</h4>
+<h3>Gdzie ma działać</h3>
 <div class="rows">
 <div class="opt" data-on><i></i><div><b>Na wszystkich stronach</b><span class="m">Najwygodniej dla haseł.</span></div></div>
 <div class="opt"><i></i><div><b>Pytaj przy każdej nowej stronie</b><span class="m">Desk zapyta, gdy rozszerzenie będzie chciało wejść na stronę.</span></div></div>
@@ -154,8 +156,8 @@ p{margin:0}
 <p class="cap"><b>4. Ikona na pasku i okienko rozszerzenia</b>Klik w ikonę otwiera prawdziwe okienko Bitwardena. „Uzupełnij” wpisuje login i hasło na stronie.</p>
 <div class="pane">
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Bitwarden" aria-expanded="true"><span class="app"><svg><use href="#s"/></svg></span></button><button class="ib" aria-label="Rozszerzenia"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
-<div class="body page"><h2>Zaloguj się</h2><label>E-mail</label><div class="in">jan@example.com</div><label>Hasło</label><div class="in">••••••••••••</div><span class="go">Zaloguj</span></div>
-<div class="pop" style="top:300px;right:16px"><header>Sejf</header><div class="in">Szukaj</div><h4>Sugestie autouzupełniania</h4><div class="it"><div>Sklep<small>jan@example.com</small></div><button>Uzupełnij</button></div></div>
+<div class="body page"><p class="big">Zaloguj się</p><label>E-mail</label><div class="in">jan@example.com</div><label>Hasło</label><div class="in">••••••••••••</div><span class="go">Zaloguj</span></div>
+<div class="pop" style="top:300px;right:16px"><header>Sejf</header><div class="in">Szukaj</div><h3>Sugestie autouzupełniania</h3><div class="it"><div>Sklep<small>jan@example.com</small></div><button>Uzupełnij</button></div></div>
 </div>
 <p class="m">Okienko rysuje samo rozszerzenie i otwiera się pod ikoną. Tu jest niżej, żeby było widać wypełnione pola.</p>
 </section>
@@ -165,7 +167,7 @@ p{margin:0}
 <div class="pane">
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Bitwarden"><span class="app"><svg><use href="#s"/></svg></span></button><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
 <div class="body"><div class="card">
-<div class="head"><h3>Rozszerzenia</h3><p class="m">Aktualizuje je App Store razem z aplikacją.</p></div>
+<div class="head"><h2>Rozszerzenia</h2><p class="m">Aktualizuje je App Store razem z aplikacją.</p></div>
 <div class="rows">
 <div class="row" data-open><span class="app"><svg><use href="#s"/></svg></span><div><strong>Bitwarden</strong><small>Włączone na wszystkich stronach</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Bitwarden"></button>
 <div class="more">
@@ -188,7 +190,7 @@ p{margin:0}
 <div class="bar"><button class="ib" aria-label="Wstecz"><svg><use href="#b"/></svg></button><button class="ib" aria-label="Dalej"><svg><use href="#f"/></svg></button><button class="ib" aria-label="Odśwież"><svg><use href="#r"/></svg></button><div class="addr">https://sklep.example/logowanie</div><button class="ib" aria-label="Rozszerzenia" aria-expanded="true"><svg><use href="#p"/></svg></button><button class="ib" aria-label="Profil"><span class="face">J</span></button><button class="ib" aria-label="Otwórz w przeglądarce systemu"><svg><use href="#o"/></svg></button><button class="ib" aria-label="Cały ekran"><svg><use href="#u"/></svg></button><button class="ib" aria-label="Zamknij"><svg><use href="#x"/></svg></button></div>
 <div class="body"><div class="card old">
 <span class="app"><svg><use href="#p"/></svg></span>
-<div class="head"><h3>Rozszerzenia wymagają macOS 15.4</h3><p class="m">Ten Mac ma macOS 14.7. Po uaktualnieniu systemu rozszerzenia pojawią się tutaj.</p></div>
+<div class="head"><h2>Rozszerzenia wymagają macOS 15.4</h2><p class="m">Ten Mac ma macOS 14.7. Po uaktualnieniu systemu rozszerzenia pojawią się tutaj.</p></div>
 <button class="pri">Otwórz uaktualnienia systemu</button>
 <div class="line" style="width:100%"></div>
 <p class="m">Do tego czasu możesz zalogować się na stronie w oknie Chrome, tak jak dziś.</p>
