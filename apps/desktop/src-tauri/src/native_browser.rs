@@ -2040,6 +2040,15 @@ mod mac {
 
 // ── Commands of the UI ──────────────────────────────────────────────────────
 
+/// Select All in a frame of Desk's window that Desk's page cannot reach into, such as a mockup of an agent.
+#[tauri::command]
+pub fn native_select_all(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.clone().run_on_main_thread(move || crate::mac_keys::select_all(&app));
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 #[tauri::command]
 pub fn native_browser_state() -> NativeBrowserSnapshot {
     snapshot_locked(&lock())

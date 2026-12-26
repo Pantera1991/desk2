@@ -8,7 +8,7 @@
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2::{class, msg_send};
+use objc2::{class, msg_send, sel};
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as M};
 use std::collections::BTreeMap;
 use std::ptr::NonNull;
@@ -77,12 +77,31 @@ fn chord(key: &str, flags: M) -> String {
     )
 }
 
+/// Is this the main window, and not a sheet, a file picker or a window of its own?
+fn is_main_window(app: &AppHandle, window: &AnyObject) -> bool {
+    app.get_window("main").and_then(|w| w.ns_window().ok()).is_some_and(|main| std::ptr::eq(main.cast::<AnyObject>(), window))
+}
+
+/// Edit > Select All for whatever has the keyboard in the main window. Desk's page asks for it when that is a frame it
+/// cannot reach into. On the main thread only.
+pub fn select_all(app: &AppHandle) {
+    let Some(window) = app.get_window("main").and_then(|w| w.ns_window().ok()) else { return };
+    // SAFETY: Tauri hands over the live NSWindow; `selectAll:` goes up from its first responder, as from the menu.
+    unsafe {
+        let Some(window) = window.cast::<AnyObject>().as_ref() else { return };
+        let at: Option<Retained<AnyObject>> = msg_send![window, firstResponder];
+        if let Some(at) = at {
+            let _: Bool = msg_send![&*at, tryToPerform: sel!(selectAll:), with: std::ptr::null::<AnyObject>()];
+        }
+    }
+}
+
 /// What a chord does. In a native page only the pane's own chord counts beside the three that always do.
-/// In Desk's own page, plain ⌘A is routed to the frontend so chat, terminals, and text fields handle it precisely
-/// (while native browser tabs keep Edit -> Select All directly).
-fn action_of(pressed: &str, in_page: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
-    if !in_page && pressed == "⌘A" {
-        return Some("selectAll");
+/// ⌘A goes to Desk's page, which knows whether a chat, a terminal, a field or a dialog has the focus. A native page
+/// and any other window (a file picker) keep the one of the Edit menu.
+fn action_of(pressed: &str, in_page: bool, in_main: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
+    if pressed == "⌘A" {
+        return (in_main && !in_page).then_some("selectAll");
     }
     let always = matches!(pressed, "⌘Q" | "⌘⇧Q" | "⌘⇧A");
     if !always && !in_page {
@@ -111,7 +130,8 @@ pub fn install(
             }
             // SAFETY: the window of a key event, asked for on the main thread.
             let window: Option<Retained<AnyObject>> = unsafe { msg_send![e, window] };
-            let in_page = window.is_some_and(|w| native_page_has_keys(&w));
+            let in_page = window.as_ref().is_some_and(|w| native_page_has_keys(w));
+            let in_main = window.as_ref().is_some_and(|w| is_main_window(&handle, w));
             let flags = e.modifierFlags();
             // The person may give the pane a chord with other modifiers, or an F key.
             if !in_page && !flags.contains(M::Command) {
@@ -122,7 +142,7 @@ pub fn install(
             };
             let action = {
                 let guard = keys_for_monitor.lock().unwrap_or_else(|e| e.into_inner());
-                action_of(&chord(&key, flags), in_page, &guard)
+                action_of(&chord(&key, flags), in_page, in_main, &guard)
             };
             let Some(action) = action else {
                 return event.as_ptr();
@@ -154,24 +174,25 @@ mod tests {
     #[test]
     fn the_chord_of_the_pane_works_from_inside_a_page_and_nothing_else_is_taken_from_it() {
         let keys = BTreeMap::new();
-        assert_eq!(action_of("⌘W", true, &keys), Some("preview"));
+        assert_eq!(action_of("⌘W", true, true, &keys), Some("preview"));
         // Desk's own page handles it itself.
-        assert_eq!(action_of("⌘W", false, &keys), None);
+        assert_eq!(action_of("⌘W", false, true, &keys), None);
         // ⌘F, ⌘R, ⌘L, plain letters and the rest belong to the page.
         for pressed in ["⌘F", "⌘R", "⌘L", "⌘T", "⌘C", "⌘V", "⌘S", "W", "⇧W", "⌥W", "Ctrl+W", "↵", "F5"] {
-            assert_eq!(action_of(pressed, true, &keys), None, "{pressed}");
+            assert_eq!(action_of(pressed, true, true, &keys), None, "{pressed}");
         }
         for in_page in [true, false] {
-            assert_eq!(action_of("⌘Q", in_page, &keys), Some("close"));
-            assert_eq!(action_of("⌘⇧Q", in_page, &keys), Some("kill"));
-            assert_eq!(action_of("⌘⇧A", in_page, &keys), Some("account"));
+            assert_eq!(action_of("⌘Q", in_page, true, &keys), Some("close"));
+            assert_eq!(action_of("⌘⇧Q", in_page, true, &keys), Some("kill"));
+            assert_eq!(action_of("⌘⇧A", in_page, true, &keys), Some("account"));
         }
-        assert_eq!(action_of("⌘A", true, &keys), None);
-        assert_eq!(action_of("⌘A", false, &keys), Some("selectAll"));
-        assert_eq!(action_of("Ctrl+A", false, &keys), None);
-        assert_eq!(action_of("Ctrl+A", true, &keys), None);
+        assert_eq!(action_of("⌘A", false, true, &keys), Some("selectAll"));
+        assert_eq!(action_of("⌘A", true, true, &keys), None, "the page selects its own");
+        assert_eq!(action_of("⌘A", false, false, &keys), None, "so does a file picker");
+        assert_eq!(action_of("Ctrl+A", false, true, &keys), None);
+        assert_eq!(action_of("Ctrl+A", true, true, &keys), None);
         let off = BTreeMap::from([("preview".to_string(), String::new())]);
-        assert_eq!(action_of("⌘W", true, &off), None);
+        assert_eq!(action_of("⌘W", true, true, &off), None);
     }
 
     #[test]
@@ -185,8 +206,8 @@ mod tests {
         ] {
             let keys = BTreeMap::from([("preview".to_string(), own.to_string())]);
             assert_eq!(chord(key, flags), own);
-            assert_eq!(action_of(&chord(key, flags), true, &keys), Some("preview"), "{own}");
-            assert_eq!(action_of("⌘W", true, &keys), None, "{own}: ⌘W is free again");
+            assert_eq!(action_of(&chord(key, flags), true, true, &keys), Some("preview"), "{own}");
+            assert_eq!(action_of("⌘W", true, true, &keys), None, "{own}: ⌘W is free again");
         }
     }
 }

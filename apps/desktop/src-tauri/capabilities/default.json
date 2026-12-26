@@ -463,6 +463,7 @@
     "allow-browser-extension-answer",
     "allow-browser-extension-open",
     "allow-native-browser-state",
+    "allow-native-select-all",
     "allow-native-browser-open-tab",
     "allow-native-browser-activate-tab",
     "allow-native-browser-follow-tab",

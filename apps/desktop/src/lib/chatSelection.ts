@@ -1,6 +1,8 @@
+import { invoke } from "@tauri-apps/api/core";
 import { eventKey, type KeyEventLike } from "./keys";
 import type { AgentTurn, Block, Turn } from "./chatModel";
 import { isMac } from "./platform";
+import { isTauriRuntime } from "./runtime";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "button",
@@ -15,7 +17,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "submit",
 ]);
 
-const OUTSIDE_FOCUS_SELECTOR = '[role="dialog"], dialog, [aria-modal="true"], .palette, .xterm, .session-browser';
+const OUTSIDE_FOCUS_SELECTOR = '[role="dialog"], dialog, [aria-modal="true"], .palette, .xterm, .session-browser, iframe';
 
 /** True for editable text inputs/textareas/contenteditable elements where typing and Ctrl+A line-start apply. */
 export function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement | HTMLElement {
@@ -69,12 +71,30 @@ export function chatOwnsSelectAll(
   return talkEl.contains(anchor);
 }
 
+/**
+ * ⌘A in Desk's window on macOS. The native monitor (mac_keys.rs) takes the key itself, so the page gets this call and no
+ * keydown: one press, one Select All. A focused chat or terminal answers first; behind the lock nothing else may.
+ */
+export function selectAllPressed(locked: boolean): void {
+  if (!locked) {
+    const ask = new CustomEvent("desk-shortcut", { detail: "selectAll", cancelable: true });
+    window.dispatchEvent(ask);
+    if (ask.defaultPrevented) return;
+  }
+  defaultSelectAll();
+}
+
 /** Default fallback for macOS `desk-shortcut` `"selectAll"` outside chats and terminals (inputs, editors, dialogs). */
 export function defaultSelectAll(
   activeEl: Element | null = typeof document === "undefined" ? null : document.activeElement,
 ): void {
   if (activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement) {
     activeEl.select();
+    return;
+  }
+  // A mockup of an agent has no origin of its own, so only macOS can select in it.
+  if (activeEl instanceof HTMLIFrameElement && isTauriRuntime()) {
+    void invoke("native_select_all").catch(console.error);
     return;
   }
   if (activeEl instanceof HTMLElement && activeEl.isContentEditable) {

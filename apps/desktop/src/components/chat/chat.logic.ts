@@ -332,7 +332,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const talk = this.talkEl();
     if (!chatOwnsSelectAll(talk)) return;
     if (!isChatSelectAllKey(e, isTextField(document.activeElement))) return;
-    if (this.handleSelectAll()) {
+    // Held down it is still one press: it must not go on from the draft to the conversation.
+    if (e.repeat || this.handleSelectAll()) {
       e.preventDefault();
       e.stopPropagation();
     }

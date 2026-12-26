@@ -32,7 +32,7 @@ mod mac {
     use std::time::{Duration, Instant};
     use tauri::webview::WebviewBuilder;
     use tauri::window::WindowBuilder;
-    use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
+    use tauri::{AppHandle, Listener, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
 
     pub const PORT: &str = "DESK_SHORTCUTS_TEST_PORT";
     const PATIENCE: Duration = Duration::from_secs(60);
@@ -78,7 +78,17 @@ mod mac {
         let mut lines = BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
         let target = lines.next().and_then(|l| l.split(' ').nth(1).map(str::to_string)).unwrap_or_default();
         let body = match target.as_str() {
-            "/desk" => html_page("Desk", "address"),
+            // With a mockup of an agent: a frame with no origin of its own, which tells what is selected in its field.
+            "/desk" => html_page("Desk", "address") + r#"
+                <iframe id="mockup" sandbox="allow-scripts" srcdoc="<input id='f' value='in the mockup'><script>
+                  const f = document.getElementById('f');
+                  onmessage = () => { f.focus(); f.setSelectionRange(3, 3); };
+                  setInterval(() => parent.postMessage([document.activeElement === f, f.selectionStart, f.selectionEnd], '*'), 30);
+                </script>"></iframe>
+                <script>
+                  window.addEventListener('message', (e) => { window.__mockup = e.data; });
+                  window.__into = () => { const m = document.getElementById('mockup'); m.focus(); m.contentWindow.postMessage('go', '*'); return 'ok'; };
+                </script>"#,
             _ => html_page("Site", "field"),
         };
         let _ = write!(
@@ -342,6 +352,71 @@ mod mac {
         println!("PASS {target_name}");
     }
 
+    /// Puts Cmd+A into the queue of the app, where the monitor of mac_keys.rs meets it as it does a real press.
+    fn press_cmd_a(app: &AppHandle, window: &str, repeat: bool) {
+        let (app_c, window) = (app.clone(), window.to_string());
+        app.run_on_main_thread(move || unsafe {
+            let win = app_c.get_window(&window).unwrap().ns_window().unwrap().cast::<AnyObject>();
+            let win_num: isize = msg_send![win, windowNumber];
+            let ev: Option<Retained<NSEvent>> = msg_send![
+                class!(NSEvent),
+                keyEventWithType: NSEventType::KeyDown,
+                location: NSPoint::new(10.0, 10.0),
+                modifierFlags: M::Command,
+                timestamp: 0.0f64,
+                windowNumber: win_num,
+                context: std::ptr::null::<AnyObject>(),
+                characters: &*NSString::from_str("a"),
+                charactersIgnoringModifiers: &*NSString::from_str("a"),
+                isARepeat: Bool::new(repeat),
+                keyCode: 0u16
+            ];
+            let ns_app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![&*ns_app, postEvent: &*ev.expect("NSEvent created"), atStart: Bool::NO];
+        })
+        .unwrap();
+    }
+
+    /// Desk's page is told of a press once, and only when the keyboard is in it.
+    fn verify_route(app: &AppHandle, tab_id: &str) {
+        WindowBuilder::new(app, "picker").position(-1200.0, 950.0).inner_size(200.0, 100.0).focused(false).build().unwrap();
+        desk_lib::mac_keys::install(app, Default::default());
+        let (tx, told) = mpsc::channel();
+        app.listen_any("shortcut", move |e| drop(tx.send(e.payload().to_string())));
+        let after = |window: &str, repeat: bool| {
+            press_cmd_a(app, window, repeat);
+            std::thread::sleep(Duration::from_millis(500));
+            told.try_iter().collect::<Vec<_>>()
+        };
+        focus_webview(app, "main");
+        assert_eq!(after("main", false), ["\"selectAll\""], "one press in Desk's page is one Select All");
+        assert_eq!(after("main", true), [""; 0], "a key held down is still one press");
+        assert_eq!(after("picker", false), [""; 0], "another window keeps its Cmd+A");
+        focus_webview(app, tab_id);
+        assert_eq!(after("main", false), [""; 0], "a browser page keeps its Cmd+A");
+        println!("PASS route");
+
+        // A frame that Desk's page cannot reach into.
+        focus_webview(app, "main");
+        eval_webview(app, "main", "window.__prep('of Desk')");
+        eval_webview(app, "main", "window.__into()");
+        let mockup = |want: &str| {
+            let start = Instant::now();
+            loop {
+                let got = eval_webview(app, "main", "JSON.stringify(window.__mockup ?? null)");
+                if got == want {
+                    return;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5), "the mockup says {got}, not {want}");
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        };
+        mockup("[true,3,3]");
+        pages::native_select_all(app.clone());
+        mockup("[true,0,13]");
+        println!("PASS frame");
+    }
+
     pub fn app() {
         let port: u16 = std::env::var(PORT).unwrap().parse().unwrap();
         let desk_url = Url::parse(&format!("http://127.0.0.1:{port}/desk")).unwrap();
@@ -378,6 +453,7 @@ mod mac {
 
                 verify_target(&handle, "browser page", &tab_label, &tab_id, "main");
                 verify_target(&handle, "address bar", "main", "main", &tab_label);
+                verify_route(&handle, &tab_id);
             }));
             match result {
                 Ok(()) => {

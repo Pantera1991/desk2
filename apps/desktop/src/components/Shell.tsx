@@ -3,7 +3,7 @@ import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
-import { defaultSelectAll } from "@/lib/chatSelection";
+import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
 import { agentName } from "@/lib/projectView";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
@@ -508,13 +508,7 @@ function ShellInner() {
       const ctx = shortcutCtxRef.current;
       const id = ev.payload;
       if (id === "selectAll") {
-        if (ctx.locked) {
-          defaultSelectAll();
-          return;
-        }
-        const localEv = new CustomEvent("desk-shortcut", { detail: id, cancelable: true });
-        window.dispatchEvent(localEv);
-        if (!localEv.defaultPrevented) defaultSelectAll();
+        selectAllPressed(ctx.locked);
         return;
       }
       if (ctx.locked) return;

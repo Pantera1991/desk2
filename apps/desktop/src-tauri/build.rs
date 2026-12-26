@@ -456,6 +456,7 @@ const COMMANDS: &[&str] = &[
     "browser_extension_answer",
     "browser_extension_open",
     "native_browser_state",
+    "native_select_all",
     "native_browser_open_tab",
     "native_browser_activate_tab",
     "native_browser_follow_tab",

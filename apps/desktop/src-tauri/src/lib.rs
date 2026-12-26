@@ -64,7 +64,8 @@ pub mod lenses;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
-mod mac_keys;
+#[doc(hidden)]
+pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
@@ -4507,6 +4508,7 @@ pub fn run() {
             browser_extensions::browser_extension_answer,
             browser_extensions::browser_extension_open,
             native_browser::native_browser_state,
+            native_browser::native_select_all,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
             native_browser::native_browser_follow_tab,

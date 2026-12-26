@@ -9,6 +9,7 @@ import {
   defaultSelectAll,
   formatChatTranscript,
   isChatSelectAllKey,
+  selectAllPressed,
 } from "@/lib/chatSelection";
 import type { ThreadMeta } from "@/lib/chatStore";
 import { setPrefs } from "@/state/prefs";
@@ -16,6 +17,9 @@ import { Component, INITIAL_VISIBLE_TURNS, type ChatPaneProps } from "./chat.log
 import template from "./chat.tpl.html?raw";
 
 const mockPlatform = vi.hoisted(() => ({ mac: true }));
+const invoke = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@tauri-apps/api/core", async (orig) => ({ ...(await orig<typeof import("@tauri-apps/api/core")>()), invoke }));
+vi.mock("@/lib/runtime", async (orig) => ({ ...(await orig<typeof import("@/lib/runtime")>()), isTauriRuntime: () => true }));
 vi.mock("@/lib/platform", async (orig) => {
   const actual = await orig<typeof import("@/lib/platform")>();
   return { ...actual, isMac: () => mockPlatform.mac };
@@ -396,6 +400,58 @@ describe("chat select-all and copy inside mounted ChatPane", () => {
     act(() => defaultSelectAll(dlgInput));
     expect(dlgInput.selectionStart).toBe(0);
     expect(dlgInput.selectionEnd).toBe("Nazwa projektu".length);
+  });
+
+  it("takes one press for one step: the draft, then the conversation, and only the field behind the lock", async () => {
+    const props = makeProps("seschat:p-2", [userTurn("u1", "Hej", 1000), agentTurn("a1", "Cześć!", 2000)]);
+    await act(async () => {
+      root.render(<div className="dc-talk"><DcView template={template} logic={Component} props={props} tr={props.tr} /></div>);
+    });
+    const field = host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+    const turnsEl = host.querySelector<HTMLElement>(".turns")!;
+    const draft = () => act(() => {
+      field.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true }));
+      field.focus();
+      field.value = "Szkic";
+      field.setSelectionRange(5, 5);
+    });
+    const selected = () => [field.selectionStart, field.selectionEnd, turnsEl.dataset.allSelected];
+
+    draft();
+    act(() => selectAllPressed(false));
+    expect(selected()).toEqual([0, 5, undefined]);
+    act(() => selectAllPressed(false));
+    expect(turnsEl.dataset.allSelected).toBe("true");
+
+    draft();
+    act(() => selectAllPressed(true));
+    act(() => selectAllPressed(true));
+    expect(selected()).toEqual([0, 5, undefined]);
+
+    // Windows and Linux repeat a key that is held down.
+    mockPlatform.mac = false;
+    draft();
+    fireKey(field, { ctrlKey: true });
+    expect(fireKey(field, { ctrlKey: true, repeat: true }).defaultPrevented).toBe(true);
+    expect(selected()).toEqual([0, 5, undefined]);
+    fireKey(field, { ctrlKey: true });
+    expect(turnsEl.dataset.allSelected).toBe("true");
+  });
+
+  it("leaves a frame inside the conversation to macOS", async () => {
+    const props = makeProps("chat-frame", [userTurn("u1", "Hej", 1000), agentTurn("a1", "Cześć!", 2000)]);
+    await act(async () => {
+      root.render(<div className="dc-talk"><DcView template={template} logic={Component} props={props} tr={props.tr} /></div>);
+    });
+    const turnsEl = host.querySelector<HTMLElement>(".turns")!;
+    const frame = turnsEl.appendChild(document.createElement("iframe"));
+    const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(frame);
+    invoke.mockClear();
+    act(() => selectAllPressed(false));
+    active.mockRestore();
+    frame.remove();
+    expect(turnsEl.dataset.allSelected).toBeUndefined();
+    expect(invoke.mock.calls).toEqual([["native_select_all"]]);
   });
 
   it("does not hijack normal copy when the user makes a partial manual selection", async () => {
