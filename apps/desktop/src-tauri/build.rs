@@ -157,6 +157,7 @@ const COMMANDS: &[&str] = &[
     "pty_close",
     "pty_capture_restore",
     "save_layout",
+    "call_voice_status",
     "tile_info",
     "git_branches",
     "lens_try",

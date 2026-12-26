@@ -159,8 +159,12 @@ pub struct Layout {
     /// Dictation provider used globally (`Fn` / `⌥⇧D`) and in chats:
     /// `""` / `"local"` (Whisper Turbo PL), `"claude"`, or `"antigravity"`.
     pub dictation_provider: String,
-    /// Phone call voice engine: `"local"` (Whisper + Reverb on this Mac, default) or `"codex"` (ChatGPT via Codex).
+    /// Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local),
+    /// `"codex"` (ChatGPT via Codex), or `"local"` (Whisper + Reverb on this computer).
     pub call_voice: String,
+    /// Remembered answer to the one-time OpenAI call audio consent prompt:
+    /// `""` (not answered yet — calls stay local), `"allow"` (ChatGPT allowed), or `"deny"` (stay local).
+    pub call_voice_consent: String,
     /// Automatically switch to the next eligible account when a usage limit is reached.
     pub auto_switch_accounts: bool,
     /// Allow live computer control (input events) from Options.
@@ -417,7 +421,8 @@ impl Default for Layout {
             agent_cli_updates: DEFAULT_CLI_UPDATES.into(),
             prompt_cache_timer: false,
             dictation_provider: String::new(),
-            call_voice: crate::remote_audio_codex::CALL_VOICE_LOCAL.into(),
+            call_voice: crate::remote_audio_codex::CALL_VOICE_AUTO.into(),
+            call_voice_consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET.into(),
             auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,
@@ -498,6 +503,8 @@ impl Layout {
             self.delegated_effort = DEFAULT_DELEGATED_EFFORT.into();
         }
         self.call_voice = crate::remote_audio_codex::normalize_call_voice(&self.call_voice).into();
+        self.call_voice_consent =
+            crate::remote_audio_codex::normalize_call_voice_consent(&self.call_voice_consent).into();
         let mut seen = std::collections::HashSet::new();
         self.free_agents.retain(|id| !id.trim().is_empty() && seen.insert(id.clone()));
         self.perm_default = normalize_perm_default(&self.perm_default);
@@ -1121,11 +1128,32 @@ mod tests {
     }
 
     #[test]
-    fn call_voice_defaults_to_local_and_normalizes_codex() {
-        assert_eq!(Layout::default().call_voice, "local");
-        let codex = Layout { call_voice: "codex".into(), ..Layout::default() }.normalized();
+    fn call_voice_defaults_to_auto_and_normalizes_choices_and_consent() {
+        assert_eq!(Layout::default().call_voice, "auto");
+        assert_eq!(Layout::default().call_voice_consent, "");
+        let codex = Layout {
+            call_voice: "codex".into(),
+            call_voice_consent: "allow".into(),
+            ..Layout::default()
+        }
+        .normalized();
         assert_eq!(codex.call_voice, "codex");
-        let unknown = Layout { call_voice: "other".into(), ..Layout::default() }.normalized();
-        assert_eq!(unknown.call_voice, "local");
+        assert_eq!(codex.call_voice_consent, "allow");
+        let local = Layout {
+            call_voice: "local".into(),
+            call_voice_consent: "deny".into(),
+            ..Layout::default()
+        }
+        .normalized();
+        assert_eq!(local.call_voice, "local");
+        assert_eq!(local.call_voice_consent, "deny");
+        let unknown = Layout {
+            call_voice: "other".into(),
+            call_voice_consent: "maybe".into(),
+            ..Layout::default()
+        }
+        .normalized();
+        assert_eq!(unknown.call_voice, "auto");
+        assert_eq!(unknown.call_voice_consent, "");
     }
 }

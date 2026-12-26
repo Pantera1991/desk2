@@ -174,23 +174,48 @@ describe("Options", () => {
     expect(row("Pasek Desk")).toBeUndefined();
   });
 
-  it("lets the owner choose between local Mac voice and ChatGPT via Codex for phone calls", async () => {
+  it("offers Auto (default), ChatGPT via Codex, and platform-aware local voice with status and consent", async () => {
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "",
+      effective: "local",
+      reason: "waiting_consent",
+      needsConsent: true,
+      codexReady: true,
+    });
     await open("/settings?tab=chat");
     const group = host.querySelector('[aria-label="Kto słucha i mówi"]');
     expect(group).not.toBeNull();
     const buttons = [...group!.querySelectorAll("button")];
     expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["Na tym Macu (Whisper i Reverb)", "true"],
+      ["Automatycznie", "true"],
       ["ChatGPT przez Codexa", "false"],
+      ["Na tym Macu (Whisper i Reverb)", "false"],
     ]);
-    expect(host.textContent).toContain("Dźwięk zostaje na tym Macu i nie trafia do OpenAI.");
-    await act(async () => buttons[1].click());
-    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "codex" });
+    expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
+    expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("czeka na zgodę");
 
+    // Manual pick of ChatGPT via Codex with visible OpenAI notice counts as consent.
+    await act(async () => buttons[1].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "codex", callVoiceConsent: "allow" });
+
+    // On Windows/Linux, local label omits "Mac".
     await act(async () => root.unmount());
     root = createRoot(host);
-    desk.layout = { ...desk.layout, callVoice: "codex" };
+    platform("Win32");
+    desk.layout = { ...desk.layout, callVoice: "local", callVoiceConsent: "deny" };
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "local",
+      consent: "deny",
+      effective: "local",
+      reason: "choice_local",
+      needsConsent: false,
+      codexReady: true,
+    });
     await open("/settings?tab=chat");
-    expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
+    const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
+    expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(winButtons[2].textContent).not.toContain("Mac");
+    expect(host.textContent).toContain("Dźwięk zostaje na tym komputerze i nie trafia do OpenAI.");
   });
 });

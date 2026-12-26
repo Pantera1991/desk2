@@ -676,10 +676,45 @@ impl remote::Bridge for AppBridge {
 
     fn call_voice_engine(&self) -> &'static str {
         let Some(app) = self.app.try_state::<App>() else {
-            return remote_audio_codex::CALL_VOICE_LOCAL;
+            return remote_audio_codex::CALL_VOICE_AUTO;
         };
         let layout = layout::load(&app.layout_path);
         remote_audio_codex::normalize_call_voice(&layout.call_voice)
+    }
+
+    fn call_voice_consent(&self) -> &'static str {
+        let Some(app) = self.app.try_state::<App>() else {
+            return remote_audio_codex::CALL_VOICE_CONSENT_UNSET;
+        };
+        let layout = layout::load(&app.layout_path);
+        remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent)
+    }
+
+    fn call_voice_should_use_codex(&self) -> bool {
+        if self.call_voice_consent() != remote_audio_codex::CALL_VOICE_CONSENT_ALLOW {
+            return false;
+        }
+        match self.call_voice_engine() {
+            remote_audio_codex::CALL_VOICE_LOCAL => false,
+            remote_audio_codex::CALL_VOICE_CODEX => true,
+            _ => {
+                // Auto mode: use Codex when installed and not known to be unready from the fresh probe cache.
+                let Some(prog) = self.call_codex_program() else {
+                    return false;
+                };
+                let env_vars = self.call_codex_env();
+                if let Some(probe) = remote_audio_codex::cached_codex_probe(Some(&prog), &env_vars) {
+                    return probe.ready();
+                }
+                true
+            }
+        }
+    }
+
+    fn call_voice_notify_consent_needed(&self) {
+        if self.call_codex_program().is_some() {
+            let _ = self.app.emit_to("main", "call-voice://consent-needed", ());
+        }
     }
 
     fn call_audio_local_ready(&self) -> bool {
@@ -716,7 +751,7 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_audio_ready(&self) -> Option<&'static str> {
-        if self.call_voice_engine() == remote_audio_codex::CALL_VOICE_CODEX {
+        if self.call_voice_should_use_codex() {
             return Some(remote_audio_codex::CALL_VOICE_CODEX);
         }
         self.call_audio_local_ready().then_some("reverb")
@@ -2529,6 +2564,32 @@ fn pty_resize(app: State<App>, id: u32, cols: u16, rows: u16) -> Result<(), Stri
 #[tauri::command]
 fn pty_close(app: State<App>, id: u32) {
     app.sessions.close(id);
+}
+
+#[tauri::command]
+async fn call_voice_status(
+    app: AppHandle,
+    refresh: Option<bool>,
+) -> remote_audio_codex::CallVoiceStatus {
+    let layout = app
+        .try_state::<App>()
+        .map(|s| layout::load(&s.layout_path))
+        .unwrap_or_default();
+    let choice = remote_audio_codex::normalize_call_voice(&layout.call_voice);
+    let consent = remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent);
+    if choice == remote_audio_codex::CALL_VOICE_LOCAL && !refresh.unwrap_or(false) {
+        return remote_audio_codex::decide_call_voice(
+            choice,
+            consent,
+            &remote_audio_codex::CodexProbe::default(),
+        );
+    }
+    let program = agents::which("codex");
+    let env_vars =
+        accounts::env_for(&env::support_dir(), &env::home(), "codex", None).unwrap_or_default();
+    let probe =
+        remote_audio_codex::probe_codex_cached(program, env_vars, refresh.unwrap_or(false)).await;
+    remote_audio_codex::decide_call_voice(choice, consent, &probe)
 }
 
 #[tauri::command]
@@ -4644,6 +4705,7 @@ pub fn run() {
             pty_close,
             pty_capture_restore,
             save_layout,
+            call_voice_status,
             tile_info,
             git_branches,
             lens_try,

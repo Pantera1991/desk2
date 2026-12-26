@@ -5,7 +5,8 @@
 //! Works with Desk's window hidden or closed to the tray, on macOS, Linux, and Windows.
 //!
 //! Privacy & safety invariants:
-//! - Only invoked when the owner explicitly selects `"codex"` (`ChatGPT przez Codexa`) in settings.
+//! - Audio never goes to OpenAI until the owner explicitly answers the one-time consent prompt
+//!   ("Rozmawiaj przez ChatGPT") or manually selects "ChatGPT przez Codexa" in settings.
 //! - Audio and spoken transcripts are never written to disk or logged.
 //! - `codex app-server` runs in an empty temporary directory with `sandbox: "read-only"` and
 //!   `approvalPolicy: "never"`, and every Codex approval `ServerRequest` is unconditionally denied.
@@ -21,13 +22,14 @@ use crate::remote_audio::{
     validate_inbound_frame, write_binary_frame,
 };
 use rusty_opus::{Application, OpusDecoder, OpusEncoder};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{
-    Arc,
+    Arc, LazyLock,
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -41,8 +43,16 @@ use tokio::net::UdpSocket;
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 
+pub const CALL_VOICE_AUTO: &str = "auto";
 pub const CALL_VOICE_LOCAL: &str = "local";
 pub const CALL_VOICE_CODEX: &str = "codex";
+
+pub const CALL_VOICE_CONSENT_UNSET: &str = "";
+pub const CALL_VOICE_CONSENT_ALLOW: &str = "allow";
+pub const CALL_VOICE_CONSENT_DENY: &str = "deny";
+
+const PROBE_CACHE_TTL: Duration = Duration::from_secs(60);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Maximum Opus decoded samples per 16 kHz mono frame (120 ms = 1920 samples).
 const MAX_OPUS_FRAME_16K: usize = 1920;
@@ -62,8 +72,186 @@ const WEBRTC_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub fn normalize_call_voice(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
         "codex" => CALL_VOICE_CODEX,
-        _ => CALL_VOICE_LOCAL,
+        "local" => CALL_VOICE_LOCAL,
+        _ => CALL_VOICE_AUTO,
     }
+}
+
+pub fn normalize_call_voice_consent(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "allow" => CALL_VOICE_CONSENT_ALLOW,
+        "deny" => CALL_VOICE_CONSENT_DENY,
+        _ => CALL_VOICE_CONSENT_UNSET,
+    }
+}
+
+/// Snapshot of whether Codex is ready for ChatGPT realtime voice calls on this machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodexProbe {
+    pub installed: bool,
+    pub chatgpt_plan: bool,
+    pub has_free_limit: bool,
+    pub realtime_supported: bool,
+    pub probe_error: bool,
+}
+
+impl CodexProbe {
+    pub fn ready(&self) -> bool {
+        self.installed
+            && self.chatgpt_plan
+            && self.has_free_limit
+            && self.realtime_supported
+            && !self.probe_error
+    }
+}
+
+/// Live call voice decision exposed to settings UI and the one-time OpenAI consent prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallVoiceStatus {
+    pub choice: String,
+    pub consent: String,
+    pub effective: String,
+    pub reason: String,
+    pub needs_consent: bool,
+    pub codex_ready: bool,
+}
+
+/// Pure decision function combining user choice (`auto` | `codex` | `local`), remembered OpenAI
+/// consent (`""` | `allow` | `deny`), and the Codex capability probe.
+///
+/// Guarantees:
+/// - `effective` is NEVER `"codex"` when `choice == "local"` or `consent != "allow"`.
+/// - In `"auto"` mode, `needs_consent` is `true` only when Codex is fully ready and the owner
+///   has not answered yet (`consent == ""`).
+pub fn decide_call_voice(choice: &str, consent: &str, probe: &CodexProbe) -> CallVoiceStatus {
+    let choice = normalize_call_voice(choice);
+    let consent = normalize_call_voice_consent(consent);
+    let codex_ready = probe.ready();
+
+    let codex_blocker = if !probe.installed {
+        Some("codex_missing")
+    } else if probe.probe_error {
+        Some("probe_failed")
+    } else if !probe.chatgpt_plan {
+        Some("not_chatgpt_plan")
+    } else if !probe.has_free_limit {
+        Some("rate_limited")
+    } else if !probe.realtime_supported {
+        Some("realtime_unsupported")
+    } else {
+        None
+    };
+
+    if choice == CALL_VOICE_LOCAL {
+        return CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_LOCAL.into(),
+            reason: "choice_local".into(),
+            needs_consent: false,
+            codex_ready,
+        };
+    }
+
+    if choice == CALL_VOICE_CODEX {
+        if consent != CALL_VOICE_CONSENT_ALLOW {
+            return CallVoiceStatus {
+                choice: choice.into(),
+                consent: consent.into(),
+                effective: CALL_VOICE_LOCAL.into(),
+                reason: if consent == CALL_VOICE_CONSENT_DENY {
+                    "consent_denied"
+                } else {
+                    "waiting_consent"
+                }
+                .into(),
+                needs_consent: consent == CALL_VOICE_CONSENT_UNSET,
+                codex_ready,
+            };
+        }
+        if let Some(reason) = codex_blocker {
+            return CallVoiceStatus {
+                choice: choice.into(),
+                consent: consent.into(),
+                effective: CALL_VOICE_LOCAL.into(),
+                reason: reason.into(),
+                needs_consent: false,
+                codex_ready: false,
+            };
+        }
+        return CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_CODEX.into(),
+            reason: "codex_active".into(),
+            needs_consent: false,
+            codex_ready: true,
+        };
+    }
+
+    // choice == CALL_VOICE_AUTO
+    if let Some(reason) = codex_blocker {
+        return CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_LOCAL.into(),
+            reason: reason.into(),
+            needs_consent: false,
+            codex_ready: false,
+        };
+    }
+
+    match consent {
+        CALL_VOICE_CONSENT_ALLOW => CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_CODEX.into(),
+            reason: "codex_active".into(),
+            needs_consent: false,
+            codex_ready: true,
+        },
+        CALL_VOICE_CONSENT_DENY => CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_LOCAL.into(),
+            reason: "consent_denied".into(),
+            needs_consent: false,
+            codex_ready: true,
+        },
+        _ => CallVoiceStatus {
+            choice: choice.into(),
+            consent: consent.into(),
+            effective: CALL_VOICE_LOCAL.into(),
+            reason: "waiting_consent".into(),
+            needs_consent: true,
+            codex_ready: true,
+        },
+    }
+}
+
+/// Returns `true` when `account/read` reports a ChatGPT subscription account (not API key / null).
+pub fn parse_account_is_chatgpt(account_resp: &Value) -> bool {
+    account_resp
+        .pointer("/account/type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.eq_ignore_ascii_case("chatgpt"))
+}
+
+/// Returns `true` when `experimentalFeature/list` indicates realtime conversation is supported.
+pub fn parse_realtime_supported(features_resp: &Value) -> Option<bool> {
+    let data = features_resp.get("data").and_then(Value::as_array)?;
+    for feat in data {
+        if feat.get("name").and_then(Value::as_str) == Some("realtime_conversation") {
+            let enabled = feat.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+            let default_enabled = feat
+                .get("defaultEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            return Some(enabled || default_enabled);
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,9 +319,23 @@ pub fn classify_codex_error(msg: &str) -> CodexFailureKind {
     CodexFailureKind::ConnectionFailed
 }
 
-/// Returns `true` when `account/rateLimits/read` reports a 100% used 5h or 7d window.
+/// Returns `true` when `account/rateLimits/read` reports exhausted quota or spend cap.
 pub fn rate_limits_exhausted(limits: &Value) -> bool {
-    let root = limits.get("rateLimits").unwrap_or(limits);
+    if limits.get("ordinaryUsageAllowed").and_then(Value::as_bool) == Some(false) {
+        return true;
+    }
+    let root = limits
+        .get("rateLimits")
+        .filter(|v| v.is_object())
+        .or_else(|| {
+            limits
+                .pointer("/rateLimitsByLimitId/codex")
+                .filter(|v| v.is_object())
+        })
+        .unwrap_or(limits);
+    if root.get("spendControlReached").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
     for key in ["primary", "secondary"] {
         if let Some(pct) = root
             .get(key)
@@ -145,6 +347,129 @@ pub fn rate_limits_exhausted(limits: &Value) -> bool {
         }
     }
     false
+}
+
+type ProbeCacheEntry = (Instant, PathBuf, Vec<(String, String)>, CodexProbe);
+static PROBE_CACHE: LazyLock<std::sync::Mutex<Option<ProbeCacheEntry>>> =
+    LazyLock::new(|| std::sync::Mutex::new(None));
+
+/// Lightweight live check via `codex app-server` (never reads `~/.codex`, starts no session,
+/// consumes no quota). Cached in memory for 60 seconds unless `force` is `true`.
+pub async fn probe_codex_cached(
+    program: Option<PathBuf>,
+    env_vars: Vec<(String, String)>,
+    force: bool,
+) -> CodexProbe {
+    let Some(program) = program else {
+        return CodexProbe {
+            installed: false,
+            ..Default::default()
+        };
+    };
+    if !force
+        && let Some((at, cached_prog, cached_env, cached_probe)) =
+            PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        && at.elapsed() < PROBE_CACHE_TTL
+        && cached_prog == program
+        && cached_env == env_vars
+    {
+        return cached_probe;
+    }
+
+    let probe = match tokio::time::timeout(PROBE_TIMEOUT, probe_codex_live(&program, &env_vars)).await
+    {
+        Ok(p) => p,
+        Err(_) => CodexProbe {
+            installed: true,
+            probe_error: true,
+            ..Default::default()
+        },
+    };
+    *PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((Instant::now(), program, env_vars, probe.clone()));
+    probe
+}
+
+/// Returns the last cached Codex probe if still fresh (`None` if never probed yet).
+pub fn cached_codex_probe(program: Option<&Path>, env_vars: &[(String, String)]) -> Option<CodexProbe> {
+    let program = program?;
+    let guard = PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, cached_prog, cached_env, cached_probe) = guard.as_ref()?;
+    if at.elapsed() < PROBE_CACHE_TTL && cached_prog == program && cached_env == env_vars {
+        Some(cached_probe.clone())
+    } else {
+        None
+    }
+}
+
+async fn probe_codex_live(program: &Path, env_vars: &[(String, String)]) -> CodexProbe {
+    let rpc = match CodexRpc::spawn(program, env_vars).await {
+        Ok(r) => r,
+        Err(CodexFailureKind::MissingBinary) => {
+            return CodexProbe {
+                installed: false,
+                ..Default::default()
+            };
+        }
+        Err(_) => {
+            return CodexProbe {
+                installed: true,
+                probe_error: true,
+                ..Default::default()
+            };
+        }
+    };
+
+    if rpc
+        .call(
+            "initialize",
+            json!({
+                "clientInfo": { "name": "desk", "version": "2" },
+                "capabilities": { "experimentalApi": true },
+            }),
+        )
+        .await
+        .is_err()
+    {
+        rpc.shutdown().await;
+        return CodexProbe {
+            installed: true,
+            realtime_supported: false,
+            probe_error: true,
+            ..Default::default()
+        };
+    }
+    rpc.send_notification("initialized", json!({}));
+
+    let (account_res, limits_res, features_res) = tokio::join!(
+        rpc.call("account/read", json!({})),
+        rpc.call("account/rateLimits/read", json!({})),
+        rpc.call("experimentalFeature/list", json!({})),
+    );
+
+    let chatgpt_plan = account_res.as_ref().is_ok_and(parse_account_is_chatgpt);
+    let has_free_limit = match &limits_res {
+        Ok(limits) => !rate_limits_exhausted(limits),
+        Err(err) => !matches!(classify_codex_error(err), CodexFailureKind::RateLimited),
+    };
+    let realtime_supported = match features_res.as_ref().ok().and_then(parse_realtime_supported) {
+        Some(supported) => supported,
+        None => {
+            // Fallback for future versions if the experimental feature entry is removed once built-in.
+            rpc.call("thread/realtime/listVoices", json!({})).await.is_ok()
+        }
+    };
+
+    let probe_error = account_res.is_err() && limits_res.is_err() && features_res.is_err();
+    rpc.shutdown().await;
+
+    CodexProbe {
+        installed: true,
+        chatgpt_plan,
+        has_free_limit,
+        realtime_supported,
+        probe_error,
+    }
 }
 
 /// Builds the system prompt for ChatGPT Realtime so it acts strictly as the live voice layer
@@ -832,7 +1157,21 @@ where
     }
     rpc.send_notification("initialized", json!({}));
 
-    // 2. Check auth and quota before opening audio.
+    // 2. Check ChatGPT plan auth and quota before opening audio.
+    if let Ok(account) = rpc.call("account/read", json!({})).await
+        && !parse_account_is_chatgpt(&account)
+    {
+        let kind = CodexFailureKind::NotLoggedIn;
+        rpc.shutdown().await;
+        return CodexOutcome::Fallback {
+            kind,
+            reason: kind.notice_pl().into(),
+            greeting_spoken: false,
+            rx_buf: Vec::new(),
+            muted: false,
+        };
+    }
+
     match rpc.call("account/rateLimits/read", json!({})).await {
         Ok(limits) if rate_limits_exhausted(&limits) => {
             let kind = CodexFailureKind::RateLimited;
@@ -1641,12 +1980,94 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_call_voice_defaults_to_local_and_accepts_codex() {
-        assert_eq!(normalize_call_voice(""), CALL_VOICE_LOCAL);
+    fn normalize_call_voice_defaults_to_auto_and_accepts_codex_and_local() {
+        assert_eq!(normalize_call_voice(""), CALL_VOICE_AUTO);
+        assert_eq!(normalize_call_voice("auto"), CALL_VOICE_AUTO);
+        assert_eq!(normalize_call_voice("unknown"), CALL_VOICE_AUTO);
         assert_eq!(normalize_call_voice("local"), CALL_VOICE_LOCAL);
-        assert_eq!(normalize_call_voice("unknown"), CALL_VOICE_LOCAL);
         assert_eq!(normalize_call_voice("codex"), CALL_VOICE_CODEX);
         assert_eq!(normalize_call_voice(" CODEX "), CALL_VOICE_CODEX);
+        assert_eq!(normalize_call_voice_consent(""), CALL_VOICE_CONSENT_UNSET);
+        assert_eq!(normalize_call_voice_consent("allow"), CALL_VOICE_CONSENT_ALLOW);
+        assert_eq!(normalize_call_voice_consent("deny"), CALL_VOICE_CONSENT_DENY);
+        assert_eq!(normalize_call_voice_consent("other"), CALL_VOICE_CONSENT_UNSET);
+    }
+
+    #[test]
+    fn decide_call_voice_never_uses_codex_without_consent_or_when_local() {
+        let ready = CodexProbe {
+            installed: true,
+            chatgpt_plan: true,
+            has_free_limit: true,
+            realtime_supported: true,
+            probe_error: false,
+        };
+
+        // Default auto + no consent yet -> stays local and requests one-time consent.
+        let d = decide_call_voice("auto", "", &ready);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "waiting_consent");
+        assert!(d.needs_consent);
+        assert!(d.codex_ready);
+
+        // Auto + consent allowed + ready -> uses Codex!
+        let d = decide_call_voice("auto", "allow", &ready);
+        assert_eq!(d.effective, "codex");
+        assert_eq!(d.reason, "codex_active");
+        assert!(!d.needs_consent);
+
+        // Auto + consent denied -> stays local, does not re-ask.
+        let d = decide_call_voice("auto", "deny", &ready);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "consent_denied");
+        assert!(!d.needs_consent);
+
+        // Manual local -> always local even with consent allowed.
+        let d = decide_call_voice("local", "allow", &ready);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "choice_local");
+        assert!(!d.needs_consent);
+
+        // Manual codex without consent -> stays local until answered.
+        let d = decide_call_voice("codex", "", &ready);
+        assert_eq!(d.effective, "local");
+        assert_eq!(d.reason, "waiting_consent");
+        assert!(d.needs_consent);
+
+        // Auto with missing binary / non-ChatGPT plan / exhausted limit / no realtime -> local & no consent prompt!
+        for (probe, expected_reason) in [
+            (CodexProbe { installed: false, ..ready.clone() }, "codex_missing"),
+            (CodexProbe { chatgpt_plan: false, ..ready.clone() }, "not_chatgpt_plan"),
+            (CodexProbe { has_free_limit: false, ..ready.clone() }, "rate_limited"),
+            (CodexProbe { realtime_supported: false, ..ready.clone() }, "realtime_unsupported"),
+            (CodexProbe { probe_error: true, ..ready.clone() }, "probe_failed"),
+        ] {
+            let d = decide_call_voice("auto", "", &probe);
+            assert_eq!(d.effective, "local");
+            assert_eq!(d.reason, expected_reason);
+            assert!(!d.needs_consent);
+        }
+    }
+
+    #[test]
+    fn parses_account_chatgpt_plan_and_realtime_feature_support() {
+        assert!(parse_account_is_chatgpt(&json!({ "account": { "type": "chatgpt", "planType": "plus" } })));
+        assert!(!parse_account_is_chatgpt(&json!({ "account": { "type": "apiKey" } })));
+        assert!(!parse_account_is_chatgpt(&json!({ "account": null })));
+
+        assert_eq!(
+            parse_realtime_supported(&json!({
+                "data": [{ "name": "realtime_conversation", "enabled": true, "defaultEnabled": true }]
+            })),
+            Some(true)
+        );
+        assert_eq!(
+            parse_realtime_supported(&json!({
+                "data": [{ "name": "realtime_conversation", "enabled": false, "defaultEnabled": false }]
+            })),
+            Some(false)
+        );
+        assert_eq!(parse_realtime_supported(&json!({ "data": [] })), None);
     }
 
     #[test]
@@ -1831,6 +2252,9 @@ mod tests {
             }
             fn call_voice_engine(&self) -> &'static str {
                 CALL_VOICE_CODEX
+            }
+            fn call_voice_consent(&self) -> &'static str {
+                CALL_VOICE_CONSENT_ALLOW
             }
             fn call_codex_program(&self) -> Option<PathBuf> {
                 crate::agents::which("codex")

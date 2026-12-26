@@ -1,5 +1,7 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
+import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
+import { isMac } from "@/lib/platform";
 import { mapAvatarState } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
@@ -874,11 +876,23 @@ export class Component extends DCLogic {
         toggle:()=>saveRules({agents:callRules.agents.includes(id)?callRules.agents.filter(a=>a!==id):[...callRules.agents,id]}),
       })),
       devices: [["mac","Mac"],["phone","Telefon"],["both","Oba"]].map(([id,name])=>({name:this.tr(name),active:callRules.destination===id,pick:()=>saveRules({destination:id})})),
-      callVoices: [["local","Na tym Macu (Whisper i Reverb)"],["codex","ChatGPT przez Codexa"]].map(([id,name])=>{
-        const cur = this.props.callVoice === "codex" ? "codex" : "local";
-        return { name: this.tr(name), active: cur === id, pick: () => this.props.setCallVoice?.(id) };
-      }),
-      callVoiceCodex: this.props.callVoice === "codex",
+      callVoices: (() => {
+        const cur = normalizeCallVoiceChoice(this.props.callVoice);
+        const mac = this.props.isMac ?? isMac();
+        return callVoiceOptions((text) => this.tr(text), mac).map((o) => ({
+          name: o.label,
+          active: cur === o.id,
+          pick: () => this.props.setCallVoice?.(o.id),
+        }));
+      })(),
+      callVoiceUsesOpenAi: normalizeCallVoiceChoice(this.props.callVoice) !== "local",
+      callVoiceStatusLine: callVoiceStatusLine(
+        this.props.callVoiceStatus,
+        normalizeCallVoiceChoice(this.props.callVoice),
+        normalizeCallVoiceConsent(this.props.callVoiceConsent),
+        (text) => this.tr(text),
+        this.props.isMac ?? isMac(),
+      ),
       quiet:callRules.quiet, toggleQuiet:()=>saveRules({quiet:!callRules.quiet}),
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),
       editQuietStart:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietStart:n});},

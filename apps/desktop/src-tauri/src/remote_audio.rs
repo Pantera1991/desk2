@@ -459,7 +459,15 @@ pub async fn serve_stream<R, W>(
     let mut initial_muted = false;
     let mut fallback_notice: Option<String> = None;
 
-    if core.bridge().call_voice_engine() == crate::remote_audio_codex::CALL_VOICE_CODEX {
+    let voice_choice = core.bridge().call_voice_engine();
+    let voice_consent = core.bridge().call_voice_consent();
+    if voice_choice != crate::remote_audio_codex::CALL_VOICE_LOCAL
+        && voice_consent == crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET
+    {
+        core.bridge().call_voice_notify_consent_needed();
+    }
+
+    if core.bridge().call_voice_should_use_codex() {
         match crate::remote_audio_codex::serve_codex_stream(
             core.clone(),
             &peer,
@@ -1431,11 +1439,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_default_never_queries_codex_and_codex_missing_falls_back_to_local_without_silence() {
+    async fn no_audio_reaches_codex_without_consent_or_when_local_and_missing_codex_falls_back() {
         struct FallbackBridge {
             engine: &'static str,
+            consent: &'static str,
             local_ready: bool,
             codex_probed: AtomicBool,
+            consent_notified: AtomicBool,
             spoken: Mutex<Vec<String>>,
         }
         impl crate::remote::Bridge for FallbackBridge {
@@ -1445,13 +1455,17 @@ mod tests {
             fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
             fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
             fn call_voice_engine(&self) -> &'static str { self.engine }
+            fn call_voice_consent(&self) -> &'static str { self.consent }
+            fn call_voice_notify_consent_needed(&self) {
+                self.consent_notified.store(true, Ordering::SeqCst);
+            }
             fn call_audio_local_ready(&self) -> bool { self.local_ready }
             fn call_codex_program(&self) -> Option<std::path::PathBuf> {
                 self.codex_probed.store(true, Ordering::SeqCst);
                 None
             }
             fn call_audio_ready(&self) -> Option<&'static str> {
-                if self.engine == crate::remote_audio_codex::CALL_VOICE_CODEX {
+                if self.call_voice_should_use_codex() {
                     Some(crate::remote_audio_codex::CALL_VOICE_CODEX)
                 } else {
                     self.local_ready.then_some("reverb")
@@ -1475,16 +1489,22 @@ mod tests {
             }
         }
 
-        // Case 1: default "local" never queries Codex at all.
-        {
+        // Helper: sends 5 real ADPCM uplink frames and asserts Codex was never touched.
+        async fn assert_no_audio_reaches_codex(
+            engine: &'static str,
+            consent: &'static str,
+            expect_notify: bool,
+        ) {
             let bridge = Arc::new(FallbackBridge {
-                engine: crate::remote_audio_codex::CALL_VOICE_LOCAL,
+                engine,
+                consent,
                 local_ready: true,
                 codex_probed: AtomicBool::new(false),
+                consent_notified: AtomicBool::new(false),
                 spoken: Mutex::new(Vec::new()),
             });
             let dir = tempfile::tempdir().unwrap();
-            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d1.json"));
+            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
             store.add("p", "phone-1", 100).unwrap();
             store.set_terminal_access("phone-1", true).unwrap();
             let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
@@ -1493,21 +1513,68 @@ mod tests {
             let (client, server) = tokio::io::duplex(16 * 1024);
             let (sr, sw) = tokio::io::split(server);
             let t = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-fb".into(), epoch, None, sr, sw));
-            let (mut cr, cw) = tokio::io::split(client);
+            let (mut cr, mut cw) = tokio::io::split(client);
             let first = read_binary_frame(&mut cr).await.unwrap().unwrap();
             assert_eq!(first[0], TAG_EVENT);
             assert!(std::str::from_utf8(&first[1..]).unwrap().contains("\"listening\""));
+            let mut step = 0u8;
+            let tone: Vec<i16> = (0..FRAME_SAMPLES).map(|i| ((i as f32 * 0.2).sin() * 8000.0) as i16).collect();
+            for seq in 0u32..5 {
+                let adpcm = encode_adpcm(&tone, &mut step);
+                let mut payload = Vec::with_capacity(4 + adpcm.len());
+                payload.extend_from_slice(&seq.to_be_bytes());
+                payload.extend_from_slice(&adpcm);
+                write_binary_frame(&mut cw, TAG_AUDIO_UP, &payload).await.unwrap();
+            }
             drop((cr, cw));
             t.await.unwrap();
-            assert!(!bridge.codex_probed.load(Ordering::SeqCst), "default local mode must never touch Codex");
+            assert!(
+                !bridge.codex_probed.load(Ordering::SeqCst),
+                "no audio frame may reach Codex engine for engine={engine:?} consent={consent:?}"
+            );
+            assert_eq!(
+                bridge.consent_notified.load(Ordering::SeqCst),
+                expect_notify,
+                "consent notification mismatch for engine={engine:?} consent={consent:?}"
+            );
         }
 
-        // Case 2: "codex" missing binary + local ready -> announces notice & speaks via Reverb on the same stream.
+        // Case 1: local choice (even with consent allow) never reaches Codex.
+        assert_no_audio_reaches_codex(
+            crate::remote_audio_codex::CALL_VOICE_LOCAL,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW,
+            false,
+        ).await;
+
+        // Case 2: default auto WITHOUT consent answer stays local immediately, sends zero audio to Codex, and notifies UI.
+        assert_no_audio_reaches_codex(
+            crate::remote_audio_codex::CALL_VOICE_AUTO,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET,
+            true,
+        ).await;
+
+        // Case 3: auto with consent denied stays local and sends zero audio to Codex.
+        assert_no_audio_reaches_codex(
+            crate::remote_audio_codex::CALL_VOICE_AUTO,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_DENY,
+            false,
+        ).await;
+
+        // Case 4: manual codex WITHOUT consent answer sends zero audio to Codex.
+        assert_no_audio_reaches_codex(
+            crate::remote_audio_codex::CALL_VOICE_CODEX,
+            crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET,
+            true,
+        ).await;
+
+        // Case 5: "codex" WITH consent allow + missing binary + local ready -> announces notice & speaks via Reverb.
         {
             let bridge = Arc::new(FallbackBridge {
                 engine: crate::remote_audio_codex::CALL_VOICE_CODEX,
+                consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW,
                 local_ready: true,
                 codex_probed: AtomicBool::new(false),
+                consent_notified: AtomicBool::new(false),
                 spoken: Mutex::new(Vec::new()),
             });
             let dir = tempfile::tempdir().unwrap();
@@ -1545,12 +1612,14 @@ mod tests {
             assert!(bridge.spoken.lock().unwrap().iter().any(|s| s.contains("Nie znaleziono Codexa")));
         }
 
-        // Case 3: "codex" missing binary + local NOT ready -> sends clear error + fallback to phone voice.
+        // Case 6: "codex" WITH consent allow + missing binary + local NOT ready -> sends clear error + fallback.
         {
             let bridge = Arc::new(FallbackBridge {
                 engine: crate::remote_audio_codex::CALL_VOICE_CODEX,
+                consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW,
                 local_ready: false,
                 codex_probed: AtomicBool::new(false),
+                consent_notified: AtomicBool::new(false),
                 spoken: Mutex::new(Vec::new()),
             });
             let dir = tempfile::tempdir().unwrap();

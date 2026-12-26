@@ -6,7 +6,16 @@ import { isDropPathSupported } from "@/lib/dropPath";
 import type { Layout } from "@desk2/protocol";
 import { THEMES as TERMINAL_THEMES, themeById } from "@/lib/themes";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
-import { fmtHint } from "@/lib/platform";
+import { fmtHint, isMac } from "@/lib/platform";
+import {
+  CALL_VOICE_STATUS_KEY,
+  callVoiceOptions,
+  callVoiceStatusLine,
+  normalizeCallVoiceChoice,
+  normalizeCallVoiceConsent,
+  patchForCallVoiceChoice,
+  type CallVoiceChoice,
+} from "@/lib/callVoice";
 import type { Lang, MessageKey } from "@/i18n";
 import { useDesk } from "@/state/deskContext";
 import { unhideProject } from "@/state/hiddenProjects";
@@ -209,8 +218,21 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const qc = useQueryClient();
   const { layout, updateLayout } = useDesk();
-  const callVoice: "local" | "codex" = layout?.callVoice === "codex" ? "codex" : "local";
+  const mac = isMac();
+  const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
+  const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
+  const { data: callVoiceStatus } = useQuery({
+    queryKey: [...CALL_VOICE_STATUS_KEY, callVoice, callVoiceConsent],
+    queryFn: () => api.callVoiceStatus(false),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const pickCallVoice = (next: CallVoiceChoice) => {
+    void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
+      .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
+  };
   const {
     preset,
     applyPreset,
@@ -373,19 +395,19 @@ function VoiceAndDictationSettings() {
           <div>
             <span>{tr("Rozmowy z telefonu: kto słucha i mówi")}</span>
             <span className="opt-hint">
-              {callVoice === "codex"
-                ? tr("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.")
-                : tr("Dźwięk zostaje na tym Macu i nie trafia do OpenAI.")}
+              {callVoice === "local"
+                ? tr(mac ? "Dźwięk zostaje na tym Macu i nie trafia do OpenAI." : "Dźwięk zostaje na tym komputerze i nie trafia do OpenAI.")
+                : tr("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.")}
+            </span>
+            <span className="opt-hint" data-call-voice-status="">
+              {callVoiceStatusLine(callVoiceStatus, callVoice, callVoiceConsent, tr, mac)}
             </span>
           </div>
           <Seg
             label={tr("Kto słucha i mówi")}
             value={callVoice}
-            onChange={(v) => void updateLayout({ callVoice: v as "local" | "codex" })}
-            options={[
-              { id: "local", label: tr("Na tym Macu (Whisper i Reverb)") },
-              { id: "codex", label: tr("ChatGPT przez Codexa") },
-            ]}
+            onChange={(v) => pickCallVoice(v as CallVoiceChoice)}
+            options={callVoiceOptions(tr, mac)}
           />
         </div>
 
