@@ -1738,12 +1738,17 @@ fn preview_nav(handle: AppHandle, action: String) -> Result<(), String> {
     preview::navigate(&handle, &action)
 }
 
-/// Plan limits for the given agents: local files, plus Claude's account usage every 5 minutes.
+/// Plan limits for the given agents: local files, plus live account usage every 5 minutes. `fresh`: ask providers again.
 #[tauri::command(async)]
-async fn usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<usage::Usage>, String> {
-    // Off the main thread: every 5 minutes this asks Anthropic (up to 10 s).
+async fn usage(app: State<'_, App>, agents: Vec<String>, fresh: Option<bool>) -> Result<Vec<usage::Usage>, String> {
+    // Off the main thread: every 5 minutes this asks Anthropic / Codex (up to 10 s).
     let state = app.hooks.state_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || usage::usage(&agents, &state, &env::home()))
+    tauri::async_runtime::spawn_blocking(move || {
+        if fresh == Some(true) {
+            usage::forget_answers();
+        }
+        usage::usage(&agents, &state, &env::home())
+    })
         .await
         .map_err(|e| e.to_string())
 }

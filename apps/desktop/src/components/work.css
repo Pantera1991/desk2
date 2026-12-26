@@ -1,7 +1,7 @@
 /* Smooth work: the chip and the panel of the status bar, Options and the row of a waiting session. */
 .desk-statusbar .pp-chip{gap:var(--space-1\.5);color:var(--fg-muted)}
 .desk-statusbar{container:pasek / inline-size}
-@container pasek (max-width:800px){.pp-chip .pp-more{display:none}}
+@container pasek (max-width:960px){.pp-chip .pp-more{display:none}}
 .desk-statusbar .pp-back{flex:none;height:20px;padding:0 var(--space-2);border:1px solid var(--accent);border-radius:var(--radius-md);color:var(--accent);font-size:var(--text-micro);font-weight:600;line-height:16px}
 .desk-statusbar .pp-back:hover{background:color-mix(in oklab,var(--accent) 16%,transparent)}
 .desk-statusbar .pp-back:focus-visible,.pp-panel .pp-link:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}

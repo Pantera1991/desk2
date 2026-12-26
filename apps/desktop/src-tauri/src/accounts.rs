@@ -702,6 +702,10 @@ pub fn report(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) 
                 let at = answer.at as i64;
                 crate::spent::measured(support, &a.agent, &a.id, at, |s| answer.has_room(&s.label, s.model.as_deref()));
                 if answer.has_room("7d", None) { crate::routing_runtime::has_room(&a.agent, &a.id, a.is_default, at); }
+            } else if a.agent == "codex" && let Some(answer) = crate::usage::codex_answer(Path::new(&a.dir), a.builtin, home) {
+                let at = answer.at as i64;
+                crate::spent::measured(support, &a.agent, &a.id, at, |s| answer.has_room(&s.label, s.model.as_deref()));
+                if answer.has_any_room() { crate::routing_runtime::has_room(&a.agent, &a.id, a.is_default, at); }
             }
             let signs_in = matches!(read.problem, Some(Problem::SignedOut | Problem::Expired | Problem::Unavailable | Problem::NoReading));
             about.insert((a.agent.clone(), a.id.clone()), (read.checked_at, read.problem, signs_in.then(|| login_command(&a))));
@@ -1588,6 +1592,92 @@ mod tests {
         fake::wait(300);
         assert_eq!(week_used(), 2.0);
         assert_eq!(kept(), ["account:claude-default/opus"], "the limit of one model is measured by itself");
+    }
+
+    #[test]
+    fn a_remembered_codex_limit_ends_when_live_reading_shows_room_for_default_and_secondary() {
+        use crate::usage::fake;
+        let t = tempdir().unwrap();
+        let (support, home, state) = (t.path().join("s"), t.path().join("h"), t.path().join("state"));
+        std::fs::create_dir_all(&support).unwrap();
+        let secondary = add(&support, &home, "codex", "Second").unwrap().account;
+        let default_dir = home.join(".codex");
+        let secondary_dir = PathBuf::from(&secondary.dir);
+        let week = fake::clock() + 4 * 86_400;
+        let five = fake::clock() + 5 * 3600;
+
+        for dir in [&default_dir, &secondary_dir] {
+            let day = dir.join("sessions/2026/12/26");
+            std::fs::create_dir_all(&day).unwrap();
+            let line = serde_json::json!({"payload": {"rate_limits": {
+                "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": week}
+            }}});
+            std::fs::write(day.join("rollout-a.jsonl"), format!("{line}\n")).unwrap();
+        }
+        let snap = |p: u64, s: u64| {
+            Ok(serde_json::json!({
+                "ordinaryUsageAllowed": s < 100 && p < 100,
+                "rateLimits": {
+                    "limitId": "codex",
+                    "primary": {"usedPercent": p, "windowDurationMins": 300, "resetsAt": five},
+                    "secondary": {"usedPercent": s, "windowDurationMins": 10080, "resetsAt": week}
+                }
+            }))
+        };
+        fake::codex_answer_for(&default_dir, snap(100, 100));
+        fake::codex_answer_for(&secondary_dir, snap(100, 100));
+
+        let read_codex = || usage(&support, &home, &state, &["codex".into()]);
+        let used_of = |rows: &[AccountUsage], id: &str| {
+            rows.iter()
+                .find(|r| r.account_id == id)
+                .unwrap()
+                .windows
+                .iter()
+                .map(|w| (w.label.clone(), w.used_percent))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(used_of(&read_codex(), "codex-default"), [("5h".into(), 100.0), ("7d".into(), 100.0)]);
+        fake::wait(60);
+        let at = chrono::DateTime::from_timestamp(fake::clock() as i64, 0).unwrap().with_timezone(&chrono::Local);
+        crate::spent::note(&support, "codex", "codex-default", "You've hit your weekly limit · resets in 3 days", at, None).unwrap();
+        crate::spent::note(&support, "codex", &secondary.id, "You've hit your weekly limit · resets in 3 days", at, None).unwrap();
+        assert_eq!(crate::spent::current(&support).len(), 2);
+
+        // Still spent on the next poll -> stays remembered.
+        fake::wait(300);
+        assert_eq!(used_of(&read_codex(), "codex-default"), [("5h".into(), 100.0), ("7d".into(), 100.0)]);
+        assert_eq!(crate::spent::current(&support).len(), 2);
+
+        // Both accounts reset early without running a Codex session.
+        fake::codex_answer_for(&default_dir, snap(12, 2));
+        fake::codex_answer_for(&secondary_dir, snap(4, 1));
+        fake::wait(300);
+        let rows = read_codex();
+        assert_eq!(used_of(&rows, "codex-default"), [("5h".into(), 12.0), ("7d".into(), 2.0)]);
+        assert_eq!(used_of(&rows, &secondary.id), [("5h".into(), 4.0), ("7d".into(), 1.0)]);
+        assert!(crate::spent::current(&support).is_empty(), "early reset clears remembered spent entries");
+
+        // Router stops skipping Codex once the fresh readings show room.
+        let mut av = crate::router::Availability {
+            installed: ["claude".into(), "codex".into()].into(),
+            accounts: [
+                ("claude".into(), vec!["claude-default".into()]),
+                ("codex".into(), vec!["codex-default".into(), secondary.id.clone()]),
+            ]
+            .into(),
+            spent: [("account:claude-default".into(), "full".into())].into(),
+        };
+        for r in &rows {
+            if let Some(w) = crate::usage::deciding(&r.windows).into_iter().find(|w| w.used_percent >= crate::router::SPENT_PERCENT) {
+                av.spent.insert(format!("account:{}", r.account_id), format!("spent ({})", w.label));
+            }
+        }
+        av.spent.extend(crate::spent::current(&support).into_iter().map(|s| (s.key(), s.why())));
+        let prof = crate::router::Profile { kind: crate::router::Kind::Code, size: crate::router::Size::Medium, needs_tools: true, needs_vision: false };
+        let decision = crate::router::route(&prof, &crate::router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((decision.agent.as_str(), decision.account_id.as_str()), ("codex", "codex-default"));
     }
 
     #[test]

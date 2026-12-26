@@ -1878,7 +1878,7 @@ export const api = {
     isTauriRuntime() ? invoke<string[]>("git_branches", { path }) : ["main"],
   gitSwitch: async (path: string, branch: string): Promise<void> =>
     invoke<void>("git_switch", { path, branch }),
-  usage: async (agents: string[]): Promise<Usage[]> => {
+  usage: async (agents: string[], fresh = false): Promise<Usage[]> => {
     if (!isTauriRuntime()) {
       return [
         {
@@ -1894,7 +1894,7 @@ export const api = {
         },
       ];
     }
-    return invoke<Usage[]>("usage", { agents });
+    return invoke<Usage[]>("usage", fresh ? { agents, fresh } : { agents });
   },
 
   // --- accounts (accounts.rs) ---

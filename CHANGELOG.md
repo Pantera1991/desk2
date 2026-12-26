@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 
+### Fixed
+- Codex limits now refresh directly from Codex every few minutes, for both the default account and additional accounts, without starting a Codex session. When a limit resets early, Desk clears the remembered exhaustion, shows the fresh numbers on the computer and the phone, and stops skipping Codex when picking an agent.
+- The bottom status bar now labels every reported limit window for every agent (for example `5h 4% · 7d 45%`), showing only the window an account actually reports when there is one. Clicking its refresh button asks the providers again immediately.
+
 ## [2.0.14] - 2026-12-26
 
 ### Changed
