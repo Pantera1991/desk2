@@ -22,7 +22,7 @@ A frame from another origin cannot be read from outside: inject the file into th
 
 The kinds are those of `FrontKind` in `packages/protocol/src/front.ts`. `squashed` is not there yet, and nothing here looks for `odd-one`.
 
-Every problem has a kind, a severity, rectangles on the page, the element (selector and visible text), numbers, a sentence in Polish and in English, and a `key`. The key has no texts and no order numbers, so the same defect gets the same key on every view. A pale colour is one problem however many texts use it. What a person has typed never goes into the report.
+Every problem has a kind, a severity, rectangles on the page, the element (selector and visible text), numbers, a sentence in Polish and in English, and a `key`. The key has no texts and no order numbers, so the same defect gets the same key on every view. A pale colour is one problem however many texts use it. What a person has typed never goes into the report. A text with `aria-hidden` may be a copy of it, so such a text is reported without its words, only with its place and selector.
 
 ## axe-core
 

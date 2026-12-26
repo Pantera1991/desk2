@@ -168,7 +168,8 @@ export function leaks(page: PageModel): Finding[] {
   const add = (node: PageNode, text: string, box: Box) => {
     const mono = /mono|courier|consolas|menlo/i.test(node.style.fontFamily.split(",")[0]);
     const one = leak(text.trim(), mono);
-    if (one) found.push({ kind: "leak", severity: "high", sure: one.sure, node, box, numbers: { word: one.word }, variant: one.variant, cause: one.variant === "key" ? one.word : undefined });
+    // Hidden from a screen reader it may be a copy of a field, and a login can look like a technical name.
+    if (one && (!node.silent || one.variant === "value")) found.push({ kind: "leak", severity: "high", sure: one.sure, node, box, numbers: { word: one.word }, variant: one.variant, cause: one.variant === "key" ? one.word : undefined });
   };
   for (const node of page.texts) if (!node.code && !node.typed) add(node, node.text, node.lines[0]);
   for (const node of page.controls) {

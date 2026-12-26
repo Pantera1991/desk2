@@ -122,7 +122,7 @@ function ordinary(page: PageModel): (node: PageNode, box: Box) => boolean {
   // With a button inside it is the page behind an open window, not a text hidden by itself.
   const parts = new Set(page.controls.filter((c) => c.silent).map(marked));
   const fields = page.nodes.filter((n) => n.typed && !n.parent?.typed);
-  // On a field it may be a copy of what a person has typed there, and that never goes to the report.
+  // On a field it is mostly a copy of what is typed there. This only spares a needless look: the words are never quoted (wordsOf).
   const onField = (box: Box) => fields.some(({ box: f }) => f.left < box.right && f.right > box.left && f.top < box.bottom && f.bottom > box.top);
   return (node, box) => node.silent === "hidden" && !parts.has(marked(node)) && !onField(box);
 }

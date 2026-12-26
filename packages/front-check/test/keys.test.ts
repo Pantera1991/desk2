@@ -55,6 +55,18 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
     expect(JSON.stringify(problems)).not.toMatch(/4111|secret|private/);
   });
 
+  test("a text hidden from screen readers is reported without its words: it may copy a field that nobody sees", async () => {
+    await openCase(page, { id: "copies", expect: [], html: `<div style="opacity:0;position:absolute"><input aria-label="Code" value="private 4711"></div><p aria-hidden="true" style="color:#aaa">private 4711</p>
+      <textarea aria-label="Note" style="position:absolute;left:600px;top:300px;opacity:0">private note</textarea><p aria-hidden="true" style="color:#9aa">private <b>note</b></p>
+      <p aria-hidden="true">jan.private.nowak</p><p aria-hidden="true">{{private}}</p>` });
+    const report = await runCheck(page);
+    expect(report.problems).toEqual([]);
+    expect(report.review.map((p) => p.kind)).toEqual(["contrast", "contrast"]);
+    expect(report.review[0].element!.selector).not.toBe("");
+    expect(report.review[0].say.pl).toMatch(/^Tekst słabo widać na tle/);
+    expect(JSON.stringify(report)).not.toMatch(/private|4711|note/);
+  });
+
   test("code editors, terminals and names borrowed from a field give nothing away", async () => {
     const problems = await look(`<div class="monaco-editor"><div class="view-line" style="color:#bbb">private key</div></div><div class="xterm"><span style="color:#bcc">private token</span></div>
       <div id="letter" contenteditable="true">private letter</div><textarea id="note" aria-label="Note">private note</textarea><p id="around">Around <span role="textbox">private answer</span></p>
