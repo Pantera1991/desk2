@@ -88,6 +88,37 @@ fn everyday_commands_pass() {
 }
 
 #[test]
+fn everyday_shell_of_agents_passes() {
+    passes(&[
+        "git add -A && git commit -m \"$(cat <<'EOF'\nfix: don't crash (it's faster)\n\n1) the list\n2) see `rm -rf` in the docs\nEOF\n)\" && git push",
+        "gh pr create --title \"Fix\" --body \"$(cat <<'EOF'\n## Summary\n- `((1<<2))` was read wrong (see #12)\n- [ ] cargo test\nEOF\n)\"",
+        "cat > clean.sh <<'EOF'\n#!/bin/sh\n# don't run this by hand\nrm -rf ~/Documents/old\nnpm publish\nEOF",
+        "python3 - <<'PY'\nimport os\nif ((1 << 2)) > 3: print(\"rm -rf /\", \"it's\")\nPY",
+        "cat > README.md <<'EOF'\n    cat <<INNER\n    hello\n    INNER\nand never run `rm -rf ~`.\nEOF",
+        "cat > notes.md <<EOF\none line",
+        "node - <<'JS'\nconst n = 1 << 4; // it's 16\nconsole.log(`n=${n}`);\nJS",
+        "for ((i=0; i<10; i++)); do echo $i; done; for ((i=1; i<<1 < 64; i++)); do echo $i; done",
+        "((count++)); (( total += 5 )); if (( a > b )); then echo more; fi; while (( i < 5 )); do i=$((i+1)); done",
+        "(( mask = 1 << 8 ))\necho \"mask is $mask $((mask | 1))\" $[1+2]; let \"i = i + 1\"",
+        "((cd src && ls) | wc -l); ( (cat <<EOF\ntext\nEOF\n) | wc -l )",
+        "awk '{ if ($1 > 3) print $2 }' f.txt | sed -e 's/#.*//' -e \"s/'//g\" | grep -E '(foo|bar)$'",
+        "python3 -c \"import os; print(1 << 8, os.getcwd())\"; node -e 'console.log(1 << 2, \"rm -rf /\")'",
+        "jq -r '.items[] | select(.n > (1)) | \"\\(.name) #\\(.id)\"' data.json",
+        "echo \"line one\nit's line two (still text\nrm -rf ~/Documents\"",
+        "ls -la # don't worry (it's fine\necho ok # rm -rf ~/Documents\n(cd src && ls) # list (don't build",
+        "case \"$(uname)\" in\n  Darwin) echo mac ;;\n  Linux|*BSD) echo other ;;\n  *) echo \"don't know\" ;;\nesac",
+        "if [[ \"$x\" =~ ^(a|b)+$ && $y == *.rs ]]; then echo yes; fi; [[ \"$a\" < \"$b\" ]] && echo less",
+        "count() {\n  local n=0\n  for f in \"$@\"; do ((n++)); done\n  echo \"$n\"\n}\ncount a b c",
+        "echo \"${#arr[@]} ${arr[@]:1} ${name//\\//_} ${line%% #*} ${x:-none}\" ${file##*/}; clean=${line%% #*}; echo \"$clean\"",
+        "files=(a.txt b.txt \"c d.txt\"); for f in \"${files[@]}\"; do wc -l \"$f\"; done; files+=(\"it's\")",
+        "cargo test --lib brake \\\n  -- --test-threads=4 \\\n  2>&1 | tail -20; echo \"today is `date +%F`\" && ls `pwd`",
+        "diff <(sort a.txt) <(sort b.txt) | head; while IFS= read -r line; do echo \"${line}\"; done < list.txt",
+        "git log --pretty=format:'%h %s (%an)' -n 5 | cat; gh pr list --json number --jq '.[] | \"#\\(.number)\"'",
+        "declare -A m; m[\"key one\"]=1; m['x']+=2; echo ${m[x]} $(( $(wc -l < a.txt) + 1 ))",
+    ]);
+}
+
+#[test]
 fn things_of_the_project_may_be_deleted() {
     passes(&[
         "rm -rf src/old node_modules dist",
@@ -258,6 +289,25 @@ fn arithmetic_hides_no_command() {
         "a[1|x<<3]=y\nit's\n3]=y\nrm -rf ~/Documents",
         "x=$((: '(' ; cat <<E ))\nit's\nE\n) ); rm -rf ~/Documents",
         "b[1|x<<3]\n3]=y\nrm -rf ~/Documents # don't\n3]",
+        "time -p a[1<<2]=3\nrm -rf ~/Documents\n2]=3",
+        "b[1|#]; rm -rf ~/Documents",
+        "b[1&#]; rm -rf ~/Documents",
+        "a[1|#]=x; rm -rf ~/Documents",
+        // A quote alone in a number ends nothing.
+        "echo $((\")); rm -rf ~/Documents",
+        "((it's)) && rm -rf ~/Documents",
+        "echo $[1\"]\nrm -rf ~/Documents",
+        "echo \"$((it's))\"\nrm -rf ~/Documents",
+        "y=((it's))\nrm -rf ~/Documents",
+        "ls (#i)a; rm -rf ~/Documents",
+        "ls (\\\n#i)a; rm -rf ~/Documents",
+        "ls *(|#); rm -rf ~/Documents",
+        "ls a(b|c #d); rm -rf ~/Documents",
+        "[[ a = (a| #b) ]]; rm -rf ~/Documents",
+        "((\\\\')) ; rm -rf ~/Documents",
+        "((\\)')) && rm -rf ~/Documents",
+        "x=(a) a[ #{]; rm -rf ~/Documents",
+        "true && $((#)()); rm -rf ~/Documents",
         // No arrays, and a text begins at `<<`.
         "a+[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
         "a++=1 b[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
@@ -276,6 +326,9 @@ fn arithmetic_hides_no_command() {
         "x=$((1<<2)); y=$(( (x + 1) * 2 )); echo $((16#ff)) $((x<<y))",
         "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
         "((cd src; ls); ls)",
+        "((echo \"it's\" 'a'; ls) ; echo $((echo \"b)\"; ls) | wc -l))",
+        "( # it's a list\nls); f() { ls; } # it's f\n(ls | # it's\ncat)",
+        "[[ a =~ (a|b) ]] # it's\nls",
         "x=1 y=\"a b\" a[1|2]=3; a[i+1]+=x; ls img[0-9].png a[1]=b; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
         "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
         "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
@@ -337,6 +390,94 @@ fn the_text_of_a_here_document_reaches_the_right_command() {
         "cat <<'EOF' | grep rm\nrm -rf ~/Documents\nEOF",
         "cat <<A - <<-'B'\nrm -rf ~/Documents\nA\n\trm -rf ~/Documents\n\tB\nls",
         "python3 - <<'EOF'\nprint('rm -rf ~/Documents', 1<<2)\nEOF",
+    ]);
+}
+
+#[test]
+fn a_carriage_return_begins_no_comment() {
+    // To bash, zsh and sh it is a letter like any other, so the `#` behind it is one too.
+    refuses(&[
+        "echo \r#; rm -rf ~/Documents",
+        "echo a \r# b && rm -rf ~/Documents",
+        "echo \r\\\n#; rm -rf ~/Documents",
+        "echo $(ls \r#; rm -rf ~/Documents)",
+    ]);
+    // Text with the line ends of Windows.
+    passes(&[
+        "# it's a list\r\nls\r\n\r\n# don't (stop\r\nls -la # it's fine: rm -rf ~/Documents\r\n",
+        "x=$(ls;\r\n# it's\r\ncat a)\r\necho \"$x\"\r\n",
+        "cat > notes.md <<'EOF'\r\n# it's\r\nrm -rf ~/Documents\r\nEOF\r\n# it's done\r\nls\r\n",
+        "git commit -m \"$(cat <<'EOF'\r\nfix: don't\r\n\r\n# rm -rf ~/Documents\r\nEOF\r\n)\"\r\n",
+    ]);
+}
+
+#[test]
+fn a_line_that_goes_on_does_not_change_what_a_hash_is() {
+    // Bash 3.2 takes the `#` for a letter here, and what follows the line for commands.
+    refuses(&[
+        "echo $(ls;\\\n#); rm -rf ~/Documents\n)",
+        "echo $(ls|\\\n#); rm -rf ~/Documents\ncat)",
+        "echo $(ls&\\\n#); rm -rf ~/Documents\n)",
+        "echo $(ls;\\\n\\\n#); rm -rf ~/Documents\n)",
+        "(ls;\\\n#); rm -rf ~/Documents\n)",
+        // A pattern in zsh.
+        "case x in (\\\n#) ls;; x) ls;; esac; rm -rf ~/Documents",
+    ]);
+    passes(&[
+        "x=$(cat a |\\\n  # it's a note about rm -rf ~/Documents\n  grep b)",
+        "x=$(cat a; \\\n# it's\ncat b)",
+        "ls;\\\n# it's\nls && \\\n# don't\nls",
+        "x=$(ls # one;\\\n# it's two\n)",
+        "x=$(echo a\\\\\n# it's\n)",
+    ]);
+}
+
+#[test]
+fn a_here_document_that_cat_hands_to_a_shell_is_run() {
+    refuses(&[
+        "cat <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | /bin/zsh\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | bash -s\nls\nrm -rf ~/Documents\nEOF",
+        "cat <<\"EOF\" | bash -s -- one two\nrm -rf ~/Documents\nEOF",
+        "cat <<\\EOF | bash -es one\nrm -rf ~/Documents\nEOF",
+        "cat <<-EOF | sh -e\n\trm -rf ~/Documents\n\tEOF",
+        "cat <<-'EOF' | zsh -f\n\trm -rf ~/Documents\n\tEOF\nls",
+        "cat <<EOF | bash -euo pipefail\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash --norc -x -\nrm -rf ~/Documents\nEOF",
+        "cat - <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | sudo bash\nrm -rf ~/Documents\nEOF",
+        "cd src && cat <<EOF | sh && ls\nrm -rf ~/Documents\nEOF",
+        "if cat <<EOF | sh; then ls; fi\nrm -rf ~/Documents\nEOF",
+        "(cat <<EOF) | sh\nrm -rf ~/Documents\nEOF",
+        "echo \"$(cat <<EOF | sh\nrm -rf ~/Documents\nEOF\n)\"",
+        "cat <<EOF | sh\r\nrm -rf ~/Documents\r\nEOF\r\n",
+        // The first shell fills in `$D` and leaves the rest to the second.
+        "D=~/Documents\ncat <<EOF | sh\nrm -rf $D\nEOF",
+        "cat <<EOF | sh\nrm -rf \\$HOME/Documents\nEOF",
+        "cat <<EOF | sh\necho \\$(rm -rf ~/Documents) \\`ls\\`\nEOF",
+    ]);
+    asks(Kind::Publish, &[("cat <<'EOF' | bash -s\nnpm publish\nEOF", "")]);
+    passes(&[
+        // Only text.
+        "cat <<EOF | grep x\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | tee notes.md\nrm -rf ~/Documents\nnpm publish\nEOF",
+        "cat <<'EOF' | tee clean.sh > /dev/null && chmod +x clean.sh\n#!/bin/sh\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | python3 -\nprint('rm -rf ~/Documents')\nEOF",
+        "cat <<'EOF' | git commit -F -\nfix: don't run\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | gh pr create --title x --body-file -\nit's\nrm -rf ~/Documents\nEOF",
+        // The shell runs something else.
+        "cat <<EOF | sh x.sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash x.sh -s\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash -euo pipefail x.sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash -c 'wc -l'\nrm -rf ~/Documents\nEOF",
+        "cat notes.md <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF > notes.md; echo ls | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF && echo ls | sh\nrm -rf ~/Documents\nEOF",
+        // It runs what may be run.
+        "cat <<'EOF' | bash -s\nset -euo pipefail\n# don't touch ~/Documents\nT=$(mktemp -d)\necho \"it's rm -rf ~/Documents\"\nrm -rf \"$T\" src/old\nEOF",
+        "cat <<EOF | sh\nT=\\$(mktemp -d)\nrm -rf \"\\$T\"\nfor f in a b; do rm -rf \"src/\\$f\"; done\nEOF",
+        "cat <<'EOF' | sh\ncat > notes.md <<'TXT'\nrm -rf ~/Documents\nTXT\nEOF",
     ]);
 }
 
@@ -578,6 +719,28 @@ fn a_push_is_looked_at_in_the_repository_git_uses() {
         assert!(hits[0].target.contains("evil.example"), "{command}: {hits:?}");
     }
     assert_eq!(super::command(&format!("git --work-tree ~/scratch/other --git-dir '{own}/.git' push origin x"), Dialect::Posix, &place), None);
+}
+
+#[test]
+fn a_text_that_ends_in_the_middle_is_not_trusted() {
+    // The shell sees an end that was missed here, or runs none of it.
+    refuses(&[
+        "x=(@(')\nrm -rf ~/Documents",
+        "y=(<\"a<<2) # it's\nrm -rf ~/Documents",
+        "y=(a<<2()\nrm -rf ~/Documents\n2",
+        "echo \"rm -rf ~/Documents",
+        "echo $'rm -rf ~/Documents",
+        "(ls",
+        "echo $(ls",
+        "case a in a) ls",
+        "> *(|#); rm -rf ~/Documents",
+        "time -p (|#); rm -rf ~/Documents",
+        "echo $(()#); rm -rf ~/Documents",
+        "echo $(ls |#); rm -rf ~/Documents",
+    ]);
+    passes(&["ls;#it's\nls |#it's\ncat", "echo it\\'s \"a 'b\" 'c \"d' $'it\\'s'"]);
+    let (_dir, place) = test_place();
+    assert_eq!(super::command("Write-Output 'it''s'; ls (", Dialect::PowerShell, &place), None);
 }
 
 /// What a consent in words would have to name for this command, by its hits; empty where only the card counts.

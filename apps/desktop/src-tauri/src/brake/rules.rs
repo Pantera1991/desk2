@@ -99,6 +99,8 @@ struct Around<'a> {
     input: Option<&'a str>,
     /// The words of the command before it in the pipe.
     before: &'a [String],
+    /// The text of a here-document that `cat` before it in the pipe hands on.
+    shown: Option<&'a str>,
     /// `NAME=value` in front of it, with whether the value depended on an uncertain variable.
     env: Vec<(String, String, bool)>,
     /// Expanded words of this command that depended on an uncertain variable or substitution.
@@ -381,6 +383,7 @@ impl Run<'_> {
         }
         let mut outer: Vec<Scope> = Vec::new();
         let mut before: Vec<String> = Vec::new();
+        let mut shown: Option<String> = None;
         for item in shell::parse(text, dialect) {
             let cmd = match item {
                 Item::Open => {
@@ -405,7 +408,8 @@ impl Run<'_> {
             for sub in &cmd.subs {
                 self.walk(sub, dialect, &mut scope.clone(), depth + 1);
             }
-            before = self.cmd(&cmd, dialect, scope, &before, depth);
+            before = self.cmd(&cmd, dialect, scope, &before, shown.as_deref(), depth);
+            shown = cmd.input.filter(|_| shows_input(&before));
         }
         if self.count > LONGEST {
             self.refuse = Some(TOO_LONG.into());
@@ -413,7 +417,7 @@ impl Run<'_> {
     }
 
     /// Runs one command with every value its words can have, and gives back its words.
-    fn cmd(&mut self, cmd: &Cmd, dialect: Dialect, scope: &mut Scope, before: &[String], depth: usize) -> Vec<String> {
+    fn cmd(&mut self, cmd: &Cmd, dialect: Dialect, scope: &mut Scope, before: &[String], shown: Option<&str>, depth: usize) -> Vec<String> {
         let here = scope.clone();
         let print = |i: usize| cmd.subs.get(i).and_then(|sub| self.printed(sub, dialect, &here));
         let expanded: Vec<(Vec<String>, bool)> = cmd.words.iter().map(|w| here.vars.expand_exact(w, &print)).collect();
@@ -455,7 +459,7 @@ impl Run<'_> {
         for turn in 0..turns {
             self.count += 1;
             let of_turn: Vec<String> = words.iter().map(|w| w[turn.min(w.len() - 1)].clone()).collect();
-            let around = Around { piped: cmd.piped, input: cmd.input.as_deref(), before: if cmd.piped { before } else { &[] }, env: Vec::new(), uncertain: uncertain.clone(), raw: raw.clone(), depth };
+            let around = Around { piped: cmd.piped, input: cmd.input.as_deref(), before: if cmd.piped { before } else { &[] }, shown: shown.filter(|_| cmd.piped), env: Vec::new(), uncertain: uncertain.clone(), raw: raw.clone(), depth };
             let known = self.known;
             self.simple(of_turn.clone(), around, dialect, scope);
             self.others |= depth > 0 || !cmd.writes.is_empty() || (self.known == known && !Self::harmless(&of_turn, cmd));
@@ -619,7 +623,7 @@ impl Run<'_> {
             "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => {
                 let inline = args.iter().position(|a| a.starts_with('-') && !a.starts_with("--") && a.ends_with('c')).and_then(|i| args[i + 1..].iter().find(|a| !a.starts_with('-')));
                 let echoed = (around.piped && around.before.first().is_some_and(|b| matches!(program(b).as_str(), "echo" | "printf"))).then(|| around.before[1..].join(" "));
-                let text = inline.cloned().or_else(|| if free(args, &["-o"]).is_empty() || has(args, &["-s"]) { around.input.map(String::from).or(echoed) } else { None });
+                let text = inline.cloned().or_else(|| if reads_commands(args) { around.input.or(around.shown).map(String::from).or(echoed) } else { None });
                 if let Some(text) = text {
                     self.walk(&text, Dialect::Posix, &mut scope.clone(), depth);
                 }
@@ -655,7 +659,7 @@ impl Run<'_> {
                 // The container, then the command in it.
                 let Some(start) = words.get(at + 1).and_then(|name| args.iter().position(|a| a == name)).map(|i| i + 1) else { return true };
                 let rest = args[start..].iter().skip_while(|a| *a == "--").cloned().collect();
-                let inner = Around { piped: around.piped, input: around.input, before: around.before, env: Vec::new(), uncertain: HashSet::new(), raw: std::mem::take(&mut around.raw), depth };
+                let inner = Around { piped: around.piped, input: around.input, before: around.before, shown: around.shown, env: Vec::new(), uncertain: HashSet::new(), raw: std::mem::take(&mut around.raw), depth };
                 if around.depth < DEEPEST {
                     self.simple(rest, inner, Dialect::Posix, &mut Scope { cwd: None, cwd_exact: false, vars: Vars::default(), on: On::Container });
                 }
@@ -720,7 +724,7 @@ impl Run<'_> {
         {
             first.truncate(at);
         }
-        let inner = Around { piped: around.piped, input: around.input, before: around.before, env: around.env.clone(), uncertain: around.uncertain.clone(), raw: around.raw.clone(), depth: around.depth + 1 };
+        let inner = Around { piped: around.piped, input: around.input, before: around.before, shown: around.shown, env: around.env.clone(), uncertain: around.uncertain.clone(), raw: around.raw.clone(), depth: around.depth + 1 };
         self.simple(words, inner, dialect, scope);
     }
 
@@ -1327,6 +1331,37 @@ fn without_login(url: &str) -> String {
         }
         None => url.into(),
     }
+}
+
+/// Whether a shell with these words behind its name takes its commands from its input, and not from a file.
+fn reads_commands(args: &[String]) -> bool {
+    let mut i = 0;
+    while let Some(a) = args.get(i) {
+        i += 1;
+        if matches!(a.as_str(), "-" | "--") {
+            return i == args.len();
+        } else if a.starts_with("--") {
+            i += usize::from(matches!(a.as_str(), "--rcfile" | "--init-file"));
+        } else if a.starts_with(['-', '+']) {
+            if a.starts_with('-') && a.contains('s') {
+                return true;
+            }
+            // `-euo pipefail`
+            i += a.matches(['o', 'O']).count();
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether this is a `cat` that prints its input: `cat` or `cat -`, and not `cat file`.
+fn shows_input(words: &[String]) -> bool {
+    let mut words = words.iter().skip_while(|w| shell::KEYWORDS.contains(&w.as_str()));
+    let cat = words.next().is_some_and(|w| program(w) == "cat");
+    let args: Vec<String> = words.cloned().collect();
+    let files = free(&args, &[]);
+    cat && (files.is_empty() || files.contains(&"-"))
 }
 
 /// The files a command prints for the next one in the pipe, as far as its words tell.

@@ -48,6 +48,10 @@ struct Session {
 impl Session {
     fn end(&self) -> Result<(), String> {
         let sent = self.killer.lock().unwrap().kill().map_err(|e| e.to_string());
+        // On Windows the killer of portable-pty 0.9 ends the process, but its answer is the wrong way round: an
+        // error (whichever the thread had last) when it worked, Ok when it did not. The thread that watches sees
+        // whether the process is gone, and tries again after GRACE when it is not.
+        let sent = if cfg!(windows) { Ok(()) } else { sent };
         *self.ending.0.lock().unwrap() = true;
         self.ending.1.notify_all();
         sent
