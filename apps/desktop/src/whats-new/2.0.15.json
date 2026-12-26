@@ -146,6 +146,10 @@
       "en": "Change: ⌘Q puts the selected session to sleep instead of closing it. The conversation stays on the list."
     },
     {
+      "pl": "Uśpiona sesja nie traci rozmowy, gdy budzenie się nie uda albo w tym czasie otworzysz nową.",
+      "en": "A sleeping session no longer loses its conversation when waking fails or when you open a new one meanwhile."
+    },
+    {
       "pl": "Zmiana: „+” przy projekcie ma trzy pozycje: czat, czat w terminalu i zwykły terminal.",
       "en": "Change: “+” of a project has three choices: a chat, a chat in a terminal and a plain terminal."
     },
