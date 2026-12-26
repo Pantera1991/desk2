@@ -82,7 +82,7 @@ import {
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
-import { ARTIFACT_EVENT, PROOF_CHANGED_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes, type ProofView } from "@desk2/protocol";
+import { ARTIFACT_EVENT, PROOF_CHANGED_EVENT, REJECTED_CHANGED_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes, type ProofView, type RejectedIdea, type RejectedSource } from "@desk2/protocol";
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
@@ -2396,6 +2396,26 @@ export const api = {
   onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
     if (!isTauriRuntime()) return () => {};
     return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
+  },
+
+  // --- Rejected ideas list (rejected.rs) ---
+  rejectedList: async (project?: string | null, chat?: string | null): Promise<RejectedIdea[]> =>
+    isTauriRuntime() ? invoke<RejectedIdea[]>("rejected_list", { project: project ?? null, chat: chat ?? null }) : [],
+  rejectedAdd: async (
+    project: string,
+    source: RejectedSource,
+    subject: string,
+    text: string,
+    chat?: string | null,
+  ): Promise<RejectedIdea | null> =>
+    isTauriRuntime()
+      ? invoke<RejectedIdea | null>("rejected_add", { project, chat: chat ?? null, source, subject, text })
+      : null,
+  rejectedRemove: async (id: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("rejected_remove", { id }) : false,
+  onRejectedChanged: async (cb: () => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<void>(REJECTED_CHANGED_EVENT, () => cb());
   },
 
   // --- servers (servers.rs) ---

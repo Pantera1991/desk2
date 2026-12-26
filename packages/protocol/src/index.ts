@@ -560,6 +560,20 @@ export interface ProofView {
   testAudit: ProofTestAudit;
 }
 
+export const REJECTED_CHANGED_EVENT = "rejected://changed";
+
+export type RejectedSource = "mockup" | "task";
+
+export interface RejectedIdea {
+  id: string;
+  project: string;
+  chat?: string;
+  source: RejectedSource;
+  subject: string;
+  text: string;
+  createdAtMs: number;
+}
+
 export interface UsageWindow {
   label: string;
   usedPercent: number;

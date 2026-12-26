@@ -263,6 +263,27 @@ pub fn artifact_decide(app: AppHandle, lock: State<lock::Lock>, artifacts: State
         Verdict::Accepted => tr!("Zaakceptowana", "Accepted"),
         Verdict::Changes => tr!("Do poprawy", "To be changed"),
     }));
+    // Record what the owner disagreed with on this mockup so it survives compaction and restarts.
+    if verdict == Some(Verdict::Changes)
+        && !note.trim().is_empty()
+        && let Some(rejected) = app.try_state::<crate::rejected::AppRejected>()
+    {
+        let chat = artifact
+            .latest()
+            .author
+            .tile
+            .as_deref()
+            .or_else(|| (!artifact.latest().author.session.is_empty()).then_some(artifact.latest().author.session.as_str()));
+        if rejected
+            .0
+            .add(&artifact.project, chat, crate::rejected::Source::Mockup, &artifact.name, &note)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            crate::rejected::notify_changed(&app);
+        }
+    }
     tell(&app, artifact.clone(), false);
     Ok(artifact.into())
 }

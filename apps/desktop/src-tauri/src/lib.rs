@@ -69,6 +69,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
 pub mod proof;
+pub mod rejected;
 pub mod native;
 pub mod browser_tool;
 pub mod native_browser;
@@ -4169,6 +4170,7 @@ pub fn run() {
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             proof::setup(app.handle(), &support);
+            rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -4220,6 +4222,9 @@ pub fn run() {
             proof::proof_confirm,
             proof::proof_run,
             proof::proof_cancel,
+            rejected::rejected_list,
+            rejected::rejected_add,
+            rejected::rejected_remove,
             child_commits,
             chat::background::background_view,
             chat::background::background_busy,
