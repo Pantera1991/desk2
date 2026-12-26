@@ -15,6 +15,8 @@ export interface BrowserProfiles {
   profiles: BrowserProfile[];
   /** The profile whose sign-ins this browser session has, and when they were taken. */
   used: { sourceId: string; name: string; at: number } | null;
+  /** True when the command actually completed (false when cancelled or on initial load). */
+  changed?: boolean;
 }
 interface Entry {
   data: BrowserProfiles | null;
@@ -63,7 +65,7 @@ async function run(session: string, busy: string, command: string, args: Record<
   try {
     const data = await invoke<BrowserProfiles>(command, { sessionId: session, ...args });
     set(key, { data, busy: null });
-    return data.used?.at !== before;
+    return typeof data.changed === "boolean" ? data.changed : data.used?.at !== before;
   } catch (e) {
     set(key, { busy: null, error: String(e) });
     return false;

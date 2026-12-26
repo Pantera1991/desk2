@@ -51,6 +51,8 @@ pub(crate) struct Profiles {
     supported: bool,
     profiles: Vec<Choice>,
     used: Option<Used>,
+    /// True when a command (`browser_profile_use` / `browser_sign_out`) completed; false on query or cancel.
+    changed: bool,
 }
 
 fn state_path(support: &Path) -> PathBuf {
@@ -99,7 +101,7 @@ fn save_used(support: &Path, session: &str, used: Option<Used>) -> Result<(), St
     })
 }
 
-fn state(session: &str) -> Profiles {
+fn state(session: &str, changed: bool) -> Profiles {
     let supported = cfg!(target_os = "macos");
     let sources = if supported { discover_sources(&env::home()) } else { Vec::new() };
     let all = all_used(&env::support_dir());
@@ -110,6 +112,7 @@ fn state(session: &str) -> Profiles {
             .map(|s| Choice { source_id: s.source_id, name: s.name, email: s.email, browser_name: s.browser_name })
             .collect(),
         used: used_for(&all, session),
+        changed,
     }
 }
 
@@ -218,11 +221,18 @@ fn read(support: &Path, browser: Browser, profile: &Path) -> Result<Vec<Cookie<'
     Ok(all.iter().filter_map(cookie).collect())
 }
 
-pub(super) fn dated(mut cookies: Vec<Cookie<'static>>, now: OffsetDateTime) -> Vec<Cookie<'static>> {
-    for cookie in cookies.iter_mut().filter(|c| c.expires_datetime().is_none()) {
-        cookie.set_expires(now + UNDATED);
-    }
+/// Drops already-expired cookies and gives undated session cookies a persistent lifetime.
+pub(super) fn active_dated(cookies: Vec<Cookie<'static>>, now: OffsetDateTime) -> Vec<Cookie<'static>> {
     cookies
+        .into_iter()
+        .filter(|c| c.expires_datetime().is_none_or(|at| at > now))
+        .map(|mut c| {
+            if c.expires_datetime().is_none() {
+                c.set_expires(now + UNDATED);
+            }
+            c
+        })
+        .collect()
 }
 
 fn find(source_id: &str) -> Result<(SourceRecord, Browser), String> {
@@ -269,7 +279,7 @@ fn sign_out_question(session: &str) -> String {
     }
 }
 
-fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<(), String> {
+fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<bool, String> {
     let _turn = turn()?;
     let support = env::support_dir();
     let (source, browser) = find(source_id)?;
@@ -277,43 +287,52 @@ fn use_profile(app: &AppHandle, session: &str, source_id: &str) -> Result<(), St
     let other = used_for(&all_used(&support), session).is_some_and(|used| used.source_id != source_id);
     let name = &source.name;
     if other && !agreed(app, switch_question(session, name)) {
-        return Ok(());
+        return Ok(false);
     }
-    let cookies = read(&support, browser, &source.source_dir.join(&source.folder))?;
+    let raw_cookies = read(&support, browser, &source.source_dir.join(&source.folder))?;
+    let cookies = active_dated(raw_cookies, OffsetDateTime::now_utc());
     if cookies.is_empty() {
         return Err(tr!(
-            format!("W profilu {name} nie ma zapisanych logowań."),
-            format!("The profile {name} has no saved sign-ins.")
+            format!("W profilu {name} nie ma aktywnych logowań (brak ciasteczek albo wszystkie wygasły)."),
+            format!("The profile {name} has no active sign-ins (no cookies or all expired).")
         ));
     }
-    let _ = native_browser::fill_session(app, session, other, dated(cookies, OffsetDateTime::now_utc()))?;
+    let stored = native_browser::fill_session(app, session, other, cookies)?;
+    if stored == 0 {
+        return Err(tr!(
+            format!("Przeglądarka Deska nie mogła zapisać logowań z profilu {name}."),
+            format!("Desk's browser could not save the sign-ins from profile {name}.")
+        ));
+    }
     save_used(&support, session, Some(Used { source_id: source.source_id, name: source.name, at: now_ms() }))?;
     native_browser::reload_session(app, session);
-    Ok(())
+    Ok(true)
 }
 
-fn sign_out(app: &AppHandle, session: &str) -> Result<(), String> {
+fn sign_out(app: &AppHandle, session: &str) -> Result<bool, String> {
     let _turn = turn()?;
     if !agreed(app, sign_out_question(session)) {
-        return Ok(());
+        return Ok(false);
     }
     let support = env::support_dir();
     login::forget(&support, session)?;
     let _ = native_browser::fill_session(app, session, true, Vec::new())?;
     save_used(&support, session, None)?;
     native_browser::reload_session(app, session);
-    Ok(())
+    Ok(true)
 }
 
-async fn then_state(session: String, act: impl FnOnce(&str) -> Result<(), String> + Send + 'static) -> Result<Profiles, String> {
+async fn then_state(session: String, act: impl FnOnce(&str) -> Result<bool, String> + Send + 'static) -> Result<Profiles, String> {
     let session = native_browser::sanitize_session_id(Some(&session));
-    tauri::async_runtime::spawn_blocking(move || act(&session).map(|()| state(&session))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || act(&session).map(|changed| state(&session, changed)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The profiles of the browsers on this computer, and the one this browser session uses.
 #[tauri::command]
 pub(crate) async fn browser_profiles(session_id: String) -> Result<Profiles, String> {
-    then_state(session_id, |_| Ok(())).await
+    then_state(session_id, |_| Ok(false)).await
 }
 
 /// Takes the sign-ins of a profile, for the first time or again.
@@ -395,12 +414,24 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_without_a_date_gets_one_and_the_others_keep_theirs() {
+    fn a_sign_in_without_a_date_gets_one_expired_ones_are_dropped_and_valid_ones_keep_theirs() {
         let now = OffsetDateTime::from_unix_timestamp(1_000).unwrap();
-        let date = OffsetDateTime::from_unix_timestamp(9_000).unwrap();
-        let out = dated(vec![Cookie::new("a", "1"), Cookie::build(("b", "2")).expires(date).build()], now);
+        let future = OffsetDateTime::from_unix_timestamp(9_000).unwrap();
+        let past = OffsetDateTime::from_unix_timestamp(500).unwrap();
+        let out = active_dated(
+            vec![
+                Cookie::new("a", "1"),
+                Cookie::build(("b", "2")).expires(future).build(),
+                Cookie::build(("expired", "0")).expires(past).build(),
+            ],
+            now,
+        );
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].name(), "a");
         assert_eq!(out[0].expires_datetime(), Some(now + UNDATED));
-        assert_eq!(out[1].expires_datetime(), Some(date));
+        assert_eq!(out[1].name(), "b");
+        assert_eq!(out[1].expires_datetime(), Some(future));
+        assert!(active_dated(vec![Cookie::build(("old", "0")).expires(past).build()], now).is_empty());
     }
 
     /// Needs Chrome or Brave. Runs hidden, on a site of this test and with a made-up profile of this test.

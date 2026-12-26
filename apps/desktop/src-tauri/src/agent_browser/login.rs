@@ -6,6 +6,7 @@
 //! Cookie values are never logged and never reach Desk's page.
 
 use super::bring;
+use super::profiles;
 #[cfg(test)]
 use super::process;
 use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, reserve};
@@ -132,16 +133,39 @@ fn read(browser: Browser, profile: &Path, addresses: &[String]) -> Result<Vec<Co
 
 /// Asks a hidden browser for cookies, as its DevTools describe them, and closes it.
 pub(super) fn ask(mut running: Running, port: u16, method: &str, params: Value) -> Result<Vec<Value>, String> {
+    let browser_name = running.browser.name;
     let found = (|| {
         let start = Instant::now();
         let ws = loop {
-            match cdp::list_tabs_with_ws(port)?.into_iter().next() {
-                Some((_, ws)) => break ws,
-                None if start.elapsed() > Duration::from_secs(5) => return Err("no page".to_string()),
-                None => std::thread::sleep(Duration::from_millis(100)),
+            if !running.alive()? {
+                return Err(tr!(
+                    format!("{browser_name} zamknęła się przed odczytaniem logowań. Spróbuj jeszcze raz."),
+                    format!("{browser_name} exited before reading sign-ins. Try again.")
+                ));
             }
+            match cdp::list_tabs_with_ws(port) {
+                Ok(tabs) => {
+                    if let Some((_, ws)) = tabs.into_iter().next() {
+                        break ws;
+                    }
+                }
+                Err(_) if start.elapsed() <= Duration::from_secs(15) => {}
+                Err(e) => return Err(e),
+            }
+            if start.elapsed() > Duration::from_secs(15) {
+                return Err(tr!(
+                    format!("{browser_name} nie otworzyła karty w tle, żeby odczytać logowania. Spróbuj jeszcze raz."),
+                    format!("{browser_name} did not open a background tab to read sign-ins. Try again.")
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
         };
-        tauri::async_runtime::block_on(cdp::cdp_call_batch(port, &ws, vec![(method, params)]))
+        tauri::async_runtime::block_on(cdp::cdp_call_batch_with_timeout(
+            port,
+            &ws,
+            vec![(method, params)],
+            Duration::from_secs(30),
+        ))
     })();
     let stopped = running.stop();
     let found = found?;
@@ -172,16 +196,38 @@ pub(super) fn forget(support: &Path, session: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns when the person is done (true) or gave up (false).
-fn wait(running: &mut Running) -> Result<bool, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitResult {
+    /// The user clicked Done (or closed the window after interacting with it).
+    Finished,
+    /// The user cancelled in Desk.
+    Cancelled,
+    /// The browser process exited on its own immediately after launch before the user could sign in.
+    ExitedEarly,
+}
+
+const EARLY_EXIT_WINDOW: Duration = Duration::from_secs(2);
+
+fn classify_exit(elapsed: Duration, user_step: Step) -> WaitResult {
+    match user_step {
+        Step::Cancelled => WaitResult::Cancelled,
+        Step::Done => WaitResult::Finished,
+        _ if elapsed < EARLY_EXIT_WINDOW => WaitResult::ExitedEarly,
+        _ => WaitResult::Finished,
+    }
+}
+
+/// Returns when the person is done, cancelled, or the browser window exited immediately on its own.
+fn wait(running: &mut Running) -> Result<WaitResult, String> {
+    let started = Instant::now();
     loop {
         if !running.alive()? {
-            return Ok(true);
+            return Ok(classify_exit(started.elapsed(), *step()));
         }
         let now = *step();
         if now != Step::Open {
             running.quit()?;
-            return Ok(now == Step::Done);
+            return Ok(if now == Step::Done { WaitResult::Finished } else { WaitResult::Cancelled });
         }
         std::thread::sleep(Duration::from_millis(150));
     }
@@ -196,12 +242,26 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     let browser = find_embed_browser(&pref).or_else(browser::find_any_chromium).ok_or_else(|| {
         tr!("Do logowania potrzebna jest przeglądarka Chrome albo Brave.", "Signing in needs Chrome or Brave.").to_string()
     })?;
+    let browser_name = browser.name;
     let profile = folder(&support, &browser, &session)?;
+    profiles::check_source_unlocked(&profile, "Default", browser_name).map_err(|_| {
+        tr!(
+            format!("Poprzednie okno logowania {browser_name} jest jeszcze otwarte. Zamknij je i spróbuj jeszcze raz."),
+            format!("A previous {browser_name} sign-in window is still open. Close it and try again.")
+        )
+    })?;
     let mut running = Running::start_page(browser.clone(), &profile, &start_address(&url))?;
-    if !wait(&mut running)? {
-        return Ok(false);
+    match wait(&mut running)? {
+        WaitResult::Cancelled => return Ok(false),
+        WaitResult::ExitedEarly => {
+            return Err(tr!(
+                format!("Okno {browser_name} zamknęło się samo przed zakończeniem logowania. Zamknij pozostałe okna tej przeglądarki i spróbuj jeszcze raz."),
+                format!("The {browser_name} window closed on its own before sign-in finished. Close remaining windows of that browser and try again.")
+            ));
+        }
+        WaitResult::Finished => {}
     }
-    let cookies = bring::dated(
+    let cookies = bring::active_dated(
         read(browser, &profile, &cookie_addresses(&url))?,
         OffsetDateTime::now_utc(),
     );
@@ -210,7 +270,14 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = native_browser::fill_session(app, &session, false, cookies)?;
+        let stored = native_browser::fill_session(app, &session, false, cookies)?;
+        if stored == 0 {
+            return Err(tr!(
+                "Przeglądarka Deska nie mogła zapisać ciasteczek logowania z tej strony.",
+                "Desk's browser could not save the sign-in cookies from this site."
+            )
+            .into());
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -303,6 +370,14 @@ mod tests {
         }
         let left: Vec<_> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["chrome-bot_my-desk"]);
+    }
+
+    #[test]
+    fn detects_premature_login_window_exit_separately_from_user_completion() {
+        assert_eq!(classify_exit(Duration::from_millis(300), Step::Open), WaitResult::ExitedEarly);
+        assert_eq!(classify_exit(Duration::from_millis(300), Step::Done), WaitResult::Finished);
+        assert_eq!(classify_exit(Duration::from_millis(300), Step::Cancelled), WaitResult::Cancelled);
+        assert_eq!(classify_exit(Duration::from_secs(5), Step::Open), WaitResult::Finished);
     }
 
     #[test]

@@ -91,6 +91,18 @@ it("keeps the key and the tiles where profiles do not work", async () => {
   expect(host.querySelectorAll(".br-start-tile").length).toBeGreaterThan(0);
 });
 
+it("closes the panel on sign-out even when no Chrome profile was previously selected", async () => {
+  await draw("panel");
+  // Cancelled sign-out: changed is false, panel stays open.
+  invoke.mockImplementationOnce(async () => ({ ...answer, used: null, changed: false }));
+  await click("Wyloguj Deska ze wszystkich stron");
+  expect(closed).not.toHaveBeenCalled();
+  // Confirmed sign-out: changed is true, panel closes even though used was already null.
+  invoke.mockImplementationOnce(async () => ({ ...answer, used: null, changed: true }));
+  await click("Wyloguj Deska ze wszystkich stron");
+  expect(closed).toHaveBeenCalledOnce();
+});
+
 it("shares profile state across regular sessions while keeping bots isolated", async () => {
   await act(async () => root.render(
     <>
