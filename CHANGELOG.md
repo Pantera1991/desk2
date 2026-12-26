@@ -27,7 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Phone calls with continuous audio: the voice is no longer distorted in either direction, which also helps Desk recognize words. Desk keeps the first syllables when you interrupt it, goes quiet at once, does not take its own voice for yours at the end of an answer, and a long answer no longer looks like a weak connection.
 - Phone calls with continuous audio on Android: with the earpiece or a headset the microphone no longer goes through two noise reductions, which took the consonants away and made Desk hear other words.
-- Phone calls with continuous audio understand you better and sooner: a quiet voice and a one-word answer are heard, a short sentence is no longer repeated in the text many times, and the fast Parakeet model listens when it is installed. The voice of Desk stays Reverb. Dictation with Whisper no longer repeats a short sentence either.
+- Phone calls with continuous audio understand you better: a quiet voice and a one-word answer are heard, and a short sentence is no longer repeated in the text many times. Dictation with Whisper no longer repeats a short sentence either.
 - Turning a skill off for OpenCode wrote a rule that OpenCode 1 does not accept, so it refused its whole configuration in the terminals of Desk. The rule now has the right form, and it also works in chats.
 - A session of Mistral Vibe or another agent from the catalog shows its chat, where a delegated task goes, and not an empty terminal.
 - In its conversation a bot that works with Mistral Vibe, OpenCode or another agent from the catalog can call you when you ask it to. Before, only bots with Claude, Codex or Gemini could.

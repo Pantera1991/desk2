@@ -24,8 +24,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const RATE: u32 = 16_000;
-/// How long the model of calls stays in memory after the last sentence.
-const CALL_MODEL_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Minimal recognizer abstraction so the chunked transcription pipeline can be
 /// unit-tested with fake audio and no downloaded model.
@@ -191,18 +189,8 @@ impl Stt {
             .name("voice-stt".into())
             .spawn(move || {
                 let mut recognizer: Option<(ActiveSttKind, ActiveRecognizer)> = None;
-                // A call needs its words at once: Parakeet hears a sentence about four times faster than Whisper.
-                let mut of_calls: Option<ActiveRecognizer> = None;
                 let mut pause = Pause::default();
-                loop {
-                    let job = match rx.recv_timeout(CALL_MODEL_IDLE) {
-                        Ok(job) => job,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            of_calls = None;
-                            continue;
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
+                for job in rx {
                     match job {
                         // What goes wrong is told with the first sentence.
                         Job::Warm(app) => drop(ensure_recognizer(&app, &mut recognizer)),
@@ -257,9 +245,9 @@ impl Stt {
                         Job::Raw { app, samples, reply } => {
                             let res = if app.state::<crate::lock::Lock>().is_locked() {
                                 Err("Desk jest zablokowany".into())
-                            } else if let Err(e) = call_recognizer(&app, &mut of_calls, &mut recognizer) {
+                            } else if let Err(e) = ensure_recognizer(&app, &mut recognizer) {
                                 Err(e)
-                            } else if let Some(engine) = of_calls.as_mut().or(recognizer.as_mut().map(|(_, engine)| engine)) {
+                            } else if let Some((_, engine)) = &mut recognizer {
                                 // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
                                 let audio = super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
                                 let raw = Recognizer::transcribe(engine, RATE, &audio);
@@ -418,25 +406,6 @@ fn ensure_recognizer(
             .into())
         }
     }
-}
-
-/// Fills `of_calls` with Parakeet when it is on the disk; else the model of dictation is ready in `current`.
-fn call_recognizer(
-    app: &AppHandle,
-    of_calls: &mut Option<ActiveRecognizer>,
-    current: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
-) -> Result<(), String> {
-    if of_calls.is_some() || matches!(current, Some((ActiveSttKind::Parakeet, _))) {
-        return Ok(());
-    }
-    let parakeet = app.state::<Model>();
-    if parakeet.installed()
-        && let Ok(engine) = sherpa(&parakeet)
-    {
-        *of_calls = Some(ActiveRecognizer::Parakeet(engine));
-        return Ok(());
-    }
-    ensure_recognizer(app, current)
 }
 
 fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
