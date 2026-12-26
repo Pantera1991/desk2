@@ -55,7 +55,9 @@ export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bo
   else if (target.slept) items.push({ kind: "action", id: "wake" });
   items.push({ kind: "action", id: unread ? "read" : "unread" });
   items.push({ kind: "action", id: muted ? "unmute" : "mute" });
-  items.push({ kind: "action", id: "remove" });
+  // What a session offers is about the session: removing and grouping belong to the menu of its project.
+  if (target.kind !== "session") items.push({ kind: "action", id: "remove" });
+  else if (target.live) items.push({ kind: "action", id: "close" });
   items.push({ kind: "separator" });
   items.push({ kind: "action", id: "edit" });
   items.push({ kind: "action", id: pinned ? "unpin" : "pin" });
@@ -93,6 +95,7 @@ export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bo
   if (target.kind === "session" && (target.sessionId || target.slug)) copyChildren.push({ kind: "action", id: "copySessionId" });
   items.push({ kind: "submenu", id: "submenu", submenu: "copy", children: copyChildren });
 
+  if (target.kind === "session") return items;
   const groupChildren: ContextMenuItem[] = [{ kind: "action", id: "groupNew" }];
   if (groupId) groupChildren.push({ kind: "action", id: "groupRemove" });
   for (const group of layout.projectGroups ?? []) {
@@ -106,12 +109,10 @@ export function belongsToProject(path: string, projectPath: string): boolean {
   return path === projectPath || path.startsWith(`${projectPath}/`) || path.startsWith(`${projectPath}\\`);
 }
 
-export function applySleep(layout: Layout, target: ContextTarget, sessions: SessionInfo[]): { layout: Layout; kill: string[] } {
-  const mine = sessions.filter((session) =>
-    target.kind === "session" ? session.slug === target.slug : belongsToProject(session.path, target.projectPath),
-  );
+/** `layout.slept` with these sessions too. */
+export function withSlept(layout: Layout, sessions: SessionInfo[]): SleptSession[] {
   const slept: SleptSession[] = [...(layout.slept ?? [])];
-  for (const session of mine) {
+  for (const session of sessions) {
     if (!slept.some((item) => item.slug === session.slug)) {
       slept.push({
         slug: session.slug,
@@ -124,13 +125,14 @@ export function applySleep(layout: Layout, target: ContextTarget, sessions: Sess
       });
     }
   }
-  return {
-    kill: mine.map((session) => session.slug),
-    layout: {
-      ...layout,
-      slept,
-    },
-  };
+  return slept;
+}
+
+export function applySleep(layout: Layout, target: ContextTarget, sessions: SessionInfo[]): { layout: Layout; kill: string[] } {
+  const mine = sessions.filter((session) =>
+    target.kind === "session" ? session.slug === target.slug : belongsToProject(session.path, target.projectPath),
+  );
+  return { kill: mine.map((session) => session.slug), layout: { ...layout, slept: withSlept(layout, mine) } };
 }
 
 export function applyWake(layout: Layout, target: ContextTarget): Layout & { wake: SleptSession[] } {
@@ -179,6 +181,8 @@ export function applyRemoveProject(
       slept: (layout.slept ?? []).filter((item) => !belongsToProject(item.path, projectPath)),
       titles: drop(layout.titles) as Layout["titles"],
       colors: drop(layout.colors) as Layout["colors"],
+      projectColors: drop(layout.projectColors) as Layout["projectColors"],
+      projectIcons: drop(layout.projectIcons) as Layout["projectIcons"],
       statuses: drop(layout.statuses) as Layout["statuses"],
       projectGroupOf: drop(layout.projectGroupOf) as Layout["projectGroupOf"],
       projectOrder: without(layout.projectOrder, [projectPath]),
@@ -189,11 +193,22 @@ export function applyRemoveProject(
   };
 }
 
-export function applyEditDetails(layout: Layout, target: Pick<ContextTarget, "kind" | "id">, name: string, color: number): Layout {
+/**
+ * `color`: a place on the list, "#RRGGBB" for one of the person's own, or "" to give that one up. Null: none was picked,
+ * so the stored or automatic one stays. `icon` null: the usual one; left out, the stored one stays.
+ */
+export function applyEditDetails(layout: Layout, target: Pick<ContextTarget, "kind" | "id">, name: string, color: number | string | null, icon?: string | null): Layout {
+  const set = (of: Record<string, string> | undefined, value: string | null | undefined) => {
+    if (value === undefined) return of;
+    const { [target.id]: _, ...rest } = of ?? {};
+    return value === null ? rest : { ...rest, [target.id]: value };
+  };
   return {
     ...layout,
+    projectColors: set(layout.projectColors, typeof color === "number" || color === "" ? null : color ?? undefined),
+    projectIcons: set(layout.projectIcons, icon),
     titles: target.kind === "project" ? renamedProject(layout.titles, target.id, name) : { ...layout.titles, [target.id]: name },
-    colors: { ...layout.colors, [target.id]: color },
+    colors: typeof color !== "number" ? layout.colors : { ...layout.colors, [target.id]: color },
   };
 }
 

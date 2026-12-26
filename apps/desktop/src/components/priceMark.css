@@ -1,0 +1,2 @@
+/* A model that is pricier than most: at a session, at a helper, on the model button and in the list of models. */
+.price-mark{flex:none;display:inline-block;padding:0 var(--space-1);border:1px solid color-mix(in oklab,var(--amber) 38%,transparent);border-radius:var(--radius-full);background:color-mix(in oklab,var(--amber) 8%,transparent);color:color-mix(in oklab,var(--amber) 78%,var(--fg));font:500 10px/14px var(--font-sans);white-space:nowrap}

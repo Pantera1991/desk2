@@ -41,7 +41,7 @@ import { ChatPane } from "@/components/chat/ChatPane";
 import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
-import { readNewSessionView, storeNewSessionView } from "@/lib/newSessionView";
+import { readNewSessionView, storeNewSessionView, type NewSessionView } from "@/lib/newSessionView";
 import { NewSessionMenu } from "@/components/NewSessionMenu";
 import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
@@ -229,7 +229,8 @@ export function SessionsView() {
     const mo = new MutationObserver((records) => {
       if (records.some((r) => !(r.target as Element).closest(".xterm"))) find();
     });
-    mo.observe(root, { childList: true, subtree: true });
+    // A tile keeps its element when another session takes it over: only the slug on it changes then.
+    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-xterm", "data-chat"] });
     return () => mo.disconnect();
   }, [model]);
 
@@ -397,23 +398,23 @@ export function SessionsView() {
     // One click asks nothing: it takes what the person picked last, else the project's or the default account.
     const start = startChoice(readLastChoice(), startAgent, path, layout, accounts, agents);
     const slug = await openProjectSession(path, startAgent, { view, account: start.account });
-    if (!slug) return;
-    sessionTileViews.set(slug, view);
-    if (view === "term") return;
+    if (!slug || view === "term") return;
     // The new tile may have made its chat already, without knowing about Auto.
     if (!store.get(tileChatId(slug))?.chat.turns.length) {
       store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: start.account }, layout, agents), ...start.chat });
     }
   };
+  const openPicked = (path: string, agent: string, view: NewSessionView) =>
+    void (view === "shell" ? openProjectSession(path, "shell", { view: "term" }) : openUnifiedSession(path, agent, view)).catch((e) => toast(String(e)));
   const actions = {
     // Unified session launch: 1 click opens a ready chat session where any installed model/Auto/Kierownik can be picked.
     launch: (path: string, agent: string) => {
       void openUnifiedSession(path, agent).catch((e) => toast(String(e)));
     },
-    // "+" of a project: asks for a chat or a terminal, unless the answer is remembered. Shift asks again.
+    // "+" of a project: asks for a chat, the CLI of the agent or a shell, unless the answer is remembered. Shift asks again.
     launchFrom: (path: string, agent: string, button: HTMLElement, ask: boolean) => {
-      const view = layout.chatUi === false ? "chat" : readNewSessionView();
-      if (view && (!ask || layout.chatUi === false)) void openUnifiedSession(path, agent, view).catch((e) => toast(String(e)));
+      const view = readNewSessionView();
+      if (view && !ask && !(view === "chat" && layout.chatUi === false)) openPicked(path, agent, view);
       else setNewSession({ path, agent, button });
     },
     open: (path: string, agent: string, opts?: { place?: CloudWish; task?: string; branch?: string }) =>
@@ -436,6 +437,7 @@ export function SessionsView() {
     // The question, the end of the agents and the way back: ClosingHost.
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
     closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
+    sleepSession: (slug: string) => askClose({ kind: "session", slug, sleep: true }),
     showSessions: (slugs: string[]) => restoreSessionTiles(slugs),
     restoreClosed: (id?: string) => restoreClosed(id),
     focus: (slug: string) => setActiveSlug(slug),
@@ -533,6 +535,10 @@ export function SessionsView() {
         askClose({ kind: "project", path: target.projectPath, name, remove: true });
         return;
       }
+      if (id === "close") {
+        if (target.slug) askClose({ kind: "session", slug: target.slug });
+        return;
+      }
       if (id === "edit") {
         setDialogTarget(target);
         setDialog("edit");
@@ -620,6 +626,7 @@ export function SessionsView() {
   const activeThread = threads.find(t => t.meta.tile === activeSlug);
   const overlayOpen = paletteOpen || runOpen || newProjectOpen || locked || historyOpen || closing || !!accountSwitchSlug || !!accountAsk;
   const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
+  const edited = model.projects.find((p) => p.path === dialogTarget?.id);
   return (
     <FilePanelLayout sessionKey={activeSlug ?? ""} root={pathOf(activeSlug ?? "") ?? ""}
       tile={headless ? undefined : activeSlug ?? undefined} base={headless ? activeThread.meta.fileBase : undefined}
@@ -730,12 +737,13 @@ export function SessionsView() {
       {newSession && (
         <NewSessionMenu
           button={newSession.button}
+          chat={layout.chatUi !== false}
           saved={readNewSessionView()}
           onClose={() => setNewSession(null)}
           onPick={(view, remember) => {
             storeNewSessionView(remember ? view : null);
             setNewSession(null);
-            void openUnifiedSession(newSession.path, newSession.agent, view).catch((e) => toast(String(e)));
+            openPicked(newSession.path, newSession.agent, view);
           }}
         />
       )}
@@ -751,14 +759,16 @@ export function SessionsView() {
       <SessionContextDialogs
         kind={dialog}
         target={dialogTarget}
+        layout={layout}
+        project={edited && { path: edited.path, name: projects.find((p) => p.path === edited.path)?.name ?? edited.name, talks: edited.talks }}
         t={t}
         onCancel={() => { setDialog(null); setDialogTarget(null); }}
-        onSaveEdit={(name, color) => {
+        onSaveEdit={(name, color, icon) => {
           const target = dialogTarget;
           setDialog(null);
           setDialogTarget(null);
           if (!target) return;
-          void updateLayout(applyEditDetails(layout, target, name, color)).then(() => toast(t("ctx.saved"))).catch(fail);
+          void updateLayout(applyEditDetails(layout, target, name, color, target.kind === "project" ? icon : undefined)).then(() => toast(t("ctx.saved"))).catch(fail);
         }}
         onSaveGroup={(name) => {
           const target = dialogTarget;

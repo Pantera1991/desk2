@@ -1,7 +1,7 @@
 import { goesOut, passesLong, passesOf, type Passes } from "@desk2/protocol";
 
 /** A yes to this has to be deliberate: it goes outside or cannot be taken back. */
-export { isConsent } from "@desk2/protocol";
+export { goesOut, isConsent } from "@desk2/protocol";
 
 const MAX_INLINE_CHARS = 400;
 const MAX_INLINE_LINES = 6;
@@ -69,11 +69,16 @@ const KIND = { send: "wysłanie", pay: "płatność", publish: "publikacja", del
 /** What a yes to this question lets through, in words to show before it is given; empty when it is no consent. */
 export function passText(q: Question, tr: (pl: string) => string): string {
   if (!/^\s*(zgoda|consent)\s*$/i.test(q.header)) return "";
-  const passes = q.options.flatMap((o) => letsThrough(q, o) ?? []);
-  if (passes.length !== 1) return tr("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
-  const [one] = passes;
-  return tr(passesLong(one) ? "Desk przepuści: {what} ({targets}), przez 12 godzin." : "Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.")
-    .replace("{what}", () => tr(KIND[one.kind])).replace("{targets}", () => one.targets.join(", "));
+  const passes = q.options.flatMap((option) => {
+    const one = letsThrough(q, option);
+    return one ? [{ option, one }] : [];
+  });
+  if (!passes.length) return tr("Hamulec bezpieczeństwa i tak zapyta przed wykonaniem.");
+  const [once, long] = passes.length === 1
+    ? ["Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.", "Desk przepuści: {what} ({targets}), przez 12 godzin."]
+    : ["Po „{option}” Desk przepuści: {what} ({targets}), jeden raz w ciągu godziny.", "Po „{option}” Desk przepuści: {what} ({targets}), przez 12 godzin."];
+  return passes.map(({ option, one }) => tr(passesLong(one) ? long : once)
+    .replace("{what}", () => tr(KIND[one.kind])).replace("{targets}", () => one.targets.join(", ")).replace("{option}", () => recommended(option).name)).join(" ");
 }
 
 const RECOMMENDED =/\s*\((recommended|zalecane|polecane)\)\s*$/i;

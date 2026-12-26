@@ -1924,7 +1924,7 @@ export const api = {
     if (!isTauriRuntime()) {
       const reset = Math.floor(Date.now() / 1000);
       return [
-        { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }] },
+        { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }, { label: "7d", usedPercent: 72, resetsAt: reset + 259200, group: "Fable" }] },
         { accountId: "claude-2", agent: "claude", windows: [{ label: "5h", usedPercent: 12, resetsAt: reset + 11880 }, { label: "7d", usedPercent: 7, resetsAt: reset + 259200 }] },
         { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 31, resetsAt: reset + 8100 }] },
         { accountId: "gemini-default", agent: "gemini", windows: [] },

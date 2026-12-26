@@ -31,7 +31,8 @@ import {
   X,
 } from "lucide-react";
 import type { Bot, Layout } from "@desk2/protocol";
-import { PROJECT_COLORS } from "@/lib/projectView";
+import { PROJECT_ICONS, usualIcon } from "@/lib/projectIcons";
+import { hexColor, PROJECT_COLOR_ORDER, PROJECT_COLORS, projectColor } from "@/lib/projectView";
 import {
   contextMenuItems,
   type ContextMenuItem,
@@ -57,6 +58,7 @@ const ACTION_KEYS: Record<string, MessageKey> = {
   mute: "ctx.mute",
   unmute: "ctx.unmute",
   remove: "ctx.remove",
+  close: "ctx.close",
   edit: "ctx.edit",
   pin: "ctx.pin",
   unpin: "ctx.unpin",
@@ -118,6 +120,7 @@ function ItemIcon({ id, submenu }: { id: string; submenu?: string }) {
     case "mute": return <BellOff {...props} />;
     case "unmute": return <Bell {...props} />;
     case "remove": return <Trash2 {...props} />;
+    case "close": return <X {...props} />;
     case "edit": return <Pencil {...props} />;
     case "pin": return <Pin {...props} />;
     case "unpin": return <PinOff {...props} />;
@@ -145,12 +148,12 @@ function ItemIcon({ id, submenu }: { id: string; submenu?: string }) {
   }
 }
 
-/** Moves destructive `remove` to the very bottom after a divider for clear macOS/Orca ergonomics. */
+/** Moves `remove` of a project, or `close` of a session, to the very bottom after a divider for clear macOS/Orca ergonomics. */
 function organizeForDisplay(items: ContextMenuItem[]): ContextMenuItem[] {
   let removeItem: ContextMenuItem | null = null;
   const out: ContextMenuItem[] = [];
   for (const item of items) {
-    if (item.kind === "action" && item.id === "remove") {
+    if (item.kind === "action" && (item.id === "remove" || item.id === "close")) {
       removeItem = item;
       continue;
     }
@@ -357,7 +360,7 @@ function MenuList({
             key={item.id}
             type="button"
             role="menuitem"
-            className={`se-ctx-item${item.id === "remove" ? " is-danger" : ""}`}
+            className={`se-ctx-item${item.id === "remove" || item.id === "close" ? " is-danger" : ""}`}
             onMouseEnter={() => setOpenSub(null)}
             onClick={() => onAction(item.id)}
           >
@@ -439,6 +442,8 @@ export function SessionContextMenu({ menu, layout, bots, browserOpen, t, onClose
 export function SessionContextDialogs({
   kind,
   target,
+  layout,
+  project,
   t,
   onCancel,
   onSaveEdit,
@@ -446,21 +451,33 @@ export function SessionContextDialogs({
 }: {
   kind: "edit" | "group" | null;
   target: ContextTarget | null;
+  layout: Pick<Layout, "colors" | "projectColors" | "projectIcons">;
+  /** The project of `target`: its own name gives the automatic color. */
+  project?: { path: string; name: string; talks: boolean };
   t: TFn;
   onCancel: () => void;
-  onSaveEdit: (name: string, color: number) => void;
+  /** `color`: a place on the list, "#RRGGBB", "" to give up the own one, or null when none was picked. `icon` null: the usual one. */
+  onSaveEdit: (name: string, color: number | string | null, icon: string | null) => void;
   onSaveGroup: (name: string) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(target?.name ?? "");
-  const [color, setColor] = useState(0);
+  const savedColor = (target && (hexColor(layout.projectColors?.[target.id] ?? "") ?? layout.colors[target.id])) ?? null;
+  const [color, setColor] = useState<number | string | null>(savedColor);
+  /** The field for a color of one's own: also text that is not a color yet. */
+  const [hex, setHex] = useState(typeof savedColor === "string" ? savedColor : "");
+  const usual = usualIcon(project?.talks);
+  const savedIcon = (target && layout.projectIcons?.[target.id]) || usual;
+  const [icon, setIcon] = useState(savedIcon);
   const [group, setGroup] = useState("");
 
   useEffect(() => {
     setName(target?.name ?? "");
-    setColor(0);
+    setColor(savedColor);
+    setHex(typeof savedColor === "string" ? savedColor : "");
+    setIcon(savedIcon);
     setGroup(target?.name ?? "");
-  }, [target, kind]);
+  }, [target, kind, savedColor, savedIcon]);
 
   useEffect(() => {
     const node = dialogRef.current;
@@ -473,6 +490,18 @@ export function SessionContextDialogs({
   }, [kind, target]);
 
   if (!kind || !target) return null;
+
+  const ofProject = target.kind === "project";
+  const noColor = !!hex.trim() && !hexColor(hex);
+  const usualColor = projectColor(project ?? { path: target.id, name: target.name }, layout.colors);
+  const shown = typeof color === "number" ? PROJECT_COLORS[color % PROJECT_COLORS.length] : color || usualColor;
+  const writeHex = (text: string) => {
+    setHex(text);
+    const own = hexColor(text);
+    if (own) setColor(own);
+    // An emptied field takes back only a color that came from it.
+    else if (!text.trim() && typeof color === "string") setColor(typeof savedColor === "string" ? "" : savedColor);
+  };
 
   return createPortal(
     <dialog
@@ -495,23 +524,71 @@ export function SessionContextDialogs({
           </label>
           <div className="stack" style={{ gap: 6 }}>
             <span className="lbl">{t("ctx.editColor")}</span>
-            <div className="row" style={{ gap: 8 }}>
-              {PROJECT_COLORS.map((value, index) => (
+            <div className="se-ctx-swatches" role="group" aria-label={t("ctx.editColor")}>
+              {PROJECT_COLOR_ORDER.map((index, place) => (
                 <button
-                  key={value}
+                  key={index}
                   type="button"
                   className="se-ctx-swatch"
                   aria-pressed={color === index}
-                  aria-label={`${t("ctx.editColor")} ${index + 1}`}
-                  style={{ background: value }}
-                  onClick={() => setColor(index)}
+                  aria-label={`${t("ctx.editColor")} ${place + 1}`}
+                  style={{ background: PROJECT_COLORS[index] }}
+                  onClick={() => { setColor(index); setHex(""); }}
                 />
               ))}
             </div>
+            {ofProject && (
+              <div className="se-ctx-own">
+                <input
+                  type="color"
+                  className="se-ctx-picker"
+                  aria-label={t("ctx.editOwnPick")}
+                  title={t("ctx.editOwnPick")}
+                  data-on={typeof color === "string" && color !== ""}
+                  value={shown.toLowerCase()}
+                  onChange={(event) => writeHex(hexColor(event.target.value) ?? "")}
+                />
+                <label className="row" style={{ gap: 8 }}>
+                  <span className="lbl">{t("ctx.editOwnColor")}</span>
+                  <input
+                    className="field mono se-ctx-hex"
+                    value={hex}
+                    placeholder="#RRGGBB"
+                    maxLength={9}
+                    spellCheck={false}
+                    autoComplete="off"
+                    aria-invalid={noColor}
+                    aria-describedby={noColor ? "se-ctx-hex-error" : undefined}
+                    onChange={(event) => writeHex(event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {ofProject && noColor && <div id="se-ctx-hex-error" className="t-rose" role="alert">{t("ctx.editOwnWrong")}</div>}
           </div>
+          {ofProject && (
+            <div className="stack" style={{ gap: 6 }}>
+              <span className="lbl">{t("ctx.editIcon")}</span>
+              <div className="se-ctx-icons" role="group" aria-label={t("ctx.editIcon")} style={{ color: shown }}>
+                {PROJECT_ICONS.map(({ id, path }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="se-ctx-icon"
+                    aria-pressed={icon === id}
+                    aria-label={t(`ctx.icon.${id}`)}
+                    title={t(`ctx.icon.${id}`)}
+                    onClick={() => setIcon(id)}
+                  >
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
             <button type="button" className="btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
-            <button type="button" className="btn-primary" onClick={() => onSaveEdit(name.trim() || target.name, color)}>{t("ctx.editSave")}</button>
+            <button type="button" className="btn-primary" disabled={ofProject && noColor} onClick={() => onSaveEdit(name.trim() || target.name, color, icon === usual ? null : icon)}>{t("ctx.editSave")}</button>
           </div>
         </>
       )}

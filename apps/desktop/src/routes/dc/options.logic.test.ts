@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionInfo, UpdateCheckResult } from "@desk2/protocol";
 import type { UpdateProgress } from "@/lib/updateProgress";
-import { Component as OptionsLogic, RELEASES_URL } from "./options.logic";
+import { Component as OptionsLogic, OPTION_KEYS, RELEASES_URL } from "./options.logic";
 import logicSrc from "./options.logic.ts?raw";
 import tplSrc from "./options.tpl.html?raw";
 
@@ -60,6 +60,27 @@ function makeOptions(overrides: {
   });
   return { inst, toast, checkUpdate, installUpdate, listSessions, openExternal };
 }
+
+describe("the shortcut that improves the prompt", () => {
+  const at = OPTION_KEYS.findIndex(([id]) => id === "polish");
+  const change = (combo: string) => {
+    const { inst } = makeOptions();
+    inst.changeKey(at, combo);
+    return { setKey: inst.props.actions.setKey, error: inst.state.keyError as string };
+  };
+
+  it("can be changed", () => {
+    expect(change("⌘⇧I").setKey).toHaveBeenCalledWith("polish", "⌘⇧I");
+  });
+
+  it("needs a modifier, or the letter could no longer be typed", () => {
+    for (const combo of ["G", "⇧G", "↵"]) {
+      const { setKey, error } = change(combo);
+      expect(setKey).not.toHaveBeenCalled();
+      expect(error).toContain("podczas pisania");
+    }
+  });
+});
 
 describe("Options update section states", () => {
   it("starts idle without any mock changelog and never checks automatically", () => {

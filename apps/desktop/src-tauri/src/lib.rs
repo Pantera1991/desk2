@@ -1109,8 +1109,8 @@ fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections
         .filter_map(|t| Some((git::last_commit(Path::new(&t.info.path))?, t.info.slug))).map(|(at, slug)| (slug, at)).collect()
 }
 
-/// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q closes a
-/// tile and the menu is gone while docked. Not while locked.
+/// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
+/// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
 fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
@@ -4027,7 +4027,7 @@ pub fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            // No ⌘Q: that closes a tile (see mac_keys.rs).
+            // No ⌘Q: that puts a session to sleep (see mac_keys.rs).
             &MenuItem::with_id(app, "quit", "Quit desk", true, None::<&str>)?,
         ],
     )?;

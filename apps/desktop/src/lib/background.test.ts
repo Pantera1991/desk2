@@ -6,7 +6,7 @@ import { backgroundPlaces, canStop, countText, lastedText, openTasks, refused, s
 
 const pl = makeTr("pl");
 const task = (id: string, over: Partial<BackgroundTask> = {}): BackgroundTask =>
-  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, ...over });
+  ({ id, name: `Task ${id}`, command: "", kind: "command", since: 0, until: null, stage: "running", answer: false, reason: null, told: false, process: false, unsure: false, deaf: false, call: null, model: null, ...over });
 const view = (chatId: string, tasks: BackgroundTask[], lost: string[] = [], seen = false): BackgroundView => ({ chatId, tasks, lost, seen });
 const chat = (id: string, over: object = {}) => ({ id, tile: null, started: true, modelIdx: 0, tileAgent: "claude", selectedModel: { agent: "claude", id: "x" }, ...over }) as never;
 const tile = (slug: string, agent = "claude", view: "chat" | "term" = "chat") => ({ slug, agent, view });
@@ -79,6 +79,31 @@ describe("what Desk knows about the background", () => {
     expect(said(place([], { lost: ["Preview"] }))).toMatchObject({ text: "W tle: ?", label: "Desk nie wie, co działa w tle", row: { names: "Preview", time: "" } });
     expect(said(place([], { blind: "agent" }))).toMatchObject({ text: "W tle: ?", row: null });
     expect(refused([place([task("1", { stage: "stopping" })])])).toBe(false);
+  });
+
+  describe("a helper", () => {
+    const place = (tasks: BackgroundTask[]) => ({ id: "c", slug: "a", agent: "claude", tasks, lost: [], blind: null, closed: false });
+    const said = (...tasks: BackgroundTask[]) => sessionBackground(place(tasks), 60_000, pl, false, () => {});
+    const helper = (id: string, model: string | null, over: Partial<BackgroundTask> = {}) => task(id, { kind: "helper", model, call: `call-${id}`, ...over });
+
+    it("says its model in the row of the session, and nothing when nobody has told it", () => {
+      expect(said(helper("1", "claude-opus-5-6"))).toMatchObject({ tip: "Opus 5.6 · Task 1", row: { names: "Opus 5.6 · Task 1", model: "claude-opus-5-6" }, models: { "call-1": "claude-opus-5-6" } });
+      expect(said(helper("1", null))).toMatchObject({ tip: "Task 1", row: { names: "Task 1", model: null }, models: {} });
+    });
+
+    it("on a pricier model comes first, with its own time", () => {
+      const both = said(task("1", { since: 0 }), helper("2", "claude-opus-5-6", { since: 10_000 }), helper("3", "claude-fable-5-2", { since: 40_000 }));
+      expect(both.row).toMatchObject({ names: "Fable 5.2 · Task 3 i inne", model: "claude-fable-5-2", time: "20 s" });
+      expect(both.tip).toBe("Task 1\nOpus 5.6 · Task 2\nFable 5.2 · Task 3");
+      // What has ended costs nothing more.
+      expect(said(task("1"), helper("3", "claude-fable-5-2", { stage: "done", until: 5 })).row).toMatchObject({ names: "Task 1", model: null });
+    });
+  });
+
+  it("only what surely works beside the answer is work in the background", () => {
+    const works = (over: Partial<BackgroundTask>) => sessionBackground({ id: "c", slug: "a", agent: "claude", tasks: [task("1", over)], lost: ["Old"], blind: "agent", closed: false }, 0, pl, false, () => {}).works;
+    expect([{}, { kind: "helper" as const }, { process: true }, { stage: "refused" as const }].map(works)).toEqual([true, true, true, true]);
+    expect([{ answer: true }, { unsure: true }, { stage: "done" as const, until: 1 }].map(works)).toEqual([false, false, false]);
   });
 
   it("says how long it has worked and how it ended", () => {

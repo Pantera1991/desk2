@@ -96,6 +96,7 @@ fn things_of_the_project_may_be_deleted() {
         "D=$(mktemp -d) && cd $D && touch a && rm -rf $D/a \"$D\"",
         "rm -rf ~/scratch/x",
         "for d in a b; do rm -rf \"src/$d\"; done",
+        "for d in; do echo $d; done",
         "find . -name '*.log' -delete",
         "find src -name x | xargs rm -f",
         "rm -rf ~/other/node_modules",
@@ -172,6 +173,212 @@ fn other_ways_to_write_it_are_the_same_command() {
         "rm -rf .g*",
         "echo {1..5}; for i in $(seq 60); do rm -rf ~/Documents/$i; done",
     ]);
+}
+
+#[test]
+fn arithmetic_hides_no_command() {
+    refuses(&[
+        "((1<<2))\nrm -rf ~/Documents",
+        "((1<<2)); rm -rf ~/Documents",
+        "if ((1<<2)); then\nrm -rf ~/Documents\nfi",
+        "if((x<<=1)); then\nrm -rf ~/Documents\nfi",
+        "for ((i=1; i<1<<3; i++)); do\nrm -rf ~/Documents\ndone",
+        "for((i=1; i<9; i<<=1)) { rm -rf ~/Documents; }",
+        "while ((i<<1)); do\nrm -rf ~/Documents\ndone",
+        "echo $((1<<2))\nrm -rf ~/Documents",
+        "echo $[1<<2]\nrm -rf ~/Documents",
+        "a[1<<2]=3\nrm -rf ~/Documents",
+        "x=1 a[ 1 << 2 ]+=3\nrm -rf ~/Documents",
+        "echo ${a[1<<1]}\nrm -rf ~/Documents",
+        "echo ${s:1<<1}\nrm -rf ~/Documents",
+        "true && ((1<<2))\nrm -rf ~/Documents",
+        "! ((0<<1))\nrm -rf ~/Documents",
+        "{ ((1<<2)); }\nrm -rf ~/Documents",
+        "x=$( ((y=1<<2)); echo $y\nrm -rf ~/Documents\n)",
+        "((x = 1 <<2,\n y = 3))\nrm -rf ~/Documents",
+        // Not where a command begins: the lines count as commands all the same.
+        "function f ((1<<2))\nit's\nrm -rf ~/Documents",
+        // What it runs to get a number.
+        "((1<<$(rm -rf ~/Documents)))",
+        "((x = `rm -rf ~/Documents`))",
+        "((x = '$(rm -rf ~/Documents)'))",
+        "((x = '`rm -rf ~/Documents`'))",
+        "for ((i=$(rm -rf ~/Documents); i<3; i++)); do ls; done",
+        "echo $((1<<2\n+ $(rm -rf ~/Documents)))",
+        "echo \"$((1 + $((2 + $(rm -rf ~/Documents)))))\"",
+        // Two subshells and no arithmetic.
+        "((cd src; rm -rf ~/Documents); ls)",
+        "((ls); rm -rf ~/Documents)",
+        "((rm -rf ~/Documents) )",
+        "echo $((rm -rf ~/Documents); ls)",
+        "((echo $'\\'))' ; rm -rf ~/Documents) ; ls)",
+        "((echo `echo \"))\"`; rm -rf ~/Documents); ls)",
+        "echo \"$(( echo \\(\nrm -rf ~/Documents ))\"",
+        "echo $((ls # it's\n) ; rm -rf ~/Documents; echo ' )) ')",
+        "cat <((rm -rf ~/Documents))",
+        "cat =((rm -rf ~/Documents))",
+        // A plain `sh`, here or on a server, may know no arithmetic.
+        "((rm -rf ~/Documents))",
+        "((ls; rm -rf ~/Documents))",
+        "echo $[1; rm -rf ~/Documents ; b ]",
+        "'a'[1; rm -rf ~/Documents ; b ]=x",
+        "1a[1; rm -rf ~/Documents ; b ]=x",
+        "a[1 || rm -rf ~/Documents ]=x",
+        "echo $[1|x<<3]\nrm -rf ~/Documents\n3]",
+        "a[1|x<<3]=y\nrm -rf ~/Documents\n3]=y",
+        "echo ${x:-<(rm -rf ~/Documents)}",
+        "echo ${x:-=(rm -rf ~/Documents)}",
+        // Bash and zsh do not agree where these end.
+        "x=$((: '(' ; rm -rf ~/Documents ))",
+        "echo ${x:-{a} #}; rm -rf ~/Documents",
+        "echo ${x:-{a} ; rm -rf ~/Documents",
+        "echo ${x:-{{a}} #}; rm -rf ~/Documents",
+        "echo ${x:-{a} '}' #}; rm -rf ~/Documents",
+        "a[1|x<<3]=y\nit's\n3]=y\nrm -rf ~/Documents",
+        "x=$((: '(' ; cat <<E ))\nit's\nE\n) ); rm -rf ~/Documents",
+        "b[1|x<<3]\n3]=y\nrm -rf ~/Documents # don't\n3]",
+        // No arrays, and a text begins at `<<`.
+        "a+[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "a++=1 b[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "declare x=(a) a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "> a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "echo x=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+        "'x'=1 a[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
+    ]);
+    passes(&[
+        &"echo ${x:-{}} ${y:-{\\\"a\\\":1}}; ".repeat(20),
+        &"echo ${x}{a,b} ".repeat(20),
+        "((1<<2)); ls",
+        "((i++)) || true; ((rm - 1)); ls",
+        "for ((i=0; i<3; i++)); do echo \"rm -rf ~/Documents $i\"; done",
+        "while ((i<1<<4)); do ((i+=1)); done; if ((i > 3 && (i<<1) > 2)); then ls; fi",
+        "x=$((1<<2)); y=$(( (x + 1) * 2 )); echo $((16#ff)) $((x<<y))",
+        "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
+        "((cd src; ls); ls)",
+        "x=1 y=\"a b\" a[1|2]=3; a[i+1]+=x; ls img[0-9].png a[1]=b; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
+        "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
+        "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
+        "echo ${a[1<<1]} ${s:1<<1} $[1<<2]; a[2]=x; echo \"${x:-rm}\"",
+    ]);
+}
+
+#[test]
+fn the_text_of_a_here_document_reaches_the_right_command() {
+    refuses(&[
+        // No end word: the lines may be commands after all.
+        "cat <<EOF\nrm -rf ~/Documents",
+        "cat <<EOF\nls\nrm -rf ~/Documents\n EOF",
+        "cat <<A <<B\nrm -rf ~/Documents\nB\nls",
+        "cat <<EOF\nit's\nrm -rf ~/Documents",
+        // End words of every kind.
+        "cat <<\"$(echo E)\"\ntext\n$(echo E)\nrm -rf ~/Documents",
+        "cat <<$(echo E)\ntext\n$(echo E)\nrm -rf ~/Documents",
+        "cat <<'a$b'\nit's\na$b\nrm -rf ~/Documents",
+        "cat <<\\$X\nit's\n$X\nrm -rf ~/Documents",
+        "cat <<E\\$F\nit's\nE$F\nrm -rf ~/Documents",
+        "cat <<$'E'\nit's\nE\nrm -rf ~/Documents",
+        "cat << \"a\\$b\"; ls\nit's\na$b\nrm -rf ~/Documents",
+        // Read by a shell in brackets, or by nobody.
+        "(bash) <<EOF\nrm -rf ~/Documents\nEOF",
+        "(cd src; bash) <<EOF && ls\nrm -rf ~/Documents\nEOF",
+        "{ bash; } <<EOF\nrm -rf ~/Documents\nEOF",
+        "{ { bash; } } <<EOF\nrm -rf ~/Documents\nEOF",
+        "<<EOF\n$(rm -rf ~/Documents)\nEOF",
+        "(ls) <<EOF\n$(rm -rf ~/Documents)\nEOF",
+        "<<EOF | sh\nrm -rf ~/Documents\nEOF",
+        // What stands behind a substitution with a text in it.
+        "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF\n)\" && rm -rf ~/Documents",
+        "git commit -m \"$(cat <<'EOF'\nfix: don't\nEOF)\" && rm -rf ~/Documents",
+        "x=$(cat <<EOF\na\nEOF) \"\nEOF\n); rm -rf ~/Documents",
+        "x=$(cat <<-EOF\na\nEOF) \"\n\tEOF\n); rm -rf ~/Documents",
+        "x=$(cat <<EOF\na\nEOF) \"\nEOF\n); cd ~\nrm -rf Documents",
+        "echo $(echo $(cat <<EOF\na\nEOF) \"\nEOF\n)); rm -rf ~/Documents",
+        "echo \"$(cat <<EOF\nit's\nEOF)\r\n\" && rm -rf ~/Documents",
+        "echo \"$(echo a # it's\n)\" && rm -rf ~/Documents",
+        "echo \"$(echo $'\\'')\" && rm -rf ~/Documents",
+        "echo \"$(cat <<'EOF'\n1) one\nEOF\nrm -rf ~/Documents)\"",
+        "echo \"$(cat <<EOF\nsee (1 \"\nEOF\n)\" && rm -rf ~/Documents",
+        "echo \"$(echo a # )\nrm -rf ~/Documents\n)\"",
+        "cat <<EOF\n$(echo a # it's )\n) $(rm -rf ~/Documents)\nEOF",
+    ]);
+    asks(Kind::Delete, &[("git commit -m \"$(cat <<'EOF'\nfix: don't crash on an empty list\nEOF\n)\" && git push --force origin main", "main")]);
+    asks(Kind::Publish, &[
+        ("git commit -m \"$(cat <<'EOF'\nfix: say \"hi\nEOF\n)\" && npm publish", ""),
+        ("gh pr create --title x --body \"$(cat <<'EOF'\n1. open (the menu\nEOF\n)\" && gh release create v1.2.3", "v1.2.3"),
+    ]);
+    passes(&[
+        "git commit -m \"$(cat <<'EOF'\nfix: don't run rm -rf ~/Documents\n\n1) npm publish\n2) rm -rf ~/Documents :)\nEOF\n)\" && git status",
+        "gh pr create --title x --body \"$(cat <<'EOF'\na) it's\nrm -rf ~/Documents\n((1<<2))\nEOF\n)\"",
+        "(cat) <<'EOF'; bash x.sh\nrm -rf ~/Documents\nEOF",
+        "{ echo a; cat; } > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF",
+        "while read -r line; do echo \"$line\"; done <<'EOF'\nrm -rf ~/Documents\nEOF",
+        "while read -r host; do ssh $host uptime; done <<'EOF'\nfiles.example.com\nEOF",
+        "cat <<'EOF' | grep rm\nrm -rf ~/Documents\nEOF",
+        "cat <<A - <<-'B'\nrm -rf ~/Documents\nA\n\trm -rf ~/Documents\n\tB\nls",
+        "python3 - <<'EOF'\nprint('rm -rf ~/Documents', 1<<2)\nEOF",
+    ]);
+}
+
+#[test]
+fn the_patterns_of_a_case_close_no_bracket() {
+    refuses(&[
+        "echo \"$(case a in a) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case a in (a) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case a in (a)rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case a\nin b) ls;& # it's )\n a|c) (ls); rm -rf ~/Documents; esac)\"",
+        "echo \"$(case a in a) case b in b) ls;; esac;; esac; rm -rf ~/Documents)\"",
+        "echo \"$(case a in a) echo ')';; esac)\" && rm -rf ~/Documents",
+        // Zsh takes braces for `in` and `esac`.
+        "echo \"$(case a { a) rm -rf ~/Documents;; })\"",
+        "echo \"$(case a { a) ls ;; }; rm -rf ~/Documents)\"",
+        "echo \"$(case a { b) { ls; } ;; a) ls; }; echo ')')\" && rm -rf ~/Documents",
+        "case ab in (a|b)*) rm -rf ~/Documents;; esac",
+        "case $(rm -rf ~/Documents) in a) ls;; esac",
+        // In quotes, or as a name in a loop, it is a word like any other.
+        "'case' x\nrm -rf ~/Documents",
+        "\\case x\nrm -rf ~/Documents",
+        "'case' x in\nls\nrm -rf ~/Documents",
+        "'if' case x in\nrm -rf ~/Documents",
+        "for case in in\nrm -rf ~/Documents",
+        "echo \"$(ca\\\nse a in a) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case a in a) 'esac' ;; b) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(case esac in (esac) rm -rf ~/Documents;; esac)\"",
+        "echo \"$(x=(case a in); echo hi)\" && rm -rf ~/Documents",
+        "echo \"$(x+=(a\ncase b in); echo hi)\" && rm -rf ~/Documents",
+        "echo \"$(time -p case x in x) rm -rf ~/Documents;; esac)\"",
+        "case x in (#) ls;; x) ls;; esac; rm -rf ~/Documents",
+        "(x=(a) case x in\nrm -rf ~/Documents)",
+        "'2'>x case a\nrm -rf ~/Documents",
+        "echo \"$('2'>x; case a in a) rm -rf ~/Documents;; esac)\"",
+        // It ends no subshell either, so the folder stays the one of the `cd`.
+        "(cd ~; case a in a) rm -rf Documents;; esac)",
+    ]);
+    passes(&[
+        "OS=\"$(case \"$(uname)\" in Darwin|*BSD) echo mac;; *) echo \"don't know\";; esac)\"; echo \"$OS\"",
+        "case $1 in\n  build) ls ;;\n  vercel) echo no ;;\nesac",
+        "case $1 in vercel|a|esac) ls;; (vercel | b) ls;; esac; a[vercel]=x",
+        "echo case x in; (cd ~/Documents; echo a); rm -rf src/old",
+    ]);
+}
+
+#[test]
+fn letters_written_as_numbers_are_read() {
+    refuses(&[
+        "$'\\U00000072m' -rf ~/Documents",
+        "$'\\U72m' -rf ~/Documents",
+        "$'\\u0072m' -rf ~/Documents",
+        "$'\\162m' -rf ~/Documents",
+        "$'\\562m' -rf ~/Documents",
+        "$'\\x{72}m' -rf ~/Documents",
+        "$'\\x{172}m' -rf ~/Documents",
+        "bash -c $'ls\\cJrm -rf ~/Documents'",
+        "zsh -c $'ls\\C-jrm -rf ~/Documents'",
+        "$'rm\\0x' -rf ~/Documents",
+        "$'r\\m' -rf ~/Documents",
+        "eval $'ls\\0; rm -rf ~/Documents'",
+        "$\"rm\" -rf ~/Documents",
+    ]);
+    passes(&["while IFS= read -r -d $'\\0' f; do echo \"$f\"; done < list", "printf $'\\e[1mrm -rf ~/Documents\\e[0m\\a\\n'", "printf $'\\U0001F600 \\x{41} \\cA'"]);
 }
 
 #[test]
@@ -500,6 +707,12 @@ fn nonsense_and_depth_have_an_end() {
     assert!(matches!(super::command(&deep, Dialect::Posix, &place), Some(Stop::Refuse(_))));
     let wide = "for a in 1 2 3 4 5 6 7 8 9; do echo $a$a$a$a$a$a; done; ".repeat(50);
     super::command(&wide, Dialect::Posix, &place);
+    // Every bracket could be read in two ways: that has to end soon, and with a no.
+    for part in ["$((", "((", "$(", "${x:-", "$[", "$(case a in a) ", "<<E\n", "done <<E\nE\n"] {
+        let text = part.repeat(20_000);
+        assert!(matches!(super::command(&text, Dialect::Posix, &place), Some(Stop::Refuse(_))), "{part}");
+        super::command(&text, Dialect::PowerShell, &place);
+    }
     for text in ["(((", "for", "for x", "for x in", "x=", "= = =", "sudo", "xargs", "git", "git push", "git -C", "curl", "ssh", "ssh a", "docker exec", "npm run", "find", "env -S", "timeout", "$", "\u{1}\u{2}\u{0}", "rm -rf ''", "rm -rf ż*ó"] {
         super::command(text, Dialect::Posix, &place);
         super::command(text, Dialect::PowerShell, &place);

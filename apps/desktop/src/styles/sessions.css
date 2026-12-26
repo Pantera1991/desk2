@@ -46,6 +46,8 @@
 .se .se-node[data-on=true]::before{border-color:var(--se-line)}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
 .se .se-item{padding:var(--space-1\.5) var(--space-2);gap:var(--space-2)}
+/* A right click would select the word under it. */
+.se .se-host,.se .se-project,.se .se-work,.se .se-item{user-select:none;-webkit-user-select:none}
 /* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
 .se .se-face{position:relative;display:inline-flex;flex:none}
 .se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 4px);display:flex;justify-content:center;color:var(--amber)}
@@ -84,6 +86,8 @@
 :is(.se,.dc-talk) .se-state{width:14px;height:14px;display:grid;place-items:center;flex:none}
 :is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber);animation:se-spin 1.1s linear infinite}
 :is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
+/* The answer has ended and something of it still works: calmer than an answer that goes on. */
+.se .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin 2.6s linear infinite}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state[data-status=queued] svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
@@ -169,10 +173,12 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .cursor{position:absolute;left:20px;pointer-events:none;width:.6em;height:1.25em;animation:se-blink 1.15s step-end infinite}
 .se .se-prompt:focus-within .cursor{display:none}
 @keyframes se-blink{50%{opacity:0}}
-.se .approve-bar{flex:none;margin:0;padding:var(--space-3);gap:var(--space-3);align-items:stretch;border:0;border-radius:0;border-top:1px solid color-mix(in srgb,var(--amber) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--amber) 11%,var(--rail)),var(--rail) 96%);box-shadow:none}
-.se .se-question{align-items:flex-start;font-weight:500;font-size:14px;line-height:20px;text-wrap:pretty;gap:10px}
-.se .se-shield{margin-top:1px;width:18px;height:18px;color:var(--amber)}
-.se .se-decision{gap:var(--space-1\.5);flex-wrap:wrap}
+/* A long command scrolls inside its bar: the answers under it always stay in sight. */
+.se .approve-bar{flex:0 1 auto;min-height:0;max-height:70%;margin:0;padding:var(--space-3);gap:var(--space-3);align-items:stretch;border:0;border-radius:0;border-top:1px solid color-mix(in srgb,var(--amber) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--amber) 11%,var(--rail)),var(--rail) 96%);box-shadow:none}
+.se .se-question{min-height:0;overflow:auto;align-items:flex-start;font-weight:500;font-size:14px;line-height:20px;text-wrap:pretty;gap:10px}
+.se .se-approval-text{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.se .se-shield{flex:none;margin-top:1px;width:18px;height:18px;color:var(--amber)}
+.se .se-decision{flex:none;gap:var(--space-1\.5);flex-wrap:wrap}
 .se .se-approve svg{width:13px;height:13px;stroke-width:2.3}
 .se .se-decision .se-tool{margin-left:auto;padding:0 4px}
 .se .sess:has(.se-chat-host){background:var(--canvas)}
@@ -266,10 +272,26 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se-ctx-sub-pop[data-side="left"]{left:auto;right:calc(100% + 4px)}
 .se-ctx-sub-pop::before{content:"";position:absolute;top:0;bottom:0;left:-8px;width:10px}
 .se-ctx-sub-pop[data-side="left"]::before{left:auto;right:-8px}
-.se-ctx-dialog{width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5);background:var(--elevated)}
+.se-ctx-dialog{margin:auto;width:min(420px,92vw);display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-5);background:var(--elevated)}
 .se-ctx-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
-.se-ctx-swatch{width:22px;height:22px;border-radius:999px;border:2px solid transparent}
-.se-ctx-swatch[aria-pressed=true]{border-color:var(--fg);box-shadow:0 0 0 2px var(--elevated)}
+.se-ctx-swatches{display:grid;grid-template-columns:repeat(8,26px);justify-content:space-between;row-gap:12px;padding:4px}
+.se-ctx-swatch{width:26px;height:26px;border-radius:999px;border:0;cursor:pointer}
+.se-ctx-own{display:flex;align-items:center;gap:10px;padding:4px}
+.se-ctx-own .lbl{min-width:0}
+.se-ctx-hex{width:112px;text-transform:uppercase}
+.se-ctx-hex[aria-invalid=true]{border-color:var(--rose)}
+.se-ctx-picker{flex:none;width:26px;height:26px;padding:0;border:0;border-radius:999px;background:none;cursor:pointer;appearance:none;overflow:hidden}
+.se-ctx-picker::-webkit-color-swatch-wrapper{padding:0}
+.se-ctx-picker::-webkit-color-swatch{border:0;border-radius:999px}
+/* Until a color of one's own is picked it shows that any can be. */
+.se-ctx-picker[data-on=false]{background:conic-gradient(from 90deg,#f43f5e,#f59e0b,#a3e635,#22d3ee,#6366f1,#d946ef,#f43f5e)}
+.se-ctx-picker[data-on=false]::-webkit-color-swatch{opacity:0}
+.se-ctx-icons{display:grid;grid-template-columns:repeat(8,34px);justify-content:space-between;row-gap:6px}
+.se-ctx-icon{width:34px;height:34px;display:grid;place-items:center;border-radius:8px;border:0;background:none;color:inherit;cursor:pointer}
+.se-ctx-icon:hover{background:var(--hairline)}
+.se-ctx-icon[aria-pressed=true]{background:var(--elevated-2);box-shadow:inset 0 0 0 1.5px currentColor}
+.se-ctx-swatch:focus-visible,.se-ctx-picker:focus-visible,.se-ctx-icon:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.se-ctx-picker[data-on=true],.se-ctx-swatch[aria-pressed=true]{box-shadow:0 0 0 2px var(--elevated),0 0 0 4px var(--fg)}
 .se .se-more{flex:none;width:24px;height:24px;color:var(--fg);opacity:1}
 .se .se-more svg,.se .se-more svg:not(.chat-tile svg){width:16px;height:16px}
 .se .se-proj,.se .se-item-row,.se .se-mini-row,.se .se-work-row{display:flex;align-items:center;gap:2px;min-width:0}

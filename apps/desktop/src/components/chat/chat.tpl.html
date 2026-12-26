@@ -84,7 +84,7 @@
   </div>
  </sc-if>
  <sc-slot value="{{questionBar}}"></sc-slot>
- <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}">
+ <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}" data-improving="{{improving}}">
   <sc-slot value="{{commandMenu}}"></sc-slot>
   <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>
   <sc-if value="{{hasAttachments}}"><div class="row wrap attached"><sc-for list="{{attachments}}" as="a"><sc-if value="{{a.src}}"><span class="attached-image" title="{{a.path}}"><img src="{{a.src}}" alt="{{a.name}}"/><span class="attached-mark" aria-hidden="true">{{a.mark}}</span><button type="button" onClick="{{a.remove}}" aria-label="Usuń załącznik" title="Usuń załącznik"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if><sc-if value="{{a.file}}"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:20px; height:20px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if></sc-for><sc-for list="{{loadingTiles}}" as="tile"><span class="attached-image is-loading" role="status" aria-label="Wczytuję plik"></span></sc-for></div></sc-if>
@@ -98,7 +98,7 @@
       <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
     </div>
   </sc-if>
-  <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" aria-autocomplete="list" aria-controls="{{cmdsId}}" aria-activedescendant="{{cmdsChosen}}" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>
+  <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" aria-autocomplete="list" aria-controls="{{cmdsId}}" aria-activedescendant="{{cmdsChosen}}" data-streaming="{{streamingDraft}}" data-mod-enter="newline" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>
   <div class="ctools">
     <div data-popup="true" style="position:relative">
       <button class="ctool" aria-expanded="{{showPlus}}" onClick="{{plusMenu}}" aria-label="Dodaj plik, skill albo narzędzie" title="Dodaj plik, skill albo narzędzie"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -116,7 +116,7 @@
           </div>
           <div class="stack" style="gap:1px">
             <div class="overline" style="padding:6px 10px">Akcje</div>
-            <button class="choice" onClick="{{rewrite}}"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg> Popraw prompt</span><span class="kbd">Ctrl+G</span></button>
+            <button class="choice" onClick="{{rewrite}}"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg> Popraw prompt</span><sc-if value="{{rewriteKey}}"><span class="kbd">{{rewriteKey}}</span></sc-if></button>
             <button class="choice" onClick="{{workflow}}"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M6.5 10v5a2.5 2.5 0 0 0 2.5 2.5h5"/></svg> Otwórz workflow</span></button>
             <div class="overline" style="padding:8px 10px 4px">Narzędzia MCP</div>
             <sc-for list="{{connectors}}" as="tool">
@@ -148,10 +148,11 @@
     <sc-if value="{{hasPersistentToggle}}">
       <button type="button" class="ctool pm-tool" onClick="{{togglePersistent}}" aria-pressed="{{persistentActive}}" title="Tryb wytrwały — dodatek działający z każdym modelem" aria-label="Tryb wytrwały"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></button>
     </sc-if>
+    <span class="improving" role="status"><sc-if value="{{improving}}"><i aria-hidden="true"></i><span class="cut">Poprawiam prompt…</span></sc-if></span>
     <span class="grow"></span>
     <sc-if value="{{canConfigureModel}}">
     <div data-popup="true" style="position:relative">
-      <button class="model-pick" data-effort-tier="{{effortTier}}" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar><span class="model-pick-name">{{model}}</span><sc-if value="{{hasProfileBadge}}"><span class="model-pick-prof">{{profileBadge}}</span></sc-if><sc-if value="{{showManagerTag}}"><span class="model-pick-mgr">Kierownik</span></sc-if><sc-if value="{{canConfigureEffort}}"><span class="eff" data-tier="{{effortTier}}">{{effortName}}</span></sc-if><svg class="model-pick-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="model-pick" data-effort-tier="{{effortTier}}" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar><span class="model-pick-name">{{model}}</span><sc-slot value="{{priceMark}}"></sc-slot><sc-if value="{{hasProfileBadge}}"><span class="model-pick-prof">{{profileBadge}}</span></sc-if><sc-if value="{{showManagerTag}}"><span class="model-pick-mgr">Kierownik</span></sc-if><sc-if value="{{canConfigureEffort}}"><span class="eff" data-tier="{{effortTier}}">{{effortName}}</span></sc-if><svg class="model-pick-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <sc-if value="{{showModels}}">
         <div class="menu glass model-menu-pop" style="right:0; bottom:48px"><sc-slot value="{{picker}}"/></div>
       </sc-if>

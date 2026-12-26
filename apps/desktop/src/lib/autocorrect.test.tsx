@@ -56,6 +56,18 @@ describe("autocorrect", () => {
     expect(field.selectionStart).toBe(field.value.length);
   });
 
+  it("puts no mark at the end when Cmd+Enter only starts a new line", async () => {
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    field.dataset.modEnter = "newline";
+    await type("czy to jest dobre");
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true })));
+    expect(sent).toHaveBeenLastCalledWith("czy to jest dobre");
+    await type("czy to jest dobre");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("czy to jest dobre?");
+    platform.mockRestore();
+  });
+
   it("corrects the last word before Enter sends it", async () => {
     await type("to do poprawe");
     await pause();

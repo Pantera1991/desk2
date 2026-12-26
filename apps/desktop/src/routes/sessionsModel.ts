@@ -1,3 +1,4 @@
+import type { ModelRef } from "@/lib/modelPrice";
 import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
@@ -14,6 +15,8 @@ export interface SesProject {
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
   approvalPending: boolean; weight: number; worktrees: SesWorktree[];
   pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
+  /** The icon the person picked for it. */
+  icon?: string | null;
   /** Not a repository but the folder of conversations without a project. */
   talks: boolean;
   /** Its sessions that run but were taken off the screen. */
@@ -38,6 +41,8 @@ export interface SesSession {
   why?: string;
   /** Agents working inside this session's chat, which have no tile of their own. */
   helpers?: SesHelper[];
+  /** Its model, where Desk knows the price of it. */
+  priced?: ModelRef;
   /** Cloud run metadata when this session runs in the cloud. */
   cloud?: CloudRun;
 }
@@ -109,6 +114,8 @@ export interface SessionThreadOverride {
   brandAvatar: string;
   /** Live model label shown under the session item. */
   modelLabel: string;
+  /** The model to say the price of. */
+  priced?: ModelRef;
   /** Effort of the chat; shown at a session that another one gave work to. */
   effort?: string | null;
   /** Why Desk took this model for work from another session. */
@@ -301,7 +308,8 @@ export function buildSesModel(input: SesInput): SesModel {
       talks,
       hidden: hiddenLive.filter((s) => rootPathOf(s.path, i.projects) === path).map((s) => s.slug),
       hostId: "local",
-      color: projectColor(root, i.layout.colors),
+      color: projectColor(root, i.layout.colors, i.layout.projectColors),
+      icon: i.layout.projectIcons?.[path] ?? null,
       path,
       branch: i.branches.get(path) ?? "",
       branches: [],
@@ -363,6 +371,7 @@ export function buildSesModel(input: SesInput): SesModel {
       parent: s.parent,
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
+      priced: override?.priced,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });

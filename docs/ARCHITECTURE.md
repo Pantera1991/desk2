@@ -206,10 +206,14 @@ Zasady:
 - Gdy proces agenta się kończy albo Desk startuje od nowa, polecenia mogą działać dalej, ale nikt ich już nie śledzi. Ich nazwy zostają jako „W tle: ?”, nigdy jako zero. Kończy to człowiek przyciskiem „Ukryj” albo ponowny start komputera. Pomocnik agenta żyje w jego procesie, więc kończy się razem z nim.
 - Agent dowiaduje się z następną wiadomością, co zatrzymał właściciel. Dopisek stoi w bloku `<desk-note>`, którego rozmowa nie pokazuje.
 - Polecenie, na które czeka odpowiedź, też jest na liście (`answer`), odkąd Claude o nim powie (`task_started` z `is_backgrounded: false`, po kilku sekundach). Znika razem z wynikiem, a gdy trafi do tła, zostaje jako zwykłe. Nikogo nie budzi, więc nie wstrzymuje ani uśpienia czatu, ani wiadomości do Kierownika.
+- Podagent, na którego czeka odpowiedź (`local_agent`), jest na liście na tych samych zasadach.
+- Podagent ma `model`: z własnych wiadomości (`parent_tool_use_id` i `message.model`) albo z `resolvedModel` w potwierdzeniu startu, a zanim przyjdą, z pola `model` wywołania `Agent`/`Task`. Wywołanie wiąże z podagentem dopiero `task_started`, bo dwa mogą mieć ten sam opis. Gdy nikt go nie podał, zostaje puste. `call` to identyfikator tego wywołania: po nim drzewo sesji znajduje model przy wierszu podagenta.
 - Czat z działającym poleceniem nie jest usypiany po 10 minutach (`background_busy`).
 - Wyjście poleceń (`get_task_output`, pięć ostatnich linii) idzie tylko do otwartego panelu, nigdy do dziennika ani pliku. W `background.json` w folderze danych są same nazwy: opis od agenta bez sekretów (`automations::redact`), a gdy go nie ma, sam program z polecenia albo identyfikator. Argumenty polecenia zostają na ekranie. Czaty tymczasowe nie zapisują nic, także po zamknięciu.
 Komendy Tauri: `background_view`, `background_busy`, `background_lines`, `background_stop`, `background_forget`.
 W oknie: `src/lib/background.ts` i `src/components/BackgroundPanel.tsx` (przycisk w nagłówku kafelka, wiersz w drzewie sesji, licznik na pasku stanu). „?” zostaje tam, gdzie Desk nie czyta procesów (Linux, Windows, chmura) albo nie znalazł agenta w terminalu.
+Stan „pracuje w tle” to tylko wygląd (`lookOf` w `sessions.logic.ts`): `status` sesji zostaje `idle`, więc powiadomienia, usypianie i Kierownik działają bez zmian.
+Znak „droższy” (`src/lib/modelPrice.ts`, `src/components/PriceMark.tsx`) stawia sama cena z `modelBenchmarks.ts`: od 30 USD za 1 mln tokenów wyjścia, dla modeli każdego producenta. Bez znanej ceny nie ma znaku.
 
 **`shells/`** — Polecenia agentów rozpoznane w procesach tego Maca: w terminalach, u agentów, którzy nic o nich nie mówią, oraz to, co zostało po skończonym poleceniu (`serwer &`, `nohup`, demon). `table.rs` czyta system (`libproc`, `sysctl`, `kqueue`), bez uruchamiania `ps`; poza macOS nic nie widzi.
 Zasady:
@@ -240,10 +244,12 @@ Konto Claude Desk pyta co 5 minut.
 Funkcje: `usage`, `run_statusline`, `user_statusline`, `account_windows`, `claude_windows`, `codex_windows`.
 
 **`prompt_ai.rs`** — Ctrl+G w Claude Code przepisuje szkic polecenia.
+Skrót w Desku jest w Opcjach (`polish` w `keys.ts`, domyślnie ⌘G). W terminalu Desk zamienia go na Ctrl+G, a w rozmowie woła `chat_rewrite`.
 Zamiast edytora otwiera się serwer LLM zgodny z OpenAI.
 Ustawienia są w `PromptAi` z `layout.rs`.
 Funkcje: `install`, `run`, `save_vpn`, `vpn_endpoint`, `request_body`, `parse_reply`.
-Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
+Reguły (`DEFAULT_INSTRUCTIONS`, `EXAMPLES`) są te same co w klasycznym Desku: zadania mają szablon z celem, zgodami i stałym zakończeniem, a dalszy ciąg rozmowy, pytania i pomysły go nie mają.
+Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu: z katalogu tymczasowego albo z prywatnego `/tmp/claude-host-<uid>`. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
 
 **`wg_tunnel.rs`** — Tunel WireGuard wewnątrz procesu Deska.
 Nie rusza systemowego VPN.
@@ -453,8 +459,8 @@ Funkcja `check_password` sprawdza hasło.
 Używany tylko na Linux.
 
 **`mac_keys.rs`** — Klawisze ⌘Q i ⌘⇧Q na macOS.
-⌘Q zamyka kafelek.
-⌘⇧Q zabija sesję.
+⌘Q usypia sesję.
+⌘⇧Q pyta, czy sesję schować, uśpić czy zakończyć.
 Funkcja `install` łapie klawisze przed menu.
 Wysyła zdarzenie `shortcut` do okna `main`.
 Używany tylko na macOS.
@@ -566,6 +572,7 @@ Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_f
 Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
 
 **`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
+Kolor projektu z listy to numer w `colors`. Własny kolor (`projectColors`, `#RRGGBB`) i ikona (`projectIcons`, id z `projectIcons.ts`) mają osobne mapy: starszy Desk uznałby tekst w `colors` za uszkodzony plik.
 Pola: pasy, autostart, foldery własne, agenci własni, komendy `run`, `PromptAi`.
 Funkcje: `load` i `save`.
 Domyślnie 4 pasy.

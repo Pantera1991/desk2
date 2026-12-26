@@ -569,6 +569,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           opts.model, opts.effort, opts.place, opts.task, opts.branch,
         );
         forgetTileChat(slug);
+        if (opts.view) sessionTileViews.choose(slug, opts.view);
         // `persistLayout` changes the layout on the screen at once; the terminal does not wait for the disk.
         const saves: Promise<void>[] = [];
         if (keepAccount) saves.push(persistLayout(keepAccount).catch(console.warn));

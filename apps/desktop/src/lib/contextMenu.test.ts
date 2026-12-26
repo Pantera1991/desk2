@@ -145,6 +145,15 @@ describe("context menu visibility", () => {
     expect(items.every((item) => item.kind === "separator" || item.disabled !== true)).toBe(true);
   });
 
+  it("offers a session only what is about the session", () => {
+    const grouped = layout({ projectGroups: [{ id: "g1", name: "Sklep" }] });
+    const items = ids(contextMenuItems(sessionTarget(), grouped, []));
+    expect(items).toContain("close");
+    for (const id of ["remove", "group", "groupNew", "g1"]) expect(items).not.toContain(id);
+    expect(ids(contextMenuItems(sessionTarget({ live: false, slept: true }), grouped, []))).not.toContain("close");
+    expect(ids(contextMenuItems(projectTarget(), grouped, []))).not.toContain("close");
+  });
+
   it("closes the browser beside the sessions, only while it is open", () => {
     expect(ids(contextMenuItems(sessionTarget(), layout(), [], true))[0]).toBe("closeBrowser");
     expect(ids(contextMenuItems(sessionTarget(), layout(), []))).not.toContain("closeBrowser");
@@ -249,6 +258,21 @@ describe("context menu actions", () => {
     expect(applyEditDetails(next, { kind: "project", id: "/p/crm" }, "crm", 3).titles).toEqual(before.titles);
     expect(applyEditDetails(before, { kind: "session", id: "crm-claude-0" }, "Kasa", 3).titles["crm-claude-0"]).toBe("Kasa");
     expect(next.colors["/p/crm"]).toBe(3);
+    expect(applyEditDetails(next, { kind: "project", id: "/p/crm" }, "Biuro", null).colors).toEqual({ "/p/crm": 3 });
+  });
+
+  it("keeps an own color and an icon apart from the list, and forgets them with the project", () => {
+    const crm = { kind: "project", id: "/p/crm" } as const;
+    const own = applyEditDetails(layout({ colors: { "/p/crm": 3 } }), crm, "crm", "#12AB34", "rocket");
+    // Older versions of Desk read only numbers here.
+    expect(own.colors).toEqual({ "/p/crm": 3 });
+    expect(own.projectColors).toEqual({ "/p/crm": "#12AB34" });
+    expect(own.projectIcons).toEqual({ "/p/crm": "rocket" });
+    expect(applyEditDetails(own, crm, "Kasa", null)).toMatchObject({ projectColors: own.projectColors, projectIcons: own.projectIcons });
+    expect(applyEditDetails(own, crm, "crm", "")).toMatchObject({ colors: { "/p/crm": 3 }, projectColors: {} });
+    const back = applyEditDetails(own, crm, "crm", 5, null);
+    expect(back).toMatchObject({ colors: { "/p/crm": 5 }, projectColors: {}, projectIcons: {} });
+    expect(applyRemoveProject(own, "/p/crm", []).layout).toMatchObject({ colors: {}, projectColors: {}, projectIcons: {} });
   });
 
   it("pins and unpins a target", () => {

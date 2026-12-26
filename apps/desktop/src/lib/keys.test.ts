@@ -8,6 +8,7 @@ import {
   OPTION_KEYS,
   parseCombo,
   resolveCombo,
+  polishesPrompt,
   terminalMacEditAction,
   terminalShortcutSequence,
 } from "./keys";
@@ -63,10 +64,30 @@ describe("shortcut resolution from layout.keys", () => {
   });
 
   it("routes classic terminal edit keys but leaves plain Ctrl+G to xterm", () => {
-    expect(terminalShortcutSequence(ev({ key: "g", code: "KeyG", metaKey: true }), true)).toBe("\x07");
-    expect(terminalShortcutSequence(ev({ key: "g", code: "KeyG", ctrlKey: true }), true)).toBeNull();
-    expect(terminalShortcutSequence(ev({ key: "g", code: "KeyG", metaKey: true, shiftKey: true }), true)).toBeNull();
-    expect(terminalShortcutSequence(ev({ key: "Enter", shiftKey: true }), true)).toBe("\x1b\r");
+    expect(terminalShortcutSequence(ev({ key: "g", code: "KeyG", metaKey: true }), {}, true)).toBe("\x07");
+    expect(terminalShortcutSequence(ev({ key: "g", code: "KeyG", metaKey: true, shiftKey: true }), {}, true)).toBeNull();
+    expect(terminalShortcutSequence(ev({ key: "Enter", shiftKey: true }), {}, true)).toBe("\x1b\r");
+  });
+
+  it("improves the prompt with the key the person chose, and no longer with the old one", () => {
+    const cmdG = ev({ key: "g", code: "KeyG", metaKey: true });
+    const ctrlG = ev({ key: "g", code: "KeyG", ctrlKey: true });
+    const cmdI = ev({ key: "I", code: "KeyI", metaKey: true, shiftKey: true });
+    for (const e of [cmdG, ctrlG]) expect(polishesPrompt(e, {}, true)).toBe(true);
+    expect(polishesPrompt(ctrlG, {}, false)).toBe(true);
+    const own = { polish: "⌘⇧I" };
+    expect(polishesPrompt(cmdI, own, true)).toBe(true);
+    expect(terminalShortcutSequence(cmdI, own, true)).toBe("\x07");
+    for (const e of [cmdG, ctrlG]) {
+      expect(polishesPrompt(e, own, true)).toBe(false);
+      expect(terminalShortcutSequence(e, own, true)).toBeNull();
+      expect(polishesPrompt(e, { polish: "" }, true)).toBe(false);
+    }
+  });
+
+  it("leaves a key that another action already had to that action", () => {
+    expect(polishesPrompt(ev({ key: "g", code: "KeyG", metaKey: true }), { palette: "⌘G" }, true)).toBe(false);
+    expect(polishesPrompt(ev({ key: "g", code: "KeyG", ctrlKey: true }), { palette: "Ctrl+G" }, true)).toBe(false);
   });
 
   it("uses only the exact fixed modifiers for the numbered session shortcuts", () => {
