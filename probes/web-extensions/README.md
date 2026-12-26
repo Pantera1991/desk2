@@ -44,10 +44,11 @@ trademarks. Desk does not ship it: the person installs it from the App Store and
 
 ```sh
 cargo build
-node check.mjs target/debug/desk-web-extension-probe    # 12 checks with test-extension/, nothing to download
+node check.mjs target/debug/desk-web-extension-probe    # 14 checks with test-extension/, nothing to download
 ```
 
-By hand: start the binary with `--port=8899`, then send `POST` requests with the header `X-Probe: 1`.
+By hand: start the binary with `--port=8899`, then send `POST` requests with the header `X-Probe: <key>`; the key is in the
+first line of the output and is new for each run.
 
 | Path | What it does |
 | --- | --- |

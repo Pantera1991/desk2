@@ -2,6 +2,7 @@
 //
 //   node check.mjs <path to the built desk-web-extension-probe>
 import { spawn } from 'node:child_process';
+import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,10 +10,10 @@ const binary = process.argv[2];
 const port = 8890;
 const extension = join(dirname(fileURLToPath(import.meta.url)), 'test-extension');
 const probe = spawn(binary, [`--port=${port}`], { stdio: ['ignore', 'pipe', 'inherit'] });
-await new Promise((ready) => probe.stdout.once('data', ready));
+const key = await new Promise((ready) => probe.stdout.on('data', (text) => ready(/ key (\w+)/.exec(text)?.[1])));
 
 const ask = async (path, body = '') => {
-  const answer = await fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'X-Probe': '1' }, body });
+  const answer = await fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'X-Probe': key }, body });
   return answer.text();
 };
 const until = async (path, body, good) => {
@@ -37,6 +38,13 @@ const RESULT = 'return document.getElementById("result").textContent';
 
 try {
   await until('/js', 'return document.readyState', (s) => s === 'complete');
+
+  const stranger = await fetch(`http://127.0.0.1:${port}/state`, { headers: { 'X-Probe': '1' } });
+  check('a command without the key is refused', (await stranger.text()).startsWith('add the header'), 'it was answered');
+  const rebound = await new Promise((done) => {
+    request({ port, host: '127.0.0.1', path: '/state', headers: { Host: `other.example:${port}`, 'X-Probe': key } }, (r) => r.on('data', (d) => done(String(d)))).end();
+  });
+  check('a request under another host name is refused', rebound === 'unknown host', rebound);
 
   let seen = await ask(`/load?dir=${extension}&id=denied&grant=no`);
   check('an extension without permissions loads', seen.startsWith('loaded: Ok'), seen);

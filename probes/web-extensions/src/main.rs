@@ -63,10 +63,10 @@ mod mac {
             .build(&events)
             .expect("window");
 
-        server::start(port, events.create_proxy());
+        let key = server::start(port, events.create_proxy());
         let mtm = MainThreadMarker::new().expect("main thread");
         let host = Host::new(mtm, window, port, option("agent").as_deref() != Some("plain"));
-        println!("ready on http://127.0.0.1:{port}");
+        println!("ready on http://127.0.0.1:{port} key {key}");
 
         events.run(move |event, _, flow| {
             *flow = ControlFlow::Wait;
