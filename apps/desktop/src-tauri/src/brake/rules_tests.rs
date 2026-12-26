@@ -88,6 +88,37 @@ fn everyday_commands_pass() {
 }
 
 #[test]
+fn everyday_shell_of_agents_passes() {
+    passes(&[
+        "git add -A && git commit -m \"$(cat <<'EOF'\nfix: don't crash (it's faster)\n\n1) the list\n2) see `rm -rf` in the docs\nEOF\n)\" && git push",
+        "gh pr create --title \"Fix\" --body \"$(cat <<'EOF'\n## Summary\n- `((1<<2))` was read wrong (see #12)\n- [ ] cargo test\nEOF\n)\"",
+        "cat > clean.sh <<'EOF'\n#!/bin/sh\n# don't run this by hand\nrm -rf ~/Documents/old\nnpm publish\nEOF",
+        "python3 - <<'PY'\nimport os\nif ((1 << 2)) > 3: print(\"rm -rf /\", \"it's\")\nPY",
+        "cat > README.md <<'EOF'\n    cat <<INNER\n    hello\n    INNER\nand never run `rm -rf ~`.\nEOF",
+        "cat > notes.md <<EOF\none line",
+        "node - <<'JS'\nconst n = 1 << 4; // it's 16\nconsole.log(`n=${n}`);\nJS",
+        "for ((i=0; i<10; i++)); do echo $i; done; for ((i=1; i<<1 < 64; i++)); do echo $i; done",
+        "((count++)); (( total += 5 )); if (( a > b )); then echo more; fi; while (( i < 5 )); do i=$((i+1)); done",
+        "(( mask = 1 << 8 ))\necho \"mask is $mask $((mask | 1))\" $[1+2]; let \"i = i + 1\"",
+        "((cd src && ls) | wc -l); ( (cat <<EOF\ntext\nEOF\n) | wc -l )",
+        "awk '{ if ($1 > 3) print $2 }' f.txt | sed -e 's/#.*//' -e \"s/'//g\" | grep -E '(foo|bar)$'",
+        "python3 -c \"import os; print(1 << 8, os.getcwd())\"; node -e 'console.log(1 << 2, \"rm -rf /\")'",
+        "jq -r '.items[] | select(.n > (1)) | \"\\(.name) #\\(.id)\"' data.json",
+        "echo \"line one\nit's line two (still text\nrm -rf ~/Documents\"",
+        "ls -la # don't worry (it's fine\necho ok # rm -rf ~/Documents\n(cd src && ls) # list (don't build",
+        "case \"$(uname)\" in\n  Darwin) echo mac ;;\n  Linux|*BSD) echo other ;;\n  *) echo \"don't know\" ;;\nesac",
+        "if [[ \"$x\" =~ ^(a|b)+$ && $y == *.rs ]]; then echo yes; fi; [[ \"$a\" < \"$b\" ]] && echo less",
+        "count() {\n  local n=0\n  for f in \"$@\"; do ((n++)); done\n  echo \"$n\"\n}\ncount a b c",
+        "echo \"${#arr[@]} ${arr[@]:1} ${name//\\//_} ${line%% #*} ${x:-none}\" ${file##*/}; clean=${line%% #*}; echo \"$clean\"",
+        "files=(a.txt b.txt \"c d.txt\"); for f in \"${files[@]}\"; do wc -l \"$f\"; done; files+=(\"it's\")",
+        "cargo test --lib brake \\\n  -- --test-threads=4 \\\n  2>&1 | tail -20; echo \"today is `date +%F`\" && ls `pwd`",
+        "diff <(sort a.txt) <(sort b.txt) | head; while IFS= read -r line; do echo \"${line}\"; done < list.txt",
+        "git log --pretty=format:'%h %s (%an)' -n 5 | cat; gh pr list --json number --jq '.[] | \"#\\(.number)\"'",
+        "declare -A m; m[\"key one\"]=1; m['x']+=2; echo ${m[x]} $(( $(wc -l < a.txt) + 1 ))",
+    ]);
+}
+
+#[test]
 fn things_of_the_project_may_be_deleted() {
     passes(&[
         "rm -rf src/old node_modules dist",
@@ -237,6 +268,20 @@ fn arithmetic_hides_no_command() {
         "a[1|x<<3]=y\nit's\n3]=y\nrm -rf ~/Documents",
         "x=$((: '(' ; cat <<E ))\nit's\nE\n) ); rm -rf ~/Documents",
         "b[1|x<<3]\n3]=y\nrm -rf ~/Documents # don't\n3]",
+        "time -p a[1<<2]=3\nrm -rf ~/Documents\n2]=3",
+        "b[1|#]; rm -rf ~/Documents",
+        "b[1&#]; rm -rf ~/Documents",
+        "a[1|#]=x; rm -rf ~/Documents",
+        // A quote alone in a number ends nothing.
+        "echo $((\")); rm -rf ~/Documents",
+        "((it's)) && rm -rf ~/Documents",
+        "echo $[1\"]\nrm -rf ~/Documents",
+        "echo \"$((it's))\"\nrm -rf ~/Documents",
+        "y=((it's))\nrm -rf ~/Documents",
+        "ls (#i)a; rm -rf ~/Documents",
+        "((\\)')) && rm -rf ~/Documents",
+        "x=(a) a[ #{]; rm -rf ~/Documents",
+        "true && $((#)()); rm -rf ~/Documents",
         // No arrays, and a text begins at `<<`.
         "a+[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
         "a++=1 b[1<<2]=\nit's\n2]=\nrm -rf ~/Documents",
@@ -255,6 +300,8 @@ fn arithmetic_hides_no_command() {
         "x=$((1<<2)); y=$(( (x + 1) * 2 )); echo $((16#ff)) $((x<<y))",
         "((1<<2))\ncat > notes.md <<'EOF'\nrm -rf ~/Documents\nEOF\nls",
         "((cd src; ls); ls)",
+        "((echo \"it's\" 'a'; ls) ; echo $((echo \"b)\"; ls) | wc -l))",
+        "( # it's a list\nls)",
         "x=1 y=\"a b\" a[1|2]=3; a[i+1]+=x; ls img[0-9].png a[1]=b; echo $(( \"$(wc -l < a)\" + 1 )) $(( (y << 2) | 3 ))\nls",
         "echo $(( $(cat a; echo 1) + 1 )) $[ $(cat a; echo 1) + 1 ]; n[$(cat a; echo 1)]=2",
         "m[\"a b\"]=1; ((m['x'] += 1)); echo $(( a ? 1 : 2 ))",
