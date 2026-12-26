@@ -16,10 +16,27 @@ export const SessionLinksContext = createContext<SessionLinks | null>(null);
 /** When what is shown was written; an answer still being written: now. */
 export const MentionedAt = createContext(Number.POSITIVE_INFINITY);
 
+function hasTextSelection(): boolean {
+  const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+  return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+}
+
 export function SessionButton({ slug, title, onOpen }: { slug: string; title: string; onOpen: () => void }) {
   return (
     // The tile of a chat takes the focus on a click: without this it would take it back at once.
-    <button type="button" className="chat-file-link chat-session-link" title={title || undefined} onClick={(e) => { e.stopPropagation(); onOpen(); }}>{slug}</button>
+    <button
+      type="button"
+      className="chat-file-link chat-session-link"
+      title={title || undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        // Mouse drag-select releases with detail > 0 and a non-empty selection; keyboard activation has detail === 0.
+        if (e.detail > 0 && hasTextSelection()) return;
+        onOpen();
+      }}
+    >
+      {slug}
+    </button>
   );
 }
 

@@ -127,6 +127,33 @@ describe("a session named in an answer", () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
+  it("ignores mouseup click after drag-selecting text, while plain click and keyboard still open", async () => {
+    await say(OPEN);
+    const btn = link(OPEN);
+    const fakeSel = { isCollapsed: false, toString: () => OPEN.slice(0, 5) } as Selection;
+    const spy = vi.spyOn(window, "getSelection").mockReturnValue(fakeSel);
+    try {
+      // Mouse drag release (detail === 1) with selected text must not switch session.
+      await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+      await wait();
+      expect(fake.desk.setActiveSlug).not.toHaveBeenCalled();
+
+      // Keyboard activation (Enter/Space fires click with detail === 0) still opens.
+      await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 })));
+      await wait();
+      expect(fake.desk.setActiveSlug).toHaveBeenCalledWith(OPEN);
+
+      // Plain mouse click with collapsed selection opens as usual.
+      fake.desk.setActiveSlug.mockClear();
+      spy.mockReturnValue({ isCollapsed: true, toString: () => "" } as Selection);
+      await act(async () => btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })));
+      await wait();
+      expect(fake.desk.setActiveSlug).toHaveBeenCalledWith(OPEN);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("opens a sleeping session without waking it, and keeps it selected via stillActive", async () => {
     const { stillActive } = await import("@/lib/cloud");
     await say(SLEPT);
