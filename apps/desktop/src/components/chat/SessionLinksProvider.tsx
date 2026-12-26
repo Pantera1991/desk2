@@ -5,6 +5,7 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { useClosedRecords } from "@/lib/closedProjects";
+import { belongsToProject } from "@/lib/contextMenu";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { pastTiles } from "@/lib/keptChats";
 import { closedHolders, sessionTarget, type ClosedHolder, type Holder } from "@/lib/sessionLinks";
@@ -45,7 +46,10 @@ export function SessionLinksProvider({ own, children }: { own?: string | null; c
   openRef.current = open;
 
   const links = useMemo<SessionLinks>(() => {
-    const shown = new Map<string, SessionInfo>([...(layout?.slept ?? []).map((s) => [s.slug, { ...s, account: s.account ?? undefined }] as const), ...[...(sessions ?? []), ...(hiddenSessions ?? [])].map((s) => [s.slug, s] as const)]);
+    const hiddenProjects = layout?.hiddenProjects ?? [];
+    const hiddenProject = (path: string) => hiddenProjects.some((root) => belongsToProject(path, root));
+    const visibleSlept = (layout?.slept ?? []).filter((s) => !hiddenProject(s.path));
+    const shown = new Map<string, SessionInfo>([...visibleSlept.map((s) => [s.slug, { ...s, account: s.account ?? undefined }] as const), ...[...(sessions ?? []), ...(hiddenSessions ?? [])].map((s) => [s.slug, s] as const)]);
     const holder = (s: SessionInfo): Holder => {
       const chat = store.get(tileChatId(s.slug));
       // A conversation gone back to from the history is older than the session that goes on with it.
@@ -66,8 +70,8 @@ export function SessionLinksProvider({ own, children }: { own?: string | null; c
       find: (slug, at) => {
         if (slug === own) return null;
         const live = shown.get(slug);
-        // It runs, but its project is off the list: there is no place to show it in.
-        if (!live && qc.getQueryData<SessionInfo[]>(["sessions"])?.some((s) => s.slug === slug)) return null;
+        // It runs or sleeps, but its project is off the list: there is no place to show it in.
+        if (!live && (qc.getQueryData<SessionInfo[]>(["sessions"])?.some((s) => s.slug === slug) || layout?.slept?.some((s) => s.slug === slug))) return null;
         const now = live ? holder(live) : null;
         if (now && now.since <= at) return sessionTarget(at, now, []);
         return sessionTarget(at, now, closed(slug, !!live));
@@ -75,7 +79,7 @@ export function SessionLinksProvider({ own, children }: { own?: string | null; c
       open: (slug) => void openRef.current(slug).catch((e) => console.error("open session", slug, e)),
       Past,
     };
-  }, [own, sessions, hiddenSessions, layout?.slept, layout?.titles, agents, records, store, kept, qc, tr]);
+  }, [own, sessions, hiddenSessions, layout?.slept, layout?.hiddenProjects, layout?.titles, agents, records, store, kept, qc, tr]);
 
   return <SessionLinksContext.Provider value={links}>{children}</SessionLinksContext.Provider>;
 }

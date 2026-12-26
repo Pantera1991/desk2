@@ -553,6 +553,13 @@ export function SessionsView() {
         const next = applySleep(layout, target, [...sessions, ...hiddenSessions]);
         await updateLayout({ slept: next.layout.slept });
         for (const slug of next.kill) await killSession(slug);
+        if (activeSlug && next.kill.includes(activeSlug)) {
+          const sleptNow = new Set(next.kill);
+          const nextAwake =
+            sessions.find((s) => !sleptNow.has(s.slug) && belongsToProject(s.path, target.projectPath)) ??
+            sessions.find((s) => !sleptNow.has(s.slug));
+          if (nextAwake) setActiveSlug(nextAwake.slug);
+        }
         toast(t("ctx.slept"));
         return;
       }

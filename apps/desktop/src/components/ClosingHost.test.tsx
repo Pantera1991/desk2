@@ -88,6 +88,7 @@ beforeEach(async () => {
     projects: [{ path: "/p/crm", name: "crm", worktreeOf: null }, { path: "/p/crm-wt", name: "crm-wt", worktreeOf: "/p/crm" }, { path: "/p/shop", name: "shop", worktreeOf: null }],
     get sessions() { return live; }, hiddenSessions: [], states: [], activeSlug: "kid",
     killSession: vi.fn(async (slug: string) => { live = live.filter((s) => s.slug !== slug); if (!fake.desk.layout.slept.some((s: SessionInfo) => s.slug === slug)) forgetTileChat(slug); }),
+    setActiveSlug: vi.fn((slug: string | null) => { fake.desk.activeSlug = slug; }),
     hideSessions: vi.fn(async () => {}),
     restoreSessionTiles: vi.fn(async () => {}),
     updateLayout: vi.fn(async (patch: any) => { fake.desk.layout = { ...fake.desk.layout, ...(typeof patch === "function" ? patch(fake.desk.layout) : patch) }; }),

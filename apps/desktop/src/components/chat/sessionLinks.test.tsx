@@ -127,11 +127,26 @@ describe("a session named in an answer", () => {
     expect(outer).not.toHaveBeenCalled();
   });
 
-  it("opens a sleeping session, which has no terminal now", async () => {
+  it("opens a sleeping session without waking it, and keeps it selected via stillActive", async () => {
+    const { stillActive } = await import("@/lib/cloud");
     await say(SLEPT);
     await click(link(SLEPT));
     expect(fake.desk.setActiveSlug).toHaveBeenCalledWith(SLEPT);
+    expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
     expect(fake.toast).not.toHaveBeenCalled();
+    expect(stillActive(SLEPT, fake.desk.sessions, fake.desk.layout.slept)).toBe(SLEPT);
+  });
+
+  it("leaves a sleeping session of a hidden project as plain text instead of a dead link", async () => {
+    keep(SLEPT, "c-closed", "Uśpiona z ukrytego");
+    fake.desk.layout = {
+      titles: {},
+      hiddenProjects: ["/p/desk2"],
+      slept: [{ slug: SLEPT, path: "/p/desk2", agent: "claude", instance: 3 }],
+    };
+    await say(SLEPT);
+    expect(links()).toEqual([]);
+    expect(host.textContent).toContain(SLEPT);
   });
 });
 

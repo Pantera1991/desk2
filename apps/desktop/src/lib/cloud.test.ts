@@ -15,4 +15,11 @@ describe("the selected session", () => {
     expect(stillActive("cloud:cloud-1", here)).toBe("cloud:cloud-1");
     expect(stillActive("cloud:cloud-1", [])).toBe("cloud:cloud-1");
   });
+
+  it("stays on a visible sleeping session without bouncing back to the first awake one", () => {
+    const slept = [{ slug: "shop-claude-slept" }];
+    expect(stillActive("shop-claude-slept", here, slept)).toBe("shop-claude-slept");
+    expect(stillActive("shop-claude-slept", here, [])).toBe("shop-claude-1");
+    expect(stillActive("gone", here, slept)).toBe("shop-claude-1");
+  });
 });

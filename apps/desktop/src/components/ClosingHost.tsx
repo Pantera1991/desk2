@@ -187,6 +187,15 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       toast(t("close.notSlept", { list: failed.map((f) => f.title).join(", "), e: failed[0].error }));
       return;
     }
+    const active = own.find((s) => s.slug === desk.activeSlug);
+    if (active) {
+      const sleptNow = new Set(own.map((s) => s.slug));
+      const root = rootPathOf(active.path, projects);
+      const nextAwake =
+        desk.sessions.find((s) => !sleptNow.has(s.slug) && rootPathOf(s.path, projects) === root) ??
+        desk.sessions.find((s) => !sleptNow.has(s.slug));
+      if (nextAwake) desk.setActiveSlug?.(nextAwake.slug);
+    }
     toast(req.kind === "project" ? t("close.sleptProject", { name, n: own.length }) : t("close.sleptSession", { name }));
   };
 
