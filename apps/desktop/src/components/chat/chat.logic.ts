@@ -620,7 +620,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (s.menu || s.listening || s.partialDraft || s.loading) return false;
     const { thread: { chat }, actions: { queue } } = this.props;
     const now = this.recalled;
-    const browsing = !!now && !!this.draft && this.draft === now.text && this.atts() === now.attachments;
+    const browsing = !!now && (!!this.draft || !!this.atts().length) && this.draft === now.text && this.atts() === now.attachments;
     if (browsing) {
       const el = this.field;
       const atEnd = !el || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length);

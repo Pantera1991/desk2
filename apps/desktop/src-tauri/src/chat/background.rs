@@ -508,11 +508,12 @@ impl Background {
 
     /// A line of the CLI. It is only read: the chat takes the same line for itself.
     fn see(&self, chat: &str, text: &str) {
+        let stream_event = text.contains(r#""type":"stream_event""#);
         let news = ["background_tasks_changed", "task_started", "task_updated", "task_notification", "backgroundTaskId"].iter().any(|sign| text.contains(sign));
-        let call = text.contains("tool_use") && ["command", r#""name":"Agent""#, r#""name":"Task""#].iter().any(|sign| text.contains(sign)) && !text.contains("stream_event");
+        let call = !stream_event && text.contains("tool_use") && ["command", r#""name":"Agent""#, r#""name":"Task""#].iter().any(|sign| text.contains(sign));
         // A word of a helper, or its start: both name its model.
-        let model = !text.contains("stream_event") && (text.contains("resolvedModel") || (text.contains(r#""parent_tool_use_id":""#) && text.contains(r#""type":"assistant""#)));
-        let answer = !news && !call && !text.contains("stream_event") && (text.contains("tool_result") || text.contains(r#""type":"result""#));
+        let model = !stream_event && (text.contains("resolvedModel") || (text.contains(r#""parent_tool_use_id":""#) && text.contains(r#""type":"assistant""#)));
+        let answer = !stream_event && !news && !call && (text.contains("tool_result") || text.contains(r#""type":"result""#));
         if !news && !call && !answer && !model { return; }
         // A result can be long, and mostly nothing waits for it here.
         if answer && !model && !self.store().chats.get(chat).is_some_and(Tasks::waiting) { return; }
@@ -999,6 +1000,23 @@ mod tests {
         assert_eq!(all.view().len(), 2);
         all.see("b", &json!({"type": "result", "subtype": "error_during_execution"}).to_string());
         assert_eq!(all.view().len(), 1);
+    }
+
+    #[test]
+    fn payloads_mentioning_stream_event_are_not_dropped() {
+        let all = Background::default();
+        let waits = |id: &str, tool: &str, kind: &str| json!({"type": "system", "subtype": "task_started", "task_id": id, "run_id": format!("run-{id}"), "tool_use_id": tool, "is_backgrounded": false, "task_type": kind}).to_string();
+        // Command and tool_result mentioning `stream_event` must still be tracked and ended.
+        all.see("a", &described("t1", "Bash", "rg stream_event src/", "Search stream_event"));
+        all.see("a", &waits("b1", "t1", "local_bash"));
+        assert_eq!(all.view()[0].tasks[0].command, "rg stream_event src/");
+        all.see("a", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "found stream_event"}]}, "tool_use_result": {"stdout": "found stream_event"}}).to_string());
+        assert!(all.view().is_empty());
+        // Helper assistant message mentioning `stream_event` must still report its model.
+        all.see("a", &gives("t2", "Audit stream_event", None));
+        all.see("a", &waits("h1", "t2", "local_agent"));
+        all.see("a", &json!({"type": "assistant", "parent_tool_use_id": "t2", "message": {"model": "claude-sonnet-4-6", "content": [{"type": "text", "text": "Checking stream_event"}]}}).to_string());
+        assert_eq!(models(&all, "a"), [("h1".into(), Some("claude-sonnet-4-6".into()))]);
     }
 
     fn helper(id: &str, description: &str) -> Value {

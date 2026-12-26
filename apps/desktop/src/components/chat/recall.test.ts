@@ -157,4 +157,19 @@ describe("attachments of a recalled message", () => {
     c.vals().send();
     expect(c.actions.send).toHaveBeenCalledWith("Popraw teraz", [{ path: "/p/old.png", external: true, image: null }]);
   });
+
+  it("keeps arrow navigation working for an image-only message after restart or cache eviction", () => {
+    const c = composer(["wcześniejsza", ["[Obraz #1]", ["/p/evicted.png"]]]);
+    expect(c.key("ArrowUp")).toBe(true);
+    expect(c.draft()).toBe("");
+    expect(c.vals().attachments.map((a) => a.path)).toEqual(["/p/evicted.png"]);
+    expect(c.key("ArrowUp")).toBe(true);
+    expect(c.draft()).toBe("wcześniejsza");
+    expect(c.key("ArrowDown")).toBe(true);
+    expect(c.draft()).toBe("");
+    expect(c.vals().attachments.map((a) => a.path)).toEqual(["/p/evicted.png"]);
+    expect(c.key("ArrowDown")).toBe(true);
+    expect(c.draft()).toBe("");
+    expect(c.vals().attachments).toEqual([]);
+  });
 });
