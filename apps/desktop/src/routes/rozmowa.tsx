@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, isTauriRuntime } from "@/lib/api";
-import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
+import { BACKGROUND_KEY, backgroundApi, wakesIn, workingIn } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
 import type { Thread } from "@/lib/chatStore";
 import { readDraft } from "@/lib/composerDrafts";
@@ -140,8 +140,9 @@ export function ConversationsView() {
     const byId = new Map(threads.map((t) => [t.meta.id, t]));
     const goingOn = new Set(queued.split("\n"));
     const works = workingIn(background ?? []);
+    const wakes = wakesIn(background ?? []);
     const list: RzConversation[] = rows.map((r) => ({
-      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices, works.has(r.id)), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
+      ...r, ...conversationState(r.id, byId.get(r.id), goingOn.has(r.id), notices, works.has(r.id), wakes[r.id]), time: conversationTime(r.at, now), group: dayGroup(r.at, now),
     }));
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };

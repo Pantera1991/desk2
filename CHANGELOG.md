@@ -33,6 +33,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Arrow up in an empty message field of a chat brings a message back to be changed: the newest one that waits in the queue, or else the last one you sent. More arrows up go to older messages, arrow down to newer ones. A changed message goes out as a new one; the old one stays in the conversation. Its images and files come back with it.
 - The shortcut that improves the prompt can be changed in Options, Shortcuts. The new key works in chats and in terminals; ⌘G stays the default. Ctrl+G in a terminal belongs to Claude Code and goes on working there.
 - While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
+- A session of Claude that has set itself a wakeup says when it comes, for example "wakes at 20:05", in its header, in the tree and in the list of conversations, and no longer "idle". The hour is local, and on another day the date stands before it. It works in chats and in terminals.
+  - Only a wakeup that comes once is shown. A task that repeats is not, because it never ends.
+  - What works in the background now comes first. After the hour the text goes away.
+  - A wakeup does not keep a chat from sleeping: after 10 minutes off the screen the agent stops, its wakeup does not come and the text goes away too.
 
 ### Changed
 - A session whose answer has ended while its helpers or commands still work says "works in background" in its header, in the tree, in the list of conversations and in the command palette, and no longer "idle". Claude in a terminal tells this itself at the end of its answer, also for helpers and on every system. Only the words and the icon change: notifications and sleep go by the same state as before.

@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; openWork?: boolean; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -381,6 +381,7 @@ export function buildSesModel(input: SesInput): SesModel {
       parent: s.parent,
       // Claude in a terminal says by its hook what its answer has left at work.
       ...(!asleep && hook?.background?.length ? { openWork: true } : {}),
+      ...(!asleep && hook?.wakesAt ? { wakesAt: hook.wakesAt } : {}),
       why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
       priced: override?.priced,

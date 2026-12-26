@@ -89,7 +89,7 @@
 /* The answer has ended and something of it still works: calmer than an answer that goes on. */
 :is(.se,.dc-talk) .se-state[data-status=background] svg{color:var(--emerald);animation:se-spin 2.6s linear infinite}
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
-:is(.se,.dc-talk) .se-state[data-status=queued] svg{color:var(--fg-muted)}
+:is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
 :is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose);fill:currentColor}
 @keyframes se-spin{to{transform:rotate(360deg)}}
