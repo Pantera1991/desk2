@@ -1,0 +1,293 @@
+import { AlertTriangle, CheckCircle2, Clock, Info, Lock, RotateCcw, Wrench } from "lucide-react";
+import type { FrontRun, FrontSkipped } from "@desk2/protocol";
+import {
+  changedCleanWithOpenSentence,
+  countViews,
+  failedViewsSentence,
+  frontReasonText,
+  frontSkippedWhy,
+  waitingViewsSentence,
+  type FrontLang,
+} from "./frontText";
+
+export interface FrontAiLimitInfo {
+  exhausted: boolean;
+  resetsAt?: string;
+  fallbackAccount?: string;
+}
+
+function fill(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
+
+export function FrontFailedCard({
+  run,
+  hasPreviousResults,
+  onAskAgentStart,
+  onStartCheck,
+  tr,
+  lang,
+}: {
+  run: FrontRun;
+  hasPreviousResults: boolean;
+  onAskAgentStart?: () => void;
+  onStartCheck?: () => void;
+  tr: (text: string) => string;
+  lang: FrontLang;
+}) {
+  const reasonLine = run.reason
+    ? frontReasonText(run.reason, lang)
+    : tr("Front projektu się nie uruchamia");
+
+  return (
+    <section
+      className={hasPreviousResults ? "fr-notice is-rose" : "fr-edge-card"}
+      role="alert"
+    >
+      <div className="fr-edge-head">
+        <span className="fr-edge-ico is-rose" aria-hidden="true">
+          <AlertTriangle size={18} />
+        </span>
+        <div className="fr-grow">
+          <h2>{tr("Front projektu się nie uruchamia")}</h2>
+          <p>
+            {reasonLine}
+            {hasPreviousResults ? ` ${tr("Poprzednie wyniki są nadal widoczne poniżej.")}` : ""}
+          </p>
+        </div>
+      </div>
+
+      {run.log && (
+        <details className="fr-log-details">
+          <summary>{tr("Pokaż szczegóły z uruchomienia")}</summary>
+          <pre className="fr-log">{run.log}</pre>
+        </details>
+      )}
+
+      <div className="fr-actions">
+        {onAskAgentStart && (
+          <button type="button" className="fr-btn is-primary" onClick={onAskAgentStart}>
+            <Wrench size={14} aria-hidden="true" />
+            {tr("Niech agent to naprawi")}
+          </button>
+        )}
+        {onStartCheck && (
+          <button type="button" className="fr-btn is-ghost" onClick={onStartCheck}>
+            <RotateCcw size={13} aria-hidden="true" />
+            {tr("Spróbuj ponownie")}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function FrontCleanBanner({
+  checkedCount,
+  tr,
+}: {
+  checkedCount: number;
+  tr: (text: string) => string;
+}) {
+  return (
+    <section className="fr-notice is-emerald" role="status">
+      <div className="fr-notice-head">
+        <CheckCircle2 size={16} aria-hidden="true" />
+        <strong>{tr("Nic nie znaleziono")}</strong>
+        <span className="fr-muted">
+          {fill(tr("Wszystkie sprawdzone widoki ({n}) są w porządku."), { n: checkedCount })}
+        </span>
+      </div>
+      <p className="fr-notice-body">
+        <strong>{tr("Czego Desk nie sprawdza")}:</strong>{" "}
+        {tr(
+          "Desk nie ocenia gustu ani sensowności tekstów i nie testuje prawdziwych płatności ani logowania u zewnętrznych dostawców.",
+        )}
+      </p>
+    </section>
+  );
+}
+
+export function FrontRepairedBanner({
+  fixedCount,
+  tr,
+}: {
+  fixedCount: number;
+  tr: (text: string) => string;
+}) {
+  return (
+    <section className="fr-notice is-emerald" role="status">
+      <div className="fr-notice-head">
+        <CheckCircle2 size={16} aria-hidden="true" />
+        <strong>{fill(tr("Naprawione: {n}"), { n: fixedCount })}</strong>
+      </div>
+      <p className="fr-notice-body">
+        {tr("Wszystkie zgłoszone problemy zostały naprawione i ponownie sprawdzone przez Desk.")}
+      </p>
+    </section>
+  );
+}
+
+export function FrontChangedCleanWithOpenBanner({
+  openCount,
+  lang,
+}: {
+  openCount: number;
+  lang: FrontLang;
+}) {
+  return (
+    <section className="fr-notice is-amber" role="status">
+      <div className="fr-notice-head">
+        <Info size={16} aria-hidden="true" />
+        <strong>{changedCleanWithOpenSentence(openCount, lang)}</strong>
+      </div>
+    </section>
+  );
+}
+
+export function FrontIncompleteViewsBanner({
+  failedCount,
+  waitingCount,
+  tr,
+  lang,
+}: {
+  failedCount: number;
+  waitingCount: number;
+  tr: (text: string) => string;
+  lang: FrontLang;
+}) {
+  const parts: string[] = [];
+  if (failedCount > 0) parts.push(failedViewsSentence(failedCount, lang));
+  if (waitingCount > 0) parts.push(waitingViewsSentence(waitingCount, lang));
+
+  return (
+    <section className="fr-notice is-amber" role="status">
+      <div className="fr-notice-head">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <strong>{tr("Wynik niepełny")}</strong>
+      </div>
+      <p className="fr-notice-body">{parts.join(" ")}</p>
+    </section>
+  );
+}
+
+export function FrontStoppedBanner({
+  run,
+  onStartCheck,
+  tr,
+  lang,
+}: {
+  run: FrontRun;
+  onStartCheck?: () => void;
+  tr: (text: string) => string;
+  lang: FrontLang;
+}) {
+  return (
+    <section className="fr-notice is-amber" role="status">
+      <div className="fr-notice-head">
+        <AlertTriangle size={16} aria-hidden="true" />
+        <strong>{tr("Sprawdzanie przerwane")}</strong>
+        <span className="fr-muted">
+          {fill(tr("Zatrzymano przy {checked} z {total}."), {
+            checked: run.checked,
+            total: countViews(run.views, lang),
+          })}
+        </span>
+      </div>
+      <p className="fr-notice-body">
+        {run.reason ? `${frontReasonText(run.reason, lang)} ` : ""}
+        {tr("Wynik jest niepełny, dlatego Desk nie oznacza go jako „gotowe”.")}
+      </p>
+      {run.log && (
+        <details className="fr-log-details">
+          <summary>{tr("Pokaż szczegóły z uruchomienia")}</summary>
+          <pre className="fr-log">{run.log}</pre>
+        </details>
+      )}
+      {onStartCheck && (
+        <div className="fr-actions">
+          <button type="button" className="fr-btn is-ghost" onClick={onStartCheck}>
+            <RotateCcw size={13} aria-hidden="true" />
+            {tr("Dokończ od nowa")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function FrontAiLimitBanner({
+  aiLimit,
+  onSwitchAccount,
+  tr,
+}: {
+  aiLimit: FrontAiLimitInfo;
+  onSwitchAccount?: () => void;
+  tr: (text: string) => string;
+}) {
+  return (
+    <section className="fr-notice is-amber" role="status">
+      <div className="fr-notice-head">
+        <Clock size={16} aria-hidden="true" />
+        <strong>{tr("Limit AI wyczerpany — sprawdzanie działa dalej")}</strong>
+        {aiLimit.resetsAt && (
+          <span className="fr-badge">
+            {fill(tr("Odnowi się: {time}"), { time: aiLimit.resetsAt })}
+          </span>
+        )}
+      </div>
+      <p className="fr-notice-body">
+        {tr(
+          "Sprawdzanie ekranów nie używa AI, więc działa bez przerwy. Czeka tylko automatyczne naprawianie przez agenta.",
+        )}
+      </p>
+      {onSwitchAccount && (
+        <div className="fr-actions">
+          <button type="button" className="fr-btn is-ghost" onClick={onSwitchAccount}>
+            {aiLimit.fallbackAccount
+              ? `${tr("Przełącz konto")}: ${aiLimit.fallbackAccount}`
+              : tr("Przełącz konto")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function FrontSkippedNotice({
+  skipped,
+  onPrepareSampleData,
+  tr,
+  lang,
+}: {
+  skipped: FrontSkipped[];
+  onPrepareSampleData?: () => void;
+  tr: (text: string) => string;
+  lang: FrontLang;
+}) {
+  if (skipped.length === 0) return null;
+
+  return (
+    <section className="fr-notice is-quiet" aria-label={tr("Pominięte części")}>
+      <div className="fr-notice-head">
+        <Lock size={15} aria-hidden="true" />
+        <strong>{tr("Pominięte części")}</strong>
+      </div>
+      <ul className="fr-skip-list">
+        {skipped.map((item, idx) => (
+          <li key={`${item.what}-${idx}`}>
+            <span>{item.what}</span>
+            <span className="fr-badge">{frontSkippedWhy(item.why, lang)}</span>
+          </li>
+        ))}
+      </ul>
+      {onPrepareSampleData && (
+        <div className="fr-actions">
+          <button type="button" className="fr-btn is-ghost" onClick={onPrepareSampleData}>
+            {tr("Przygotuj dane pokazowe z agentem")}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

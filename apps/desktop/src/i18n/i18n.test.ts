@@ -41,6 +41,12 @@ import automations from "@/routes/dc/automations.tpl.html?raw";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
 import { makeTr } from "./tpl";
+import { screensEn } from "./screens.en";
+import { heatEn } from "./heat";
+import { workEn } from "./work";
+import { cloudEn } from "./cloud";
+import { backgroundEn } from "./background";
+import { frontEn } from "./front";
 
 /** Every fixed text of a screen template, as the renderer passes it to the translator. */
 function literals(nodes: DcNode[]): string[] {
@@ -66,5 +72,29 @@ describe("template i18n (tpl.*)", () => {
     expect(makeTr("en")("Pytaj o zgodę")).toBe("Ask for approval");
     expect(makeTr("en")("coś nieznanego")).toBe("coś nieznanego");
     expect(makeTr("pl")("Pytaj o zgodę")).toBe("Pytaj o zgodę");
+  });
+  it("frontEn sits last and does not change any existing English translation", () => {
+    const trEn = makeTr("en");
+    const en = tplEn as Record<string, string>;
+    const keyOf = new Map<string, string>(Object.entries(tplPl as Record<string, string>).map(([k, v]) => [v, k]));
+    const earlier = new Set<string>([
+      ...Object.values(tplPl),
+      ...Object.keys(screensEn),
+      ...Object.keys(heatEn),
+      ...Object.keys(workEn),
+      ...Object.keys(cloudEn),
+      ...Object.keys(backgroundEn),
+    ]);
+    for (const s of earlier) {
+      const k = keyOf.get(s);
+      const expectedWithoutFront =
+        (k && en[k]) ?? screensEn[s] ?? heatEn[s] ?? workEn[s] ?? cloudEn[s] ?? backgroundEn[s] ?? s;
+      expect(trEn(s), `frontEn changed existing translation for "${s}"`).toBe(expectedWithoutFront);
+    }
+    // Regression guard: "Komputer" must stay "Computer" everywhere else in Desk
+    expect(trEn("Komputer")).toBe("Computer");
+    // Sanity check that frontEn itself still translates its own keys
+    expect(Object.keys(frontEn).length).toBeGreaterThan(20);
+    expect(trEn("Mapowanie projektu")).toBe("Mapping the project");
   });
 });

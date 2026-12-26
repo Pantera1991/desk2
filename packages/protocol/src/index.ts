@@ -2799,6 +2799,7 @@ export interface TranscriptionAnswer {
 export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
+export * from "./front";
 export * from "./liveBoard";
 export * from "./report";
 export interface AutomationChannels {
