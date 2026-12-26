@@ -64,6 +64,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Arithmetic with a shift, such as `((1<<2))`, hid all lines after it. So did a here-document with an unusual end word. When its end is not found, its lines are now checked as commands.
   - A here-document for a group, such as `(bash) <<EOF`, is checked, and so are letters written as numbers in more forms, such as `$'\U00000072m'`.
   - A command with more nested brackets than can be checked, one that bash and zsh read in different ways, or one with a quote or a bracket left open, is refused, and the agent is asked to split it.
+  - Text that `cat` hands to a shell counts as commands: `cat <<EOF | sh`, also with `bash -s` and other options. The same text for `grep`, `tee` or a file is still only text.
+  - A `#` behind a carriage return, or at the start of a line that goes on from the one before inside `$(…)`, no longer hides the rest of the command.
 - Mistral Vibe asks Desk about every command in every mode. Before, outside full rights, it ran some by their first word, and some versions let `echo x > file` through that way.
 - A question for a consent with several choices that let something through now says for each choice what Desk will let through. Before, it said that the safety brake would ask anyway.
 

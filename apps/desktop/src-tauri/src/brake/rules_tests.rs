@@ -373,6 +373,94 @@ fn the_text_of_a_here_document_reaches_the_right_command() {
 }
 
 #[test]
+fn a_carriage_return_begins_no_comment() {
+    // To bash, zsh and sh it is a letter like any other, so the `#` behind it is one too.
+    refuses(&[
+        "echo \r#; rm -rf ~/Documents",
+        "echo a \r# b && rm -rf ~/Documents",
+        "echo \r\\\n#; rm -rf ~/Documents",
+        "echo $(ls \r#; rm -rf ~/Documents)",
+    ]);
+    // Text with the line ends of Windows.
+    passes(&[
+        "# it's a list\r\nls\r\n\r\n# don't (stop\r\nls -la # it's fine: rm -rf ~/Documents\r\n",
+        "x=$(ls;\r\n# it's\r\ncat a)\r\necho \"$x\"\r\n",
+        "cat > notes.md <<'EOF'\r\n# it's\r\nrm -rf ~/Documents\r\nEOF\r\n# it's done\r\nls\r\n",
+        "git commit -m \"$(cat <<'EOF'\r\nfix: don't\r\n\r\n# rm -rf ~/Documents\r\nEOF\r\n)\"\r\n",
+    ]);
+}
+
+#[test]
+fn a_line_that_goes_on_does_not_change_what_a_hash_is() {
+    // Bash 3.2 takes the `#` for a letter here, and what follows the line for commands.
+    refuses(&[
+        "echo $(ls;\\\n#); rm -rf ~/Documents\n)",
+        "echo $(ls|\\\n#); rm -rf ~/Documents\ncat)",
+        "echo $(ls&\\\n#); rm -rf ~/Documents\n)",
+        "echo $(ls;\\\n\\\n#); rm -rf ~/Documents\n)",
+        "(ls;\\\n#); rm -rf ~/Documents\n)",
+        // A pattern in zsh.
+        "case x in (\\\n#) ls;; x) ls;; esac; rm -rf ~/Documents",
+    ]);
+    passes(&[
+        "x=$(cat a |\\\n  # it's a note about rm -rf ~/Documents\n  grep b)",
+        "x=$(cat a; \\\n# it's\ncat b)",
+        "ls;\\\n# it's\nls && \\\n# don't\nls",
+        "x=$(ls # one;\\\n# it's two\n)",
+        "x=$(echo a\\\\\n# it's\n)",
+    ]);
+}
+
+#[test]
+fn a_here_document_that_cat_hands_to_a_shell_is_run() {
+    refuses(&[
+        "cat <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | /bin/zsh\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | bash -s\nls\nrm -rf ~/Documents\nEOF",
+        "cat <<\"EOF\" | bash -s -- one two\nrm -rf ~/Documents\nEOF",
+        "cat <<\\EOF | bash -es one\nrm -rf ~/Documents\nEOF",
+        "cat <<-EOF | sh -e\n\trm -rf ~/Documents\n\tEOF",
+        "cat <<-'EOF' | zsh -f\n\trm -rf ~/Documents\n\tEOF\nls",
+        "cat <<EOF | bash -euo pipefail\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash --norc -x -\nrm -rf ~/Documents\nEOF",
+        "cat - <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | sudo bash\nrm -rf ~/Documents\nEOF",
+        "cd src && cat <<EOF | sh && ls\nrm -rf ~/Documents\nEOF",
+        "if cat <<EOF | sh; then ls; fi\nrm -rf ~/Documents\nEOF",
+        "(cat <<EOF) | sh\nrm -rf ~/Documents\nEOF",
+        "echo \"$(cat <<EOF | sh\nrm -rf ~/Documents\nEOF\n)\"",
+        "cat <<EOF | sh\r\nrm -rf ~/Documents\r\nEOF\r\n",
+        // The first shell fills in `$D` and leaves the rest to the second.
+        "D=~/Documents\ncat <<EOF | sh\nrm -rf $D\nEOF",
+        "cat <<EOF | sh\nrm -rf \\$HOME/Documents\nEOF",
+        "cat <<EOF | sh\necho \\$(rm -rf ~/Documents) \\`ls\\`\nEOF",
+    ]);
+    asks(Kind::Publish, &[("cat <<'EOF' | bash -s\nnpm publish\nEOF", "")]);
+    passes(&[
+        // Only text.
+        "cat <<EOF | grep x\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | tee notes.md\nrm -rf ~/Documents\nnpm publish\nEOF",
+        "cat <<'EOF' | tee clean.sh > /dev/null && chmod +x clean.sh\n#!/bin/sh\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | python3 -\nprint('rm -rf ~/Documents')\nEOF",
+        "cat <<'EOF' | git commit -F -\nfix: don't run\nrm -rf ~/Documents\nEOF",
+        "cat <<'EOF' | gh pr create --title x --body-file -\nit's\nrm -rf ~/Documents\nEOF",
+        // The shell runs something else.
+        "cat <<EOF | sh x.sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash x.sh -s\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash -euo pipefail x.sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF | bash -c 'wc -l'\nrm -rf ~/Documents\nEOF",
+        "cat notes.md <<EOF | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF > notes.md; echo ls | sh\nrm -rf ~/Documents\nEOF",
+        "cat <<EOF && echo ls | sh\nrm -rf ~/Documents\nEOF",
+        // It runs what may be run.
+        "cat <<'EOF' | bash -s\nset -euo pipefail\n# don't touch ~/Documents\nT=$(mktemp -d)\necho \"it's rm -rf ~/Documents\"\nrm -rf \"$T\" src/old\nEOF",
+        "cat <<EOF | sh\nT=\\$(mktemp -d)\nrm -rf \"\\$T\"\nfor f in a b; do rm -rf \"src/\\$f\"; done\nEOF",
+        "cat <<'EOF' | sh\ncat > notes.md <<'TXT'\nrm -rf ~/Documents\nTXT\nEOF",
+    ]);
+}
+
+#[test]
 fn the_patterns_of_a_case_close_no_bracket() {
     refuses(&[
         "echo \"$(case a in a) rm -rf ~/Documents;; esac)\"",

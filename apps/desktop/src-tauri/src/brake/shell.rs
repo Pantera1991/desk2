@@ -19,7 +19,7 @@ const MOST: usize = 4096;
 const DEEPEST: usize = 16;
 const MOST_TRIES: usize = 100;
 /// Words a command can follow at once, those that open a group, and those that close one.
-const KEYWORDS: [&str; 14] = ["if", "then", "elif", "else", "while", "until", "do", "for", "select", "time", "!", "{", "coproc", "}"];
+pub(super) const KEYWORDS: [&str; 14] = ["if", "then", "elif", "else", "while", "until", "do", "for", "select", "time", "!", "{", "coproc", "}"];
 const OPENERS: [&str; 7] = ["if", "while", "until", "for", "select", "case", "{"];
 const CLOSERS: [&str; 4] = ["fi", "done", "esac", "}"];
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
@@ -76,6 +76,8 @@ struct Lexer<'a> {
     /// The next word belongs to a redirection.
     redirect: Option<Redirect>,
     waiting: Vec<HereDoc>,
+    /// Where the text goes on behind a `\` at the end of a line, and the character before that `\`.
+    joined: Option<(usize, char)>,
     /// One without an end was met before; its lines are commands already.
     endless: bool,
     /// Subshells open here, and each `case` with the number it stands in.
@@ -126,12 +128,20 @@ impl<'a> Lexer<'a> {
     fn new(src: &'a [char], i: usize, dialect: Dialect, tries: &'a Cell<usize>) -> Self {
         Lexer {
             src, i, dialect, tries, items: Vec::new(), cmd: Cmd::default(), word: String::new(), in_word: false, quoted: false, named: false,
-            after_case: None, list: None, glob: None, redirect: None, waiting: Vec::new(), endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
+            after_case: None, list: None, glob: None, redirect: None, waiting: Vec::new(), joined: None, endless: false, open: 0, cases: Vec::new(), inside: false, depth: 0, deep: false,
         }
     }
 
     fn at(&self, ahead: usize) -> Option<char> {
         self.src.get(self.i + ahead).copied()
+    }
+
+    /// The character before this one, as the shell sees it: lines that go on are one line.
+    fn before(&self) -> char {
+        match self.joined {
+            Some((i, c)) if i == self.i => c,
+            _ => self.i.checked_sub(1).map_or(' ', |i| self.src[i]),
+        }
     }
 
     fn push(&mut self, c: char) {
@@ -194,7 +204,8 @@ impl<'a> Lexer<'a> {
         match c {
             '\\' | '`' if (c == '\\') == posix => {
                 match next {
-                    Some('\n') | None => {}
+                    Some('\n') => self.joined = Some((self.i + 2, self.before())),
+                    None => {}
                     Some('$') => self.push(LITERAL),
                     Some(next) => self.push(next),
                 }
@@ -228,7 +239,8 @@ impl<'a> Lexer<'a> {
                 '[' if posix && self.may_be_array() && self.arithmetic(1, ']') => self.push('+'),
                 // `(#i)a` and `(#)` are patterns in zsh.
                 '#' if posix && !self.in_word && !self.in_pattern() && self.no_comment() => self.give_up(),
-                '#' if !self.in_word && !(self.in_pattern() && self.i > 0 && self.src[self.i - 1] == '(') => {
+                // Behind a carriage return it is a letter: that is no space to bash, zsh and `sh`.
+                '#' if !self.in_word && !(posix && self.before() == '\r') && !(self.in_pattern() && self.before() == '(') => {
                     while self.at(0).is_some_and(|c| c != '\n') {
                         self.i += 1;
                     }
@@ -325,7 +337,7 @@ impl<'a> Lexer<'a> {
 
     /// Whether `#` may be a letter here for one of the shells.
     fn no_comment(&self) -> bool {
-        let before = self.i.checked_sub(1).map_or(' ', |i| self.src[i]);
+        let before = self.before();
         self.glob.is_some() || "()".contains(before) || ((self.inside || self.open > 0) && ";&|<>".contains(before))
     }
 
@@ -645,7 +657,7 @@ impl<'a> Lexer<'a> {
             }
             if ended {
                 let subs = if doc.quoted { Vec::new() } else { self.inside_text(&text) };
-                self.give(doc.at, text, subs);
+                self.give(doc.at, if doc.quoted { text } else { unescaped(&text) }, subs);
                 continue;
             }
             // No end, or one that only the shell sees: the lines may be commands. A quote in one must not hide the next.
@@ -888,6 +900,18 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// The text of a here-document without quotes at its end word, as the command gets it: `\$` is a `$` there.
+fn unescaped(text: &str) -> String {
+    let (mut done, mut chars) = (String::new(), text.chars().peekable());
+    while let Some(c) = chars.next() {
+        match chars.next_if(|next| c == '\\' && "$`\\\n".contains(*next)) {
+            Some('\n') => {}
+            Some(next) => done.push(next),
+            None => done.push(c),
+        }
+    }
+    done
+}
 
 /// What the variables hold as far as the text tells. A `for` gives one variable several values.
 #[derive(Clone, Debug, Default)]
