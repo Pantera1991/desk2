@@ -1847,4 +1847,10 @@ export const screensEn: Record<string, string> = {
   "Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.": "The account is at its limit. Wait for it to reset or choose another account or model.",
   "Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.": "The account is not signed in. Sign it in under Settings and send the message again.",
   "Pokaż wcześniejsze wiadomości ({n})": "Show earlier messages ({n})",
+  "Kto słucha i mówi": "Who listens and speaks",
+  "Rozmowy z telefonu: kto słucha i mówi": "Phone calls: who listens and speaks",
+  "Na tym Macu (Whisper i Reverb)": "On this Mac (Whisper and Reverb)",
+  "ChatGPT przez Codexa": "ChatGPT via Codex",
+  "Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.": "Call audio goes to OpenAI and uses your Codex limit.",
+  "Dźwięk zostaje na tym Macu i nie trafia do OpenAI.": "Audio stays on this Mac and never goes to OpenAI.",
 };

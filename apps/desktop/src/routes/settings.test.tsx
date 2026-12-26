@@ -173,4 +173,24 @@ describe("Options", () => {
     expect(row("Dropdown")).toBeDefined();
     expect(row("Pasek Desk")).toBeUndefined();
   });
+
+  it("lets the owner choose between local Mac voice and ChatGPT via Codex for phone calls", async () => {
+    await open("/settings?tab=chat");
+    const group = host.querySelector('[aria-label="Kto słucha i mówi"]');
+    expect(group).not.toBeNull();
+    const buttons = [...group!.querySelectorAll("button")];
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Na tym Macu (Whisper i Reverb)", "true"],
+      ["ChatGPT przez Codexa", "false"],
+    ]);
+    expect(host.textContent).toContain("Dźwięk zostaje na tym Macu i nie trafia do OpenAI.");
+    await act(async () => buttons[1].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "codex" });
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    desk.layout = { ...desk.layout, callVoice: "codex" };
+    await open("/settings?tab=chat");
+    expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
+  });
 });

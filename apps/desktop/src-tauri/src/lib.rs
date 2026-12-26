@@ -92,6 +92,7 @@ mod phone_host;
 mod phone_window;
 pub mod remote;
 pub mod remote_audio;
+pub mod remote_audio_codex;
 pub mod remote_delivery;
 pub mod remote_hosts;
 pub mod restore;
@@ -673,7 +674,15 @@ impl remote::Bridge for AppBridge {
         caps
     }
 
-    fn call_audio_ready(&self) -> Option<&'static str> {
+    fn call_voice_engine(&self) -> &'static str {
+        let Some(app) = self.app.try_state::<App>() else {
+            return remote_audio_codex::CALL_VOICE_LOCAL;
+        };
+        let layout = layout::load(&app.layout_path);
+        remote_audio_codex::normalize_call_voice(&layout.call_voice)
+    }
+
+    fn call_audio_local_ready(&self) -> bool {
         #[cfg(feature = "voice")]
         {
             let tts_ok = self
@@ -681,11 +690,36 @@ impl remote::Bridge for AppBridge {
                 .try_state::<voice::tts::Tts>()
                 .is_some_and(|tts| tts.reverb_available());
             let stt_ok = voice::stt::Stt::has_local_model(&self.app);
-            if tts_ok && stt_ok {
-                return Some("reverb");
-            }
+            return tts_ok && stt_ok;
         }
-        None
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    fn call_codex_program(&self) -> Option<PathBuf> {
+        agents::which("codex")
+    }
+
+    fn call_codex_env(&self) -> Vec<(String, String)> {
+        accounts::env_for(&env::support_dir(), &env::home(), "codex", None)
+            .unwrap_or_default()
+    }
+
+    fn call_codex_context(&self, call_id: &str) -> Option<String> {
+        if bot_calls::is_call(call_id) {
+            Some("Rozmowa z botem Deska.".into())
+        } else if agent_calls::is_call(&self.app, call_id) {
+            Some("Rozmowa z działającą sesją agenta w Desku.".into())
+        } else {
+            Some("Rozmowa z głównym agentem Deska.".into())
+        }
+    }
+
+    fn call_audio_ready(&self) -> Option<&'static str> {
+        if self.call_voice_engine() == remote_audio_codex::CALL_VOICE_CODEX {
+            return Some(remote_audio_codex::CALL_VOICE_CODEX);
+        }
+        self.call_audio_local_ready().then_some("reverb")
     }
 
     fn call_audio_greeting(&self, call_id: &str) -> Option<String> {

@@ -902,8 +902,28 @@ pub trait Bridge: Send + Sync {
         Err("call progress is not available".into())
     }
     fn call_end(&self, _call_id: &str) {}
-    /// Returns the desktop TTS voice name (e.g. `"reverb"`) when live binary audio streaming is ready.
+    /// Returns the desktop TTS voice name (e.g. `"reverb"` or `"codex"`) when live binary audio streaming is ready.
     fn call_audio_ready(&self) -> Option<&'static str> {
+        None
+    }
+    /// Selected phone call voice engine: `"local"` (default) or `"codex"`.
+    fn call_voice_engine(&self) -> &'static str {
+        crate::remote_audio_codex::CALL_VOICE_LOCAL
+    }
+    /// Whether local desktop Whisper + Reverb voice is ready (used both by default and for Codex fallback).
+    fn call_audio_local_ready(&self) -> bool {
+        self.call_audio_ready() == Some("reverb")
+    }
+    /// Path to the `codex` binary when ChatGPT realtime voice is selected.
+    fn call_codex_program(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// Account environment overrides for `codex` (never touches `~/.codex`).
+    fn call_codex_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// Short non-sensitive role context for the ChatGPT realtime voice prompt.
+    fn call_codex_context(&self, _call_id: &str) -> Option<String> {
         None
     }
     /// Takes the initial greeting to speak via desktop Reverb-TTS when the phone opens `CallAudio`.

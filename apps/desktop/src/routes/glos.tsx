@@ -6,6 +6,8 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { usePrefs, useT } from "@/state/prefs";
+import { useDesk } from "@/state/deskContext";
+import { screensEn } from "@/i18n/screens.en";
 import { useToast } from "@/components/ui/toast";
 import { useCall } from "@/state/call";
 import { useDeskLocked } from "@/components/lockContext";
@@ -45,6 +47,7 @@ export function GlosView() {
   const toast = useToast();
   const t = useT();
   const { lang } = usePrefs();
+  const { layout, updateLayout } = useDesk();
   const screenLive = useScreenLive();
   const seqRef = useRef(0);
   const [voicePartial, setVoicePartial] = useState<{ seq: number; text: string } | null>(null);
@@ -94,7 +97,7 @@ export function GlosView() {
     (text: string): string => {
       if (lang === "pl") return text;
       const key = GLOS_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
+      return key ? translate(lang, key) : (screensEn[text] ?? text);
     },
     [lang],
   );
@@ -467,6 +470,10 @@ export function GlosView() {
         callBargeIn: callState.bargeInEnabled,
         callStatus,
         saveCallRules,
+        callVoice: layout?.callVoice === "codex" ? "codex" : "local",
+        setCallVoice: (next: "local" | "codex") => {
+          void updateLayout({ callVoice: next }).catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
         call: (slug: string) => {
           if (callStatus?.rules.destination && callStatus.rules.destination !== "mac") {
             toast(t("agentCalls.testWaiting"));

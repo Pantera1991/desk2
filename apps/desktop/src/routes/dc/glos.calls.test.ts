@@ -48,4 +48,24 @@ describe("native Agent dzwoni settings",()=>{
     const h=(c.renderVals() as Record<string,any>).callHistory;
     expect(h.map((x:any)=>x.status)).toEqual(["Telefon nie dostał","Nieodebrane"]);
   });
+  it("defaults call voice to local Mac and lets the owner switch to ChatGPT via Codex",()=>{
+    const setCallVoice=vi.fn();
+    const c=new Component({
+      callStatus:{rules:defaultCallRules(),agents:[],sessions:[],history:[],phoneReady:true},
+      saveCallRules:vi.fn(),call:vi.fn(),tr:(s:string)=>s,
+      callVoice:"local",setCallVoice,
+    });
+    const v1=c.renderVals() as Record<string,any>;
+    expect(v1.callVoices.map((x:any)=>[x.name,x.active])).toEqual([
+      ["Na tym Macu (Whisper i Reverb)",true],
+      ["ChatGPT przez Codexa",false],
+    ]);
+    expect(v1.callVoiceCodex).toBe(false);
+    v1.callVoices[1].pick();
+    expect(setCallVoice).toHaveBeenCalledWith("codex");
+    c.props={...c.props,callVoice:"codex"};
+    const v2=c.renderVals() as Record<string,any>;
+    expect(v2.callVoiceCodex).toBe(true);
+    expect(v2.callVoices[1].active).toBe(true);
+  });
 });

@@ -874,6 +874,11 @@ export class Component extends DCLogic {
         toggle:()=>saveRules({agents:callRules.agents.includes(id)?callRules.agents.filter(a=>a!==id):[...callRules.agents,id]}),
       })),
       devices: [["mac","Mac"],["phone","Telefon"],["both","Oba"]].map(([id,name])=>({name:this.tr(name),active:callRules.destination===id,pick:()=>saveRules({destination:id})})),
+      callVoices: [["local","Na tym Macu (Whisper i Reverb)"],["codex","ChatGPT przez Codexa"]].map(([id,name])=>{
+        const cur = this.props.callVoice === "codex" ? "codex" : "local";
+        return { name: this.tr(name), active: cur === id, pick: () => this.props.setCallVoice?.(id) };
+      }),
+      callVoiceCodex: this.props.callVoice === "codex",
       quiet:callRules.quiet, toggleQuiet:()=>saveRules({quiet:!callRules.quiet}),
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),
       editQuietStart:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietStart:n});},

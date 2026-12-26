@@ -159,6 +159,8 @@ pub struct Layout {
     /// Dictation provider used globally (`Fn` / `⌥⇧D`) and in chats:
     /// `""` / `"local"` (Whisper Turbo PL), `"claude"`, or `"antigravity"`.
     pub dictation_provider: String,
+    /// Phone call voice engine: `"local"` (Whisper + Reverb on this Mac, default) or `"codex"` (ChatGPT via Codex).
+    pub call_voice: String,
     /// Automatically switch to the next eligible account when a usage limit is reached.
     pub auto_switch_accounts: bool,
     /// Allow live computer control (input events) from Options.
@@ -415,6 +417,7 @@ impl Default for Layout {
             agent_cli_updates: DEFAULT_CLI_UPDATES.into(),
             prompt_cache_timer: false,
             dictation_provider: String::new(),
+            call_voice: crate::remote_audio_codex::CALL_VOICE_LOCAL.into(),
             auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,
@@ -494,6 +497,7 @@ impl Layout {
         if !matches!(self.delegated_effort.as_str(), "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") {
             self.delegated_effort = DEFAULT_DELEGATED_EFFORT.into();
         }
+        self.call_voice = crate::remote_audio_codex::normalize_call_voice(&self.call_voice).into();
         let mut seen = std::collections::HashSet::new();
         self.free_agents.retain(|id| !id.trim().is_empty() && seen.insert(id.clone()));
         self.perm_default = normalize_perm_default(&self.perm_default);
@@ -1114,5 +1118,14 @@ mod tests {
         assert_eq!((l.thermal_mode.as_str(), l.fan_steps, l.emergency_at), ("together", vec![Step { celsius: 65, percent: 100 }], 105));
         let l = import(r#"{"thermalLimit":0}"#);
         assert_eq!((l.thermal_mode.as_str(), l.thermal_limit), ("off", 75));
+    }
+
+    #[test]
+    fn call_voice_defaults_to_local_and_normalizes_codex() {
+        assert_eq!(Layout::default().call_voice, "local");
+        let codex = Layout { call_voice: "codex".into(), ..Layout::default() }.normalized();
+        assert_eq!(codex.call_voice, "codex");
+        let unknown = Layout { call_voice: "other".into(), ..Layout::default() }.normalized();
+        assert_eq!(unknown.call_voice, "local");
     }
 }

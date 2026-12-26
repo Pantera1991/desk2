@@ -119,7 +119,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
@@ -209,6 +209,8 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const { layout, updateLayout } = useDesk();
+  const callVoice: "local" | "codex" = layout?.callVoice === "codex" ? "codex" : "local";
   const {
     preset,
     applyPreset,
@@ -364,6 +366,26 @@ function VoiceAndDictationSettings() {
             value={ttsMode}
             onChange={(v) => setTtsMode(v as TtsOutputMode)}
             options={TTS_MODE_OPTIONS.map(marked)}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("Rozmowy z telefonu: kto słucha i mówi")}</span>
+            <span className="opt-hint">
+              {callVoice === "codex"
+                ? tr("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.")
+                : tr("Dźwięk zostaje na tym Macu i nie trafia do OpenAI.")}
+            </span>
+          </div>
+          <Seg
+            label={tr("Kto słucha i mówi")}
+            value={callVoice}
+            onChange={(v) => void updateLayout({ callVoice: v as "local" | "codex" })}
+            options={[
+              { id: "local", label: tr("Na tym Macu (Whisper i Reverb)") },
+              { id: "codex", label: tr("ChatGPT przez Codexa") },
+            ]}
           />
         </div>
 

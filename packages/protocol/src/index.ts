@@ -243,6 +243,8 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
+  /** Phone call voice engine: `"local"` (Whisper + Reverb on this Mac, default) or `"codex"` (ChatGPT via Codex). */
+  callVoice?: "local" | "codex";
   /** Automatically try the next eligible account when a usage limit is reached. */
   autoSwitchAccounts?: boolean;
   computerUse?: boolean;

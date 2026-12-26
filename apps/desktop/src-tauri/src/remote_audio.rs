@@ -183,20 +183,20 @@ pub fn f32_to_i16(samples: &[f32]) -> Vec<i16> {
 }
 
 /// Token bucket guarding against frame flooding from an untrusted phone.
-struct RateLimiter {
+pub(crate) struct RateLimiter {
     tokens: f64,
     last: Instant,
 }
 
 impl RateLimiter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             tokens: MAX_FRAMES_BURST,
             last: Instant::now(),
         }
     }
 
-    fn allow(&mut self, at: Instant) -> bool {
+    pub(crate) fn allow(&mut self, at: Instant) -> bool {
         let dt = at.saturating_duration_since(self.last).as_secs_f64();
         self.last = at;
         self.tokens = (self.tokens + dt * MAX_FRAMES_PER_SEC).min(MAX_FRAMES_BURST);
@@ -247,7 +247,7 @@ struct OutFrame {
     payload: Vec<u8>,
 }
 
-async fn write_binary_frame<W: AsyncWrite + Unpin>(send: &mut W, tag: u8, payload: &[u8]) -> Result<(), String> {
+pub(crate) async fn write_binary_frame<W: AsyncWrite + Unpin>(send: &mut W, tag: u8, payload: &[u8]) -> Result<(), String> {
     let total = 1usize.checked_add(payload.len()).ok_or("frame overflow")?;
     if total > 64 * 1024 {
         return Err("outbound audio frame too large".into());
@@ -282,7 +282,7 @@ fn send_event(tx: &mpsc::Sender<OutFrame>, value: serde_json::Value) {
 }
 
 /// Elevated barge-in detector used ONLY on AEC-cleaned phone uplink while Desk is streaming TTS.
-fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8) -> bool {
+pub(crate) fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8) -> bool {
     const GRACE: Duration = Duration::from_millis(350);
     const RMS_THR: f32 = 0.045;
     const MIN_BLOCKS: u8 = 4;
@@ -448,21 +448,91 @@ pub async fn serve_stream<R, W>(
     peer: String,
     call_id: String,
     epoch: u64,
-    greeting: Option<String>,
+    mut greeting: Option<String>,
     mut recv: R,
     mut send: W,
 ) where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
+    let mut initial_muted = false;
+    let mut fallback_notice: Option<String> = None;
+
+    if core.bridge().call_voice_engine() == crate::remote_audio_codex::CALL_VOICE_CODEX {
+        match crate::remote_audio_codex::serve_codex_stream(
+            core.clone(),
+            &peer,
+            &call_id,
+            epoch,
+            greeting.as_deref(),
+            &mut recv,
+            &mut send,
+        )
+        .await
+        {
+            crate::remote_audio_codex::CodexOutcome::Ended => {
+                let _ = send.shutdown().await;
+                return;
+            }
+            crate::remote_audio_codex::CodexOutcome::Fallback {
+                reason,
+                greeting_spoken,
+                rx_buf,
+                muted,
+                ..
+            } => {
+                if greeting_spoken {
+                    greeting = None;
+                }
+                if !core.bridge().call_audio_local_ready() {
+                    let _ = write_binary_frame(
+                        &mut send,
+                        TAG_EVENT,
+                        json!({ "kind": "error", "message": reason, "fatal": false })
+                            .to_string()
+                            .as_bytes(),
+                    )
+                    .await;
+                    let _ = write_binary_frame(
+                        &mut send,
+                        TAG_EVENT,
+                        json!({ "kind": "fallback", "reason": "reverb_unavailable" })
+                            .to_string()
+                            .as_bytes(),
+                    )
+                    .await;
+                    let _ = send.shutdown().await;
+                    return;
+                }
+                fallback_notice = Some(reason);
+                initial_rx_buf = rx_buf;
+                initial_muted = muted;
+            }
+        }
+    }
+
     let (out_tx, mut out_rx) = mpsc::channel::<OutFrame>(256);
     let active_gen = Arc::new(AtomicU32::new(1));
     let speaking_since: Speaking = Arc::new(Mutex::new(None));
     let turn_busy = Arc::new(AtomicBool::new(false));
     let started_at = Instant::now();
 
-    // Speak the incoming call greeting via Reverb-TTS right away if present.
-    if let Some(greet) = greeting.filter(|g| !g.trim().is_empty()) {
+    let opening = match (fallback_notice, greeting.filter(|g| !g.trim().is_empty())) {
+        (Some(notice), Some(greet)) => {
+            send_event(&out_tx, json!({ "kind": "reply", "text": notice, "final": true }));
+            Some(format!("{notice} {greet}"))
+        }
+        (Some(notice), None) => {
+            send_event(&out_tx, json!({ "kind": "reply", "text": notice, "final": true }));
+            Some(notice)
+        }
+        (None, Some(greet)) => Some(greet),
+        (None, None) => None,
+    };
+
+    // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
+    if let Some(greet) = opening {
         let (c, p, cid, out, ag, ss) = (
             core.clone(),
             peer.clone(),
@@ -488,10 +558,10 @@ pub async fn serve_stream<R, W>(
 
     let mut limiter = RateLimiter::new();
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
-    let mut muted = false;
+    let mut muted = initial_muted;
     let mut barge_hot: u8 = 0;
     let mut last_rx = Instant::now();
-    let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
+    let mut rx_buf: Vec<u8> = initial_rx_buf;
     let mut tmp = [0u8; 2048];
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     #[cfg(feature = "voice")]
@@ -1358,5 +1428,147 @@ mod tests {
         }
         remote.shutdown().await;
         assert!(ended.load(Ordering::Acquire), "emulator probe did not finish in time");
+    }
+
+    #[tokio::test]
+    async fn local_default_never_queries_codex_and_codex_missing_falls_back_to_local_without_silence() {
+        struct FallbackBridge {
+            engine: &'static str,
+            local_ready: bool,
+            codex_probed: AtomicBool,
+            spoken: Mutex<Vec<String>>,
+        }
+        impl crate::remote::Bridge for FallbackBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { self.engine }
+            fn call_audio_local_ready(&self) -> bool { self.local_ready }
+            fn call_codex_program(&self) -> Option<std::path::PathBuf> {
+                self.codex_probed.store(true, Ordering::SeqCst);
+                None
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> {
+                if self.engine == crate::remote_audio_codex::CALL_VOICE_CODEX {
+                    Some(crate::remote_audio_codex::CALL_VOICE_CODEX)
+                } else {
+                    self.local_ready.then_some("reverb")
+                }
+            }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
+                Ok(crate::remote::StartedCall { call_id: "call-fb".into(), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> { Ok(text.into()) }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_synthesize(
+                &self,
+                text: &str,
+                _alive: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                self.spoken.lock().unwrap().push(text.to_string());
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        // Case 1: default "local" never queries Codex at all.
+        {
+            let bridge = Arc::new(FallbackBridge {
+                engine: crate::remote_audio_codex::CALL_VOICE_LOCAL,
+                local_ready: true,
+                codex_probed: AtomicBool::new(false),
+                spoken: Mutex::new(Vec::new()),
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d1.json"));
+            store.add("p", "phone-1", 100).unwrap();
+            store.set_terminal_access("phone-1", true).unwrap();
+            let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+            let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+            let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-fb", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+            let (client, server) = tokio::io::duplex(16 * 1024);
+            let (sr, sw) = tokio::io::split(server);
+            let t = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-fb".into(), epoch, None, sr, sw));
+            let (mut cr, cw) = tokio::io::split(client);
+            let first = read_binary_frame(&mut cr).await.unwrap().unwrap();
+            assert_eq!(first[0], TAG_EVENT);
+            assert!(std::str::from_utf8(&first[1..]).unwrap().contains("\"listening\""));
+            drop((cr, cw));
+            t.await.unwrap();
+            assert!(!bridge.codex_probed.load(Ordering::SeqCst), "default local mode must never touch Codex");
+        }
+
+        // Case 2: "codex" missing binary + local ready -> announces notice & speaks via Reverb on the same stream.
+        {
+            let bridge = Arc::new(FallbackBridge {
+                engine: crate::remote_audio_codex::CALL_VOICE_CODEX,
+                local_ready: true,
+                codex_probed: AtomicBool::new(false),
+                spoken: Mutex::new(Vec::new()),
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d2.json"));
+            store.add("p", "phone-1", 100).unwrap();
+            store.set_terminal_access("phone-1", true).unwrap();
+            let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+            let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+            let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-fb", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+            let (client, server) = tokio::io::duplex(32 * 1024);
+            let (sr, sw) = tokio::io::split(server);
+            let t = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-fb".into(), epoch, None, sr, sw));
+            let (mut cr, cw) = tokio::io::split(client);
+            let mut saw_notice = false;
+            let mut saw_audio = false;
+            for _ in 0..8 {
+                let frame = read_binary_frame(&mut cr).await.unwrap().unwrap();
+                if frame[0] == TAG_EVENT {
+                    let s = std::str::from_utf8(&frame[1..]).unwrap();
+                    if s.contains("przechodzę na głos lokalny") {
+                        saw_notice = true;
+                    }
+                    if s.contains("\"listening\"") {
+                        break;
+                    }
+                } else if frame[0] == TAG_AUDIO_DOWN {
+                    saw_audio = true;
+                }
+            }
+            drop((cr, cw));
+            t.await.unwrap();
+            assert!(bridge.codex_probed.load(Ordering::SeqCst));
+            assert!(saw_notice, "expected Polish fallback notice event");
+            assert!(saw_audio, "expected local Reverb audio without silence");
+            assert!(bridge.spoken.lock().unwrap().iter().any(|s| s.contains("Nie znaleziono Codexa")));
+        }
+
+        // Case 3: "codex" missing binary + local NOT ready -> sends clear error + fallback to phone voice.
+        {
+            let bridge = Arc::new(FallbackBridge {
+                engine: crate::remote_audio_codex::CALL_VOICE_CODEX,
+                local_ready: false,
+                codex_probed: AtomicBool::new(false),
+                spoken: Mutex::new(Vec::new()),
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = crate::remote::DeviceStore::load(&dir.path().join("d3.json"));
+            store.add("p", "phone-1", 100).unwrap();
+            store.set_terminal_access("phone-1", true).unwrap();
+            let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+            let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+            let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-fb", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+            let (client, server) = tokio::io::duplex(16 * 1024);
+            let (sr, sw) = tokio::io::split(server);
+            let t = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-fb".into(), epoch, None, sr, sw));
+            let (mut cr, _cw) = tokio::io::split(client);
+            let f1 = read_binary_frame(&mut cr).await.unwrap().unwrap();
+            let f2 = read_binary_frame(&mut cr).await.unwrap().unwrap();
+            assert!(std::str::from_utf8(&f1[1..]).unwrap().contains("Nie znaleziono Codexa"));
+            assert!(std::str::from_utf8(&f2[1..]).unwrap().contains("\"fallback\""));
+            t.await.unwrap();
+        }
     }
 }
