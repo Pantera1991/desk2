@@ -2,22 +2,22 @@ import { useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import app from '../../app.json';
 import { channelOf, checkUpdate, storeLinks, type NewVersion } from '../appUpdate';
-import { Card, Row } from '../desk/ui';
+import { Card, Group, Row } from '../desk/ui';
 import type { Words } from '../desk/words';
 
-const channel = channelOf(process.env.EXPO_PUBLIC_DESK_CHANNEL, Platform.OS);
-
-const development = process.env.EXPO_PUBLIC_DESK_CHANNEL === 'dev';
-
 /** The version of the app and the way to a newer one: the store, or the file from GitHub. */
-export function UpdateRow({ w, onPress }: { w: Words; onPress?: () => void }) {
+export function UpdateRow({ w, group, androidPackage, onPress }: { w: Words; group?: string; androidPackage?: string | null; onPress?: () => void }) {
+  const pkg = androidPackage ?? undefined;
+  const channel = channelOf(process.env.EXPO_PUBLIC_DESK_CHANNEL, Platform.OS, pkg);
   const [found, setFound] = useState<NewVersion | null>(null);
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
 
+  if (channel === 'dev') return null;
+
   const run = async () => {
     if (channel !== 'apk') {
-      const [store, page] = storeLinks(channel);
+      const [store, page] = storeLinks(channel, pkg ?? app.expo.android.package);
       await Linking.openURL(store).catch(() => Linking.openURL(page));
       return;
     }
@@ -34,6 +34,6 @@ export function UpdateRow({ w, onPress }: { w: Words; onPress?: () => void }) {
   };
 
   const note = said || (channel === 'apk' ? w.version(app.expo.version) : w.updateInStore(app.expo.version, channel === 'play' ? 'Google Play' : 'TestFlight'));
-  if (development) return null;
-  return <Card><Row title={found ? w.updateDownload : w.updateCheck} note={note} onPress={onPress ?? press} /></Card>;
+  const content = <Card><Row title={found ? w.updateDownload : w.updateCheck} note={note} onPress={onPress ?? press} /></Card>;
+  return group ? <Group plain name={group}>{content}</Group> : content;
 }

@@ -30,6 +30,8 @@ export interface DeskIrohNative {
   setOpenChat?(chat: string | null): void;
   /** Android only: "Stop" was tapped in the notification, so `startKeepAlive` starts nothing until `clearStop`. */
   noticesStopped?(): boolean;
+  /** Android only: application id of the running APK (for example `app.desk2.mobile` or `app.desk2.mobile.dev`). */
+  packageName?(): string | null;
   clearStop?(): void;
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;

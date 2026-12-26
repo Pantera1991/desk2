@@ -17,7 +17,8 @@ module.exports = ({ config }, env = process.env) => {
     ...config,
     name: 'Desk Dev',
     scheme: 'desk-dev',
-    android: { ...config.android, package: 'app.desk2.mobile.dev', scheme: ['desk-dev', 'desk'] },
+    // Expo appends config.android.scheme to config.scheme, so list only the extra scheme here to avoid duplicates.
+    android: { ...config.android, package: 'app.desk2.mobile.dev', scheme: 'desk' },
     ios: { ...config.ios, bundleIdentifier: 'app.desk2.mobile.dev' },
   } : config;
   if (!number) return next;

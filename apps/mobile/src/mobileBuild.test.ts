@@ -41,18 +41,33 @@ describe('mobile distribution contracts', () => {
     const base = { config: structuredClone(expo) };
     expect(configure(base, {})).toEqual(expo);
     expect(() => configure(base, { DESK_VARIANT: 'unknown' })).toThrow('Unknown DESK_VARIANT');
+    expect(() => configure(base, { DESK_VARIANT: '' })).toThrow('Unknown DESK_VARIANT');
 
     const dev = configure(base, { DESK_VARIANT: 'dev' });
     expect(dev).toMatchObject({
       name: 'Desk Dev', scheme: 'desk-dev',
-      android: { package: 'app.desk2.mobile.dev', scheme: ['desk-dev', 'desk'] },
+      android: { package: 'app.desk2.mobile.dev', scheme: 'desk' },
       ios: { bundleIdentifier: 'app.desk2.mobile.dev' },
     });
+    // Expo's Android Scheme plugin concatenates top-level scheme and android.scheme without deduplicating.
+    const toList = (v: unknown) => (Array.isArray(v) ? v : typeof v === 'string' ? [v] : []);
+    const androidSchemes = [...toList(dev.scheme), ...toList(dev.android.scheme)];
+    expect(androidSchemes).toEqual(['desk-dev', 'desk']);
+    expect(new Set(androidSchemes).size).toBe(androidSchemes.length);
+
     expect(dev.android).not.toHaveProperty('versionCode');
     expect(dev.ios).not.toHaveProperty('buildNumber');
     const numbered = configure(base, { DESK_VARIANT: 'dev', DESK_BUILD_NUMBER: '512' });
     expect([numbered.android.versionCode, numbered.ios.buildNumber]).toEqual([512, '512']);
     expect(numbered.android.package).toBe('app.desk2.mobile.dev');
+
+    // Native settings and notification intents must target the running app package, not hardcode the store id.
+    const calls = read('apps/mobile/modules/desk-calls/android/src/main/java/expo/modules/deskcalls/DeskCallsModule.kt');
+    expect(calls).toContain('val pkg = context.packageName');
+    expect(calls).not.toContain('app.desk2.mobile');
+    const keepAlive = read('apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh/DeskKeepAliveService.kt');
+    expect(keepAlive).toContain('Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)');
+    expect(keepAlive).not.toContain('app.desk2.mobile');
 
     // These files are part of the store release contract, not the local variant.
     const baseline = (file: string) => execFileSync('git', ['show', `public/main:${file}`], { cwd: root, encoding: 'utf8' });

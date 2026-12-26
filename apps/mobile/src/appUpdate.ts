@@ -1,19 +1,22 @@
 /** Where this build came from; scripts/release-mobile.sh writes it in. Each place has its own way to update. */
-export type Channel = 'apk' | 'play' | 'testflight';
+export type Channel = 'apk' | 'play' | 'testflight' | 'dev';
 export interface NewVersion { version: string; url: string }
 
+export const STORE_ANDROID_PACKAGE = 'app.desk2.mobile';
 const REPO = 'knehrybecki/desk2';
 const DOWNLOADS = `https://github.com/${REPO}/releases/download/`;
 
-export function channelOf(mark: string | undefined, os: string): Channel {
+export function channelOf(mark: string | undefined, os: string, androidPackage?: string | null): Channel {
+  if (mark === 'dev') return 'dev';
+  if (os === 'android' && androidPackage && androidPackage !== STORE_ANDROID_PACKAGE) return 'dev';
   if (os === 'ios') return 'testflight';
   return mark === 'play' ? 'play' : 'apk';
 }
 
 /** The store app, then a web page for a phone that does not have it. */
-export function storeLinks(channel: 'play' | 'testflight'): [string, string] {
+export function storeLinks(channel: 'play' | 'testflight', androidPackage = STORE_ANDROID_PACKAGE): [string, string] {
   return channel === 'play'
-    ? ['market://details?id=app.desk2.mobile', 'https://play.google.com/store/apps/details?id=app.desk2.mobile']
+    ? [`market://details?id=${androidPackage}`, `https://play.google.com/store/apps/details?id=${androidPackage}`]
     : ['itms-beta://', 'https://apps.apple.com/app/testflight/id899247664'];
 }
 

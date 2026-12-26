@@ -49,7 +49,7 @@ scripts/dev-phone.sh --build-only
 scripts/dev-phone.sh --serial <adb-device-id>
 ```
 
-Skrypt generuje projekt Android w worktree, buduje release z wbudowanym JS tylko dla `arm64-v8a`, sprawdza zawartość APK i instaluje przez `adb install -r`. Wynik trafia do `apps/mobile/build/dev/desk-dev-android.apk`. Podpis jest publicznym kluczem debug z szablonu Expo; nie jest to podpis ani aktualizacja aplikacji ze sklepu. Wersja developerska nie pokazuje aktualizacji ze sklepu. Skrypt nie odinstalowuje i nie zmienia aplikacji ze sklepu; `apps/mobile/android` i `apps/mobile/build` są ignorowane przez git.
+Skrypt generuje projekt Android w worktree, buduje release z wbudowanym JS tylko dla `arm64-v8a` (Gradle `--max-workers=4`), sprawdza uprawnienia manifestu i zawartość APK, a następnie instaluje przez `adb install -r` (używa `adb` ze środowiska i respektuje `ANDROID_ADB_SERVER_PORT`, nie uruchamia ani nie restartuje serwera adb). Wynik trafia do `apps/mobile/build/dev/desk-dev-android.apk`. Podpis jest publicznym kluczem debug z szablonu Expo; nie jest to podpis ani aktualizacja aplikacji ze sklepu. Wersja developerska nie pokazuje aktualizacji ze sklepu. Skrypt nie odinstalowuje i nie zmienia aplikacji ze sklepu; `apps/mobile/android` i `apps/mobile/build` są ignorowane przez git.
 
 ## APK z wydania
 
