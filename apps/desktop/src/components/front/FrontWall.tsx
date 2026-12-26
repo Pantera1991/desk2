@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { FrontProblem, FrontState, FrontView } from "@desk2/protocol";
+import {
+  frontDataModeLabel,
+  frontLanguageLabel,
+  frontSizeLabel,
+  frontText,
+  frontThemeLabel,
+  type FrontLang,
+} from "./frontText";
 
 export interface FrontWallProps {
   views: FrontView[];
   states: Record<string, FrontState>;
-  activeProblemsByView: Map<string, FrontProblem[]>;
+  openProblemsByView: Map<string, FrontProblem[]>;
   selectedViewId: string | null;
-  getViewImage: (viewId: string, variant: "thumb" | "before" | "after") => string;
+  /** Resolves an image URL strictly by shot.name (never view.id) so new shots never show stale cache. */
+  getShotImage: (shotName: string) => string;
   onSelectView: (view: FrontView) => void;
   tr: (text: string) => string;
+  lang: FrontLang;
+  showDataMode?: boolean;
   isMapping?: boolean;
   emptyLabel?: string;
 }
@@ -19,37 +30,21 @@ const TILE_GAP = 4;
 const ROW_STEP = TILE_H + TILE_GAP;
 const OVERSCAN_ROWS = 2;
 
-function sizeLabel(size: FrontView["size"], tr: (s: string) => string): string {
-  if (size === "phone") return tr("Telefon");
-  if (size === "tablet") return tr("Tablet");
-  return tr("Komputer");
-}
-
-function themeLabel(theme: string, tr: (s: string) => string): string {
-  if (theme === "dark") return tr("Ciemny");
-  if (theme === "light") return tr("Jasny");
-  return theme;
-}
-
-function langLabel(lang: string, tr: (s: string) => string): string {
-  if (lang === "pl") return tr("Polski");
-  if (lang === "de") return tr("Niemiecki");
-  if (lang === "en") return tr("Angielski");
-  return lang.toUpperCase();
-}
-
 /**
  * Virtualized screen wall: renders only visible rows + small overscan buffer so 3,000 views
- * stay fluid with ~100 DOM nodes, lazy images by view id, zero idle timers, and full keyboard nav.
+ * stay fluid with ~100-150 DOM nodes, lazy images keyed by shot.name, zero idle timers,
+ * and full arrow/Home/End keyboard navigation.
  */
 export function FrontWall({
   views,
   states,
-  activeProblemsByView,
+  openProblemsByView,
   selectedViewId,
-  getViewImage,
+  getShotImage,
   onSelectView,
   tr,
+  lang,
+  showDataMode = false,
   isMapping = false,
   emptyLabel,
 }: FrontWallProps) {
@@ -169,19 +164,46 @@ export function FrontWall({
           {visibleSlice.items.map((view, offset) => {
             const idx = visibleSlice.startIdx + offset;
             const st = states[view.state];
-            const probs = activeProblemsByView.get(view.id);
-            const hasProb = Boolean((probs && probs.length > 0) || view.status === "problem" || view.status === "failed");
+            const probs = openProblemsByView.get(view.id);
+            const hasProb = Boolean((probs && probs.length > 0) || view.status === "problem");
+            const isFailed = view.status === "failed";
             const highSev = Boolean(probs?.some((p) => p.severity === "high" || p.status === "back"));
             const isSelected = selectedViewId === view.id;
-            const statusText = hasProb
-              ? probs?.[0]?.title ?? tr("Krytyczny")
-              : view.status === "checking"
-                ? tr("Sprawdza ponownie…")
-                : view.status === "waiting"
-                  ? tr("Czeka")
-                  : tr("Bez uwag");
 
-            const ariaLabel = `${st ? `${st.screen} (${st.name})` : view.state} · ${sizeLabel(view.size, tr)} · ${themeLabel(view.theme, tr)} · ${langLabel(view.language, tr)} · ${statusText}`;
+            const statusText = hasProb
+              ? (probs?.[0] ? frontText(probs[0].title, lang) : tr("Krytyczny"))
+              : isFailed
+                ? tr("Nie udało się otworzyć")
+                : view.status === "checking"
+                  ? tr("Sprawdza ponownie…")
+                  : view.status === "waiting"
+                    ? tr("Czeka")
+                    : tr("Bez uwag");
+
+            const screenPart = st
+              ? st.name
+                ? `${st.screen} (${st.name})`
+                : st.screen
+              : view.state;
+            const parts = [
+              screenPart,
+              frontSizeLabel(view.size, lang),
+              frontThemeLabel(view.theme, lang),
+              frontLanguageLabel(view.language, lang),
+            ];
+            if (showDataMode || view.data !== "normal") {
+              parts.push(frontDataModeLabel(view.data, lang));
+            }
+            parts.push(statusText);
+            const ariaLabel = parts.join(" · ");
+
+            const tileStatus = hasProb
+              ? highSev
+                ? "high"
+                : "medium"
+              : isFailed
+                ? "failed"
+                : view.status;
 
             return (
               <button
@@ -189,7 +211,8 @@ export function FrontWall({
                 type="button"
                 data-wall-idx={idx}
                 data-view-id={view.id}
-                data-status={hasProb ? (highSev ? "high" : "medium") : view.status}
+                data-shot-name={view.shot?.name ?? ""}
+                data-status={tileStatus}
                 data-selected={isSelected ? "true" : "false"}
                 className="fr-tile"
                 tabIndex={idx === clampedFocus ? 0 : -1}
@@ -202,19 +225,19 @@ export function FrontWall({
                   onSelectView(view);
                 }}
               >
-                {view.status === "waiting" && isMapping ? (
-                  <span className="fr-tile-slot" aria-hidden="true" />
-                ) : (
+                {view.shot ? (
                   <img
                     className="fr-tile-img"
-                    src={getViewImage(view.id, "thumb")}
+                    src={getShotImage(view.shot.name)}
                     alt=""
                     loading="lazy"
                     decoding="async"
                     draggable={false}
                   />
+                ) : (
+                  <span className="fr-tile-slot" aria-hidden="true" />
                 )}
-                {hasProb && <span className="fr-tile-dot" aria-hidden="true" />}
+                {(hasProb || isFailed) && <span className="fr-tile-dot" aria-hidden="true" />}
               </button>
             );
           })}

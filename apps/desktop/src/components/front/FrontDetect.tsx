@@ -1,73 +1,79 @@
+import { Play, ShieldCheck, Terminal } from "lucide-react";
 import type { FrontProject } from "@desk2/protocol";
+import { detectSummarySentence, type FrontLang } from "./frontText";
 
 export interface FrontDetectProps {
   project: FrontProject;
   onAllowAndStart: () => void;
   tr: (text: string) => string;
+  lang: FrontLang;
 }
 
-function fill(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
-}
-
-function countPhrase(n: number, one: string, two: string, many: string, tr: (s: string) => string): string {
-  if (n === 1) return tr(one);
-  if (n === 2) return tr(two);
-  return fill(tr(many), { n });
-}
-
-/** First-time detection card: one sentence summary, isolated copy + sample data, one click to start. */
-export function FrontDetect({ project, onAllowAndStart, tr }: FrontDetectProps) {
-  const themesText = countPhrase(project.themes.length, "jeden motyw", "dwa motywy", "{n} motywów", tr);
-  const langsText = countPhrase(project.languages.length, "jeden język", "dwa języki", "{n} języków", tr);
-  const headline = fill(tr("Front: {label}, {screens} ekranów, {themes}, {languages}."), {
-    label: project.label,
-    screens: project.screens,
-    themes: themesText,
-    languages: langsText,
-  });
+export function FrontDetect({ project, onAllowAndStart, tr, lang }: FrontDetectProps) {
+  const summary = detectSummarySentence(
+    project.label,
+    project.screens,
+    project.themes.length,
+    project.languages.length,
+    lang,
+  );
 
   return (
     <section className="fr-detect" aria-label={tr("Wykryto front projektu")}>
-      <article className="fr-detect-card">
-        <div className="fr-row-wrap">
-          <span className="fr-badge is-accent">{tr("Wykryto front projektu")}</span>
-          <span className="fr-badge">{tr("Pierwsze uruchomienie")}</span>
-        </div>
+      <div className="fr-detect-head">
+        <span className="fr-badge is-accent">{tr("Wykryto front projektu")}</span>
+        <span className="fr-badge">{tr("Pierwsze uruchomienie")}</span>
+      </div>
 
-        <h1 className="fr-detect-title">{headline}</h1>
-        <p className="fr-detect-sub">
-          {tr("Desk sprawdzi wszystko na osobnej kopii projektu i na zmyślonych danych pokazowych — Twoje pliki i prawdziwa baza zostają nietknięte.")}
-        </p>
+      <h1 className="fr-detect-title">{summary}</h1>
+      <p className="fr-detect-lead">
+        {tr(
+          "Desk sprawdzi wszystko na osobnej kopii projektu i na zmyślonych danych pokazowych — Twoje pliki i prawdziwa baza zostają nietknięte.",
+        )}
+      </p>
 
-        <div className="fr-facts">
-          <div className="fr-fact">
+      <div className="fr-detect-grid">
+        <div className="fr-detect-box">
+          <div className="fr-detect-box-head">
+            <ShieldCheck size={16} aria-hidden="true" />
             <strong>{tr("Osobna kopia")}</strong>
-            <span>{tr("Bez zmian w Twoim folderze i gałęzi")}</span>
           </div>
-          <div className="fr-fact">
+          <p>{tr("Bez zmian w Twoim folderze i gałęzi")}</p>
+        </div>
+
+        <div className="fr-detect-box">
+          <div className="fr-detect-box-head">
+            <Terminal size={16} aria-hidden="true" />
             <strong>{tr("Polecenie startowe")}</strong>
-            <code className="fr-mono">{project.start}</code>
           </div>
+          <code className="fr-mono">{project.start}</code>
         </div>
 
-        <div className="fr-steps-two">
-          <div className="fr-step-box">
-            <strong>{tr("1. Teraz — jedno kliknięcie")}</strong>
-            <p>{tr("Desk uruchomi projekt lokalnie, a agent jednorazowo przygotuje dane pokazowe, żeby ekrany nie były puste.")}</p>
-          </div>
-          <div className="fr-step-box">
-            <strong>{tr("2. Potem — automatycznie")}</strong>
-            <p>{tr("Po każdej zmianie Desk sprawdza tylko dotknięte widoki w tle i oddaje błędy agentowi, zanim napisze „gotowe”.")}</p>
-          </div>
+        <div className="fr-detect-box">
+          <strong>{tr("1. Teraz — jedno kliknięcie")}</strong>
+          <p>
+            {tr(
+              "Desk uruchomi projekt lokalnie, a agent jednorazowo przygotuje dane pokazowe, żeby ekrany nie były puste.",
+            )}
+          </p>
         </div>
 
-        <div className="fr-actions">
-          <button type="button" className="fr-btn is-primary is-lg" onClick={onAllowAndStart}>
-            {tr("Uruchom i sprawdź ekrany")}
-          </button>
+        <div className="fr-detect-box">
+          <strong>{tr("2. Potem — automatycznie")}</strong>
+          <p>
+            {tr(
+              "Po każdej zmianie Desk sprawdza tylko dotknięte widoki w tle i oddaje błędy agentowi, zanim napisze „gotowe”.",
+            )}
+          </p>
         </div>
-      </article>
+      </div>
+
+      <div className="fr-detect-actions">
+        <button type="button" className="fr-btn is-primary is-lg" onClick={onAllowAndStart}>
+          <Play size={14} aria-hidden="true" />
+          {tr("Uruchom i sprawdź ekrany")}
+        </button>
+      </div>
     </section>
   );
 }

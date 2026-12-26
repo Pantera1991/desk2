@@ -8,8 +8,11 @@ export { FrontProblemDetail } from "./FrontProblemDetail";
 export type { FrontProblemDetailProps } from "./FrontProblemDetail";
 export {
   FrontAiLimitBanner,
+  FrontChangedCleanWithOpenBanner,
   FrontCleanBanner,
   FrontFailedCard,
+  FrontIncompleteViewsBanner,
+  FrontRepairedBanner,
   FrontSkippedNotice,
   FrontStoppedBanner,
 } from "./FrontEdgeState";
@@ -20,14 +23,50 @@ export {
   applyFrontEvents,
   createFrontStoreState,
   formatDuration,
-  selectActiveProblems,
-  selectActiveProblemsByView,
+  hydrateFrontSnapshot,
+  isOpenProblem,
+  selectAllViews,
+  selectCleanVerdict,
+  selectDataModes,
   selectFilteredViews,
-  selectRunScope,
+  selectFixedProblems,
+  selectOpenProblems,
+  selectOpenProblemsByView,
+  selectRunViews,
   selectScreenNames,
   selectSortedProblems,
+  selectThemes,
+  selectViewCounts,
   setProblemKept,
 } from "./frontState";
-export type { FrontFilters, FrontRunScope, FrontStoreState } from "./frontState";
-export { buildDemoScenario, buildStress3000Fixture, createDemoImageResolver, DEMO_PROJECT } from "./frontDemo";
-export type { DemoAiLimit, DemoImageResolver, DemoScenario, DemoSceneId } from "./frontDemo";
+export type {
+  FrontCleanVerdict,
+  FrontCleanVerdictKind,
+  FrontFilters,
+  FrontStoreState,
+  FrontViewCounts,
+} from "./frontState";
+export {
+  FRONT_DATA_MODE_LABEL,
+  FRONT_KIND_WHY,
+  FRONT_REASON_TEXT,
+  FRONT_SIZE_LABEL,
+  FRONT_SKIPPED_WHY,
+  changedCleanWithOpenSentence,
+  countLanguages,
+  countPlaces,
+  countProblems,
+  countScreens,
+  countThemes,
+  countViews,
+  detectSummarySentence,
+  frontDataModeLabel,
+  frontKindWhy,
+  frontLanguageLabel,
+  frontReasonText,
+  frontSizeLabel,
+  frontSkippedWhy,
+  frontText,
+  frontThemeLabel,
+} from "./frontText";
+export type { FrontLang } from "./frontText";
