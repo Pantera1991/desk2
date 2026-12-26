@@ -89,7 +89,7 @@ function desk() {
       const next = replies.shift();
       return next ? JSON.stringify(next) : new Promise<string>(() => {});
     },
-    interrupt() {}, guard: async () => {}, every: () => () => {}, now: Date.now, settle: async () => {}, save() {},
+    interrupt() {}, guard: async () => {}, every: () => () => {}, now: Date.now, settle: async () => {}, sleep: async () => {}, save() {},
   });
   const heard = (captureId = capture) => ({ language: null, owner: "live" as const, captureId });
   const mic: LiveMic = new LiveMic({
@@ -340,7 +340,7 @@ describe("the bar and what stands behind it", () => {
     expect(answered.bar()).toMatchObject({ mode: "answer", listening: false });
     const asked = await opened(true);
     asked.mac.startMic = broken;
-    asked.replies.push(click("Wyślij", { done: true }));
+    asked.replies.push(click("Wyślij", { done: true }), answer(""));
     await asked.hear("wyślij to");
     await asked.order({ type: "answer", allow: true, always: false, frame: asked.bar().frame });
     expect(asked.bar()).toMatchObject({ mode: "done", ok: true });
@@ -348,7 +348,8 @@ describe("the bar and what stands behind it", () => {
 
   it("a typed task asks, runs, folds into one line and the bar goes away", async () => {
     const t = await opened();
-    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }));
+    // The end counts once the agent has seen the screen after the click.
+    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }), answer(""));
     await t.order(say("wyślij to"));
     expect(t.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Wyślij”?", listening: false });
     await t.order({ type: "answer", allow: true, always: false, frame: t.bar().frame });
@@ -427,7 +428,8 @@ describe("the bar and what stands behind it", () => {
 
   it("does not go away while it is still speaking, only a moment after that", async () => {
     const t = await opened();
-    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }));
+    // The end counts once the agent has seen the screen after the click.
+    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }), answer(""));
     await t.order({ type: "options", ask: false });
     await t.order({ type: "listen", on: true });
     await t.hear("wyślij to");

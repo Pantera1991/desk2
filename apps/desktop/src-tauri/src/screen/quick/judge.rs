@@ -5,6 +5,8 @@ use crate::screen::frame::Rect;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    hash::{BuildHasher, RandomState},
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -93,6 +95,23 @@ pub struct Listed {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// It has the keyboard.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub focused: bool,
+    /// Of a field and of a list with a choice: another mark means that something else stands there now. It tells nothing
+    /// more, not even to who knows many texts, because its key is new each time Desk starts. None for a password.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+}
+
+fn mark(value: &Value) -> Option<String> {
+    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    match value {
+        Value::Field { hash: 0, .. } => None,
+        Value::Field { hash, len } => Some(format!("{:x}", KEY.hash_one((hash, len)))),
+        Value::Text(text) => Some(format!("{:x}", KEY.hash_one(text))),
+        Value::State(_) | Value::None => None,
+    }
 }
 
 /// Longer lines are cut: a list tells what is where, not what a document says.
@@ -150,7 +169,9 @@ pub fn listed(view: &View, window: usize, most: usize) -> (Vec<Listed>, bool) {
             };
             let name = thing.names.first().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
             let Rect { x, y, w, h } = thing.rect;
-            Listed { role, name: name.chars().take(NAME_CHARS).collect(), state, x, y, w, h }
+            let focused = view.focused.is_some_and(|i| std::ptr::eq(&view.things[i], thing));
+            let mark = if thing.secure { None } else { mark(&thing.value) };
+            Listed { role, name: name.chars().take(NAME_CHARS).collect(), state, x, y, w, h, focused, mark }
         })
         .collect();
     (items, all)
@@ -896,6 +917,18 @@ mod tests {
                 ("checkbox", "Pamiętaj", "on"),
             ]
         );
+        // Whoever compares two looks sees that a field has changed, never what stands in it or how long it is.
+        let field = |len, focused| {
+            let field = Thing { value: typed(len), ..at(3, "AXTextField", "Imię", 0., 60.) };
+            listed(&View { focused, ..view(vec![field]) }, 0, 20).0.remove(0)
+        };
+        assert_eq!(field(7, Some(0)), Listed { focused: true, ..field(7, None) });
+        assert_ne!(field(7, None).mark, field(8, None).mark);
+        let secret = &items[4];
+        assert_eq!((secret.state, &secret.mark), ("password", &None));
+        let told = serde_json::to_value(field(7, None)).unwrap();
+        assert!(told.get("focused").is_none() && told["mark"].as_str().is_some_and(|m| m != "7"), "{told}");
+
         let (cut, all) = listed(&shown, 0, 2);
         assert_eq!((cut.len(), all), (2, false));
     }

@@ -235,7 +235,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                       <div className="pk-line">
                         <Wave />
                         <div className="pk-text" role="alert">
-                          <h2 className="pk-big">{mode === "paused" ? tr("Teraz sterujesz Ty") : view.text}</h2>
+                          <h2 className="pk-big">{view.text || (mode === "paused" ? tr("Teraz sterujesz Ty") : "")}</h2>
                           {view.detail && <p className="pk-sub">{view.detail}</p>}
                         </div>
                         {mode === "paused" && <button type="button" className="pk-b pk-b--go" onClick={() => pass({ type: "resume" })}>{tr("Wznów")}</button>}

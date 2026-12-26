@@ -1404,6 +1404,11 @@ export interface ScreenActivity {
   x: number;
   y: number;
   keyIdleSecs: number;
+  /** Since a button of the mouse was last pressed, and since the last scrolling. */
+  clickIdleSecs?: number;
+  scrollIdleSecs?: number;
+  /** A button of the mouse is down now. */
+  held?: boolean;
 }
 
 export type ScreenClick = (ScreenPoint | { x?: never; y?: never }) & {
@@ -1450,7 +1455,7 @@ export interface VoiceScreenCommands {
   screen_key(args: { combo: string }): void;
   screen_activity(): ScreenActivity;
   /** On: two Escape presses within 600 ms emit live://stop. */
-  live_guard(args: { mode: "off" | "listening" | "working" }): void;
+  live_guard(args: { mode: "off" | "listening" | "working" | "yielded" | "returning" }): void;
 }
 
 /** Emitted to the main window by live_guard. */

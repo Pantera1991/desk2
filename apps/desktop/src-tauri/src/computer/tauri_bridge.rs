@@ -226,6 +226,11 @@ pub fn require_live(app: &AppHandle, task: u64) -> Result<(), String> {
     require_switched_on(&current_status(app))?;
     guard::require_live_guard(task)
 }
+/// The same session only looks where the pointer is and when the person last touched something, also while it is paused.
+pub fn require_live_watch(app: &AppHandle) -> Result<(), String> {
+    require_switched_on(&current_status(app))?;
+    guard::require_live_watch()
+}
 /// Quick commands (`screen/quick`) have no agent that looks and thinks in
 /// between, so a pause of the control holds them until the person resumes it.
 pub fn require_not_paused(app: &AppHandle) -> Result<(), String> {
