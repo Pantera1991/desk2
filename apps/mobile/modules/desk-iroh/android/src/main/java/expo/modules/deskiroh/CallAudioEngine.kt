@@ -11,7 +11,6 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -23,8 +22,8 @@ import kotlin.math.sqrt
 
 /**
  * Full-duplex encrypted call audio over the existing iroh `desk/1` connection:
- * - Single continuously open `AudioRecord(VOICE_COMMUNICATION)` with hardware `AcousticEchoCanceler`
- *   (no repeated start/stop chimes).
+ * - Single continuously open `AudioRecord` with hardware `AcousticEchoCanceler` (no repeated
+ *   start/stop chimes); see `openRecorder` for its source.
  * - `AudioTrack(USAGE_VOICE_COMMUNICATION)` in `MODE_IN_COMMUNICATION` so answered calls play in
  *   the top earpiece (or headset/Bluetooth) and the Speaker button toggles loudspeaker cleanly.
  * - 16 kHz mono IMA ADPCM (65.6 kbps each way, 4x smaller than PCM); audio is never saved or logged.
@@ -157,7 +156,6 @@ internal class CallAudioEngine(
   @Volatile private var speaker = initialSpeaker
   @Volatile private var record: AudioRecord? = null
   @Volatile private var aec: AcousticEchoCanceler? = null
-  @Volatile private var ns: NoiseSuppressor? = null
   @Volatile private var track: AudioTrack? = null
   @Volatile private var audioFocusRequest: Any? = null
   @Volatile private var highRttCount = 0
@@ -178,8 +176,11 @@ internal class CallAudioEngine(
   }
 
   fun setSpeaker(on: Boolean) {
+    val changed = speaker != on
     speaker = on
-    if (running.get()) applyRoute(true, on)
+    if (!running.get()) return
+    applyRoute(true, on)
+    if (changed && !muted.get()) openRecorder()
   }
 
   fun setMuted(on: Boolean) {
@@ -231,6 +232,11 @@ internal class CallAudioEngine(
     }
   }
 
+  /**
+   * The noise reduction phones make for people on a call takes away most of the sound above 2 kHz,
+   * and with it the consonants a speech model needs. So with the earpiece or a headset the source is
+   * the one for speech recognition. The loudspeaker needs the full echo removal of a call.
+   */
   @SuppressLint("MissingPermission")
   private fun openRecorder(): Int = synchronized(audioLock) {
     if (!running.get() || muted.get()) return AudioManager.AUDIO_SESSION_ID_GENERATE
@@ -241,7 +247,7 @@ internal class CallAudioEngine(
       AudioFormat.ENCODING_PCM_16BIT,
     ).coerceAtLeast(FRAME_SAMPLES * 2 * 4)
     val rec = AudioRecord(
-      MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+      if (speaker) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
       SAMPLE_RATE,
       AudioFormat.CHANNEL_IN_MONO,
       AudioFormat.ENCODING_PCM_16BIT,
@@ -255,9 +261,6 @@ internal class CallAudioEngine(
     if (AcousticEchoCanceler.isAvailable()) {
       aec = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
     }
-    if (NoiseSuppressor.isAvailable()) {
-      ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
-    }
     rec.startRecording()
     record = rec
     sessionId
@@ -268,8 +271,6 @@ internal class CallAudioEngine(
   private fun closeRecorderLocked() {
     try { aec?.release() } catch (_: Throwable) {}
     aec = null
-    try { ns?.release() } catch (_: Throwable) {}
-    ns = null
     try { record?.stop() } catch (_: Throwable) {}
     try { record?.release() } catch (_: Throwable) {}
     record = null
