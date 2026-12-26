@@ -1,32 +1,43 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { SCREEN_ROUTE } from "@/lib/nav";
-import { SCENES } from "../scenes/index.mjs";
-import { agree, compare, doubtful } from "./compare.mjs";
-import { html, text } from "./report.mjs";
-import { LANGS, SIZES, THEMES, allVariants, usualVariants } from "./shoot.mjs";
+import { agree, allVariants, compare, doubtful, html, mistakes, nameOf, text } from "../src/index.mjs";
 
-describe("the scenes", () => {
-  it("show every screen of the application, also a new one", () => {
-    const shown = new Set(SCENES.map((scene) => scene.screen));
-    expect(Object.keys(SCREEN_ROUTE).filter((screen) => !shown.has(screen))).toEqual([]);
-  });
+/** A shop that the engine has never heard of. */
+const PROJECT = {
+  id: "shop", name: "Shop", entry: "/index.html", clock: { now: "2026-01-05T09:00:00Z", zone: "UTC", locale: "en-GB" },
+  axes: [
+    { id: "size", name: "Width", values: { normal: { name: "Laptop", window: [1280, 800] }, phone: { name: "Phone", window: [390, 844] } } },
+    { id: "lang", name: "Language", values: { pl: { name: "Polish" } } },
+    { id: "theme", name: "Theme", still: true, values: { dark: { name: "Dark", scheme: "dark" }, light: { name: "Light", scheme: "light" } } },
+  ],
+  home: "normal-pl-dark", usual: ["phone-pl-light", "normal-pl-dark"],
+};
+const scene = (more) => ({ id: "cart", kind: "screen", group: "screens", screen: "cart", states: [{ name: "empty" }], ...more });
 
-  it("have names of their own", () => {
-    const names = SCENES.map((scene) => scene.id);
-    expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([]);
-  });
-
-  it("have at least twenty paths with steps", () => {
-    expect(SCENES.filter((scene) => scene.kind === "path").length).toBeGreaterThanOrEqual(20);
+describe("the engine", () => {
+  it("knows nothing about any project", () => {
+    const dir = path.resolve(import.meta.dirname, "../src");
+    const files = fs.readdirSync(dir, { recursive: true }).filter((f) => /\.(mjs|js|css)$/.test(f));
+    expect(files.length).toBeGreaterThan(8);
+    expect(files.filter((f) => /desk|tauri|chatSeed|obsidian/i.test(fs.readFileSync(path.join(dir, f), "utf8")))).toEqual([]);
   });
 });
 
-describe("the usual six combinations", () => {
-  const met = (a, b) => new Set(usualVariants().map((v) => `${v[a]} ${v[b]}`)).size;
-  it("bring every pair of width, language and theme together", () => {
-    const [sizes, langs, themes] = [Object.keys(SIZES).length, LANGS.length, Object.keys(THEMES).length];
-    expect([met("size", "lang"), met("size", "theme"), met("lang", "theme")]).toEqual([sizes * langs, sizes * themes, langs * themes]);
-    expect(allVariants()).toHaveLength(sizes * langs * themes);
+describe("a description", () => {
+  it("gives every variant, with the one of the steps last", () => {
+    expect(allVariants(PROJECT)).toEqual(["normal-pl-light", "phone-pl-dark", "phone-pl-light", "normal-pl-dark"]);
+    expect(nameOf("phone-pl-dark", PROJECT)).toBe("Phone, Polish, Dark");
+  });
+  it("is fine when it says all that is needed", () => {
+    expect(mistakes(PROJECT, [scene({ states: [{ name: "full", steps: [{ act: "click", target: "Add" }, { act: "wait", value: 100 }] }] })])).toEqual([]);
+  });
+  it("is told what is wrong with it, before anything is opened", () => {
+    expect(mistakes({ ...PROJECT, usual: ["huge-pl-dark"] }, [])).toEqual(['there is no variant "huge-pl-dark"', 'the last of the usual variants has to be "normal-pl-dark"']);
+    expect(mistakes(PROJECT, [scene(), scene()])).toEqual(['two scenes are called "cart"']);
+    expect(mistakes(PROJECT, [scene({ states: [{ name: "a", steps: [{ act: "press", target: "Add" }, { act: "click" }] }, { name: "a" }] })]))
+      .toEqual(['cart / a: there is no step "press"', 'cart / a: "click" needs target', 'cart: two states are called "a"']);
+    expect(mistakes(PROJECT, [scene({ setup: { answer: () => 1 } })])).toEqual(["the description holds something that is not data"]);
   });
 });
 
@@ -85,6 +96,6 @@ describe("the report", () => {
     expect(list).toContain("docker / logi: there is no \"Logi\"");
   });
   it("shows names as text, not as part of the page", () => {
-    expect(html(found, side("a"), side("b"))).toContain("&lt;b&gt;title&lt;/b&gt;");
+    expect(html(found, side("a"), side("b"), PROJECT)).toContain("&lt;b&gt;title&lt;/b&gt;");
   });
 });

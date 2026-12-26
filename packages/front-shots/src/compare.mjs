@@ -1,8 +1,7 @@
 // Says what differs between two lists of pictures. First by their hashes; only pictures with different ones are opened.
 import fs from "node:fs";
 import path from "node:path";
-import { openBrowser } from "./shoot.mjs";
-import { serve } from "./server.mjs";
+import { inBrowser } from "./browser.mjs";
 
 /** Runs in the browser: the places that differ, as boxes, and a mark of each that is the same for the same change elsewhere. */
 async function look([before, after]) {
@@ -62,24 +61,6 @@ async function look([before, after]) {
     boxes.push({ ...box, mark: `${box.x},${box.y},${box.w},${box.h},${mark >>> 0}` });
   }
   return { w, h, pixels, boxes };
-}
-
-/** Up to `pages` pages do the work of `jobs` together. */
-export async function inBrowser(dir, jobs, work, pages = 4) {
-  if (!jobs.length) return;
-  const server = await serve(dir);
-  const browser = await openBrowser();
-  try {
-    const queue = [...jobs];
-    await Promise.all(Array.from({ length: Math.min(pages, queue.length) }, async () => {
-      const page = await browser.newPage();
-      await page.goto(`${server.url}/blank`);
-      for (let job = queue.shift(); job; job = queue.shift()) await work(page, job);
-    }));
-  } finally {
-    await browser.close();
-    server.close();
-  }
 }
 
 /** `a` and `b`: what `shoot` gave. Every state that is not the same on both sides, and for each picture where it differs. */

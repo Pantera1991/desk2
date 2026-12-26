@@ -14,7 +14,8 @@
     "check:rust": "cd apps/desktop/src-tauri && cargo check && cargo test",
     "check": "node scripts/check.mjs",
     "screens": "node apps/desktop/screens/cli.mjs shoot",
-    "screens:diff": "node apps/desktop/screens/cli.mjs diff"
+    "screens:diff": "node apps/desktop/screens/cli.mjs diff",
+    "screens:wall": "node apps/desktop/screens/cli.mjs wall"
   },
   "license": "MIT",
   "devDependencies": {

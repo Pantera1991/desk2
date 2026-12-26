@@ -1,17 +1,15 @@
 // Every screen of `SCREEN_ROUTE` (src/lib/nav.ts) with its tabs and with nothing in it.
-// `lib/scenes.test.mjs` fails when a screen of the application is missing here.
+// `scenes.test.mjs` fails when a screen of the application is missing here.
+import { click, type } from "./steps.mjs";
 
 const QUIET = "?notices=none";
+const one = (name) => [{ name }];
 /** A tab is opened by its name, so the first picture of a tab that is gone says so. */
-const tabs = (id, screen, at, list, more = {}) => ({
+const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
   id, screen, at: `${at}${QUIET}`, tall: true, weight: list.length, ...more,
-  run: async (s) => {
-    if (!more.noFirst) await s.shot("główny");
-    for (const [name, ...clicks] of list) await s.part(name, async () => { for (const c of clicks) await s.click(c); });
-    await more.after?.(s);
-  },
+  states: [...(noFirst ? [] : one("główny")), ...list.map(([name, ...clicks]) => ({ name, steps: clicks.map((c) => click(c)) }))],
 });
-const empty = (id, screen, at, answers, more = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, answers, run: (s) => s.shot("pusty"), ...more });
+const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
 const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [] };
 const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
@@ -19,29 +17,26 @@ const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);
 
 export const SCREENS = [
-  { id: "start", screen: "start", tall: true, at: `/${QUIET}`, run: (s) => s.shot("główny") },
-  { id: "start: czekają pytania", screen: "start", tall: true, at: "/?notices=all", run: (s) => s.shot("główny") },
-  { id: "start: cisza do rana", screen: "start", tall: true, at: "/?notices=ask&evening=on", run: (s) => s.shot("główny") },
-  { id: "start: rano", screen: "start", tall: true, at: "/?notices=morning&evening=morning", run: (s) => s.shot("główny") },
+  { id: "start", screen: "start", tall: true, at: `/${QUIET}`, states: one("główny") },
+  { id: "start: czekają pytania", screen: "start", tall: true, at: "/?notices=all", states: one("główny") },
+  { id: "start: cisza do rana", screen: "start", tall: true, at: "/?notices=ask&evening=on", states: one("główny") },
+  { id: "start: rano", screen: "start", tall: true, at: "/?notices=morning&evening=morning", states: one("główny") },
   empty("start: bez danych", "start", "/", { ...NO_SESSIONS, automationsList: [], accountsList: [] }),
 
-  { id: "sesje", screen: "sesje", at: `/sessions${QUIET}`, weight: 3, run: async (s) => {
-    await s.shot("terminal albo czat");
-    await s.part("siatka", () => s.click("Wróć do siatki"));
-  } },
-  { id: "sesje: czat", screen: "sesje", at: `/sessions${QUIET}&view=chat`, run: (s) => s.shot("główny") },
-  { id: "sesje: karty powiadomień", screen: "sesje", at: "/sessions?notices=all", run: (s) => s.shot("główny") },
+  { id: "sesje", screen: "sesje", at: `/sessions${QUIET}`, weight: 3, states: [{ name: "terminal albo czat" }, { name: "siatka", steps: [click("Wróć do siatki")] }] },
+  { id: "sesje: czat", screen: "sesje", at: `/sessions${QUIET}&view=chat`, states: one("główny") },
+  { id: "sesje: karty powiadomień", screen: "sesje", at: "/sessions?notices=all", states: one("główny") },
   empty("sesje: bez sesji", "sesje", "/sessions", NO_SESSIONS, { tall: false }),
 
-  { id: "rozmowa", screen: "rozmowa", at: `/rozmowa${QUIET}`, weight: 2, run: async (s) => {
-    await s.shot("bez otwartej rozmowy");
-    await s.part("rozmowa z krokami i zgodą", () => s.click("Kolejka webhooków"));
-    await s.part("krótka rozmowa", () => s.click("Filtry zamówień"));
-  } },
+  { id: "rozmowa", screen: "rozmowa", at: `/rozmowa${QUIET}`, weight: 2, states: [
+    { name: "bez otwartej rozmowy" },
+    { name: "rozmowa z krokami i zgodą", steps: [click("Kolejka webhooków")] },
+    { name: "krótka rozmowa", steps: [click("Filtry zamówień")] },
+  ] },
   empty("rozmowa: bez rozmów", "rozmowa", "/rozmowa", { recentConversations: [], ...NO_SESSIONS }, { tall: false, chats: false }),
 
   tabs("makiety", "makiety", "/makiety", [["do oceny", "Do oceny"], ["do poprawy", "Do poprawy"], ["zaakceptowane", "Zaakceptowane"]]),
-  { id: "makiety: jedna makieta", screen: "makiety", at: `/makiety${QUIET}`, run: async (s) => { await s.part("podgląd", () => s.click("css:.mk-card")); } },
+  { id: "makiety: jedna makieta", screen: "makiety", at: `/makiety${QUIET}`, states: [{ name: "podgląd", steps: [click("css:.mk-card")] }] },
   empty("makiety: bez makiet", "makiety", "/makiety", { artifactList: [] }),
 
   tabs("boty", "boty", "/bots", [
@@ -72,7 +67,7 @@ export const SCREENS = [
 
   tabs("konta", "konta", "/accounts", [["menu konta", "Opcje konta Claude"]]),
   tabs("konta: boty API", "konta", "/accounts", [["boty API i czaty", "Boty API i czaty"]], { noFirst: true }),
-  { id: "konta: limit się kończy", screen: "konta", at: `/accounts${QUIET}&evening=limit`, tall: true, run: (s) => s.shot("główny") },
+  { id: "konta: limit się kończy", screen: "konta", at: `/accounts${QUIET}&evening=limit`, tall: true, states: one("główny") },
   empty("konta: bez kont", "konta", "/accounts", { accountsList: [], accountsUsage: [] }),
 
   tabs("zdalnie", "zdalnie", "/remote", [["tunel cloudflare", "Tunel Cloudflare"], ["tailscale", "Tailscale"], ["podgląd: czat", "Czat"], ["podgląd: bus", "Bus"], ["podgląd: tui", "TUI"]]),
@@ -84,14 +79,14 @@ export const SCREENS = [
   empty("docker: bez kontenerów", "docker", "/docker", { dockerSnapshot: { groups: [], images: [], volumes: [] } }),
 
   tabs("co nowego", "nowosci", "/whats-new", [["starsza wersja", "2.0.11"], ["wersja bez opisu", "2.0.6"]]),
-  { id: "co nowego: rozwinięte", screen: "nowosci", at: `/whats-new${QUIET}`, tall: true, run: async (s) => { await s.part("poprawki", () => s.click("Poprawki")); } },
+  { id: "co nowego: rozwinięte", screen: "nowosci", at: `/whats-new${QUIET}`, tall: true, states: [{ name: "poprawki", steps: [click("Poprawki")] }] },
 
   tabs("opcje", "opcje", "/settings", byName(OPTIONS.slice(0, half), "css:.nav-btn >> "), { weight: 9 }),
   tabs("opcje, dalej", "opcje", "/settings", byName(OPTIONS.slice(half), "css:.nav-btn >> "), { weight: 9, noFirst: true }),
-  { id: "opcje: szukanie", screen: "opcje", at: `/settings${QUIET}`, tall: true, run: async (s) => {
-    await s.part("znalezione", () => s.type("Szukaj w opcjach", "kawa"));
-    await s.part("nic nie pasuje", () => s.type("Szukaj w opcjach", "qqqq"));
-  } },
+  { id: "opcje: szukanie", screen: "opcje", at: `/settings${QUIET}`, tall: true, states: [
+    { name: "znalezione", steps: [type("Szukaj w opcjach", "kawa")] },
+    { name: "nic nie pasuje", steps: [type("Szukaj w opcjach", "qqqq")] },
+  ] },
 
   tabs("pierwsze kroki", "onboarding", "/onboarding", [["agenci i konta", "2"], ["uprawnienia", "3"], ["głos i gesty", "4"], ["wygląd", "5"], ["telefon", "6"], ["dane poprzedniego", "7"]], { tall: false }),
 ];

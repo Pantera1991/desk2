@@ -1,10 +1,9 @@
 // Writes what changed: one page for a person, and a short list for an agent. Both are in Polish, like the names of the states.
 import fs from "node:fs";
 import path from "node:path";
+import { nameOf } from "./project.mjs";
 
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const SAID = { narrow: "wąskie", normal: "zwykłe", wide: "szerokie", pl: "polski", en: "angielski", dark: "ciemny", light: "jasny" };
-const said = (variant) => variant.split("-").map((word) => SAID[word] ?? word).join(", ");
 const share = (pair) => `${((pair.pixels / (pair.w * pair.h)) * 100).toFixed(pair.pixels * 50 > pair.w * pair.h ? 0 : 2)}%`;
 const by = (states, change) => states.filter((s) => s.change === change);
 
@@ -53,12 +52,12 @@ function view({ variant, pair, news }, on) {
     + `<figure><figcaption>Różnica</figcaption><div class="shot diff">${picture(pair.before)}${picture(pair.after)}</div></figure></div>`;
 }
 
-export function html(found, one, two) {
+export function html(found, one, two, project) {
   const { changed, repeated, fresh, gone, never } = sort(found);
   const card = (s) => {
     const same = repeated.filter((r) => r.like === s.name);
     return `<article id="z${s.number}"><h3>${s.number}. ${esc(s.name)}</h3><p>Ekran: ${esc(s.screen)}. Warianty ze zmianą: ${s.seen.length} z ${s.of}.</p><div class="tabs">`
-      + s.seen.map((v) => `<button aria-pressed="${v === s.best}" data-v="${esc(v.variant)}">${esc(said(v.variant))} (${share(v.pair)})</button>`).join("") + "</div>"
+      + s.seen.map((v) => `<button aria-pressed="${v === s.best}" data-v="${esc(v.variant)}">${esc(nameOf(v.variant, project))} (${share(v.pair)})</button>`).join("") + "</div>"
       + s.seen.map((v) => view(v, v === s.best)).join("")
       + (same.length ? `<details><summary>To samo widać w ${same.length} innych stanach</summary><ul>${same.map((r) => `<li>${esc(r.name)}</li>`).join("")}</ul></details>` : "") + "</article>";
   };
@@ -77,11 +76,11 @@ e.target.closest(".shot")?.closest(".view")?.classList.toggle("big")});
 }
 
 /** The page, the pictures that it shows and the list, in `dir`. */
-export function write(found, one, two, images, dir) {
+export function write(found, one, two, images, dir, project) {
   const shown = new Set(found.states.flatMap((s) => (s.like ? [] : s.seen ? s.seen.flatMap(({ pair }) => [pair.before, pair.after]) : s.pictures ? [Object.values(s.pictures)[0]] : [])));
   fs.mkdirSync(path.join(dir, "img"), { recursive: true });
   for (const hash of shown) fs.copyFileSync(path.join(images, `${hash}.png`), path.join(dir, "img", `${hash}.png`));
-  fs.writeFileSync(path.join(dir, "index.html"), html(found, one, two));
+  fs.writeFileSync(path.join(dir, "index.html"), html(found, one, two, project));
   const list = text(found, one, two, dir);
   fs.writeFileSync(path.join(dir, "lista.txt"), `${list}\n`);
   return list;

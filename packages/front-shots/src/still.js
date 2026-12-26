@@ -1,22 +1,17 @@
 // Runs in the page before anything else: a clock that stands until it is told to move, the same "random" numbers
-// every time, and nothing left from the visit before. Plain JavaScript: it is given to the browser as text.
+// every time, and no animations. Plain JavaScript: it is given to the browser as text.
 (() => {
-  const START = Date.UTC(2026, 9, 14, 8, 30); // Wednesday 14 October 2026, 10:30 in Warsaw
   const RealDate = Date;
+  const START = RealDate.parse(window.__shots.now);
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(window.__shots.css);
+  document.adoptedStyleSheets = [sheet];
   const real = {
     raf: window.requestAnimationFrame.bind(window),
     setTimeout: window.setTimeout.bind(window),
     now: performance.now.bind(performance),
   };
   let now = 0;
-
-  // Each scene starts as a fresh installation, with what the scene wants to find there (`?s=`).
-  try {
-    localStorage.clear();
-    sessionStorage.clear();
-    const kept = JSON.parse(new URLSearchParams(location.search).get("s") ?? "{}");
-    for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value);
-  } catch { /* a sandboxed frame has no storage */ }
 
   // --- time ---
   let nextId = 1;

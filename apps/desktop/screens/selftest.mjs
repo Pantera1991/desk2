@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { build, cacheDir, find } from "./lib/build.mjs";
-import { compare } from "./lib/compare.mjs";
-import { shoot } from "./lib/shoot.mjs";
+import { compare, shoot, store } from "@desk2/front-shots";
+import { DESK } from "./project.mjs";
 import { SCENES } from "./scenes/index.mjs";
 
-const work = fs.mkdtempSync(path.join(cacheDir(), "selftest-"));
+const { base, find, build } = store(DESK, SCENES, path.resolve(import.meta.dirname, "../../.."));
+const work = fs.mkdtempSync(path.join(base, "selftest-"));
 const images = path.join(work, "images");
 const scenes = SCENES.filter((s) => ["docker", "skille", "ścieżka: zatrzymanie agenta"].includes(s.id));
-const pass = (dir) => shoot({ dir, scenes, images });
+const pass = (dir, more) => shoot({ project: DESK, dir, scenes, images, ...more });
 let page;
 let good;
 
@@ -36,6 +36,16 @@ test("every step can be done and nothing breaks", () => {
   assert.deepEqual(good.problems, []);
   assert.deepEqual(good.errors, []);
   assert.deepEqual(Object.entries(good.states).filter(([, s]) => s.failed).map(([name, s]) => `${name}: ${s.failed}`), []);
+});
+
+test("another module can look at the page after every picture, and changes none", async () => {
+  const inspect = { script: "window.__count = () => ({ buttons: document.querySelectorAll('button').length, wide: innerWidth })", call: "window.__count()" };
+  const seen = await pass(page, { scenes: scenes.filter((s) => s.id === "docker"), inspect });
+  const { found, pictures } = seen.states["docker / główny"];
+  assert.deepEqual(Object.keys(found), Object.keys(pictures));
+  assert.equal(found["narrow-pl-light"].wide, 900);
+  assert.ok(found["normal-pl-dark"].buttons > 5);
+  assert.deepEqual(pictures, good.states["docker / główny"].pictures);
 });
 
 test("the same page twice gives the same pictures", async () => {
