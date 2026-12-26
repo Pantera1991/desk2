@@ -229,7 +229,9 @@ document.addEventListener('click', (e) => {
   else if (a === 'pokaz') powiedz('W Desku otwiera: ' + v);
 });
 addEventListener('resize', rozmiar);
-for (const [k, v] of new URLSearchParams(location.hash.slice(1))) { if (k === 'stan') stan(v); if (['motyw', 'okno', 'w', 'widok'].includes(k)) S[k] = v; }
+// Z adresu tylko znane wartości.
+const ZNANE = { stan: Object.keys(PODPISY), motyw: ['obsidian', 'light'], okno: ['szerokie', 'waskie'], widok: Object.keys(TRESC), w: [...W.map((v) => v.w), ...ST.map((v) => v[0])] };
+for (const [k, v] of new URLSearchParams(location.hash.slice(1))) if (Object.hasOwn(ZNANE, k) && ZNANE[k].includes(v)) { if (k === 'stan') stan(v); else S[k] = v; }
 rysuj();
 if (location.hash.includes('otwarte')) qq('.cn-fold').forEach((d) => { d.open = true; });
 if (location.hash.includes('dol')) q('.cn-panel').scrollTop = 1e6;
