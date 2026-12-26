@@ -48,7 +48,8 @@ describe("version consistency and dev isolation", () => {
 
     const unique = new Set(versions.map((v) => v.version));
     expect(unique.size, JSON.stringify(versions)).toBe(1);
-    expect(versions[0].version).toBe("2.0.14");
+    // The newest section of the changelog, so that a release cannot forget one of the two.
+    expect(versions[0].version).toBe(/^## \[(\d[^\]]*)\]/m.exec(changelogRaw)?.[1]);
   });
 
   it("keeps tauri.dev.conf.json isolated from stable Desk", () => {
