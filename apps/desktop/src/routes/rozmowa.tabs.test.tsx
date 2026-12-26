@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { backgroundApi } from "@/lib/background";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { keepDraft, readDraft } from "@/lib/composerDrafts";
 import { KeptChats, showLoose, takeLoose } from "@/lib/keptChats";
@@ -14,7 +15,7 @@ import { setPrefs } from "@/state/prefs";
 
 const fake = vi.hoisted(() => ({
   chats: {} as Record<string, any>,
-  desk: { accounts: [], layout: { saved: {} }, updateLayout: () => {}, home: "/home/u", openProjectSession: () => {} },
+  desk: { accounts: [], layout: { saved: {} }, updateLayout: () => {}, home: "/home/u", openProjectSession: () => {}, locked: false },
   notices: { view: { rows: [], dots: [] } },
   toast: () => {},
   go: () => {},
@@ -287,5 +288,27 @@ describe("Rozmowy: cards only for what the owner opened", () => {
   it("keeps the + button out of the strip that scrolls", () => {
     expect(host.querySelector('.pane-bar [aria-label="Nowa rozmowa ⌘R"]')).toBeTruthy();
     expect(host.querySelector('.ptabs [aria-label="Nowa rozmowa ⌘R"]')).toBeNull();
+  });
+
+  it("does not poll background_view while Desk is locked", async () => {
+    const viewSpy = vi.spyOn(backgroundApi, "view").mockResolvedValue([]);
+    const prev = (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    try {
+      await leave();
+      viewSpy.mockClear();
+      fake.desk.locked = true;
+      await draw();
+      expect(viewSpy).not.toHaveBeenCalled();
+
+      await leave();
+      fake.desk.locked = false;
+      await draw();
+      expect(viewSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fake.desk.locked = false;
+      if (prev === undefined) delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+      else (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = prev;
+    }
   });
 });

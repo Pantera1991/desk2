@@ -36,7 +36,7 @@ export function ConversationsView() {
   const { store, threads: all, kept, queue } = useChats();
   const { view: notices } = useNotices();
   const today = useToday();
-  const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
+  const { accounts, layout, updateLayout, home, openProjectSession, locked } = useDesk();
   const list = useSideList();
   const cards = useSyncExternalStore(kept.tabs.subscribe, kept.tabs.get);
   const activeId = cards.active;
@@ -50,7 +50,7 @@ export function ConversationsView() {
   const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
-  const { data: background } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime(), refetchInterval: 3_000, retry: false });
+  const { data: background } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime() && !locked, refetchInterval: 3_000, retry: false });
 
   // One the owner asked for elsewhere: in the history of sessions, by a notification, with the held Fn key.
   useEffect(() => {
