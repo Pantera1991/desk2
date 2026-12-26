@@ -67,8 +67,8 @@ export function wordsOf(node: PageNode): string {
     while (field.parent?.typed) field = field.parent;
     const el = field.el;
     text = named(el) || (el.localName === "input" || el.localName === "textarea" || el.localName === "select" ? nameOf(el) : (el.getAttribute("aria-placeholder") ?? ""));
-  } else if (node.silent && node.text) {
-    // It may be a copy of what is typed in a field, also one that nobody sees or that lies elsewhere.
+  } else if (node.silent) {
+    // It, or what is inside, may be a copy of what is typed in a field, also one that nobody sees or that lies elsewhere.
     text = "";
   } else text = node.text || nameOf(node.el);
   return short(text);

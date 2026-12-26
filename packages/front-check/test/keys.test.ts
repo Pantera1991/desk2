@@ -67,6 +67,14 @@ describe.skipIf(!chromePath)("the same defect is one problem", () => {
     expect(JSON.stringify(report)).not.toMatch(/private|4711|note/);
   });
 
+  test("nor does a part hidden from screen readers borrow a name from what is inside of it", async () => {
+    const problems = await look(`<div style="opacity:0;position:absolute"><input aria-label="Code" value="private 4711"></div>
+      <div aria-hidden="true" style="width:300px;height:80px;background:url(/missing.png)"><p>private 4711</p></div>
+      <div aria-hidden="true" title="private 4711" style="width:1400px;height:20px;background:#cde"><span>private 4711</span></div>`);
+    expect(problems.map((p) => p.kind).sort()).toEqual(["broken-image", "page-wide"]);
+    expect(JSON.stringify(problems)).not.toMatch(/private|4711/);
+  });
+
   test("code editors, terminals and names borrowed from a field give nothing away", async () => {
     const problems = await look(`<div class="monaco-editor"><div class="view-line" style="color:#bbb">private key</div></div><div class="xterm"><span style="color:#bcc">private token</span></div>
       <div id="letter" contenteditable="true">private letter</div><textarea id="note" aria-label="Note">private note</textarea><p id="around">Around <span role="textbox">private answer</span></p>
