@@ -2070,4 +2070,7 @@ export const screensEn: Record<string, string> = {
   "Z oceny makiety (Do poprawy)": "From mockup review (Changes needed)",
   "Z odrzuconego kroku w rozmowie": "From a denied step in chat",
   "Usuń odrzucony pomysł": "Remove rejected idea",
+  "Zatwierdzono zawsze": "Always allowed",
+  "Przewiń na dół rozmowy": "Scroll to the bottom of the conversation",
+  "Na dół": "To bottom",
 };
