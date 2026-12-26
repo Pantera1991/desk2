@@ -118,6 +118,7 @@ describe("what nobody expected", () => {
   });
   it("looks at the opened application too, and does not take another one for it", () => {
     const opened = ["Notatki"];
+    expect(seen(before, null, opened)).toMatchObject({ sure: false });
     expect(seen(look([], { app: "Aktualizacje" }), null, opened)).toMatchObject({ sure: false });
     expect(seen(look([item("text", "Błąd zapisu", 10, 90)], { app: "Notatki" }), null, opened)).toMatchObject({ sure: true });
     expect(seen(look([item("field", "Hasło", 10, 90, { state: "password" })], { app: "Notatki" }), null, opened)).toMatchObject({ sure: true });

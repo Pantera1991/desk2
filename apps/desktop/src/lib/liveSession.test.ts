@@ -1530,6 +1530,31 @@ describe("a plan carried out by Desk", () => {
     t.session.stop();
   });
 
+  it("types nothing into the program that was there before, when it comes back over the opened one", async () => {
+    const id = () => (t.screen.app === "Notatki" ? 3 : 1);
+    let seen = 0;
+    const t = screenful(["Nowa", "Kosz", "Wróć"], {}, {
+      exec: async (a) => {
+        t.executed.push(a);
+        if (a.type === "open") Object.assign(t.screen, { app: "Notatki", window: "Lista" });
+      },
+      target: async () => {
+        const front = { app: t.screen.app, window: t.screen.window, id: id() };
+        // The look that sees it opened asks twice; right after that the old one is in front again.
+        if (front.app === "Notatki" && ++seen === 2) Object.assign(t.screen, { app: "Poczta", window: "Odebrane" });
+        return front;
+      },
+    });
+    t.answers.push(plan([{ type: "open", app: "Notatki" }, { type: "type", text: "tajne" }]));
+    await t.session.start(free);
+    t.session.say("zapisz w notatkach");
+    await until(() => t.executed.length === 2 || t.screen.prompts.length === 2);
+    expect(seen).toBe(2);
+    expect(t.executed.map((a) => a.type)).toEqual(["open"]);
+    expect(t.screen.prompts[1]).toContain('inny program: "Poczta"');
+    t.session.stop();
+  });
+
   it("knows the opened application by the name that the Mac gave it", async () => {
     const t = screenful(["Nowa", "Kosz", "Wróć"], {}, {
       exec: async (a) => {

@@ -150,11 +150,11 @@ export interface Surprise {
  */
 export function surprise(before: ScreenLook, after: ScreenLook, opened: string[] | null, next: PlanStep | null, asked: ScreenLook): Surprise | null {
   const sure = (why: string) => ({ why, sure: true });
+  const other = `Na wierzchu jest teraz inny program: ${quote(after.app)}.`;
+  // Also the one that was there before. The right one may still be on its way.
+  if (opened && !isCalled(after.app, opened)) return { why: other, sure: false };
   if (after.app !== before.app) {
-    const why = `Na wierzchu jest teraz inny program: ${quote(after.app)}.`;
-    if (!opened) return sure(why);
-    // The right one may still be on its way.
-    if (!isCalled(after.app, opened)) return { why, sure: false };
+    if (!opened) return sure(other);
     // All that it shows is new.
     before = { ...before, app: after.app, window: "", dialog: false, items: [] };
   }
