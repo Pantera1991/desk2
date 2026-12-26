@@ -10,7 +10,7 @@ use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, nativ
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,8 @@ struct Session {
     pid: Option<u32>,
     /// Asked to end; wakes the thread that watches.
     ending: (Mutex<bool>, Condvar),
+    /// Set once the child process has exited and the watcher cleaned up.
+    exited: AtomicBool,
     shared: Mutex<Shared>,
 }
 
@@ -171,6 +173,7 @@ impl Native {
             pid: child.process_id(),
             child: Mutex::new(child),
             ending: Default::default(),
+            exited: AtomicBool::new(false),
             shared: Mutex::new(Shared {
                 scrollback: Vec::new(),
                 sinks: HashMap::new(),
@@ -249,7 +252,17 @@ impl Native {
                 }
                 session.writer.lock().unwrap().take();
                 session.master.lock().unwrap().take();
-                sessions.lock().unwrap().remove(&slug);
+                let replaced = {
+                    let mut map = sessions.lock().unwrap();
+                    match map.get(&slug) {
+                        Some(cur) if Arc::ptr_eq(cur, &session) => {
+                            map.remove(&slug);
+                            false
+                        }
+                        Some(_) => true,
+                        None => false,
+                    }
+                };
                 let ids: Vec<u32> = session
                     .shared
                     .lock()
@@ -258,8 +271,16 @@ impl Native {
                     .drain()
                     .map(|(id, _)| id)
                     .collect();
-                viewers.lock().unwrap().retain(|_, s| *s != slug);
-                on_exit(&slug, ids);
+                {
+                    let mut map = viewers.lock().unwrap();
+                    for id in &ids {
+                        map.remove(id);
+                    }
+                }
+                session.exited.store(true, Ordering::Release);
+                if !replaced {
+                    on_exit(&slug, ids);
+                }
             })
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -270,20 +291,19 @@ impl Native {
             .sessions
             .lock()
             .unwrap()
-            .get(slug)
-            .cloned()
+            .remove(slug)
             .ok_or_else(|| format!("no session {slug}"))?;
         s.end()
     }
 
     pub fn kill_all(&self) {
-        let all: Vec<Arc<Session>> = self.sessions.lock().unwrap().values().cloned().collect();
+        let all: Vec<Arc<Session>> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
         for s in &all {
             let _ = s.end();
         }
         // Desk is quitting: whoever does not listen is ended by its watcher before that.
         let start = Instant::now();
-        while start.elapsed() < GRACE * 2 && all.iter().any(|s| self.has(&s.info.slug)) {
+        while start.elapsed() < GRACE * 2 && all.iter().any(|s| !s.exited.load(Ordering::Acquire)) {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -513,6 +533,46 @@ mod tests {
             assert!(at.elapsed() < Duration::from_secs(5), "still there: {:?}", n.list());
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopening_during_grace_window_does_not_hit_or_kill_the_new_session() {
+        let (exit_tx, exit_rx) = mpsc::channel();
+        let exit_tx = Mutex::new(exit_tx);
+        let n = Native::new(Arc::new(move |slug, ids| {
+            let _ = exit_tx.lock().unwrap().send((slug.to_string(), ids));
+        }));
+        let tmp = tempfile::tempdir().unwrap();
+        let deaf = ["/bin/sh", "-c", "trap '' HUP; echo old; while :; do sleep 1; done"].map(String::from);
+        n.start("reopen", tmp.path(), &deaf, &[], "claude", 0, "").unwrap();
+        let old_pid = n.pids().into_iter().find(|(s, _)| s == "reopen").unwrap().1;
+        let (tx, rx) = mpsc::channel();
+        n.attach("reopen", 80, 24, sink(tx)).unwrap();
+        collect(&rx, "old");
+
+        // Kill detaches the dying session immediately so a quick reopen starts a fresh process.
+        n.kill("reopen").unwrap();
+        assert!(!n.has("reopen"));
+        let fresh = ["/bin/sh", "-c", "echo fresh; cat"].map(String::from);
+        n.start("reopen", tmp.path(), &fresh, &[], "claude", 0, "").unwrap();
+        let (tx2, rx2) = mpsc::channel();
+        let viewer = n.attach("reopen", 80, 24, sink(tx2)).unwrap();
+        collect(&rx2, "fresh");
+
+        // Wait until the old process has actually been reaped by its watcher after GRACE.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while unsafe { libc::kill(old_pid as libc::pid_t, 0) } == 0 {
+            assert!(Instant::now() < deadline, "old process {old_pid} never exited");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // The new session and its viewer must remain alive and never receive the old session's on_exit.
+        assert!(n.has("reopen"));
+        assert!(exit_rx.try_recv().is_err(), "replaced session must not fire on_exit for the new slug");
+        n.write(viewer, b"still-alive\n").unwrap();
+        collect(&rx2, "still-alive");
+        n.kill_all();
     }
 
     #[cfg(unix)]
