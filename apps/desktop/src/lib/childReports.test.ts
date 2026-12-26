@@ -339,6 +339,54 @@ describe("ChildReports", () => {
       expect(told()[0]).not.toContain("W tle");
     });
 
+    const hook = (ts: number, ...names: string[]) => ({ ...state("t", "idle", "Stop", ts), background: names.map((name) => ({ id: name, name })) });
+    /** A lead with one session in a terminal that has just answered, with `names` still at work. */
+    const terminal = async (names: string[], facts?: ChildFacts) => {
+      const d = await mk([], facts);
+      const all = [session("lead"), session("t", "lead")];
+      const is = (next: SessionState) => d.reports.desk(all, [next]);
+      is(state("t", "working", "UserPromptSubmit"));
+      is(hook(2, ...names));
+      return { ...d, is };
+    };
+
+    it("waits for a terminal whose hook left a build at work, as for a chat", async () => {
+      const { is, settle, told, reports } = await terminal(["Build"]);
+      await settle(10 * 60_000);
+      expect(told()).toEqual([]);
+      expect(reports.busy()).toEqual(["lead"]);
+      // The build ends and wakes Claude, which answers again.
+      is(state("t", "working", "PostToolUse", 3));
+      is(hook(4));
+      await settle();
+      expect(told()).toHaveLength(1);
+      expect(told()[0]).toContain('- t: skończyła. Początek odpowiedzi: "z terminala"');
+    });
+
+    it("tells of a terminal whose background never ends, and names it", async () => {
+      const { settle, told } = await terminal(["Preview"]);
+      await settle(QUIET_MS - 60_000);
+      expect(told()).toEqual([]);
+      await settle(60_000 + LOOK_MS + SETTLE_MS);
+      expect(told()).toHaveLength(1);
+      expect(told()[0]).toContain('- t: skończyła. W tle działa jeszcze: "Preview". Początek odpowiedzi: "z terminala"');
+    });
+
+    it("counts the hour of a terminal that keeps on waking, also while a chat works in the background", async () => {
+      const { is, settle, told } = await terminal(["Monitor"], { background: async () => at("other", "Testy") });
+      for (let i = 1; i < LONGEST_MS / 600_000; i++) {
+        await settle(600_000 - LOOK_MS);
+        is(state("t", "working", "PostToolUse", i * 600));
+        // Desk looks at the background while the terminal works and its record names none.
+        await settle(LOOK_MS);
+        is(hook(i * 600, "Monitor"));
+      }
+      expect(told()).toEqual([]);
+      await settle(600_000 + LOOK_MS + SETTLE_MS);
+      expect(told()).toHaveLength(1);
+      expect(told()[0]).toContain('W tle działa jeszcze: "Monitor"');
+    });
+
     it("tells as before of a terminal", async () => {
       const { reports, settle, told } = await mk([], { background: async () => at("t", "Testy") });
       const all = [session("lead"), session("t", "lead")];

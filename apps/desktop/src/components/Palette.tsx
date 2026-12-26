@@ -17,6 +17,8 @@ interface PaletteProps {
   hiddenProjects?: Project[];
   sessions: SessionInfo[];
   states: SessionState[];
+  /** The sessions whose chat has something in the background. */
+  works?: ReadonlySet<string>;
   colors: Record<string, number>;
   projectColors?: Record<string, string>;
   autostart: string[];
@@ -32,6 +34,7 @@ interface PaletteProps {
 
 const STATE_COLOR: Record<ProjectStatus, string> = {
   working: "var(--emerald)",
+  background: "var(--emerald)",
   waiting: "var(--amber)",
   idle: "var(--accent)",
   none: "var(--fg-subtle)",
@@ -120,6 +123,7 @@ export function Palette(props: PaletteProps) {
 
   const stText: Record<ProjectStatus, string> = {
     working: t("pal.working"),
+    background: t("pal.background"),
     waiting: t("pal.waiting"),
     idle: t("pal.idle"),
     none: t("pal.none"),
@@ -155,7 +159,7 @@ export function Palette(props: PaletteProps) {
             <div className="overline" style={{ padding: "6px 10px" }}>{t("pal.projects")}</div>
           )}
           {shownProjects.map((p, i) => {
-            const status = projectStatus(p.path, sessions, states);
+            const status = projectStatus(p.path, sessions, states, props.works);
             const auto = autostart.includes(p.path);
             return (
               <div key={p.path} {...row(i)} className="item" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 10px" }}>

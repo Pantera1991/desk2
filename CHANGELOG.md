@@ -30,16 +30,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - While a chat improves the prompt, a purple ring goes around the message field and "Improving the prompt…" stands beside its buttons. When you write on meanwhile, your text stays and can be improved again at once.
 
 ### Changed
-- A session whose answer has ended while its helpers or commands still work says "works in background" in its header and in the tree, and no longer "idle". Only the words and the icon change: notifications, sleep and the Manager go by the same state as before.
-- A session in Manager mode is no longer woken while a session it opened only waits. When a Claude chat ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
+- A session whose answer has ended while its helpers or commands still work says "works in background" in its header, in the tree, in the list of conversations and in the command palette, and no longer "idle". Claude in a terminal tells this itself at the end of its answer, also for helpers and on every system. Only the words and the icon change: notifications and sleep go by the same state as before.
+- A session in Manager mode is no longer woken while a session it opened only waits. When Claude, in a chat or in a terminal, ends its answer but left tests, a build or a watch in the background, Desk waits until the agent has gone on and really ended. A failure or a question goes to the Manager at once.
   - A preview that never ends does not hide the end: after 15 minutes without a new answer the message goes anyway and names what still works. For something that keeps on waking its agent the limit is an hour.
-  - For terminals, for other agents and whenever Desk does not know about the background, the message goes at once, as before.
+  - For other agents and whenever Desk does not know about the background, the message goes at once, as before.
   - The Manager goes on for as long as the work moves. A new commit in the folder of one of its sessions, or a closed session, begins the count of five messages again. An answer alone does not.
   - After 30 messages without a word from you it stops in any case, and the last message says which of the two limits was reached. While the limit of its account is used up, Desk keeps the message and sends it when there is room again.
 - ⌘Q puts the selected session to sleep at once, also one that works, instead of closing it. The next awake session gets the focus. ⌘⇧Q asks as before.
 - The improved prompt follows the rules of the classic Desk again: a task starts with "Cel:" and "Kontekst:", keeps what you allow and forbid, and ends with the request to finish the whole work, to ask before deleting and to sum up in plain words. Desk 2 had an older version of these rules. Follow-ups, questions and ideas stay as they were.
 
 ### Fixed
+- A chat whose terminal has ended while its own command still works says "works in background", not "finished".
 - The arrow keys no longer write an empty box into a text field. When macOS hands an arrow over as text, the character is stopped and the cursor moves.
 - ⌘Enter (Ctrl+Enter on Windows and Linux) starts a new line in the message field of a chat, as Shift+Enter does. Before, it sent the message.
 - The message field of a chat grows with its text. Before, it stayed at two lines, so after "Improve prompt" only the end of the text could be seen. A very long text scrolls inside and starts from its beginning.

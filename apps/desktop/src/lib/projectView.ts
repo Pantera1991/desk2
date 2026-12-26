@@ -1,6 +1,6 @@
 import type { Project, SessionInfo, SessionState } from "@desk2/protocol";
 
-export type ProjectStatus = "working" | "waiting" | "idle" | "none";
+export type ProjectStatus = "working" | "waiting" | "background" | "idle" | "none";
 
 // Project dot colours of the mockup (Artboard-k8x5 PROJECTS).
 /** The layout stores an index into this list: add new colors at the end and never reorder it. */
@@ -34,12 +34,14 @@ export function projectColor(project: Pick<Project, "path" | "name">, colors: Re
 }
 
 /** The most urgent state among the project's live sessions: waiting > working > idle; none if no session. */
-export function projectStatus(path: string, sessions: SessionInfo[], states: SessionState[]): ProjectStatus {
+/** `works`: the sessions whose chat has something in the background. */
+export function projectStatus(path: string, sessions: SessionInfo[], states: SessionState[], works?: ReadonlySet<string>): ProjectStatus {
   const mine = sessions.filter((s) => s.path === path);
   if (mine.length === 0) return "none";
   const kinds = mine.map((s) => states.find((st) => st.slug === s.slug)?.state ?? "idle");
   if (kinds.includes("waiting")) return "waiting";
   if (kinds.includes("working")) return "working";
+  if (mine.some((s) => works?.has(s.slug) || states.find((st) => st.slug === s.slug)?.background?.length)) return "background";
   return "idle";
 }
 

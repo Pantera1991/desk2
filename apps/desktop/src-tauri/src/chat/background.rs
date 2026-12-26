@@ -145,7 +145,7 @@ struct Tasks {
 }
 
 /// A name also goes to the disk and to the agent, so it has no secret, and nothing of a command but its program.
-fn name_of(description: &Value) -> String {
+pub(crate) fn name_of(description: &Value) -> String {
     line(&json!(crate::automations::redact(description.as_str().unwrap_or_default())), 80)
 }
 
@@ -950,6 +950,29 @@ mod tests {
         assert_eq!(all.busy(), Vec::<String>::new());
         all.see("a", &changed(&[woken("r2")]));
         assert_eq!(all.busy(), ["a"]);
+    }
+
+    /// A session that was reported as finished while its build still worked: its call and ids, in the lines that
+    /// Claude Code 2.1.358 sends.
+    #[test]
+    fn a_build_left_in_the_background_still_works_after_the_answer_has_ended() {
+        let all = Background::default();
+        let chat = tile("desk2-claude3-6281feec");
+        let (tool, id, about) = ("toolu_01D7cLCNm6JUVWWFUuoHU8gk", "bprq4o185", "Build Desk Dev in release mode");
+        for line in [
+            described(tool, "Bash", "nice node scripts/tauri.mjs build --config src-tauri/tauri.dev.conf.json --bundles app", about),
+            changed(&[row(id, about, 1_000)]),
+            json!({"type": "system", "subtype": "task_started", "task_id": id, "run_id": format!("run-{id}"), "tool_use_id": tool, "description": about, "is_backgrounded": true, "task_type": "local_bash"}).to_string(),
+            json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool, "content": format!("Command running in background with ID: {id}.")}]}, "tool_use_result": {"stdout": "", "backgroundTaskId": id}}).to_string(),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Budowanie trwa w tle."}]}}).to_string(),
+            json!({"type": "result", "subtype": "success", "terminal_reason": "completed"}).to_string(),
+        ] {
+            all.see(&chat, &line);
+        }
+        let view = all.view();
+        let tasks: Vec<_> = view[0].tasks.iter().map(|t| (t.name.as_str(), t.kind, t.stage, t.answer, t.unsure)).collect();
+        assert_eq!(tasks, [(about, Kind::Command, Stage::Running, false, false)]);
+        assert_eq!((view[0].chat_id.as_str(), all.busy()), (chat.as_str(), vec![chat.clone()]));
     }
 
     #[test]

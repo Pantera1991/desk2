@@ -298,6 +298,7 @@ export const en: Record<MessageKey, string> = {
   "pal.autostart": "Start with the app",
   "pal.kill": "Kill session",
   "pal.working": "working",
+  "pal.background": "works in background",
   "pal.waiting": "waiting",
   "pal.idle": "idle",
   "pal.none": "closed",

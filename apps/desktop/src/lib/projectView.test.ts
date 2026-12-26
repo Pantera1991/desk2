@@ -17,6 +17,14 @@ describe("projectStatus", () => {
     expect(projectStatus("/a", sessions, [st("s1", "working"), st("s2", "idle")])).toBe("working");
     expect(projectStatus("/a", sessions, [])).toBe("idle");
   });
+  it("works in the background when a session at rest still has something on", () => {
+    const sessions = [sess("s1", "/a"), sess("s2", "/a")];
+    const left = { ...st("s1", "idle"), background: [{ id: "b1", name: "Build" }] };
+    expect(projectStatus("/a", sessions, [left])).toBe("background");
+    expect(projectStatus("/a", sessions, [], new Set(["s2"]))).toBe("background");
+    expect(projectStatus("/a", sessions, [left, st("s2", "working")])).toBe("working");
+    expect(projectStatus("/b", sessions, [], new Set(["s2"]))).toBe("none");
+  });
   it("ignores other projects", () => {
     expect(projectStatus("/b", [sess("s1", "/a")], [st("s1", "waiting")])).toBe("none");
   });

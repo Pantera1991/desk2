@@ -100,6 +100,15 @@ describe("what Desk knows about the background", () => {
     });
   });
 
+  it("a chat whose build goes on after its answer works for its tile and for its Manager", async () => {
+    // As chat/background.rs gives it for the session that was reported as finished (its test has the lines).
+    const slug = "desk2-claude3-6281feec";
+    const views = [view(`seschat:${slug}`, [task("bprq4o185", { name: "Build Desk Dev in release mode" })])];
+    const [place] = backgroundPlaces(views, [tile(slug)], [chat(`seschat:${slug}`, { tile: slug })]);
+    expect([place.slug, sessionBackground(place, 0, pl, false, () => {}).works]).toEqual([slug, true]);
+    expect((await openTasks({ view: async () => views, busy: async () => [] })()).get(`seschat:${slug}`)).toHaveLength(1);
+  });
+
   it("only what surely works beside the answer is work in the background", () => {
     const works = (over: Partial<BackgroundTask>) => sessionBackground({ id: "c", slug: "a", agent: "claude", tasks: [task("1", over)], lost: ["Old"], blind: "agent", closed: false }, 0, pl, false, () => {}).works;
     expect([{}, { kind: "helper" as const }, { process: true }, { stage: "refused" as const }].map(works)).toEqual([true, true, true, true]);
