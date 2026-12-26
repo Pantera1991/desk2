@@ -3,6 +3,7 @@
 
 use crate::launch::free_port;
 use crate::resources::{configure_low_priority_group, kill_process_group};
+use crate::sandbox::create_temp_dir;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -140,17 +141,15 @@ pub struct HeadlessChrome {
 }
 
 impl HeadlessChrome {
-    /// Launch an isolated headless Chrome with an empty temporary profile, software
-    /// rendering for pixel-identical screenshots, and DNS locked to loopback.
-    pub async fn launch() -> Result<(Self, u64), String> {
+    /// Launch an isolated headless Chrome with an empty temporary profile (on `/Volumes/agents`),
+    /// software rendering for pixel-identical screenshots, and full network lockdown via
+    /// dead proxy + bypass list restricted strictly to `allowed_port` on loopback.
+    pub async fn launch(allowed_port: u16) -> Result<(Self, u64), String> {
         let started = Instant::now();
         let chrome = find_chrome().ok_or_else(|| {
-            "Nie znaleziono przeglądarki Chrome/Chromium/Brave na tym komputerze.".to_string()
+            "No Chrome, Chromium, Brave, or Edge browser found on this computer.".to_string()
         })?;
-        let profile_dir = tempfile::Builder::new()
-            .prefix("front-check-chrome-")
-            .tempdir()
-            .map_err(|e| format!("Cannot create empty browser profile dir: {e}"))?;
+        let profile_dir = create_temp_dir("front-check-chrome-")?;
         let port = free_port()?;
 
         let mut cmd = Command::new(&chrome.executable);
@@ -176,8 +175,15 @@ impl HeadlessChrome {
                 "--force-color-profile=srgb",
                 "--disable-lcd-text",
                 "--font-render-hinting=none",
-                // Network lock at DNS level: only loopback is resolvable.
+                // Network lock at DNS + proxy level: blocks fetch, WebSocket, and Service Worker
+                // to EVERY host and EVERY other localhost port except `allowed_port`!
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
+                "--proxy-server=http://127.0.0.1:9",
+            ])
+            .arg(format!(
+                "--proxy-bypass-list=<-loopback>;127.0.0.1:{allowed_port};localhost:{allowed_port}"
+            ))
+            .args([
                 "--window-size=1280,820",
                 "--remote-debugging-address=127.0.0.1",
             ])

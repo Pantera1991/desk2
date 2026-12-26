@@ -96,7 +96,7 @@ impl WarmSession {
     ) -> Result<Self, String> {
         let (server, copy_ms, server_start_ms) =
             RunningServer::start(&project, server_timeout).await?;
-        let (chrome, browser_start_ms) = HeadlessChrome::launch().await?;
+        let (chrome, browser_start_ms) = HeadlessChrome::launch(server.port).await?;
         let cdp = CdpBrowser::connect(&chrome.browser_ws_url).await?;
         let mocks = Arc::new(MockConfig::load_for_project(Path::new(&project.root)));
         let page_count = adaptive_page_concurrency(requested_pages);

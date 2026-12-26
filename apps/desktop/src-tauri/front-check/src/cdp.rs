@@ -335,11 +335,17 @@ impl CdpBrowser {
             bg_task,
         };
 
-        // Enable core CDP domains + Network tracking + Fetch interception immediately.
+        // Enable core CDP domains + Network tracking + bypass Service Workers + Fetch interception.
         page.call("Page.enable", json!({}), Duration::from_secs(4)).await?;
         page.call("Runtime.enable", json!({}), Duration::from_secs(4)).await?;
         page.call("DOM.enable", json!({}), Duration::from_secs(4)).await?;
         page.call("Network.enable", json!({}), Duration::from_secs(4)).await?;
+        page.call(
+            "Network.setBypassServiceWorker",
+            json!({ "bypass": true }),
+            Duration::from_secs(3),
+        )
+        .await?;
         page.call(
             "Fetch.enable",
             json!({ "patterns": [{ "urlPattern": "*" }] }),

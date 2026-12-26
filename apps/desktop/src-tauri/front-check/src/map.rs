@@ -142,7 +142,7 @@ pub async fn map_project(
             }
         };
 
-    let (chrome, browser_start_ms) = HeadlessChrome::launch().await?;
+    let (chrome, browser_start_ms) = HeadlessChrome::launch(server.port).await?;
     let cdp = CdpBrowser::connect(&chrome.browser_ws_url).await?;
     let mocks = Arc::new(MockConfig::load_for_project(Path::new(&project.root)));
     let data_mode = Arc::new(RwLock::new(FrontDataMode::Normal));

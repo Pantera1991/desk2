@@ -11,6 +11,7 @@ pub mod launch;
 pub mod map;
 pub mod probe;
 pub mod resources;
+pub mod sandbox;
 pub mod scripts;
 pub mod snapshot;
 pub mod types;
