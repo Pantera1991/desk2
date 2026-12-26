@@ -404,5 +404,17 @@ describe('Etap 2 progress and first-sentence streaming', () => {
     const prompt = 'Mam zapisać zmiany w pliku ustawień?';
     expect(stripSelfEcho('Nie, zapisz zmiany w pliku ustawień', prompt, { speaking: true })).toBe('Nie, zapisz zmiany w pliku ustawień');
     expect(stripSelfEcho('Tak, zapisz zmiany w pliku', prompt, { speaking: true })).toBe('Tak, zapisz zmiany w pliku');
+
+    // Garbled ASR echoes (missing diacritics, clipped endings, merged sentences, PL and EN) are rejected.
+    const plSpoken = 'Sprawdziłem wszystkie testy w projekcie. Zapisałem zmiany w konfiguracji.';
+    expect(stripSelfEcho('Sprawdzilam wszystki test w projekt', plSpoken, { speaking: true })).toBe('');
+    expect(stripSelfEcho('sprawdzilem test zapisalem zmian konfiguracj', plSpoken, { speaking: false })).toBe('');
+    expect(stripSelfEcho('wszystkie testy zapisałem konfigurację', plSpoken, { speaking: false })).toBe('');
+
+    const enSpoken = 'I finished running the tests and updated the build config. Should I deploy now, yes or no?';
+    expect(stripSelfEcho('finish run the test update build conf', enSpoken, { speaking: true })).toBe('');
+    expect(stripSelfEcho('updated build config should deploy now', enSpoken, { speaking: false })).toBe('');
+    expect(stripSelfEcho('yes', enSpoken, { speaking: false })).toBe('yes');
+    expect(stripSelfEcho('no', enSpoken, { speaking: false })).toBe('no');
   });
 });

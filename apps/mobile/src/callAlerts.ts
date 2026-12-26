@@ -21,6 +21,8 @@ export interface CallAlerts {
   reportIncomingCall?(id: string, title: string, body: string): Promise<string>;
   /** iOS only: dismisses an active native CallKit call. */
   endNativeCall?(id: string): Promise<void>;
+  /** Android: switches AudioManager between earpiece/headset/Bluetooth and loudspeaker during a call. */
+  setCallAudioRoute?(active: boolean, speaker: boolean): Promise<void>;
 }
 /** Optional in Expo Go; native release builds autolink modules/desk-calls. */
 export function loadCallAlerts(): CallAlerts | null {

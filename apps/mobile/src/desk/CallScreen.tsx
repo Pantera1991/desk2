@@ -445,7 +445,7 @@ export function CallScreen(props: Props) {
           <Pressable accessibilityRole="button" accessibilityLabel={t.callEnd} onPress={end} style={s.headEnd}>
             <Txt size="sm" strong color={vc.endFg}>{t.callEnd}</Txt>
           </Pressable>
-        ) : Platform.OS === 'ios' ? (
+        ) : (
           <IconTap
             d={ICON.speaker}
             label={t.callSpeaker}
@@ -454,7 +454,7 @@ export function CallScreen(props: Props) {
             color={speaker ? C.accentText : C.text}
             onPress={onSpeaker}
           />
-        ) : null}
+        )}
       />
       <Keyboard>
         <Talk w={w} call={call} onCopy={onCopy} onSettings={onSettings}>

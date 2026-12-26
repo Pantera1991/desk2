@@ -6,6 +6,7 @@ import {
   checkVoiceAvailability,
   createCallVoice,
   iosAudioCategoryOptions,
+  listenOptionsForPlatform,
   prepareAudioSessionForSpeech,
   ttsLanguageForPlatform,
   ttsOptionsForPlatform,
@@ -77,6 +78,20 @@ describe('callVoice platform TTS options', () => {
         'pl-PL',
       ),
     ).toBe('ok');
+  });
+
+  it('enables continuous microphone streaming on Android to avoid start/stop recognition beeps', () => {
+    expect(listenOptionsForPlatform({ speaker: false, lang: 'pl-PL' }, 'android')).toMatchObject({
+      lang: 'pl-PL',
+      continuous: true,
+      interimResults: true,
+    });
+    expect(listenOptionsForPlatform({ speaker: false, lang: 'pl-PL' }, 'ios')).toMatchObject({
+      lang: 'pl-PL',
+      continuous: false,
+      iosVoiceProcessingEnabled: true,
+      iosCategory: { category: 'playAndRecord', categoryOptions: ['allowBluetooth'], mode: 'voiceChat' },
+    });
   });
 
   it('bounds waiting on a hung native Speech.stop() and stops hung speech on timeout', async () => {

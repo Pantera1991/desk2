@@ -1174,7 +1174,7 @@ fn run_pty_voice(
                 claude_was_speaking = true;
             } else if claude_was_speaking {
                 claude_was_speaking = false;
-                claude_resume_mic_at = Some(now + Duration::from_millis(260));
+                claude_resume_mic_at = Some(now + Duration::from_millis(450));
                 if !claude_muted {
                     emit_live(
                         &app,

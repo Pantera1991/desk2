@@ -127,7 +127,7 @@ describe('the call screen', () => {
 
   it('listens with one Desk dock holding type, mute and end', () => {
     const { labels, press, call, all } = screen({}, { owner: 'Alex' });
-    expect(labels()).toEqual(['Type', 'Mute', 'End']);
+    expect(labels()).toEqual(['Speaker', 'Type', 'Mute', 'End']);
     expect(all('DeskLightBars')[0].props.mode).toBe('listen');
     press('Type')!.onPress();
     press('Mute')!.onPress();
@@ -250,8 +250,10 @@ describe('the call screen', () => {
     expect(labels()).toEqual(['Close', 'Close', 'Try again']);
   });
 
-  it('shows the speaker button only on iPhone, never on Android', () => {
-    expect(screen().press('Speaker')).toBeUndefined();
+  it('shows the speaker button on both Android and iPhone so earpiece and speakerphone can be toggled', () => {
+    const android = screen();
+    android.press('Speaker')!.onPress();
+    expect(android.on.onSpeaker).toHaveBeenCalledOnce();
     shown.unmount();
 
     env.os.OS = 'ios';

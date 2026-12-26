@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -290,7 +291,59 @@ class DeskCallsModule : Module() {
       }
       (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel("desk-call:test-ring", 1)
     }
-    OnDestroy { handler.post { stopTone() } }
+    AsyncFunction("setCallAudioRoute") { active: Boolean, speaker: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction Unit
+      applyCallAudioRoute(context, active, speaker)
+    }.runOnQueue(Queues.MAIN)
+    OnDestroy {
+      handler.post {
+        stopTone()
+        appContext.reactContext?.let { applyCallAudioRoute(it, false, false) }
+      }
+    }
+  }
+
+  private fun applyCallAudioRoute(context: Context, active: Boolean, speaker: Boolean) {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    try {
+      if (!active) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          audio.clearCommunicationDevice()
+        } else {
+          @Suppress("DEPRECATION")
+          audio.isSpeakerphoneOn = false
+        }
+        audio.mode = AudioManager.MODE_NORMAL
+        return
+      }
+      audio.mode = AudioManager.MODE_IN_COMMUNICATION
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val devices = audio.availableCommunicationDevices
+        val externalHeadset = devices.firstOrNull {
+          it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        val target = when {
+          speaker -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          externalHeadset != null -> externalHeadset
+          else -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+        }
+        if (target != null) {
+          audio.setCommunicationDevice(target)
+        } else {
+          audio.clearCommunicationDevice()
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val hasExternal = audio.isBluetoothScoOn || audio.isWiredHeadsetOn
+        @Suppress("DEPRECATION")
+        audio.isSpeakerphoneOn = speaker && !hasExternal
+      }
+    } catch (_: Exception) {
+      // Best-effort on emulators or devices without an earpiece.
+    }
   }
 
   private fun stopTone() {

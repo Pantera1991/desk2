@@ -23,7 +23,7 @@ import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
 } from './callNotifications';
-import { isRingSilenced, startCallAlert } from './callAlerts';
+import { isRingSilenced, loadCallAlerts, startCallAlert } from './callAlerts';
 import { DeskRemoteError } from './irohTransport';
 import type { DeskTransport } from './transport';
 
@@ -98,6 +98,10 @@ export interface LiveCall {
 export const CALL_PROGRESS_POLL_MS = 300;
 /** How long after TTS ends acoustic echo can still arrive as a late recognizer final. */
 const POST_SPEECH_ECHO_MS = 1500;
+/** Wait after loudspeaker TTS ends before reopening the mic (no hardware AEC in OS TTS path). */
+export const SPEAKER_REOPEN_DELAY_MS = 450;
+/** Shorter wait after user taps Stop to interrupt loudspeaker TTS. */
+const BARGE_IN_REOPEN_DELAY_MS = 250;
 /** Pause after the last interim word before asking the recognizer to finalize (avoids iOS's 3 s timer). */
 const END_OF_SPEECH_PAUSE_MS = 1200;
 
@@ -181,8 +185,38 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   /** The turn the desktop still answers. It takes one at a time, so words said over it wait for its end. */
   const running = useRef<{ callId: string; lineId: string | null; settled: Promise<void> } | null>(null);
-  /** Text Desk is speaking or just finished speaking, used to reject loudspeaker self-echo. */
+  /** Text Desk is speaking or just finished speaking, used to reject self-echo. */
   const spokenRef = useRef({ text: '', endedAt: 0 });
+  /** Monotonic guard invalidating any delayed OS recognizer callbacks once a session stops. */
+  const listenGenRef = useRef(0);
+  /** Brief loudspeaker cooldown after TTS finishes so speaker reverb never enters the mic. */
+  const [speakerCooldown, setSpeakerCooldown] = useState(false);
+  const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearReopenTimer = useCallback(() => {
+    if (reopenTimerRef.current !== undefined) {
+      clearTimeout(reopenTimerRef.current);
+      reopenTimerRef.current = undefined;
+    }
+  }, []);
+  const silenceSpeakerMic = useCallback(() => {
+    if (!live.current.speaker) return;
+    clearReopenTimer();
+    listenGenRef.current++;
+    setSpeakerCooldown(true);
+    voice?.stopListening();
+  }, [clearReopenTimer, voice]);
+  const scheduleSpeakerReopen = useCallback((delayMs = SPEAKER_REOPEN_DELAY_MS) => {
+    clearReopenTimer();
+    if (!live.current.speaker) {
+      setSpeakerCooldown(false);
+      return;
+    }
+    setSpeakerCooldown(true);
+    reopenTimerRef.current = setTimeout(() => {
+      reopenTimerRef.current = undefined;
+      setSpeakerCooldown(false);
+    }, delayMs);
+  }, [clearReopenTimer]);
   /** Warn at most once per call when the system has no voice installed for the app language. */
   const warnedNoVoice = useRef(false);
   const handleSpeakError = useCallback((reason: SpeakErrorReason) => {
@@ -235,6 +269,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
         voice.stopSpeaking();
       }
       st.speakingChunk = true;
+      silenceSpeakerMic();
       rememberSpoken([next]);
       voice.speak([next], () => {
         if (stream.current.gen !== gen) return;
@@ -247,9 +282,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     if (st.done && st.active) {
       st.active = false;
       markSpokenEnd();
+      scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
       send({ type: 'spoken' });
     }
-  }, [handleSpeakError, markSpokenEnd, rememberSpoken, send, voice]);
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, send, silenceSpeakerMic, voice]);
 
   const speakActivity = useCallback((gen: number, activity: string) => {
     const st = stream.current;
@@ -261,14 +297,16 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     st.lastActivityAt = now;
     if (st.activitySpeaking) voice.stopSpeaking();
     st.activitySpeaking = true;
+    silenceSpeakerMic();
     rememberSpoken([activity]);
     voice.speak([activity], () => {
       if (stream.current.gen === gen) {
         stream.current.activitySpeaking = false;
         markSpokenEnd();
+        if (stateRef.current.phase === 'listening') scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
       }
     }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
-  }, [handleSpeakError, markSpokenEnd, rememberSpoken, voice]);
+  }, [handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, silenceSpeakerMic, voice]);
 
   const runTurn = useCallback(
     async (callId: string, text: string) => {
@@ -423,8 +461,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     stream.current.activitySpeaking = false;
     markSpokenEnd();
     voice?.stopSpeaking();
+    scheduleSpeakerReopen(BARGE_IN_REOPEN_DELAY_MS);
     send({ type: 'barge_in' });
-  }, [markSpokenEnd, send, voice]);
+  }, [markSpokenEnd, scheduleSpeakerReopen, send, voice]);
 
   const answer = useCallback((textOnly = false) => {
     const ring = stateRef.current.ring;
@@ -433,6 +472,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const peer = live.current.transport;
     const attempt = ++attemptGen.current;
     warnedNoVoice.current = false;
+    clearReopenTimer();
+    setSpeakerCooldown(false);
     callTransport.current = peer;
     const mine = () => attemptGen.current === attempt;
     const voiceMissing = !textOnly && real && !voice;
@@ -491,12 +532,15 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     const peer = callTransport.current ?? live.current.transport;
     turnGen.current++;
     attemptGen.current++;
+    listenGenRef.current++;
+    clearReopenTimer();
+    setSpeakerCooldown(false);
     resetStream(turnGen.current);
     voice?.stopSpeaking();
     voice?.stopListening();
     send({ type: 'end' });
     if (callId) peer.callEnd(callId).catch(() => {});
-  }, [resetStream, send, voice]);
+  }, [clearReopenTimer, resetStream, send, voice]);
 
   // Another desktop took over (paired again): the call with the old one ends, on the old one,
   // and nothing of it (ring, call id, pending speech) carries over.
@@ -505,6 +549,8 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       const { callId, ring, phase: was } = stateRef.current;
       attemptGen.current++;
       turnGen.current++;
+      listenGenRef.current++;
+      clearReopenTimer();
       callTransport.current = null;
       seenRings.current.clear();
       if (was === 'idle') return;
@@ -529,6 +575,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       stream.current.queue = [];
       stream.current.speakingChunk = false;
       stream.current.activitySpeaking = false;
+      listenGenRef.current++;
+      clearReopenTimer();
+      setSpeakerCooldown(false);
       voice?.stopSpeaking();
       voice?.stopListening();
       send({ type: 'typing', on: true });
@@ -541,7 +590,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       if (allowed) send({ type: 'typing', on: false });
       else send({ type: 'note', message: live.current.texts.noPermission });
     })().catch(() => {});
-  }, [send, voice]);
+  }, [clearReopenTimer, send, voice]);
 
   const tryAgain = useCallback(() => {
     const { again, callId, lines } = stateRef.current;
@@ -634,20 +683,36 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     };
   }, [polling, send, transport]);
 
-  // Call clock.
+  // Call clock & native call audio routing (earpiece/headset/Bluetooth vs loudspeaker).
   const isLive = phase === 'listening' || phase === 'thinking' || phase === 'speaking';
   useEffect(() => {
     if (!isLive) return;
     const id = setInterval(() => send({ type: 'tick' }), 1000);
     return () => clearInterval(id);
   }, [isLive, send]);
+  useEffect(() => {
+    if (!real || !isLive) return;
+    const alerts = loadCallAlerts();
+    void alerts?.setCallAudioRoute?.(true, speaker).catch(() => {});
+  }, [real, isLive, speaker]);
+  useEffect(() => {
+    if (!real || !isLive) return;
+    return () => {
+      void loadCallAlerts()?.setCallAudioRoute?.(false, false).catch(() => {});
+    };
+  }, [real, isLive]);
 
-  // Listening: while the call is live (also while the agent talks, so speaking over it interrupts it).
-  // Runs before the `speaking` effect so iOS configures the shared audio session before TTS starts.
-  const wantListen = real && !!voice && !state.typing && (phase === 'listening' || phase === 'speaking') && !state.muted && appActive;
+  // On loudspeaker without hardware AEC, close the mic while Desk thinks/speaks and during the
+  // brief post-TTS acoustic decay (`speakerCooldown`), so Desk can never hear or answer itself.
+  // Interrupting on loudspeaker uses the tap-to-stop button on CallScreen. On earpiece/headset
+  // (`speaker === false`), keep the mic open continuously so Android does not beep between turns.
+  const canListenInPhase = speaker ? (phase === 'listening' && !speakerCooldown) : isLive;
+  const wantListen = real && !!voice && !state.typing && canListenInPhase && !state.muted && appActive;
   useEffect(() => {
     if (!wantListen || !voice) return;
     let stopped = false;
+    const myGen = ++listenGenRef.current;
+    const isStale = () => stopped || myGen !== listenGenRef.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pauseTimer: ReturnType<typeof setTimeout> | undefined;
     let errors = 0;
@@ -669,7 +734,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       return stripSelfEcho(text, spoken.text, { speaking, startedWhileSpeaking: heardWhileSpeaking });
     };
     const begin = () => {
-      if (stopped) return;
+      if (isStale()) return;
       clearPause();
       lastInterim = '';
       gotFinal = false;
@@ -677,7 +742,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       voice.listen(
         {
           onInterim: (text) => {
+            if (isStale()) return;
             errors = 0;
+            if (stateRef.current.phase === 'thinking') return;
+            if (live.current.speaker && stateRef.current.phase !== 'listening') return;
             if (stateRef.current.phase === 'speaking') heardWhileSpeaking = true;
             const clean = cleanSpeech(text);
             if (!clean) return;
@@ -685,19 +753,31 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             lastInterim = clean;
             send({ type: 'interim', text: clean });
             clearPause();
-            if (voice.finishListening && lastInterim.length > 0) {
+            if (voice.finishListening && !voice.continuousListening && lastInterim.length > 0) {
               pauseTimer = setTimeout(() => {
                 pauseTimer = undefined;
-                if (!stopped) voice.finishListening?.();
+                if (!isStale()) voice.finishListening?.();
               }, END_OF_SPEECH_PAUSE_MS);
             }
           },
-          onLevel: (level) => levels.current.forEach((listener) => listener(level)),
+          onLevel: (level) => {
+            if (isStale()) return;
+            levels.current.forEach((listener) => listener(level));
+          },
           onFinal: (text) => {
+            if (isStale()) return;
             clearPause();
             errors = 0;
             gotFinal = true;
             lastInterim = '';
+            if (stateRef.current.phase === 'thinking') {
+              heardWhileSpeaking = false;
+              return;
+            }
+            if (live.current.speaker && stateRef.current.phase !== 'listening') {
+              heardWhileSpeaking = false;
+              return;
+            }
             const clean = cleanSpeech(text);
             heardWhileSpeaking = false;
             if (!clean) {
@@ -708,6 +788,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             submit(clean);
           },
           onError: (code, message) => {
+            if (isStale()) return;
             clearPause();
             const t = live.current.texts;
             if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -737,7 +818,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           },
           onEnd: () => {
             clearPause();
-            if (stopped) return;
+            if (isStale()) return;
             const pending = !gotFinal ? lastInterim : '';
             const wasSpeaking = heardWhileSpeaking;
             lastInterim = '';
@@ -768,6 +849,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
     begin();
     return () => {
       stopped = true;
+      listenGenRef.current++;
       clearPause();
       if (timer) clearTimeout(timer);
       voice.stopListening();
@@ -786,16 +868,18 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
       return;
     }
     const chunks = splitSentences(text);
+    silenceSpeakerMic();
     rememberSpoken(chunks);
     voice.speak(chunks, () => {
       markSpokenEnd();
+      scheduleSpeakerReopen(SPEAKER_REOPEN_DELAY_MS);
       send({ type: 'spoken' });
     }, live.current.lang, { speaker: live.current.speaker, onError: handleSpeakError });
     return () => {
       markSpokenEnd();
       voice.stopSpeaking();
     };
-  }, [phase, lastAgentLine, handleSpeakError, markSpokenEnd, rememberSpoken, send, voice]);
+  }, [phase, lastAgentLine, handleSpeakError, markSpokenEnd, rememberSpoken, scheduleSpeakerReopen, send, silenceSpeakerMic, voice]);
 
   // Dev builds only, iOS simulator: the simulator has no microphone, so a script on the Mac can
   // drive a call. The app polls http://127.0.0.1:8765/ for one command per request:

@@ -419,8 +419,16 @@ export function rememberRing(seen: Set<string>, key: string, max = 64): void {
 
 interface EchoToken {
   norm: string;
+  fold: string;
   start: number;
   end: number;
+}
+
+function foldDiacritics(word: string): string {
+  return word
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}+/gu, '');
 }
 
 function tokenizeEchoWords(text: string): EchoToken[] {
@@ -428,17 +436,68 @@ function tokenizeEchoWords(text: string): EchoToken[] {
   const re = /[\p{L}\p{N}]+/gu;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
-    out.push({ norm: m[0].toLocaleLowerCase('pl'), start: m.index, end: m.index + m[0].length });
+    const norm = m[0].toLocaleLowerCase('pl');
+    out.push({ norm, fold: foldDiacritics(norm), start: m.index, end: m.index + m[0].length });
   }
   return out;
 }
 
-/** Longest prefix length of `heard` that matches a contiguous slice of `spoken` starting at or after `minStart`. */
+/** True when two words are at most 1 single-character edit (insert, delete, substitute) apart. */
+function withinEditDistance1(a: string, b: string): boolean {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let diffs = 0;
+  while (i < la && j < lb) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else {
+      if (++diffs > 1) return false;
+      if (la > lb) i++;
+      else if (lb > la) j++;
+      else {
+        i++;
+        j++;
+      }
+    }
+  }
+  return diffs + (la - i) + (lb - j) <= 1;
+}
+
+/**
+ * Fuzzy token equality for ASR echo matching: handles Polish/English diacritic slips,
+ * inflected or clipped word endings (shared >=4-char stem with <=3-char length delta),
+ * and single-character ASR misrecognitions.
+ */
+function tokensLooselyMatch(a: EchoToken, b: EchoToken): boolean {
+  if (a.norm === b.norm || a.fold === b.fold) return true;
+  const fa = a.fold;
+  const fb = b.fold;
+  const minLen = Math.min(fa.length, fb.length);
+  const maxLen = Math.max(fa.length, fb.length);
+  if (minLen >= 4) {
+    if (maxLen - minLen <= 3 && fa.slice(0, 4) === fb.slice(0, 4)) return true;
+    if (minLen >= 6 && fa.slice(0, 6) === fb.slice(0, 6)) return true;
+    if (withinEditDistance1(fa, fb)) return true;
+  }
+  return false;
+}
+
+/** Words that open a genuine user reply/interruption even when the user repeats Desk's topic words. */
+const USER_INTENT_STARTERS = new Set([
+  'nie', 'tak', 'czekaj', 'stop', 'dobrze', 'dobra', 'ok', 'okej', 'hej', 'halo',
+  'no', 'yes', 'wait', 'hold', 'okay', 'sure', 'actually',
+]);
+
+/** Longest prefix length of `heard` that loosely matches a contiguous slice of `spoken`. */
 function matchingPrefixLen(heard: EchoToken[], spoken: EchoToken[], minStart: number, mustReachEnd: boolean): number {
   let best = 0;
   for (let i = minStart; i < spoken.length; i++) {
     let k = 0;
-    while (k < heard.length && i + k < spoken.length && heard[k].norm === spoken[i + k].norm) {
+    while (k < heard.length && i + k < spoken.length && tokensLooselyMatch(heard[k], spoken[i + k])) {
       k++;
     }
     if (k > best && (!mustReachEnd || i + k >= spoken.length - 1)) {
@@ -448,19 +507,29 @@ function matchingPrefixLen(heard: EchoToken[], spoken: EchoToken[], minStart: nu
   return best;
 }
 
-/** Fraction of `heard` tokens appearing in `spoken` in the same relative order. */
+/** Fraction of `heard` tokens loosely appearing in `spoken` in the same relative order. */
 function orderedOverlapRatio(heard: EchoToken[], spoken: EchoToken[]): number {
   if (heard.length === 0 || spoken.length === 0) return 0;
   let pos = 0;
   let matched = 0;
   for (const h of heard) {
     for (let i = pos; i < spoken.length; i++) {
-      if (spoken[i].norm === h.norm) {
+      if (tokensLooselyMatch(h, spoken[i])) {
         matched++;
         pos = i + 1;
         break;
       }
     }
+  }
+  return matched / heard.length;
+}
+
+/** Fraction of `heard` tokens loosely matching any token in `spoken` (catches merged/reordered sentences). */
+function bagOverlapRatio(heard: EchoToken[], spoken: EchoToken[]): number {
+  if (heard.length === 0 || spoken.length === 0) return 0;
+  let matched = 0;
+  for (const h of heard) {
+    if (spoken.some((s) => tokensLooselyMatch(h, s))) matched++;
   }
   return matched / heard.length;
 }
@@ -491,35 +560,66 @@ export function stripSelfEcho(heard: string, spoken: string, opts: EchoFilterOpt
   const spokenTokens = tokenizeEchoWords(spoken);
   if (heardTokens.length === 0 || spokenTokens.length === 0) return trimmed;
 
+  const startsWithNovelIntent =
+    USER_INTENT_STARTERS.has(heardTokens[0].fold) &&
+    !spokenTokens.some((s) => tokensLooselyMatch(heardTokens[0], s));
+
   if (!opts.speaking) {
     // After Desk stops speaking, never reject short user answers ("tak", "nie", "dobrze", option words).
-    // Only strip a leading echo matching the ending tail of what Desk just said:
-    // >= 3 consecutive tail words normally, or >= 2 when the utterance already began while Desk spoke.
+    // 1) Strip a leading echo matching the ending tail of what Desk just said (>= 3 consecutive tail words,
+    //    or >= 2 when the utterance already began while Desk spoke), keeping genuinely new user words after it.
     const minTailWords = opts.startedWhileSpeaking ? 2 : 3;
     const tailStart = Math.max(0, spokenTokens.length - Math.max(12, heardTokens.length + 4));
     const prefix = matchingPrefixLen(heardTokens, spokenTokens, tailStart, true);
     if (prefix >= minTailWords) {
-      return sliceAfterPrefix(trimmed, heardTokens, prefix);
+      const rest = sliceAfterPrefix(trimmed, heardTokens, prefix);
+      if (!rest) return '';
+      const restTokens = tokenizeEchoWords(rest);
+      if (restTokens.length > 0 && orderedOverlapRatio(restTokens, spokenTokens) >= 0.75) {
+        return '';
+      }
+      return rest;
+    }
+    // 2) Reject delayed, garbled or merged multi-word echo (>= 3 words) that doesn't start with a novel intent word.
+    if (
+      !startsWithNovelIntent &&
+      heardTokens.length >= 3 &&
+      (orderedOverlapRatio(heardTokens, spokenTokens) >= 0.6 ||
+        (heardTokens.length >= 4 && bagOverlapRatio(heardTokens, spokenTokens) >= 0.65))
+    ) {
+      return '';
     }
     return trimmed;
   }
 
   // While Desk is actively speaking:
-  // 1) Strip any leading contiguous echo run of >= 2 words from anywhere in spoken text;
-  //    if the user spoke new words after the echo, keep only the user's words.
+  // 1) A single word loosely matching a word Desk is speaking is likely an early echo fragment.
+  if (heardTokens.length === 1) {
+    return spokenTokens.some((s) => tokensLooselyMatch(heardTokens[0], s)) ? '' : trimmed;
+  }
+
+  // 2) Strip any leading contiguous echo run of >= 2 words from anywhere in spoken text;
+  //    if the remainder is also echo (e.g. ASR dropped "and"), drop the whole thing;
+  //    otherwise keep only the user's new words.
   const prefix = matchingPrefixLen(heardTokens, spokenTokens, 0, false);
   if (prefix >= 2) {
-    return sliceAfterPrefix(trimmed, heardTokens, prefix);
+    const rest = sliceAfterPrefix(trimmed, heardTokens, prefix);
+    if (!rest) return '';
+    const restTokens = tokenizeEchoWords(rest);
+    if (restTokens.length > 0 && orderedOverlapRatio(restTokens, spokenTokens) >= 0.75) {
+      return '';
+    }
+    return rest;
   }
 
-  // 2) A single word matching a word Desk is speaking is likely an early echo fragment.
-  if (heardTokens.length === 1) {
-    return spokenTokens.some((s) => s.norm === heardTokens[0].norm) ? '' : trimmed;
-  }
-
-  // 3) Reject near-verbatim echo with a single ASR typo (e.g. 4/5 words in order),
-  //    while allowing real interruptions that repeat some of Desk's nouns/topic words.
-  if (heardTokens.length >= 3 && orderedOverlapRatio(heardTokens, spokenTokens) >= 0.8) {
+  // 3) Reject garbled/clipped/merged echo (>= 3 words) unless the user clearly opened with a novel intent word
+  //    (e.g. "Nie, zapisz zmiany w pliku ustawień").
+  if (
+    !startsWithNovelIntent &&
+    heardTokens.length >= 3 &&
+    (orderedOverlapRatio(heardTokens, spokenTokens) >= 0.6 ||
+      (heardTokens.length >= 4 && bagOverlapRatio(heardTokens, spokenTokens) >= 0.65))
+  ) {
     return '';
   }
 

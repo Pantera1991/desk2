@@ -99,11 +99,32 @@ export interface ListenHandlers {
   onLevel?(level: number): void;
 }
 
+/** Recognition start options per platform: Android uses continuous streaming to avoid system start/stop beeps. */
+export function listenOptionsForPlatform(
+  opts: { speaker: boolean; lang?: string },
+  os: string = Platform.OS,
+) {
+  return {
+    lang: opts.lang ?? CALL_LANG,
+    interimResults: true,
+    volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
+    // On Android 13+, `continuous: true` streams through ExpoAudioRecorder (EXTRA_AUDIO_SOURCE)
+    // and avoids the system SpeechRecognizer start/stop chime on every turn.
+    continuous: os === 'android',
+    addsPunctuation: true,
+    // Cancels the agent's own voice picked up by the microphone (barge-in by speaking).
+    iosVoiceProcessingEnabled: true,
+    iosCategory: iosAudioCategoryOptions(opts.speaker),
+  };
+}
+
 export interface CallVoice {
   requestPermissions(): Promise<boolean>;
   listen(handlers: ListenHandlers, opts: { speaker: boolean; lang?: string }): void;
   /** Ends the current utterance early so the recognizer emits `onFinal` without waiting for a long silence timer. */
   finishListening?(): void;
+  /** True when the platform recognizer keeps one continuous mic session open (Android) so JS must not call `finishListening` after pauses. */
+  continuousListening?: boolean;
   stopListening(): void;
   /** Speaks the pieces one after another; `onDone` fires after the last (or on an error), not after `stopSpeaking`. */
   speak(chunks: string[], onDone: () => void, lang: string, opts?: SpeakOptions): void;
@@ -203,16 +224,7 @@ export function createCallVoice(
         }),
       ];
       try {
-        Recognition.start({
-          lang: opts.lang ?? CALL_LANG,
-          interimResults: true,
-          volumeChangeEventOptions: { enabled: true, intervalMillis: 100 },
-          continuous: false,
-          addsPunctuation: true,
-          // Cancels the agent's own voice picked up by the microphone (barge-in by speaking).
-          iosVoiceProcessingEnabled: true,
-          iosCategory: iosAudioCategoryOptions(opts.speaker),
-        });
+        Recognition.start(listenOptionsForPlatform(opts));
       } catch (e) {
         dropListeners();
         h.onError('unknown', e instanceof Error ? e.message : String(e));
@@ -227,6 +239,8 @@ export function createCallVoice(
         // Already stopped.
       }
     },
+
+    continuousListening: Platform.OS === 'android',
 
     stopListening() {
       dropListeners();

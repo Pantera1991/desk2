@@ -867,10 +867,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setTree(false);
     setStack((s) => [...s.filter((x) => x.k !== 'call'), { k: 'call' }]);
   }, []);
-  openCall.current = () => { showCall(); live.open(); };
+  openCall.current = () => { setSpeaker(true); showCall(); live.open(); };
   const { phase } = live.state;
   const ringId = phase === 'ringing' ? live.state.ring?.id ?? null : null;
   const calling = top?.k === 'call';
+  useEffect(() => {
+    if (!ringId) return;
+    // Answered incoming calls behave like a regular phone call (earpiece / headset by default).
+    setSpeaker(false);
+  }, [ringId]);
   useEffect(() => { if (ringId && approvals.active && !calling) showCall(); }, [approvals.active, calling, ringId, showCall]);
   // An ended call stays when there is something to read or to do about it; else its screen closes by itself.
   const nothingLeft = phase === 'ended' && !live.state.lines.length && !live.state.failure && !live.state.error;
