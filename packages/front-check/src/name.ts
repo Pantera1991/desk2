@@ -1,5 +1,6 @@
 // What an element is called: for a screen reader, and for a sentence in the report.
 import { isTyped, type PageNode } from "./page";
+import { short } from "./say";
 
 /** A name borrowed from other elements; what somebody has written in one of them is not a name. */
 const byId = (el: Element, ids: string) =>
@@ -67,6 +68,5 @@ export function wordsOf(node: PageNode): string {
     const el = field.el;
     text = named(el) || (el.localName === "input" || el.localName === "textarea" || el.localName === "select" ? nameOf(el) : (el.getAttribute("aria-placeholder") ?? ""));
   } else text = node.text || nameOf(node.el);
-  text = text.replace(/\s+/g, " ").trim();
-  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+  return short(text);
 }

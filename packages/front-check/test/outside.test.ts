@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { acrossViews, fromError, fromRequest, steady } from "../src/outside";
+import { acrossViews, fromDeadClick, fromError, fromRequest, steady } from "../src/outside";
 import type { Report } from "../src/types";
 
 describe("errors of scripts", () => {
@@ -36,6 +36,39 @@ describe("failed requests", () => {
 
   test("no answer at all is a problem", () => {
     expect(fromRequest({ url: "https://shop.test/api", error: "net::ERR_CONNECTION_REFUSED" })?.say.en).toContain("no answer");
+  });
+});
+
+describe("clicks that do nothing", () => {
+  const save = { slot: "div.bar>button.save", selector: "div.bar > button.save:nth-of-type(2)", text: "Dodaj do koszyka", rect: { x: 10, y: 20, width: 120, height: 40 } };
+
+  test("says which button it was, in both languages", () => {
+    const problem = fromDeadClick(save);
+    expect(problem).toMatchObject({ kind: "dead-click", severity: "medium", key: "dead-click|div.bar>button.save", rects: [save.rect], element: { selector: save.selector, text: save.text } });
+    expect(problem.say).toEqual({ pl: "Kliknięcie „Dodaj do koszyka” nic nie robi.", en: "Clicking “Dodaj do koszyka” does nothing." });
+  });
+
+  test("something that lies on the button is another defect, and a certain one", () => {
+    const problem = fromDeadClick({ ...save, coveredBy: "div.overlay" });
+    expect(problem).toMatchObject({ severity: "high", key: "dead-click|covered|div.bar>button.save", numbers: { cover: "div.overlay" } });
+    expect(problem.say.pl).toBe("Kliknięcie „Dodaj do koszyka” nic nie robi, bo leży na nim coś innego (div.overlay).");
+    expect(problem.say.en).toBe("Clicking “Dodaj do koszyka” does nothing, because something else lies on it (div.overlay).");
+  });
+
+  test("another language, place and row keep the key; another button has its own", () => {
+    const row = (n: number, text: string) => fromDeadClick({ selector: `ul > li:nth-of-type(${n}) > button`, text, rect: { x: n, y: n, width: 9, height: 9 } }).key;
+    expect(row(3, "Remove")).toBe(row(12, "Usuń"));
+    expect(fromDeadClick({ ...save, slot: "div.bar>button.remove" }).key).not.toBe(fromDeadClick(save).key);
+  });
+
+  test("a button without a name still gets a whole sentence", () => {
+    const problem = fromDeadClick({ selector: "button.x" });
+    expect(problem).toMatchObject({ rects: [], element: { selector: "button.x", text: "" } });
+    expect(problem.say).toEqual({ pl: "Kliknięcie w ten element nic nie robi.", en: "Clicking this element does nothing." });
+  });
+
+  test("a long label is shortened like everywhere else", () => {
+    expect(fromDeadClick({ selector: "a", text: `Read\n  ${"more ".repeat(40)}` }).element!.text).toMatch(/^Read more .{40,50}…$/);
   });
 });
 

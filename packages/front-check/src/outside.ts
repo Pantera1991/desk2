@@ -1,7 +1,7 @@
-// What only the one who drives the page can see: errors of its scripts and failed requests.
+// What only the one who drives the page can see: errors of its scripts, failed requests and clicks that do nothing.
 // These functions do not touch the page, so they work in Node, in a webview and next to CDP.
-import { say } from "./say";
-import type { Problem, Report } from "./types";
+import { say, short } from "./say";
+import type { Problem, Rect, Report } from "./types";
 
 const nobody = { text: "", what: "element" } as const;
 
@@ -36,6 +36,26 @@ export function fromRequest(request: { url: string; method?: string; status?: nu
     key: `request-failed|${method}|${pattern(address)}|${status}`,
     rects: [], element: null, numbers,
     say: say("request-failed", undefined, numbers, nobody),
+  };
+}
+
+/**
+ * The driver clicked a control and nothing happened. `coveredBy` names what lies on it and takes the click.
+ * `slot` is what the driver knows this control by on every view; numbers in it do not count, so all rows of a list are one.
+ */
+export function fromDeadClick(click: { selector: string; slot?: string; text?: string; rect?: Rect; coveredBy?: string }): Problem {
+  const variant = click.coveredBy ? "covered" : undefined;
+  const text = short(click.text ?? "");
+  const numbers: Problem["numbers"] = click.coveredBy ? { cover: click.coveredBy } : {};
+  return {
+    kind: "dead-click",
+    // Without a cover it is less certain: the click may have done something that nobody sees.
+    severity: variant ? "high" : "medium",
+    key: ["dead-click", variant, (click.slot ?? click.selector).replace(/\d+/g, "#")].filter(Boolean).join("|"),
+    rects: click.rect ? [click.rect] : [],
+    element: { selector: click.selector, text },
+    numbers,
+    say: say("dead-click", variant, numbers, { text, what: "element" }),
   };
 }
 

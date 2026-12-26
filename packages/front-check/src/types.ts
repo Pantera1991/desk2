@@ -1,3 +1,7 @@
+/**
+ * The same words as FrontKind in packages/protocol/src/front.ts, which decides. Two differences:
+ * "squashed" is not there yet, and "odd-one" is only there, because nothing here looks for it.
+ */
 export type Kind =
   | "page-wide"
   | "text-cut"
@@ -14,7 +18,8 @@ export type Kind =
   | "no-name"
   | "squashed"
   | "js-error"
-  | "request-failed";
+  | "request-failed"
+  | "dead-click";
 
 export type Severity = "high" | "medium" | "low";
 

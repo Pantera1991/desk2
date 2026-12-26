@@ -12,6 +12,12 @@ export interface Named {
   what: "button" | "link" | "field" | "image" | "text" | "element";
 }
 
+/** As much of a text as fits in a sentence. */
+export function short(text: string): string {
+  const plain = text.replace(/\s+/g, " ").trim();
+  return plain.length > 60 ? `${plain.slice(0, 59).trimEnd()}…` : plain;
+}
+
 const NOUN_PL = { button: "Przycisk", link: "Link", field: "Pole", image: "Obrazek", text: "Tekst", element: "Element" };
 const NOUN_EN = { button: "Button", link: "Link", field: "Field", image: "Picture", text: "Text", element: "Element" };
 
@@ -81,6 +87,11 @@ function one(kind: Kind, variant: string | undefined, d: Numbers, n: Named): Sai
       return {
         pl: `Strona nie dostała danych, o które prosiła (${d.address}${d.status ? `, odpowiedź ${d.status}` : ", brak odpowiedzi"}).`,
         en: `The page did not get data it asked for (${d.address}${d.status ? `, answer ${d.status}` : ", no answer"}).`,
+      };
+    case "dead-click":
+      return {
+        pl: `Kliknięcie ${n.text ? `„${n.text}”` : "w ten element"} nic nie robi${variant === "covered" ? `, bo leży na nim coś innego (${d.cover})` : ""}.`,
+        en: `Clicking ${n.text ? `“${n.text}”` : "this element"} does nothing${variant === "covered" ? `, because something else lies on it (${d.cover})` : ""}.`,
       };
   }
 }
