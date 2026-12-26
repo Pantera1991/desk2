@@ -9,6 +9,7 @@ import { ChangesSheet, StepsSheet } from './ChatSheets';
 import { ReportAct } from './Composer';
 import { agentName, changes, folderName, lasted } from './logic';
 import { Markdown, type Pictures } from './Markdown';
+import { MotionEnter, MotionPulse, motionTokens, useChatMotion } from './motion';
 import type { OnDemand } from './pictures';
 import { PictureView, type Seen } from './PictureView';
 import { answerOf } from './reportText';
@@ -54,10 +55,11 @@ function ChatTop({ w, title, bot, busy, onBack, onMenu, onTabs }: { w: Words; ti
 }
 
 /** What the user wrote. A tap shows when. */
-function Mine({ text, time, faded }: { text: string; time?: string; faded?: boolean }) {
+function Mine({ text, time, faded, fresh = false }: { text: string; time?: string; faded?: boolean; fresh?: boolean }) {
   const [open, setOpen] = useState(false);
+  const motion = useChatMotion();
   const said = useMemo(() => apart(text), [text]);
-  return (
+  const bubble = (
     <Pressable accessibilityRole={time ? 'button' : 'text'} accessibilityLabel={[text, open && time].filter(Boolean).join(', ')} disabled={!time} onPress={() => setOpen(!open)} style={[s.mine, faded && { opacity: 0.6 }]}>
       {said.quote ? <View style={s.quoted}><Txt size="sm" color={C.text} numberOfLines={3}>{said.quote}</Txt></View> : null}
       {/* On Android a text that can be selected takes the tap for itself: first the tap, then the selection. */}
@@ -65,6 +67,7 @@ function Mine({ text, time, faded }: { text: string; time?: string; faded?: bool
       {open && time ? <Txt size="xs" style={[NUMBERS, { alignSelf: 'flex-end' }]}>{time}</Txt> : null}
     </Pressable>
   );
+  return fresh && motion ? <MotionEnter active fromY={16} fromScale={0.96} duration={motionTokens().enter}>{bubble}</MotionEnter> : bubble;
 }
 
 /** One quiet line above an answer: who, how many steps and how long. The rest is one tap away. */
@@ -90,14 +93,20 @@ function Quiet({ w, turn, agent, bot, model, busy, onSteps }: { w: Words; turn: 
 }
 
 /** What was written and answered, in the order in which it came. */
-const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, onSteps, onCopy, pictures }: {
-  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; pictures?: Pictures;
+const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = false, onSteps, onCopy, pictures }: {
+  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; fresh?: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; pictures?: Pictures;
 }) {
+  let lastText = -1;
+  if (busy) {
+    for (let i = turn.blocks.length - 1; i >= 0; i--) {
+      if (turn.blocks[i]?.kind === 'text') { lastText = i; break; }
+    }
+  }
   return (
     <>
-      {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} /> : null}
+      {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} fresh={fresh} /> : null}
       {turn.blocks.length || turn.files.length ? <Quiet w={w} turn={turn} agent={turn.by ? '' : agent} bot={turn.by ? undefined : bot} model={model} busy={busy} onSteps={() => onSteps(turn)} /> : null}
-      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} pictures={pictures} /> : b.kind === 'peer' ? (
+      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} pictures={pictures} streaming={busy && i === lastText} /> : b.kind === 'peer' ? (
         <View key={i} style={s.peer}>
           <Txt size="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</Txt>
           <Markdown w={w} text={b.text} onCopy={onCopy} pictures={pictures} />
@@ -108,38 +117,52 @@ const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, onSteps, onC
 });
 
 /** Under an answer: what changed in the files, and what can be done with the answer. */
-function TurnEnd({ w, turn, reported, onReport, onChanges, onCopy, onQuote }: { w: Words; turn: PhoneTurn; reported: boolean; onReport: () => void; onChanges: () => void; onCopy: OnCopy; onQuote: (text: string) => void }) {
+function TurnEnd({ w, turn, reported, fresh = false, onReport, onChanges, onCopy, onQuote }: { w: Words; turn: PhoneTurn; reported: boolean; fresh?: boolean; onReport: () => void; onChanges: () => void; onCopy: OnCopy; onQuote: (text: string) => void }) {
+  const motion = useChatMotion();
+  const animate = fresh && motion;
+  const tokens = motionTokens();
   const sum = changes(turn.files);
   const said = answerOf(turn);
   return (
     <>
       {sum ? (
-        <Kard
-          d={ICON.check} tone="done" title={w.conv.changed(sum.count)} footer={<Act kind="main" label={w.conv.seeChanges} onPress={onChanges} />}
-          note={(
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
-              <Txt size="sm" muted numberOfLines={2} style={{ flexShrink: 1 }}>{[...new Set(turn.files.map((f) => folderName(f.path)))].join(', ')}</Txt><Plus n={sum.added} /><Minus n={sum.removed} />
-            </View>
-          )}
-        />
+        <MotionEnter active={animate} fromY={10} duration={tokens.enter}>
+          <Kard
+            d={ICON.check} tone="done" title={w.conv.changed(sum.count)} footer={<Act kind="main" label={w.conv.seeChanges} onPress={onChanges} />}
+            note={(
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
+                <Txt size="sm" muted numberOfLines={2} style={{ flexShrink: 1 }}>{[...new Set(turn.files.map((f) => folderName(f.path)))].join(', ')}</Txt><Plus n={sum.added} animate={animate} /><Minus n={sum.removed} animate={animate} />
+              </View>
+            )}
+          />
+        </MotionEnter>
       ) : null}
       {/* An answer that came at once has no time of work, but it can be reported too. */}
       {said && turn.ended > 0 ? (
-        <View style={s.acts}>
-          <CopyAct icon label={w.copy} done={w.copied} text={said} onCopy={onCopy} />
-          <Act kind="text" d={ICON.enter} label={w.conv.quote} onPress={() => onQuote(said)} />
-          <ReportAct w={w} done={reported} onPress={onReport} />
-        </View>
+        <MotionEnter active={animate} fromY={4} duration={tokens.base}>
+          <View style={s.acts}>
+            <CopyAct icon label={w.copy} done={w.copied} text={said} onCopy={onCopy} />
+            <Act kind="text" d={ICON.enter} label={w.conv.quote} onPress={() => onQuote(said)} />
+            <ReportAct w={w} done={reported} onPress={onReport} />
+          </View>
+        </MotionEnter>
       ) : null}
     </>
   );
 }
 
 function PlanRow({ w, text, status }: { w: Words; text: string; status: 'pending' | 'running' | 'done' | 'failed' }) {
+  const motion = useChatMotion();
+  const prevStatusRef = useRef(status);
+  const justDone = prevStatusRef.current === 'running' && status === 'done';
+  prevStatusRef.current = status;
   const on = status === 'running';
+  const mark = on
+    ? <Spinner size={20} color={C.accent} />
+    : <Icon d={status === 'done' ? ICON.check : status === 'failed' ? ICON.close : ICON.clock} color={status === 'done' ? C.done : status === 'failed' ? C.minusText : C.muted} />;
   return (
     <View accessible accessibilityLabel={`${text}, ${w.conv.planStates[status]}`} style={{ flexDirection: 'row', gap: 12 }}>
-      {on ? <Spinner size={20} color={C.accent} /> : <Icon d={status === 'done' ? ICON.check : status === 'failed' ? ICON.close : ICON.clock} color={status === 'done' ? C.done : status === 'failed' ? C.minusText : C.muted} />}
+      {justDone && motion ? <MotionEnter active fromY={0} fromScale={0.75} duration={motionTokens().base}>{mark}</MotionEnter> : mark}
       <Txt size="sm" muted={!on} strong={on} style={{ flex: 1 }}>{text}</Txt>
     </View>
   );
@@ -152,7 +175,9 @@ const BARS = 12;
  * What the agent does now and since when. It never hides while a message is being written, so the work can always be stopped.
  * With a plan a tap shows its steps and the sub-agents; without one, what has been done so far.
  */
-function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: PhoneTurn; now: number; typing: boolean; onSteps: () => void; onStop?: () => void }) {
+function Work({ w, turn, now, typing, fresh = false, onSteps, onStop }: { w: Words; turn?: PhoneTurn; now: number; typing: boolean; fresh?: boolean; onSteps: () => void; onStop?: () => void }) {
+  const motion = useChatMotion();
+  const tokens = motionTokens();
   const { width, height, fontScale } = useWindowDimensions();
   const [wanted, setWanted] = useState(false);
   // Very large letters on a small phone: "Stop" goes under the text, so the text is not cut.
@@ -171,6 +196,7 @@ function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: Phon
     setWanted(!open);
   };
   return (
+    <MotionEnter active={fresh && motion} fromY={10} duration={tokens.enter}>
     <View style={s.work}>
       <View style={[s.workTop, under && { flexDirection: 'column', alignItems: 'flex-start' }]}>
         <Pressable
@@ -179,7 +205,7 @@ function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: Phon
         >
           <Spinner size={24} color={C.accent} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Txt strong one>{title}</Txt>
+            <MotionPulse active={motion}><Txt strong one>{title}</Txt></MotionPulse>
             {note ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <Txt size="sm" muted one style={[NUMBERS, { flexShrink: 1 }]}>{note}</Txt>
@@ -196,13 +222,16 @@ function Work({ w, turn, now, typing, onSteps, onStop }: { w: Words; turn?: Phon
         </View>
       )}
       {open ? (
-        <ScrollView nestedScrollEnabled style={{ maxHeight: Math.min(264, height * 0.33), flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 4, paddingBottom: 4 }}>
-          {plan.map((p, i) => <PlanRow key={i} w={w} text={p.text} status={p.status} />)}
-          {helpers.length ? <Txt size="xs" muted accessibilityRole="header" style={{ marginTop: plan.length ? 8 : 0 }}>{w.conv.helpers}</Txt> : null}
-          {helpers.map((h) => <PlanRow key={h.id} w={w} text={h.task || h.name} status={h.status} />)}
-        </ScrollView>
+        <MotionEnter active={motion} fromY={-4} duration={tokens.base}>
+          <ScrollView nestedScrollEnabled style={{ maxHeight: Math.min(264, height * 0.33), flexGrow: 0 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 4, paddingBottom: 4 }}>
+            {plan.map((p, i) => <PlanRow key={i} w={w} text={p.text} status={p.status} />)}
+            {helpers.length ? <Txt size="xs" muted accessibilityRole="header" style={{ marginTop: plan.length ? 8 : 0 }}>{w.conv.helpers}</Txt> : null}
+            {helpers.map((h) => <PlanRow key={h.id} w={w} text={h.task || h.name} status={h.status} />)}
+          </ScrollView>
+        </MotionEnter>
       ) : null}
     </View>
+    </MotionEnter>
   );
 }
 
@@ -263,8 +292,22 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   onStop?: () => void; onRetry: () => void; onModel?: () => void;
   onBack: () => void; onMenu?: () => void; onTabs: () => void;
 }) {
+  const motion = useChatMotion();
+  const tokens = motionTokens();
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
+  const mountedRef = useRef(false);
+  useEffect(() => { mountedRef.current = true; }, []);
+  // Snapshot what was already in this conversation on mount so opening an old thread never replays entrances.
+  const seenRef = useRef<{ turns: Set<number>; traces: Set<number>; waiting: number; busy: boolean } | null>(null);
+  if (!seenRef.current) {
+    seenRef.current = {
+      turns: new Set(chat.turns.map((t) => t.started)),
+      traces: new Set(chat.traces.map((t) => t.at)),
+      waiting: chat.waiting.length,
+      busy: chat.busy,
+    };
+  }
   const [away, setAway] = useState(false);
   const [all, setAll] = useState(false);
   /** Of the turn that began then: it still changes while the sheet is open. */
@@ -282,7 +325,7 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const turns = all ? chat.turns : chat.turns.slice(-8);
   const last = turns[turns.length - 1] as PhoneTurn | undefined;
   const opened = sheet ? chat.turns.find((t) => t.started === sheet.started) : undefined;
-  const toEnd = () => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); };
+  const toEnd = () => { if (atEnd.current) list.current?.scrollToEnd({ animated: mountedRef.current && motion }); };
   const none = !chat.turns.length && !chat.waiting.length;
   const working = chat.busy && !ask;
   const current = chat.waiting.length ? undefined : last;
@@ -317,26 +360,33 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
               const end = turn === last;
               const model = end ? chat.model : '';
               const busy = chat.busy && end && !chat.waiting.length;
+              const freshTurn = !seenRef.current!.turns.has(turn.started);
               return (
                 <View key={`${turn.started}:${chat.turns.length - turns.length + i}`} style={{ gap: 16 }}>
                   {i === later ? run?.card : null}
-                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} onSteps={steps} onCopy={copy} pictures={pictures} />
+                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} fresh={freshTurn} onSteps={steps} onCopy={copy} pictures={pictures} />
                   {tracesOf(chat.traces, turns, i).map((t) => (
-                    <View key={t.at} style={{ flexDirection: 'row', gap: 8 }}>
-                      <Icon d={t.allow ? ICON.check : ICON.close} color={C.muted} />
-                      <Txt size="sm" muted numberOfLines={2} style={[NUMBERS, { flex: 1 }]}>{(t.allow ? w.conv.allowedAt : w.conv.rejectedAt)(clock(t.at), t.what)}</Txt>
-                    </View>
+                    <MotionEnter key={t.at} active={motion && !seenRef.current!.traces.has(t.at)} fromY={4} duration={tokens.base}>
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        <Icon d={t.allow ? ICON.check : ICON.close} color={C.muted} />
+                        <Txt size="sm" muted numberOfLines={2} style={[NUMBERS, { flex: 1 }]}>{(t.allow ? w.conv.allowedAt : w.conv.rejectedAt)(clock(t.at), t.what)}</Txt>
+                      </View>
+                    </MotionEnter>
                   ))}
                   {end ? made : null}
-                  {busy ? null : <TurnEnd w={w} turn={turn} reported={reported(turn.started)} onReport={() => onReport(turn, model)} onChanges={() => setSheet({ k: 'changes', started: turn.started })} onCopy={copy} onQuote={onQuote} />}
+                  {busy ? null : <TurnEnd w={w} turn={turn} reported={reported(turn.started)} fresh={freshTurn || (end && seenRef.current!.busy)} onReport={() => onReport(turn, model)} onChanges={() => setSheet({ k: 'changes', started: turn.started })} onCopy={copy} onQuote={onQuote} />}
                 </View>
               );
             })}
             {later === -1 ? run?.card : null}
-            {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} />)}
+            {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} fresh={i >= seenRef.current!.waiting} />)}
             {chat.error && !chat.limit ? <Txt selectable size="sm" color={C.minusText}>{chat.error}</Txt> : null}
           </ScrollView>
-          {away ? <View style={s.toEnd}><Tap tone d={ICON.down} label={w.conv.toEnd} onPress={() => { atEnd.current = true; setAway(false); list.current?.scrollToEnd({ animated: true }); }} /></View> : null}
+          {away ? (
+            <MotionEnter active={motion} fromY={10} duration={tokens.base} style={s.toEnd}>
+              <Tap tone d={ICON.down} label={w.conv.toEnd} onPress={() => { atEnd.current = true; setAway(false); list.current?.scrollToEnd({ animated: motion }); }} />
+            </MotionEnter>
+          ) : null}
         </View>
         <View style={s.dock}>
           <Fade up height={24} style={{ bottom: '100%' }} />
@@ -345,8 +395,12 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
             <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.cards} contentContainerStyle={{ gap: 8 }}>
               {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
               {!ask && terminalHint ? <Kard d={ICON.terminal} tone="waiting" title={w.isWaiting} note={w.waitsInTerminal} footer={<Act kind="main" label={w.showTerminal} onPress={onTerminal} />} /> : null}
-              {working ? <Work w={w} turn={current} now={now} typing={typing} onSteps={() => { if (current) steps(current); }} onStop={onStop} /> : null}
-              {chat.limit && !working && !ask ? <LimitCard w={w} locale={locale} now={now} limit={chat.limit} onRetry={onRetry} onModel={onModel} /> : null}
+              {working ? <Work w={w} turn={current} now={now} typing={typing} fresh={!seenRef.current!.busy} onSteps={() => { if (current) steps(current); }} onStop={onStop} /> : null}
+              {chat.limit && !working && !ask ? (
+                <MotionEnter active={motion} fromY={10} duration={tokens.enter}>
+                  <LimitCard w={w} locale={locale} now={now} limit={chat.limit} onRetry={onRetry} onModel={onModel} />
+                </MotionEnter>
+              ) : null}
               {queue}
             </ScrollView>
           ) : null}

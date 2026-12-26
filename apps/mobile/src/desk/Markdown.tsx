@@ -1,10 +1,11 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { FONTS } from '../theme';
 import { blocks, isWeb, spans, type Block, type Span } from './blocks';
 import { CopyAct, NUMBERS, Txt } from './chatKit';
 import { languageName, tokens, type Ink } from './highlight';
 import { folderName } from './logic';
+import { MotionEnter, motionTokens, useChatMotion } from './motion';
 import { asImage } from './pictures';
 import { C, Icon, ICON, Spinner, STRONG, themed } from './ui';
 import type { Words } from './words';
@@ -38,13 +39,19 @@ function above(part: Block, before: Block | undefined): number {
 /** Pictures from the computer: `read` answers base64 of a JPEG, `onOpen` shows one on the whole screen. */
 export interface Pictures { read: (path: string) => Promise<string>; onOpen: (picture: { jpeg: string; name: string }) => void }
 
-export const Markdown = memo(function Markdown({ w, text, onCopy, pictures }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures }) {
+export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, streaming = false }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures; streaming?: boolean }) {
   const parts = useMemo(() => blocks(text), [text]);
+  const motion = useChatMotion();
+  const initialCountRef = useRef<number | null>(null);
+  if (initialCountRef.current === null) initialCountRef.current = parts.length;
+  const activeStream = streaming && motion;
+  const dur = motionTokens().fast;
   return (
     <View>
-      {parts.map((b, i) => (
-        <View key={i} style={{ marginTop: above(b, parts[i - 1]) }}>
-          {b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
+      {parts.map((b, i) => {
+        const fresh = activeStream && i >= initialCountRef.current!;
+        const inner = (
+          b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
             : b.kind === 'table' ? <Table rows={b.rows} />
               : b.kind === 'image' ? <Picture w={w} alt={b.alt} src={b.src} pictures={pictures} />
                 : b.kind === 'quote' ? <View style={s.quote}><Txt selectable muted><Inline text={b.text} /></Txt></View>
@@ -54,9 +61,14 @@ export const Markdown = memo(function Markdown({ w, text, onCopy, pictures }: { 
                       <Txt selectable style={{ flex: 1 }}><Inline text={b.text} /></Txt>
                     </View>
                   ) : b.kind === 'head' ? <Txt selectable strong size={b.level < 3 ? 'xl' : b.level === 3 ? 'lg' : 'md'} accessibilityRole="header"><Inline text={b.text} /></Txt>
-                    : <Txt selectable><Inline text={b.text} /></Txt>}
-        </View>
-      ))}
+                    : <Txt selectable><Inline text={b.text} /></Txt>
+        );
+        return (
+          <View key={i} style={{ marginTop: above(b, parts[i - 1]) }}>
+            {fresh ? <MotionEnter active fromY={0} duration={dur}>{inner}</MotionEnter> : inner}
+          </View>
+        );
+      })}
     </View>
   );
 });

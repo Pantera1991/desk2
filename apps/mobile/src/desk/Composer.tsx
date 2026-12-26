@@ -3,6 +3,7 @@ import type { PhoneQueued } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { Act, CopyAct, NARROW, Tap, TOUCH, Txt } from './chatKit';
 import { Markdown } from './Markdown';
+import { MotionEnter, motionTokens, useChatMotion } from './motion';
 import { C, Icon, ICON, MEDIUM, Spinner, STRONG, themed } from './ui';
 import type { Words } from './words';
 
@@ -93,10 +94,12 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
 export function QueueRow({ w, item, busy, reported, onReport, onOpen, onRemove, onCopy }: {
   w: Words; item: PhoneQueued; busy: boolean; reported: boolean; onReport: () => void; onOpen: () => void; onRemove: () => void; onCopy: (text: string) => Promise<boolean>;
 }) {
+  const motion = useChatMotion();
   const { height } = useWindowDimensions();
   const beside = item.state === 'running' ? w.besideAnswering : item.state === 'failed' ? w.besideFailed : '';
   const moment = beside || w.queue[item.mode];
   return (
+    <MotionEnter active={motion} fromY={8} duration={motionTokens().base}>
     <View style={s.queued}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <Pressable accessibilityRole="button" accessibilityLabel={`${item.text}, ${moment}`} disabled={busy || !!item.state} onPress={onOpen} style={s.queuedText}>
@@ -119,6 +122,7 @@ export function QueueRow({ w, item, busy, reported, onReport, onOpen, onRemove, 
         </>
       ) : null}
     </View>
+    </MotionEnter>
   );
 }
 
