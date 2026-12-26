@@ -823,6 +823,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         ? createElement(AnswerParts, {
             chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view: this.props.view ?? "normal", root: thread.meta.cwd, running, noText: sameAsError,
             at: running ? undefined : t.endedAt ?? t.seen ?? t.at,
+            stale: !last,
           })
         : null,
       copy: () => void this.props.actions.copy?.(copyText).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
