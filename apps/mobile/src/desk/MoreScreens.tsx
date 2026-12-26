@@ -74,7 +74,7 @@ export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; it
   );
 }
 
-export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, onAllowNotices, callReadiness, ntfy, computer, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
+export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, noticesNote, onNotices, onAllowNotices, callReadiness, ntfy, computer, androidPackage, onRemote, noticeOptions, onUpdate, onPolicy, onBack }: {
   w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; look: LookId; onTheme: () => void; notices: boolean; noticesNote?: string; onNotices: () => void;
   /** The phone blocks them: the way to its settings. */
   onAllowNotices?: () => void;
@@ -83,7 +83,7 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, no
   /** Instead of looking for a newer version. */
   onUpdate?: () => void; onPolicy: () => void;
   /** Null when notifications come from Apple: a second way would only confuse. */
-  ntfy: ReturnType<typeof useNtfy> | null; computer: string; onRemote: () => void;
+  ntfy: ReturnType<typeof useNtfy> | null; computer: string; androidPackage?: string | null; onRemote: () => void;
   /** What the phone is told about, one switch each. */
   noticeOptions?: ReactNode; onBack: () => void;
 }) {
@@ -105,7 +105,7 @@ export function SettingsScreen({ w, locale, onLocale, look, onTheme, notices, no
         {noticeOptions}
         {ntfy ? <View style={{ paddingTop: 10, paddingHorizontal: 16 }}><NtfySettings locale={locale} ntfy={ntfy} /></View> : null}
         <Group name={w.remote}><Row d={ICON.laptop} title={w.connectedComputer} note={computer} onPress={onRemote} /></Group>
-        <Group plain name={w.updates}><UpdateRow w={w} onPress={onUpdate} /></Group>
+        <UpdateRow w={w} group={w.updates} androidPackage={androidPackage} onPress={onUpdate} />
         <Group name={w.privacy}><Row d={ICON.shield} title={w.policy} note={w.policyNote} onPress={onPolicy} right={<Icon d={ICON.external} size={16} color={C.subtle} />} /></Group>
       </Scroll>
     </Page>

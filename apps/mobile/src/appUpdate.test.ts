@@ -14,10 +14,17 @@ describe('updates of the phone app', () => {
     // Without the mark from the build script: a file on Android, TestFlight on the iPhone.
     expect([channelOf(undefined, 'android'), channelOf(undefined, 'ios')]).toEqual(['apk', 'testflight']);
     expect(channelOf('play', 'ios')).toBe('testflight');
+    // The development app never uses store or release-APK update channels, even if built without the dev mark.
+    expect(channelOf('dev', 'android')).toBe('dev');
+    expect(channelOf('dev', 'ios')).toBe('dev');
+    expect(channelOf('play', 'android', 'app.desk2.mobile.dev')).toBe('dev');
+    expect(channelOf(undefined, 'android', 'app.desk2.mobile.dev')).toBe('dev');
+    expect(channelOf('play', 'android', 'app.desk2.mobile')).toBe('play');
   });
 
   it('opens the store app first and a web page when it is missing', () => {
     expect(storeLinks('play')).toEqual(['market://details?id=app.desk2.mobile', 'https://play.google.com/store/apps/details?id=app.desk2.mobile']);
+    expect(storeLinks('play', 'app.desk2.mobile.dev')).toEqual(['market://details?id=app.desk2.mobile.dev', 'https://play.google.com/store/apps/details?id=app.desk2.mobile.dev']);
     expect(storeLinks('testflight')).toEqual(['itms-beta://', 'https://apps.apple.com/app/testflight/id899247664']);
   });
 
