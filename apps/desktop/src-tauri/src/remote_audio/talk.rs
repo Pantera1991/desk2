@@ -335,7 +335,7 @@ impl Talk {
                 std::thread::spawn(move || talk.run(ask));
             }
             Told::Add => {
-                let added = self.core.bridge().call_add(&self.call_id, text);
+                let added = self.core.call_add(&self.call_id, text);
                 self.told(|turn| match added {
                     Ok(Added::Taken) => turn.join(text),
                     Ok(Added::Restart) => turn.again.push(text.into()),
@@ -424,7 +424,7 @@ impl Talk {
             let follower = scope.spawn(|| self.follow(&ended));
             let mut words = words;
             let reply = loop {
-                match self.core.bridge().call_say(&self.call_id, words) {
+                match self.core.call_say(&self.call_id, words) {
                     Err(why) if (why == "timeout" || why == "collecting") && self.allowed() => {
                         words = "";
                         if why == "collecting" {

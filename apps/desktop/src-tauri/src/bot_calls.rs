@@ -50,6 +50,10 @@ fn line() -> MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub(crate) fn uses_codex(id: &str) -> bool {
+    line().active.get(id).is_some_and(|a| a.caller.agent == "codex")
+}
+
 pub fn is_call(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
@@ -313,6 +317,7 @@ pub fn stop(app: &AppHandle, id: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn bot_call_live(app: AppHandle, id: String) -> bool {
     !app.state::<crate::lock::Lock>().is_locked() && is_live(&id)
+        && (!uses_codex(&id) || crate::call_allows_openai(&app))
 }
 
 /// The window reports what the bot is doing and what it has written so far during the active turn.

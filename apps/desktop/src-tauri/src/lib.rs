@@ -501,6 +501,12 @@ fn resolve_phone_call_agent(
     }
 }
 
+fn call_allows_openai(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<App>() else { return false };
+    let layout = layout::load(&state.layout_path);
+    remote_audio_codex::call_voice_allows_openai(&layout.call_voice, &layout.call_voice_consent)
+}
+
 impl remote::Bridge for AppBridge {
     fn sessions(&self) -> Vec<remote::RemoteSession> {
         build_remote_sessions(&self.app)
@@ -664,6 +670,16 @@ impl remote::Bridge for AppBridge {
         }))
     }
 
+    fn call_agent_is_codex(&self, call_id: &str) -> bool {
+        if bot_calls::is_call(call_id) {
+            return bot_calls::uses_codex(call_id);
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::uses_codex(&self.app, call_id);
+        }
+        self.app.state::<chat::Chats>().info(call_id).is_some_and(|(agent, _, _)| agent == chat::Agent::Codex)
+    }
+
     fn call_say(&self, call_id: &str, text: &str) -> Result<String, String> {
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
@@ -750,6 +766,10 @@ impl remote::Bridge for AppBridge {
         };
         let layout = layout::load(&app.layout_path);
         remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent)
+    }
+
+    fn call_voice_allows_openai(&self) -> bool {
+        call_allows_openai(&self.app)
     }
 
     fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {

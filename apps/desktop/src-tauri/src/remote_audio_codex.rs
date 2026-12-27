@@ -11,7 +11,7 @@
 //! - `codex app-server` runs in an empty temporary directory with `sandbox: "read-only"` and
 //!   `approvalPolicy: "never"`, and every Codex approval `ServerRequest` is unconditionally denied.
 //! - Work/project/bot/session questions (`handoff_request` / `delegation.created`) are routed to
-//!   Desk's configured call agent via `core.bridge().call_say`, while any internal Codex backing
+//!   Desk's configured call agent via `core.call_say`, while any internal Codex backing
 //!   turn is immediately interrupted with `turn/interrupt`.
 
 use crate::remote::{Core, now};
@@ -1700,7 +1700,7 @@ fn spawn_handoff_agent(
             if !alive() {
                 break Err("cancelled".into());
             }
-            let res = core.bridge().call_say(&call_id, &ask);
+            let res = core.call_say(&call_id, &ask);
             match res {
                 Err(e) if (e == "timeout" || e == "collecting") && alive() => {
                     ask = String::new();
@@ -2440,7 +2440,7 @@ where
                 let words = trimmed.to_string();
                 let q = queued.clone();
                 tokio::task::spawn_blocking(move || {
-                    match c.bridge().call_add(&cid, &words) {
+                    match c.call_add(&cid, &words) {
                         Ok(crate::remote::Added::Taken) => {}
                         Ok(crate::remote::Added::Restart)
                         | Ok(crate::remote::Added::Later)
