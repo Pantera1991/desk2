@@ -52,6 +52,7 @@ pub mod drag;
 pub mod dropdown;
 pub mod env;
 pub mod freefall;
+pub mod front;
 pub mod git;
 mod gesture_environment;
 pub mod github;
@@ -4434,6 +4435,7 @@ pub fn run() {
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             proof::setup(app.handle(), &support);
+            front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
@@ -4486,6 +4488,17 @@ pub fn run() {
             proof::proof_confirm,
             proof::proof_run,
             proof::proof_cancel,
+            front::front_detect,
+            front::front_state,
+            front::front_allow,
+            front::front_run,
+            front::front_stop,
+            front::front_keep,
+            front::front_shot,
+            front::front_fix,
+            front::front_fix_start,
+            front::front_prepare_mocks,
+            front::front_set_auto_fix,
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,
@@ -5035,6 +5048,9 @@ pub fn run() {
                 }
                 if let Some(proof) = handle.try_state::<proof::AppProof>() {
                     proof.0.shutdown();
+                }
+                if let Some(front) = handle.try_state::<front::AppFront>() {
+                    front.0.shutdown();
                 }
                 handle
                     .state::<DockerLogs>()

@@ -21,6 +21,34 @@ pub struct SandboxStatus {
     pub detail: String,
 }
 
+/// Probe which OS process sandbox is available on this machine without spawning any process.
+pub fn detect_sandbox_status() -> SandboxStatus {
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/sandbox-exec").is_file() {
+            return SandboxStatus {
+                kind: SandboxKind::MacosSandboxExec,
+                detail: "macOS sandbox-exec (writes limited to copy/tmp, secrets denied, network limited to localhost)".into(),
+            };
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if find_in_path("bwrap").is_some() {
+            return SandboxStatus {
+                kind: SandboxKind::LinuxBwrap,
+                detail: "Linux bubblewrap (bwrap) read-only root, writable copy/tmp, masked user secrets".into(),
+            };
+        }
+    }
+
+    SandboxStatus {
+        kind: SandboxKind::Unsupported,
+        detail: "OS-level sandbox unavailable on this platform (no sandbox-exec or bwrap); running with isolated copy and sanitized env only".into(),
+    }
+}
+
 /// Base directory for temporary copies, Chrome profiles, and sandbox profiles.
 /// `FRONT_CHECK_TMPDIR` when set, for example on another disk, otherwise the one of the system.
 pub fn temp_base_dir() -> PathBuf {
