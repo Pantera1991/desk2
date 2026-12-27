@@ -340,7 +340,7 @@ pub fn persistent_reset(engine: State<Persistent>, chat_id: String) -> Value {
 }
 
 /// Park an active run before closing the chat and dropping its process registration.
-pub fn chat_closed(app: &AppHandle, chat_id: &str) {
+pub fn chat_closed<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str) {
     if let Some(engine) = app.try_state::<Persistent>() {
         engine.forget(chat_id);
     }

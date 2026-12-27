@@ -300,7 +300,7 @@ impl Tiles {
             tile.parent = parent_of(state, &tile.info.slug);
             tile.depth = depth(state, &tile.info.slug);
             tile.born = born(state, &tile.info.slug);
-            if let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug)) {
+            if let Some(id) = chats.try_session_id(&format!("tile:{}", tile.info.slug)) {
                 tile.session_id = Some(id);
             }
             tiles.push(tile);

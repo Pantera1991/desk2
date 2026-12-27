@@ -1331,6 +1331,11 @@ impl App {
     fn tiles(&self, chats: &chat::Chats) -> Vec<tiles::Tile> {
         let mut tiles = self.owners().list(self.terminals(), &self.hooks.state_dir, chats);
         for tile in &mut tiles {
+            if tile.view == tiles::View::Chat && !tile.orphan
+                && let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug))
+            {
+                tile.session_id = Some(id);
+            }
             tile.title = self.said.title(&tile.info.slug);
         }
         tiles
@@ -1996,11 +2001,14 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
         persistent_tools::chat_closed(handle, &id);
     }
     front::on_session_closed(handle, &slug);
-    let mut owners = app.owners();
+    let had_chat_tile = {
+        let mut owners = app.owners();
+        owners.seen.remove(&slug);
+        owners.chats.remove(&slug).is_some()
+    };
     // The chat has an agent of its own beside the terminal. The window closes it too, but only one it knows of.
     let ended = chats.close_tile(&slug);
-    owners.seen.remove(&slug);
-    if owners.chats.remove(&slug).is_some() {
+    if had_chat_tile {
         chats.close(&format!("tile:{slug}"));
     } else if !ended || app.sessions.has(&slug) {
         app.sessions.kill(&slug)?;
@@ -3630,11 +3638,21 @@ async fn review_rerun_workflow(
 
 struct DesktopMcpHost {
     app: AppHandle,
+    approvals_tx: std::sync::mpsc::Sender<Vec<mcp::PendingApproval>>,
 }
 
 impl DesktopMcpHost {
     fn new(app: AppHandle) -> Self {
-        Self { app }
+        let (approvals_tx, approvals_rx) = std::sync::mpsc::channel::<Vec<mcp::PendingApproval>>();
+        let notify_app = app.clone();
+        let _ = std::thread::Builder::new()
+            .name("mcp-approvals".into())
+            .spawn(move || {
+                while let Ok(pending) = approvals_rx.recv() {
+                    owner_events::approvals(&notify_app, &pending);
+                }
+            });
+        Self { app, approvals_tx }
     }
 
     /// The words of Claude, when the limit of the account stopped a session in its terminal before it did anything.
@@ -4220,7 +4238,7 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, &pending);
-        owner_events::approvals(&self.app, &pending);
+        let _ = self.approvals_tx.send(pending);
     }
 
     fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
