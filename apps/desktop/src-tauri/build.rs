@@ -302,6 +302,7 @@ const COMMANDS: &[&str] = &[
     "persistent_resume",
     "persistent_pause",
     "persistent_confirm_finish",
+    "persistent_reject_finish",
     "persistent_stop",
     "persistent_reset",
     "local_worker_get",
