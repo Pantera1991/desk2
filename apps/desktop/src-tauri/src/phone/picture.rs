@@ -64,7 +64,17 @@ fn refused() -> String {
 /// A JPEG in base64. The content says what the file is, not its name; a drawing with scripts (SVG) is none of these.
 fn small(path: &Path, width: u32) -> Result<String, String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let mut reader = ImageReader::open(path).and_then(ImageReader::with_guessed_format).map_err(|_| refused())?;
+    let file = ImageReader::open(path).map_err(|_| refused())?;
+    Ok(STANDARD.encode(shrunk(file, width)?))
+}
+
+/// The same for a picture that is already in memory.
+pub(crate) fn jpeg(bytes: &[u8], width: u32) -> Result<Vec<u8>, String> {
+    shrunk(ImageReader::new(std::io::Cursor::new(bytes)), width)
+}
+
+fn shrunk(from: ImageReader<impl std::io::BufRead + std::io::Seek>, width: u32) -> Result<Vec<u8>, String> {
+    let mut reader = from.with_guessed_format().map_err(|_| refused())?;
     if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif)) {
         return Err(refused());
     }
@@ -85,7 +95,7 @@ fn small(path: &Path, width: u32) -> Result<String, String> {
     }
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82).encode_image(&on_white(picture)).map_err(|_| refused())?;
-    Ok(STANDARD.encode(jpeg))
+    Ok(jpeg)
 }
 
 /// JPEG has no transparency: without a ground the clear parts would come out black.

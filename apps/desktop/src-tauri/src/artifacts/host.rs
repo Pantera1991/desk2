@@ -111,7 +111,7 @@ pub fn setup(app: &AppHandle, support: &Path) {
 }
 
 /// The project whose artifacts a session in `folder` sees. Loose conversations share a folder that is none.
-fn project_of(folder: &Path) -> String {
+pub(crate) fn project_of(folder: &Path) -> String {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
     if real(folder) == real(&crate::env::support_dir().join("rozmowa")) {
         return String::new();
@@ -152,11 +152,11 @@ fn author(here: &[(&str, &str)]) -> Option<Author> {
 }
 
 /// The Kierownik of a session, written down with every version: once the session is closed, nobody knows it any more.
-fn lead_of(app: &AppHandle, tile: Option<&str>) -> Option<String> {
+pub(crate) fn lead_of(app: &AppHandle, tile: Option<&str>) -> Option<String> {
     tiles::parent_of(&app.state::<App>().hooks.state_dir, tile?)
 }
 
-pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
+pub(crate) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     let waits = saved && artifact.kind == Kind::Mockup;
     let mut news = crate::owner_events::News::new(
         format!("mockup:{}:{}", artifact.id, artifact.latest().n), crate::owner_events::What::Mockup, format!("mockup:{}", artifact.id),
@@ -173,7 +173,7 @@ pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     }
 }
 
-pub(super) fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
+pub(crate) fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
     let state = app.try_state::<AppArtifacts>();
     state.map(|s| s.0.clone()).ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into())
 }

@@ -319,6 +319,8 @@ const COMMANDS: &[&str] = &[
     "flow_peek",
     "flow_edit",
     "artifact_list",
+    "picture_view",
+    "picture_save",
     "artifact_decide",
     "artifact_restore",
     "workflow_pause",

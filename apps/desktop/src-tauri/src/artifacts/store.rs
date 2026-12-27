@@ -89,7 +89,7 @@ fn check(draft: &Draft) -> Result<Checked, String> {
 }
 
 /// The picture is what its name says, and does not unpack into something enormous.
-fn check_image(format: Format, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn check_image(format: Format, bytes: &[u8]) -> Result<(), String> {
     use image::ImageFormat as I;
     let expected = match format {
         Format::Png => I::Png,
@@ -152,7 +152,7 @@ impl Store {
             .collect()
     }
 
-    fn file(&self, id: &str, n: u32, format: Format) -> Result<PathBuf, String> {
+    pub(crate) fn file(&self, id: &str, n: u32, format: Format) -> Result<PathBuf, String> {
         if !safe_id(id) {
             return Err(missing(&line(id, 80)));
         }
@@ -415,7 +415,7 @@ fn version(n: u32, at_ms: i64, draft: &Draft, checked: &Checked, restored_from: 
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub fn html(text: &str) -> Draft {

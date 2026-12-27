@@ -150,6 +150,10 @@ pub struct Layout {
     pub chat_ui: bool,
     /// Inline graphic cards (`desk-karta`) in chat view and agent prompt. On by default.
     pub chat_cards: bool,
+    /// Agents may have pictures made by Antigravity or Codex, on the person's own limit. On by default.
+    pub pictures: bool,
+    /// How many of them one conversation may have.
+    pub pictures_per_chat: u32,
     pub launch_modes: std::collections::BTreeMap<String, LaunchMode>,
     pub chat_match_terminal: bool,
     pub chat_contrast: u32,
@@ -422,6 +426,8 @@ impl Default for Layout {
             lenses_off: Vec::new(),
             chat_ui: true,
             chat_cards: true,
+            pictures: true,
+            pictures_per_chat: crate::pictures::DEFAULT_PER_CHAT,
             launch_modes: [("claude".into(), LaunchMode::Chat)].into(),
             chat_match_terminal: false,
             chat_contrast: 100,

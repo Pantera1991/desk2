@@ -33,7 +33,7 @@ pub struct Caller {
 }
 
 impl Caller {
-    fn author(&self) -> Author {
+    pub(crate) fn author(&self) -> Author {
         Author { agent: self.agent.clone(), session: self.session.clone(), tile: self.tile.clone(), lead: self.lead.clone(), via: Via::Tool }
     }
 }
@@ -236,7 +236,7 @@ fn guess(text: &str) -> Format {
 }
 
 /// Only a page, a document or a picture, and only from the folder the session works in.
-fn read_file(folder: &Path, file: &str) -> Result<(Vec<u8>, Format), String> {
+pub(crate) fn read_file(folder: &Path, file: &str) -> Result<(Vec<u8>, Format), String> {
     let format = Path::new(file).extension().and_then(|e| e.to_str()).and_then(Format::of_extension).ok_or_else(|| {
         tr!(
             "Artefaktem może być plik .html, .md, .svg, .png, .jpg, .gif albo .webp.",

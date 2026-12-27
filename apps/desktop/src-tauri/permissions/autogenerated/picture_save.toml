@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-picture-save"
+description = "Enables the picture_save command without any pre-configured scope."
+commands.allow = ["picture_save"]
+
+[[permission]]
+identifier = "deny-picture-save"
+description = "Denies the picture_save command without any pre-configured scope."
+commands.deny = ["picture_save"]

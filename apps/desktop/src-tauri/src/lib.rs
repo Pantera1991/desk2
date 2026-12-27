@@ -90,6 +90,7 @@ pub mod prompt_ai;
 pub mod pty;
 pub mod push_server;
 pub mod phone;
+pub mod pictures;
 mod phone_host;
 mod phone_window;
 pub mod remote;
@@ -3797,6 +3798,14 @@ impl mcp::McpHost for DesktopMcpHost {
         artifacts::host::tool(&self.app, who, tool, args)
     }
 
+    fn pictures_on(&self) -> bool {
+        pictures::host::settings(&self.app).on
+    }
+
+    fn make_picture(&self, who: artifacts::tools::Caller, args: &serde_json::Value, stop: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
+        pictures::host::tool(&self.app, who, args, stop)
+    }
+
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, &pending);
         owner_events::approvals(&self.app, &pending);
@@ -4433,6 +4442,7 @@ pub fn run() {
             evening::watch(app.handle());
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
+            pictures::host::setup(app.handle(), &support);
             proof::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
@@ -4844,6 +4854,8 @@ pub fn run() {
             flow::host::flow_peek,
             flow::host::flow_edit,
             artifacts::host::artifact_list,
+            pictures::host::picture_view,
+            pictures::host::picture_save,
             artifacts::host::artifact_decide,
             artifacts::host::artifact_restore,
             orchestrator::workflow_pause,
