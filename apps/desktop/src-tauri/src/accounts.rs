@@ -646,6 +646,7 @@ pub fn resolve_env(
     agent: &str,
     account: Option<&str>,
 ) -> Result<(Option<String>, Vec<(String, String)>), String> {
+    let account = account.filter(|id| !id.trim().is_empty());
     let all = list(support, home);
     let selected = match account {
         Some(id) => all.iter().find(|a| a.id == id && a.agent == agent),
@@ -1625,6 +1626,21 @@ mod tests {
         assert_eq!(
             format_login_command(&builtin, LoginShell::PowerShell, |_| None),
             "claude auth login"
+        );
+    }
+
+    #[test]
+    fn resolve_env_treats_empty_account_as_none_for_shell() {
+        let t = tempdir().unwrap();
+        let (support, home) = (t.path().join("s"), t.path().join("h"));
+        // Waking a sleeping shell session can pass Some("") from older layouts (M-7).
+        assert_eq!(resolve_env(&support, &home, "shell", Some("")).unwrap(), (None, vec![]));
+        assert_eq!(resolve_env(&support, &home, "shell", Some("   ")).unwrap(), (None, vec![]));
+        assert_eq!(resolve_env(&support, &home, "run", Some("")).unwrap(), (None, vec![]));
+        assert!(resolve_env(&support, &home, "shell", Some("bogus")).is_err());
+        assert_eq!(
+            session_choice(&crate::layout::Layout::default(), "/p", "shell", 0, Some("".into())),
+            None
         );
     }
 

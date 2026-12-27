@@ -649,7 +649,7 @@ export function SessionsView() {
         const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
           live: api.listSessions,
           open: (item) => openProjectSession(item.path, item.agent, {
-            account: item.account ?? undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
+            account: item.account || undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
           }),
           carry: (slug) => kept.carry(slug),
           show: (slug) => { kept.revive(slug); setActiveSlug(slug); },

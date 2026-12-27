@@ -93,7 +93,7 @@ pub fn session_accounts(support: &Path, mut sessions: Vec<SessionInfo>) -> Vec<S
 
 /// Explicit choice, saved tile, saved project, then the agent default in resolve_env.
 pub fn session_choice(layout: &layout::Layout, path: &str, agent: &str, instance: u32, explicit: Option<String>) -> Option<String> {
-    explicit.or_else(|| {
+    explicit.filter(|id| !id.trim().is_empty()).or_else(|| {
         if agent != "claude" { return None; }
         let key = if instance == 0 { path.to_string() } else { format!("claude#{instance}:{path}") };
         layout.tile_accounts.get(&key).or_else(|| layout.project_accounts.get(path)).cloned()
