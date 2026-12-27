@@ -49,9 +49,9 @@ const settle = () => act(async () => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 });
 
-const account = (id: string, agent: Account["agent"]): Account => ({
+const account = (id: string, agent: Account["agent"] | "agy"): Account => ({
   id,
-  agent,
+  agent: agent as Account["agent"],
   name: id,
   dir: `/Users/tester/.${agent}`,
   builtin: true,
