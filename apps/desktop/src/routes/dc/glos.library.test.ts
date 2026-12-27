@@ -6,7 +6,9 @@ import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { getPrefs, readPrefs, setPrefs } from "@/state/prefs";
 
+const system = vi.hoisted(() => ({ linux: false }));
 vi.mock("@/lib/runtime", () => ({ isBrowserPreview: () => false }));
+vi.mock("@/lib/platform", async (original) => ({ ...(await original<object>()), isLinux: () => system.linux }));
 
 import { Component } from "./glos.logic";
 import template from "./glos.tpl.html?raw";
@@ -15,7 +17,7 @@ const GROUP = { A: 0, C: 2, F: 5 };
 const screen = () => new Component({ live: { setMode: vi.fn(), mountPreview: vi.fn(), startTuning: vi.fn() }, gestureMode: { mode: 0, seq: 0 }, camera: "off", toast: vi.fn() }) as any;
 const card = (view: any, group: keyof typeof GROUP, id: string) => { view.setState({ group: GROUP[group] }); return view.renderVals().gestures.find((g: any) => g.id === id); };
 
-beforeEach(() => { localStorage.clear(); setPrefs({ gesturesOff: [], faceUnlock: false }); });
+beforeEach(() => { system.linux = false; localStorage.clear(); setPrefs({ gesturesOff: [], faceUnlock: false }); });
 
 it("turns a gesture off and on for good, and counts it", () => {
   const view = screen();
@@ -37,6 +39,14 @@ it("has one setting for the face unlock, here and in its own card", () => {
   card(view, "F", "F3").toggle();
   expect(getPrefs().faceUnlock).toBe(true);
   expect(view.renderVals().faceOn).toBe(true);
+});
+
+it("has no face unlock to turn on in Linux", () => {
+  system.linux = true;
+  const view = screen();
+  expect(card(view, "F", "F3")).toMatchObject({ on: false, missing: true });
+  card(view, "F", "F3").toggle();
+  expect(getPrefs().faceUnlock).toBe(false);
 });
 
 it("says so when Desk does not know a gesture yet, instead of a switch that pretends", () => {
