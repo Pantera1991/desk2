@@ -8,15 +8,12 @@ export function isMac(platform: string = typeof navigator === "undefined" ? "" :
  */
 export function fmtKey(chord: string, mac: boolean = isMac()): string {
   if (mac) return chord;
-  return chord
-    .split(" · ")
-    .map((part) => part.replace(/⌘⇧/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+Shift+").replace(/⌥/g, "Alt+"))
-    .join(" · ");
+  return fmtHint(chord, false);
 }
 
 /** Replaces every ⌘ in a free-form hint, e.g. the palette footer. */
 export function fmtHint(text: string, mac: boolean = isMac()): string {
-  return mac ? text : text.replace(/⌘⇧/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+Shift+").replace(/⌥/g, "Alt+");
+  return mac ? text : text.replace(/⌘`/g, "Ctrl+`").replace(/⌘⇧T/g, "Ctrl+Shift+Alt+T").replace(/⌘⇧Q/g, "Ctrl+Shift+Backspace").replace(/⌘⇧/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+Shift+").replace(/⌥/g, "Alt+");
 }
 
 /** True when the keyboard event is the Desk modifier: ⌘ on macOS, Ctrl+Shift elsewhere. */

@@ -764,6 +764,7 @@ export class Component extends DCLogic {
       tabs,
       showGestures: s.tab === 0,
       showVoice: s.tab === 1,
+      showMacKeys: this.props.isMac ?? isMac(),
       showCalls: s.tab === 2,
       showLive: s.tab === 3,
       showScreen: false,

@@ -103,7 +103,7 @@ export function GlosView() {
   const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
-      if (lang === "pl") return text;
+      if (lang === "pl" || ["Zwykły Mac", "Mac", "Na tym Macu"].includes(text)) return sharedTr(text);
       const key = GLOS_KEY_OF.get(text);
       return key ? translate(lang, key) : sharedTr(text);
     },

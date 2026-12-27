@@ -5,6 +5,7 @@ import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
+import { isMac } from "@/lib/platform";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
@@ -595,7 +596,7 @@ function ShellInner() {
       ["bots", displayCombo("bots", keys), () => go("boty")],
       ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
-      ["voice", "⌥⌘Space", () => go("glos")],
+      ["voice", isMac() ? "⌥⌘Space" : "", () => go("glos")],
       ["sync", "", () => go("skille")],
       ["pair", "", () => go("zdalnie")],
       ["kawa", displayCombo("coffee", keys), cycleKawa],

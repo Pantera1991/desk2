@@ -335,7 +335,7 @@ export class Component extends DCLogic {
       changeHeight: e => actions.patchLayout({ dropdownHeight: Number(e.target.value) }),
       offset: s.preview ? 0 : -101,
       // --- Skróty ---
-      bindings, fixed: [{ name: this.tr('Sesja w projekcie'), combo: '⌘1–9' }, { name: this.tr('Kopiuj'), combo: '⌘C' }, { name: this.tr('Wklej'), combo: '⌘V' }],
+      bindings, fixed: [{ name: this.tr('Sesja w projekcie'), combo: fmtKey('⌘1–9') }, { name: this.tr('Kopiuj'), combo: isMac() ? '⌘C' : 'Ctrl+C' }, { name: this.tr('Wklej'), combo: isMac() ? '⌘V' : 'Ctrl+V' }],
       // --- Agenci ---
       availableCount: availableNonShell.length,
       hasAvailableAgents: agentRows.length > 0,
@@ -503,7 +503,7 @@ export class Component extends DCLogic {
       },
       // --- Kawa ---
       // --- Aktualizacje ---
-      appName, version, supportDir, tmuxCommand,
+      appName, version, supportDir, tmuxCommand, showTmux: p.persistentSessions === true,
       checking, installing, confirming, available, updateFound: available, upToDate, unavailable,
       canCheck: !installing && !confirming,
       canInstall, needsManualDownload,
