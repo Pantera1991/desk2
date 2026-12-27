@@ -2447,6 +2447,7 @@ fn open_chat<R: tauri::Runtime>(
             {
                 let _ = crate::conversations::history::remember(support, id, &chat_id);
             }
+            crate::agent_calls::chat_event(&app, &chat_id, &event);
             if matches!(event, ChatEvent::TurnStart) {
                 crate::front::on_chat_turn_start(&app, &chat_id);
                 crate::proof::on_chat_turn_start(&app, &chat_id, proof_cwd.as_deref());
@@ -2701,6 +2702,7 @@ pub fn chat_interrupt(handle: AppHandle, chats: State<Chats>, chat_id: String) -
 
 #[tauri::command(async)]
 pub fn chat_answer_permission(
+    handle: AppHandle,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
@@ -2709,11 +2711,14 @@ pub fn chat_answer_permission(
     always: bool,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::answer(&chats.get(&chat_id)?, &request_id, allow, always)
+    Chat::answer(&chats.get(&chat_id)?, &request_id, allow, always)?;
+    crate::agent_calls::chat_answered(&handle, &chat_id, &request_id);
+    Ok(())
 }
 
 #[tauri::command(async)]
 pub fn chat_answer_question(
+    handle: AppHandle,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
@@ -2722,7 +2727,9 @@ pub fn chat_answer_question(
     passes: Option<BTreeMap<String, Passes>>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers, &passes.unwrap_or_default())
+    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers, &passes.unwrap_or_default())?;
+    crate::agent_calls::chat_answered(&handle, &chat_id, &request_id);
+    Ok(())
 }
 
 /// The person holds an option of a question down. False when no press of the mouse or the keyboard is seen: then the answer

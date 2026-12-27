@@ -7,7 +7,7 @@ export interface CallRules {
   agents: string[]; destination: "mac" | "phone" | "both";
   quiet: boolean; quietStart: number; quietEnd: number;
 }
-export interface CallSession { slug: string; agent: string; path: string }
+export interface CallSession { slug: string; agent: string; path: string; chat?: boolean; /** On the list for the test call. */ name?: string }
 export interface CallHistory {
   id: string; session: CallSession; reason: string; at: number; destination: CallRules["destination"];
   status: string; laterAt: number | null;
@@ -36,7 +36,8 @@ export const agentCalls = {
     if (isTauriRuntime()) await invoke("agent_calls_save", { rules });
     else preview = { ...preview, rules };
   },
-  test: (slug: string): Promise<TestCallResult> => invoke("agent_calls_test", { slug }),
+  /** `chat`: the tile shows its chat, so that is what calls and not the terminal beside it. */
+  test: (slug: string, chat = false): Promise<TestCallResult> => invoke("agent_calls_test", { slug, chat }),
   finish: (id: string, status: "declined" | "later" | "ended"): Promise<void> => invoke("agent_call_finish", { id, status }),
   answer: (id: string): Promise<string> => invoke("agent_call_answer", { id }),
   say: (id: string, text: string, written = false): Promise<string> => invoke("agent_call_say", { id, text, written }),

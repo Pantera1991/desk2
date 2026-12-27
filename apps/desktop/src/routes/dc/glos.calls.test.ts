@@ -1,6 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {Component} from "./glos.logic";
 import {defaultCallRules} from "@/lib/agentCalls";
+import {choiceName} from "@/lib/sessionPrompt";
 
 describe("native Agent dzwoni settings",()=>{
   function make() {
@@ -18,6 +19,12 @@ describe("native Agent dzwoni settings",()=>{
     expect(a.save.mock.calls.map(c=>c[0])).toEqual([{approval:true},{tests:true},{deploy:true},{limit:true},{agents:["custom-agent"]},{destination:"both"},{quiet:true},{approvalMinutes:7},{quietStart:1290},{quietEnd:495}]);
     expect(v.agents.map((a:any)=>a.id)).toEqual(["custom-agent"]);
     expect(v.noCallHistory).toBe(true);
+  });
+  it("tells a chat from a terminal of the same project (L-23)",()=>{
+    const a=make();
+    const named=[true,false].map((chat)=>({slug:chat?"c":"t",agent:"claude",path:"/p/example",name:choiceName({agent:"claude",path:"/p/example",instance:chat?0:1},chat,(s)=>s)}));
+    a.c.props={...a.c.props,callStatus:{...a.c.props.callStatus,sessions:named}};
+    expect(a.vals().callSessions).toEqual([{id:"c",name:"claude · example · Czat"},{id:"t",name:"claude · example · Czat CLI #2"}]);
   });
   it("says what still keeps the phone silent",()=>{
     const a=make();
