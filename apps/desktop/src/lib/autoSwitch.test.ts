@@ -218,3 +218,52 @@ describe("Auto that cannot switch", () => {
     expect(last.role === "agent" && last.error).toContain("Wybierz model ręcznie");
   });
 });
+
+describe("manual account switch in place", () => {
+  const LIMIT_5H = "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)";
+  const OPUS = { agent: "claude" as const, id: "opus", name: "Opus 5.6", efforts: ["low", "high"], effort: "high" };
+
+  it("carries Claude transcript and clears stale limit error on manual account switch of a headless tile chat and Gemini CLI ACP thread", async () => {
+    const starts: { agent: string; model: string | null; effort: string | null; resume: string | null; account?: string }[] = [];
+    const carry = vi.fn(async () => true);
+    const backend: ChatBackend = {
+      start: vi.fn(async (_id, agent, _cwd, model, effort, _perm, resume, extra) => {
+        starts.push({ agent, model, effort, resume, account: extra?.account });
+        return undefined;
+      }),
+      send: vi.fn(async () => {}),
+      interrupt: vi.fn(async () => {}),
+      answer: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      carry,
+    };
+    const store = new ChatStore(backend, () => 2_000_000);
+    const id = "seschat:kto-zjada-limit";
+    store.create({ id, tile: "kto-zjada-limit", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+    await store.send(id, "Sprawdź zużycie");
+    for (const e of [
+      { type: "turn_start" },
+      { type: "error", message: LIMIT_5H },
+      { type: "turn_end", sessionId: "sess-kto", interrupted: false },
+    ]) store.handleEvent({ chatId: id, ...e } as ChatEvent);
+    store.flush();
+    expect(store.get(id)!.chat.error).toBe(LIMIT_5H);
+
+    // Manual account-only switch keeps model, effort, turns, clears stale limit error, and carries Claude transcript.
+    expect(store.configure(id, { account: "claude-firma2" })).toBe(true);
+    expect(store.get(id)!.meta).toMatchObject({ account: "claude-firma2", selectedModel: OPUS });
+    expect(store.get(id)!.chat.error).toBeNull();
+    expect(store.get(id)!.chat.turns).toHaveLength(2);
+    await store.send(id, "Kontynuuj");
+    expect(carry).toHaveBeenCalledWith("/p", "claude-default", "claude-firma2", "sess-kto");
+    expect(starts.at(-1)).toMatchObject({ agent: "claude", model: "opus", effort: "high", resume: "sess-kto", account: "claude-firma2" });
+
+    // Gemini CLI ACP thread also accepts manual account change without rejecting ACP keys.
+    const gemId = store.create({
+      id: "gem-1", tile: "gem", tileAgent: "gemini", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask",
+      account: "gemini-default", selectedModel: { agent: "gemini", program: "gemini", id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", efforts: [], effort: null },
+    });
+    expect(store.configure(gemId, { account: "gemini-firma2" })).toBe(true);
+    expect(store.get(gemId)!.meta.account).toBe("gemini-firma2");
+  });
+});

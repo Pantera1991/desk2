@@ -179,7 +179,9 @@ const LIMIT_ERROR_PATTERNS = [
 export function isLimitErrorMessage(msg: string | null | undefined): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
-  return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p));
+  if (lower.includes("not your usage limit")) return false;
+  if (lower.includes("hit your") && lower.includes("limit")) return true;
+  return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p)) || lower.includes("session limit");
 }
 
 /** What a person can change in a conversation. */
@@ -998,7 +1000,7 @@ export class ChatStore {
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner, options?: { carryOver?: boolean; moveFrom?: { from: string | undefined } }) {
     if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
-    const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.tile && !meta.autoModel
+    const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.autoModel
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
     if (!moved && owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
@@ -1083,7 +1085,7 @@ export class ChatStore {
     if (["selectedModel", "modelIdx", "acpModel", "account", "autoModel"].some((k) => k in p)) this.leftPlaces.delete(id);
     const acp = isAcp(t.meta.tileAgent);
     const agy = t.meta.selectedModel?.program === "agy" || p.selectedModel?.program === "agy";
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && key !== "fastMode" && key !== "ultracode" && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && key !== "fastMode" && key !== "ultracode" && !(key === "account" && !agy) && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
@@ -1217,9 +1219,8 @@ export class ChatStore {
     const sameAgent = nextM.agent === prevM.agent && sameProgram && meta.cwd === t.meta.cwd;
     const sameIdentity = sameAgent && meta.account === t.meta.account;
     const freshProcess = ChatStore.fresh(t.meta) || ChatStore.fresh(meta);
-    // Only Claude keeps a conversation in a file that another account of it can continue. A tile has the account of its
-    // session, which is changed there.
-    const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && nextM.agent === "claude"
+    // Only Claude keeps a conversation in a file that another account of it can continue.
+    const moves = sameAgent && !sameIdentity && !meta.mirror && !meta.autoModel && nextM.agent === "claude"
       && !freshProcess && !!t.chat.sessionId;
     const canResume = (sameIdentity || moves) && !freshProcess && !!t.chat.sessionId;
     if (moves) {
@@ -1245,7 +1246,15 @@ export class ChatStore {
         this.carryOver.delete(id);
       }
     }
-    const chat = { ...t.chat, sessionId: canResume ? t.chat.sessionId : null };
+    const accountChanged = p.account !== undefined && meta.account !== t.meta.account;
+    if (accountChanged) meta.apiFallback = null;
+    const clearLimitErr = accountChanged && isLimitErrorMessage(t.chat.error);
+    const chat = {
+      ...t.chat,
+      sessionId: canResume ? t.chat.sessionId : null,
+      ...(accountChanged ? { claudeQuota: null } : {}),
+      ...(clearLimitErr ? { error: null } : {}),
+    };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
       if (!sameIdentity) chat.models = [];

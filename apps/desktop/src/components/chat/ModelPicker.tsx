@@ -226,8 +226,7 @@ export function ModelPicker({
   const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState<string>(agent ?? selected?.agent ?? "claude");
-  const isClaudeActive = !autoActive && (selected ? selected.agent === "claude" : (agent ?? "claude") === "claude");
-  const [stagedClaudeAccount, setStagedClaudeAccount] = useState("");
+  const [stagedAccounts, setStagedAccounts] = useState<Record<string, string>>({});
   const [sortMode, setSortMode] = useState<ModelSortMode>(() => loadModelSortMode());
   const [refreshingBenchmarks, setRefreshingBenchmarks] = useState(false);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
@@ -300,9 +299,9 @@ export function ModelPicker({
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
-  const claudeAccountUsage = useQuery({
-    queryKey: ["accounts-usage", "claude"],
-    queryFn: () => api.accountsUsage(["claude"]),
+  const accountUsageQuery = useQuery({
+    queryKey: ["accounts-usage", "picker"],
+    queryFn: () => api.accountsUsage(["claude", "codex", "gemini"]),
     staleTime: 30_000,
     refetchInterval: 60_000,
     retry: false,
@@ -362,13 +361,21 @@ export function ModelPicker({
     return groupEffortVariants(deduped);
   }, [catalog.data?.models, known, providers, geminiProgram, installedList]);
 
-  const claudeAccounts = useMemo(
-    () => (accountsQuery.data ?? []).filter((a) => a.agent === "claude"),
-    [accountsQuery.data],
+  const effectiveProviderAgent = provider === "gemini" && geminiProgram === "agy" ? "agy" : provider;
+  const activeThreadAgent = selected?.agent ?? agent ?? "claude";
+  const activeThreadProgram = selected?.program ?? (activeThreadAgent === "gemini" ? geminiProgram : undefined);
+  const isProviderActive = effectiveProviderAgent !== "agy"
+    && activeThreadAgent === provider
+    && !(provider === "gemini" && activeThreadProgram === "agy")
+    && (!autoActive || Boolean(selected));
+
+  const providerAccounts = useMemo(
+    () => (effectiveProviderAgent === "agy" ? [] : (accountsQuery.data ?? []).filter((a) => a.agent === effectiveProviderAgent)),
+    [accountsQuery.data, effectiveProviderAgent],
   );
-  const effectiveClaudeAccount = (isClaudeActive ? account : stagedClaudeAccount)
-    || claudeAccounts.find((a) => a.isDefault)?.id
-    || claudeAccounts[0]?.id
+  const effectiveProviderAccount = (isProviderActive ? account : stagedAccounts[provider])
+    || providerAccounts.find((a) => a.isDefault)?.id
+    || providerAccounts[0]?.id
     || "";
 
   const searching = query.trim().length > 0;
@@ -380,8 +387,8 @@ export function ModelPicker({
     effectiveProviderFilter,
     limits.data ?? [],
     { ...(catalog.data?.programs ?? {}), ...(geminiProgram ? { gemini: geminiProgram } : {}) },
-    provider === "claude" ? effectiveClaudeAccount : undefined,
-    claudeAccountUsage.data ?? [],
+    effectiveProviderAgent !== "agy" ? effectiveProviderAccount : undefined,
+    accountUsageQuery.data ?? [],
   );
   const rows = useMemo(
     () => sortCatalogRows(rawRows, sortMode, effort, benchmarks),
@@ -413,7 +420,9 @@ export function ModelPicker({
     if (rows.find((r) => modelChoiceKey(r) === modelChoiceKey(m))?.disabled) return;
     const nextEffort = m.efforts.includes(effort) ? effort : m.efforts.at(-1) ?? null;
     const resolved = { ...resolveVariantModel(m, nextEffort), effort: nextEffort };
-    if (m.agent === "claude" && !isClaudeActive && stagedClaudeAccount) onPick(resolved, stagedClaudeAccount);
+    const staged = m.program === "agy" ? "" : stagedAccounts[m.agent];
+    const sameActive = !autoActive && activeThreadAgent === m.agent && !(m.agent === "gemini" && (activeThreadProgram === "agy") !== (m.program === "agy"));
+    if (!sameActive && staged) onPick(resolved, staged);
     else onPick(resolved);
     onClose();
   };
@@ -508,7 +517,8 @@ export function ModelPicker({
   const selectedKey = selected ? modelChoiceKey(selected) : null;
   const showRail = providers.length > 1;
   const showTopModes = allowAuto || Boolean(onToggleManager);
-  const showClaudeProfiles = !searching && provider === "claude" && claudeAccounts.length > 0 && Boolean(onAccountChange);
+  const showProfiles = !searching && Boolean(onAccountChange) && effectiveProviderAgent !== "agy"
+    && (provider === "claude" ? providerAccounts.length > 0 : providerAccounts.length > 1);
   const showUltracode = Boolean(onToggleUltracode) && (active?.agent === "claude" || provider === "claude" || autoActive);
 
   return (
@@ -620,13 +630,13 @@ export function ModelPicker({
         )}
 
         <div className="model-panel">
-          {showClaudeProfiles && (
-            <div className="model-profile-bar" role="group" aria-label="Profil Claude">
+          {showProfiles && (
+            <div className="model-profile-bar" role="group" aria-label={`Profil ${agentLabel(provider, provider === "gemini" ? geminiProgram : catalog.data?.programs?.[provider])}`}>
               <span className="model-profile-lbl">Profil</span>
               <div className="model-profile-pills">
-                {claudeAccounts.map((acc) => {
-                  const activeProfile = acc.id === effectiveClaudeAccount;
-                  const q = accountQuotaInfo(acc, claudeAccountUsage.data ?? []);
+                {providerAccounts.map((acc) => {
+                  const activeProfile = acc.id === effectiveProviderAccount;
+                  const q = accountQuotaInfo(acc, accountUsageQuery.data ?? []);
                   const statusTitle = q.exhausted
                     ? q.reset ? `Limit wykorzystany · odnowienie ${q.reset}` : "Limit wykorzystany"
                     : q.pct !== null ? `Zużycie: ${q.pct}%` : acc.dir;
@@ -638,8 +648,8 @@ export function ModelPicker({
                       aria-pressed={activeProfile}
                       title={statusTitle}
                       onClick={() => {
-                        if (isClaudeActive) onAccountChange?.(acc.id);
-                        else setStagedClaudeAccount(acc.id);
+                        if (isProviderActive) onAccountChange?.(acc.id);
+                        else setStagedAccounts((prev) => ({ ...prev, [provider]: acc.id }));
                       }}
                     >
                       <span className={`model-profile-dot${q.exhausted ? " is-limit" : ""}`} aria-hidden="true" />

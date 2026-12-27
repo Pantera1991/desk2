@@ -59,7 +59,9 @@ export interface ChatPaneProps {
   availableAgents?: string[];
   /** Agents whose chats the safety brake looks at. */
   brakedAgents?: string[];
+  accounts?: Account[];
   claudeAccounts?: Account[];
+  autoSwitchAccounts?: boolean;
   persistentOpen?: boolean;
   persistentStatus?: PersistentState;
   persistentBar?: ReactNode;
@@ -701,9 +703,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   /** The error of an answer in words, when Desk knows it; the raw words stay under them. */
   private failure(raw: string): { text: string; raw: string } {
+    if (/^(?:Nie udało się automatycznie przełączyć|Desk próbował kolejnych|Auto nie ma teraz|Auto próbowało|Auto nie przełączyło|Limit konta przerwał pracę)/.test(raw.trim())) {
+      return { text: raw, raw: "" };
+    }
     const { kind, minutes } = humanError(raw);
     const said = kind === "silent" ? this.tr("Model nie odpowiedział w {n} min. Wyślij wiadomość jeszcze raz albo wybierz inny model.", { n: minutes })
-      : kind === "limit" ? this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
+      : kind === "limit"
+        ? this.props.autoSwitchAccounts === false
+          ? this.tr("Konto wyczerpało limit. Automatyczne przełączanie jest wyłączone — wybierz inne konto lub model w selektorze albo włącz je w Konta i limity.")
+          : this.tr("Konto wyczerpało limit. Poczekaj na odnowienie albo wybierz inne konto lub model.")
       : kind === "login" ? this.tr("Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.")
       : "";
     return said ? { text: said, raw } : { text: raw, raw: "" };
@@ -1312,9 +1320,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     };
     const folderFixed = !!meta.tile || chat.turns.length > 0;
 
-    const claudeAccounts = this.props.claudeAccounts ?? [];
-    const activeClaudeAcc = model.agent === "claude" && !meta.autoModel && claudeAccounts.length >= 2 && meta.account
-      ? claudeAccounts.find((a) => a.id === meta.account && !a.isDefault)
+    const allAccounts = this.props.accounts ?? this.props.claudeAccounts ?? [];
+    const agentAccounts = effectiveProgram === "agy" ? [] : allAccounts.filter((a) => a.agent === model.agent);
+    const activeProfileAcc = !meta.autoModel && agentAccounts.length >= 2 && meta.account
+      ? agentAccounts.find((a) => a.id === meta.account && !a.isDefault)
       : undefined;
 
     const persistentActive = Boolean(
@@ -1351,8 +1360,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       name: displayName,
       model: displaySub,
       showManagerTag: !!meta.managerMode,
-      profileBadge: activeClaudeAcc?.name ?? "",
-      hasProfileBadge: Boolean(activeClaudeAcc),
+      profileBadge: activeProfileAcc?.name ?? "",
+      hasProfileBadge: Boolean(activeProfileAcc),
       thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
       suggestPlan: () => this.insert(this.tr("Ułóż plan pracy na dziś.") + " "),
       suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
@@ -1500,6 +1509,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               allowAuto: false,
               known: mirrorKnown,
               onClose: () => this.setState({ menu: "" }),
+              onAccountChange: actions.switchSessionAccount
+                ? () => {
+                    this.setState({ menu: "" });
+                    actions.switchSessionAccount!();
+                  }
+                : undefined,
               onPick: (m) => {
                 if (!m) return;
                 const idx = CHAT_MODELS.findIndex((c) => c.agent === "claude" && c.id === m.id);
@@ -1525,13 +1540,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               allowAuto: true,
               onClose: () => this.setState({ menu: "" }),
               onAccountChange: (accountId) => {
-                if (meta.autoModel || model.agent !== "claude") return;
-                // A tile works on the account of its session, which the chat alone cannot change.
-                if (meta.tile && actions.switchSessionAccount) {
-                  this.setState({ menu: "" });
-                  return actions.switchSessionAccount();
-                }
-                void set({ account: accountId }, this.tr("Profil Claude zmieniony"), true);
+                if (effectiveProgram === "agy") return;
+                if (meta.autoModel && !meta.autoDecision) return;
+                void set(
+                  { account: accountId, ...(meta.autoModel ? { autoModel: false } : {}) },
+                  this.tr("Zmieniono konto"),
+                  true,
+                );
               },
               onToggleManager: () => {
                 const next = !meta.managerMode;
@@ -1586,7 +1601,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   ? {
                       selectedModel: m,
                       autoModel: false,
-                      ...(m.agent === "claude" && pickedAccount ? { account: pickedAccount } : {}),
+                      ...(pickedAccount && m.program !== "agy" ? { account: pickedAccount } : {}),
                       ...((!meta.tile && asksOnly(m.agent, m.program)) || (meta.perm === "read" && isGenericAcp(m.agent)) ? { perm: "ask" as ChatPermission } : {}),
                     }
                   : { autoModel: !meta.autoModel },

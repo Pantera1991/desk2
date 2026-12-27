@@ -405,7 +405,9 @@ export function ChatLauncher({
             agent={agent}
             selected={model}
             allowAuto={false}
-            onPick={(m) => {
+            onAccountChange={(id) => setAccount(id)}
+            onPick={(m, pickedAccount) => {
+              if (pickedAccount) setAccount(pickedAccount);
               if (m) setModel(m);
             }}
             onClose={() => setPicker(false)}
