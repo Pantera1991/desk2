@@ -29,4 +29,4 @@ Opis pisze agent, a on zna rozmowę. Desk prosi go, żeby nie wpisywał nazwisk 
 - liczba obrazków każdej rozmowy w `pictures.json` w folderze Deska, usuwana po 30 dniach bez nowego obrazka,
 - własna kopia programu, który rysował: Antigravity trzyma ją w `~/.gemini/antigravity-cli/brain/`, a Codex w `~/.codex/generated_images/`. Desk bierze stamtąd tylko ten jeden plik, nie czyta innych rozmów i niczego tam nie usuwa.
 
-**Jak to wyłączyć:** Ustawienia → Czat → Obrazki. Tam jest też limit na jedną rozmowę (na początku 5). Po wyłączeniu agenci nie widzą tego narzędzia. Gdy Desk jest zablokowany, nie zamawia obrazków.
+**Jak to wyłączyć:** Opcje → Czat i głos → Obrazki. Tam jest też limit na jedną rozmowę (na początku 5). Po wyłączeniu agenci nie widzą tego narzędzia. Gdy Desk jest zablokowany, nie zamawia obrazków.
