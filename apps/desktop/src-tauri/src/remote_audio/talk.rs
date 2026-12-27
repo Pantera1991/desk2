@@ -335,7 +335,7 @@ impl Talk {
         match told {
             Told::Ask(ask) => {
                 let talk = self.clone();
-                std::thread::spawn(move || talk.run(ask));
+                std::thread::spawn(move || talk.run(ask, None));
             }
             Told::Add => {
                 let added = self.core.call_add(&self.call_id, text);
@@ -366,10 +366,32 @@ impl Talk {
         self.changed.notify_all();
     }
 
+    /// The live connection closed while the agent was answering. Register the turn
+    /// before listening for additions and let Reverb read the existing result.
+    pub fn resume(self: &Arc<Self>, pending: crate::remote_audio_codex::PendingHandoff, opening: Option<String>) {
+        let ask = pending.request();
+        self.work.lock().unwrap().turn = Some(Turn { ask: ask.clone(), ..Turn::default() });
+        let talk = self.clone();
+        std::thread::spawn(move || {
+            if let Some(greeting) = opening { talk.greet(&greeting); }
+            talk.run(ask, Some(pending));
+        });
+    }
+
     /// Runs one request to its answer, with everything that is added to it on the way.
-    fn run(&self, mut ask: String) {
+    fn run(&self, mut ask: String, mut pending: Option<crate::remote_audio_codex::PendingHandoff>) {
         let (reply, reading) = loop {
-            let (reply, reading) = self.ask(&ask);
+            let (reply, reading) = if let Some(existing) = pending.take() {
+                let (reply, mut words, restart) = existing.wait();
+                if let Some(turn) = self.work.lock().unwrap().turn.as_mut().filter(|t| !t.stopped) {
+                    let queue = if restart { &mut turn.again } else { &mut turn.later };
+                    words.append(queue);
+                    *queue = words;
+                }
+                (reply, Reading::default())
+            } else {
+                self.ask(&ask)
+            };
             let allowed = self.allowed();
             let mut work = self.changed.wait_while(self.work.lock().unwrap(), |work| work.turn.as_ref().is_some_and(|turn| turn.telling)).unwrap();
             let Some(turn) = work.turn.as_mut().filter(|_| allowed) else {

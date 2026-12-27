@@ -551,18 +551,15 @@ pub async fn serve_stream<R, W>(
     let mut over_desk: Option<f32> = None;
 
     #[cfg(feature = "voice")]
+    let mut recovered = Vec::new();
+    #[cfg(feature = "voice")]
     if !resume.speech.is_empty() {
         // Feed already validated samples straight to VAD without charging the phone twice.
         let mut blocks = resume.speech.make_contiguous().chunks_exact(crate::voice::vad::N);
         for block in &mut blocks {
             if let (_, Some(audio)) = vad.push(block.try_into().unwrap()) {
                 talk.voice.recognizing();
-                if sentences.try_send(talk::Sentence {
-                    audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None,
-                }).is_err() {
-                    talk.voice.recognized();
-                    talk.cannot_hear();
-                }
+                recovered.push(audio);
             }
         }
         pcm_accum.extend_from_slice(blocks.remainder());
@@ -571,9 +568,22 @@ pub async fn serve_stream<R, W>(
     }
 
     // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
-    if let Some(greet) = opening {
+    if let Some(pending) = resume.pending {
+        talk.resume(pending, opening);
+    } else if let Some(greet) = opening {
         let talk = talk.clone();
         tokio::task::spawn_blocking(move || talk.greet(&greet));
+    }
+
+    // Register the existing turn before the first recovered addition can reach the agent.
+    #[cfg(feature = "voice")]
+    for audio in recovered {
+        if sentences.try_send(talk::Sentence {
+            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None,
+        }).is_err() {
+            talk.voice.recognized();
+            talk.cannot_hear();
+        }
     }
 
     'outer: loop {
