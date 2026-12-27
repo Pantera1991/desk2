@@ -370,7 +370,7 @@ impl Engine {
         Some(ring)
     }
     pub fn finish(&mut self, id: &str, status: &str, now: u64) -> bool {
-        if !["answered", "declined", "later", "ended", "undelivered"].contains(&status) {
+        if !["answered", "declined", "later", "ended", "undelivered", "failed"].contains(&status) {
             return false;
         }
         let Some(r) = self.history.iter_mut().find(|r| r.id == id) else {
@@ -941,5 +941,15 @@ mod tests {
         // Neither window may fire again after both resets were seen.
         assert!(e.observe(&session(), Event::Limit { used: 92.0, reset: 2000 }, 300, 600).is_none());
         assert!(e.observe(&session(), Event::Limit { used: 95.0, reset: 9000 }, 300, 600).is_none());
+    }
+
+    #[test]
+    fn failed_dispatch_is_recorded_as_failed_not_ended() {
+        let mut e = engine();
+        let r = e.observe(&session(), Event::Test, 100, 600).unwrap();
+        assert_eq!(r.status, "ringing");
+        assert!(e.finish(&r.id, "failed", 101));
+        assert_eq!(e.history.last().unwrap().status, "failed");
+        assert_ne!(e.history.last().unwrap().status, "ended");
     }
 }

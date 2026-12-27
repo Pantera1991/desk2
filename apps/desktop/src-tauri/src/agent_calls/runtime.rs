@@ -229,6 +229,7 @@ impl PhonePush for IrohPhonePush<'_> {
 }
 fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
     if app.state::<crate::lock::Lock>().is_locked() {
+        let _ = finish(app, &r.id, "failed");
         return Err("Desk jest zablokowany.".into());
     }
     let target = match &r.target {
@@ -240,7 +241,7 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
         None => Err("Sesja poprzedniego połączenia nie jest już dostępna.".into()),
     };
     let target = target.inspect_err(|_| {
-        let _ = finish(app, &r.id, "ended");
+        let _ = finish(app, &r.id, "failed");
     })?;
     let calls = app.state::<Calls>();
     let mut engine = calls.store.engine.lock().unwrap();
@@ -250,7 +251,7 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
         .find(|saved| saved.id == r.id && saved.status == "ringing")
         .ok_or("To połączenie już nie dzwoni.")?;
     ring.target = Some(target);
-    route(
+    let routed = route(
         r,
         |r| {
             let project = std::path::Path::new(&r.session.path)
@@ -267,7 +268,12 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
             }
         },
         &IrohPhonePush(app),
-    )
+    );
+    if routed.is_err() {
+        engine.finish(&r.id, "failed", crate::remote::now());
+        let _ = calls.store.save(&engine);
+    }
+    routed
 }
 #[tauri::command]
 pub async fn agent_calls_test(app: AppHandle, slug: String) -> Result<TestCallResult, String> {

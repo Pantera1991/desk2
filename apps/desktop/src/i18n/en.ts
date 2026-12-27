@@ -53,6 +53,7 @@ export const en: Record<MessageKey, string> = {
   "agentCalls.declined": "Declined",
   "agentCalls.later": "In 5 minutes",
   "agentCalls.ended": "Ended",
+  "agentCalls.failed": "Failed",
   "agentCalls.missed": "Missed",
   "agentCalls.undelivered": "Not delivered to phone",
   "agentCalls.testWaiting": "Test ringing — waiting for the phone to confirm…",

@@ -53,6 +53,7 @@ export const pl = {
   "agentCalls.declined": "Odrzucone",
   "agentCalls.later": "Za 5 minut",
   "agentCalls.ended": "Zakończone",
+  "agentCalls.failed": "Nie udało się",
   "agentCalls.missed": "Nieodebrane",
   "agentCalls.undelivered": "Telefon nie dostał",
   "agentCalls.testWaiting": "Dzwonię na próbę — czekam na potwierdzenie telefonu…",
