@@ -590,12 +590,6 @@ impl Config {
         if let Some(id) = resume.filter(|id| valid_session(id)) {
             cmd.arg(format!("--resume={id}"));
         }
-        if self.permission != Permission::Read
-            && let Some(cards) = self.mcp.cards_prompt
-        {
-            cmd.arg("-c")
-                .arg(format!("developer_instructions={}", json!(cards)));
-        }
         if let Some(effort) = &self.effort {
             cmd.arg(format!("--effort={effort}"));
         }
@@ -2725,6 +2719,8 @@ mod tests {
         with_cards.mcp.cards_prompt = Some(CHAT_CARDS_PROMPT_PL);
         let claude_args = args(&with_cards, None, &[]);
         assert!(claude_args.iter().any(|a| a.contains(ASK_WITH_THE_TOOL) && a.contains("desk-karta")));
+        // For Claude "-c" goes on with the newest conversation of the folder, which may be of another session.
+        assert!(!claude_args.iter().any(|a| a == "-c" || a.starts_with("developer_instructions=")));
         let mut read_cards = config(Agent::Claude, Permission::Read);
         read_cards.mcp.cards_prompt = Some(CHAT_CARDS_PROMPT_PL);
         assert!(!args(&read_cards, None, &[]).iter().any(|a| a.contains("desk-karta")));
