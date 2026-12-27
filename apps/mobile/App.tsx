@@ -472,8 +472,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const asked = Date.now();
     try {
       const before = chats[slug];
-      const read = await act<PhoneChat>({ kind: 'chat', slug, after: before?.rev ?? null, have: before?.revs ?? [] });
-      const next = read.same ? read : joined(read, before) ?? await act<Chat>({ kind: 'chat', slug, after: null, have: [] });
+      const read = await act<PhoneChat>({ kind: 'chat', slug, after: before?.rev ?? null, have: before?.revs ?? [], cards: true });
+      const next = read.same ? read : joined(read, before) ?? await act<Chat>({ kind: 'chat', slug, after: null, have: [], cards: true });
       setChats((all) => {
         if (!next.same) return { ...all, [slug]: next };
         return all[slug] && all[slug].state !== next.state ? { ...all, [slug]: { ...all[slug], state: next.state } } : all;

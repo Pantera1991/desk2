@@ -35,7 +35,9 @@ import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
+import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
 import { ProofCard } from "@/components/ProofCard";
+import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
@@ -469,13 +471,64 @@ export function ChatPane({
   }, [threadId, focusInput, ready]);
   useEffect(() => (ready && paneRef.current ? watchVisibleChat(paneRef.current, threadId) : undefined), [threadId, ready]);
 
+  const cardEnv = useMemo<ChatCardEnv>(() => {
+    const busy = Boolean(thread?.chat.busy || store.isSuspended?.(threadId));
+    return {
+      threadId,
+      turnId: "",
+      root: cwd,
+      stale: false,
+      streaming: false,
+      animate: false,
+      busy,
+      sendMessage: (text, attachments) => {
+        if (!props) return;
+        const list = attachments ?? [];
+        if (busy) props.actions.enqueue?.(text, list);
+        else props.actions.send(text, list);
+      },
+      prepareSketchAttachment: async (base64Png) => {
+        if (!isTauriRuntime()) {
+          return { path: `szkic-${Date.now()}.png`, external: true, image: base64Png };
+        }
+        try {
+          const savedPath = await api.chatKeepImage(base64Png);
+          return { path: savedPath, external: true, image: base64Png };
+        } catch {
+          return null;
+        }
+      },
+      resolveImage: async (ref) => {
+        if (ref.startsWith("artifact:")) {
+          const body = ref.slice("artifact:".length);
+          const match = /^([a-z0-9._-]+)(?:\/v(\d+))?$/i.exec(body);
+          if (!match) return null;
+          const id = match[1]!;
+          const art = artifacts.find((a) => a.id === id);
+          const ver = match[2] ? Number(match[2]) : art?.version;
+          if (!ver || !isTauriRuntime()) return null;
+          return { kind: "frame", url: artifactUrl(id, ver, "still") };
+        }
+        if (!cwd || !isTauriRuntime()) return null;
+        try {
+          const dataUrl = await invoke<string>("chat_card_image", { root: cwd, path: ref });
+          return dataUrl ? { kind: "image", url: dataUrl } : null;
+        } catch {
+          return null;
+        }
+      },
+    };
+  }, [thread?.chat.busy, threadId, cwd, store, props, artifacts]);
+
   if (!props) return null;
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
-      <SessionLinksProvider own={thread?.meta.tile}>
-        <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
-      </SessionLinksProvider>
+      <ChatCardProvider value={cardEnv}>
+        <SessionLinksProvider own={thread?.meta.tile}>
+          <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
+        </SessionLinksProvider>
+      </ChatCardProvider>
     </ChatAppearance>
   );
 }

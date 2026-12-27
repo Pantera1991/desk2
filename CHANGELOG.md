@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Inline graphic cards (`desk-karta`) in chat replies on desktop and mobile, sharing schema, strict validation, limits, and deterministic math in `packages/protocol/src/chatCards/` (reusing `liveBoard` plurals and number formatting).
+  - Seven card kinds matching the approved mockup: decisions (`sprawy`), work status (`prace`), line chart (`wykres`), timeline (`os`), before/after comparison (`porownanie`), diagram (`schemat`), and line drawing (`rysunek`).
+  - Five states: ready, streaming (delayed ~300 ms skeleton to prevent flicker), empty, invalid data (safe plain-text fallback), and older/stale (read-only).
+  - No HTML or network URLs allowed in card payloads; before/after images only resolve safe project-relative paths or `artifact:<id>` references.
+  - Decision cards never grant tool approval: they compose a visible plain-text message sent via the existing send/queue path with a double-click guard. Drawing cards support stroke-by-stroke animation (respecting `lib/chatMotion` and reduced motion), pen, arrow, undo, comment, and sending the annotated PNG sketch through existing attachments.
+  - Every card offers "Show as text" and "Copy as text" (charts copy as a tab-separated table); drafts, choices, and sketches persist across session switches and collapsed tiles.
+  - Concise prompt instructions (<= 1200 chars, PL/EN) are injected only for chat-view sessions when enabled, with a toggle in Settings -> Chat. Older mobile clients receive stripped plain-text fallbacks automatically.
+
 ### Changed
 - Chat motion on the computer now covers the rest of the conversation: sending a message lifts the bubble out of the composer and settles the field back to one line, the active thinking/working line carries a single moving light and tabular rolling seconds, question and approval cards enter from below (with buttons active from the first frame) and fold to one line after you answer, queued messages slide smoothly into the conversation and reorder without jumping, the floating "To bottom" button slides in when you scroll up, and the time and action buttons settle in a reserved slot when an answer finishes or stops. Opening old threads, switching sessions, waking a sleeping session, reduced motion, hidden tiles and hidden windows play no animations.
 

@@ -95,8 +95,8 @@ function Quiet({ w, turn, agent, bot, model, busy, onSteps }: { w: Words; turn: 
 }
 
 /** What was written and answered, in the order in which it came. */
-const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = false, onSteps, onCopy, pictures }: {
-  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; fresh?: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; pictures?: Pictures;
+const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = false, stale = false, onSteps, onCopy, onSendCard, pictures }: {
+  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; fresh?: boolean; stale?: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; onSendCard?: (text: string) => void; pictures?: Pictures;
 }) {
   let lastText = -1;
   if (busy) {
@@ -108,7 +108,7 @@ const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = fals
     <>
       {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} fresh={fresh} /> : null}
       {turn.blocks.length || turn.files.length ? <Quiet w={w} turn={turn} agent={turn.by ? '' : agent} bot={turn.by ? undefined : bot} model={model} busy={busy} onSteps={() => onSteps(turn)} /> : null}
-      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} pictures={pictures} streaming={busy && i === lastText} /> : b.kind === 'peer' ? (
+      {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} w={w} text={b.text} onCopy={onCopy} pictures={pictures} streaming={busy && i === lastText} stale={stale} onSendCard={onSendCard} /> : b.kind === 'peer' ? (
         <View key={i} style={s.peer}>
           <Txt size="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</Txt>
           <Markdown w={w} text={b.text} onCopy={onCopy} pictures={pictures} />
@@ -415,7 +415,7 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
               return (
                 <View key={`${turn.started}:${chat.turns.length - turns.length + i}`} style={{ gap: 16 }}>
                   {i === later ? run?.card : null}
-                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} fresh={freshTurn} onSteps={steps} onCopy={copy} pictures={pictures} />
+                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} fresh={freshTurn} stale={!end} onSteps={steps} onCopy={copy} onSendCard={onQuote} pictures={pictures} />
                   {tracesOf(chat.traces, turns, i).map((t) => (
                     <MotionEnter key={t.at} active={motion && !seenRef.current!.traces.has(t.at)} fromY={4} duration={tokens.base}>
                       <View style={{ flexDirection: 'row', gap: 8 }}>

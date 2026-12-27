@@ -238,6 +238,8 @@ export interface Layout {
   lensesOff?: string[];
   /** Optional when talking to a version predating chat defaults. */
   chatUi?: boolean;
+  /** Inline graphic cards (`desk-karta`) in chat replies and agent prompt. Missing = on. */
+  chatCards?: boolean;
   launchModes?: Record<string, "chat" | "cli">;
   chatMatchTerminal?: boolean;
   chatContrast?: number;
@@ -1624,7 +1626,7 @@ export type PhoneAction =
   | { kind: "overview" }
   /** `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `dot:` with an id, or `team:`. */
   /** `have`: the turns that the phone already keeps, by `PhoneChat.revs`. They are left out of the answer. */
-  | { kind: "chat"; slug: string; after?: string | null; have?: string[] }
+  | { kind: "chat"; slug: string; after?: string | null; have?: string[]; cards?: boolean }
   /** What a command wrote: `turn` is the `started` of its turn, `id` the one of the step. Answers `PhoneOutput`. */
   | { kind: "step"; slug: string; turn: number; id: string }
   /**
@@ -2817,6 +2819,7 @@ export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
 export * from "./front";
+export * from "./chatCards";
 export * from "./liveBoard";
 export * from "./report";
 export interface AutomationChannels {

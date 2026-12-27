@@ -1,8 +1,10 @@
 import { memo, useMemo, useRef, useState } from 'react';
+import { CHAT_CARD_FENCE, hasUnclosedCardFence } from '@desk2/protocol';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { FONTS } from '../theme';
 import { blocks, isWeb, spans, type Block, type Span } from './blocks';
 import { CopyAct, NUMBERS, Txt } from './chatKit';
+import { MobileChatCard } from './ChatCards';
 import { languageName, tokens, type Ink } from './highlight';
 import { folderName } from './logic';
 import { MotionEnter, motionTokens, useChatMotion } from './motion';
@@ -39,8 +41,9 @@ function above(part: Block, before: Block | undefined): number {
 /** Pictures from the computer: `read` answers base64 of a JPEG, `onOpen` shows one on the whole screen. */
 export interface Pictures { read: (path: string) => Promise<string>; onOpen: (picture: { jpeg: string; name: string }) => void }
 
-export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, streaming = false }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures; streaming?: boolean }) {
+export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, streaming = false, stale = false, onSendCard }: { w: Words; text: string; onCopy: OnCopy; pictures?: Pictures; streaming?: boolean; stale?: boolean; onSendCard?: (text: string) => void }) {
   const parts = useMemo(() => blocks(text), [text]);
+  const unclosedCard = streaming && hasUnclosedCardFence(text);
   const motion = useChatMotion();
   // Remember which block indices were already present on mount and which entered as fresh during streaming,
   // so ending the response or backgrounding the app never unwraps MotionEnter and never remounts Picture/Table/Code.
@@ -61,7 +64,9 @@ export const Markdown = memo(function Markdown({ w, text, onCopy, pictures, stre
       {parts.map((b, i) => {
         const enteredFresh = blocksStateRef.current!.fresh.has(i);
         const inner = (
-          b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
+          b.kind === 'code' && b.lang === CHAT_CARD_FENCE
+            ? <MobileChatCard w={w} raw={b.text} onCopy={onCopy} actions={{ pictures, stale, streaming: unclosedCard && i === parts.length - 1, onSendText: onSendCard }} />
+            : b.kind === 'code' ? <Code w={w} lang={b.lang} text={b.text} onCopy={onCopy} />
             : b.kind === 'table' ? <Table rows={b.rows} />
               : b.kind === 'image' ? <Picture w={w} alt={b.alt} src={b.src} pictures={pictures} />
                 : b.kind === 'quote' ? <View style={s.quote}><Txt selectable muted><Inline text={b.text} /></Txt></View>

@@ -12,6 +12,7 @@ import { usePrefs } from "@/state/prefs";
 import { Counts, DiffLine, FileName } from "./DiffLines";
 import { Chevron, D, Icon } from "./icons";
 import { RichMarkdown } from "./RichMarkdown";
+import { ChatCardProvider, useChatCardEnv } from "./cards/ChatCardContext";
 import { MentionedAt, SlugText } from "./SessionLink";
 import "./parts.css";
 
@@ -34,6 +35,8 @@ interface AnswerProps {
   nested?: boolean;
   /** When the answer was written, for the sessions it names; absent while it is written. */
   at?: number;
+  /** True for an older turn: interactive chat cards become read-only. */
+  stale?: boolean;
 }
 
 type Tr = (text: string) => string;
@@ -641,10 +644,11 @@ function activeShimmerKey(parts: AnswerPart[], running: boolean, motionActive: b
 }
 
 /** What the agent said and did, in the order in which it happened. */
-export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at }: AnswerProps) {
+export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false }: AnswerProps) {
   const tr = useTr();
   const { lang } = usePrefs();
   const motionActive = useChatMotionActive(chatId);
+  const parentCardEnv = useChatCardEnv();
   const parts = useMemo(() => answerParts(blocks, { view, root, running, tr, noText, nested }), [blocks, view, root, running, tr, noText, nested]);
   const tooShort = blocks.some((b) => b.kind === "text" && b.text.trim() === TOO_SHORT);
   const ids = { chatId, turnId };
@@ -664,6 +668,19 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
       }
     }
   }
+
+  const cardEnv = useMemo(
+    () => ({
+      ...parentCardEnv,
+      threadId: chatId,
+      turnId,
+      root,
+      stale: stale || parentCardEnv.stale,
+      streaming: running,
+      animate: motionActive && mountRef.current!.wasRunning,
+    }),
+    [parentCardEnv, chatId, turnId, root, stale, running, motionActive],
+  );
 
   const shimmerKey = activeShimmerKey(parts, running, motionActive);
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
@@ -708,7 +725,11 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
     }
   };
   // The key of a part stays, so that what is open stays open while the answer grows.
-  const shown = <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>;
+  const shown = (
+    <ChatCardProvider value={cardEnv}>
+      <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>
+    </ChatCardProvider>
+  );
   // The steps of a sub-agent are of the time of the whole answer.
   return nested ? shown : <MentionedAt.Provider value={at ?? Number.POSITIVE_INFINITY}>{shown}</MentionedAt.Provider>;
 });

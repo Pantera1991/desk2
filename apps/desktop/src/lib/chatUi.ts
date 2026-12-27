@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { supportsTileChat } from "./tileChat";
 
 export type TileView = "chat" | "term";
-type ChatLayout = Partial<Pick<Layout, "chatUi" | "launchModes" | "chatMatchTerminal" | "chatContrast">>;
+type ChatLayout = Partial<Pick<Layout, "chatUi" | "chatCards" | "launchModes" | "chatMatchTerminal" | "chatContrast">>;
 
 /** Agents that run a structured background chat process inside a tile (Claude, Codex, Gemini/Antigravity, OpenCode, ACP). */
 export const hasTileChat = (agent: string): boolean => supportsTileChat(agent);
@@ -11,6 +11,7 @@ export const hasTileChat = (agent: string): boolean => supportsTileChat(agent);
 export function chatSettings(layout: ChatLayout = {}) {
   return {
     on: layout.chatUi !== false,
+    cards: layout.chatCards !== false,
     matchTerminal: layout.chatMatchTerminal === true,
     contrast: normalizeChatContrast(layout.chatContrast),
   };

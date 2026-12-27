@@ -148,6 +148,8 @@ pub struct Layout {
     pub lenses_off: Vec<String>,
     /// Default presentation for newly opened/restored tiles, not a permission setting.
     pub chat_ui: bool,
+    /// Inline graphic cards (`desk-karta`) in chat view and agent prompt. On by default.
+    pub chat_cards: bool,
     pub launch_modes: std::collections::BTreeMap<String, LaunchMode>,
     pub chat_match_terminal: bool,
     pub chat_contrast: u32,
@@ -419,6 +421,7 @@ impl Default for Layout {
             lenses: true,
             lenses_off: Vec::new(),
             chat_ui: true,
+            chat_cards: true,
             launch_modes: [("claude".into(), LaunchMode::Chat)].into(),
             chat_match_terminal: false,
             chat_contrast: 100,

@@ -459,6 +459,7 @@ const FALLBACK_LAYOUT: Layout = {
   chatUi: true,
   launchModes: { claude: "chat" },
   chatMatchTerminal: false,
+  chatCards: true,
   chatContrast: 100,
   columns: 3,
   permDefault: "ask",

@@ -273,6 +273,7 @@ const COMMANDS: &[&str] = &[
     "chat_send",
     "chat_pick_attachments",
     "chat_keep_image",
+    "chat_card_image",
     "chat_interrupt",
     "chat_steer",
     "chat_unsteer",

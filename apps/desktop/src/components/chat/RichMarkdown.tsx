@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { CHAT_CARD_FENCE, hasUnclosedCardFence } from "@desk2/protocol";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -11,6 +12,7 @@ import { MOTION_MS } from "@/lib/chatMotion";
 import { openLink } from "@/lib/links";
 import { mayHaveSlug, rehypeSessionSlugs, SLUG_TAG } from "@/lib/sessionLinks";
 import { SessionLink } from "./SessionLink";
+import { ChatCard } from "./cards/ChatCard";
 import { D, Icon } from "./icons";
 import "katex/dist/katex.min.css";
 import "./rich-chat.css";
@@ -52,10 +54,11 @@ function Mermaid({ code }: {code: string}) {
 }
 const plain = (children: ReactNode): string => typeof children === "string" ? children : Array.isArray(children) ? children.map(plain).join("") : children && typeof children === "object" && "props" in children ? plain((children.props as {children: ReactNode}).children) : "";
 const langOf = (className?: string) => /language-([^ ]+)/.exec(className ?? "")?.[1] ?? "";
-function Code({ className, children }: {className?: string; children?: ReactNode}) {
+function Code({ className, children, streamingCard }: {className?: string; children?: ReactNode; streamingCard?: boolean}) {
   const tr = useTr();
   const code = plain(children).replace(/\n$/, "");
   const lang = langOf(className);
+  if (lang === CHAT_CARD_FENCE) return <ChatCard raw={code} streaming={streamingCard} />;
   if (lang === "mermaid") return <Mermaid code={code} />;
   if (lang === "html" || lang === "svg") return <div className="chat-visual"><details><summary>{tr("Kod HTML")}</summary><pre><code>{code}</code></pre></details><iframe title={tr("Podgląd HTML")} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlDocument(code)} /></div>;
   return <code className={className}>{children}</code>;
@@ -70,6 +73,7 @@ function CodeBlock({ children }: {children?: ReactNode}) {
     return () => window.clearTimeout(timer);
   }, [copied]);
   const lang = langOf((children as {props?: {className?: string}} | undefined)?.props?.className);
+  if (lang === CHAT_CARD_FENCE) return <>{children}</>;
   if (lang === "mermaid" || lang === "html" || lang === "svg") return <div className="rich-code">{children}</div>;
   const label = copied === "done" ? tr("Skopiowano") : copied ? tr("Nie udało się skopiować") : tr("Kopiuj");
   return (
@@ -373,8 +377,13 @@ export const RichMarkdown = memo(function RichMarkdown({
   } else {
     streamRef.current = EMPTY_STREAM_STATE;
   }
+  const cardUnclosed = streaming && blocks.length > 0 && hasUnclosedCardFence(blocks[blocks.length - 1]!);
+  const cardUnclosedRef = useRef(false);
+  cardUnclosedRef.current = cardUnclosed;
   const components = useMemo<Components>(() => ({
-    code: Code, img: ChatImage, pre: CodeBlock,
+    code: (props) => <Code {...props} streamingCard={cardUnclosedRef.current} />,
+    img: ChatImage,
+    pre: CodeBlock,
     // An element of its own, made by `rehypeSessionSlugs`.
     ...({ [SLUG_TAG]: ({ children }: { children?: ReactNode }) => <SessionLink slug={plain(children)} /> } as Components),
     a: ({href = "", children}) => {
