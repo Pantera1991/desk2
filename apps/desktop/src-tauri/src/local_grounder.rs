@@ -115,10 +115,8 @@ fn kill_child(mut child: Child) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .creation_flags(0x0800_0000)
             .output();
     }
     let _ = child.kill();
@@ -389,11 +387,6 @@ fn install_runtime(
         cmd.args(["-xzf"]).arg(&archive).arg("-C").arg(&staging);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
     let out = cmd.output().map_err(|e| format!("Rozpakowanie llama-server: {e}"))?;
     let _ = fs::remove_file(&archive);
     if !out.status.success() {
@@ -473,11 +466,6 @@ impl LocalGrounder {
                 {
                     use std::os::unix::process::CommandExt;
                     cmd.process_group(0);
-                }
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x0800_0000);
                 }
                 let child = cmd
                     .spawn()

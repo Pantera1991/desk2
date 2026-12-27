@@ -23,7 +23,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -234,7 +234,7 @@ pub fn is_safe_rel(path: &Path) -> bool {
 
 /// Enumerate all non-ignored project files (git tracked + untracked non-ignored, or walk fallback).
 pub fn collect_project_files(root: &Path) -> Vec<String> {
-    let git_out = Command::new("git")
+    let git_out = crate::background::command("git")
         .arg("-C")
         .arg(root)
         .args([
@@ -818,7 +818,7 @@ pub fn extract_listening_port(line: &str) -> Option<u16> {
 /// process group, ensuring we never attach to a foreign server running on the machine.
 #[cfg(unix)]
 pub fn port_owned_by_group(port: u16, pgid: u32) -> bool {
-    let Ok(out) = Command::new("lsof")
+    let Ok(out) = crate::background::command("lsof")
         .args([
             "-nP",
             &format!("-iTCP:{port}"),

@@ -1075,11 +1075,6 @@ impl PiperModel {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
         let output = cmd.output().map_err(|e| {
             let _ = fs::remove_dir_all(&staging);
             format!("Rozpakowanie Piper PL (tar): {e}")
@@ -1632,11 +1627,6 @@ fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
 
     let mut child = cmd
         .spawn()
@@ -1712,10 +1702,8 @@ pub(super) fn kill_process_tree(mut child: Child) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
-            .creation_flags(0x0800_0000)
             .output();
     }
     let _ = child.kill();

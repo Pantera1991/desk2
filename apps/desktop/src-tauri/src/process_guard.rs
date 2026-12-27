@@ -132,10 +132,7 @@ impl ManagedProcess {
             cmd.process_group(0);
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        crate::background::configure(&mut cmd, 0);
         let child = cmd.spawn().map_err(|e| e.to_string())?;
         #[cfg(windows)]
         let job = win_job::Job::assign(&child);
@@ -186,10 +183,8 @@ impl ManagedProcess {
             if let Some(job) = &self.job {
                 job.terminate();
             } else {
-                use std::os::windows::process::CommandExt;
                 let _ = crate::background::command("taskkill.exe")
                     .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                    .creation_flags(0x0800_0000)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();

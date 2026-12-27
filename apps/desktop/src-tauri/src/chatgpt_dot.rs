@@ -527,11 +527,6 @@ fn refresh_codex_auth_via_app_server_blocking(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
 
     let mut child = cmd
         .spawn()

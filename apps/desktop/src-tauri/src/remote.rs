@@ -2519,12 +2519,8 @@ pub fn parse_node_id(s: &str) -> Result<EndpointId, String> {
 
 #[cfg(windows)]
 pub(crate) fn restrict_windows_acl(path: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     let who = crate::background::command("whoami")
         .args(["/user", "/fo", "csv", "/nh"])
-        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("whoami failed: {e}"))?;
     if !who.status.success() {
@@ -2547,7 +2543,6 @@ pub(crate) fn restrict_windows_acl(path: &Path) -> Result<(), String> {
     let status = crate::background::command("icacls")
         .arg(path)
         .args(["/inheritance:r", "/grant:r", &grant])
-        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("icacls failed: {e}"))?;
     if !status.status.success() {

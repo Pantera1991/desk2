@@ -1054,10 +1054,8 @@ impl Drop for Process {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
             let _ = crate::background::command("taskkill.exe")
                 .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                .creation_flags(0x0800_0000)
                 .output();
         }
         let _ = self.child.kill();
@@ -1200,11 +1198,6 @@ impl Chat {
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         let mut child = cmd
             .stdin(Stdio::piped())

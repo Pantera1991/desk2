@@ -151,9 +151,8 @@ pub fn configure_low_priority_group(cmd: &mut std::process::Command) {
 
 #[cfg(windows)]
 pub fn configure_low_priority_group(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
-    cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+    crate::background::configure(cmd, 0x0000_4000);
 }
 
 #[cfg(not(any(unix, windows)))]

@@ -337,9 +337,8 @@ pub fn execute(
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: never pop a console window or steal focus.
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+        crate::background::configure(&mut cmd, 0x0000_4000);
     }
 
     if !before_spawn() || cancel.load(Ordering::SeqCst) {

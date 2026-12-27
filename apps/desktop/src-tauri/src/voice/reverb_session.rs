@@ -126,7 +126,6 @@ impl Process {
                 });
             }
         }
-        #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
         let mut child = command.spawn().map_err(|e| format!("Nie udało się uruchomić Reverb: {e}"))?;
         let output = child.stdout.take().ok_or("Brak kanału audio Reverb")?;
         *control.pipe.lock().unwrap() = child.stdin.take();

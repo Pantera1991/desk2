@@ -1,17 +1,8 @@
-//! Background children must never open a console and take focus from the PTY.
-use std::{ffi::OsStr, process::Command};
-
-pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
-    let child = Command::new(program);
-    #[cfg(windows)]
-    let child = {
-        use std::os::windows::process::CommandExt;
-        let mut child = child;
-        child.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        child
-    };
-    child
-}
+//! Use the same Windows console policy for Desk and its standalone frontend checker.
+use std::ffi::OsStr;
+pub(crate) use front_check::background::command;
+#[cfg(windows)]
+pub(crate) use front_check::background::configure;
 
 pub(crate) fn async_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     command(program).into()
@@ -27,7 +18,7 @@ fn no_new_console_launches() {
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
                 let allowed = match name.as_str() {
-                    "background.rs" => 1,
+                    "background.rs" if root.ends_with("front-check/src") => 1,
                     "context_open.rs" => 4, // explicit user terminals
                     // Existing calls in modules being migrated separately. Never increase.
                     "new_project.rs" | "api_bots/fallback.rs" | "automations/smtp.rs"
@@ -45,4 +36,6 @@ fn no_new_console_launches() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     visit(&root, &root);
+    let checker = root.with_file_name("front-check").join("src");
+    visit(&checker, &checker);
 }

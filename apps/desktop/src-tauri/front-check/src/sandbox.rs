@@ -275,7 +275,7 @@ pub fn wrap_command_in_sandbox(
             let profile_path = spec.env_dir.join("server.sb");
             fs::write(&profile_path, &profile)
                 .map_err(|e| format!("Cannot write macOS sandbox profile: {e}"))?;
-            let mut cmd = Command::new(sandbox_bin);
+            let mut cmd = crate::background::command(sandbox_bin);
             cmd.arg("-f")
                 .arg(&profile_path)
                 .arg(program)
@@ -312,7 +312,7 @@ pub fn wrap_command_in_sandbox(
                 .env_dir
                 .canonicalize()
                 .unwrap_or_else(|_| spec.env_dir.to_path_buf());
-            let mut cmd = Command::new(bwrap);
+            let mut cmd = crate::background::command(bwrap);
             cmd.args([
                 "--die-with-parent",
                 "--ro-bind",
@@ -351,7 +351,7 @@ pub fn wrap_command_in_sandbox(
         }
     }
 
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::background::command(program);
     cmd.args(args).current_dir(cwd);
     Ok((
         cmd,
@@ -477,7 +477,7 @@ console.log("RESULT" + JSON.stringify({
         };
         let profile = env.join("server.sb");
         fs::write(&profile, build_macos_sbpl_for_home(&spec, &home_path)).unwrap();
-        let output = Command::new("/usr/bin/sandbox-exec")
+        let output = crate::background::command("/usr/bin/sandbox-exec")
             .arg("-f")
             .arg(&profile)
             .args(["npm", "run", "dev"])

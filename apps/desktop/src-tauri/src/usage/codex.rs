@@ -289,11 +289,6 @@ pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem>
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
 
     let mut child = OwnedChild(cmd.spawn().map_err(|_| Problem::Unavailable)?);
     let mut stdin = child.0.stdin.take().ok_or(Problem::Unavailable)?;
