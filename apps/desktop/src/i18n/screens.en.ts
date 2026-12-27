@@ -957,6 +957,8 @@ export const screensEn: Record<string, string> = {
   "Wybierz, czy dostępny agent otwiera się w czacie, czy w swoim CLI.": "Choose whether an agent opens in the chat or in its own CLI.",
   "Wygląd": "Appearance",
   "Orkiestracja": "Orchestration",
+  "Otwórz Opcje": "Open Options",
+  "Serwer MCP „desk” jest wyłączony, więc Kierownik nie może zlecać zadań. Włącz go w Opcje → Orkiestracja, a narzędzia wrócą z następną wiadomością.": "The “desk” MCP server is off, so the Manager cannot give out tasks. Turn it on in Options → Orchestration, and the tools come back with the next message.",
   "Główny agent przekazuje pracę innym agentom i worktree, a Desk pilnuje kontekstu.": "The main agent hands work to other agents and worktrees, and Desk looks after the context.",
   "Serwer MCP „desk”": "“desk” MCP server",
   "Serwer MCP desk": "desk MCP server",

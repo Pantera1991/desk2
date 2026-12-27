@@ -686,6 +686,11 @@ impl Own {
         &self.chat
     }
 
+    /// Something of it works beside the answers.
+    pub fn works(&self) -> bool {
+        self.all.busy().contains(&self.chat)
+    }
+
     /// Held by the process of the agent.
     pub fn run(&self) -> Run {
         Run(self.all.clone(), self.chat.clone())

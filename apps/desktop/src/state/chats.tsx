@@ -157,6 +157,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     store.setAutoSwitch(!!layout?.autoSwitchAccounts);
   }, [store, layout?.autoSwitchAccounts]);
   useEffect(() => {
+    store.setDeskTools(layout?.mcpEnabled !== false);
+  }, [store, layout?.mcpEnabled]);
+  useEffect(() => {
     nights.desk({
       sessions: [...sessions, ...hiddenSessions], states, locked, auto: !!layout?.autoSwitchAccounts,
       night: main && !startupRestoring && night ? { since: night.since, moves: night.moves ?? [] } : null,

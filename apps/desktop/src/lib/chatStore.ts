@@ -384,6 +384,8 @@ export class ChatStore {
   private leftPlaces = new Map<string, LeftPlace[]>();
   /** Owner setting (`layout.autoSwitchAccounts`): automatically switch account/model when a limit is hit. */
   private autoSwitch = false;
+  /** Desk's tool server is on (`layout.mcpEnabled`). */
+  private deskTools = true;
   /** Threads currently undergoing automatic account/model failover after a limit error. */
   private switching = new Set<string>();
 
@@ -391,6 +393,10 @@ export class ChatStore {
 
   setAutoSwitch(enabled: boolean) {
     this.autoSwitch = enabled;
+  }
+
+  setDeskTools(on: boolean) {
+    this.deskTools = on;
   }
 
   /** True while this thread is automatically switching accounts or models after a limit error. */
@@ -2028,6 +2034,9 @@ export class ChatStore {
           "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
         ].join("\n"),
       );
+      if (!this.deskTools) {
+        notes.push("[Serwer MCP „desk” jest teraz wyłączony przełącznikiem w Opcje → Orkiestracja, więc nie masz narzędzi do podsesji. Powiedz to właścicielowi wprost, wskaż ten przełącznik i nie rób pracy podsesji sam. Po włączeniu narzędzia wrócą w tej rozmowie z następną wiadomością.]");
+      }
     }
     if (meta.ultracode) {
       notes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");

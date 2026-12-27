@@ -224,6 +224,10 @@ pub(crate) struct ChatProcessSession {
     slug: String,
 }
 
+impl ChatProcessSession {
+    pub(crate) fn slug(&self) -> &str { &self.slug }
+}
+
 impl Drop for ChatProcessSession {
     fn drop(&mut self) {
         if let Some(engine) = self.engine.upgrade() {
@@ -1906,6 +1910,22 @@ impl McpEngine {
     pub fn endpoint_url(&self) -> Option<String> {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.port.map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
+    }
+
+    /// The server is on and has its address, so an agent that starts now gets the tools.
+    pub(crate) fn serves(&self) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.enabled && g.port.is_some() && !self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// The token of this process still counts. Switching the server off revokes all of them for good.
+    pub(crate) fn admits(&self, slug: &str) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sessions.get(slug).is_some_and(|s| !s.token.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_works(&self, token: &str) -> bool {
+        self.authenticate(Some(&format!("Bearer {token}"))).is_some()
     }
 
     pub fn bound_port(&self) -> Option<u16> {

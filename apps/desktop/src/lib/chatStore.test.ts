@@ -304,6 +304,21 @@ describe("ChatStore", () => {
     expect(sent).not.toMatch(/nie widzi lokalnych plików/i);
   });
 
+  it("tells the lead that the tool server is switched off, and where, only while it is (M-35)", async () => {
+    const { s, id, b } = mk();
+    const say = async (text: string) => {
+      await s.send(id, text);
+      s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+      s.flush();
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    await s.configure(id, { managerMode: true });
+    s.setDeskTools(false);
+    expect(await say("zleć")).toMatch(/Serwer MCP „desk” jest teraz wyłączony[^\n]*Opcje → Orkiestracja/);
+    s.setDeskTools(true);
+    expect(await say("zleć")).not.toContain("jest teraz wyłączony");
+  });
+
   it("names to the lead the agents that the owner called free, as long as they are here", async () => {
     const told = async () => {
       const { s, id, b } = mk();
