@@ -56,3 +56,11 @@ describe("command lenses", () => {
     });
   });
 });
+
+it.each(["git status", "git log --oneline", "git branch -v"])("accepts a PowerShell cursor query after %s", command => {
+  const tracker = new LensTracker();
+  tracker.input(command + "\r");
+  tracker.output("\r\nresult\r\n\x1b[6nPS C:\\repo> ");
+  const prompt = "PS C:\\repo> ";
+  expect(tracker.complete([prompt + command, "result", prompt])).toEqual({ command, output: "result" });
+});

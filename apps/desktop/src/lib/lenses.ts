@@ -58,12 +58,14 @@ export function extractCommandOutput(lines: string[], command: string): string |
   return lines.slice(cmdAt + 1, end).join("\n");
 }
 
+// PSReadLine asks for the cursor position (CSI 6n) while repainting a
+// normal prompt. xterm answers it without user input. Only alternate screens
+// and mouse capture are evidence of an interactive program here.
 function interactiveChunk(text: string): boolean {
   return (
     text.includes("\x1b[?1049h") ||
     text.includes("\x1b[?47h") ||
-    text.includes("\x1b[?1047h") ||
-    text.includes("\x1b[6n")
+    text.includes("\x1b[?1047h")
   );
 }
 

@@ -178,7 +178,12 @@ function setLens(live: LiveTerminal, view: LensView | null): void {
 function visibleLines(term: Terminal): string[] {
   const buf = term.buffer.active;
   const lines: string[] = [];
-  for (let i = 0; i < buf.length; i += 1) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  for (let i = 0; i < buf.length; i += 1) {
+    const row = buf.getLine(i);
+    const text = row?.translateToString(!buf.getLine(i + 1)?.isWrapped) ?? "";
+    if (row?.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
   return lines;
 }
 
