@@ -143,6 +143,17 @@ pub fn prepare_isolated_copy(
     project_root: &Path,
     front_dir_rel: &str,
 ) -> Result<(TempDir, PathBuf), String> {
+    prepare_copy(project_root, front_dir_rel, false)
+}
+
+/// `clone_packages`: Turbopack of Next.js refuses packages linked from outside the project, so on
+/// macOS its copy gets a copy-on-write clone of `node_modules`. Elsewhere, and when cloning
+/// fails, the packages are linked.
+fn prepare_copy(
+    project_root: &Path,
+    front_dir_rel: &str,
+    clone_packages: bool,
+) -> Result<(TempDir, PathBuf), String> {
     let root = project_root
         .canonicalize()
         .map_err(|e| format!("Invalid project root {}: {e}", project_root.display()))?;
@@ -182,7 +193,7 @@ pub fn prepare_isolated_copy(
     }
 
     // Materialize isolated `node_modules/` directories across root + every monorepo package.
-    materialize_all_node_modules(&root, &work_root, front_dir_rel);
+    materialize_all_node_modules(&root, &work_root, front_dir_rel, clone_packages);
 
     Ok((tmp, work_root))
 }
@@ -284,13 +295,21 @@ fn walk_non_git(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
 /// workspace package up to depth 3 outside `node_modules`) and materialize each one as a
 /// real directory in `dst_root` containing symlinks to individual packages (`@scope/*`, `.bin`,
 /// `.pnpm`), omitting `.vite`/`.cache`/etc. so caches stay private to the isolated copy.
-fn materialize_all_node_modules(src_root: &Path, dst_root: &Path, front_dir_rel: &str) {
+fn materialize_all_node_modules(
+    src_root: &Path,
+    dst_root: &Path,
+    front_dir_rel: &str,
+    clone_packages: bool,
+) {
     let mut nm_rel_dirs = BTreeSet::<PathBuf>::new();
     discover_node_modules_dirs(src_root, src_root, 0, front_dir_rel, &mut nm_rel_dirs);
 
     for rel_nm in nm_rel_dirs {
         let src_nm = src_root.join(&rel_nm);
         let dst_nm = dst_root.join(&rel_nm);
+        if clone_packages && clone_node_modules(&src_nm, &dst_nm) {
+            continue;
+        }
         materialize_one_node_modules(&src_nm, &dst_nm, src_root, dst_root);
     }
 }
@@ -334,6 +353,41 @@ fn discover_node_modules_dirs(
         }
         discover_node_modules_dirs(src_root, &p, depth + 1, front_dir_rel, out);
     }
+}
+
+/// Clone a whole `node_modules` with one APFS call, without the caches of the person's own server.
+#[cfg(target_os = "macos")]
+fn clone_node_modules(src_nm: &Path, dst_nm: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if dst_nm.exists() {
+        return false;
+    }
+    if let Some(parent) = dst_nm.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return false;
+    }
+    let (Ok(src), Ok(dst)) = (
+        std::ffi::CString::new(src_nm.as_os_str().as_bytes()),
+        std::ffi::CString::new(dst_nm.as_os_str().as_bytes()),
+    ) else {
+        return false;
+    };
+    // SAFETY: both are valid NUL-terminated paths that live through the call.
+    if unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 0) } != 0 {
+        // Part of a clone must not pass for a full one.
+        let _ = fs::remove_dir_all(dst_nm);
+        return false;
+    }
+    for cache in NODE_MODULES_CACHE_DIRS {
+        let _ = fs::remove_dir_all(dst_nm.join(cache));
+    }
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clone_node_modules(_src_nm: &Path, _dst_nm: &Path) -> bool {
+    false
 }
 
 fn materialize_one_node_modules(src_nm: &Path, dst_nm: &Path, src_root: &Path, dst_root: &Path) {
@@ -426,7 +480,11 @@ impl RunningServer {
     ) -> Result<(Self, u64, u64), String> {
         let copy_start = Instant::now();
         let (copy_guard, copy_root) =
-            prepare_isolated_copy(Path::new(&project.root), &project.dir)?;
+            prepare_copy(
+                Path::new(&project.root),
+                &project.dir,
+                project.label.to_ascii_lowercase().contains("next"),
+            )?;
         let copy_ms = copy_start.elapsed().as_millis() as u64;
 
         let front_root = if project.dir.is_empty() {
@@ -851,7 +909,10 @@ fn explain_startup_failure(cmd: &str, headline: &str, tail: &str) -> String {
 /// Classify a startup error string into structured failure reason hints (packages/command/code/timeout).
 pub fn classify_startup_error(err: &str) -> &'static str {
     let lower = err.to_ascii_lowercase();
-    if lower.contains("cannot find module")
+    // A refusal by the sandbox: the stack of npm names node_modules, but no package is missing.
+    if lower.contains("eperm") || lower.contains("operation not permitted") {
+        "lost"
+    } else if lower.contains("cannot find module")
         || lower.contains("err_module_not_found")
         || lower.contains("node_modules")
     {
@@ -1074,6 +1135,29 @@ mod tests {
             fs::read_to_string(dir.path().join("node_modules/.vite/orig.json")).unwrap(),
             "human-cache"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn packages_of_next_stand_inside_the_copy_and_the_originals_stay() {
+        let dir = create_temp_dir("test-copy-clone-").unwrap();
+        let store = dir.path().join("node_modules/.pnpm/next@1/node_modules/next");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("package.json"), "original").unwrap();
+        fs::create_dir_all(dir.path().join("node_modules/.cache")).unwrap();
+        std::os::unix::fs::symlink(
+            ".pnpm/next@1/node_modules/next",
+            dir.path().join("node_modules/next"),
+        )
+        .unwrap();
+        fs::write(dir.path().join("package.json"), "{}").unwrap();
+
+        let (_guard, copy) = prepare_copy(dir.path(), "", true).unwrap();
+        let package = copy.join("node_modules/next/package.json");
+        assert!(package.canonicalize().unwrap().starts_with(copy.canonicalize().unwrap()));
+        assert!(!copy.join("node_modules/.cache").exists());
+        fs::write(&package, "changed").unwrap();
+        assert_eq!(fs::read_to_string(store.join("package.json")).unwrap(), "original");
     }
 
     #[test]

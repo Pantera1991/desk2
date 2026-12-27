@@ -94,9 +94,17 @@ pub struct SandboxSpec<'a> {
 /// - Writes allowed ONLY inside `copy_root`, `env_dir`, and `/dev/{null,zero,random,urandom,tty*}`.
 /// - Reads explicitly DENIED for `~/.ssh`, `~/.aws`, `~/.config`, `~/.gnupg`, `~/.kube`,
 ///   `~/.docker`, `~/.npmrc`, `~/.netrc`, `~/Library/Keychains`, Desk app data, browser profiles,
-///   and any real `.env*` files inside the original `project_root`.
+///   and any real `.env*` files inside the original `project_root`. The copy and `env_dir` stay readable
+///   even inside one of these folders.
 /// - Outbound network DENIED except loopback on `port` (plus local unix sockets).
 pub fn build_macos_sbpl(spec: &SandboxSpec<'_>) -> String {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    build_macos_sbpl_for_home(spec, &home)
+}
+
+fn build_macos_sbpl_for_home(spec: &SandboxSpec<'_>, real_home: &Path) -> String {
     let copy_canon = spec
         .copy_root
         .canonicalize()
@@ -110,12 +118,9 @@ pub fn build_macos_sbpl(spec: &SandboxSpec<'_>) -> String {
         .canonicalize()
         .unwrap_or_else(|_| spec.project_root.to_path_buf());
 
-    let real_home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
     let home_canon = real_home
         .canonicalize()
-        .unwrap_or_else(|_| real_home.clone());
+        .unwrap_or_else(|_| real_home.to_path_buf());
 
     let mut deny_reads = Vec::new();
     for rel in [
@@ -129,6 +134,7 @@ pub fn build_macos_sbpl(spec: &SandboxSpec<'_>) -> String {
         ".netrc",
         "Library/Keychains",
         "Library/Application Support/Desk",
+        "Library/Application Support/desk-dev",
         "Library/Application Support/com.desk2",
         "Library/Application Support/com.desk",
         "Library/Application Support/BrowserClaw",
@@ -147,6 +153,15 @@ pub fn build_macos_sbpl(spec: &SandboxSpec<'_>) -> String {
             escape_sbpl(&env_file.to_string_lossy())
         ));
     }
+
+    // Desk keeps the copy in its own data folder, which is denied above. The last matching rule wins, so the copy
+    // is opened again below. Node also asks for the kind of every folder on the way to it, not for its content.
+    let parents: Vec<String> = copy_canon
+        .ancestors()
+        .skip(1)
+        .chain(env_canon.ancestors().skip(1))
+        .map(|p| format!("  (literal \"{}\")", escape_sbpl(&p.to_string_lossy())))
+        .collect();
 
     let port = spec.port;
     let net_rules = if spec.allow_loopback_ipc {
@@ -190,10 +205,13 @@ pub fn build_macos_sbpl(spec: &SandboxSpec<'_>) -> String {
            (regex #\"^/dev/tty\"))\n\
          (deny file-read*\n\
          {denies})\n\
+         (allow file-read* (subpath \"{copy}\") (subpath \"{env}\"))\n\
+         (allow file-read-metadata\n{parents})\n\
          {net_rules}",
         copy = escape_sbpl(&copy_canon.to_string_lossy()),
         env = escape_sbpl(&env_canon.to_string_lossy()),
         denies = deny_reads.join("\n"),
+        parents = parents.join("\n"),
         net_rules = net_rules,
     )
 }
@@ -416,5 +434,66 @@ sock.on("error", () => {{ out.foreignNetBlocked = true; console.log(JSON.stringi
         assert_eq!(parsed["outsideWriteBlocked"], true);
         assert_eq!(parsed["origEnvBlocked"], true);
         assert_eq!(parsed["foreignNetBlocked"], true);
+    }
+
+    /// Desk keeps the copy in its own data folder, which the profile denies as a whole.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_copy_in_the_data_folder_of_desk_is_readable_and_the_rest_of_it_is_not() {
+        let home = create_temp_dir("sb-home-").unwrap();
+        let home_path = home.path().canonicalize().unwrap();
+        let data = home_path.join("Library/Application Support/desk");
+        let copy = data.join("front/copies/front-check-copy-1/repo");
+        let env = data.join("front/copies/front-check-env-1");
+        fs::create_dir_all(&copy).unwrap();
+        fs::create_dir_all(&env).unwrap();
+        fs::write(data.join("secret.json"), "{}").unwrap();
+        fs::write(data.join("front/consent.json"), "{}").unwrap();
+        fs::write(
+            copy.join("package.json"),
+            r#"{"name":"t","version":"1.0.0","scripts":{"dev":"node dev.js"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            copy.join("dev.js"),
+            r#"
+const fs = require("fs");
+const blocked = (f) => { try { f(); return false; } catch { return true; } };
+console.log("RESULT" + JSON.stringify({
+  cwd: fs.realpathSync(process.cwd()) === fs.realpathSync(__dirname),
+  secret: blocked(() => fs.readFileSync("../../../../secret.json")),
+  consent: blocked(() => fs.readFileSync("../../../consent.json")),
+  list: blocked(() => fs.readdirSync("../../../..")),
+}));
+"#,
+        )
+        .unwrap();
+        let spec = SandboxSpec {
+            project_root: &copy,
+            copy_root: &copy,
+            env_dir: &env,
+            port: 43210,
+            allow_loopback_ipc: false,
+        };
+        let profile = env.join("server.sb");
+        fs::write(&profile, build_macos_sbpl_for_home(&spec, &home_path)).unwrap();
+        let output = Command::new("/usr/bin/sandbox-exec")
+            .arg("-f")
+            .arg(&profile)
+            .args(["npm", "run", "dev"])
+            .env("HOME", &env)
+            .current_dir(&copy)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let json = out
+            .lines()
+            .find_map(|l| l.strip_prefix("RESULT"))
+            .unwrap_or_else(|| panic!("{out}{}", String::from_utf8_lossy(&output.stderr)));
+        let seen: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            seen,
+            serde_json::json!({"cwd": true, "secret": true, "consent": true, "list": true})
+        );
     }
 }

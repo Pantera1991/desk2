@@ -5,7 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Releases use thin LTO, and their dependencies are compiled ahead on `main`, so the installers for Linux and Windows are ready sooner.
+
 ### Fixed
+- Mac: checking the screens of a project starts. Desk kept the copy of the project in its own data folder, and its sandbox denied reading that folder, so the start ended at once with a wrong hint about packages.
+- Mac: projects in Next.js with Turbopack show their screens in that check instead of "Internal Server Error". Turbopack refuses packages linked from outside the project, so the copy gets its own clone of them.
 - Windows: the consent to check the screens of a project holds in its other worktrees too. Git writes files there with other line ends, and Desk took that for a change and asked again.
 - A sleeping session can be closed without waking it: "Close" is in its menu, and ⌘⇧Q works on it too. The same goes for a project or a branch whose sessions all sleep. "Undo" brings the session back asleep, with its conversation and the messages that waited. When Desk cannot close something, it now says why.
 - The work tree no longer shows an empty row for a branch whose sessions stand under the Manager that gave them work. The branch is in the tooltip of the session.
