@@ -907,8 +907,6 @@ mod tests {
             .map(|i| Happening::new(format!("call-pre-{i}"), What::Call, "/busy/hook".into()))
             .collect();
         assert!(e.happened(&a.id, fill, now_ms()).unwrap().is_empty());
-        // Consume the daily limit notice if emitted.
-        let _ = timeout(Duration::from_millis(200), rx.recv()).await;
 
         let serve_engine = e.clone();
         let task = tokio::spawn(async move { webhook::serve(&serve_engine, &report()).await });
@@ -943,12 +941,18 @@ mod tests {
         let first = post_raw().await;
         assert!(first.starts_with("HTTP/1.1 503 "), "expected 503 when queue is full, got: {first}");
         assert!(first.to_ascii_lowercase().contains("\r\nretry-after:"), "expected Retry-After header, got: {first}");
-        let notice = result(&mut rx).await;
+        // The notice of the used up daily limit comes on its own time, before this one or after it.
+        let mut notice = result(&mut rx).await;
+        if notice.id.starts_with("wake-limit-") {
+            notice = result(&mut rx).await;
+        }
         assert!(notice.id.starts_with("wake-full-"), "expected one wake-full notice, got: {notice:?}");
 
         let second = post_raw().await;
         assert!(second.starts_with("HTTP/1.1 503 "), "expected 503 on retry while full, got: {second}");
-        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err(), "must not send a second notice on every attempt");
+        while let Ok(Some(more)) = timeout(Duration::from_millis(150), rx.recv()).await {
+            assert!(!more.id.starts_with("wake-full-"), "must not send a second notice on every attempt: {more:?}");
+        }
 
         // Once room frees up, the retried webhook succeeds with 202.
         e.wake_now(&a.id, None).unwrap();
