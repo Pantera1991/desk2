@@ -1,6 +1,7 @@
 import type {
   PhoneAction,
   PhoneFrontEventBatch,
+  PhoneFrontEventsPage,
   PhoneFrontFixResult,
   PhoneFrontShotChunk,
   PhoneFrontState,
@@ -370,14 +371,30 @@ export class IrohTransport implements DeskTransport {
   }
 
   /** Ordered phone-safe event batches since `afterSeq` (`Action::FrontState` with `afterSeq`). */
-  async frontEventsSince(path: string, afterSeq: number, dir?: string): Promise<PhoneFrontEventBatch[]> {
-    const res = await this.act<{ events?: PhoneFrontEventBatch[] }>({
+  async frontEventsSince(
+    path: string,
+    afterSeq: number,
+    dir?: string,
+    epoch?: string,
+  ): Promise<PhoneFrontEventsPage> {
+    const res = await this.act<{
+      epoch?: string;
+      seq?: number;
+      resync?: boolean;
+      events?: PhoneFrontEventBatch[];
+    }>({
       kind: 'frontState',
       path,
       afterSeq,
       ...(dir ? { dir } : {}),
+      ...(epoch ? { epoch } : {}),
     });
-    return res?.events ?? [];
+    return {
+      epoch: res?.epoch,
+      seq: res?.seq,
+      resync: Boolean(res?.resync),
+      events: res?.events ?? [],
+    };
   }
 
   /** One base64 chunk of a view screenshot (`name`) or cropped problem (`problemId`), width clamped to `picture::WIDTHS` (100..=2000). */

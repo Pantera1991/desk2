@@ -145,12 +145,14 @@ export interface FrontMeta {
 }
 
 export interface FrontStateEnvelope {
+  epoch?: string;
   seq: number;
   snapshot: FrontSnapshot;
   meta: FrontMeta;
 }
 
 export interface FrontEventBatch {
+  epoch?: string;
   root: string;
   dir: string;
   seq: number;

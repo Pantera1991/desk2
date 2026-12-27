@@ -1700,7 +1700,7 @@ export type PhoneAction =
   /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
   | { kind: "inbox"; act?: NoticeAct }
   /** Frontend screen check state for a known project, or ordered event batches since `afterSeq`. */
-  | { kind: "frontState"; path: string; dir?: string; afterSeq?: number }
+  | { kind: "frontState"; path: string; dir?: string; afterSeq?: number; epoch?: string }
   /** Small view screenshot (by `name`) or cropped problem image (by `problemId`), width in 100..=2000, chunked by `offset`. */
   | { kind: "frontShot"; path: string; dir?: string; name?: string; problemId?: string; width: number; offset?: number }
   /** Dispatch a fix task for one or more frontend problems in a known project. */
@@ -1718,6 +1718,7 @@ export interface PhoneFrontProblem {
 }
 
 export interface PhoneFrontState {
+  epoch?: string;
   seq: number;
   root: string;
   dir: string;
@@ -1739,10 +1740,18 @@ export interface PhoneFrontState {
 }
 
 export interface PhoneFrontEventBatch {
+  epoch?: string;
   root: string;
   dir: string;
   seq: number;
   events: import("./front").FrontEvent[];
+}
+
+export interface PhoneFrontEventsPage {
+  epoch?: string;
+  seq?: number;
+  resync?: boolean;
+  events: PhoneFrontEventBatch[];
 }
 
 export interface PhoneFrontShotChunk {

@@ -14,6 +14,7 @@ export type MobileFrontTransport = Pick<
 >;
 
 export interface MobileFrontProjectState {
+  epoch?: string;
   seq: number;
   dir: string;
   state: FrontStoreState;
@@ -64,6 +65,7 @@ export function hydratePhoneFrontState(pf: PhoneFrontState): MobileFrontProjectS
     })),
   };
   return {
+    epoch: pf.epoch,
     seq: pf.seq,
     dir: pf.dir,
     state: hydrateFrontSnapshot(snapshot),
@@ -76,19 +78,27 @@ export function applyPhoneFrontBatches(
   batches: readonly PhoneFrontEventBatch[],
 ): { next: MobileFrontProjectState; gap: boolean } {
   let seq = cur.seq;
+  let epoch = cur.epoch;
   let state = cur.state;
   const sorted = [...batches].sort((a, b) => a.seq - b.seq);
   for (const batch of sorted) {
+    if (batch.epoch && epoch && batch.epoch !== epoch) {
+      return { next: { ...cur, epoch, seq, state }, gap: true };
+    }
+    if (batch.epoch && !epoch) epoch = batch.epoch;
+    if (batch.seq < seq && seq > 0) {
+      return { next: { ...cur, epoch, seq, state }, gap: true };
+    }
     if (batch.seq <= seq) continue;
     if (seq > 0 && batch.seq > seq + 1) {
-      return { next: { ...cur, seq, state }, gap: true };
+      return { next: { ...cur, epoch, seq, state }, gap: true };
     }
     seq = batch.seq;
     if (batch.events.length > 0) {
       state = applyFrontEvents(state, batch.events);
     }
   }
-  return { next: { ...cur, seq, state }, gap: false };
+  return { next: { ...cur, epoch, seq, state }, gap: false };
 }
 
 /**
@@ -121,9 +131,19 @@ export async function pollFrontUpdates(
   projectPath: string,
   current: MobileFrontProjectState,
 ): Promise<MobileFrontProjectState> {
-  const batches = await transport.frontEventsSince(projectPath, current.seq, current.dir || undefined);
-  if (batches.length === 0) return current;
-  const { next, gap } = applyPhoneFrontBatches(current, batches);
+  const page = await transport.frontEventsSince(
+    projectPath,
+    current.seq,
+    current.dir || undefined,
+    current.epoch,
+  );
+  const epochChanged = Boolean(current.epoch && page.epoch && page.epoch !== current.epoch);
+  if (page.resync || epochChanged) {
+    const fresh = await transport.frontState(projectPath, current.dir || undefined);
+    return fresh ? hydratePhoneFrontState(fresh) : current;
+  }
+  if (page.events.length === 0) return current;
+  const { next, gap } = applyPhoneFrontBatches(current, page.events);
   if (!gap) return next;
   const fresh = await transport.frontState(projectPath, current.dir || undefined);
   return fresh ? hydratePhoneFrontState(fresh) : next;

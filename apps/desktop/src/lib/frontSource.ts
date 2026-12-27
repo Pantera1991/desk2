@@ -19,6 +19,7 @@ export interface FrontQueueInfo {
 }
 
 export interface FrontEventUpdate {
+  epoch?: string;
   seq?: number;
   root?: string;
   dir?: string;
@@ -179,6 +180,7 @@ const API_FRONT_SOURCE: FrontDataSource = {
         const target = getResolvedTarget?.() ?? { root: null, dir: null };
         if (!matchesFrontBatch(batch, projectPath, target.root, target.dir)) return;
         onUpdate({
+          epoch: batch.epoch,
           seq: batch.seq,
           root: batch.root,
           dir: batch.dir,
@@ -252,6 +254,7 @@ export class FrontProjectStore {
   private hydrated = false;
   private disposed = false;
   private lastSeq = 0;
+  private epoch: string | null = null;
   private resolvedRoot: string | null = null;
   private resolvedDir: string | null = null;
   private buffered: FrontEventUpdate[] = [];
@@ -351,9 +354,26 @@ export class FrontProjectStore {
       return;
     }
 
+    if (update.epoch && this.epoch && update.epoch !== this.epoch) {
+      // Desk restarted with a new engine epoch -> reset cursor and resync full snapshot.
+      this.epoch = update.epoch;
+      this.lastSeq = 0;
+      this.refresh();
+      return;
+    }
+    if (update.epoch && !this.epoch) {
+      this.epoch = update.epoch;
+    }
+
     if (typeof update.seq === "number") {
-      // Ignore stale / duplicate batch
-      if (update.seq <= this.lastSeq) return;
+      // Lower seq than already applied -> Desk restarted and reset seq to 0 -> resync!
+      if (this.lastSeq > 0 && update.seq < this.lastSeq) {
+        this.lastSeq = 0;
+        this.refresh();
+        return;
+      }
+      // Exact duplicate batch
+      if (update.seq === this.lastSeq) return;
       // Sequence gap -> resync from authoritative snapshot
       if (this.lastSeq > 0 && update.seq > this.lastSeq + 1) {
         this.refresh();
@@ -390,13 +410,15 @@ export class FrontProjectStore {
     });
   }
 
-  /** Applies an authoritative envelope (from initial load, resync, or command response). Never rolls back a newer seq. */
+  /** Applies an authoritative envelope (from initial load, resync, or command response). Never rolls back a newer seq within the same epoch. */
   applyEnvelope(env: FrontStateEnvelope) {
-    if (this.hydrated && env.seq < this.lastSeq) {
+    const epochChanged = Boolean(env.epoch && this.epoch && env.epoch !== this.epoch);
+    if (this.hydrated && !epochChanged && env.seq < this.lastSeq) {
       return;
     }
     this.hydrated = true;
     this.lastSeq = env.seq;
+    if (env.epoch) this.epoch = env.epoch;
     this.resolvedRoot = env.snapshot.project.root;
     this.resolvedDir = env.snapshot.project.dir;
     this.setEntry({
