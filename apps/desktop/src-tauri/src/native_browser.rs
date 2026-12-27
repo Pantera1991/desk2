@@ -62,6 +62,7 @@ pub struct NativeBrowserSnapshot {
     pub active_session: String,
     pub active_tab_id: Option<String>,
     pub visible: bool,
+    pub devtools: bool,
     pub tabs: Vec<NativeTab>,
     pub session_counts: HashMap<String, usize>,
 }
@@ -404,6 +405,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
         active_session: st.active_session.clone(),
         active_tab_id,
         visible: st.place.is_some(),
+        devtools: cfg!(debug_assertions),
         tabs,
         session_counts,
     }

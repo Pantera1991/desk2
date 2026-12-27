@@ -929,16 +929,18 @@ export function BrowserView() {
           >
             <ExternalLink size={14} />
           </button>
-          <button
-            type="button"
-            className="br-icon-btn"
-            disabled={!activeTab}
-            onClick={() => void handleAction("devtools")}
-            title={tr("Narzędzia deweloperskie (Inspector)")}
-            aria-label="Inspector"
-          >
-            <Code2 size={14} />
-          </button>
+          {snapshot.devtools && !importedProfileId && (
+            <button
+              type="button"
+              className="br-icon-btn"
+              disabled={!activeTab}
+              onClick={() => void handleAction("devtools")}
+              title={tr("Narzędzia deweloperskie (Inspector)")}
+              aria-label="Inspector"
+            >
+              <Code2 size={14} />
+            </button>
+          )}
         </div>
       </div>
 

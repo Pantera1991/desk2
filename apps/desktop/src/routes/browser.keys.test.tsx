@@ -50,3 +50,7 @@ it("selects the address after mouse-up but preserves a dragged selection", () =>
   input.click();
   expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5]);
 });
+
+it("omits Inspector unless the native build reports devtools support", () => {
+  expect(host.querySelector('[aria-label="Inspector"]')).toBeNull();
+});
