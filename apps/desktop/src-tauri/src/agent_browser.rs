@@ -5,6 +5,7 @@
 pub(crate) mod bring;
 pub(crate) mod cdp;
 pub(crate) mod login;
+mod mcp;
 mod process;
 pub(crate) mod profiles;
 
@@ -23,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, State};
@@ -1953,15 +1954,12 @@ pub fn cli_start(profile_id: Option<&str>) -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
-/// Start the selected (or default) Desk profile if enabled and imported, then run
-/// `chrome-devtools-mcp` from Desk's owned prefix directory over inherited stdio.
-/// Called by `--desk-browser-mcp`.
+/// Start only the MCP server during discovery. The first tool call opens the browser.
 pub fn cli_mcp(profile_id: Option<&str>) -> Result<i32, String> {
     env::init_cli();
     let support = env::support_dir();
     let saved_layout = layout::load(&layout::desk2_path(&support));
     crate::i18n::set(&saved_layout.language);
-    let port = ensure_cli_profile_running(&support, &saved_layout.browser, profile_id)?;
     let mcp_dir = ensure_agent_browser_path(&support, &["mcp"]).map_err(|e| {
         tr!(
             format!("Nie można otworzyć katalogu MCP Desk. {e}"),
@@ -1975,19 +1973,7 @@ pub fn cli_mcp(profile_id: Option<&str>) -> Result<i32, String> {
         )
         .into());
     }
-    let mut cmd = browser_mcp::build_mcp_command(&mcp_dir, port, agents::which)?;
-    let status = cmd
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .map_err(|e| {
-            tr!(
-                format!("Nie udało się uruchomić serwera MCP ({}). {e}", browser_mcp::PACKAGE),
-                format!("Could not start MCP server ({}). {e}", browser_mcp::PACKAGE)
-            )
-        })?;
-    Ok(status.code().unwrap_or(1))
+    mcp::serve(&support, &mcp_dir, &saved_layout.browser, profile_id)
 }
 
 fn ensure_cli_profile_running(
@@ -1995,6 +1981,17 @@ fn ensure_cli_profile_running(
     pref: &str,
     profile_id: Option<&str>,
 ) -> Result<u16, String> {
+    cli_profile(support, pref, profile_id, None).map(|p| p.0)
+}
+
+// Some(0) plans a stable port without launching. Some(port) refuses a changed
+// target before the MCP server can receive a tool call on its original port.
+fn cli_profile(
+    support: &Path,
+    pref: &str,
+    profile_id: Option<&str>,
+    expected: Option<u16>,
+) -> Result<(u16, Option<TrackedBrowser>, bool), String> {
     let lock_name = match profile_id {
         Some(id) if id.starts_with("bot:") || id.starts_with("bot-") => {
             let raw = id
@@ -2124,6 +2121,14 @@ fn ensure_cli_profile_running(
         })?;
 
         let (target_id, maybe_browser, dir, folder, port, recorded, is_bot) = plan;
+        match expected {
+            Some(0) => return Ok((port, None, false)),
+            Some(p) if p != port => return Err(tr!(
+                "Profil przeglądarki się zmienił. Uruchom sesję ponownie.",
+                "Browser profile changed. Restart the session."
+            ).into()),
+            _ => {}
+        }
         let Some(id) = target_id else {
             let ws = process::endpoint(port).ok_or_else(|| {
                 tr!(
@@ -2142,7 +2147,7 @@ fn ensure_cli_profile_running(
                     )
                 ));
             }
-            return Ok(port);
+            return Ok((port, None, false));
         };
 
         let browser = maybe_browser.ok_or("missing browser")?;
@@ -2185,7 +2190,7 @@ fn ensure_cli_profile_running(
             )
             .into());
         }
-        Ok(port)
+        Ok((port, new_entry, !detached.reused))
     })
 }
 

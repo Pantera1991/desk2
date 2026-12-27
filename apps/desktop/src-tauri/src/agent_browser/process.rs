@@ -50,6 +50,12 @@ fn command_with_mode(
     // Launch the bundle executable directly so we own the actual browser
     // process, even if a different profile is already running on macOS.
     let exe = browser::executable(browser);
+    #[cfg(target_os = "macos")]
+    let exe = if headless && browser.name == "Chrome" {
+        front_check::chrome::testing_chrome()
+    } else {
+        exe
+    };
     let mut cmd = Command::new(exe);
     let mut data = std::ffi::OsString::from("--user-data-dir=");
     data.push(profile);
@@ -411,6 +417,13 @@ impl Running {
         headless: bool,
         cookie_reader_browser: Option<&'static str>,
     ) -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        if headless && browser.name == "Chrome" && !Path::new(cmd.get_program()).is_file() {
+            return Err(tr!(
+                "Umieść Google Chrome for Testing w folderze Aplikacje i spróbuj ponownie.",
+                "Put Google Chrome for Testing in Applications and try again."
+            ).into());
+        }
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
@@ -622,6 +635,8 @@ mod tests {
                 "every argument before about:blank must be a flag: {args:?}"
             );
             assert!(args.iter().any(|a| a == "--restore-last-session"));
+            #[cfg(target_os = "macos")]
+            assert!(Path::new(cmd.get_program()).ends_with("Contents/MacOS/Google Chrome for Testing"));
         }
         let copy_args: Vec<String> = copy_command(&browser, root.path(), 43111)
             .get_args()

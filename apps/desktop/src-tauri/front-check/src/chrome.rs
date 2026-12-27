@@ -21,11 +21,25 @@ pub struct FoundChrome {
     pub executable: PathBuf,
 }
 
+/// Chrome Stable registers the same Launch Services identity even with a private
+/// profile. Use Google's separately signed com.google.chrome.for.testing bundle.
+#[cfg(target_os = "macos")]
+pub fn testing_chrome() -> PathBuf {
+    let relative = "Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+    let system = Path::new("/").join(relative);
+    if system.is_file() {
+        return system;
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(relative))
+        .filter(|p| p.is_file()).unwrap_or(system)
+}
+
 /// Find any Chromium-based browser on this machine (preferring Google Chrome / Chromium / Brave).
 pub fn find_chrome() -> Option<FoundChrome> {
     if let Ok(explicit) = std::env::var("FRONT_CHECK_CHROME") {
         let p = PathBuf::from(explicit);
-        if p.exists() {
+        if p.exists() && !(cfg!(target_os = "macos") && resolve_executable(&p)
+            .canonicalize().unwrap_or_else(|_| p.clone()).ends_with("Google Chrome.app/Contents/MacOS/Google Chrome")) {
             return Some(FoundChrome {
                 name: "Chrome (env)",
                 executable: resolve_executable(&p),
@@ -36,8 +50,11 @@ pub fn find_chrome() -> Option<FoundChrome> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let executable = testing_chrome();
+        if executable.is_file() {
+            return Some(FoundChrome { name: "Chrome for Testing", executable });
+        }
         let candidates: &[(&str, &str)] = &[
-            ("Chrome", "Google Chrome.app"),
             ("Chromium", "Chromium.app"),
             ("Brave", "Brave Browser.app"),
             ("Edge", "Microsoft Edge.app"),

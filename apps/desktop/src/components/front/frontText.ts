@@ -1,3 +1,4 @@
+import { isMac } from "@/lib/platform";
 import type {
   FrontDataMode,
   FrontKind,
@@ -101,7 +102,10 @@ export const FRONT_REASON_TEXT: Record<FrontReason, FrontText> = {
     pl: "Lokalny serwer projektu nie odpowiedział na czas.",
     en: "The local project server did not respond in time.",
   },
-  browser: {
+  browser: isMac() ? {
+    pl: "Umieść Google Chrome for Testing w folderze Aplikacje lub zainstaluj Chromium i spróbuj ponownie.",
+    en: "Put Google Chrome for Testing in Applications or install Chromium and try again.",
+  } : {
     pl: "Na tym komputerze nie znaleziono przeglądarki Chrome, Chromium, Brave ani Edge.",
     en: "No Chrome, Chromium, Brave, or Edge browser was found on this computer.",
   },
