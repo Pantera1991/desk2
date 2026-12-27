@@ -679,7 +679,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let out = std::process::Command::new("/bin/sh")
+        let out = crate::background::command("/bin/sh")
             .args(["-c", &script])
             .env("HOME", tmp.path())
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -689,7 +689,7 @@ mod tests {
         assert!(out.contains("Instaluję: npm install -g @openai/codex"), "{out}");
         assert!(out.ends_with("ran --x\n"), "{out}");
         // Without npm: a hint, and the agent does not start.
-        let out = std::process::Command::new("/bin/sh")
+        let out = crate::background::command("/bin/sh")
             .args(["-c", &script])
             .env("HOME", tmp.path().join("empty"))
             .env("PATH", "/usr/bin:/bin")
@@ -704,7 +704,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn installed_claude_receives_its_env_and_spaced_settings_paths() {
-        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        use std::{fs, os::unix::fs::PermissionsExt};
 
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("test home");
@@ -732,7 +732,7 @@ printf 'started\n'
         let (launch, _) = script.rsplit_once("; exec ").unwrap();
         // Never run an absolute path to the real Claude installation in this test.
         assert!(launch.contains(r#"'\''claude'\''"#), "{launch}");
-        let out = Command::new("/bin/sh")
+        let out = crate::background::command("/bin/sh")
             .args(["-c", launch])
             .env_clear()
             .env("HOME", home)

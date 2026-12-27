@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -282,7 +281,7 @@ fn git_diff_redacted(cwd: &Path, files: &[String]) -> String {
     if files.is_empty() {
         return String::new();
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(cwd)
         .args(["diff", "--no-ext-diff", "--no-textconv", "HEAD", "--"])

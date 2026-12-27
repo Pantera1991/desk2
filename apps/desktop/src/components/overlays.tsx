@@ -5,7 +5,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { updateProgressView, type UpdateProgress } from "@/lib/updateProgress";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
-import { isLinux } from "@/lib/platform";
+import { isLinux, isWindows } from "@/lib/platform";
 import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlockModel";
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
@@ -23,6 +23,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
   const t = useT();
   const { faceUnlock } = usePrefs();
   const linux = isLinux();
+  const windows = isWindows();
   const [busy, setBusy] = useState(false);
   const [pwd, setPwd] = useState(linux);
   const [password, setPassword] = useState("");
@@ -77,7 +78,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
       <div style={{ color: "#A1A1AA", maxWidth: 360, textAlign: "center" }}>{t("lock.sub")}</div>
       {!linux && (
         <button ref={unlockBtn} type="button" className="btn-primary" disabled={busy} onClick={() => unlock()} style={{ background: "#F4F4F5", color: "#09090B", padding: "10px 20px", borderRadius: 9999, fontWeight: 600 }}>
-          {busy ? t("lock.unlocking") : t("lock.unlock")}
+          {busy ? t("lock.unlocking") : t(windows ? "lock.hello" : "lock.unlock")}
         </button>
       )}
       {faceUnlock && !linux && <div className="lock-face"><span className="lock-face-ring" aria-hidden="true" /><span>{t("lock.faceHint")}</span></div>}
@@ -87,7 +88,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
           <button type="submit" className="btn-primary">{t("lock.pwdGo")}</button>
         </form>
       )}
-      {!linux && !pwd && (
+      {!linux && !windows && !pwd && (
         <div className="row" style={{ gap: 12}}>
           <button type="button" onClick={() => setPwd(true)} style={link("#A1A1AA")}>{t("lock.pwd")}</button>
         </div>

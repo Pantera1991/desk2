@@ -5,7 +5,6 @@ use super::{Disks, Entry, entries, unlock};
 use crate::orchestrator::git;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// What must stay free on the target beside the files themselves.
@@ -59,13 +58,13 @@ fn stays(e: &Entry, used: &[PathBuf]) -> Option<String> {
 }
 
 fn size(path: &Path) -> u64 {
-    let out = crate::within::output(Command::new("du").arg("-sk").arg(path), Duration::from_secs(60)).map(|o| o.stdout).unwrap_or_default();
+    let out = crate::within::output(crate::background::command("du").arg("-sk").arg(path), Duration::from_secs(60)).map(|o| o.stdout).unwrap_or_default();
     String::from_utf8_lossy(&out).split_whitespace().next().and_then(|n| n.parse::<u64>().ok()).unwrap_or_default() * 1024
 }
 
 /// Folders in which programs of this user work.
 pub fn working_folders() -> Vec<PathBuf> {
-    let out = crate::within::output(Command::new("lsof").args(["-w", "-d", "cwd", "-F", "n"]), Duration::from_secs(20)).map(|o| o.stdout).unwrap_or_default();
+    let out = crate::within::output(crate::background::command("lsof").args(["-w", "-d", "cwd", "-F", "n"]), Duration::from_secs(20)).map(|o| o.stdout).unwrap_or_default();
     String::from_utf8_lossy(&out).lines().filter_map(|l| l.strip_prefix('n')).map(PathBuf::from).collect()
 }
 
@@ -103,7 +102,7 @@ pub fn go(disks: &Disks, project: &Path, path: &Path, to_disk: bool, used: impl 
     let before = state(path)?;
     disks.claim(project, &target)?;
     let copied = || -> Result<(), String> {
-        let out = crate::within::output(Command::new("cp").arg("-a").arg(path).arg(&target), Duration::from_secs(3600))?;
+        let out = crate::within::output(crate::background::command("cp").arg("-a").arg(path).arg(&target), Duration::from_secs(3600))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }

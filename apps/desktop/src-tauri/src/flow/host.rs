@@ -115,7 +115,7 @@ struct OpensOn {
 /// Which start of this computer it is.
 fn boot() -> String {
     #[cfg(target_os = "macos")]
-    let id = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let id = crate::background::command("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     #[cfg(target_os = "linux")]
     let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -602,7 +602,7 @@ mod tests {
         fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
         let git = |dir: &Path, args: &[&str]| {
             let id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-            assert!(std::process::Command::new("git").arg("-C").arg(dir).args(id).args(args).output().unwrap().status.success());
+            assert!(crate::background::command("git").arg("-C").arg(dir).args(id).args(args).output().unwrap().status.success());
         };
         for d in [&lead, &other] {
             fs::create_dir(d).unwrap();

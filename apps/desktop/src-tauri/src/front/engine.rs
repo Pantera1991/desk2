@@ -2868,7 +2868,7 @@ fn strip_batch_for_phone(batch: &FrontEventBatch) -> FrontEventBatch {
 }
 
 fn detect_git_changed_files(cwd: &Path) -> Vec<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(cwd)
         .args(["status", "--porcelain=v1", "-uall"])

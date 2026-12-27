@@ -88,5 +88,6 @@ export const SCREENS = [
     { name: "nic nie pasuje", steps: [type("Szukaj w opcjach", "qqqq")] },
   ] },
 
-  tabs("pierwsze kroki", "onboarding", "/onboarding", [["agenci i konta", "2"], ["uprawnienia", "3"], ["głos i gesty", "4"], ["wygląd", "5"], ["telefon", "6"], ["dane poprzedniego", "7"]], { tall: false }),
+  // The browser skips macOS permissions. Count from the end to compare with older builds.
+  tabs("pierwsze kroki", "onboarding", "/onboarding", [["agenci i konta", "2"], ["głos i gesty", "css:.onboard-steps button:nth-last-of-type(4)"], ["wygląd", "css:.onboard-steps button:nth-last-of-type(3)"], ["telefon", "css:.onboard-steps button:nth-last-of-type(2)"], ["dane poprzedniego", "css:.onboard-steps button:last-of-type"]], { tall: false }),
 ];

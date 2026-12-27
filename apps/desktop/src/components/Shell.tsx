@@ -5,6 +5,7 @@ import { listen as listenEvent } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { BACKGROUND_KEY, backgroundApi, workingIn } from "@/lib/background";
+import { isMac } from "@/lib/platform";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
@@ -423,7 +424,7 @@ function ShellInner() {
   const closing = !!useClosing();
   const reopenTerminal = useCallback(() => restoreClosed(), []);
 
-  // --- shortcuts that need the shell (read from layout.keys; palette/lock/1-9 live in DeskProvider) ---
+  // --- shortcuts that need the shell (read from layout.keys; palette/1-9 live in DeskProvider) ---
   const keys = layout?.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -433,6 +434,7 @@ function ShellInner() {
         const longest = notices.parts.waiting.reduce<Notice | null>((a, b) => (a && a.at <= b.at ? a : b), null);
         if (longest) { closeHistory(); setPaletteOpen(false); notices.open(longest.chat); } else toast(t("attn.none"));
       }
+      else if (matchesKeyEvent(e, "lock", keys)) { e.preventDefault(); lock(); }
       else if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
       else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
       else if (matchesKeyEvent(e, "newProject", keys)) { e.preventDefault(); openNew(); }
@@ -463,7 +465,7 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, callOpen, closing, historyOpen, notices, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, callOpen, closing, historyOpen, notices, t, toast, lock, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
@@ -594,7 +596,7 @@ function ShellInner() {
       ["bots", displayCombo("bots", keys), () => go("boty")],
       ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
-      ["voice", "⌥⌘Space", () => go("glos")],
+      ["voice", isMac() ? "⌥⌘Space" : "", () => go("glos")],
       ["sync", "", () => go("skille")],
       ["pair", "", () => go("zdalnie")],
       ["kawa", displayCombo("coffee", keys), cycleKawa],

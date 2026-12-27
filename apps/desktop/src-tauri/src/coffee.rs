@@ -308,7 +308,7 @@ fn keepawake_command(level: Level, screen: bool, restore: Option<&str>) -> Comma
              Wait-Process -Id {pid}; {}",
             restore.unwrap_or("")
         );
-        let mut c = Command::new("powershell.exe");
+        let mut c = crate::background::command("powershell.exe");
         c.args([
             "-NoProfile",
             "-NonInteractive",
@@ -320,7 +320,7 @@ fn keepawake_command(level: Level, screen: bool, restore: Option<&str>) -> Comma
         return c;
     }
     if cfg!(target_os = "macos") {
-        let mut c = Command::new("/usr/bin/caffeinate");
+        let mut c = crate::background::command("/usr/bin/caffeinate");
         c.args([if screen { "-dims" } else { "-ims" }, "-w", &pid]);
         c
     } else {
@@ -329,7 +329,7 @@ fn keepawake_command(level: Level, screen: bool, restore: Option<&str>) -> Comma
         } else {
             "idle:sleep"
         };
-        let mut c = Command::new("systemd-inhibit");
+        let mut c = crate::background::command("systemd-inhibit");
         c.args([
             &format!("--what={what}"),
             "--who=desk",
@@ -376,7 +376,7 @@ pub struct Battery {
 
 #[cfg(target_os = "macos")]
 pub fn battery() -> Option<Battery> {
-    let out = Command::new("/usr/bin/pmset")
+    let out = crate::background::command("/usr/bin/pmset")
         .args(["-g", "batt"])
         .output()
         .ok()?;
@@ -438,7 +438,7 @@ fn sleep_disabled() -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    Command::new("/usr/bin/pmset")
+    crate::background::command("/usr/bin/pmset")
         .arg("-g")
         .output()
         .map(|o| parse_sleep_disabled(&String::from_utf8_lossy(&o.stdout)))
@@ -486,7 +486,7 @@ fn install_helper() -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn pmset_disablesleep(on: bool) -> Result<(), String> {
-    let out = Command::new("/usr/bin/sudo")
+    let out = crate::background::command("/usr/bin/sudo")
         .args([
             "-n",
             "/usr/bin/pmset",
@@ -515,7 +515,7 @@ pub fn watchdog_script(pid: u32, stop_file: &Path) -> String {
 
 #[cfg(target_os = "macos")]
 fn spawn_watchdog(stop_file: &Path) -> Result<(), String> {
-    let mut child = Command::new("/bin/sh")
+    let mut child = crate::background::command("/bin/sh")
         .args(["-c", &watchdog_script(std::process::id(), stop_file)])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -568,10 +568,9 @@ pub fn lid_restore_script(ac: u32, dc: u32, file: &Path) -> String {
 mod win_lid {
     use super::{lid_restore_script, parse_lid_actions};
     use std::path::Path;
-    use std::process::Command;
 
     fn powercfg(args: &[&str]) -> Result<String, String> {
-        let out = Command::new("powercfg")
+        let out = crate::background::command("powercfg")
             .args(args)
             .output()
             .map_err(|e| format!("powercfg: {e}"))?;
@@ -814,7 +813,7 @@ mod tests {
         assert_eq!(c.set(Level::Awake).unwrap().level, Level::Awake);
         let pid = c.keepawake.lock().unwrap().as_ref().unwrap().id();
         assert!(
-            Command::new("/bin/kill")
+            crate::background::command("/bin/kill")
                 .args(["-0", &pid.to_string()])
                 .status()
                 .unwrap()
@@ -823,7 +822,7 @@ mod tests {
         assert_eq!(c.set(Level::Off).unwrap().level, Level::Off);
         assert!(c.keepawake.lock().unwrap().is_none());
         assert!(
-            !Command::new("/bin/kill")
+            !crate::background::command("/bin/kill")
                 .args(["-0", &pid.to_string()])
                 .status()
                 .unwrap()

@@ -288,7 +288,7 @@ pub fn computer_permission_settings(app: AppHandle, pane: PermissionPane) -> Res
             PermissionPane::ScreenRecording => "Privacy_ScreenCapture",
             PermissionPane::InputMonitoring => "Privacy_ListenEvent",
         };
-        let status = std::process::Command::new("/usr/bin/open")
+        let status = crate::background::command("/usr/bin/open")
             .arg(format!(
                 "x-apple.systempreferences:com.apple.preference.security?{id}"
             ))

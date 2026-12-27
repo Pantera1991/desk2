@@ -20,7 +20,6 @@ use objc2_web_kit::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::process::Command;
 use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,7 +91,7 @@ fn address(url: &NSURL) -> String {
 
 /// The maker and the team of a signature that macOS accepts.
 fn signature(path: &Path) -> Option<(String, String)> {
-    let codesign = |args: &[&str]| Command::new("/usr/bin/codesign").args(args).arg(path).output().ok();
+    let codesign = |args: &[&str]| crate::background::command("/usr/bin/codesign").args(args).arg(path).output().ok();
     // Signed under Apple's own certificate, and nothing changed since.
     if !codesign(&["--verify", "--strict", "-R=anchor apple generic"])?.status.success() {
         return None;
@@ -102,7 +101,7 @@ fn signature(path: &Path) -> Option<(String, String)> {
     // The App Store signs with its own name and writes the seller beside the app.
     let app = path.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
     let seller = || {
-        let out = Command::new("/usr/bin/xattr").args(["-p", "com.apple.appstore.vendor_name"]).arg(app?).output().ok()?;
+        let out = crate::background::command("/usr/bin/xattr").args(["-p", "com.apple.appstore.vendor_name"]).arg(app?).output().ok()?;
         Some(String::from_utf8_lossy(&out.stdout).trim_matches(['\0', '\n', ' ']).to_string()).filter(|s| !s.is_empty())
     };
     Some((maker.or_else(seller).unwrap_or_else(|| team.clone()), team))

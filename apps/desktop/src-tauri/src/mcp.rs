@@ -885,7 +885,7 @@ pub struct McpEngine {
 fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
     // lsof names the connection from the side of the process that holds it, so Desk's own end does not match.
     let wanted = format!("n{client}->{server}");
-    std::process::Command::new("/usr/sbin/lsof")
+    crate::background::command("/usr/sbin/lsof")
         .args(["-nP", "-a", "-u", &unsafe { libc::getuid() }.to_string(), &format!("-iTCP@{client}"), "-Fn"])
         .output()
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line == wanted))
@@ -4318,7 +4318,7 @@ fn web_requester(session: &ActiveSession) -> String {
 
 fn git_branch_at(path: &Path) -> Option<String> {
     let run = |args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new("git")
+        let out = crate::background::command("git")
             .arg("-C")
             .arg(path)
             .args(args)
@@ -6897,12 +6897,12 @@ mod tests {
 
         // Prepare a real git repository on branch `wf/dot/feature-a` inside the known project.
         let project_path = host.project_path();
-        assert!(std::process::Command::new("git")
+        assert!(crate::background::command("git")
             .args(["init", "-q", &project_path])
             .status()
             .unwrap()
             .success());
-        assert!(std::process::Command::new("git")
+        assert!(crate::background::command("git")
             .args(["-C", &project_path, "symbolic-ref", "HEAD", "refs/heads/wf/dot/feature-a"])
             .status()
             .unwrap()

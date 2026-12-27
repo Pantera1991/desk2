@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{
     Arc, Condvar, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -2148,7 +2148,7 @@ fn load_codex_auth(codex_home: &Path, is_default_home: bool) -> Result<CodexTran
     }
     #[cfg(all(target_os = "macos", not(test)))]
     if is_default_home {
-        if let Ok(out) = Command::new("/usr/bin/security")
+        if let Ok(out) = crate::background::command("/usr/bin/security")
             .args(["find-generic-password", "-s", "Codex Auth", "-w"])
             .output()
             && out.status.success()
@@ -2298,7 +2298,7 @@ fn refresh_codex_auth_via_app_server_checked(
     if !allow_continue() {
         return Err("Anulowano odświeżanie sesji Codex.".into());
     }
-    let mut cmd = Command::new(codex_bin);
+    let mut cmd = crate::background::command(codex_bin);
     cmd.args([
         "app-server",
         "--listen",
@@ -2317,11 +2317,6 @@ fn refresh_codex_auth_via_app_server_checked(
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
     }
 
     let mut child = cmd

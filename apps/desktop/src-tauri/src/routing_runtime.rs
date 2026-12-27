@@ -2,14 +2,14 @@
 use crate::router::{self, Availability, Budget, BudgetState, Decision, Profile};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// A bounded CLI probe. Never uses a shell or falls back to a model prompt.
 pub fn capture(program: &Path, args: &[&str], timeout: Duration) -> Option<String> {
     use std::io::Read;
-    let mut child = Command::new(program).args(args).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+    let mut child = crate::background::command(program).args(args).env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel();

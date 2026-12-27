@@ -791,14 +791,14 @@ pub fn open_external(link: &str, browser: &str) -> Result<(), String> {
         return crate::browser::open(&b, &arg);
     }
     let mut cmd = if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
+        crate::background::command("open")
     } else if cfg!(windows) {
         // The shell's own opener; no cmd.exe parsing of the URL.
-        let mut c = std::process::Command::new("rundll32.exe");
+        let mut c = crate::background::command("rundll32.exe");
         c.arg("url.dll,FileProtocolHandler");
         c
     } else {
-        std::process::Command::new("xdg-open")
+        crate::background::command("xdg-open")
     };
     cmd.arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
 }

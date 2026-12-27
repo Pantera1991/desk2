@@ -678,7 +678,7 @@ mod tests {
             "expected packages/front-check/build.mjs at {}",
             pkg_dir.display()
         );
-        let output = std::process::Command::new("node")
+        let output = crate::background::command("node")
             .current_dir(&pkg_dir)
             .args([
                 "-e",

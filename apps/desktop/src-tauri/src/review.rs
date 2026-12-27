@@ -1381,7 +1381,7 @@ fn git_cmd(work_tree: &Path) -> Command {
     // Match git.rs: a repository's own config cannot start a program through
     // fsmonitor; core.quotepath=false keeps UTF-8 paths unescaped;
     // --literal-pathspecs stops glob/magic interpretation of single-file paths.
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.arg("-C").arg(work_tree).args([
         "--no-optional-locks",
         "--literal-pathspecs",
@@ -1439,7 +1439,7 @@ fn gh_output(
             format!("folder does not exist: {}", work_tree.display())
         )));
     }
-    let mut cmd = Command::new("gh");
+    let mut cmd = crate::background::command("gh");
     cmd.current_dir(work_tree)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GIT_TERMINAL_PROMPT", "0")

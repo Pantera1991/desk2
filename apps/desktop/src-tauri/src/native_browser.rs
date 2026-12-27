@@ -348,17 +348,17 @@ fn should_open_externally(url: &Url) -> bool {
 fn open_external_url(url: &str) {
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = crate::background::command("open").arg(url).spawn();
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmd")
+        let _ = crate::background::command("cmd")
             .args(["/C", "start", "", url])
             .spawn();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        let _ = crate::background::command("xdg-open").arg(url).spawn();
     }
 }
 
@@ -2054,7 +2054,7 @@ pub fn native_browser_state() -> NativeBrowserSnapshot {
     snapshot_locked(&lock())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_open_tab(
     app: AppHandle,
     session_id: Option<String>,
@@ -2112,7 +2112,7 @@ pub fn native_browser_close_tab(
     Ok(native_browser_state())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_select_session(
     app: AppHandle,
     session_id: String,
@@ -2141,7 +2141,7 @@ pub fn native_browser_select_session(
     Ok(emit_snapshot(&app))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_navigate(
     app: AppHandle,
     tab_id: String,

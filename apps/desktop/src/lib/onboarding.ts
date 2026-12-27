@@ -75,7 +75,7 @@ export function onboardingProgress(snapshot: OnboardingSnapshot) {
     phone: s.phone === "skipped" || (s.phone === "done" && snapshot.paired),
     legacy: s.legacy !== "pending",
   };
-  const steps = ONBOARDING_STEPS.map(id => ({ id, done: done[id] }));
+  const steps = ONBOARDING_STEPS.filter(id => id !== "permissions" || snapshot.platform === "macos").map(id => ({ id, done: done[id] }));
   const count = steps.filter(s => s.done).length;
   return { steps, done: count, complete: count === steps.length };
 }

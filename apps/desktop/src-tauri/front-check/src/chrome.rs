@@ -9,7 +9,7 @@ use crate::resources::{
 use crate::sandbox::create_temp_dir;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -155,7 +155,7 @@ impl HeadlessChrome {
         let profile_dir = create_temp_dir("front-check-chrome-")?;
         let port = free_port()?;
 
-        let mut cmd = Command::new(&chrome.executable);
+        let mut cmd = crate::background::command(&chrome.executable);
         cmd.args(build_chrome_args(profile_dir.path(), allowed_port, port))
             .stdin(Stdio::null())
             .stdout(Stdio::null())

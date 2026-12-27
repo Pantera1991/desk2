@@ -514,7 +514,7 @@
 <h2 class="section">Na tym komputerze</h2>
 <div class="surface list opt-list">
 <div class="between wrap">Ustawienia<span class="mono muted" style="overflow-wrap: anywhere">{{supportDir}}</span></div>
-<div class="between wrap">Sesje<span class="mono muted">{{tmuxCommand}}</span></div>
+<sc-if value="{{showTmux}}"><div class="between wrap">Sesje<span class="mono muted">{{tmuxCommand}}</span></div></sc-if>
 </div>
 </div>
 <div class="surface list opt-list">

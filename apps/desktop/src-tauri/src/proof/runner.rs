@@ -337,9 +337,8 @@ pub fn execute(
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: never pop a console window or steal focus.
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+        crate::background::configure(&mut cmd, 0x0000_4000);
     }
 
     if !before_spawn() || cancel.load(Ordering::SeqCst) {
@@ -739,13 +738,13 @@ pub fn detect_no_tests(exit_code: Option<i32>, output: &str) -> bool {
 fn shell_command(command: &str, run_dir: &Path) -> Command {
     #[cfg(windows)]
     {
-        let mut c = Command::new("cmd.exe");
+        let mut c = crate::background::command("cmd.exe");
         c.args(["/C", command]).current_dir(run_dir);
         c
     }
     #[cfg(not(windows))]
     {
-        let mut c = Command::new("/bin/sh");
+        let mut c = crate::background::command("/bin/sh");
         c.args(["-c", command]).current_dir(run_dir);
         c
     }
@@ -774,7 +773,7 @@ fn kill_tree(child: &mut std::process::Child) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill.exe")
+        let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .status();
     }
@@ -813,7 +812,7 @@ fn cleanup_group(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill.exe")
+        let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())

@@ -3,7 +3,6 @@
 //! Brave, then Chrome), else the system's default browser.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Supported operating systems for path lookup and cross-OS unit tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,11 +482,11 @@ fn dirs_home() -> PathBuf {
 /// Open an http(s) `url` (already checked by the caller) in `browser`.
 pub fn open(browser: &Browser, url: &str) -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = Command::new("open");
+        let mut c = crate::background::command("open");
         c.arg("-a").arg(&browser.path);
         c
     } else {
-        Command::new(&browser.path)
+        crate::background::command(&browser.path)
     };
     cmd.arg(url).spawn().map(|_| ()).map_err(|e| format!("{}: {e}", browser.name))
 }

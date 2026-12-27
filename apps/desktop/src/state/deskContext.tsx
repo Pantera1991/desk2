@@ -71,6 +71,7 @@ interface DeskContextValue {
   /** Where new projects go. */
   projectsDir: string;
   tmuxSocket: string;
+  persistentSessions: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -446,7 +447,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     };
   }, [setLocked]);
 
-  // Global Desk shortcuts (palette, lock from layout.keys + fixed ⌘1-9 switch)
+  // Global Desk shortcuts (palette from layout.keys + fixed ⌘1-9 switch)
   const keys = bootstrap?.layout.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -454,9 +455,6 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (matchesKeyEvent(e, "palette", keys)) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
-      } else if (matchesKeyEvent(e, "lock", keys)) {
-        e.preventDefault();
-        void api.lockDesk().then(() => setLocked(true)).catch(() => {});
       } else if (!paletteOpen && !runOpen && !newProjectOpen) {
         const idx = focusShortcutIndex(e);
         if (idx !== null && sessions.length) {
@@ -755,6 +753,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const isDev = bootstrap?.isDev ?? false;
   const supportDir = bootstrap?.supportDir ?? "";
   const projectsDir = projectsFolder(bootstrap);
+  const persistentSessions = bootstrap?.persistent === true;
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
   const layout = bootstrap?.layout ?? null;
 
@@ -766,7 +765,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       isDev,
       supportDir,
       projectsDir,
-      tmuxSocket,
+      tmuxSocket, persistentSessions,
       layout,
       projects,
       sessions,
@@ -810,7 +809,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, persistentSessions, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

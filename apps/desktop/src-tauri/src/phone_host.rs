@@ -8,7 +8,6 @@ use crate::{App, AppCoffee, accounts, agents, artifacts, chat_mcp, coffee, cpu, 
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -268,7 +267,7 @@ fn network() -> Vec<Value> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let out = Command::new("/sbin/ifconfig").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let out = crate::background::command("/sbin/ifconfig").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     wake_addresses(&out).into_iter().map(|(mac, ip, broadcast)| json!({ "mac": mac, "ip": ip, "broadcast": broadcast })).collect()
 }
 
@@ -316,7 +315,7 @@ fn power(act: PowerAct) -> Result<(), String> {
 }
 
 fn start(program: &str, args: &[&str]) -> Result<(), String> {
-    let mut child = Command::new(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
+    let mut child = crate::background::command(program).args(args).spawn().map_err(|e| format!("{program}: {e}"))?;
     // Reaped in the background: caffeinate lives for two seconds.
     std::thread::spawn(move || child.wait());
     Ok(())

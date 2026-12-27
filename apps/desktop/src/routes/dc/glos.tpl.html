@@ -5,7 +5,7 @@
 <h1 class="title">Głos, gesty i połączenia</h1>
 <sc-if value="{{showMicControl}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
-{{micAction}} <span class="kbd">⌥⌘M</span>
+{{micAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘M</span></sc-if>
 </button></sc-if>
 </header>
 
@@ -30,11 +30,11 @@
 <span class="chip"><i class="dot {{camDot}}"></i>{{camChip}}</span>
 <span class="chip"><i class="dot {{micDot}}"></i>{{micChipText}}</span>
 <span class="chip"><i class="dot dot--emerald"></i>Wzrok: skalibrowany</span>
-<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <span class="kbd">⌥⌘K</span></button>
+<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘K</span></sc-if></button>
 </div>
 </div>
 <div class="row wrap dv-shortcuts muted">
-<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <span class="kbd">⌥⌘Space</span></span>
+<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <sc-if value="{{showMacKeys}}"><span class="kbd">⌥⌘Space</span></sc-if></span>
 <span class="row wrap"><b>Wyłącz</b> „pa pa” · „śpij” · <span class="kbd">Esc</span> · odejście od komputera na 8 s</span>
 </div>
 </section>
@@ -123,11 +123,13 @@
 <div class="call-av" data-speaking="{{callPreviewSpeaking}}"><span class="ring"></span><span class="ring"></span><desk-avatar id="claude" size="md" state="{{callPreviewState}}" output-source="tts"></desk-avatar></div>
 <div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie z działającą sesją agenta</p></div>
 </div>
+<sc-if value="{{showTestCall}}">
 <div class="row wrap"><select class="field" aria-label="Sesja do połączenia próbnego" value="{{callSession}}" onChange="{{chooseCallSession}}"><option value="">Wybierz sesję</option><sc-for list="{{callSessions}}" as="s"><option value="{{s.id}}">{{s.name}}</option></sc-for></select>
 <button class="btn-primary" disabled="{{noCallSessions}}" onClick="{{callNow}}">
 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2 4.2 2 2 0 0 1 4 2h3a2 2 0 0 1 2 1.7L10 8l-2 2a16 16 0 0 0 6 6l2-2 4.3 1a2 2 0 0 1 1.7 2Z"/></svg>
 Zadzwoń teraz (test)
 </button></div>
+</sc-if>
 </div>
 <div class="dv-calls">
 <div>

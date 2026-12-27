@@ -580,7 +580,7 @@ mod tests {
     fn a_plain_shell_gets_its_file_state_after_it_started() {
         let n = Native::new(Arc::new(|_, _| {}));
         let tmp = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(tmp.path())
+        let git = |args: &[&str]| assert!(crate::background::command("git").arg("-C").arg(tmp.path())
             .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success());
         git(&["init", "-q"]);
         git(&["commit", "-q", "--allow-empty", "-m", "x"]);

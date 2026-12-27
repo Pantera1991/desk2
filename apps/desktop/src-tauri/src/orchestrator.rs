@@ -1683,7 +1683,7 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
 const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::background::command("git");
     command
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")

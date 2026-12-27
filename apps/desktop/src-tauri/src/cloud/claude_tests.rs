@@ -14,12 +14,12 @@ fn snap(repo: &Path, to: &Path) -> Sent {
 }
 
 fn has_object(repo: &Path, id: &str) -> bool {
-    Command::new("git").arg("-C").arg(repo).args(["cat-file", "-e", id]).stderr(std::process::Stdio::null()).status().unwrap().success()
+    crate::background::command("git").arg("-C").arg(repo).args(["cat-file", "-e", id]).stderr(std::process::Stdio::null()).status().unwrap().success()
 }
 
 /// The hook as the cloud runs it.
 fn hook(repo: &Path, part: &str, stdin: &str, most: Option<&str>) -> String {
-    let mut cmd = Command::new("sh");
+    let mut cmd = crate::background::command("sh");
     cmd.arg(repo.join(HOOK_FILE)).arg(part).env("CLAUDE_CODE_REMOTE", "true").env("CLAUDE_PROJECT_DIR", repo);
     if let Some(most) = most {
         cmd.env("DESK_RESULT_MOST", most);
@@ -207,7 +207,7 @@ fn outside_the_cloud_the_hook_does_nothing() {
     let (repo, to) = (tmp.path().join("shop"), tmp.path().join("sent"));
     init_repo(&repo);
     snap(&repo, &to);
-    let out = Command::new("sh").arg(to.join(HOOK_FILE)).arg("start").env_remove("CLAUDE_CODE_REMOTE").env("CLAUDE_PROJECT_DIR", &to).output().unwrap();
+    let out = crate::background::command("sh").arg(to.join(HOOK_FILE)).arg("start").env_remove("CLAUDE_CODE_REMOTE").env("CLAUDE_PROJECT_DIR", &to).output().unwrap();
     assert!(out.status.success() && out.stdout.is_empty());
     assert!(!to.join(".git/desk-base").exists());
 }

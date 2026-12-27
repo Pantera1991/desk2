@@ -59,10 +59,7 @@ impl Talk {
             command.process_group(0);
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        crate::background::configure(&mut command, 0);
         let child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
             .map_err(|_| tr!("Nie można uruchomić CLI agenta.", "The agent's CLI cannot be started."))?;
         let mut child = OwnedChild(child);

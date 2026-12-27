@@ -424,7 +424,7 @@ mod tests {
 
     /// Runs the script like Cargo: the program and its arguments.
     fn queued(c: &Compilers, args: &[&str]) -> Command {
-        let mut cmd = Command::new(c.script());
+        let mut cmd = crate::background::command(c.script());
         cmd.args(args);
         cmd
     }
@@ -468,7 +468,7 @@ mod tests {
         std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let build = || {
-            let mut cmd = Command::new(&cargo);
+            let mut cmd = crate::background::command(&cargo);
             cmd.args(["build", "--offline", "-j", "1"]).current_dir(&project).env("CARGO_HOME", &c.cargo_home).env("CARGO_TARGET_DIR", project.join("target"));
             for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
                 cmd.env_remove(name);

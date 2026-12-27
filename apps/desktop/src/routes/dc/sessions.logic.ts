@@ -1470,7 +1470,7 @@ export class Component extends DCLogic {
       })) : [],
       collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
       expanded,
-      foldText: proj.collapsed ? 'Rozwiń ⌘J' : 'Zwiń ⌘J',
+      foldText: this.tr(proj.collapsed ? "Rozwiń ⌘J" : "Zwiń ⌘J"),
       foldIcon: proj.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
       maximize: () => {
         if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
@@ -1479,7 +1479,7 @@ export class Component extends DCLogic {
           this.setState({ mode: 'full', split: false, focusedProj: proj.id, focusedSess: first.id });
         }
       },
-      maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
+      maxText: this.tr(s.mode === 'full' ? "Wróć do siatki ⌘Esc" : "Pełny ekran ⌘E"),
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
       more: (e) => {
         const pos = this.menuPos(e, 'right');
@@ -1700,8 +1700,8 @@ export class Component extends DCLogic {
 
     const views = [
       { label: 'Siatka', key: '', icon: IC_VIEW_GRID, on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false }) },
-      { label: 'Pełny ekran', key: '⌘E', icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
-      { label: 'Przeglądarka', key: '⌘W', icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
+      { label: 'Pełny ekran', key: fmtKey('⌘E'), icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
+      { label: 'Przeglądarka', key: fmtKey('⌘W'), icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
     ];
 
     const layouts = [
@@ -1806,7 +1806,7 @@ export class Component extends DCLogic {
               agent: 'claude',
               icon: '',
               label: this.tr('Nowy agent Claude'),
-              key: '⌘D',
+              key: fmtKey('⌘D'),
               run: () => {
                 if (this.props.actions && typeof this.props.actions.launch === 'function') {
                   this.props.actions.launch(leadProj.path, 'claude');
@@ -1821,7 +1821,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M4 17l6-6-6-6M12 19h8',
               label: this.tr('Terminal'),
-              key: '⌘T',
+              key: fmtKey('⌘T'),
               run: () => this.addShellTile(),
             },
             {
@@ -1830,7 +1830,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z',
               label: this.tr('Przeglądarka'),
-              key: '⌘W',
+              key: fmtKey('⌘W'),
               run: () => this.toggleBrowser(),
             },
             {
@@ -1839,7 +1839,7 @@ export class Component extends DCLogic {
               agent: '',
               icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4',
               label: this.tr('Markdown'),
-              key: '⌘⇧M',
+              key: fmtKey('⌘⇧M'),
               run: () => {
                 this.selectPreviewKind('md');
                 this.enterPreview();
@@ -2022,9 +2022,9 @@ export class Component extends DCLogic {
       gearToChat: () => this.setSessionView(this.state.focusedSess, 'chat'),
       gearToTerm: () => this.setSessionView(this.state.focusedSess, 'term'),
       gearViews: [
-        { label: 'Jedna sesja', key: '⌘E', on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
+        { label: 'Jedna sesja', key: fmtKey('⌘E'), on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
         { label: 'Siatka', key: '', on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false, barMenu: false }) },
-        { label: 'Przeglądarka', key: '⌘W', on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
+        { label: 'Przeglądarka', key: fmtKey('⌘W'), on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
       ],
       fontDefault: s.font === 12,
       gearShell: () => { this.setState({ barMenu: false }); this.addShellTile(); },

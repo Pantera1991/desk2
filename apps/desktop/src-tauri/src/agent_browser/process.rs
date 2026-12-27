@@ -50,7 +50,7 @@ fn command_with_mode(
     // Launch the bundle executable directly so we own the actual browser
     // process, even if a different profile is already running on macOS.
     let exe = browser::executable(browser);
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::background::command(exe);
     let mut data = std::ffi::OsString::from("--user-data-dir=");
     data.push(profile);
     cmd.arg(data)
@@ -294,7 +294,7 @@ fn force_kill_pid(pid: u32) -> Result<(), String> {
     if pid == 0 {
         return Ok(());
     }
-    let _ = Command::new("taskkill.exe")
+    let _ = crate::background::command("taskkill.exe")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -579,7 +579,7 @@ impl Running {
         }
         #[cfg(windows)]
         if self.alive()? {
-            let _ = Command::new("taskkill.exe").args(["/PID", &self.pid().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            let _ = crate::background::command("taskkill.exe").args(["/PID", &self.pid().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
         let start = Instant::now();
         while self.alive()? && start.elapsed() < Duration::from_secs(8) {

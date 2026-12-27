@@ -31,6 +31,13 @@ describe("native Agent dzwoni settings",()=>{
     expect(hints({destination:"both",agents:["claude"]},true)).toEqual([false,true]);
     expect(hints({destination:"both",approval:true,agents:["claude"]},true)).toEqual([false,false]);
   });
+  it("only offers test calls to a tmux session",()=>{
+    const a=make();
+    a.c.props={...a.c.props,persistentSessions:false};
+    expect(a.vals().showTestCall).toBe(false);
+    a.c.props={...a.c.props,persistentSessions:true};
+    expect(a.vals().showTestCall).toBe(true);
+  });
   it("test call targets the selected actual session",()=>{
     const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
   });

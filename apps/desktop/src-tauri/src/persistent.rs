@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -334,13 +334,13 @@ pub fn run_verify(command: &str, cwd: &Path, timeout: Duration, cancel: &AtomicB
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("cmd.exe");
+        let mut cmd = crate::background::command("cmd.exe");
         // /s strips the outer quotes. Preserve the shell syntax inside them verbatim.
         cmd.args(["/d", "/s", "/c"]).raw_arg(format!("\"{command}\""));
         cmd
     };
     #[cfg(not(windows))]
-    let mut cmd = { let mut c = Command::new("/bin/sh"); c.args(["-c", command]); c };
+    let mut cmd = { let mut c = crate::background::command("/bin/sh"); c.args(["-c", command]); c };
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut process = match ManagedProcess::spawn(cmd) {
         Ok(process) => process,

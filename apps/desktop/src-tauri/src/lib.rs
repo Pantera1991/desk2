@@ -9,6 +9,7 @@ pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 mod after_update;
+mod background;
 pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
@@ -427,7 +428,7 @@ fn computer_name() -> String {
     if let Some(bin) = ["/bin/hostname", "/usr/bin/hostname"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        && let Ok(out) = std::process::Command::new(bin).output()
+        && let Ok(out) = crate::background::command(bin).output()
         && out.status.success()
     {
         let raw = String::from_utf8_lossy(&out.stdout);
@@ -1356,6 +1357,10 @@ fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
     }
+    #[cfg(windows)]
+    if let Some(w) = crate::main_window(&handle) {
+        window_place::save_now(&w, &window_place::file(&env::support_dir()));
+    }
     artifacts::host::quit(&handle);
     Ok(())
 }
@@ -2093,7 +2098,8 @@ fn pty_write(
     app.sessions.write(id, data.as_bytes())
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command(async))]
+#[cfg_attr(not(windows), tauri::command)]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     lock.lock(&handle)?;
     stage::refresh(&handle);
@@ -2117,7 +2123,7 @@ fn unlock_desk(
 }
 
 /// Show a link in the side panel; returns what the address bar shows.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_preview(handle: AppHandle, url: String) -> Result<String, String> {
     preview::open(&handle, &url)
 }
@@ -3005,7 +3011,7 @@ fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, 
         _ => Err("Invalid file action".into()),
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
     unlocked(&lock)?;
     file_panel_preview::open(&window, Path::new(&path), &file)
@@ -3084,7 +3090,7 @@ fn open_folder_in_editor(path: String) -> Result<(), String> {
     context_open::open_folder_in_editor(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_session_window(handle: AppHandle, kind: String, id: String) -> Result<(), String> {
     context_open::open_session_window(&handle, &kind, &id)
 }
@@ -3094,7 +3100,7 @@ fn open_file(path: String, file: String) -> Result<(), String> {
     project::open_in_editor(Path::new(&path), &file)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_file(
     handle: AppHandle,
     path: String,
@@ -4660,6 +4666,9 @@ pub fn run() {
                 if env::is_dev() {
                     let _ = w.set_title(env::DEV_PRODUCT_NAME);
                 }
+                #[cfg(windows)]
+                window_place::start(&w, &window_place::file(&support), saved.win_place);
+                #[cfg(not(windows))]
                 if window_place::should_remember(saved.win_place) {
                     window_place::restore(&w, &window_place::file(&support));
                 }
@@ -5381,6 +5390,10 @@ pub fn run() {
             }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 window_place::save_soon(window.app_handle(), window_place::file(&env::support_dir()));
+            }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                window_place::save_now(window, &window_place::file(&env::support_dir()));
             }
             let locked = window.state::<lock::Lock>().is_locked();
             if matches!(event, tauri::WindowEvent::Focused(false)) && !locked {
@@ -6447,5 +6460,20 @@ mod automations_lock_tests {
             (Agent::Opencode, "opencode".into(), "opencode")
         );
         assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
+    }
+}
+
+/// WebView2 deadlocks if the IPC callback waits for a new view on the UI thread.
+#[test]
+fn webview_creation_dispatches_off_the_ipc_thread() {
+    for (source, commands) in [
+        (include_str!("lib.rs"), "open_preview preview_file file_panel_preview open_session_window"),
+        (include_str!("native_browser.rs"), "native_browser_open_tab native_browser_select_session native_browser_navigate"),
+    ] {
+        for name in commands.split_whitespace() {
+            let (before, _) = source.split_once(&format!("fn {name}(")).unwrap();
+            let attr = before.trim_end().trim_end_matches("pub").trim_end();
+            assert!(attr.ends_with("#[tauri::command(async)]"), "{name}");
+        }
     }
 }
