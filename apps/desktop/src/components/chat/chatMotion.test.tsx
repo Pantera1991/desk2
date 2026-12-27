@@ -577,4 +577,26 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     expect(entered).toHaveLength(1);
     expect(entered[0]?.textContent).toContain("Świeżo dopisana");
   });
+
+  it("takes a sent message off the screen also when the queue changes again before it is gone", async () => {
+    const listeners = new Set<() => void>();
+    const item = (id: string): QueuedMessage => ({ id, text: id, attachments: [], mode: "after" });
+    let list = [item("q1"), item("q2")];
+    const queue = {
+      subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+      list: () => list,
+    } as unknown as MessageQueue;
+    const change = (next: QueuedMessage[]) => act(async () => { list = next; for (const fn of listeners) fn(); });
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el) =>
+      el.classList.contains("queue-list") ? ({ transitionProperty: "transform", transitionDuration: "0.2s" } as CSSStyleDeclaration) : real(el));
+
+    await act(async () => root.render(<QueueBar queue={queue} threadId="q-again" root="/p" busy onEdit={vi.fn()} />));
+    await change([item("q2")]);
+    expect(host.querySelectorAll(".is-leaving")).toHaveLength(1);
+    await change([item("q2"), item("q3")]);
+    await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
+    expect(host.querySelectorAll(".is-leaving")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-qid]")).toHaveLength(2);
+  });
 });

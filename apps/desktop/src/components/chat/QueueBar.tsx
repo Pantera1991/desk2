@@ -35,6 +35,7 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   const prevTopsRef = useRef<Map<string, number>>(new Map());
   const prevItemsRef = useRef<{ threadId: string; items: QueuedMessage[] }>({ threadId, items });
   const manualDropRef = useRef<Set<string>>(new Set());
+  const timersRef = useRef<Set<number>>(new Set());
   // Remember which item ids existed on mount vs entered live so old conversations never replay entrances.
   const seenRef = useRef<{ threadId: string; seen: Set<string>; entered: Set<string> } | null>(null);
   if (!seenRef.current || seenRef.current.threadId !== threadId) {
@@ -72,11 +73,17 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
     });
     setLeaving((cur) => [...cur, ...entries]);
     const goneIds = new Set(entries.map((e) => e.item.id));
+    // Not cleared by the next change of the queue: then this message would never leave the screen.
     const timer = window.setTimeout(() => {
+      timersRef.current.delete(timer);
       setLeaving((cur) => cur.filter((e) => !goneIds.has(e.item.id)));
     }, MOTION_MS.base);
-    return () => window.clearTimeout(timer);
+    timersRef.current.add(timer);
   }, [items, motionActive, threadId]);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => { for (const timer of timers) window.clearTimeout(timer); };
+  }, []);
 
   // Lightweight FLIP for smooth reorder / mode changes (pure transform, never touches layout).
   useLayoutEffect(() => {
