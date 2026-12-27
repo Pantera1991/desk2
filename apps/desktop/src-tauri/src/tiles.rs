@@ -62,6 +62,7 @@ impl Tile {
             || cfg.acp.as_ref().is_some_and(|acp| acp.id != self.info.agent)
             || Path::new(&self.info.path)
                 .canonicalize()
+                .map(crate::discovery::strip_verbatim_on_windows)
                 .map_err(|e| e.to_string())?
                 != cfg.cwd
         {

@@ -28,7 +28,11 @@ pub fn observe(state: &Path, path: &Path) -> Option<String> {
     let branch = git::branch(path);
     if path.join(".git").is_file() {
         let root = discovery::project_of(path);
-        if path.canonicalize().is_ok_and(|p| p != root) {
+        if path
+            .canonicalize()
+            .map(discovery::strip_verbatim_on_windows)
+            .is_ok_and(|p| p != root)
+        {
             let now = Checkout {
                 path: path.into(),
                 root,

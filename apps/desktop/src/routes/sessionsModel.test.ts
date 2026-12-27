@@ -376,6 +376,30 @@ describe("sessions preview, worktree and role helpers", () => {
         proj("C:\\work\\acme-wt", { worktreeOf: "C:\\work\\acme" }),
       ]),
     ).toBe("C:\\work\\acme");
+    expect(
+      rootPathOf("\\\\?\\C:\\work\\acme", [proj("C:\\work\\acme")]),
+    ).toBe("C:\\work\\acme");
+  });
+
+  it("merges verbatim and clean Windows paths and keeps Windows session worktrees under their project (W-02, W-10)", () => {
+    const m = buildSesModel({
+      projects: [proj("C:\\Users\\tester\\proba-git")],
+      sessions: [
+        sess("s-verbatim", "\\\\?\\C:\\Users\\tester\\proba-git", "shell"),
+        sess("s-clean", "C:\\Users\\tester\\proba-git", "claude"),
+        sess("s-wt", "C:\\Users\\tester\\proba-git-worktrees\\session\\feat\\proba", "claude"),
+      ],
+      hidden: [],
+      states: [],
+      branches: new Map([
+        ["C:\\Users\\tester\\proba-git", "main"],
+        ["C:\\Users\\tester\\proba-git-worktrees\\session\\feat\\proba", "feat/proba"],
+      ]),
+      layout: { ...layout, autostart: ["\\\\?\\C:\\Users\\tester\\proba-git"] },
+      now: 0,
+    });
+    expect(m.projects.map((p) => p.path)).toEqual(["C:\\Users\\tester\\proba-git"]);
+    expect(m.projects[0].worktrees.map((w) => w.label)).toEqual(["main", "feat/proba"]);
   });
 });
 

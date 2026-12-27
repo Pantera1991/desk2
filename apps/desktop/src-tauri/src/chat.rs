@@ -2171,7 +2171,9 @@ fn work_folder(cwd: PathBuf, permission: Permission, home: &Path) -> Result<Path
     if !cwd.is_dir() {
         return Err(format!("Folder does not exist: {}", cwd.display()));
     }
-    cwd.canonicalize().map_err(|e| e.to_string())
+    cwd.canonicalize()
+        .map(crate::discovery::strip_verbatim_on_windows)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

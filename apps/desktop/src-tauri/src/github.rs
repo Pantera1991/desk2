@@ -85,7 +85,9 @@ pub fn clone(parent: &Path, name: &str, repo: &str) -> Result<PathBuf, String> {
     if !out.status.success() {
         return Err(failure(&out.stderr));
     }
-    dir.canonicalize().map_err(|e| e.to_string())
+    dir.canonicalize()
+        .map(crate::discovery::strip_verbatim_on_windows)
+        .map_err(|e| e.to_string())
 }
 
 /// No terminal to type a password or passphrase into: fail instead of hanging.

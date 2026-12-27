@@ -1433,6 +1433,7 @@ fn open_session_selected(
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
     permit.check(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let app = handle.state::<App>();
     let dir = Path::new(&path);
     worktree_disk::present(dir)?;
@@ -1747,6 +1748,7 @@ fn open_session(
     branch: Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let task = task.filter(|t| !t.trim().is_empty());
     let ask = cloud::runs::Ask {
         folder: PathBuf::from(&path),
@@ -1782,6 +1784,7 @@ fn reopen_session(
     depth: u32,
 ) -> Result<String, String> {
     unlocked(&lock)?;
+    let path = discovery::strip_verbatim_path_str(&path).to_string();
     let app = handle.state::<App>();
     let account = account.filter(|a| !a.is_empty());
     let own = |a: Option<&str>| a.filter(|a| !a.is_empty() && *a != format!("{agent}-default")).map(str::to_string);

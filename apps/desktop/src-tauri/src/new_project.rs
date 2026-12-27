@@ -173,7 +173,7 @@ where
         let _ = std::fs::remove_dir(&dir);
         return Err(err);
     }
-    match dir.canonicalize() {
+    match dir.canonicalize().map(crate::discovery::strip_verbatim_on_windows) {
         Ok(canon) => Ok(canon),
         Err(e) => {
             let _ = std::fs::remove_dir(&dir);
@@ -185,7 +185,8 @@ where
 /// `parent/name` when that folder is already there.
 pub fn existing(parent: &Path, name: &str) -> Option<PathBuf> {
     let dir = parent.join(validate_name(name).ok()?);
-    dir.is_dir().then(|| dir.canonicalize().ok())?
+    dir.is_dir()
+        .then(|| dir.canonicalize().ok().map(crate::discovery::strip_verbatim_on_windows))?
 }
 
 #[cfg(test)]

@@ -131,7 +131,12 @@ pub fn save(support: &Path, layout_path: &Path, patch: Patch, agents: &[crate::a
         if !path.is_absolute() || !path.is_dir() {
             return Err(tr!("Wybierz istniejący folder projektu.", "Choose an existing project folder.").into());
         }
-        let path = path.canonicalize().map_err(|e| e.to_string())?.display().to_string();
+        let path = path
+            .canonicalize()
+            .map(crate::discovery::strip_verbatim_on_windows)
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string();
         state.project_path = path.clone();
         Some(path)
     } else { None };
