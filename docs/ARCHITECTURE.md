@@ -628,7 +628,7 @@ Folder ma własny `.gitignore`, więc nic z niego nie trafia do repozytorium.
 | Agent | Droga |
 | --- | --- |
 | Claude, Codex, Gemini (terminal i czat), Antigravity (czat) | narzędzia MCP |
-| OpenCode (terminal i czat), inne czaty ACP | narzędzia MCP, ale tylko te cztery |
+| OpenCode (terminal i czat), inne czaty ACP | narzędzia MCP, ale tylko te cztery i `make_picture` (3.11) |
 | Pi, Grok (terminal) | folder; Desk mówi o nim agentowi przy starcie |
 | Antigravity, Aider, Cursor i pozostałe (terminal) | folder; agent dowiaduje się o nim od właściciela |
 
@@ -670,6 +670,25 @@ Po wejściu na miniaturze staje ramka `live`; trzy ostatnio odwiedzone działaj�
 Widok jest rysowany poza Reactem jedną transformacją, a własną warstwę ma tylko w ruchu: po zatrzymaniu WebKit rysuje strony od nowa w tym powiększeniu, więc są ostre.
 Ułożenie, przybliżenie i miejsce pamięta `desk2.canvas:<projekt>` w `localStorage`.
 Esc wciśnięty w stronie dociera do okna jako `{deskArtifact: "leave"}` ze skryptu Deska w każdej ramce (`FRAME_GUARD`); okno przyjmuje go tylko od strony, w której właściciel jest, i od ramek w niej.
+
+### 3.11 Obrazki w rozmowie (`pictures/`)
+
+Agent prosi o obrazek narzędziem `make_picture` serwera `desk`; mają je te same sesje co `save_artifact`. Gotowy obrazek jest artefaktem.
+
+**`mod.rs`** — Definicja narzędzia, wybór drogi i liczenie. Najpierw Antigravity; Codex tylko wtedy, gdy go nie ma, nie jest zalogowany albo skończył mu się limit. Inny błąd kończy prośbę, bo druga próba tylko powtórzyłaby koszt.
+Obrazki powstają po jednym. Liczbę na rozmowę trzyma `pictures.json`; jest rezerwowana przed rysowaniem i oddawana tylko wtedy, gdy nikt nie zaczął rysować. Wykorzystany limit jest pamiętany do swojego końca albo przez godzinę.
+Pierwsza linia błędu jest dla właściciela, druga mówi agentowi, co zrobić zamiast obrazka.
+
+**`run.rs`** — Uruchamia program bez okna w nowym, pustym folderze i zatrzymuje całe jego drzewo procesów po 160 s, po przerwaniu agenta i po każdym kroku, który nie jest rysowaniem.
+Opis jest daną: idzie w JSON-ie przez wejście programu, nigdy w wierszu poleceń, a `@` jest zamieniane, bo programy czytają po nim pliki.
+Antigravity dostaje własnego agenta `desk-picture` z jednym narzędziem `generate_image`, ścisłe uprawnienia i zakaz poleceń, stron, MCP i plików. Desk sprawdza w zdarzeniu `init`, że to ten agent; lista `tools` w tym zdarzeniu wymienia wszystkie narzędzia programu, nie tylko jego.
+Codex działa z `--ephemeral`, w piaskownicy tylko do odczytu i z wyłączonymi funkcjami z `CODEX_OFF`. Nieznanej funkcji Codex nie przyjmuje, więc najpierw Desk czyta `codex features list`. Konta z kluczem API są pomijane.
+Desk bierze jeden plik z folderu tej jednej rozmowy programu (`brain/<id>/`, `generated_images/<id>/`), nie idzie za dowiązaniem i sprawdza treść, rozmiar i wymiary.
+
+**`host.rs`** — Łączy to z aplikacją: `picture_view` (JPEG w szerokości okna) i `picture_save` (kopia do `obrazki/` albo `pictures/` w projekcie, bez nadpisywania).
+W czacie krok narzędzia rozpoznaje `src/lib/madePicture.ts`, a rysuje `PictureCard`. Telefon dostaje blok `picture`, czyta obrazek akcją `picture` ze ścieżką `artifact:<id>` i zapisuje go akcją `savePicture`.
+
+Prawdziwa próba, która zużywa limit konta: `DESK_PICTURE_WAY=agy DESK_PICTURE_SAYS="…" DESK_PICTURE_OUT=<plik> cargo test --lib -- --ignored --nocapture --exact pictures::run::tests::a_real_picture`.
 
 ## 4. Frontend
 
