@@ -752,6 +752,7 @@ pub async fn serve_stream<R, W>(
                                         })
                                         .is_err()
                                     {
+                                        ears.discard(heard);
                                         talk.voice.recognized();
                                         talk.cannot_hear();
                                     }

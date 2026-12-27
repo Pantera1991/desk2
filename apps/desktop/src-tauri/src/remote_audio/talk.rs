@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Sentences that may wait to be recognized. There are more only when recognition stands still.
-const WAITING_SENTENCES: usize = 8;
+pub(super) const WAITING_SENTENCES: usize = 8;
 
 /// Something said, before it is known what.
 pub(super) struct Sentence {
@@ -164,7 +164,11 @@ impl Talk {
         let talk = self.clone();
         std::thread::spawn(move || {
             while let Ok(sentence) = rx.recv() {
+                #[cfg(feature = "voice")]
+                let heard = sentence.heard;
                 talk.hear(sentence);
+                #[cfg(feature = "voice")]
+                talk.ears.discard(heard);
                 talk.voice.recognized();
             }
         });
