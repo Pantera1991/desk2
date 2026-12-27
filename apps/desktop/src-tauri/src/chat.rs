@@ -1116,6 +1116,9 @@ struct Chat {
     consents: Consents,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
+    /// Test hook invoked outside `Mutex<Chat>` right after `register_mcp` ("send" or "fallback").
+    #[cfg(test)]
+    on_register_window: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,
 }
 
 /// Claude reports a turn the person stopped as a failed one ("[ede_diagnostic] …"): the end of the turn says it
@@ -1167,15 +1170,17 @@ impl Chat {
             }
             chat.emitting = true;
         }
-        struct Reset<'a>(&'a Shared);
+        struct Reset<'a>(&'a Shared, bool);
         impl Drop for Reset<'_> {
             fn drop(&mut self) {
-                if let Ok(mut chat) = self.0.lock() {
+                if self.1
+                    && let Ok(mut chat) = self.0.lock()
+                {
                     chat.emitting = false;
                 }
             }
         }
-        let _reset = Reset(shared);
+        let mut reset = Reset(shared, true);
         loop {
             let next = {
                 let mut chat = shared.lock().unwrap();
@@ -1186,6 +1191,7 @@ impl Chat {
                     }
                     None => {
                         chat.emitting = false;
+                        reset.1 = false;
                         return;
                     }
                 }
@@ -1502,6 +1508,8 @@ impl Chat {
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
     ) -> Result<(), String> {
+        #[cfg(test)]
+        let register_hook;
         let (prompt, images, serial, need_mcp, stopped, dead_process) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1538,6 +1546,10 @@ impl Chat {
                 chat.last_turn_id = chat.last_turn_id.max(id);
             }
             let need_mcp = if chat.process.is_none() { chat.mcp_request() } else { None };
+            #[cfg(test)]
+            {
+                register_hook = chat.on_register_window.clone();
+            }
             (prompt, images, serial, need_mcp, stopped, dead_process)
         };
         drop(dead_process);
@@ -1546,15 +1558,29 @@ impl Chat {
             Some((cfg, session)) => (Some(cfg), Some(session)),
             None => (None, None),
         };
+        #[cfg(test)]
+        if let Some(hook) = register_hook {
+            hook("send");
+        }
+        enum Prepared<F> {
+            Ready(Writer, u64, String, bool, F),
+            Stopped(Option<Process>),
+            Failed(String, Option<Process>),
+        }
         let prepared = {
             let mut chat = shared.lock().unwrap();
-            if chat.closed || chat.turn.is_none() || chat.turn_serial != serial {
-                Err(("Chat closed".to_string(), None))
+            if chat.closed {
+                Prepared::Failed("Chat closed".to_string(), None)
+            } else if chat.turn.is_none() || chat.turn_serial != serial {
+                // Stop arrived while registering MCP; TurnEnd { interrupted: true } is already queued.
+                Prepared::Stopped(None)
+            } else if chat.interrupting {
+                Prepared::Stopped(chat.stop(true))
             } else if chat.process.is_none()
                 && let Err(e) = chat.spawn_with_mcp(shared, &images, mcp_config, &mut lease)
             {
                 let dead = chat.fail(e.clone());
-                Err((e, dead))
+                Prepared::Failed(e, dead)
             } else {
                 let Chat { process, config, session_id, .. } = &mut *chat;
                 let process = process.as_mut().unwrap();
@@ -1571,19 +1597,32 @@ impl Chat {
                             watchdog(shared, chat.turn_serial, false);
                         }
                         let told = chat.background.told();
-                        Ok((input.unwrap(), chat.generation, prompt, close_after, move || told(&stopped)))
+                        Prepared::Ready(
+                            input.unwrap(),
+                            chat.generation,
+                            prompt,
+                            close_after,
+                            move || told(&stopped),
+                        )
                     }
                     Err(e) => {
                         let dead = chat.fail(e.clone());
-                        Err((e, dead))
+                        Prepared::Failed(e, dead)
                     }
                 }
             }
         };
         drop(lease);
         let (input, generation, prompt, close_after, told) = match prepared {
-            Ok(v) => v,
-            Err((e, dead)) => {
+            Prepared::Ready(input, generation, prompt, close_after, told) => {
+                (input, generation, prompt, close_after, told)
+            }
+            Prepared::Stopped(dead) => {
+                drop(dead);
+                Self::flush(shared);
+                return Ok(());
+            }
+            Prepared::Failed(e, dead) => {
                 drop(dead);
                 Self::flush(shared);
                 return Err(e);
@@ -1803,7 +1842,15 @@ fn read_output(
             Continue,
             Reply(Writer, String),
             Done(Option<Process>),
-            Fallback(String, Vec<tempfile::NamedTempFile>, Option<Process>, Option<McpRequest>),
+            Fallback {
+                text: String,
+                images: Vec<tempfile::NamedTempFile>,
+                old: Option<Process>,
+                req: Option<McpRequest>,
+                serial: u64,
+                #[cfg(test)]
+                hook: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,
+            },
         }
         let step = {
             let mut chat = shared.lock().unwrap();
@@ -1825,13 +1872,33 @@ fn read_output(
                 Some(Err(e)) => Step::Done(chat.fail(format!("read chat: {e}"))),
                 None => {
                     let detail = redact(errors.lock().unwrap().trim());
-                    let process = chat.process.as_mut().unwrap();
-                    if let Some(text) = process.rpc.as_mut().and_then(|rpc| rpc.fallback(&detail)) {
-                        let images = std::mem::take(&mut process.images);
+                    let fallback = if !chat.interrupting && chat.turn.is_some() {
+                        chat.process
+                            .as_mut()
+                            .unwrap()
+                            .rpc
+                            .as_mut()
+                            .and_then(|rpc| rpc.fallback(&detail))
+                    } else {
+                        None
+                    };
+                    if let Some(text) = fallback {
+                        let images = std::mem::take(&mut chat.process.as_mut().unwrap().images);
                         let old = chat.process.take();
                         chat.legacy_exec = true;
                         let req = chat.mcp_request();
-                        Step::Fallback(text, images, old, req)
+                        let serial = chat.turn_serial;
+                        #[cfg(test)]
+                        let hook = chat.on_register_window.clone();
+                        Step::Fallback {
+                            text,
+                            images,
+                            old,
+                            req,
+                            serial,
+                            #[cfg(test)]
+                            hook,
+                        }
                     } else if chat.interrupting {
                         Step::Done(chat.stop(true))
                     } else {
@@ -1851,15 +1918,33 @@ fn read_output(
                 Chat::flush(&shared);
                 return;
             }
-            Step::Fallback(text, images, old, req) => {
+            Step::Fallback {
+                text,
+                images,
+                old,
+                req,
+                serial,
+                #[cfg(test)]
+                hook,
+            } => {
                 drop(old);
                 let (mcp_config, mut lease) = match Chat::register_mcp(req) {
                     Some((cfg, session)) => (Some(cfg), Some(session)),
                     None => (None, None),
                 };
+                #[cfg(test)]
+                if let Some(hook) = hook {
+                    hook("fallback");
+                }
                 let launched = {
                     let mut chat = shared.lock().unwrap();
-                    if chat.closed || chat.generation != generation || chat.process.is_some() {
+                    if chat.closed
+                        || chat.generation != generation
+                        || chat.process.is_some()
+                        || chat.turn.is_none()
+                        || chat.turn_serial != serial
+                        || chat.interrupting
+                    {
                         Err(None)
                     } else if let Err(e) = chat.spawn_with_mcp(&shared, &images, mcp_config, &mut lease) {
                         Err(chat.fail(e))
@@ -2004,6 +2089,8 @@ impl Chats {
                 background,
                 consents: Consents::default(),
                 _isolated_dir: isolated_dir,
+                #[cfg(test)]
+                on_register_window: None,
             })),
         );
         Ok(())
@@ -3935,6 +4022,269 @@ mod tests {
         );
         worker.join().unwrap();
         poller.join().unwrap();
+    }
+
+    #[test]
+    fn flush_preserves_fifo_order_across_threads_and_recovers_after_panic() {
+        let chats = Chats::default();
+        let delivered = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = delivered.clone();
+        chats
+            .start(
+                "flush-order".into(),
+                config(Agent::Claude, Permission::Read),
+                None,
+                move |event| {
+                    if let ChatEvent::TextDelta { text } = event {
+                        sink.lock().unwrap().push(text);
+                    }
+                },
+            )
+            .unwrap();
+        let shared = chats.get("flush-order").unwrap();
+
+        // Multi-threaded FIFO ordering: sequence numbers are assigned under Mutex<Chat>
+        // at push time, so delivered events must match 0..total in exact FIFO order.
+        let threads = 4usize;
+        let per_thread = 500usize;
+        let total = threads * per_thread;
+        let next_seq = Arc::new(Mutex::new(0usize));
+        let barrier = Arc::new(std::sync::Barrier::new(threads));
+        let mut handles = Vec::new();
+        for _ in 0..threads {
+            let shared = shared.clone();
+            let next_seq = next_seq.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..per_thread {
+                    {
+                        let mut chat = shared.lock().unwrap();
+                        let mut seq = next_seq.lock().unwrap();
+                        let id = *seq;
+                        *seq += 1;
+                        chat.push_event(ChatEvent::TextDelta { text: id.to_string() });
+                    }
+                    Chat::flush(&shared);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        Chat::flush(&shared);
+        let got: Vec<usize> = delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.parse::<usize>().unwrap())
+            .collect();
+        assert_eq!(got, (0..total).collect::<Vec<_>>());
+
+        // Panic recovery: Reset::drop must still clear `emitting` if a callback panics,
+        // allowing subsequent events to flush cleanly.
+        delivered.lock().unwrap().clear();
+        {
+            let mut chat = shared.lock().unwrap();
+            chat.named = Some(Arc::new(Mutex::new(Box::new(|_| {
+                panic!("simulated callback panic");
+            }))));
+            chat.outbox.push_back(Outgoing::Named("boom".into()));
+            chat.push_event(ChatEvent::TextDelta { text: "after-panic".into() });
+        }
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Chat::flush(&shared);
+        }));
+        assert!(panicked.is_err(), "expected simulated callback panic");
+        assert!(
+            !shared.lock().unwrap().emitting,
+            "Reset::drop must clear emitting on panic"
+        );
+        Chat::flush(&shared);
+        assert_eq!(*delivered.lock().unwrap(), vec!["after-panic".to_string()]);
+        chats.close("flush-order");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_does_not_spawn_after_stop_in_mcp_window() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_ran = dir.path().join("fallback_ran");
+        let program = dir.path().join("fake-codex");
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"app-server\" ]; then\n\
+               echo \"error: unknown subcommand 'app-server'\" >&2\n\
+               exit 1\n\
+             fi\n\
+             printf '%s\\n' \"$@\" > \"{}\"\n\
+             exit 0\n",
+            fallback_ran.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Case 1: Stop arrives in Step::Fallback's MCP window (`turn` becomes None, `generation` unchanged).
+        // Case 2: Stop arrives AND a newer turn is already active (`turn.is_some()` again, only `turn_serial` differs).
+        for (id, start_new_turn_after_stop) in [("fb-stop", false), ("fb-new-turn", true)] {
+            let _ = std::fs::remove_file(&fallback_ran);
+            let chats = Arc::new(Chats::default());
+            let (tx, rx) = mpsc::channel();
+            let mut cfg = config(Agent::Codex, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats
+                .start(id.into(), cfg, None, move |event| {
+                    let _ = tx.send(event);
+                })
+                .unwrap();
+
+            let shared = chats.get(id).unwrap();
+            let hook_chats = chats.clone();
+            let hook_shared = shared.clone();
+            let hook_id = id.to_string();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage != "fallback" {
+                    return;
+                }
+                hook_chats.interrupt(&hook_id).unwrap();
+                let mut chat = hook_shared.lock().unwrap();
+                if start_new_turn_after_stop {
+                    chat.turn_serial += 1;
+                    chat.turn = Some(Turn::default());
+                }
+                // Queued without flushing: Step::Fallback's trailing Chat::flush delivers it
+                // right after Lock 2 finishes, synchronizing the test without sleeping.
+                chat.push_event(ChatEvent::TextDelta {
+                    text: "__fallback_done__".into(),
+                });
+            }));
+
+            chats.send_text(id, "run codex".into()).unwrap();
+
+            let mut saw_turn_start = false;
+            let mut saw_interrupted_end = false;
+            let mut saw_error = false;
+            loop {
+                let event = rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("timed out waiting for Step::Fallback to finish");
+                match event {
+                    ChatEvent::TurnStart => saw_turn_start = true,
+                    ChatEvent::TurnEnd { interrupted: true, .. } => saw_interrupted_end = true,
+                    ChatEvent::Error { .. } => saw_error = true,
+                    ChatEvent::TextDelta { text } if text == "__fallback_done__" => break,
+                    _ => {}
+                }
+            }
+
+            assert!(saw_turn_start, "{id}: missing TurnStart");
+            assert!(saw_interrupted_end, "{id}: missing interrupted TurnEnd");
+            assert!(!saw_error, "{id}: unexpected Error event");
+            assert!(
+                !fallback_ran.exists(),
+                "{id}: Step::Fallback spawned legacy exec even though turn was stopped"
+            );
+            {
+                let chat = shared.lock().unwrap();
+                assert!(chat.process.is_none(), "{id}: fallback process must not be spawned");
+                if !start_new_turn_after_stop {
+                    assert!(chat.turn.is_none(), "{id}: turn must remain None after Stop");
+                }
+            }
+            chats.close(id);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn send_stopped_during_mcp_registration_returns_ok_while_close_returns_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let agent_ran = dir.path().join("agent_ran");
+        let program = dir.path().join("fake-claude");
+        let script = format!(
+            "#!/bin/sh\n\
+             touch \"{}\"\n\
+             exit 0\n",
+            agent_ran.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Case A: Stop arrives during Chat::send's MCP registration window.
+        // Must return Ok(()), emit TurnEnd { interrupted: true } with no Error, and never spawn.
+        {
+            let chats = Arc::new(Chats::default());
+            let (tx, rx) = mpsc::channel();
+            let mut cfg = config(Agent::Claude, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats
+                .start("send-stop".into(), cfg, None, move |event| {
+                    let _ = tx.send(event);
+                })
+                .unwrap();
+
+            let shared = chats.get("send-stop").unwrap();
+            let hook_chats = chats.clone();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage == "send" {
+                    hook_chats.interrupt("send-stop").unwrap();
+                }
+            }));
+
+            let res = chats.send_text("send-stop", "hello".into());
+            assert_eq!(
+                res,
+                Ok(()),
+                "Stop during MCP registration must not fail send with 'Chat closed'"
+            );
+            assert_eq!(next(&rx), TurnStart);
+            assert_eq!(
+                next(&rx),
+                TurnEnd {
+                    session_id: None,
+                    interrupted: true,
+                }
+            );
+            assert!(
+                rx.try_recv().is_err(),
+                "no Error or extra events expected after Stop during MCP registration"
+            );
+            assert!(!agent_ran.exists(), "agent must not spawn after Stop");
+            {
+                let chat = shared.lock().unwrap();
+                assert!(chat.process.is_none());
+                assert!(chat.turn.is_none());
+            }
+            chats.close("send-stop");
+        }
+
+        // Case B: Chat is actually closed during MCP registration window.
+        // Must still return Err("Chat closed") and never spawn.
+        {
+            let chats = Arc::new(Chats::default());
+            let mut cfg = config(Agent::Claude, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats.start("send-close".into(), cfg, None, |_| {}).unwrap();
+
+            let shared = chats.get("send-close").unwrap();
+            let hook_chats = chats.clone();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage == "send" {
+                    hook_chats.close("send-close");
+                }
+            }));
+
+            let res = chats.send_text("send-close", "hello".into());
+            assert_eq!(res, Err("Chat closed".into()));
+            assert!(!agent_ran.exists(), "agent must not spawn after close");
+        }
     }
 }
 
