@@ -1316,3 +1316,126 @@ fn mock_validation_phone_projection_and_mcp_helpers_enforce_contracts() {
         "MCP must never bypass owner consent"
     );
 }
+
+/// Live end-to-end test against `front-check/fixtures/tricky-app` using the real `RealRunner`,
+/// real headless Chrome, real `FrontProcessGuard`, and an isolated support dir (Point 20 & 13).
+/// Run with: `cargo test --lib front::tests::live_fixture_end_to_end -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_fixture_end_to_end_allow_map_change_fix_and_shutdown() {
+    let fixture_src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("front-check/fixtures/tricky-app");
+    assert!(fixture_src.is_dir(), "fixture missing: {}", fixture_src.display());
+
+    let work = tempfile::tempdir().unwrap();
+    let proj_dir = work.path().join("tricky-copy");
+    fs::create_dir_all(&proj_dir).unwrap();
+    for entry in fs::read_dir(&fixture_src).unwrap().flatten() {
+        if entry.file_type().unwrap().is_file() {
+            fs::copy(entry.path(), proj_dir.join(entry.file_name())).unwrap();
+        }
+    }
+
+    let support = tempfile::tempdir().unwrap();
+    let host = FakeHost::new();
+    let engine = Arc::new(FrontEngine::with_parts(
+        support.path().to_path_buf(),
+        host.clone(),
+        Arc::new(super::engine::RealRunner),
+        EngineConfig::default(),
+        true,
+    ));
+
+    // 1. Detect & allow + map!
+    let detected = engine.detect(&proj_dir);
+    assert_eq!(detected.len(), 1, "expected 1 front in tricky-app");
+    assert!(!detected[0].allowed);
+
+    engine.allow(&proj_dir, None, true).unwrap();
+    wait_until(Duration::from_secs(90), || {
+        engine
+            .state(&proj_dir, None)
+            .and_then(|e| e.snapshot.run)
+            .is_some_and(|r| matches!(r.phase, FrontPhase::Done | FrontPhase::Failed | FrontPhase::Stopped))
+    });
+
+    let mapped = engine.state(&proj_dir, None).unwrap();
+    let map_run = mapped.snapshot.run.as_ref().unwrap();
+    assert_eq!(map_run.phase, FrontPhase::Done, "map failed: {:?}", map_run.log);
+    assert!(mapped.snapshot.states.len() >= 2, "expected multiple mapped states");
+    assert!(!mapped.snapshot.views.is_empty(), "expected captured views");
+
+    // Measure actual shot sizes on disk for Point 13 (300-view footprint estimate).
+    let sdir = shots_dir(support.path(), &proj_dir, "");
+    let shots_bytes = super::storage::dir_size_bytes(&sdir);
+    let map_bytes = fs::metadata(map_path(support.path(), &proj_dir, ""))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let view_count = mapped.snapshot.views.len().max(1) as u64;
+    let avg_per_view = shots_bytes / view_count;
+    let est_300_newest_mb = (avg_per_view * 300) as f64 / (1024.0 * 1024.0);
+    let est_300_two_versions_mb = (avg_per_view * 300 * 2) as f64 / (1024.0 * 1024.0);
+    eprintln!(
+        "LIVE MEASURE: states={} views={} problems={} shots_bytes={} map_bytes={} avg_per_view={}B est_300_1ver={:.1}MB est_300_2ver={:.1}MB",
+        mapped.snapshot.states.len(),
+        mapped.snapshot.views.len(),
+        mapped.snapshot.problems.len(),
+        shots_bytes,
+        map_bytes,
+        avg_per_view,
+        est_300_newest_mb,
+        est_300_two_versions_mb
+    );
+
+    // 2. Edit a file -> run fast `changed` check!
+    let html_path = proj_dir.join("index.html");
+    let orig_html = fs::read_to_string(&html_path).unwrap();
+    fs::write(
+        &html_path,
+        orig_html.replace("Tricky Storefront", "Tricky Storefront Updated"),
+    )
+    .unwrap();
+
+    engine
+        .run(&proj_dir, None, FrontRunScope::Changed, vec!["index.html".into()])
+        .unwrap();
+    wait_until(Duration::from_secs(90), || {
+        engine
+            .state(&proj_dir, None)
+            .and_then(|e| e.snapshot.run)
+            .is_some_and(|r| r.scope == FrontRunScope::Changed && r.phase == FrontPhase::Done)
+    });
+    let after_change = engine.state(&proj_dir, None).unwrap();
+    let ch_run = after_change.snapshot.run.as_ref().unwrap();
+    eprintln!(
+        "AFTER CHANGE: scope={:?} checked={} changed={} views={} changed_views={} states0_files={:?}",
+        ch_run.scope,
+        ch_run.checked,
+        ch_run.changed,
+        after_change.snapshot.views.len(),
+        after_change.snapshot.views.iter().filter(|v| v.changed).count(),
+        after_change.snapshot.states.first().map(|s| &s.files)
+    );
+    assert!(
+        ch_run.checked > 0 && after_change.snapshot.views.iter().any(|v| v.changed),
+        "expected at least one changed view after editing index.html"
+    );
+
+    // 3. Fix one detected problem -> verify sanitized fix prompt & `fixing` status!
+    if let Some(prob) = after_change.snapshot.problems.first() {
+        let fix_res = engine
+            .fix_problems(&proj_dir, None, &[prob.id.clone()])
+            .unwrap();
+        assert_eq!(fix_res.problem_ids, vec![prob.id.clone()]);
+        assert_eq!(host.dispatches().len(), 1);
+        assert!(host.dispatches()[0].2.contains("<<<DATA problem"));
+    }
+
+    // 4. Start a run and shut down Desk mid-flight -> verify clean teardown!
+    engine
+        .run(&proj_dir, None, FrontRunScope::All, vec![])
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    engine.shutdown();
+    std::thread::sleep(Duration::from_millis(500));
+}

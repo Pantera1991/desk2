@@ -583,7 +583,7 @@ impl FrontEngine {
 
         let deferred_flag = Arc::new(AtomicBool::new(deferred_done));
         // Enforce consent, safety brake, and disk-space minimum before starting anything.
-        let (ws_key, project, effective_scope, existing_map, run_id, cancel, copy_base) = {
+        let (ws_key, project, effective_scope, effective_changed, existing_map, run_id, cancel, copy_base) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.detect_cache.invalidate(&cwd_canon);
             let project = self
@@ -642,6 +642,12 @@ impl FrontEngine {
             } else {
                 scope
             };
+            let effective_changed =
+                if effective_scope == FrontRunScope::Changed && changed_files.is_empty() {
+                    detect_git_changed_files(&cwd_canon)
+                } else {
+                    changed_files
+                };
 
             // Point 13: refuse to start a map when free disk space is below 5 GB.
             if effective_scope == FrontRunScope::Map
@@ -704,7 +710,7 @@ impl FrontEngine {
             let initial_run = FrontRun {
                 id: run_id.clone(),
                 scope: effective_scope,
-                changed_files: changed_files.clone(),
+                changed_files: effective_changed.clone(),
                 phase: FrontPhase::Starting,
                 started_at: now,
                 ms: 0,
@@ -739,6 +745,7 @@ impl FrontEngine {
                 ws_key,
                 project,
                 effective_scope,
+                effective_changed,
                 existing_map,
                 run_id,
                 cancel,
@@ -778,7 +785,7 @@ impl FrontEngine {
                     &repo_bg,
                     project,
                     effective_scope,
-                    changed_files,
+                    effective_changed,
                     existing_map,
                     copy_base,
                     cancel,
@@ -895,6 +902,16 @@ impl FrontEngine {
 
         let result = {
             let mut on_event = |ev: FrontEvent| {
+                // Defer terminal Run events (Done/Failed/Stopped) until `runner.execute` returns
+                // and `final_map` (baselines, meta, disk save) is committed atomically.
+                if let FrontEvent::Run { ref run } = ev
+                    && matches!(
+                        run.phase,
+                        FrontPhase::Done | FrontPhase::Failed | FrontPhase::Stopped
+                    )
+                {
+                    return;
+                }
                 let is_terminal_or_run =
                     matches!(ev, FrontEvent::Run { .. } | FrontEvent::Gone { .. });
                 pending.push(ev);
@@ -2143,6 +2160,37 @@ fn strip_batch_for_phone(batch: &FrontEventBatch) -> FrontEventBatch {
         events,
         meta: batch.meta.clone(),
     }
+}
+
+fn detect_git_changed_files(cwd: &Path) -> Vec<String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+        .arg(cwd)
+        .args(["status", "--porcelain=v1", "-uall"])
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let Ok(out) = crate::within::output(&mut cmd, Duration::from_secs(5)) else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let mut files = BTreeSet::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let path_part = line[3..].trim();
+        let clean = path_part
+            .rsplit_once(" -> ")
+            .map(|(_, dst)| dst)
+            .unwrap_or(path_part)
+            .trim_matches('"')
+            .replace('\\', "/");
+        if !clean.is_empty() {
+            files.insert(clean);
+        }
+    }
+    files.into_iter().collect()
 }
 
 fn empty_map(project: FrontProject) -> FrontMap {
