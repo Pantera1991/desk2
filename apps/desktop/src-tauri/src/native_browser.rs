@@ -174,6 +174,11 @@ impl ManagerState {
 
 static STATE: OnceLock<Mutex<ManagerState>> = OnceLock::new();
 
+#[cfg(target_os = "macos")]
+pub(crate) fn tab_on_screen() -> bool {
+    STATE.get().and_then(|state| state.try_lock().ok()).is_some_and(|s| s.on_screen().is_some())
+}
+
 fn lock() -> MutexGuard<'static, ManagerState> {
     STATE
         .get_or_init(|| {
