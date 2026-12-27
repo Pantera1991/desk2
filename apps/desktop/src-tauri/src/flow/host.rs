@@ -377,7 +377,7 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, permit)?;
+    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, None, permit)?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }

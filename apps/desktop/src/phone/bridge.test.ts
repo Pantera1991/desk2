@@ -421,6 +421,17 @@ describe("sessions", () => {
     expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
   });
 
+  it("starts a session with the permission of its Manager, not the one in Options (M-36)", async () => {
+    const { bridge, backend, now } = setup();
+    for (const [slug, options, permission, expected] of [["a1", "ask", "yolo", "yolo"], ["a2", "yolo", "ask", "ask"], ["a3", "ask", null, "ask"], ["a4", "yolo", null, "yolo"]] as const) {
+      now.layout = { ...now.layout!, permDefault: options, agentPerms: {} };
+      now.sessions = [...now.sessions, session(slug, "/a")];
+      await bridge.answer({ kind: "begin", slug, text: "Zadanie", permission });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith(`seschat:${slug}`, expect.stringContaining("Zadanie"), []));
+      expect((backend.start.mock.calls.at(-1) as unknown[])[5], slug).toBe(expected);
+    }
+  });
+
   it("starts Antigravity on the chosen model, which the models know under another name", async () => {
     const { bridge, backend, now } = setup();
     now.agents = [...now.agents, { id: "antigravity", name: "Antigravity", command: "agy", installed: true, acp: true } as AgentInfo];
@@ -535,9 +546,9 @@ describe("sessions", () => {
 
   it("tells which account the chat of a lead works with", async () => {
     const { bridge, store } = setup();
-    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null, manager: false });
     await store.configure("seschat:a", { account: "claude-office" });
-    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office" });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office", manager: false });
     sessionTileViews.set("a", "term");
     expect(await bridge.answer({ kind: "account", slug: "a" })).toBeNull();
   });

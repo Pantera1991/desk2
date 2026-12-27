@@ -87,6 +87,16 @@ impl McpEngine {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).managers.chats.clear();
     }
 
+    /// What a session may do that this conversation opens with a task, `lead` being its tile. A Manager with YOLO gives
+    /// that to its own sessions in its own project; a conversation that asks never gives more than it has.
+    pub(super) fn child_permission(&self, session: &ActiveSession, lead: Option<&str>, project: &str) -> Option<crate::chat::Permission> {
+        use crate::chat::Permission;
+        let lead = lead?;
+        if session.chat.as_ref()?.permission != Permission::Yolo { return Some(Permission::Ask); }
+        let own = tile_of(session).as_deref() == Some(lead) && self.why_ask_about_place(session, project).is_none();
+        (own && is_manager(&self.inner.lock().unwrap_or_else(|e| e.into_inner()), session)).then_some(Permission::Yolo)
+    }
+
     /// Whether this action needs the owner. `args` only tell what the agent named by itself.
     pub(super) fn manager_rule(&self, session: &ActiveSession, action: &WriteAction, args: &Value) -> Rule<'_> {
         if !is_manager(&self.inner.lock().unwrap_or_else(|e| e.into_inner()), session) { return Rule::Usual; }
@@ -468,6 +478,41 @@ mod tests {
         d.call("open_session", json!({ "projectPath": format!("{}/../acme", d.project), "agent": "codex", "model": "m", "task": "x" })).unwrap();
     }
 
+    /// M-36. Never from the arguments, and never more than the Manager has.
+    #[test]
+    fn its_sessions_have_its_yolo_and_nobody_elses_do() {
+        let last = |d: &Desk| d.host.opened.lock().unwrap().last().unwrap().permission;
+        let approved = |d: &Desk, session: &ActiveSession, args: Value| {
+            let owner = approve_next(&d.engine, "desktop", true);
+            d.engine.call_tool_blocking(session, "open_session", &args).unwrap();
+            owner.join().unwrap().details
+        };
+        let d = Desk::new();
+        d.call("open_session", d.open()).unwrap();
+        assert_eq!(last(&d), Some(Permission::Yolo));
+        assert!(d.call("open_session", json!({ "task": "x", "permission": "yolo" })).is_err());
+        // Another project: the owner agrees to the session, not to YOLO there.
+        let other = d.other_project("inny");
+        let card = approved(&d, &d.lead, json!({ "projectPath": other, "agent": "codex", "model": "m", "task": "x" }));
+        assert!(!card.contains("YOLO"), "{card}");
+        assert_eq!(last(&d), None);
+        // One more than it may open unasked: the card says what the session will have.
+        for i in 0..MAX_OPEN { d.child(&format!("k{i}")); }
+        assert!(approved(&d, &d.lead, d.open()).contains("permission: YOLO"));
+        assert_eq!(last(&d), Some(Permission::Yolo));
+
+        // YOLO without Manager mode, and a Manager whose switch in Options is off: the setting of the owner counts.
+        let d = Desk::new();
+        d.engine.set_manager_yolo(false);
+        approved(&d, &d.lead, d.open());
+        assert_eq!(last(&d), None);
+        // A Manager without YOLO gives none, also when Options would.
+        let d = Desk::with(CHAT, Permission::Ask);
+        let card = approved(&d, &d.lead, d.open());
+        assert!(!card.contains("YOLO"), "{card}");
+        assert_eq!(last(&d), Some(Permission::Ask));
+    }
+
     #[test]
     fn money_asks() {
         let open = |d: &Desk, account: &str| json!({ "projectPath": d.project, "agent": "claude", "account": account, "model": "m", "task": "x" });
@@ -480,7 +525,7 @@ mod tests {
         d.host.installed_agents.lock().unwrap().insert("api:fixture".into());
         assert!(matches!(d.engine.manager_rule(&d.lead, &WriteAction::OpenSession(OpenSessionRequest {
             nesting_depth: 1, project_path: d.project.clone(), agent: "api:fixture".into(), instance: 1, account: None, resume: None, model: None, effort: None,
-            suggestion: None, account_why: None, task: Some("x".into()), place: None, parent: Some("acme-1".into()),
+            suggestion: None, account_why: None, task: Some("x".into()), place: None, parent: Some("acme-1".into()), permission: None,
         }), &json!({})), Rule::Ask { over: false, .. }));
         // A session whose chat somebody moved to the paid account gets no work unasked, but it may be closed.
         d.child_at("acme-2", &d.project, "claude", Some("klucz"));

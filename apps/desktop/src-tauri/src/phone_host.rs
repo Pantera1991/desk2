@@ -465,9 +465,11 @@ pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> R
 }
 
 /// The first message of a session just opened, in its chat. `effort`: asked for, a model without it is an error.
-/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did.
-pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>) -> Result<(), phone_window::Miss> {
-    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason });
+/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did. `permission`: from
+/// the session that gave the task, instead of the one in Options.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>, permission: Option<&str>) -> Result<(), phone_window::Miss> {
+    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason, "permission": permission });
     phone_window::ask(app, &ask, WRITE).map(drop)
 }
 
@@ -480,6 +482,11 @@ pub(crate) fn shown(app: &AppHandle, slug: &str) -> Result<(), String> {
 pub(crate) fn chat_agent(app: &AppHandle, slug: &str) -> Option<(String, Option<String>)> {
     let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
     Some((answer["agent"].as_str()?.into(), answer["account"].as_str().map(Into::into)))
+}
+
+/// Whether the chat of this tile is in Manager mode. `None`: nobody answered.
+pub(crate) fn leads(app: &AppHandle, slug: &str) -> Option<bool> {
+    phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok().map(|answer| answer["manager"] == json!(true))
 }
 
 /// What the window knows of a model for new work. An empty `model` lets it take the one that suits the size.
@@ -756,7 +763,7 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
     };
     let instance = chat_mcp::next_instance(app, &path, &agent);
     let slug = crate::open_session_selected(
-        app, path.clone(), agent, instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, &extra, lock::Permit::Unlocked,
+        app, path.clone(), agent, instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, &extra, None, lock::Permit::Unlocked,
     )?;
     if let Some(text) = later {
         let (app, slug) = (app.clone(), slug.clone());
@@ -772,7 +779,7 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
     if let Some(text) = for_chat {
-        begin(app, &slug, &text, None, None, None, None).map_err(|miss| {
+        begin(app, &slug, &text, None, None, None, None, None).map_err(|miss| {
             let why = String::from(miss);
             format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:"))
         })?;

@@ -1432,7 +1432,7 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], lock::Permit::Unlocked)
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
 }
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
@@ -1449,6 +1449,7 @@ fn open_session_selected(
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
     extra: &[String],
+    permission: Option<&str>,
     permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
@@ -1578,7 +1579,7 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), permit)
     })?;
     drop(owners);
     if let Some(saver) = handle.try_state::<restore::Saver>() {
@@ -1795,7 +1796,7 @@ fn open_session(
         return Ok(slug);
     }
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, lock::Permit::Unlocked)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1832,7 +1833,7 @@ fn reopen_session(
     let accounts = accounts::list(&env::support_dir(), &env::home());
     let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
     let opened = open_session_selected(
-        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], lock::Permit::Unlocked,
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, lock::Permit::Unlocked,
     )?;
     let _owners = app.owners();
     tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
@@ -2136,6 +2137,7 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
         snap.model,
         snap.effort,
         &[],
+        None,
         lock::Permit::Unlocked,
     )?;
     if opened != slug {
@@ -4016,6 +4018,12 @@ impl mcp::McpHost for DesktopMcpHost {
         let effort = if for_chat.is_some() { None } else {
             req.effort.as_deref().or(usual_effort.filter(|_| matches!(req.agent.as_str(), "claude" | "codex")))
         };
+        let permission = match req.permission {
+            Some(chat::Permission::Yolo) => Some("yolo"),
+            // Only of a Manager: another conversation has always opened sessions with what Options say.
+            Some(_) if req.parent.as_deref().is_some_and(|lead| phone_host::leads(&self.app, lead) != Some(false)) => Some("ask"),
+            _ => None,
+        };
         let (agent, account, opened_at) = (req.agent.clone(), req.account.clone(), chrono::Utc::now().timestamp_millis());
         let slug = open_session_selected(
             &self.app,
@@ -4031,6 +4039,7 @@ impl mcp::McpHost for DesktopMcpHost {
             req.model.clone(),
             effort.map(Into::into),
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
+            permission,
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {
@@ -4043,7 +4052,7 @@ impl mcp::McpHost for DesktopMcpHost {
         if let Some(text) = for_chat {
             use phone_window::Miss;
             begun = true;
-            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str())) {
+            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str()), permission) {
                 Ok(()) => {}
                 // The chat may have it: a second delivery would start the work twice.
                 Err(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the task; check it with read_conversation before you open another one")),

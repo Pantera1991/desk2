@@ -19,7 +19,7 @@ import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
-import { chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { asksOnly, chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
@@ -62,7 +62,7 @@ type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: P
 export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "startsInChat"; agent: string; delegated?: boolean }
   /** `effort`: exactly this one. `usualEffort`: without one, this or the nearest that the model has. */
-  | { kind: "begin"; slug: string; text: string; model?: string | null; effort?: string | null; usualEffort?: string | null; reason?: string | null }
+  | { kind: "begin"; slug: string; text: string; model?: string | null; effort?: string | null; usualEffort?: string | null; reason?: string | null; permission?: "yolo" | "ask" | null }
   /** What is known of a model for new work of this size. No model: the one that suits it best. */
   | { kind: "rate"; agent: string; model: string; effort: string; size: RoutingSize }
   /** How the chat of a session stands before a further task; `model`: what the rules would take for it. */
@@ -174,7 +174,7 @@ export class PhoneBridge {
       case "account": {
         const id = this.tile(ask.slug);
         const thread = id ? this.p.store.get(id) : undefined;
-        return thread ? { agent: threadModel(thread.meta).agent, account: thread.meta.account ?? null } : null;
+        return thread ? { agent: threadModel(thread.meta).agent, account: thread.meta.account ?? null, manager: !!thread.meta.managerMode } : null;
       }
       case "rate": return this.rate(ask);
       case "fit": return this.fit(ask);
@@ -707,7 +707,7 @@ export class PhoneBridge {
   }
 
   /** The first message of a session that the phone, or another session, has just opened. */
-  private async begin({ slug, text, model, effort, usualEffort, reason }:Extract<PhoneAskAction, { kind: "begin" }>) {
+  private async begin({ slug, text, model, effort, usualEffort, reason, permission }:Extract<PhoneAskAction, { kind: "begin" }>) {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
@@ -724,6 +724,10 @@ export class PhoneBridge {
     if (chosen && !await store.configure(id, { selectedModel: await this.choose(id, choice), routeReason: reason ?? undefined })) {
       throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     }
+    // An agent that can only ask stays so.
+    const meta = store.get(id)?.meta;
+    const perm = permission && meta && asksOnly(threadModel(meta).agent, meta.selectedModel?.program) ? "ask" : permission;
+    if (perm && !await store.configure(id, { perm })) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     await this.deliver(id, text);
     return {};
   }

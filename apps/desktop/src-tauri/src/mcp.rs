@@ -491,6 +491,9 @@ pub struct OpenSessionRequest {
     pub place: Option<crate::cloud::Wish>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
     pub(crate) parent: Option<String>,
+    /// Set by the engine from the conversation that asked: YOLO for a session that a Manager with YOLO opens for itself,
+    /// Ask when that conversation asks. `None`: only the owner's setting counts.
+    pub(crate) permission: Option<crate::chat::Permission>,
 }
 
 /// First prompt and transcript written when a loose conversation becomes a session.
@@ -3810,8 +3813,10 @@ impl McpEngine {
                         crate::cloud::Wish::Cloud => "cloud",
                     }))
                     .unwrap_or_default();
+                let permission = self.child_permission(session, parent.as_deref(), &project_path);
+                let inherits = if permission == Some(crate::chat::Permission::Yolo) { "permission: YOLO, like its Manager\n" } else { "" };
                 let details = format!(
-                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{place_line}{}task: {}",
+                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{inherits}{place_line}{}task: {}",
                     line(&project_path),
                     line(&agent),
                     line(account.as_deref().unwrap_or("(default)")),
@@ -3838,6 +3843,7 @@ impl McpEngine {
                         task,
                         place,
                         parent,
+                        permission,
                     }),
                 })
             }
@@ -4084,7 +4090,11 @@ impl McpEngine {
                 let summary = format!("started workflow {id}");
                 Ok((json!({ "id": id, "started": true }), summary))
             }
-            WriteAction::OpenSession(req) => {
+            WriteAction::OpenSession(mut req) => {
+                // The owner may have taken YOLO from the Manager since the card was shown.
+                if req.permission == Some(crate::chat::Permission::Yolo) {
+                    req.permission = self.child_permission(session, req.parent.as_deref(), &req.project_path).or(Some(crate::chat::Permission::Ask));
+                }
                 // A tighter limit saved while the person considered the request still applies.
                 if req.nesting_depth != self.child_depth(session)? {
                     return Err("session ancestry changed".into());
@@ -5821,6 +5831,7 @@ mod tests {
         }
         fn handoff_conversation(&self, req: HandoffRequest) -> Result<HandoffResult, String> {
             let slug = self.open_session(OpenSessionRequest {
+                permission: None,
                 project_path: req.project_path.clone(),
                 agent: req.agent.clone(),
                 instance: 1,
