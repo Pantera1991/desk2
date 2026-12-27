@@ -1145,3 +1145,88 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* ---- Sessions header switcher & tree row (1:1 with docs/mockups/front-ekrany.html) ---- */
+.fr-proj-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  gap: 2px;
+  flex: none;
+}
+
+.fr-proj-tab {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.fr-proj-tab:hover {
+  color: var(--fg);
+}
+
+.fr-proj-tab[aria-pressed="true"] {
+  background: var(--elevated);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--hairline-strong);
+  font-weight: 600;
+}
+
+.fr-proj-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.fr-tab-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--rose) 14%, transparent);
+  color: var(--rose);
+  border: 1px solid color-mix(in srgb, var(--rose) 36%, transparent);
+}
+
+.fr-tab-cnt.is-ok {
+  background: color-mix(in srgb, var(--emerald) 14%, transparent);
+  color: var(--emerald);
+  border-color: color-mix(in srgb, var(--emerald) 36%, transparent);
+}
+
+.fr-tab-cnt.is-amber {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 36%, transparent);
+}
+
+.fr-tree-row[aria-current="page"] {
+  color: var(--fg);
+  background: var(--elevated-2);
+  font-weight: 500;
+}
+
+.se-front-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}

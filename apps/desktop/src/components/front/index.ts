@@ -1,5 +1,7 @@
 export { FrontConnectedView } from "./FrontConnectedView";
 export type { FrontConnectedViewProps } from "./FrontConnectedView";
+export { FrontHeaderSwitcher, FrontTreeRow } from "./FrontSessionSlot";
+export type { FrontHeaderSwitcherProps, FrontTreeRowProps } from "./FrontSessionSlot";
 export { FrontScreensView } from "./FrontView";
 export type { FrontActions, FrontScreensViewProps } from "./FrontView";
 export { FrontWall } from "./FrontWall";

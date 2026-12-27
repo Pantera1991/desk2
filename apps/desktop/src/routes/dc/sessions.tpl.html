@@ -89,6 +89,7 @@
 <span class="se-branch" aria-hidden="true">↳</span><span class="cut">{{helper.name}}</span><span class="muted cut grow">{{helper.task}}</span><sc-slot value="{{helper.price}}"></sc-slot><span class="se-meta mono">{{helper.stateText}}</span>
 </button>
 </sc-for>
+<sc-slot value="{{entry.frontRow}}"></sc-slot>
 </sc-for>
 </sc-if>
 </div>
@@ -213,6 +214,7 @@
 <sc-if value="{{frame.showHeadBranch}}" hint-placeholder-val="{{false}}">
 <button class="branch" onClick="{{frame.branches}}" title="git switch · {{frame.branch}}" aria-label="Zmień gałąź {{frame.branch}}" aria-haspopup="menu" aria-expanded="{{frame.switching}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m-3 3a3 3 0 1 1 6 0 3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M18 9q0 7-9 9"/></svg><span class="cut">{{frame.branch}}</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 </sc-if>
+<sc-slot value="{{frame.frontSwitcher}}"></sc-slot>
 <sc-if value="{{frame.isCloud}}" hint-placeholder-val="{{false}}">
 <button type="button" class="badge ch-badge" title="Pracuje w chmurze, nie na tym Macu" aria-expanded="{{frame.cloudWhyOpen}}" onClick="{{frame.toggleCloudWhy}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>chmura</button>
 </sc-if>
@@ -234,7 +236,7 @@
 </div>
 </header>
 <sc-if value="{{frame.expanded}}" hint-placeholder-val="{{true}}">
-<div class="{{frame.bodyClass}}">
+<div class="{{frame.bodyClass}}" hidden="{{frame.frontOpen}}">
 <sc-for list="{{frame.panes}}" as="pane" hint-placeholder-count="1">
 <sc-if value="{{pane.isPicker}}" hint-placeholder-val="{{false}}">
 <section class="sess se-split-picker" aria-label="Dodaj panel">
@@ -312,6 +314,9 @@
 </sc-if>
 </sc-for>
 </div>
+<sc-if value="{{frame.frontOpen}}" hint-placeholder-val="{{false}}">
+<div class="frame-body grow se-front-body" data-front-proj="{{frame.path}}"></div>
+</sc-if>
 <sc-if value="{{frame.approval}}" hint-placeholder-val="{{true}}">
 <div class="approve-bar amber-glow stack">
 <div class="row se-question"><svg class="se-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01"/></svg><div class="stack grow" style="gap:4px; min-width:0"><span class="se-approval-text">{{frame.approvalText}}</span><sc-if value="{{frame.approvalHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{frame.approvalCwd}}</span></sc-if><sc-if value="{{frame.approvalHasRaw}}"><button class="btn-ghost btn-sm" style="align-self:flex-start" onClick="{{frame.toggleApprovalRaw}}" aria-expanded="{{frame.approvalOpen}}">{{frame.approvalToggleLabel}}</button></sc-if><sc-if value="{{frame.approvalOpen}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:17px; margin:0; max-height:220px; overflow:auto">{{frame.approvalRaw}}</pre></sc-if><sc-if value="{{frame.approvalHasAlways}}"><pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto">{{frame.approvalAlways}}</pre></sc-if></div></div>

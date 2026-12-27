@@ -326,3 +326,35 @@ export function useFrontSummary(projectPath: string | null | undefined): FrontHe
     getEmptySummary,
   );
 }
+
+export interface OpenFrontRequest {
+  projectPath: string;
+  problemId?: string | null;
+}
+
+const OPEN_FRONT_STORAGE_KEY = "desk.openFront";
+
+/** Opens the "Ekrany" tab for a project in Sessions (from ProofCard, Start/Morning, etc.). */
+export function openProjectFront(projectPath: string, problemId?: string | null) {
+  const detail: OpenFrontRequest = { projectPath, problemId: problemId ?? null };
+  try {
+    sessionStorage.setItem(OPEN_FRONT_STORAGE_KEY, JSON.stringify(detail));
+  } catch {
+    /* ignore */
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<OpenFrontRequest>("desk2:open-front", { detail }));
+  }
+}
+
+export function consumePendingOpenFront(): OpenFrontRequest | null {
+  try {
+    const raw = sessionStorage.getItem(OPEN_FRONT_STORAGE_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(OPEN_FRONT_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as OpenFrontRequest;
+    return parsed?.projectPath ? parsed : null;
+  } catch {
+    return null;
+  }
+}

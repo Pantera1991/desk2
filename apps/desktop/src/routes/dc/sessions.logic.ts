@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement } from "react";
+import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { PriceMark } from "@/components/PriceMark";
 import { helperModel, wakesText } from "@/lib/background";
 import { modelTitle } from "@/lib/modelPrice";
@@ -1497,6 +1498,12 @@ export class Component extends DCLogic {
       asTerm: panes.length ? panes[0].asTerm : () => {},
       paneTimer: panes.length ? panes[0].timer : '',
       paneWorking: panes.length ? !!panes[0].working : false,
+      frontOpen: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
+      frontSwitcher: createElement(FrontHeaderSwitcher, {
+        projectPath: proj.path,
+        active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
+        onSelect: (open) => this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(proj.path, open),
+      }),
       bodyClass,
       panes,
       approve: () => this.answerFrame(chatPend, true),
@@ -1635,7 +1642,19 @@ export class Component extends DCLogic {
                   // Numbers of the other projects work after ⌘← / ⌘→.
                   keyOn: p.id === shownProj,
                   tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
-                  pick: () => this.focusSession(en.id)
+                  pick: () => {
+                    this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(p.path, false);
+                    this.focusSession(en.id);
+                  },
+                  frontRow: depth === 0 && en === shown[0]?.entry ? createElement(FrontTreeRow, {
+                    projectPath: p.path,
+                    depth: Math.min(depth + 1, 4),
+                    active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[p.path]),
+                    onOpen: () => {
+                      this.focusSession(en.id);
+                      this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(p.path, true);
+                    },
+                  }) : null
                 };
               })
             };

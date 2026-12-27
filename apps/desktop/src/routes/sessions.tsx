@@ -71,6 +71,8 @@ import { useSessionBackground } from "@/components/BackgroundPanel";
 import { useQueued } from "@/components/workStatus";
 import { useCloudRuns, useCloudStatus } from "@/components/cloudStatus";
 import { CLOUD_RUNS_KEY, cloudApi, isCloudSlug, type CloudRunAction, type CloudWish } from "@/lib/cloud";
+import { FrontConnectedView } from "@/components/front";
+import { consumePendingOpenFront, type OpenFrontRequest } from "@/lib/frontSource";
 import "@/components/cloud.css";
 import template from "./dc/sessions.tpl.html?raw";
 
@@ -102,6 +104,9 @@ export function SessionsView() {
   const [launcher,setLauncher]=useState<{path:string;agent:string}|null>(null);
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
+  const [frontHosts, setFrontHosts] = useState<Record<string, HTMLElement>>({});
+  const [frontOpenByProj, setFrontOpenByProj] = useState<Record<string, boolean>>({});
+  const [frontProblemByProj, setFrontProblemByProj] = useState<Record<string, string | null>>({});
   const { store, threads, kept } = useChats();
   const historyOpen = !!useHistory();
   const closing = !!useClosing();
@@ -226,6 +231,14 @@ export function SessionsView() {
         const same = Object.keys(chats).length === Object.keys(cur).length && Object.keys(chats).every((k) => cur[k] === chats[k]);
         return same ? cur : chats;
       });
+      const fronts: Record<string, HTMLElement> = {};
+      root.querySelectorAll<HTMLElement>(".se-front-body[data-front-proj]").forEach((el) => {
+        fronts[el.dataset.frontProj!] = el;
+      });
+      setFrontHosts((cur) => {
+        const same = Object.keys(fronts).length === Object.keys(cur).length && Object.keys(fronts).every((k) => cur[k] === fronts[k]);
+        return same ? cur : fronts;
+      });
     };
     find();
     // Terminals change their own rows all the time; no place for a tile appears inside one.
@@ -233,9 +246,29 @@ export function SessionsView() {
       if (records.some((r) => !(r.target as Element).closest(".xterm"))) find();
     });
     // A tile keeps its element when another session takes it over: only the slug on it changes then.
-    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-xterm", "data-chat"] });
+    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-xterm", "data-chat", "data-front-proj"] });
     return () => mo.disconnect();
   }, [model]);
+
+  useEffect(() => {
+    const applyOpenFront = (req: OpenFrontRequest) => {
+      if (!req.projectPath) return;
+      setFrontOpenByProj((prev) => ({ ...prev, [req.projectPath]: true }));
+      if (req.problemId !== undefined) {
+        setFrontProblemByProj((prev) => ({ ...prev, [req.projectPath]: req.problemId ?? null }));
+      }
+      const hit = sessions.find((s) => s.path === req.projectPath);
+      if (hit) setActiveSlug(hit.slug);
+    };
+    const pending = consumePendingOpenFront();
+    if (pending) applyOpenFront(pending);
+    const onOpenFront = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenFrontRequest>).detail;
+      if (detail) applyOpenFront(detail);
+    };
+    window.addEventListener("desk2:open-front", onOpenFront);
+    return () => window.removeEventListener("desk2:open-front", onOpenFront);
+  }, [sessions, setActiveSlug]);
 
   // The chat of a tile is its own agent session. After a restart or a reload it goes on where it was.
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
@@ -700,11 +733,25 @@ export function SessionsView() {
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,
+          frontOpenByProj,
+          setProjectFrontOpen: (projectPath: string, open: boolean) => {
+            setFrontOpenByProj((prev) => (prev[projectPath] === open ? prev : { ...prev, [projectPath]: open }));
+          },
         }}
         tr={tr}
       />
       {/* React events of a portal go to its React parent, not to the screen it is drawn in: the shortcuts pass through here. */}
       <div style={{ display: "contents" }} onKeyDown={(e) => keysRef.current?.(e)}>
+        {Object.entries(frontHosts).map(([projPath, host]) =>
+          createPortal(
+            <FrontConnectedView
+              projectPath={projPath}
+              initialProblemId={frontProblemByProj[projPath] ?? null}
+            />,
+            host,
+            `front-${projPath}`,
+          ),
+        )}
         {Object.entries(chatHosts).map(([slug, host]) =>
           store.get(tileChatId(slug))
             ? createPortal(
