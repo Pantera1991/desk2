@@ -1,0 +1,328 @@
+import { useSyncExternalStore } from "react";
+import {
+  applyFrontEvents,
+  hydrateFrontSnapshot,
+  selectOpenProblems,
+  setProblemKept,
+  type FrontEvent,
+  type FrontPhase,
+  type FrontProblem,
+  type FrontSnapshot,
+  type FrontStoreState,
+} from "@desk2/protocol";
+
+export interface FrontQueueInfo {
+  queued: boolean;
+  reason: string;
+}
+
+/**
+ * Narrow data source interface for Front ("Ekrany").
+ * Wired to `api.ts` once the Rust core commits land; tests and demos inject their own source.
+ */
+export interface FrontDataSource {
+  /** Returns the project's FrontSnapshot if it has a recognized web front, or null otherwise. */
+  snapshot(projectPath: string): Promise<FrontSnapshot | null>;
+  /** Subscribes to ordered FrontEvent batches for a project. Returns an unsubscribe callback. */
+  subscribe(projectPath: string, onEvents: (events: readonly FrontEvent[]) => void): () => void;
+  /** Resolves an image URL strictly by shot.name (never view.id). */
+  getShotUrl(projectPath: string, shotName: string, opts?: { thumb?: boolean }): string;
+  /** Optional async image loader (for lazy loading + object URL release on eviction). */
+  loadShotUrl?(projectPath: string, shotName: string, opts?: { thumb?: boolean }): Promise<string>;
+  /** Commands. Throw an Error with a user-readable message on failure. */
+  allowAndStart(projectPath: string): Promise<void>;
+  startCheck(projectPath: string, scope?: "map" | "all" | "changed"): Promise<void>;
+  stopCheck(projectPath: string): Promise<void>;
+  fixProblem(projectPath: string, problemId: string): Promise<void>;
+  fixAll(projectPath: string, problemIds: string[]): Promise<void>;
+  keepProblem(projectPath: string, problemId: string): Promise<void>;
+  undoKeep(projectPath: string, problemId: string): Promise<void>;
+  askAgentStart(projectPath: string): Promise<void>;
+  prepareSampleData(projectPath: string): Promise<void>;
+  switchAccount(projectPath: string): Promise<void>;
+  /** Optional queue status for the "Gotowe" card (honest queued state + why). */
+  getQueueInfo?(projectPath: string): FrontQueueInfo | null;
+  /** Optional list of problems fixed automatically before "Gotowe". */
+  getAutoFixedBeforeDone?(projectPath: string): FrontProblem[];
+}
+
+export interface FrontProjectEntry {
+  status: "idle" | "loading" | "none" | "ready";
+  state: FrontStoreState | null;
+  queue: FrontQueueInfo | null;
+  autoFixed: FrontProblem[];
+}
+
+export interface FrontHeaderSummary {
+  hasFront: boolean;
+  openCount: number;
+  phase: FrontPhase | null;
+  isRunning: boolean;
+  isClean: boolean;
+  hasFailed: boolean;
+}
+
+const EMPTY_ENTRY: FrontProjectEntry = {
+  status: "idle",
+  state: null,
+  queue: null,
+  autoFixed: [],
+};
+
+const EMPTY_SUMMARY: FrontHeaderSummary = {
+  hasFront: false,
+  openCount: 0,
+  phase: null,
+  isRunning: false,
+  isClean: false,
+  hasFailed: false,
+};
+
+function computeSummary(entry: FrontProjectEntry): FrontHeaderSummary {
+  const s = entry.state;
+  if (entry.status !== "ready" || !s) return EMPTY_SUMMARY;
+  const openCount = selectOpenProblems(s).length;
+  const phase = s.run?.phase ?? null;
+  const isRunning = phase === "starting" || phase === "mapping" || phase === "checking";
+  const hasFailed = phase === "failed";
+  const isClean = phase === "done" && openCount === 0 && s.viewOrder.length > 0;
+  return { hasFront: true, openCount, phase, isRunning, isClean, hasFailed };
+}
+
+function sameSummary(a: FrontHeaderSummary, b: FrontHeaderSummary): boolean {
+  return (
+    a.hasFront === b.hasFront &&
+    a.openCount === b.openCount &&
+    a.phase === b.phase &&
+    a.isRunning === b.isRunning &&
+    a.isClean === b.isClean &&
+    a.hasFailed === b.hasFailed
+  );
+}
+
+/**
+ * Default no-op source used until the Rust core commands exist in `api.ts`.
+ * Projects without a recognized front return `null`, so Sessions renders unchanged.
+ */
+const NOOP_SOURCE: FrontDataSource = {
+  async snapshot() {
+    return null;
+  },
+  subscribe() {
+    return () => {};
+  },
+  getShotUrl(_projectPath, shotName) {
+    return shotName;
+  },
+  async allowAndStart() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async startCheck() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async stopCheck() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async fixProblem() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async fixAll() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async keepProblem() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async undoKeep() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async askAgentStart() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async prepareSampleData() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+  async switchAccount() {
+    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  },
+};
+
+let activeSource: FrontDataSource = NOOP_SOURCE;
+
+export function getFrontDataSource(): FrontDataSource {
+  return activeSource;
+}
+
+export class FrontProjectStore {
+  readonly projectPath: string;
+  private entry: FrontProjectEntry = EMPTY_ENTRY;
+  private summary: FrontHeaderSummary = EMPTY_SUMMARY;
+  private listeners = new Set<() => void>();
+  private summaryListeners = new Set<() => void>();
+  private unsubEvents: (() => void) | null = null;
+  private started = false;
+  private disposed = false;
+
+  constructor(projectPath: string) {
+    this.projectPath = projectPath;
+  }
+
+  private ensureStarted() {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    this.setEntry({ ...this.entry, status: "loading" });
+
+    const src = activeSource;
+    this.unsubEvents = src.subscribe(this.projectPath, (events) => {
+      if (this.disposed || events.length === 0) return;
+      this.applyEvents(events);
+    });
+
+    void src
+      .snapshot(this.projectPath)
+      .then((snap) => {
+        if (this.disposed) return;
+        if (!snap) {
+          this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+          return;
+        }
+        const hydrated = hydrateFrontSnapshot(snap);
+        this.setEntry({
+          status: "ready",
+          state: hydrated,
+          queue: src.getQueueInfo?.(this.projectPath) ?? null,
+          autoFixed: src.getAutoFixedBeforeDone?.(this.projectPath) ?? [],
+        });
+      })
+      .catch(() => {
+        if (this.disposed) return;
+        this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+      });
+  }
+
+  private setEntry(next: FrontProjectEntry) {
+    this.entry = next;
+    for (const fn of this.listeners) fn();
+
+    const nextSummary = computeSummary(next);
+    if (!sameSummary(this.summary, nextSummary)) {
+      this.summary = nextSummary;
+      for (const fn of this.summaryListeners) fn();
+    }
+  }
+
+  /** Directly hydrate from a snapshot (useful for tests or manual refresh). */
+  hydrate(snapshot: FrontSnapshot | null, extra?: { queue?: FrontQueueInfo | null; autoFixed?: FrontProblem[] }) {
+    this.started = true;
+    if (!snapshot) {
+      this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+      return;
+    }
+    this.setEntry({
+      status: "ready",
+      state: hydrateFrontSnapshot(snapshot),
+      queue: extra?.queue ?? activeSource.getQueueInfo?.(this.projectPath) ?? null,
+      autoFixed: extra?.autoFixed ?? activeSource.getAutoFixedBeforeDone?.(this.projectPath) ?? [],
+    });
+  }
+
+  /** Applies incoming FrontEvent batch through the shared pure reducer. */
+  applyEvents(events: readonly FrontEvent[]) {
+    if (!this.entry.state || events.length === 0) return;
+    const nextState = applyFrontEvents(this.entry.state, events);
+    if (nextState === this.entry.state) return;
+    this.setEntry({
+      ...this.entry,
+      state: nextState,
+      queue: activeSource.getQueueInfo?.(this.projectPath) ?? this.entry.queue,
+      autoFixed: activeSource.getAutoFixedBeforeDone?.(this.projectPath) ?? this.entry.autoFixed,
+    });
+  }
+
+  /** Optimistic toggle for "To celowe" / Undo. */
+  setKeptOptimistic(problemId: string, kept: boolean) {
+    if (!this.entry.state) return;
+    const nextState = setProblemKept(this.entry.state, problemId, kept);
+    if (nextState === this.entry.state) return;
+    this.setEntry({ ...this.entry, state: nextState });
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    this.ensureStarted();
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): FrontProjectEntry => this.entry;
+
+  /**
+   * Fine-grained subscription for Sessions header/tree: only fires when
+   * hasFront / openCount / phase / isRunning / isClean / hasFailed actually change.
+   * Streaming 300 views without changing the open problem count causes ZERO re-renders.
+   */
+  subscribeSummary = (listener: () => void): (() => void) => {
+    this.summaryListeners.add(listener);
+    this.ensureStarted();
+    return () => {
+      this.summaryListeners.delete(listener);
+    };
+  };
+
+  getSummarySnapshot = (): FrontHeaderSummary => this.summary;
+
+  dispose() {
+    this.disposed = true;
+    this.unsubEvents?.();
+    this.unsubEvents = null;
+    this.listeners.clear();
+    this.summaryListeners.clear();
+  }
+}
+
+const stores = new Map<string, FrontProjectStore>();
+
+export function getFrontStore(projectPath: string): FrontProjectStore {
+  let store = stores.get(projectPath);
+  if (!store) {
+    store = new FrontProjectStore(projectPath);
+    stores.set(projectPath, store);
+  }
+  return store;
+}
+
+/** Replaces the active data source and resets cached per-project stores (for core wiring or tests). */
+export function setFrontDataSource(source: FrontDataSource | null) {
+  for (const s of stores.values()) s.dispose();
+  stores.clear();
+  activeSource = source ?? NOOP_SOURCE;
+}
+
+export function resetFrontStores() {
+  for (const s of stores.values()) s.dispose();
+  stores.clear();
+}
+
+const subscribeNoop = () => () => {};
+const getEmptyEntry = () => EMPTY_ENTRY;
+const getEmptySummary = () => EMPTY_SUMMARY;
+
+/** Full per-project front store hook (used inside FrontScreensView / ProofCard). */
+export function useFrontProject(projectPath: string | null | undefined): FrontProjectEntry {
+  const store = projectPath ? getFrontStore(projectPath) : null;
+  return useSyncExternalStore(
+    store ? store.subscribe : subscribeNoop,
+    store ? store.getSnapshot : getEmptyEntry,
+    getEmptyEntry,
+  );
+}
+
+/** Lightweight header/tree summary hook (does NOT re-render when views stream in). */
+export function useFrontSummary(projectPath: string | null | undefined): FrontHeaderSummary {
+  const store = projectPath ? getFrontStore(projectPath) : null;
+  return useSyncExternalStore(
+    store ? store.subscribeSummary : subscribeNoop,
+    store ? store.getSummarySnapshot : getEmptySummary,
+    getEmptySummary,
+  );
+}

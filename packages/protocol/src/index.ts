@@ -2819,6 +2819,7 @@ export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
 export * from "./front";
+export * from "./frontState";
 export * from "./chatCards";
 export * from "./liveBoard";
 export * from "./report";
