@@ -1,0 +1,4 @@
+node_modules/
+.next/
+.front-check/
+package-lock.json

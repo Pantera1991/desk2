@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {
+      "matchUrl": "/api/tasks",
+      "method": "GET",
+      "status": 200,
+      "body": {
+        "items": [
+          { "id": 1, "title": "Sprawdzić układ mobilny" },
+          { "id": 2, "title": "Zaktualizować tłumaczenia" },
+          { "id": 3, "title": "Dodać testy regresji" }
+        ]
+      }
+    }
+  ]
+}

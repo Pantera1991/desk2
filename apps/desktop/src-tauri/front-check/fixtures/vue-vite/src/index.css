@@ -1,0 +1,18 @@
+:root {
+  --bg: #ffffff;
+  --fg: #111827;
+  --panel: #f1f5f9;
+}
+:root[data-theme="dark"], :root.dark {
+  --bg: #0f172a;
+  --fg: #f8fafc;
+  --panel: #1e293b;
+}
+body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+nav { display: flex; gap: 10px; padding: 12px 20px; background: var(--panel); }
+button { padding: 8px 12px; border-radius: 6px; border: 1px solid #94a3b8; background: var(--bg); color: var(--fg); cursor: pointer; }
+main { max-width: 900px; margin: 0 auto; padding: 20px; }
+.card { padding: 10px 14px; background: var(--panel); border-radius: 8px; margin-bottom: 8px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: flex; align-items: center; justify-content: center; }
+.modal-box { background: var(--bg); padding: 20px; border-radius: 10px; min-width: 300px; }
+.profile-wide-bug { width: 1400px; padding: 12px; background: #fee2e2; color: #991b1b; }

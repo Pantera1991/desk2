@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Static Demo — Home</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <nav>
+      <a href="/">Start</a>
+      <a href="/pricing.html">Cennik</a>
+      <a href="/about.html">O projekcie</a>
+    </nav>
+  </header>
+  <main class="container">
+    <h1>Demo Statyczny HTML</h1>
+    <p>Prosty serwis wielostronicowy z modalem, akordeonem i odcięciem sieci.</p>
+    <ul id="items" class="card-list">
+      <li class="card"><span>Element 1</span><span>120 zł</span></li>
+      <li class="card"><span>Element 2</span><span>240 zł</span></li>
+      <li class="card"><span>Element 3</span><span>360 zł</span></li>
+    </ul>
+    <div class="actions">
+      <button id="open-delete" type="button">Usuń wpis</button>
+    </div>
+    <details id="faq-item">
+      <summary>Jak działa odcięcie sieci?</summary>
+      <p>Wszystkie żądania zewnętrzne są blokowane lub zwracane z lokalnego pliku makiet.</p>
+    </details>
+    <p id="status-line"></p>
+  </main>
+
+  <div id="delete-modal" role="dialog" aria-modal="true" class="modal" hidden>
+    <div class="modal-box">
+      <h2>Potwierdź usunięcie</h2>
+      <p>Ta akcja wyśle DELETE /api/item/1 (przechwycone przez silnik).</p>
+      <button id="confirm-delete" type="button">Potwierdź usunięcie</button>
+      <button id="close-modal" type="button">Anuluj</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

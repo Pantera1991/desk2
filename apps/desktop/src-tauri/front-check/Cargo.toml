@@ -1,0 +1,33 @@
+# front-check: standalone Rust engine for mapping and incrementally checking
+# web frontends. Compiles independently of desk_lib; later imported as a library.
+[package]
+name = "front-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "front_check"
+path = "src/lib.rs"
+
+[[bin]]
+name = "front-check"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.21"
+futures-util = { version = "0.3", features = ["sink"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+shell-words = "1.1"
+tempfile = "3.27.0"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "signal"] }
+tokio-websockets = { version = "0.13", features = ["client", "ring", "rand"] }
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Standalone: never part of src-tauri's build unless explicitly depended on.
+[workspace]
