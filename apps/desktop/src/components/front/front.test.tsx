@@ -70,6 +70,20 @@ describe("FrontScreensView", () => {
     expect(htmlEn).toContain("Start and check screens");
   });
 
+  it("names the variants absent from the initial desktop map and points to a full check", () => {
+    const { state } = buildState("result");
+    const id = state.viewOrder[0];
+    const mapped: FrontStoreState = {
+      ...state, run: { ...state.run!, scope: "map", phase: "done" }, viewOrder: [id],
+      views: { [id]: { ...state.views[id], size: "desktop", theme: "light" } },
+    };
+    const html = (lang: "pl" | "en") => renderToStaticMarkup(
+      <FrontScreensView state={mapped} lang={lang} tr={lang === "pl" ? trPl : trEn} />,
+    );
+    expect(html("pl")).toContain("Pominięte warianty to Telefon, Ciemny");
+    expect(html("en")).toContain("It skipped Phone, Dark");
+  });
+
   it("renders mapping phase with growing states count (no fake total) and one-time notice", () => {
     const scenario = buildDemoScenario("mapping");
     const partialEvents = scenario.playbackEvents.slice(0, 6);

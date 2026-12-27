@@ -363,6 +363,19 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) {
 }
 
 #[test]
+fn manual_check_includes_phone_and_dark_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+    let mut project = front_check::discover_fronts(dir.path()).unwrap().remove(0);
+    project.sizes = vec![FrontSize::Desktop, FrontSize::Phone];
+    project.themes = vec!["light".into(), "dark".into()];
+    let variants = super::engine::check_variants(&project, FrontRunScope::All);
+    assert!(variants.iter().any(|v| v.size == FrontSize::Phone));
+    assert!(variants.iter().any(|v| v.theme == "dark"));
+    assert!(super::engine::check_variants(&project, FrontRunScope::Changed).is_empty());
+}
+
+#[test]
 fn startup_error_finishes_the_run_seen_by_live_clients() {
     let dir = tempfile::tempdir().unwrap();
     let support = tempfile::tempdir().unwrap();
