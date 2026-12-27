@@ -143,16 +143,42 @@ function readAt(then: number, now: number, locale: string): string {
   return at.toDateString() === new Date(now).toDateString() ? time : `${at.toLocaleDateString(tag, { day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+/** Countdown matching Desk 1 (`src/usage.ts` `resetsIn`): "30 min", "2 h 0 min", "4 d 4 h". */
+function resetCountdown(then: number, now: number): string {
+  const min = Math.max(0, Math.round((then - now) / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} h ${min % 60} min`;
+  return `${Math.floor(h / 24)} d ${h % 24} h`;
+}
+
+/** Per-window reset line matching Desk 1: "reset 14:00 · za 2 h 0 min", "resets Mon 16:00 · in 4 d 4 h", or unknown / ended. */
+export function windowResetLine(resetsAtSec: number, now: number, w: Words, locale: string): string {
+  if (!resetsAtSec || resetsAtSec <= 0) return w.resetUnknown;
+  const then = resetsAtSec * 1000;
+  if (then <= now) return w.windowEnded;
+  const at = new Date(then);
+  const tag = locale === 'en' ? 'en-GB' : 'pl-PL';
+  const hm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const when = at.toDateString() === new Date(now).toDateString()
+    ? hm
+    : `${at.toLocaleDateString(tag, { weekday: 'short' })} ${hm}`;
+  return w.resetAt(when, resetCountdown(then, now));
+}
+
+const isGeminiCli = (a: PhoneUsage) => a.agent === 'gemini' && !a.api;
+
 /**
  * How much of each account is used. `short`: for the first screen, the accounts with a reading and one limit of each.
  * `lost`: the computer does not answer now, so every reading says when it was made.
  */
 export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Words; now: number; accounts: PhoneUsage[]; short?: boolean; lost?: boolean; locale?: string }) {
-  const shown = short ? accounts.filter((a) => a.windows.length) : accounts;
+  const visible = accounts.filter((a) => !isGeminiCli(a));
+  const shown = short ? visible.filter((a) => a.windows.length) : visible;
   return (
     <>
       {shown.map((a, i) => {
-        const same = accounts.filter((b) => b.agent === a.agent);
+        const same = visible.filter((b) => b.agent === a.agent);
         const name = same.length > 1 ? `${agentName(a.agent, w)} · ${a.name || w.account}` : agentName(a.agent, w);
         const all = short ? deciding(a.windows).slice(0, 1) : a.all ?? a.windows;
         const why = short ? '' : a.api ? w.apiNoLimit : w.usageProblems[a.problem ?? ''] ?? '';
@@ -162,19 +188,23 @@ export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Wo
           <View key={`${a.agent}:${a.account}`} style={[s.limit, i > 0 && { borderTopWidth: 1, borderTopColor: C.line }]}>
             <Mark agent={a.agent} />
             <View style={{ flex: 1, minWidth: 0, gap: short ? 0 : 8 }}>
-              {all.length ? null : <T one style={{ lineHeight: 20, ...MEDIUM }}>{name}</T>}
-              {all.map((v, j) => {
-                const used = Math.min(100, Math.max(0, Math.round(v.usedPercent)));
+              {short && all.length ? null : <T one style={{ lineHeight: 20, ...MEDIUM }}>{name}</T>}
+              {all.map((v) => {
+                const expired = v.resetsAt > 0 && v.resetsAt * 1000 <= now;
+                const used = expired ? 0 : Math.min(100, Math.max(0, Math.round(v.usedPercent)));
+                const value = expired ? '—' : `${used}%`;
                 const group = v.group === 'Claude and GPT' ? w.claudeGpt : v.group;
-                const when = [group, v.label === '5h' ? w.hours5 : v.label === '7d' ? w.week : v.label, renewed(v.resetsAt * 1000, now, w, locale)].filter(Boolean).join(' · ');
+                const label = [group, v.label === '5h' ? w.hours5 : v.label === '7d' ? w.week : v.label].filter(Boolean).join(' · ');
+                const resetLine = windowResetLine(v.resetsAt, now, w, locale);
+                const shortSub = [label, resetLine].filter(Boolean).join(' · ');
                 return (
-                  <View key={`${v.group ?? ''}:${v.label}`} accessible accessibilityLabel={[j ? '' : name, `${used}%`, when].filter(Boolean).join(', ')}>
+                  <View key={`${v.group ?? ''}:${v.label}`} accessible accessibilityLabel={[short ? name : '', label, value, resetLine].filter(Boolean).join(', ')}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                      {j ? <T look="sm" muted style={{ flexShrink: 1 }}>{when}</T> : <T one style={{ flexShrink: 1, lineHeight: 20, ...MEDIUM }}>{name}</T>}
-                      <T mono look="sm" style={{ lineHeight: 20, ...MEDIUM }}>{`${used}%`}</T>
+                      {short ? <T one style={{ flexShrink: 1, lineHeight: 20, ...MEDIUM }}>{name}</T> : <T look="sm" muted style={{ flexShrink: 1 }}>{label}</T>}
+                      <T mono look="sm" style={{ lineHeight: 20, ...MEDIUM }}>{value}</T>
                     </View>
                     <View style={s.track}><View style={{ height: 4, borderRadius: 2, width: `${used}%`, backgroundColor: used > 70 ? C.waiting : C.muted }} /></View>
-                    {j ? null : <T look="sm" muted>{when}</T>}
+                    <T look="sm" muted>{short ? shortSub : resetLine}</T>
                   </View>
                 );
               })}
@@ -188,7 +218,8 @@ export function Limits({ w, now, accounts, short, lost, locale = 'pl' }: { w: Wo
 }
 
 export function UsageScreen({ w, locale, now, accounts, banner, message, onBack }: { w: Words; locale: string; now: number; accounts: PhoneUsage[] | null; banner: ReactNode; message: string | null; onBack: () => void }) {
-  const some = !!accounts?.length;
+  const visible = accounts ? accounts.filter((a) => !isGeminiCli(a)) : null;
+  const some = !!visible?.length;
   return (
     <Page>
       <Scroll middle={!some}>
@@ -196,7 +227,7 @@ export function UsageScreen({ w, locale, now, accounts, banner, message, onBack 
         <Top title={w.tabUsage} onBack={onBack} backLabel={w.back} />
         {/* Old numbers stay, with what keeps newer ones away. The banner of a computer that is off says it already. */}
         {some && message && !banner ? <T look="sm" muted style={{ marginBottom: 10 }}>{message}</T> : null}
-        {some ? <Group><Limits w={w} now={now} locale={locale} lost={!!message || !!banner} accounts={accounts!} /></Group> : accounts && !message ? <Empty d={ICON.user} title={w.noAccountsTitle} text={w.noUsage} /> : <Empty text={message ?? w.loading} />}
+        {some ? <Group><Limits w={w} now={now} locale={locale} lost={!!message || !!banner} accounts={visible!} /></Group> : accounts && !message ? <Empty d={ICON.user} title={w.noAccountsTitle} text={w.noUsage} /> : <Empty text={message ?? w.loading} />}
       </Scroll>
     </Page>
   );
