@@ -183,6 +183,8 @@ pub struct ProofView {
     pub overall: &'static str,
     /// Informational audit of existing tests modified, removed, or disabled in git diff. Never blocks `overall`.
     pub test_audit: TestAudit,
+    /// The last turn of the asked session changed the code, also with a command. False too when Desk did not see it.
+    pub turn_changed: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -295,6 +297,8 @@ struct Inner {
     session_targets: HashMap<String, String>,
     /// Last observed baseline per `(session_slug, cwd_key)` for stateless terminal turn hooks (e.g. Codex).
     last_seen: HashMap<(String, String), TurnBaseline>,
+    /// Sessions whose last finished turn changed the code.
+    changed_turns: HashSet<String>,
 }
 
 pub struct ProofEngine {
@@ -376,6 +380,7 @@ impl ProofEngine {
                 turns: HashMap::new(),
                 session_targets,
                 last_seen: HashMap::new(),
+                changed_turns: HashSet::new(),
             }),
         }
     }
@@ -515,6 +520,9 @@ impl ProofEngine {
             None => "notRun",
         };
         let test_audit = audit_tests(&effective_cwd, base_ref);
+        let turn_changed = session.map(crate::front::canonical_session_slug).is_some_and(|slug| {
+            self.inner.lock().unwrap_or_else(|e| e.into_inner()).changed_turns.contains(&slug)
+        });
         let place_label = if cwd_key != requested_key {
             place_label_for(&effective_cwd)
         } else if let Some(run) = latest_run.as_ref().filter(|r| r.cwd != requested_key) {
@@ -537,6 +545,7 @@ impl ProofEngine {
             stale,
             overall,
             test_audit,
+            turn_changed,
         }
     }
 
@@ -644,6 +653,7 @@ impl ProofEngine {
                 .is_some_and(|t| t.cwd_key == cwd_key && t.resume_after_turn);
             g.last_seen
                 .insert((slug.clone(), cwd_key.clone()), cwd_baseline.clone());
+            g.changed_turns.remove(&slug);
             g.turns.insert(
                 slug,
                 TurnState {
@@ -746,7 +756,7 @@ impl ProofEngine {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.turns.remove(&slug)
         };
-        if interrupted || errored || self.mode() == ProofMode::Manual {
+        if interrupted || errored {
             return;
         }
         let Some(turn) = turn else {
@@ -756,6 +766,12 @@ impl ProofEngine {
         };
 
         let now_cwd = snapshot(&cwd_canon);
+        if now_cwd.fingerprint != turn.cwd_baseline.fingerprint {
+            self.note_changed_turn(&slug, &cwd_key);
+        }
+        if self.mode() == ProofMode::Manual {
+            return;
+        }
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.last_seen.insert(
@@ -840,6 +856,9 @@ impl ProofEngine {
             }
         }
 
+        if !touched_candidates.is_empty() || !child_candidates.is_empty() || !unowned_candidates.is_empty() {
+            self.note_changed_turn(&slug, &cwd_key);
+        }
         let chosen: Option<(PathBuf, String, Option<String>)> = if let Some((_, wt, key, base)) =
             touched_candidates.into_iter().max_by_key(|(pos, _, _, _)| *pos)
         {
@@ -882,6 +901,12 @@ impl ProofEngine {
             // checks for this exact fingerprint are reused inside `run_with_trigger`.
             let _ = self.run_auto_for_session(&cwd_canon, turn.cwd_baseline.head.as_deref(), Some(&slug));
         }
+    }
+
+    /// The card under the answer is already there when the turn ends, so it is told to look again.
+    fn note_changed_turn(&self, slug: &str, cwd_key: &str) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).changed_turns.insert(slug.to_string());
+        self.host.changed(cwd_key);
     }
 
     /// Turn-end handler for terminal agents without a turn-start hook (e.g. Codex `.turn` marker).
@@ -2482,6 +2507,31 @@ mod tests {
     }
 
     #[test]
+    fn the_view_tells_whether_the_last_turn_changed_the_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        make_project(root, "exit 0");
+        let support = tempfile::tempdir().unwrap();
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), Arc::new(FakeHost::new())));
+        let changed = |slug| engine.view_for_session(root, None, Some(slug)).turn_changed;
+        for mode in [ProofMode::Auto, ProofMode::Manual] {
+            engine.set_mode(mode);
+            engine.on_turn_start(root, "lead");
+            engine.on_turn_end(root, "lead", false, false);
+            assert!(!changed("lead"), "it only answered");
+            engine.on_turn_start(root, "lead");
+            // As a command would, without a tool that names its files.
+            std::fs::write(root.join("index.js"), format!("console.log('{mode:?}');\n")).unwrap();
+            engine.on_turn_end(root, "lead", false, false);
+            assert!(changed("lead") && !changed("other"));
+            assert!(!engine.view(root, None).turn_changed);
+            engine.on_turn_start(root, "lead");
+            assert!(!changed("lead"), "a new turn starts anew");
+            engine.on_turn_end(root, "lead", true, false);
+        }
+    }
+
+    #[test]
     fn new_turn_cancels_active_run_and_no_change_turn_skips_run() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -2497,6 +2547,7 @@ mod tests {
         engine.on_turn_start(root, "sess-1");
         engine.on_turn_end(root, "sess-1", false, false);
         assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0, "turn without file edits must not run checks");
+        assert!(!engine.view_for_session(root, None, Some("sess-1")).turn_changed);
 
         // Turn 2: edits file -> `on_turn_end` launches checks automatically.
         engine.on_turn_start(root, "sess-1");

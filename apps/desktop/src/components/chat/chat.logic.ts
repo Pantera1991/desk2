@@ -22,7 +22,7 @@ import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
-import type { ChatView } from "@/lib/answerParts";
+import { changedFiles, type ChatView } from "@/lib/answerParts";
 import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
@@ -70,7 +70,7 @@ export interface ChatPaneProps {
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
   artifactCard?: (id: string) => ReactNode;
   /** Desk-verified proof card rendered at the end of a completed turn in a project. */
-  proofCard?: (cwd: string, baseRef?: string | null, session?: string | null) => ReactNode;
+  proofCard?: (cwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) => ReactNode;
   /** Collapsed row rendered above the agent's reply when Desk caught & fixed visual issues before "gotowe". */
   frontAutoFix?: (cwd: string) => ReactNode;
   artifacts?: Artifact[];
@@ -1168,7 +1168,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         thread.meta.projectPath &&
         thread.meta.cwd &&
         this.props.proofCard
-          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase, thread.meta.tile ?? thread.meta.id)
+          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase, thread.meta.tile ?? thread.meta.id, changedFiles(t.blocks).size === 0)
           : null,
     };
   }

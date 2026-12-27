@@ -685,6 +685,20 @@ describe("Claude terminal model picker", () => {
     expect(agentTurns[1]).toMatchObject({ agent: "codex", model: "GPT-6.3-Astra", hasText: true, showMetaActions: true });
   });
 
+  it("tells the proof card whether the answer edited a file", () => {
+    const proofCard = vi.fn(() => null);
+    const edit = { kind: "tool" as const, id: "t1", name: "Edit", input: "{}", status: "ok" as const,
+      changes: [{ path: "/p/a.ts", kind: "update" as const, added: 1, removed: 0, hunks: [] }] };
+    for (const [blocks, answerOnly] of [[[{ kind: "text", text: "Gotowe" }], true], [[edit], false]] as const) {
+      const s = screen(false);
+      Object.assign(s.logic.props.thread.meta, { projectPath: "/p", cwd: "/p" });
+      s.logic.props.proofCard = proofCard;
+      s.logic.props.thread.chat.turns = [{ id: "a1", role: "agent", blocks: [...blocks], running: false, interrupted: false, error: null, at: 1, endedAt: 2 }] as never;
+      s.logic.renderVals();
+      expect((proofCard.mock.calls.at(-1) as unknown[])[3]).toBe(answerOnly);
+    }
+  });
+
   it("changes account in-place on headless tile chats (without restarting session) and for multi-account Codex, and explains when auto-switch is off", async () => {
     const tr = makeTr("pl");
     const configure = vi.fn(() => true);

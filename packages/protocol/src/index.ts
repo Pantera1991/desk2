@@ -599,6 +599,8 @@ export interface ProofView {
   stale: boolean;
   overall: ProofOverall;
   testAudit: ProofTestAudit;
+  /** The last turn of the asked session changed the code, also with a command. */
+  turnChanged?: boolean;
 }
 
 export const REJECTED_CHANGED_EVENT = "rejected://changed";

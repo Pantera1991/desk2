@@ -340,6 +340,8 @@ export interface ProofCardProps {
   inChat?: boolean;
   /** Hide the top header when already shown in a collapsible "Gotowe" summary row. */
   showHeader?: boolean;
+  /** The answer above edited no file that the conversation knows of: without a proof there is nothing to say then. */
+  answerOnly?: boolean;
   /** Optional summary text of what the agent said (never treated as proof). */
   summary?: string;
   /** When true, automatically triggers confirmed checks once for the current code fingerprint. */
@@ -359,6 +361,7 @@ export function ProofCard({
   session,
   inChat = false,
   showHeader = true,
+  answerOnly = false,
   summary,
   autoRun = false,
   proofMode = "auto",
@@ -426,6 +429,8 @@ export function ProofCard({
     hasScriptChanges &&
     view.overall === "notRun" &&
     (proofMode === "ask" || checks.some((c) => c.notRunReason === "scriptChanged") || !view.run);
+  // A changed check still waits for the owner, whatever this answer did.
+  if (answerOnly && !view.turnChanged && view.overall === "notRun" && !pausedForScriptChange) return null;
   const hasBrakeBlocked = checks.some((c) => c.notRunReason === "brakeBlocked");
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,
