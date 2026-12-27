@@ -36,7 +36,7 @@
               </div>
               <div class="when">
                 <span class="clip">{{job.schedule}}</span>
-                <code class="clip">{{job.triggerInfo}}</code>
+                <code class="clip" title="{{job.triggerInfo}}">{{job.triggerInfo}}</code>
               </div>
               <div class="row job-agent">
                 <desk-avatar id="{{job.agent}}" size="xs" state="{{job.avatarState}}" live="{{job.live}}"></desk-avatar>
@@ -68,6 +68,13 @@
                   <button class="btn-ghost btn-sm" disabled="{{job.busy}}" aria-expanded="{{job.open}}" onClick="{{job.toggleMemory}}">{{job.memoryLabel}}</button>
                 </div></div>
                 <p class="muted">{{job.prompt}}</p>
+                <sc-if value="{{job.webhook}}">
+                  <div class="row wrap">
+                    <sc-if value="{{job.webhookUrl}}"><span class="muted">Adres</span><code class="mono">{{job.webhookUrl}}</code></sc-if>
+                    <sc-if value="{{job.webhookOffline}}"><span class="muted">Webhook nie nasłuchuje.</span></sc-if>
+                    <button class="btn-ghost btn-sm" onClick="{{job.copyWebhook}}" title="Kopiuje adres i poufny token. Nie udostępniaj polecenia.">Kopiuj curl z tokenem webhooka</button>
+                  </div>
+                </sc-if>
                 <sc-if value="{{job.historyError}}"><p role="alert" class="t-rose">{{job.historyError}}</p><button class="btn-ghost btn-sm" onClick="{{retry}}">Spróbuj ponownie</button></sc-if>
           <sc-if value="{{job.open}}" hint-placeholder-val="{{false}}">
             <div class="doc stack view-fade">

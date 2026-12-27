@@ -5,7 +5,7 @@ import type { BotTemplate } from "@desk2/protocol";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { makeTr } from "@/i18n/tpl";
-import { botView, draftFromSpec, MEMORY_MAX_BYTES, specFromDraft } from "../automationsModel";
+import { botView, jobView, draftFromSpec, MEMORY_MAX_BYTES, specFromDraft } from "../automationsModel";
 import { Component } from "./automations.logic";
 import template from "./automations.tpl.html?raw";
 
@@ -266,5 +266,23 @@ describe("automation dialog and cards", () => {
     view().botsTab();
     await view().bots[0].toggleMemory();
     expect(html()).toContain("Maks. 64 KB");
+  });
+
+  it("gives an automation with a webhook its address and the command that calls it", async () => {
+    const { actions, view, html, toast, logic } = screen();
+    const spec = { ...repair.spec, avatar: "#34d399", triggers: [{ kind: "webhook" as const, path: "/audyt" }] };
+    const job = (webhookUrl?: string) => jobView({ id: "j", createdMs: 1, ...spec, webhookUrl }, [], 0);
+    Object.assign(logic.props, { page: "jobs", jobs: [job("http://127.0.0.1:5050/audyt")] });
+    expect(html()).toContain("http://127.0.0.1:5050/audyt");
+    expect(html()).not.toContain("Kopiuj curl");
+    view().jobs[0].toggleHistory();
+    expect(html()).toContain("Kopiuj curl z tokenem webhooka");
+    await view().jobs[0].copyWebhook();
+    expect(actions.copyWebhook).toHaveBeenCalledWith("j");
+    expect(toast).toHaveBeenCalledWith("Skopiowano polecenie curl z poufnym tokenem webhooka.");
+    Object.assign(logic.props, { jobs: [job()] });
+    expect(html()).toContain("Webhook nie nasłuchuje.");
+    Object.assign(logic.props, { jobs: [jobView({ id: "j", createdMs: 1, ...spec, triggers: [{ kind: "manual" }] }, [], 0)] });
+    expect(html()).not.toContain("Kopiuj curl");
   });
 });

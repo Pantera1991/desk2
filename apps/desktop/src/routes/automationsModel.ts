@@ -136,6 +136,8 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
   const remoteReport = !!bot.remoteReport && bot.agent === "claude" && bot.permissions.mode === "read";
   const supported = (!bot.host || bot.host === "local" || remoteReport) && (Object.hasOwn(AGENTS, bot.agent) || /^api:[a-zA-Z0-9_-]+$/.test(bot.agent));
   const [access, accessClass] = ACCESS[bot.permissions.mode];
+  const webhook = bot.triggers.some((t) => t.kind === "webhook");
+  const webhookUrl = (webhook && bot.webhookUrl) || "";
   return {
     id: bot.id,
     spec: specOf(bot),
@@ -151,6 +153,9 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
     access: tr(access),
     accessClass,
     channels: bot.replies.map((r) => tr(REPLIES[r])),
+    webhook,
+    webhookUrl,
+    webhookOffline: webhook && !webhookUrl,
     history,
   };
 }
@@ -158,8 +163,6 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
 export function botView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity) {
   const view = jobView(bot, runs, now, tr);
   const last = view.history[0];
-  const webhook = bot.triggers.some((t) => t.kind === "webhook");
-  const webhookUrl = bot.webhookUrl ?? "";
   return {
     ...view,
     avatar: /^[a-z][a-z-]+$/.test(bot.avatar) ? bot.avatar : "bot-fix",
@@ -167,9 +170,6 @@ export function botView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
     last: last ? last.result : tr("Jeszcze nie uruchamiany"),
     request: view.schedule,
     result: last?.result ?? "—",
-    webhook,
-    webhookUrl,
-    webhookOffline: webhook && !webhookUrl,
   };
 }
 

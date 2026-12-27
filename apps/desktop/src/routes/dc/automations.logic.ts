@@ -114,6 +114,12 @@ export class Component extends DCLogic<Props, State> {
       run: async () => {
         try { await actions.runNow(id); } catch (e) { toast(String(e)); }
       },
+      copyWebhook: async () => {
+        try {
+          await actions.copyWebhook(id);
+          toast(this.tr("Skopiowano polecenie curl z poufnym tokenem webhooka."));
+        } catch (e) { toast(String(e)); }
+      },
       toggleHint: this.tr(enabled ? "Wstrzymaj automatyzację" : "Włącz automatyzację"),
       toggle: async () => {
         try {
@@ -175,7 +181,7 @@ export class Component extends DCLogic<Props, State> {
         avatarState: mapAvatarState({ error: !live && !!last?.failed, working: live }),
         lastTime: live ? this.tr("Teraz") : last?.time ?? this.tr("Pierwszy start"),
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
-        triggerInfo: job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
+        triggerInfo: job.webhookUrl || job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
         classes: live ? "live-border sweep" : "",
         statusClass: live ? "badge--accent" : !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
         dot: live ? "dot--accent live-dot" : !last || last.skipped ? "" : last.failed ? "dot--rose" : "dot--emerald",
@@ -200,12 +206,6 @@ export class Component extends DCLogic<Props, State> {
         classes: bot.enabled ? "live-border" : "",
         dot: bot.enabled ? "dot--emerald live-dot" : "",
         channels: bot.channels.map((name) => ({ name })),
-        copyWebhook: async () => {
-          try {
-            await actions.copyWebhook(bot.id);
-            toast(this.tr("Skopiowano polecenie curl z poufnym tokenem webhooka."));
-          } catch (e) { toast(String(e)); }
-        },
         openLog: () => this.setState({ log: bot.history[0] }),
         expanded: !!expanded[bot.id], noRuns: !bot.history.length && !historyError,
         history: bot.history.map((record) => ({
