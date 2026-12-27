@@ -852,8 +852,8 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         ));
     }
     let meter = std::sync::Mutex::new(ProgressMeter::default());
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             |len, total| {
                 if let Some(progress) = meter.lock().unwrap_or_else(|e| e.into_inner()).chunk(len, total) {
                     let _ = app.emit(PROGRESS_EVENT, progress);
@@ -866,9 +866,46 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         )
         .await
         .map_err(|e| format_updater_error(&e.to_string()))?;
+    let leaving = (app.clone(), version.to_string());
+    let installed = put_in_place(
+        cfg!(windows),
+        move || {
+            let (app, version) = leaving;
+            crate::one_copy::leaving();
+            crate::after_update::prepare(&app, version.trim_start_matches('v'));
+            crate::artifacts::host::goodbye(&app);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            crate::end_work(&app);
+        },
+        || update.install(&bytes),
+    )
+    .await;
+    if let Err(e) = installed {
+        let e = format_updater_error(&e.to_string());
+        if cfg!(windows) {
+            // The agents have ended already. The old version starts again and goes on with them.
+            eprintln!("update: the installer did not start: {e}");
+            app.restart();
+        }
+        return Err(e);
+    }
     let (handle, version) = (app.clone(), version.to_string());
     std::thread::spawn(move || restart(&handle, version.trim_start_matches('v')));
     Ok(())
+}
+
+/// Installs the downloaded version. On Windows the updater ends this process as soon as the installer has started, and
+/// nothing after it runs. The conversations would not be written down, and the helpers of the agents, which are the same
+/// desk.exe, would still be there when the installer looks for them (W-23). So there Desk ends its work first.
+async fn put_in_place<E>(
+    ends_with_it: bool,
+    end: impl FnOnce() + Send + 'static,
+    install: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    if ends_with_it && let Err(e) = tauri::async_runtime::spawn_blocking(end).await {
+        eprintln!("update: ending the work of Desk failed: {e}");
+    }
+    install()
 }
 
 /// The new version is in place. The agents of the chats end with Desk, and it goes on with those that work now.
@@ -896,6 +933,24 @@ mod tests {
     fn fake_minisign_pubkey() -> String {
         let raw = "untrusted comment: minisign public key DEADBEEFCAFEBABE\nRWRlYWRiZWVmY2FmZWJhYmU0MjQyNDI0MjQyNDI0MjQyNDI0MjQyNDI0MjQyNDI0Mg==\n";
         base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    }
+
+    #[test]
+    fn on_windows_desk_ends_its_work_before_the_installer_starts() {
+        for (windows, expected) in [(true, vec!["end", "install"]), (false, vec!["install"])] {
+            let done = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (ended, installed) = (done.clone(), done.clone());
+            let result = tauri::async_runtime::block_on(put_in_place(
+                windows,
+                move || ended.lock().unwrap().push("end"),
+                || {
+                    installed.lock().unwrap().push("install");
+                    Ok::<_, String>(())
+                },
+            ));
+            assert!(result.is_ok());
+            assert_eq!(*done.lock().unwrap(), expected);
+        }
     }
 
     #[test]

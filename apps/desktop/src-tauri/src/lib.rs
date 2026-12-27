@@ -4698,6 +4698,48 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     ctx
 }
 
+/// Desk ends: its agents, helpers and pages end with it, and what the next start needs is written down.
+/// On Windows the updater calls it too, because it ends the process without `RunEvent::Exit`.
+pub(crate) fn end_work(handle: &AppHandle) {
+    one_copy::leaving();
+    native_browser::persist_session_cookies_on_exit();
+    handle.state::<agent_browser::AgentBrowser>().shutdown();
+    agent_calls::talk::hang_up_all(handle);
+    #[cfg(feature = "voice")]
+    voice::cancel(handle);
+    if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+        mcp.0.shutdown();
+    }
+    if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
+        guardian.0.shutdown();
+    }
+    if let Some(proof) = handle.try_state::<proof::AppProof>() {
+        proof.0.shutdown();
+    }
+    if let Some(front) = handle.try_state::<front::AppFront>() {
+        front.0.shutdown();
+    }
+    handle
+        .state::<DockerLogs>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .1
+        .clear();
+    // Before the chats end: nothing may stay frozen, slowed or with loud fans.
+    let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
+    handle.state::<thermal::Guard>().shutdown(&sessions);
+    // Fallback checkpoint for any still-running chats before shutting them down.
+    after_update::record_running_on_exit(handle);
+    handle.state::<chat::Chats>().shutdown();
+    // One last snapshot while tmux still answers, then detach every
+    // tile; tmux sessions keep running, native ones end.
+    save_restore_snapshots(handle, false);
+    handle.state::<App>().sessions.shutdown();
+    // Sleep goes back to normal (the lid watchdog also notices desk is gone).
+    handle.state::<AppCoffee>().0.shutdown();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let ctx = context();
@@ -5650,43 +5692,7 @@ pub fn run() {
                 one_copy::stays();
             }
             if let RunEvent::Exit = event {
-                one_copy::leaving();
-                native_browser::persist_session_cookies_on_exit();
-                handle.state::<agent_browser::AgentBrowser>().shutdown();
-                agent_calls::talk::hang_up_all(handle);
-                #[cfg(feature = "voice")]
-                voice::cancel(handle);
-                if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
-                    mcp.0.shutdown();
-                }
-                if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
-                    guardian.0.shutdown();
-                }
-                if let Some(proof) = handle.try_state::<proof::AppProof>() {
-                    proof.0.shutdown();
-                }
-                if let Some(front) = handle.try_state::<front::AppFront>() {
-                    front.0.shutdown();
-                }
-                handle
-                    .state::<DockerLogs>()
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .1
-                    .clear();
-                // Before the chats end: nothing may stay frozen, slowed or with loud fans.
-                let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
-                handle.state::<thermal::Guard>().shutdown(&sessions);
-                // Fallback checkpoint for any still-running chats before shutting them down.
-                after_update::record_running_on_exit(handle);
-                handle.state::<chat::Chats>().shutdown();
-                // One last snapshot while tmux still answers, then detach every
-                // tile; tmux sessions keep running, native ones end.
-                save_restore_snapshots(handle, false);
-                handle.state::<App>().sessions.shutdown();
-                // Sleep goes back to normal (the lid watchdog also notices desk is gone).
-                handle.state::<AppCoffee>().0.shutdown();
+                end_work(handle);
             }
         });
 }
