@@ -4733,17 +4733,17 @@ fn is_modern_mcp_request(
     {
         return true;
     }
-    if headers
-        .get("mcp-protocol-version")
-        .is_some_and(|v| !LEGACY_PROTOCOLS.contains(&v.as_str()))
-    {
+    // Versions are dates. The ones between ours and the stateless one (2025-06-18, 2025-11-25) still start with a
+    // handshake, and some clients name their own newest version in the header whatever was agreed on.
+    if headers.get("mcp-protocol-version").is_some_and(|v| v.as_str() >= MODERN_PROTOCOL) {
         return true;
     }
+    // Other keys of this prefix, for example of a related task, are older than the stateless version.
     params
         .and_then(Value::as_object)
         .and_then(|p| p.get("_meta"))
         .and_then(Value::as_object)
-        .is_some_and(|m| m.keys().any(|k| k.starts_with("io.modelcontextprotocol/")))
+        .is_some_and(|m| m.contains_key(META_PROTOCOL_VERSION))
 }
 
 fn validate_modern_mcp_request(
@@ -8898,6 +8898,20 @@ mod tests {
         assert_eq!(code, 200);
         assert!(lres["result"].get("resultType").is_none());
         assert!(lres["result"]["tools"].is_array());
+
+        // 5. A client of a version in between names it in the header and may mark a related task: still a handshake client.
+        let between = json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/list",
+            "params": { "_meta": { "io.modelcontextprotocol/related-task": { "taskId": "t1" } } }
+        })
+        .to_string();
+        for version in ["2025-06-18", "2025-11-25"] {
+            let (code, res) = raw_http("POST", &chat.token, &[("MCP-Protocol-Version", version)], &between);
+            assert_eq!(code, 200, "{version}: {res}");
+            assert!(res["result"]["tools"].is_array());
+        }
 
         engine.shutdown();
         let _ = rt.block_on(server);

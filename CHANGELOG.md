@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Chats work with OpenCode 2 (from 2.4.4 on), next to 1.19.3 and newer 1.x. Every step still asks for your consent and goes through the safety brake; a version that Desk does not know yet is named, with what to do. The tools of Desk also speak the MCP version of 2026-07-28, and older agents connect as before.
 - Pictures in a conversation: an agent can ask Desk for an illustration (`make_picture`: a description, a shape and an optional reference from its folder), and the picture stands in the answer on the computer and on the phone.
   - Desk uses a tool you already have: Antigravity, and when it is missing, signed out or out of limit, Codex with a ChatGPT plan. With neither, the agent hears why and draws a card or an SVG instead.
   - The tool runs without a window in a new empty folder, with no access to the project, one picture at a time and for at most 160 seconds. Desk stops it as soon as it wants to do anything but draw, and takes only one file, checked to be a real picture.
