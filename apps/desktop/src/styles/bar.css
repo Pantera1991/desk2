@@ -67,6 +67,8 @@ html, body { background: transparent; overflow: hidden; }
 .pk-text { flex: 1; min-width: 0; max-height: calc(375px - var(--pk-top)); margin: 0; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; text-wrap: pretty; cursor: text; -webkit-user-select: text; user-select: text; }
 .pk-answer { margin-bottom: 18px; font-size: 16px; line-height: 25px; letter-spacing: -0.004em; }
 .pk-sub { margin: 4px 0 0; color: var(--pk-dim); }
+[data-trouble="true"] { color: var(--rose); }
+.pk-sub[data-trouble="true"] { margin: 12px 0 0 43px; }
 .pk-round { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 14px; background: var(--pk-fill); color: var(--pk-ink); }
 .pk-round:hover { background: var(--pk-fill-2); }
 .pk-round--go, .pk-round--go:hover { margin: -1px 0; background: var(--cta-bg); color: var(--cta-fg); }

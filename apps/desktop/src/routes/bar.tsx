@@ -33,7 +33,15 @@ const worksElsewhere = (mode: Mode) =>
 type Mode = BarMode | "hidden";
 
 const ignore = () => {};
-const send = (order: BarOrder) => invoke("freefall_order", { order: JSON.stringify(order) });
+/** Shows why Desk did not take an order, "" once it takes one again. The page has one bar. */
+let tell: (trouble: string) => void = ignore;
+const send = (order: BarOrder) => invoke("freefall_order", { order: JSON.stringify(order) }).then(
+  () => tell(""),
+  (error) => {
+    tell(String(error));
+    throw error;
+  },
+);
 const pass = (order: BarOrder) => void send(order).catch(ignore);
 const leave = () => pass({ type: "leave" });
 
@@ -57,6 +65,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
+  const [trouble, setTrouble] = useState("");
   const field = useRef<HTMLInputElement>(null);
   /** The keyboard was here and has gone to another application. */
   const away = useRef(false);
@@ -75,6 +84,11 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
 
   useEffect(() => void (document.documentElement.lang = lang), [lang]);
   useEffect(() => {
+    tell = setTrouble;
+    return () => void (tell = ignore);
+  }, []);
+  useEffect(() => {
+    setTrouble("");
     if (!takesTask(mode)) setMenu(false);
     if (mode === "hidden") setDraft("");
     // Nobody spoke, so the microphone went off, and the person works elsewhere.
@@ -177,7 +191,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
               {isSmall(mode) ? (
                 <div className="pk-mini" key="small">
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
-                  <span className="pk-status" role="status">{view.text}</span>
+                  <span className="pk-status" role={trouble ? "alert" : "status"} data-trouble={!!trouble} title={trouble || undefined}>{trouble || view.text}</span>
                   {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
                 </div>
               ) : (
@@ -278,6 +292,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                       </ul>
                     )}
                     {menu && takesTask(mode) && <Settings options={view.options} tr={tr} />}
+                    {trouble && <p className="pk-sub" role="alert" data-trouble="true">{trouble}</p>}
                   </div>
                 </div>
               )}
