@@ -587,8 +587,8 @@ export type MentionSendResult =
   | { kind: "failed"; error: string };
 
 /**
- * Finds an awake live session for `projectPath` and sends `@rel` into it.
- * Never reports success when all sessions for the project are asleep, absent, or fail to receive input (M-8).
+ * Finds an awake live session for `projectPath` and pastes `@rel` into its prompt without pressing Enter (M-8, L-11).
+ * Never reports success when all sessions for the project are asleep, absent, or fail to receive input.
  */
 export async function sendFileMentionToSession(opts: {
   rel: string;
@@ -596,7 +596,7 @@ export async function sendFileMentionToSession(opts: {
   activeSlug: string | null;
   sessions: readonly { slug: string; path: string }[];
   slept: readonly { slug: string; path: string }[];
-  typeIntoSession: (slug: string, text: string) => Promise<void>;
+  pasteIntoSession: (slug: string, text: string) => Promise<void>;
   copyToClipboard?: (text: string) => Promise<void>;
 }): Promise<MentionSendResult> {
   const mention = `@${opts.rel}`;
@@ -610,7 +610,7 @@ export async function sendFileMentionToSession(opts: {
     return { kind: hasSleeping ? "asleep" : "noSession" };
   }
   try {
-    await opts.typeIntoSession(target.slug, mention);
+    await opts.pasteIntoSession(target.slug, mention);
   } catch (e) {
     return { kind: "failed", error: String(e) };
   }

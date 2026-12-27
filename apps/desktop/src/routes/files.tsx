@@ -204,8 +204,8 @@ export function FilesView() {
           activeSlug,
           sessions,
           slept: layout?.slept ?? [],
-          typeIntoSession: async (slug, text) => {
-            if (tauri) await api.typeIntoSession(slug, text);
+          pasteIntoSession: async (slug, text) => {
+            if (tauri) await api.pasteIntoSession(slug, `${text} `);
           },
           copyToClipboard: async (text) => {
             await navigator.clipboard?.writeText(text);
