@@ -755,6 +755,8 @@ fn open_tab(app: &AppHandle, new: NewTab, url: Url, made: Made) -> Result<String
             }
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
+    #[cfg(target_os = "linux")]
+    crate::linux_webview::attach_child(&window, &child);
     #[cfg(target_os = "macos")]
     {
         mac::watch_windows(app, &child, &tab_id);

@@ -62,6 +62,7 @@ mod shells;
 pub mod hooks;
 pub mod layout;
 pub mod lenses;
+pub mod linux_webview;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
@@ -4657,6 +4658,8 @@ pub fn run() {
                 }
             }
             if let Some(w) = crate::main_window(app) {
+                #[cfg(target_os = "linux")]
+                linux_webview::prepare_window(&w);
                 if env::is_dev() {
                     let _ = w.set_title(env::DEV_PRODUCT_NAME);
                 }

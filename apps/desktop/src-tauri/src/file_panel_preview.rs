@@ -119,14 +119,18 @@ pub fn open(
             return view.navigate(url);
         }
         let owner = label.clone();
-        window
+        let child = window
             .add_child(
                 WebviewBuilder::new(label, WebviewUrl::External(url))
                     .on_navigation(move |url| permits(&owner, url)),
                 crate::preview::OUT_OF_SIGHT,
                 crate::preview::FIRST_SIZE,
-            )
-            .map(|_| ())
+            )?;
+        #[cfg(target_os = "linux")]
+        crate::linux_webview::attach_child(window, &child);
+        #[cfg(not(target_os = "linux"))]
+        let _ = child;
+        Ok(())
     })();
     match &result {
         Ok(()) => stand(window),

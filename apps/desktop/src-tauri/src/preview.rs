@@ -347,12 +347,20 @@ pub struct Bounds {
 
 impl Bounds {
     /// Moves a native page there and shows it.
-    pub fn show<R: tauri::Runtime>(self, view: &tauri::Webview<R>) {
-        let _ = view.set_bounds(tauri::Rect {
-            position: LogicalPosition::new(self.x, self.y).into(),
-            size: LogicalSize::new(self.width, self.height).into(),
-        });
-        let _ = view.show();
+    pub fn show(self, view: &tauri::Webview) {
+        #[cfg(target_os = "linux")]
+        {
+            crate::linux_webview::show(view, self);
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = view.set_bounds(tauri::Rect {
+                position: LogicalPosition::new(self.x, self.y).into(),
+                size: LogicalSize::new(self.width, self.height).into(),
+            });
+            let _ = view.show();
+        }
     }
 }
 
@@ -401,9 +409,13 @@ pub fn open(app: &AppHandle, link: &str) -> Result<String, String> {
                 let _ = handle.emit_to("main", "preview-url", display(payload.url()));
             }
         });
-    window
+    let child = window
         .add_child(builder, OUT_OF_SIGHT, FIRST_SIZE)
         .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    crate::linux_webview::attach_child(&window, &child);
+    #[cfg(not(target_os = "linux"))]
+    let _ = child;
     // The first page may load without a navigation check.
     *NAV.lock().unwrap() = (None, local);
     set_visible(app, true);
