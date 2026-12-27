@@ -311,6 +311,7 @@ export class Component extends DCLogic {
         action: this.tr(chat.on ? 'Wyłącz' : 'Włącz'),
         toggle: () => saveChat({ chatUi: !chat.on }),
         toggleCards: () => saveChat({ chatCards: !chat.cards }),
+        togglePictures: () => saveChat({ pictures: !chat.pictures }),
         toggleMatch: () => saveChat({ chatMatchTerminal: !chat.matchTerminal }),
         contrastChange: e => {
           const value = normalizeChatContrast(Number(e.currentTarget.value));
@@ -318,6 +319,7 @@ export class Component extends DCLogic {
           return saveChat({ chatContrast: value });
         },
       },
+      picturesPerChat: numberField('picturesPerChat', 1, 50, false, layout.picturesPerChat ?? 5, n => saveChat({ picturesPerChat: n })),
       // --- Dropdown ---
       s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },

@@ -4,6 +4,7 @@ import { isConsent, isQuestionTool, parseQuestions, passText, takesConsents, typ
 import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, subagentCards, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import { isLimitErrorMessage, type Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
+import { pictureStep } from "@/lib/madePicture";
 import type { QueuedMessage } from "@/lib/messageQueue";
 import { threadEffort, threadModel } from "@/lib/tileChat";
 
@@ -50,6 +51,14 @@ function addAnswer(out: PhoneTurn, turn: AgentTurn, tr: Tr) {
     const sent = sentMessage(b);
     if (sent) {
       out.blocks.push({ kind: "peer", sent: true, who: sent.who, text: sent.text });
+      continue;
+    }
+    const picture = pictureStep(b);
+    if (picture) {
+      const { shape, made, failed } = picture;
+      const drawing = b.status === "running" && turn.running;
+      for (const { id, name, from, left } of made) out.blocks.push({ kind: "picture", state: "made", shape, id, name, from, ...(left !== null && { left }) });
+      if (!made.length) out.blocks.push(drawing ? { kind: "picture", state: "drawing", shape } : { kind: "picture", state: "failed", shape, text: failed || tr("Przerwano rysowanie obrazka.") });
       continue;
     }
     const { kind, verb, target } = describeTool(b.name, b.input, tr);

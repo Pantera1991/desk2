@@ -44,6 +44,19 @@ describe("native Options controls", () => {
     // Set by hand in the file: shown as it is, not as something else.
     expect(options({ delegatedEffort: "max" }).inst.renderVals().delegatedEfforts.map((e: any) => e.id)).toContain("max");
   });
+  it("lets the owner turn pictures off and say how many one conversation may have", async () => {
+    const { inst, patchLayout } = options();
+    expect(inst.renderVals().chat.pictures).toBe(true);
+    expect(inst.renderVals().picturesPerChat).toMatchObject({ value: 5, atMin: false, atMax: false });
+    await inst.renderVals().picturesPerChat.up();
+    expect(patchLayout).toHaveBeenLastCalledWith({ picturesPerChat: 6 });
+    inst.renderVals().picturesPerChat.type({ target: { value: "900" } });
+    await inst.renderVals().picturesPerChat.finish();
+    expect(patchLayout).toHaveBeenLastCalledWith({ picturesPerChat: 50 });
+    await inst.renderVals().chat.togglePictures();
+    expect(patchLayout).toHaveBeenLastCalledWith({ pictures: false });
+    expect(options({ pictures: false }).inst.renderVals().chat.pictures).toBe(false);
+  });
   it("lets a Manager with YOLO look after its sessions until the owner turns it off", async () => {
     const { inst, patchLayout } = options();
     expect(inst.renderVals().managerYolo).toBe(true);

@@ -460,6 +460,8 @@ const FALLBACK_LAYOUT: Layout = {
   launchModes: { claude: "chat" },
   chatMatchTerminal: false,
   chatCards: true,
+  pictures: true,
+  picturesPerChat: 5,
   chatContrast: 100,
   columns: 3,
   permDefault: "ask",
@@ -2074,6 +2076,12 @@ export const api = {
 
   // --- artifacts (artifacts/) ---
   artifactList: async (): Promise<Artifact[]> => (isTauriRuntime() ? invoke<Artifact[]>("artifact_list") : artifactFixture.list()),
+  /** A picture among the artifacts, no wider than `width`, as an address of an image. */
+  pictureView: async (id: string, version: number, width: number): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("picture_view", { id, version, width }) : artifactFixture.picture(id),
+  /** Copies it into the folder `root` and answers with its place there. It never replaces a file. */
+  pictureSave: async (id: string, version: number, root: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("picture_save", { id, version, root }) : "obrazki/obrazek.png",
   /** What the owner thinks of the version they saw; null takes it back. Refused when there is a newer one. */
   artifactDecide: async (id: string, version: number, verdict: ArtifactVerdict | null, note: string): Promise<Artifact> =>
     isTauriRuntime() ? invoke<Artifact>("artifact_decide", { id, version, verdict, note }) : artifactFixture.decide(id, verdict, note),
