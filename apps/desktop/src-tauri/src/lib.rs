@@ -842,8 +842,7 @@ impl remote::Bridge for AppBridge {
     fn call_audio_codex_stt_ready(&self) -> bool {
         #[cfg(feature = "voice")]
         {
-            return self.call_voice_decision().effective
-                == remote_audio_codex::CALL_VOICE_CODEX_STT
+            return self.call_voice_decision().permits_codex_stt()
                 && self.call_codex_program().is_some()
                 && self
                     .app

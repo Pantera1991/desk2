@@ -269,6 +269,12 @@ pub struct CallVoiceStatus {
     pub codex_ready: bool,
 }
 
+impl CallVoiceStatus {
+    pub(crate) fn permits_codex_stt(&self) -> bool {
+        matches!(self.effective.as_str(), CALL_VOICE_CODEX | CALL_VOICE_CODEX_STT)
+    }
+}
+
 /// Pure decision function combining user choice (`auto` | `codex` | `local`), remembered OpenAI
 /// consent (`""` | `allow` | `deny`), and the Codex capability probe.
 ///
@@ -2954,6 +2960,7 @@ mod tests {
         let d = decide_call_voice("auto", "allow", &ready);
         assert_eq!(d.effective, "codex");
         assert_eq!(d.reason, "codex_active");
+        assert!(d.permits_codex_stt(), "STT remains available after WebRTC failure");
         assert!(!d.needs_consent);
 
         // Auto + consent denied -> stays local, does not re-ask.
@@ -4587,7 +4594,7 @@ stop_evt.set()
                 vec![("CODEX_HOME".into(), self.codex_home.to_string_lossy().into())]
             }
             fn call_audio_ready(&self) -> Option<&'static str> { Some(CALL_VOICE_CODEX) }
-            fn call_audio_codex_stt_ready(&self) -> bool { true }
+            fn call_audio_codex_stt_ready(&self) -> bool { self.call_voice_decision().permits_codex_stt() }
             fn call_audio_local_ready(&self) -> bool { true }
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
                 Ok(StartedCall { call_id: "call-cascade-4".into(), project: None, greeting: None })
