@@ -211,14 +211,16 @@ pub enum Action {
     Upload { id: String, name: String, offset: u64, data: String },
     /// The owner's list (`inbox.rs`), after `act` when there is one.
     Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
-    /// Frontend screen check state for a known project (no steps or file paths), or ordered
-    /// event batches since `after_seq` for the phone watching this project.
+    /// Frontend screen check state for a known project (no steps, file paths, or server logs),
+    /// or ordered event batches since `after_seq` for the phone watching this project.
     FrontState {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after_seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epoch: Option<String>,
     },
     /// Small view screenshot (by validated `name`) or cropped problem image (by `problem_id`).
     FrontShot {

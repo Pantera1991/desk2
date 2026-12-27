@@ -2290,7 +2290,7 @@ fn send_message<R: tauri::Runtime>(
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
-    crate::front::on_human_chat_message(handle, chat_id);
+    crate::front::on_human_chat_message(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
     Chat::send(&shared, text, attachments)
@@ -2309,7 +2309,7 @@ pub fn chat_steer(
     unlocked(&lock)?;
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
-    crate::front::on_human_chat_message(&handle, &chat_id);
+    crate::front::on_human_chat_message(&handle, &chat_id, &text);
     Chat::steer(&shared, id, text, attachments)
 }
 
@@ -2369,6 +2369,7 @@ pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: Stat
 pub fn chat_close(handle: AppHandle, chats: State<Chats>, chat_id: String) {
     // Pause first: the closing turn's end must not start another round.
     crate::persistent_tools::chat_closed(&handle, &chat_id);
+    crate::front::on_session_closed(&handle, &chat_id);
     let app = handle.state::<crate::App>();
     let mut owners = app.owners();
     if let Some(slug) = chat_id.strip_prefix("tile:") {

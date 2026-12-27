@@ -1722,6 +1722,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
         persistent_tools::chat_closed(handle, &id);
     }
+    front::on_session_closed(handle, &slug);
     let mut owners = app.owners();
     // The chat has an agent of its own beside the terminal. The window closes it too, but only one it knows of.
     let ended = chats.close_tile(&slug);

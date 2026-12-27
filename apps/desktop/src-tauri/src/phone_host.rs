@@ -141,14 +141,20 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
             Ok(json!({ "path": phone::upload(&uploads(), &id, &name, offset, &data)? }))
         }
-        Action::FrontState { path, dir, after_seq } => {
+        Action::FrontState { path, dir, after_seq, epoch } => {
             let real = phone::allowed_path(&path, &folders(app), &env::home())?;
             let front = app
                 .try_state::<crate::front::AppFront>()
                 .ok_or("Front check engine is unavailable")?;
             if let Some(seq) = after_seq {
-                let events = front.0.phone_events_since(node, &real, dir.as_deref(), seq);
-                Ok(json!({ "events": events }))
+                let page = front.0.phone_events_since(
+                    node,
+                    &real,
+                    dir.as_deref(),
+                    seq,
+                    epoch.as_deref(),
+                );
+                serde_json::to_value(page).map_err(|e| e.to_string())
             } else {
                 let state = front.0.phone_state(node, &real, dir.as_deref());
                 serde_json::to_value(state).map_err(|e| e.to_string())
