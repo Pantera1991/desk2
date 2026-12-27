@@ -1638,6 +1638,69 @@ fn send_phone_event(out_tx: &mpsc::Sender<(u8, Vec<u8>)>, mut value: Value) {
     let _ = out_tx.try_send((TAG_EVENT, value.to_string().into_bytes()));
 }
 
+/// The stream loop owns the turn. A reply is final only after every addition
+/// already heard has been accounted for, even when interrupt wakes call_say first.
+enum HandoffEvent {
+    Reply(Result<String, String>),
+    Added(crate::remote::Added, String),
+}
+
+#[derive(Default)]
+struct LiveTurn {
+    request: String,
+    adding: bool,
+    waiting: Vec<String>,
+    restart: bool,
+    reply: Option<Result<String, String>>,
+}
+
+impl LiveTurn {
+    fn add(&mut self, words: &str, core: Arc<Core>, id: String, seq: u64,
+        cancel: Arc<AtomicBool>, tx: mpsc::UnboundedSender<(u64, HandoffEvent)>) {
+        if self.adding || !self.waiting.is_empty() || self.reply.is_some() {
+            self.waiting.push(words.to_owned());
+            return;
+        }
+        self.adding = true;
+        let words = words.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if !cancel.load(Ordering::Acquire) {
+                let how = core.call_add(&id, &words).unwrap_or(crate::remote::Added::Later);
+                let _ = tx.send((seq, HandoffEvent::Added(how, words)));
+            }
+        });
+    }
+
+    fn receive(&mut self, event: HandoffEvent) {
+        use crate::remote::Added;
+        match event {
+            HandoffEvent::Reply(reply) => self.reply = Some(reply),
+            HandoffEvent::Added(how, words) => {
+                self.adding = false;
+                if how == Added::Taken {
+                    self.request.push('\n');
+                    self.request.push_str(&words);
+                } else {
+                    self.restart = how == Added::Restart;
+                    self.waiting.insert(0, words);
+                }
+            }
+        }
+    }
+
+    fn follow_up(&mut self, interrupted: bool) -> Option<String> {
+        if self.waiting.is_empty() { return None; }
+        let words = std::mem::take(&mut self.waiting).join("\n");
+        self.request.push('\n');
+        self.request.push_str(&words);
+        Some(if std::mem::take(&mut self.restart) && interrupted {
+            self.request.clone()
+        } else {
+            crate::remote::added_words(&words)
+        })
+    }
+}
+
 /// Spawns Desk's real call agent (`call_say`) on a blocking thread for a validated human handoff,
 /// polling `call_progress` for activity updates and returning `(handoff_seq, result)` on `done_tx`.
 /// Respects both stream disconnect (`stream_cancelled` / `audio_stream_allowed_for`) and explicit
@@ -1651,11 +1714,10 @@ fn spawn_handoff_agent(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     handoff_cancel: Arc<AtomicBool>,
-    queued_additions: Arc<std::sync::Mutex<Vec<String>>>,
     handoff_seq: u64,
     request: String,
     out_tx: mpsc::Sender<(u8, Vec<u8>)>,
-    done_tx: mpsc::UnboundedSender<(u64, Result<String, String>)>,
+    done_tx: mpsc::UnboundedSender<(u64, HandoffEvent)>,
 ) {
     tokio::task::spawn_blocking(move || {
         let alive = || {
@@ -1709,19 +1771,7 @@ fn spawn_handoff_agent(
                 Err(e) if (e == "timeout" || e == "collecting") && alive() => {
                     ask = String::new();
                 }
-                other => {
-                    // If the user added words while the agent worked (and the agent restarted or queued them),
-                    // run one follow-up with the additions before returning the combined reply.
-                    let extra: Vec<String> = {
-                        let mut q = queued_additions.lock().unwrap();
-                        std::mem::take(&mut *q)
-                    };
-                    if !extra.is_empty() && alive() {
-                        ask = crate::remote::added_words(&extra.join("\n"));
-                        continue;
-                    }
-                    break other;
-                }
+                other => break other,
             }
         };
         done.store(true, Ordering::Release);
@@ -1730,7 +1780,7 @@ fn spawn_handoff_agent(
         if !alive() {
             return;
         }
-        let _ = done_tx.send((handoff_seq, reply));
+        let _ = done_tx.send((handoff_seq, HandoffEvent::Reply(reply)));
     });
 }
 
@@ -2381,10 +2431,10 @@ where
     }
 
     let (handoff_done_tx, mut handoff_done_rx) =
-        mpsc::unbounded_channel::<(u64, Result<String, String>)>();
+        mpsc::unbounded_channel::<(u64, HandoffEvent)>();
     let mut handled_handoffs: HashSet<String> = HashSet::new();
     let mut human_gate = HumanTurnGate::default();
-    let mut active_handoff: Option<(u64, Arc<AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>)> = None;
+    let mut active_handoff: Option<(u64, Arc<AtomicBool>, LiveTurn)> = None;
     let mut next_handoff_seq: u64 = 1;
     let mut user_interim = String::new();
     let mut last_user_final = String::new();
@@ -2441,40 +2491,28 @@ where
             let trimmed = $spoken.trim();
             if !trimmed.is_empty()
                 && !is_stop_command(trimmed)
-                && let Some((_, cancel, queued)) = active_handoff.as_ref()
+                && let Some((seq, cancel, turn)) = active_handoff.as_mut()
                 && !cancel.load(Ordering::Acquire)
             {
-                let c = core.clone();
-                let cid = call_id.to_string();
-                let words = trimmed.to_string();
-                let q = queued.clone();
-                tokio::task::spawn_blocking(move || {
-                    match c.call_add(&cid, &words) {
-                        Ok(crate::remote::Added::Taken) => {}
-                        Ok(crate::remote::Added::Restart)
-                        | Ok(crate::remote::Added::Later)
-                        | Err(_) => {
-                            q.lock().unwrap().push(words);
-                        }
-                    }
-                });
+                turn.add(trimmed, core.clone(), call_id.into(), *seq, cancel.clone(), handoff_done_tx.clone());
+                // Its transcript already went to this turn. A second handoff for it is a duplicate.
+                human_gate.accept_handoff(trimmed);
             }
         };
     }
 
     macro_rules! dispatch_validated_handoff {
         ($dedup_key:expr, $proposed:expr) => {
-            if let Some(human_task) = human_gate.accept_handoff(&$proposed)
+            if active_handoff.is_none()
+                && !handled_handoffs.contains(&$dedup_key)
+                && let Some(human_task) = human_gate.accept_handoff(&$proposed)
                 && handled_handoffs.insert($dedup_key)
             {
-                if let Some((_, prev_cancel, _)) = active_handoff.take() {
-                    prev_cancel.store(true, Ordering::Release);
-                }
                 let seq = next_handoff_seq;
                 next_handoff_seq = next_handoff_seq.wrapping_add(1);
                 let handoff_cancel = Arc::new(AtomicBool::new(false));
-                let queued_additions = Arc::new(std::sync::Mutex::new(Vec::new()));
-                active_handoff = Some((seq, handoff_cancel.clone(), queued_additions.clone()));
+                let turn = LiveTurn { request: human_task.clone(), ..Default::default() };
+                active_handoff = Some((seq, handoff_cancel.clone(), turn));
                 let summary = summarize_handoff_for_announcement(&human_task);
                 send_phone_event(
                     &out_tx,
@@ -2499,7 +2537,6 @@ where
                     stream_id,
                     stream_cancelled.clone(),
                     handoff_cancel,
-                    queued_additions,
                     seq,
                     human_task,
                     out_tx.clone(),
@@ -2694,11 +2731,15 @@ where
                 }
             }
             maybe_handoff = handoff_done_rx.recv() => {
-                if let Some((seq, reply)) = maybe_handoff {
-                    let is_active = active_handoff
-                        .as_ref()
-                        .is_some_and(|(cur_seq, cancel, _)| *cur_seq == seq && !cancel.load(Ordering::Acquire));
-                    if !is_active {
+                if let Some((seq, event)) = maybe_handoff {
+                    let Some((current, cancel, turn)) = active_handoff.as_mut() else { continue };
+                    if seq != *current || cancel.load(Ordering::Acquire) { continue; }
+                    turn.receive(event);
+                    if turn.adding { continue; }
+                    let Some(reply) = turn.reply.take() else { continue };
+                    if let Some(ask) = turn.follow_up(reply.is_err()) {
+                        spawn_handoff_agent(core.clone(), peer.into(), call_id.into(), epoch, stream_id,
+                            stream_cancelled.clone(), cancel.clone(), seq, ask, out_tx.clone(), handoff_done_tx.clone());
                         continue;
                     }
                     active_handoff = None;
@@ -5078,12 +5119,25 @@ stop_evt.set()
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_mid_work_add_words_and_tag_words_compat() {
+        check_addition(crate::remote::Added::Taken).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn live_restart_includes_the_original_request_and_the_addition_once() {
+        check_addition(crate::remote::Added::Restart).await;
+    }
+
+    #[cfg(unix)]
+    async fn check_addition(how: crate::remote::Added) {
         use crate::remote::{Added, Bridge, StartedCall};
 
         struct AddWordsCodexBridge {
             bin: PathBuf,
             codex_home: PathBuf,
             added: std::sync::Mutex<Vec<String>>,
+            asked: std::sync::Mutex<Vec<String>>,
+            how: Added,
             release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
         }
         impl Bridge for AddWordsCodexBridge {
@@ -5107,13 +5161,17 @@ stop_evt.set()
                 let (lock, cv) = &*self.release;
                 *lock.lock().unwrap() = true;
                 cv.notify_all();
-                Ok(Added::Taken)
+                Ok(self.how)
             }
-            fn call_say(&self, _: &str, _: &str) -> Result<String, String> {
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
+                self.asked.lock().unwrap().push(text.to_owned());
                 let (lock, cv) = &*self.release;
                 let mut done = lock.lock().unwrap();
                 while !*done {
                     done = cv.wait(done).unwrap();
+                }
+                if self.how == Added::Restart && self.asked.lock().unwrap().len() == 1 {
+                    return Err("interrupted".into());
                 }
                 Ok("Zrobione z dopowiedzianym detalem.".into())
             }
@@ -5127,6 +5185,8 @@ stop_evt.set()
             bin: harness.bin.clone(),
             codex_home: harness.codex_home.clone(),
             added: std::sync::Mutex::new(Vec::new()),
+            asked: Default::default(),
+            how,
             release: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
         });
         let dir = tempfile::tempdir().unwrap();
@@ -5215,6 +5275,11 @@ stop_evt.set()
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert!(got_reply, "expected combined reply after mid-work addition");
+        if how == Added::Restart {
+            let asked = bridge.asked.lock().unwrap();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(asked[1], format!("{}\n{}", asked[0], bridge.added.lock().unwrap()[0]));
+        }
 
         let _ = cw.shutdown().await;
         drop((cr, cw));
