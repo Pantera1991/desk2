@@ -5514,6 +5514,11 @@ pub fn run() {
             chat_mcp::temp_chat_list,
             chat_mcp::handoff_for_session_cmd,
         ])
+        .on_webview_event(|page, event| {
+            if let ("main", tauri::WebviewEvent::DragDrop(event)) = (page.label(), event) {
+                drag::note(&env::support_dir(), event);
+            }
+        })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 file_panel_preview::forget(window);
