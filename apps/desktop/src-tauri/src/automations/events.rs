@@ -7,7 +7,7 @@ use super::{Automations, Bot, CommandOutput, Trigger, now_ms, resolve_executable
 use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,8 +119,8 @@ async fn follow(engine: Arc<Automations>, source: Source, report: Report) {
     let seen_at = source.file(&engine).unwrap_or_default();
     match source {
         Source::Files { bot, folder } => folder::watch(engine, bot, folder, seen_at, report).await,
-        Source::Pushes(project) => poll(engine, project, PUSH_INTERVAL, "git", pushes, seen_at, report).await,
-        Source::Pulls(project) => poll(engine, project, PR_INTERVAL, "github", pulls, seen_at, report).await,
+        Source::Pushes(project) => poll(engine, project, PUSH_INTERVAL, "git", pushes, rollback_pushes, seen_at, report).await,
+        Source::Pulls(project) => poll(engine, project, PR_INTERVAL, "github", pulls, rollback_pulls, seen_at, report).await,
         Source::Webhooks => loop {
             if let Err(e) = webhook::serve(&engine, &report).await {
                 report(e);
@@ -171,23 +171,31 @@ impl Event {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Fired {
+    pub matched: bool,
+    pub refused: BTreeSet<String>,
+}
+
 impl Automations {
-    /// False when no bot is there for it.
-    pub(super) fn fire_event(&self, event: &Event) -> Result<bool, String> {
-        let mut matched = false;
+    pub(super) fn fire_event(&self, event: &Event) -> Result<Fired, String> {
+        let mut fired = Fired::default();
         for bot in self.list() {
             let new = event.of(&bot);
             if new.is_empty() {
                 continue;
             }
             match self.happened(&bot.id, new, now_ms()) {
-                Ok(_) => matched = true,
+                Ok(refused) => {
+                    fired.matched = true;
+                    fired.refused.extend(refused);
+                }
                 // Deleted just now.
                 Err(e) if e == "no such bot" => {}
                 Err(e) => return Err(e),
             }
         }
-        Ok(matched)
+        Ok(fired)
     }
 
     /// Every source looks now, also one that waits after an error.
@@ -224,12 +232,35 @@ pub(super) fn matches_path(pattern: &Pattern, path: &str) -> bool {
 
 type PollResult = Result<Option<Event>, String>;
 
+fn poll_once<T: Clone + PartialEq + serde::Serialize>(
+    engine: &Automations,
+    project: &str,
+    before: &Option<T>,
+    check: impl FnOnce(&str, &mut Option<T>) -> PollResult,
+    rollback: impl FnOnce(&Option<T>, &mut Option<T>, &Event, &BTreeSet<String>),
+    seen_at: &Path,
+) -> Result<Option<T>, String> {
+    let mut next = before.clone();
+    // First to the bots and then to the picture: what falls between the two comes again and is known by its key.
+    if let Some(event) = check(project, &mut next)? {
+        let fired = engine.fire_event(&event)?;
+        if !fired.refused.is_empty() {
+            rollback(before, &mut next, &event, &fired.refused);
+        }
+    }
+    if next != *before {
+        save_private(seen_at, serde_json::to_string(&next).map_err(|e| e.to_string())?.as_bytes())?;
+    }
+    Ok(next)
+}
+
 async fn poll<T: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOwned + Send + 'static>(
     engine: Arc<Automations>,
     project: String,
     interval: Duration,
     kind: &'static str,
     check: fn(&str, &mut Option<T>) -> PollResult,
+    rollback: fn(&Option<T>, &mut Option<T>, &Event, &BTreeSet<String>),
     seen_at: PathBuf,
     report: Report,
 ) {
@@ -238,18 +269,8 @@ async fn poll<T: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOw
     let mut failed = 0;
     loop {
         let (at, dir, file, before) = (engine.clone(), project.clone(), seen_at.clone(), previous.clone());
-        let looked = tokio::task::spawn_blocking(move || -> Result<Option<T>, String> {
-            let mut next = before.clone();
-            // First to the bots and then to the picture: what falls between the two comes again and is known by its key.
-            if let Some(event) = check(&dir, &mut next)? {
-                at.fire_event(&event)?;
-            }
-            if next != before {
-                save_private(&file, serde_json::to_string(&next).map_err(|e| e.to_string())?.as_bytes())?;
-            }
-            Ok(next)
-        })
-        .await;
+        let looked = tokio::task::spawn_blocking(move || poll_once(&at, &dir, &before, check, rollback, &file))
+            .await;
         let bots: Vec<String> = engine.list().iter()
             .filter(|b| !b.spec.paused && sources_of(b).any(|s| matches!((&s, kind), (Source::Pushes(p), "git") | (Source::Pulls(p), "github") if *p == project)))
             .map(|b| b.id.clone())
@@ -367,6 +388,34 @@ fn pushes(project: &str, previous: &mut Option<BTreeMap<String, String>>) -> Pol
     }))
 }
 
+fn rollback_pushes(
+    before: &Option<BTreeMap<String, String>>,
+    next: &mut Option<BTreeMap<String, String>>,
+    _event: &Event,
+    refused: &BTreeSet<String>,
+) {
+    let Some(next_refs) = next.as_mut() else { return };
+    let revert: Vec<String> = next_refs
+        .iter()
+        .filter_map(|(refname, oid)| {
+            let (_, branch) = refname.strip_prefix("refs/remotes/")?.split_once('/')?;
+            refused
+                .contains(&format!("push|{branch}|{oid}"))
+                .then(|| refname.clone())
+        })
+        .collect();
+    for refname in revert {
+        match before.as_ref().and_then(|old| old.get(&refname)) {
+            Some(old_oid) => {
+                next_refs.insert(refname, old_oid.clone());
+            }
+            None => {
+                next_refs.remove(&refname);
+            }
+        }
+    }
+}
+
 fn pulls(project: &str, previous: &mut Option<BTreeSet<u64>>) -> PollResult {
     let json = output(
         project,
@@ -398,6 +447,23 @@ fn new_pulls(project: &str, previous: &mut Option<BTreeSet<u64>>, json: &str) ->
         project: project.into(),
         numbers,
     }))
+}
+
+fn rollback_pulls(
+    before: &Option<BTreeSet<u64>>,
+    next: &mut Option<BTreeSet<u64>>,
+    event: &Event,
+    refused: &BTreeSet<String>,
+) {
+    let Event::Pulls { project, numbers } = event else { return };
+    let Some(next_prs) = next.as_mut() else { return };
+    for n in numbers {
+        if refused.contains(&format!("pull|{project}|{n}"))
+            && !before.as_ref().is_some_and(|old| old.contains(n))
+        {
+            next_prs.remove(n);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -575,7 +641,7 @@ mod tests {
         let event = pushes(path, &mut refs).unwrap().unwrap();
         let any = Bot { spec: bot(path, Trigger::GitPush { branch: None }), ..target.clone() };
         assert_eq!(event.of(&any).len(), 1);
-        assert!(engine.fire_event(&event).unwrap());
+        assert!(engine.fire_event(&event).unwrap().matched);
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, target.id);
         assert_eq!(run.trigger, "git-push");
@@ -643,7 +709,7 @@ mod tests {
         );
         assert!(new_pulls(project, &mut prs, "unavailable").is_err());
         let next = r#"[{"number":32},{"number":31}]"#;
-        assert!(engine.fire_event(&new_pulls(project, &mut prs, next).unwrap().unwrap()).unwrap());
+        assert!(engine.fire_event(&new_pulls(project, &mut prs, next).unwrap().unwrap()).unwrap().matched);
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, target.id);
         assert_eq!(run.trigger, "git-pr");
@@ -819,5 +885,190 @@ mod tests {
         task.abort();
         let _ = task.await;
         drop(occupied);
+    }
+
+    #[tokio::test]
+    async fn full_queue_webhook_returns_503_with_retry_after() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpStream;
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().to_str().unwrap();
+        let (e, mut rx) = engine(tmp.path());
+        let a = e
+            .create(BotSpec {
+                daily_limit: Some(1),
+                ..bot(project, Trigger::Webhook { path: "busy/hook".into() })
+            })
+            .unwrap();
+        // Use up the daily limit so queued webhooks wait instead of immediately draining.
+        e.run_blocking(&a.id, "manual", false).unwrap();
+        let _ = result(&mut rx).await;
+        let fill: Vec<_> = (0..2_000)
+            .map(|i| Happening::new(format!("call-pre-{i}"), What::Call, "/busy/hook".into()))
+            .collect();
+        assert!(e.happened(&a.id, fill, now_ms()).unwrap().is_empty());
+        // Consume the daily limit notice if emitted.
+        let _ = timeout(Duration::from_millis(200), rx.recv()).await;
+
+        let serve_engine = e.clone();
+        let task = tokio::spawn(async move { webhook::serve(&serve_engine, &report()).await });
+        let info = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(info) = e.webhook(&a.id) {
+                    break info;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let port = url::Url::parse(&info.url).unwrap().port().unwrap();
+        let post_raw = || async {
+            let mut socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.unwrap();
+            socket
+                .write_all(
+                    format!(
+                        "POST /busy/hook HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+                        info.secret
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut reply = String::new();
+            socket.read_to_string(&mut reply).await.unwrap();
+            reply
+        };
+
+        let first = post_raw().await;
+        assert!(first.starts_with("HTTP/1.1 503 "), "expected 503 when queue is full, got: {first}");
+        assert!(first.to_ascii_lowercase().contains("\r\nretry-after:"), "expected Retry-After header, got: {first}");
+        let notice = result(&mut rx).await;
+        assert!(notice.id.starts_with("wake-full-"), "expected one wake-full notice, got: {notice:?}");
+
+        let second = post_raw().await;
+        assert!(second.starts_with("HTTP/1.1 503 "), "expected 503 on retry while full, got: {second}");
+        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err(), "must not send a second notice on every attempt");
+
+        // Once room frees up, the retried webhook succeeds with 202.
+        e.wake_now(&a.id, None).unwrap();
+        let _ = result(&mut rx).await;
+        let retried = post_raw().await;
+        assert!(retried.starts_with("HTTP/1.1 202 "), "expected 202 after room freed, got: {retried}");
+
+        task.abort();
+        let _ = task.await;
+    }
+
+    #[tokio::test]
+    async fn full_queue_git_push_keeps_refused_and_does_not_repeat_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let remote = root.join("remote.git");
+        let project = root.join("work");
+        fs::create_dir(&project).unwrap();
+        let path = project.to_str().unwrap();
+        git(root, &["init", "-q", "--bare", "remote.git"]);
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&project, &["commit", "--allow-empty", "-qm", "init"]);
+        git(&project, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+
+        let (e, mut rx) = engine(&root.join("support"));
+        let target = e
+            .create(BotSpec {
+                daily_limit: Some(1),
+                ..bot(path, Trigger::GitPush { branch: None })
+            })
+            .unwrap();
+        e.run_blocking(&target.id, "manual", false).unwrap();
+        let _ = result(&mut rx).await;
+
+        let seen_at = root.join("pushes.json");
+        let mut prev: Option<BTreeMap<String, String>> = None;
+        prev = poll_once(&e, path, &prev, pushes, rollback_pushes, &seen_at).unwrap();
+        assert!(prev.as_ref().unwrap().contains_key("refs/remotes/origin/main"));
+
+        // Leave room for exactly 1 push.
+        let fill: Vec<_> = (0..1_999)
+            .map(|i| Happening::new(format!("push|pre|{i}"), What::Push, "pre".into()))
+            .collect();
+        assert!(e.happened(&target.id, fill, now_ms()).unwrap().is_empty());
+        let _ = timeout(Duration::from_millis(200), rx.recv()).await;
+
+        // Push two branches: `alpha` fits, `beta` does not.
+        git(&project, &["commit", "--allow-empty", "-qm", "alpha"]);
+        git(&project, &["push", "-q", "origin", "HEAD:refs/heads/alpha"]);
+        git(&project, &["commit", "--allow-empty", "-qm", "beta"]);
+        git(&project, &["push", "-q", "origin", "HEAD:refs/heads/beta"]);
+
+        prev = poll_once(&e, path, &prev, pushes, rollback_pushes, &seen_at).unwrap();
+        let saved: BTreeMap<String, String> = serde_json::from_str(&fs::read_to_string(&seen_at).unwrap()).unwrap();
+        assert!(saved.contains_key("refs/remotes/origin/alpha"), "accepted branch must advance");
+        assert!(!saved.contains_key("refs/remotes/origin/beta"), "refused branch must stay rolled back");
+        assert_eq!(e.wake_view(&target).unwrap().waiting, 2_000);
+        let notice = result(&mut rx).await;
+        assert!(notice.id.starts_with("wake-full-"));
+
+        // Polling again while full must not lose `beta` and must not repeat the notice.
+        prev = poll_once(&e, path, &prev, pushes, rollback_pushes, &seen_at).unwrap();
+        assert!(!prev.as_ref().unwrap().contains_key("refs/remotes/origin/beta"));
+        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err());
+
+        // Free room: next poll queues `beta`, does not repeat `alpha`, and advances `beta`.
+        e.wake_now(&target.id, None).unwrap();
+        let _ = result(&mut rx).await;
+        let waiting_before = e.wake_view(&target).unwrap().waiting;
+        prev = poll_once(&e, path, &prev, pushes, rollback_pushes, &seen_at).unwrap();
+        assert!(prev.as_ref().unwrap().contains_key("refs/remotes/origin/beta"));
+        assert_eq!(e.wake_view(&target).unwrap().waiting, waiting_before + 1, "only beta should arrive");
+    }
+
+    #[tokio::test]
+    async fn full_queue_pr_keeps_refused_and_does_not_repeat_accepted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().to_str().unwrap();
+        let (e, mut rx) = engine(tmp.path());
+        let target = e
+            .create(BotSpec {
+                daily_limit: Some(1),
+                ..bot(project, Trigger::GitPr)
+            })
+            .unwrap();
+        e.run_blocking(&target.id, "manual", false).unwrap();
+        let _ = result(&mut rx).await;
+
+        let seen_at = tmp.path().join("pulls.json");
+        let mut prev: Option<BTreeSet<u64>> = None;
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, r#"[{"number":31}]"#), rollback_pulls, &seen_at).unwrap();
+        assert_eq!(prev, Some(BTreeSet::from([31])));
+
+        // Leave room for exactly 1 PR.
+        let fill: Vec<_> = (1_000..2_999)
+            .map(|i| Happening::new(format!("pull|{project}|{i}"), What::Pull, i.to_string()))
+            .collect();
+        assert!(e.happened(&target.id, fill, now_ms()).unwrap().is_empty());
+        let _ = timeout(Duration::from_millis(200), rx.recv()).await;
+
+        let next_json = r#"[{"number":31},{"number":32},{"number":33}]"#;
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
+        assert_eq!(prev, Some(BTreeSet::from([31, 32])), "PR 32 accepted, PR 33 rolled back");
+        let saved: BTreeSet<u64> = serde_json::from_str(&fs::read_to_string(&seen_at).unwrap()).unwrap();
+        assert_eq!(saved, BTreeSet::from([31, 32]));
+        let notice = result(&mut rx).await;
+        assert!(notice.id.starts_with("wake-full-"));
+
+        // Polling again while full keeps PR 33 rolled back and does not repeat the notice.
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
+        assert_eq!(prev, Some(BTreeSet::from([31, 32])));
+        assert!(timeout(Duration::from_millis(150), rx.recv()).await.is_err());
+
+        // Free room: next poll queues only PR 33, never PR 32 again.
+        e.wake_now(&target.id, None).unwrap();
+        let _ = result(&mut rx).await;
+        let waiting_before = e.wake_view(&target).unwrap().waiting;
+        prev = poll_once(&e, project, &prev, |p, s| new_pulls(p, s, next_json), rollback_pulls, &seen_at).unwrap();
+        assert_eq!(prev, Some(BTreeSet::from([31, 32, 33])));
+        assert_eq!(e.wake_view(&target).unwrap().waiting, waiting_before + 1);
     }
 }

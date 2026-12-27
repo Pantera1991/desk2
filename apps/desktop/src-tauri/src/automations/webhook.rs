@@ -129,6 +129,19 @@ async fn bind_listener(saved_port: u16) -> Result<TcpListener, String> {
     }
 }
 
+struct HttpReply {
+    status: &'static str,
+    retry_after: Option<u32>,
+}
+
+const RETRY_AFTER_SECS: u32 = 60;
+
+impl HttpReply {
+    fn status(status: &'static str) -> Self {
+        Self { status, retry_after: None }
+    }
+}
+
 pub(super) async fn serve(engine: &Arc<Automations>, report: &Report) -> Result<(), String> {
     let saved_port = engine
         .store
@@ -155,11 +168,17 @@ pub(super) async fn serve(engine: &Arc<Automations>, report: &Report) -> Result<
         tokio::spawn(async move {
             let _permit = permit;
             let _ = tokio::time::timeout(REQUEST_TIMEOUT, async {
-                let status = request(&mut stream, &engine, &report)
+                let reply = request(&mut stream, &engine, &report)
                     .await
-                    .unwrap_or("400 Bad Request");
-                let response =
-                    format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                    .unwrap_or_else(|| HttpReply::status("400 Bad Request"));
+                let retry = reply
+                    .retry_after
+                    .map(|secs| format!("Retry-After: {secs}\r\n"))
+                    .unwrap_or_default();
+                let response = format!(
+                    "HTTP/1.1 {}\r\n{retry}Connection: close\r\nContent-Length: 0\r\n\r\n",
+                    reply.status
+                );
                 let _ = stream.write_all(response.as_bytes()).await;
             })
             .await;
@@ -173,14 +192,14 @@ async fn request(
     stream: &mut TcpStream,
     engine: &Arc<Automations>,
     report: &Report,
-) -> Option<&'static str> {
+) -> Option<HttpReply> {
     let mut buf = [0; 8192];
     let mut used = 0;
     let (event, remaining) = loop {
         let n = match tokio::time::timeout(READ_TIMEOUT, stream.read(&mut buf[used..])).await {
             Ok(Ok(n)) => n,
             Ok(Err(_)) => return None,
-            Err(_) => return Some("408 Request Timeout"),
+            Err(_) => return Some(HttpReply::status("408 Request Timeout")),
         };
         if n == 0 {
             return None;
@@ -192,7 +211,7 @@ async fn request(
             continue;
         };
         if req.method != Some("POST") {
-            return Some("405 Method Not Allowed");
+            return Some(HttpReply::status("405 Method Not Allowed"));
         }
         let mut authorization = None;
         let mut saw_authorization = false;
@@ -214,11 +233,11 @@ async fn request(
             }
         }
         let Some(event) = engine.authenticate(req.path?, authorization.unwrap_or_default()) else {
-            return Some("401 Unauthorized");
+            return Some(HttpReply::status("401 Unauthorized"));
         };
         let len = length.unwrap_or_default();
         if len > 65536 {
-            return Some("413 Payload Too Large");
+            return Some(HttpReply::status("413 Payload Too Large"));
         }
         break (event, len.checked_sub(used - end)?);
     };
@@ -229,7 +248,7 @@ async fn request(
         let n = match tokio::time::timeout(READ_TIMEOUT, body.read(&mut chunk)).await {
             Ok(Ok(n)) => n,
             Ok(Err(_)) => return None,
-            Err(_) => return Some("408 Request Timeout"),
+            Err(_) => return Some(HttpReply::status("408 Request Timeout")),
         };
         if n == 0 {
             return None;
@@ -237,11 +256,18 @@ async fn request(
         received += n as u64;
     }
     Some(match engine.fire_event(&event) {
-        Ok(true) => "202 Accepted",
-        Ok(false) => "404 Not Found",
+        Ok(fired) if !fired.refused.is_empty() => HttpReply {
+            status: "503 Service Unavailable",
+            retry_after: Some(RETRY_AFTER_SECS),
+        },
+        Ok(fired) if fired.matched => HttpReply::status("202 Accepted"),
+        Ok(_) => HttpReply::status("404 Not Found"),
         Err(e) => {
             report(e);
-            "503 Service Unavailable"
+            HttpReply {
+                status: "503 Service Unavailable",
+                retry_after: Some(RETRY_AFTER_SECS),
+            }
         }
     })
 }

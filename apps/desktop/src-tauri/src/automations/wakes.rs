@@ -5,7 +5,7 @@
 //! restart neither loses a thing nor gives it to the bot twice. A run that was cut short is not repeated by itself: the
 //! owner has a button for that.
 
-use super::{Automations, Bot, Run, RunStatus, Store, Trigger, events, folder, local, local_day_key, now_ms};
+use super::{Automations, Bot, Run, RunStatus, Store, Trigger, events, folder, local, local_day_key, now_ms, webhook};
 use chrono::{Duration as Span, Local, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +93,9 @@ pub struct Happening {
     /// Where a file is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// Rules of the bot that matched this happening.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
     pub at_ms: i64,
     /// Came while the bot worked, so it may be the bot's own.
     #[serde(default, skip_serializing_if = "not")]
@@ -105,7 +108,7 @@ pub struct Happening {
 
 impl Happening {
     pub(super) fn new(key: String, what: What, name: String) -> Self {
-        Happening { key, what, name, folder: String::new(), at_ms: 0, during: false, held: false }
+        Happening { key, what, name, folder: String::new(), rules: Vec::new(), at_ms: 0, during: false, held: false }
     }
 
     /// A file. Two folders can have files with one name.
@@ -179,6 +182,9 @@ pub(super) struct State {
     failures: u32,
     /// The day for which it was said that the limit is used up.
     told_limit: String,
+    /// Already said that the waiting queue is full; reset once room frees up.
+    #[serde(default, skip_serializing_if = "not")]
+    told_full: bool,
     /// By source, as `events::places` names them.
     troubles: BTreeMap<String, Trouble>,
 }
@@ -301,16 +307,34 @@ pub(super) fn take(store: &mut Store, bot: &Bot, ask: &Ask, working: bool, night
         let failed = log.iter().rev().filter(|r| r.woke.is_some()).take_while(|r| r.status == RunStatus::Failed).take(state.failures as usize);
         let named = log.iter().filter(|r| ask.again.as_deref() == Some(&r.id));
         for h in failed.chain(named).filter_map(|r| r.woke.as_ref()).flat_map(|w| &w.by) {
-            if !by.iter().any(|b| b.key == h.key) {
+            if let Some(existing) = by.iter_mut().find(|b| b.key == h.key) {
+                for id in &h.rules {
+                    if !existing.rules.contains(id) {
+                        existing.rules.push(id.clone());
+                    }
+                }
+            } else {
                 by.push(h.clone());
             }
         }
     }
     let room = BATCH.saturating_sub(by.len());
     let keys: BTreeSet<_> = by.iter().map(|h| h.key.clone()).collect();
+    for h in &state.waiting {
+        if let Some(existing) = by.iter_mut().find(|b| b.key == h.key) {
+            for id in &h.rules {
+                if !existing.rules.contains(id) {
+                    existing.rules.push(id.clone());
+                }
+            }
+        }
+    }
     state.waiting.retain(|h| !keys.contains(&h.key));
     let more = state.waiting.len().min(room);
     by.extend(state.waiting.drain(..more));
+    if state.waiting.len() < WAITING_MAX {
+        state.told_full = false;
+    }
     if by.is_empty() {
         return Err(if ask.forced { tr!("Nic nie czeka na tego bota.", "Nothing waits for this bot.").into() } else { NOTHING.into() });
     }
@@ -344,6 +368,62 @@ pub(super) fn ended(store: &mut Store, run: &Run, status: RunStatus) -> bool {
     status == RunStatus::Failed && state.failures == FAILURES
 }
 
+/// Canonical identifier of an event trigger on a bot.
+pub(super) fn rule_id(trigger: &Trigger, project: &str) -> Option<String> {
+    match trigger {
+        Trigger::FileChange { .. } => {
+            let f = folder::of(trigger, project)?;
+            let glob = f.glob.replace('\\', "/");
+            let mode = if f.added { "added" } else { "any" };
+            Some(format!("file|{}|{glob}|{mode}", f.folder.display()))
+        }
+        Trigger::GitPush { branch } => (!project.is_empty()).then(|| match branch {
+            Some(b) => format!("push|{project}|branch:{b}"),
+            None => format!("push|{project}|any"),
+        }),
+        Trigger::GitPr => (!project.is_empty()).then(|| format!("pull|{project}")),
+        Trigger::Webhook { path } => Some(format!("webhook|{}", webhook::route(path).ok()?)),
+        Trigger::Schedule { .. } | Trigger::Manual => None,
+    }
+}
+
+fn trigger_matches(bot: &Bot, trigger: &Trigger, h: &Happening) -> bool {
+    let s = &bot.spec;
+    if !s.host.is_empty() && s.host != "local" {
+        return false;
+    }
+    match (trigger, h.what) {
+        (Trigger::FileChange { .. }, What::Added | What::Changed | What::Removed) => {
+            folder::matches_happening(trigger, &s.project_path, h)
+        }
+        (Trigger::GitPush { branch }, What::Push) if !s.project_path.is_empty() => {
+            let same_project = h.rules.is_empty()
+                || h.rules.iter().any(|r| r.starts_with(&format!("push|{}|", s.project_path)));
+            same_project && branch.as_ref().is_none_or(|b| b == &h.name)
+        }
+        (Trigger::GitPr, What::Pull) if !s.project_path.is_empty() => h
+            .key
+            .strip_prefix("pull|")
+            .and_then(|rest| rest.rsplit_once('|'))
+            .is_none_or(|(project, _)| project == s.project_path),
+        (Trigger::Webhook { path }, What::Call) => webhook::route(path).as_ref() == Ok(&h.name),
+        _ => false,
+    }
+}
+
+pub(super) fn matching_rules(bot: &Bot, h: &Happening) -> Vec<String> {
+    let mut rules = Vec::new();
+    for trigger in &bot.spec.triggers {
+        if trigger_matches(bot, trigger, h)
+            && let Some(id) = rule_id(trigger, &bot.spec.project_path)
+            && !rules.contains(&id)
+        {
+            rules.push(id);
+        }
+    }
+    rules
+}
+
 /// A bot that sleeps by its owner's choice does not catch up on that time, and what came from a source that its owner
 /// took away does not wake it either.
 pub(super) fn forget_paused(store: &mut Store) {
@@ -353,13 +433,25 @@ pub(super) fn forget_paused(store: &mut Store) {
             state.waiting.clear();
             state.troubles.clear();
             state.failures = 0;
+            state.told_full = false;
         }
     }
     for bot in &store.bots {
         let Some(state) = store.wakes.get_mut(&bot.id) else { continue };
         let places = events::places(bot);
         state.troubles.retain(|source, _| places.contains(source));
-        state.waiting.retain(|h| h.folder.is_empty() || places.contains(&folder::place(std::path::Path::new(&h.folder))));
+        state.waiting.retain_mut(|h| {
+            let rules = matching_rules(bot, h);
+            if rules.is_empty() {
+                false
+            } else {
+                h.rules = rules;
+                true
+            }
+        });
+        if state.waiting.len() < WAITING_MAX {
+            state.told_full = false;
+        }
     }
 }
 
@@ -427,10 +519,10 @@ impl Automations {
     /// Something happened. Returns the keys there was no room for: they have to come again.
     pub(super) fn happened(&self, bot_id: &str, new: Vec<Happening>, now: i64) -> Result<BTreeSet<String>, String> {
         let working = self.store.lock().map_err(|_| "automations state poisoned")?.active_runs.get(bot_id).cloned();
-        self.with_store(|s| {
+        let (refused, tell_full) = self.with_store(|s| {
             let bot = s.bots.iter().find(|b| b.id == bot_id).ok_or("no such bot")?;
             if bot.spec.paused {
-                return Ok(BTreeSet::new());
+                return Ok((BTreeSet::new(), false));
             }
             let log = s.runs.get(bot_id).map(Vec::as_slice).unwrap_or_default();
             // The run that is on, or the one that has just ended.
@@ -443,14 +535,27 @@ impl Automations {
             let known: BTreeSet<String> = log.iter().filter_map(|r| r.woke.as_ref()).flat_map(|w| &w.by).map(|h| h.key.clone()).collect();
             let state = s.wakes.entry(bot_id.to_string()).or_default();
             let mut refused = BTreeSet::new();
-            for h in new {
+            for mut h in new {
                 let own = matches!(h.what, What::Added | What::Changed | What::Removed);
-                if known.contains(&h.key) || state.waiting.iter().any(|w| w.key == h.key) {
+                let rules = matching_rules(bot, &h);
+                if rules.is_empty() {
+                    continue;
+                }
+                h.rules = rules;
+                if known.contains(&h.key) {
+                    continue;
+                }
+                if let Some(w) = state.waiting.iter_mut().find(|w| w.key == h.key) {
+                    for id in h.rules {
+                        if !w.rules.contains(&id) {
+                            w.rules.push(id);
+                        }
+                    }
                     continue;
                 }
                 // The same file once more: only its newest state counts.
                 if let Some(w) = state.waiting.iter_mut().find(|w| own && w.what == h.what && w.name == h.name && w.folder == h.folder) {
-                    (w.key, w.at_ms, w.held) = (h.key, now, w.held && held);
+                    (w.key, w.at_ms, w.held, w.rules) = (h.key, now, w.held && held, h.rules);
                     continue;
                 }
                 if state.waiting.len() >= WAITING_MAX {
@@ -459,8 +564,23 @@ impl Automations {
                 }
                 state.waiting.push(Happening { at_ms: now, during: during && own, held: held && own, ..h });
             }
-            Ok(refused)
-        })
+            let tell_full = !refused.is_empty() && !state.told_full;
+            if tell_full {
+                state.told_full = true;
+            }
+            Ok((refused, tell_full))
+        })?;
+        if tell_full {
+            self.tell(
+                bot_id,
+                "full",
+                tr!(
+                    "Kolejka bota jest pełna, więc nowe zdarzenia czekają na zwolnienie miejsca.",
+                    "The bot's queue is full, so new events are waiting for room to free up."
+                ).into(),
+            );
+        }
+        Ok(refused)
     }
 
     /// A source was read. It costs nothing, so it is only counted; the next change writes it down.
@@ -614,12 +734,27 @@ pub(super) fn start(engine: &Arc<Automations>, night: Night, report: events::Rep
 
 /// The words the owner gave to the triggers that this run is about.
 pub(super) fn tasks(bot: &Bot, woke: &Woke) -> Vec<String> {
-    let own = |t: &Trigger| folder::of(t, &bot.spec.project_path).is_some_and(|f| woke.by.iter().any(|h| std::path::Path::new(&h.folder) == f.folder));
-    let mut tasks: Vec<String> = bot.spec.triggers.iter().filter(|t| own(t)).filter_map(|t| match t {
-        Trigger::FileChange { task, .. } if !task.trim().is_empty() => Some(task.trim().to_string()),
-        _ => None,
-    }).collect();
-    tasks.dedup();
+    let mut matched = BTreeSet::new();
+    for h in &woke.by {
+        if h.rules.is_empty() {
+            matched.extend(matching_rules(bot, h));
+        } else {
+            matched.extend(h.rules.iter().cloned());
+        }
+    }
+    let mut tasks = Vec::new();
+    for t in &bot.spec.triggers {
+        let Trigger::FileChange { task, .. } = t else { continue };
+        let task = task.trim();
+        if task.is_empty() {
+            continue;
+        }
+        if rule_id(t, &bot.spec.project_path).is_some_and(|id| matched.contains(&id))
+            && !tasks.iter().any(|existing| existing == task)
+        {
+            tasks.push(task.to_string());
+        }
+    }
     tasks
 }
 
@@ -867,5 +1002,241 @@ mod tests {
         e.wake_now(&bot.id, None).unwrap();
         let prompt = fake.1.lock().unwrap().last().unwrap().clone();
         assert!(prompt.contains("Read it") && prompt.contains("/contracts") && !prompt.contains("List the sums"), "{prompt}");
+    }
+
+    #[test]
+    fn only_matching_rules_give_their_tasks_and_repeat_keeps_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, fake, _) = engine(dir.path());
+        let bot = e.create(BotSpec {
+            name: "test".into(),
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
+            ],
+            ..BotSpec::default()
+        }).unwrap();
+        let noon = at(2, 12, 0);
+        e.happened(&bot.id, vec![file("a.pdf")], noon).unwrap();
+        let run = e.wake_now(&bot.id, None).unwrap();
+        let prompt = fake.1.lock().unwrap().last().unwrap().clone();
+        assert!(prompt.contains("Check PDF") && !prompt.contains("Import CSV"), "PDF must not get CSV task: {prompt}");
+        assert_eq!(run.woke.as_ref().unwrap().by[0].rules.len(), 1);
+
+        // "Run again" keeps only the PDF task even after another rule is added on the same folder.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
+                Trigger::FileChange { glob: "**/*".into(), folder: "/invoices".into(), added: true, task: "Log any file".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        e.run_now(&bot.id, Some(run.id)).unwrap();
+        let repeated = fake.1.lock().unwrap().last().unwrap().clone();
+        assert!(repeated.contains("Check PDF") && !repeated.contains("Import CSV") && !repeated.contains("Log any file"), "repeat must keep original rule only: {repeated}");
+
+        // When two rules match the same file (even reported twice by separate watchers), bot gets both tasks once.
+        e.happened(&bot.id, vec![file("both.pdf")], noon).unwrap();
+        e.happened(&bot.id, vec![file("both.pdf")], noon + 1_000).unwrap();
+        assert_eq!(state(&e, &bot.id).waiting.len(), 1);
+        let both_run = e.wake_now(&bot.id, None).unwrap();
+        let both_prompt = fake.1.lock().unwrap().last().unwrap().clone();
+        assert_eq!(both_prompt.matches("Check PDF").count(), 1, "{both_prompt}");
+        assert_eq!(both_prompt.matches("Log any file").count(), 1, "{both_prompt}");
+        assert!(!both_prompt.contains("Import CSV"), "{both_prompt}");
+
+        // Repeating the dual-rule run preserves both tasks once.
+        e.run_now(&bot.id, Some(both_run.id)).unwrap();
+        let both_repeated = fake.1.lock().unwrap().last().unwrap().clone();
+        assert_eq!(both_repeated.matches("Check PDF").count(), 1, "{both_repeated}");
+        assert_eq!(both_repeated.matches("Log any file").count(), 1, "{both_repeated}");
+        assert!(!both_repeated.contains("Import CSV"), "{both_repeated}");
+    }
+
+    #[test]
+    fn legacy_events_without_rule_ids_load_and_match_sensibly() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _, _) = engine(dir.path());
+        let bot = e.create(BotSpec {
+            name: "test".into(),
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
+                Trigger::FileChange { glob: "**/*".into(), folder: "/invoices".into(), added: true, task: "Log any file".into() },
+            ],
+            ..BotSpec::default()
+        }).unwrap();
+        let noon = at(2, 12, 0);
+        // Simulate automations.json written before `rules` existed on Happening.
+        let store_path = dir.path().join("automations.json");
+        let mut raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&store_path).unwrap()).unwrap();
+        raw["wakes"] = serde_json::json!({
+            &bot.id: {
+                "waiting": [
+                    { "key": "/invoices/legacy.pdf|1", "what": "added", "name": "legacy.pdf", "folder": "/invoices", "atMs": noon }
+                ]
+            }
+        });
+        raw["runs"] = serde_json::json!({
+            &bot.id: [
+                {
+                    "id": "run-legacy",
+                    "botId": &bot.id,
+                    "trigger": "file-change",
+                    "startedMs": noon,
+                    "endedMs": noon + 100,
+                    "status": "ok",
+                    "summary": "done",
+                    "woke": {
+                        "by": [
+                            { "key": "/invoices/old.csv|1", "what": "added", "name": "old.csv", "folder": "/invoices", "atMs": noon }
+                        ]
+                    }
+                }
+            ]
+        });
+        std::fs::write(&store_path, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        let (reloaded, fake, _) = engine(dir.path());
+        assert_eq!(state(&reloaded, &bot.id).waiting.len(), 1);
+        assert!(state(&reloaded, &bot.id).waiting[0].rules.is_empty());
+
+        reloaded.wake_now(&bot.id, None).unwrap();
+        let prompt = fake.1.lock().unwrap().last().unwrap().clone();
+        assert_eq!(prompt.matches("Check PDF").count(), 1, "{prompt}");
+        assert_eq!(prompt.matches("Log any file").count(), 1, "{prompt}");
+        assert!(!prompt.contains("Import CSV"), "{prompt}");
+
+        // Repeating a legacy run without rule IDs matches all rules matching its source today.
+        reloaded.run_now(&bot.id, Some("run-legacy".into())).unwrap();
+        let repeated = fake.1.lock().unwrap().last().unwrap().clone();
+        assert_eq!(repeated.matches("Import CSV").count(), 1, "{repeated}");
+        assert_eq!(repeated.matches("Log any file").count(), 1, "{repeated}");
+        assert!(!repeated.contains("Check PDF"), "{repeated}");
+    }
+
+    #[test]
+    fn full_queue_tells_once_and_resets_when_room_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, _, told) = engine(dir.path());
+        let bot = listener(&e, Wake::default());
+        let many = (0..WAITING_MAX + 2).map(|i| file(&format!("{i}.pdf"))).collect();
+        assert_eq!(e.happened(&bot.id, many, 0).unwrap().len(), 2);
+        assert_eq!(told.lock().unwrap().len(), 1, "human should see one sentence when queue fills");
+
+        // Another overflow attempt while still full does not spam.
+        assert_eq!(e.happened(&bot.id, vec![file("extra.pdf")], 0).unwrap().len(), 1);
+        assert_eq!(told.lock().unwrap().len(), 1, "must not repeat on every attempt");
+
+        // Free room, then fill up again -> tells once more.
+        e.wake_now(&bot.id, None).unwrap();
+        let refill = (0..BATCH + 1).map(|i| file(&format!("refill-{i}.pdf"))).collect();
+        assert_eq!(e.happened(&bot.id, refill, 0).unwrap().len(), 1);
+        assert_eq!(told.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn saving_trigger_changes_rematches_all_waiting_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let (e, ..) = engine(dir.path());
+        let bot = e.create(BotSpec {
+            name: "test".into(),
+            project_path: "/repo".into(),
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::GitPush { branch: Some("main".into()) },
+                Trigger::GitPr,
+                Trigger::Webhook { path: "hook".into() },
+            ],
+            ..BotSpec::default()
+        }).unwrap();
+        let noon = at(2, 12, 0);
+        e.happened(&bot.id, vec![
+            file("a.pdf"),
+            Happening::new("push|main|111".into(), What::Push, "main".into()),
+            Happening::new("pull|/repo|42".into(), What::Pull, "42".into()),
+            Happening::new("call-1".into(), What::Call, "/hook".into()),
+        ], noon).unwrap();
+        assert_eq!(state(&e, &bot.id).waiting.len(), 4);
+
+        // Removing GitPush drops only the pending push; PR, webhook, and PDF stay.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::GitPr,
+                Trigger::Webhook { path: "hook".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
+        assert_eq!(left, vec!["/invoices/a.pdf|1", "pull|/repo|42", "call-1"]);
+
+        // Removing GitPr drops the PR; webhook and PDF stay.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::Webhook { path: "hook".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
+        assert_eq!(left, vec!["/invoices/a.pdf|1", "call-1"]);
+
+        // Changing webhook path drops the old webhook call; PDF stays.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::Webhook { path: "other".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
+        assert_eq!(left, vec!["/invoices/a.pdf|1"]);
+
+        // Changing glob in the same folder from PDF to CSV drops the pending PDF.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "CSV".into() },
+                Trigger::Webhook { path: "other".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        assert!(state(&e, &bot.id).waiting.is_empty());
+
+        // Narrowing GitPush branch filter keeps matching branch + remaining triggers, drops non-matching branch.
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::GitPush { branch: None },
+                Trigger::Webhook { path: "other".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        e.happened(&bot.id, vec![
+            Happening::new("push|main|222".into(), What::Push, "main".into()),
+            Happening::new("push|dev|333".into(), What::Push, "dev".into()),
+            Happening::new("call-2".into(), What::Call, "/other".into()),
+        ], noon).unwrap();
+        e.update(&bot.id, BotSpec {
+            triggers: vec![
+                Trigger::GitPush { branch: Some("main".into()) },
+                Trigger::Webhook { path: "other".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
+        assert_eq!(left, vec!["push|main|222", "call-2"]);
+
+        // Disabling (pausing) clears pending events so the bot will not wake.
+        e.update(&bot.id, BotSpec {
+            paused: true,
+            triggers: vec![
+                Trigger::GitPush { branch: Some("main".into()) },
+                Trigger::Webhook { path: "other".into() },
+            ],
+            ..bot.spec.clone()
+        }).unwrap();
+        assert!(state(&e, &bot.id).waiting.is_empty());
+        assert!(e.ready(noon + 2 * MERGE_MS).0.is_empty());
     }
 }
