@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Windows: the consent to check the screens of a project holds in its other worktrees too. Git writes files there with other line ends, and Desk took that for a change and asked again.
+
 ## [2.0.16] - 2026-12-27
 
 ### Added

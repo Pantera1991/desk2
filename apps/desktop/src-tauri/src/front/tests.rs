@@ -1017,6 +1017,8 @@ fn two_worktrees_inherit_map_serialize_runs_and_cleanup_on_removal() {
         assert!(st.success(), "git {args:?} failed");
     };
     git(&repo, &["init", "-q"]);
+    // As on Windows, where git checks a file out with other line ends than the first folder has.
+    git(&repo, &["config", "core.autocrlf", "true"]);
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "init"]);
     git(

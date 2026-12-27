@@ -1206,6 +1206,12 @@ mod tests {
         assert!(st.success(), "git {args:?} failed");
     }
 
+    /// A path as a script of `package.json` can write to it: npm gives scripts to `cmd` on Windows, and there only
+    /// double quotes are quotes.
+    fn quoted(path: &Path) -> String {
+        if cfg!(windows) { format!("\"{}\"", path.display()) } else { format!("'{}'", path.display()) }
+    }
+
     fn make_project(dir: &Path, test_script: &str) {
         std::fs::write(
             dir.join("package.json"),
@@ -1401,7 +1407,7 @@ mod tests {
             serde_json::json!({
                 "name": "acme",
                 "version": "1.0.0",
-                "scripts": { "test": format!("echo ok > '{}'", marker.display()) }
+                "scripts": { "test": format!("echo ok > {}", quoted(&marker)) }
             })
             .to_string(),
         )
@@ -1434,7 +1440,7 @@ mod tests {
             root.join("package.json"),
             serde_json::json!({
                 "name": "acme",
-                "scripts": { "test": format!("echo test-ran > '{}'", test_marker.display()) }
+                "scripts": { "test": format!("echo test-ran > {}", quoted(&test_marker)) }
             })
             .to_string(),
         )
@@ -1454,8 +1460,8 @@ mod tests {
             serde_json::json!({
                 "name": "acme",
                 "scripts": {
-                    "test": format!("echo test-ran > '{}'", test_marker.display()),
-                    "lint": format!("echo lint-ran > '{}'", lint_marker.display())
+                    "test": format!("echo test-ran > {}", quoted(&test_marker)),
+                    "lint": format!("echo lint-ran > {}", quoted(&lint_marker))
                 }
             })
             .to_string(),
@@ -1516,8 +1522,8 @@ mod tests {
         let root = dir.path();
         let support = tempfile::tempdir().unwrap();
         let marker = support.path().join("ran.txt");
-        let cmd_v1 = format!("echo v1 > '{}'", marker.display());
-        let cmd_tampered = format!("echo tampered > '{}'", marker.display());
+        let cmd_v1 = format!("echo v1 > {}", quoted(&marker));
+        let cmd_tampered = format!("echo tampered > {}", quoted(&marker));
         make_project(root, &cmd_v1);
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["add", "."]);
@@ -1577,7 +1583,7 @@ mod tests {
         let root = dir.path();
         let support = tempfile::tempdir().unwrap();
         let marker = support.path().join("legacy.txt");
-        make_project(root, &format!("echo legacy-ok > '{}'", marker.display()));
+        make_project(root, &format!("echo legacy-ok > {}", quoted(&marker)));
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["add", "."]);
         git(root, &["commit", "-q", "-m", "init"]);
@@ -1691,8 +1697,8 @@ mod tests {
                 "name": "acme",
                 "scripts": {
                     "check:rust": "cd crates/core && cargo check && cargo test",
-                    "check:sub": format!("cd crates/core && sh test.sh >> '{}'", counter.display()),
-                    "test": format!("cd crates/core && sh test.sh >> '{}'", counter.display()),
+                    "check:sub": format!("cd crates/core && sh test.sh >> {}", quoted(&counter)),
+                    "test": format!("cd crates/core && sh test.sh >> {}", quoted(&counter)),
                 }
             })
             .to_string(),

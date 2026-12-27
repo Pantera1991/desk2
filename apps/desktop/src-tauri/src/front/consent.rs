@@ -259,9 +259,21 @@ fn hash_file(path: &Path) -> String {
         }
         return format!("{:x}", Sha256::digest(&bytes));
     }
+    // Git on Windows writes the same file with CRLF in one worktree and with LF in another. That is no change.
     let mut hash = Sha256::new();
-    if std::io::copy(&mut file, &mut hash).is_err() {
-        return "unreadable".into();
+    let mut reader = std::io::BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match std::io::BufRead::read_until(&mut reader, b'\n', &mut line) {
+            Ok(0) => break,
+            Ok(_) if line.ends_with(b"\r\n") => {
+                hash.update(&line[..line.len() - 2]);
+                hash.update(b"\n");
+            }
+            Ok(_) => hash.update(&line),
+            Err(_) => return "unreadable".into(),
+        }
     }
     format!("{:x}", hash.finalize())
 }
