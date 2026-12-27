@@ -1,0 +1,38 @@
+// The conversation: one picture for every kind of thing that an answer can hold.
+import { CHAT_STATES, PROOFS, asked, end, reset, start, text } from "./data.mjs";
+import { click, key, say, type } from "./steps.mjs";
+
+const CHAT = "crm-419";
+const about = { screen: "rozmowa", group: "czat", at: "/rozmowa?notices=none", before: [click("Filtry zamówień")] };
+const FIELD = "Treść wiadomości";
+
+const names = Object.keys(CHAT_STATES);
+const PARTS = 4;
+/** The states are spread over a few scenes, so that the pages share them. */
+const chats = Array.from({ length: PARTS }, (_, part) => ({
+  id: `czat ${part + 1}`, ...about, weight: 8,
+  states: names.filter((_, i) => i % PARTS === part).map((name) => ({ name, steps: [say(CHAT, [reset, ...CHAT_STATES[name]])] })),
+}));
+
+/** A menu over the field closes before the next one opens. */
+const menus = (list) => list.map(([name, target], i) => ({ name, steps: [...(i ? [key("Escape")] : []), click(target)] }));
+
+export const CHATS = [
+  ...chats,
+  ...Object.entries(PROOFS).map(([name, view]) => ({
+    id: `czat: karta gotowe, ${name}`, ...about, setup: { answers: { proofView: view, proofRun: view } },
+    states: [{ name: "w rozmowie", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Filtr pamięta wybór."), end()])] }],
+  })),
+  { id: "czat: kolejka", ...about, chain: true, states: [
+    { name: "jedna wiadomość czeka", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Pracuję.")]), type(FIELD, "Dodaj też filtr po dacie."), key("Enter")] },
+    { name: "dwie wiadomości czekają", steps: [type(FIELD, "A potem uruchom wszystkie testy."), key("Enter")] },
+  ] },
+  { id: "czat: pole pisania", ...about, weight: 4, states: [
+    { name: "polecenia po ukośniku", steps: [type(FIELD, "/")] },
+    { name: "długi tekst", steps: [key("Escape"), type(FIELD, "Pierwsza linia.\n".repeat(14))] },
+    ...menus([
+      ["menu plusa", "Dodaj plik, skill albo narzędzie"], ["uprawnienia", "Uprawnienia"], ["wybór modelu", "css:.model-pick"], ["kontekst", "Kontekst"],
+      ["tryb wytrwały", "Tryb wytrwały"], ["widok kroków", "Ile kroków agenta widać"], ["gałąź", "Zmień gałąź"],
+    ]),
+  ] },
+];
