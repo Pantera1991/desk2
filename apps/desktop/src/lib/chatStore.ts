@@ -927,7 +927,7 @@ export class ChatStore {
       }
       nextMeta = { ...t.meta, started: false, account: nextSameAccount, autoDecision: undefined };
     } else {
-      if (!this.backend.resolveAuto || (!t.meta.autoModel && !t.meta.autoFailover)) {
+      if (!this.backend.resolveAuto) {
         this.switching.delete(id);
         this.autoAttempt.delete(id);
         const msg = new AutoStuck("", !!t.meta.autoModel).message;

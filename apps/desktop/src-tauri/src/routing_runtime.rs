@@ -135,6 +135,22 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
     av
 }
 
+/// Removes paid API-key accounts from automatic routing candidates so Auto / limit failover
+/// never silently spends paid API keys without explicit consent.
+pub fn strip_paid_accounts(av: &mut Availability, accounts: &[crate::accounts::Account]) {
+    let paid: std::collections::HashSet<&str> = accounts
+        .iter()
+        .filter(|a| a.api_provider.is_some())
+        .map(|a| a.id.as_str())
+        .collect();
+    if paid.is_empty() {
+        return;
+    }
+    for ids in av.accounts.values_mut() {
+        ids.retain(|id| !paid.contains(id.as_str()));
+    }
+}
+
 /// Why this account cannot take work with this model. An empty account is the default one, the first on the list.
 pub fn limited(av: &Availability, agent: &str, account_id: &str, model: &str) -> Option<String> {
     let account = Some(account_id).filter(|id| !id.is_empty()).or_else(|| av.accounts.get(agent)?.first().map(String::as_str));
@@ -828,5 +844,37 @@ mod tests {
         let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
         map.remove(&format!("account:{acc}"));
         map.remove(&format!("account:{codex_acc}"));
+    }
+
+    #[test]
+    fn strip_paid_accounts_never_routes_auto_to_api_key_accounts() {
+        let mut av = Availability {
+            installed: ["claude".into(), "agy".into()].into(),
+            accounts: [
+                ("claude".into(), vec!["claude-default".into(), "claude-api-paid".into()]),
+                ("agy".into(), vec!["agy-default".into()]),
+            ].into(),
+            spent: [("account:claude-default".into(), "limit 5h".into())].into(),
+        };
+        let accounts = vec![
+            crate::accounts::Account {
+                id: "claude-default".into(), agent: "claude".into(), name: "Domyślne".into(),
+                dir: "/.claude".into(), builtin: true, is_default: true, api_provider: None, api_model: None,
+            },
+            crate::accounts::Account {
+                id: "claude-api-paid".into(), agent: "claude".into(), name: "Klucz API".into(),
+                dir: String::new(), builtin: false, is_default: false,
+                api_provider: Some(crate::accounts::api_keys::Provider::Anthropic), api_model: None,
+            },
+            crate::accounts::Account {
+                id: "agy-default".into(), agent: "agy".into(), name: "Antigravity".into(),
+                dir: String::new(), builtin: true, is_default: true, api_provider: None, api_model: None,
+            },
+        ];
+        strip_paid_accounts(&mut av, &accounts);
+        let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Medium, needs_tools: true, needs_vision: false };
+        let d = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!(d.agent, "agy");
+        assert_ne!(d.account_id, "claude-api-paid");
     }
 }

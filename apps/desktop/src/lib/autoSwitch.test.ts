@@ -219,56 +219,7 @@ describe("Auto that cannot switch", () => {
   });
 });
 
-describe("manual account switch in place", () => {
-  const LIMIT_5H = "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)";
-  const OPUS = { agent: "claude" as const, id: "opus", name: "Opus 5.6", efforts: ["low", "high"], effort: "high" };
-
-  it("carries Claude transcript and clears stale limit error on manual account switch of a headless tile chat and Gemini CLI ACP thread", async () => {
-    const starts: { agent: string; model: string | null; effort: string | null; resume: string | null; account?: string }[] = [];
-    const carry = vi.fn(async () => true);
-    const backend: ChatBackend = {
-      start: vi.fn(async (_id, agent, _cwd, model, effort, _perm, resume, extra) => {
-        starts.push({ agent, model, effort, resume, account: extra?.account });
-        return undefined;
-      }),
-      send: vi.fn(async () => {}),
-      interrupt: vi.fn(async () => {}),
-      answer: vi.fn(async () => {}),
-      close: vi.fn(async () => {}),
-      carry,
-    };
-    const store = new ChatStore(backend, () => 2_000_000);
-    const id = "seschat:kto-zjada-limit";
-    store.create({ id, tile: "kto-zjada-limit", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
-    await store.send(id, "Sprawdź zużycie");
-    for (const e of [
-      { type: "turn_start" },
-      { type: "error", message: LIMIT_5H },
-      { type: "turn_end", sessionId: "sess-kto", interrupted: false },
-    ]) store.handleEvent({ chatId: id, ...e } as ChatEvent);
-    store.flush();
-    expect(store.get(id)!.chat.error).toBe(LIMIT_5H);
-
-    // Manual account-only switch keeps model, effort, turns, clears stale limit error, and carries Claude transcript.
-    expect(store.configure(id, { account: "claude-firma2" })).toBe(true);
-    expect(store.get(id)!.meta).toMatchObject({ account: "claude-firma2", selectedModel: OPUS });
-    expect(store.get(id)!.chat.error).toBeNull();
-    expect(store.get(id)!.chat.turns).toHaveLength(2);
-    await store.send(id, "Kontynuuj");
-    expect(carry).toHaveBeenCalledWith("/p", "claude-default", "claude-firma2", "sess-kto");
-    expect(starts.at(-1)).toMatchObject({ agent: "claude", model: "opus", effort: "high", resume: "sess-kto", account: "claude-firma2" });
-
-    // Gemini CLI ACP thread also accepts manual account change without rejecting ACP keys.
-    const gemId = store.create({
-      id: "gem-1", tile: "gem", tileAgent: "gemini", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask",
-      account: "gemini-default", selectedModel: { agent: "gemini", program: "gemini", id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", efforts: [], effort: null },
-    });
-    expect(store.configure(gemId, { account: "gemini-firma2" })).toBe(true);
-    expect(store.get(gemId)!.meta.account).toBe("gemini-firma2");
-  });
-});
-
-describe("automatic same-agent account switch when autoSwitchAccounts is enabled", () => {
+describe("automatic limit switching when autoSwitchAccounts is enabled", () => {
   const LIMIT_5H = "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)";
   const OPUS = { agent: "claude" as const, id: "opus", name: "Opus 5.6", efforts: ["low", "high"], effort: "high" };
 
@@ -313,7 +264,7 @@ describe("automatic same-agent account switch when autoSwitchAccounts is enabled
     const id = d.store.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
     await d.store.send(id, "Napraw wybór profilu");
     d.say(id, { type: "turn_start" }, { type: "text_delta", text: LIMIT_5H }, { type: "error", message: LIMIT_5H }, { type: "turn_end", sessionId: "s1", interrupted: false });
-    await vi.waitFor(() => expect(d.sends).toHaveLength(2));
+    await vi.waitFor(() => expect(d.starts).toHaveLength(2));
     d.say(id, { type: "turn_start" }, { type: "text_delta", text: "Gotowe na Firma 2." }, { type: "turn_end", sessionId: "s2", interrupted: false });
 
     expect(d.starts[0]).toMatchObject({ agent: "claude", model: "opus", effort: "high", account: "claude-default" });
@@ -352,24 +303,97 @@ describe("automatic same-agent account switch when autoSwitchAccounts is enabled
     expect(d.store.isAutoSwitching(id)).toBe(false);
     expect(d.carry).toHaveBeenCalledWith("/p", "claude-default", "claude-firma2", "sess-biuro");
     expect(d.starts[1]).toMatchObject({ agent: "claude", model: "opus", effort: "high", resume: "sess-biuro", account: "claude-firma2" });
+    // Original task was NOT double-sent: the second send is the continuation note.
     expect(d.sends[0].text).toBe("Zbuduj biuro 3D i zatwierdź commitem");
     expect(d.sends[1].text).toContain("Limit poprzedniego konta się skończył");
     expect(d.sends[1].text).not.toContain("Zbuduj biuro 3D i zatwierdź commitem");
     expect(d.store.get(id)!.chat.error).toBeNull();
   });
 
-  it("refuses to auto-continue when a permission request is pending", async () => {
-    const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY] });
-    const id = d.store.create({ id: "c-ask", cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask", account: "claude-default", selectedModel: OPUS });
-    await d.store.send(id, "Usuń stare pliki");
+  it("falls back to another model/agent with full conversation carryover when no account of the current agent has room", async () => {
+    const d = makeAutoSwitchDesk({ sameAccounts: [], nextPlaces: [AGY] });
+    const id = "seschat:roj-silnik";
+    d.store.create({ id, tile: "roj-silnik", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+
+    await d.store.send(id, "Napisz silnik roju i testy");
     d.say(
       id,
+      { type: "turn_start" },
+      { type: "tool_call", id: "t1", name: "Edit", input: '{"file_path":"engine.ts"}' },
+      { type: "tool_result", id: "t1", ok: true, output: "edited" },
+      { type: "error", message: LIMIT_5H },
+      { type: "turn_end", sessionId: "sess-roj", interrupted: false },
+    );
+    await vi.waitFor(() => expect(d.sends).toHaveLength(2));
+    d.say(id, { type: "turn_start" }, { type: "text_delta", text: "Silnik dokończony w Antigravity." }, { type: "turn_end", sessionId: "agy-1", interrupted: false });
+
+    expect(d.nextAccount).toHaveBeenCalledWith("claude", "opus", ["account:claude-default"]);
+    expect(d.resolveAuto).toHaveBeenCalledWith("Napisz silnik roju i testy", expect.objectContaining({ excluded: ["account:claude-default"] }));
+    expect(d.starts[1]).toMatchObject({ agent: "gemini", provider: "agy", model: "gemini-4-neon", resume: null, account: "agy-default" });
+    // Full conversation carryover is included alongside the continuation note, without repeating the task as a second user prompt.
+    expect(d.sends[1].text).toContain("Napisz silnik roju i testy");
+    expect(d.sends[1].text).toContain("Limit poprzedniego konta się skończył");
+    expect(d.store.get(id)!.chat.error).toBeNull();
+  });
+
+  it("explains briefly why it could not switch when no account/model is free or when a permission request is pending", async () => {
+    // 1. Nobody is free -> drops unsent continuation note and explains concisely why + what to do.
+    const d1 = makeAutoSwitchDesk({ sameAccounts: [], nextPlaces: [] });
+    const id1 = d1.store.create({ id: "c-none", cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+    await d1.store.send(id1, "Zrób migrację");
+    d1.say(
+      id1,
+      { type: "turn_start" },
+      { type: "tool_call", id: "t1", name: "Bash", summary: "ls" },
+      { type: "error", message: LIMIT_5H },
+      { type: "turn_end", sessionId: "s1", interrupted: false },
+    );
+    await settled(d1.store, id1);
+    const err1 = d1.store.get(id1)!.chat.error ?? "";
+    expect(err1).toContain("Nie udało się automatycznie przełączyć konta ani modelu");
+    expect(err1).toContain("limit 5h wyczerpany");
+    expect(err1).toContain("Wybierz konto lub model ręcznie");
+    expect(d1.store.get(id1)!.chat.turns.filter((t) => t.role === "user")).toHaveLength(1);
+
+    // 2. Pending permission request -> refuses to auto-continue so nothing is auto-approved or repeated.
+    const d2 = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY] });
+    const id2 = d2.store.create({ id: "c-ask", cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask", account: "claude-default", selectedModel: OPUS });
+    await d2.store.send(id2, "Usuń stare pliki");
+    d2.say(
+      id2,
       { type: "turn_start" },
       { type: "permission_request", id: "p1", tool: "Bash", summary: "rm -rf old" },
       { type: "error", message: LIMIT_5H },
       { type: "turn_end", sessionId: "s2", interrupted: false },
     );
-    expect(d.starts).toHaveLength(1);
-    expect(d.store.get(id)!.chat.error).toContain("oczekiwania na Twoją decyzję");
+    expect(d2.starts).toHaveLength(1);
+    expect(d2.store.get(id2)!.chat.error).toContain("oczekiwania na Twoją decyzję");
+  });
+
+  it("carries Claude transcript and clears stale limit error on manual account switch of a headless tile chat and Gemini CLI ACP thread", async () => {
+    const d = makeAutoSwitchDesk({ carryResult: true });
+    const id = "seschat:kto-zjada-limit";
+    d.store.setAutoSwitch(false);
+    d.store.create({ id, tile: "kto-zjada-limit", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+    await d.store.send(id, "Sprawdź zużycie");
+    d.say(id, { type: "turn_start" }, { type: "error", message: LIMIT_5H }, { type: "turn_end", sessionId: "sess-kto", interrupted: false });
+    expect(d.store.get(id)!.chat.error).toBe(LIMIT_5H);
+
+    // Manual account-only switch keeps model, effort, turns, clears stale limit error, and carries Claude transcript.
+    expect(d.store.configure(id, { account: "claude-firma2" })).toBe(true);
+    expect(d.store.get(id)!.meta).toMatchObject({ account: "claude-firma2", selectedModel: OPUS });
+    expect(d.store.get(id)!.chat.error).toBeNull();
+    expect(d.store.get(id)!.chat.turns).toHaveLength(2);
+    await d.store.send(id, "Kontynuuj");
+    expect(d.carry).toHaveBeenCalledWith("/p", "claude-default", "claude-firma2", "sess-kto");
+    expect(d.starts.at(-1)).toMatchObject({ agent: "claude", model: "opus", effort: "high", resume: "sess-kto", account: "claude-firma2" });
+
+    // Gemini CLI ACP thread also accepts manual account change without rejecting ACP keys.
+    const gemId = d.store.create({
+      id: "gem-1", tile: "gem", tileAgent: "gemini", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask",
+      account: "gemini-default", selectedModel: { agent: "gemini", program: "gemini", id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", efforts: [], effort: null },
+    });
+    expect(d.store.configure(gemId, { account: "gemini-firma2" })).toBe(true);
+    expect(d.store.get(gemId)!.meta.account).toBe("gemini-firma2");
   });
 });
