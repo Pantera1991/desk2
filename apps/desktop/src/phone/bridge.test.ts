@@ -728,6 +728,12 @@ describe("bots", () => {
     vi.mocked(invoke).mockImplementation(async (cmd) => { if (cmd === "bot_call_live") throw new Error("zgody na OpenAI"); });
     await expect(bridge.answer({ kind: "botCallSay", call: "agent-call-2", id: "", chat: "w", text: "Hej", greeting: null })).rejects.toThrow("zgody na OpenAI");
     expect(live()).toEqual({ id: "agent-call-2", openai: true });
+    // After a limit Desk could move the chat of Claude to Codex by itself.
+    expect(store.mayReachCodex("seschat:a")).toBe(false);
+    store.setAutoSwitch(true);
+    expect(store.mayReachCodex("seschat:a")).toBe(true);
+    expect(store.mayReachCodex("nie ma")).toBe(true);
+    store.setAutoSwitch(false);
     expect(backend.send).toHaveBeenCalledTimes(2);
     sessionTileViews.set("a", "term");
     await expect(say("Halo?")).rejects.toThrow("nie pokazuje już czatu");

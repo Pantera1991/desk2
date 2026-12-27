@@ -752,6 +752,13 @@ export class ChatStore {
     return [...this.globalAutoExcluded.keys()];
   }
 
+  /** Can the next message reach Codex: by choice, by Auto, or by itself after a limit. Not known counts as yes. */
+  mayReachCodex(id: string): boolean {
+    const meta = this.threads.get(id)?.meta;
+    return !meta || threadModel(meta).agent === "codex" || this.mayAutoSwitch(meta)
+      || !!this.leftPlaces.get(id)?.some((place) => place.agent === "codex");
+  }
+
   /** The limit stopped this conversation: its account is left out for now, and remembered to come back to. */
   private leave(id: string, key: string, meta: ThreadMeta) {
     this.globalAutoExcluded.set(key, this.now() + AUTO_EXCLUDE_TTL_MS);
