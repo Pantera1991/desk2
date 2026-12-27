@@ -54,12 +54,13 @@ Buttons in the browser of Desk are checked for every agent, by the name they hav
 - OpenCode and Mistral Vibe ask Desk before each step (`brake/acp.rs`, `chat/policy.rs`). Desk starts Vibe with an empty list of commands that need no question, in every mode and whatever its own settings allow: some versions look only at how a command begins, so `echo x > file` would pass unseen. With full rights Vibe gets a yes at once unless the brake stops the step. A chat with OpenCode always shows its steps to the person; there the brake adds the target to the card and refuses in the quiet of the evening.
 - The browser: `browser_tool::pressed` and `brake/page.rs`. What was seen goes along to that one step, with the tab and the page it was seen on, and the step presses nothing else. When the page has changed since, also through the typing of the same step, nothing is pressed and the agent looks again.
 - `desk2-runtime/brake/` has the mark of a running Desk, whose the repositories are, and what was refused. The hook refuses changes to these files. The owners are noted when a session starts, so an agent cannot add a foreign repository to them.
+- Automatic code checks at "Done" (`proof/runner.rs`) run every confirmed check command through `brake/rules.rs` before starting it. When the brake stops a command, Desk records the refusal for that code state without retrying in a loop and states on the card in plain words what stopped it and what to change.
 
 ## What it does not see
 
 The brake reads commands. It is no sandbox and does not stop an agent that hides what it does:
 
-- what a script, a program or a `Makefile` does inside. Scripts of `package.json` are read, except with `pnpm --filter`;
+- what a binary program, a shell script file or a `Makefile` does inside. Scripts of `package.json` are read, including across workspace packages (`pnpm -r`, `pnpm --filter <pkg>`, `npm`/`yarn` workspaces), except when a filter uses a glob or git-range pattern without naming a package;
 - a local `rsync --delete`, options read from a file (`curl -K`), text typed into a running program in pieces;
 - an unknown variable in the address of a plain download;
 - a link that deletes by being opened, a message sent with Enter from a field without a button, a button whose name does not say what it does;

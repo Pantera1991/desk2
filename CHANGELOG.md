@@ -51,6 +51,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The app on the phone does not need an update for this.
 
 ### Changed
+- Code checks at "Done" now run by themselves after an agent turn that changed files — in chats, sub-sessions and terminals, also while the Desk window is hidden — without asking for confirmation over and over:
+  - A project is confirmed at most once. That choice holds across all of its worktrees and branches at the same time, confirming in one worktree no longer invalidates another, and earlier saved confirmations carry over without asking again.
+  - Version bumps, dependency updates and other manifest changes that do not alter how checks run no longer invalidate anything. A new check command added later does not start by itself; the card proposes it without holding up the confirmed checks.
+  - When the work actually changed a check script or test configuration, Desk still runs the check by default, shows "Check modified in this work" with a preview of the change, and marks the result with a warning instead of ordinary green — in chat, on Start, on the morning page and in "Done for today".
+  - Options -> Agents -> "Code checks after agent work" offers three modes: "Check automatically" (default), "Ask when a check changes" and "Button only".
+  - A check stopped by the safety brake no longer asks in a loop: the card explains in one sentence what stopped it and lets you change the project's active checks on the spot. Workspace script runners (`pnpm -r`, `--filter` and package workspaces) no longer trigger a false safety-brake refusal.
+  - Checks run once per code state, stop when a new turn begins, skip commands already covered by a broader check in the same run, run Rust checks one worktree at a time on top of the "Smooth work" queue, and stay in the background without opening windows or taking keyboard focus.
 - Chat motion on the computer now covers the rest of the conversation: sending a message lifts the bubble out of the composer and settles the field back to one line, the active thinking/working line carries a single moving light and tabular rolling seconds, question and approval cards enter from below (with buttons active from the first frame) and fold to one line after you answer, queued messages slide smoothly into the conversation and reorder without jumping, the floating "To bottom" button slides in when you scroll up, and the time and action buttons settle in a reserved slot when an answer finishes or stops. Opening old threads, switching sessions, waking a sleeping session, reduced motion, hidden tiles and hidden windows play no animations.
 
 ### Fixed
