@@ -420,4 +420,87 @@ describe("ProofCard", () => {
     host.remove();
     vi.restoreAllMocks();
   });
+
+  it("explains a run interrupted by a new message plainly without looking like an error or green pass", () => {
+    expect(proofMark("aborted")).toBe("bez");
+    const interrupted = baseView({
+      overall: "aborted",
+      run: {
+        runId: "r-new-msg",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef123456", dirty: false, fingerprint: "fp1", label: "abcdef1" },
+        startedAtMs: 1000,
+        finishedAtMs: 60000,
+        abortReason: "newMessage",
+        checks: [
+          {
+            id: "pkg-check",
+            name: "pnpm check",
+            command: "pnpm check",
+            source: "package.json",
+            cwd: ".",
+            status: "passed",
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 1200,
+            output: "ok",
+            finishedAtMs: 2200,
+          },
+          {
+            id: "pkg-typecheck",
+            name: "pnpm typecheck",
+            command: "pnpm typecheck",
+            source: "package.json",
+            cwd: ".",
+            status: "passed",
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 2000,
+            output: "ok",
+            finishedAtMs: 4200,
+          },
+          {
+            id: "pkg-test",
+            name: "pnpm test",
+            command: "pnpm test",
+            source: "package.json",
+            cwd: ".",
+            status: "passed",
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 3000,
+            output: "ok",
+            finishedAtMs: 7200,
+          },
+          {
+            id: "pkg-rust",
+            name: "pnpm check:rust",
+            command: "pnpm check:rust",
+            source: "package.json",
+            cwd: ".",
+            status: "aborted",
+            exitCode: null,
+            timedOut: false,
+            durationMs: 52800,
+            output: "",
+            finishedAtMs: 60000,
+          },
+        ],
+      },
+    });
+    const summary = proofSummaryText(interrupted, tr);
+    expect(summary).toContain("wstrzymane przez nową wiadomość");
+    expect(summary).toContain("3 sprawdzenia przeszły");
+
+    const html = renderToStaticMarkup(<ProofCard cwd="/p" initialView={interrupted} />);
+    expect(html).toContain('data-stan="przerwane"');
+    expect(html).not.toContain('data-stan="ok"');
+    expect(html).not.toContain('data-stan="blad"');
+    expect(html).toContain("Wstrzymane przez nową wiadomość");
+    expect(html).toContain("Sprawdzanie przerwała nowa wiadomość. Desk sprawdzi ponownie po tej turze.");
+    expect(html).toContain("Przeszło już: pnpm check, pnpm typecheck, pnpm test.");
+    expect(html).toContain("przerwane nową wiadomością");
+    expect(html).not.toContain("Sprawdzenie nie przeszło");
+  });
 });

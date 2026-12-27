@@ -11,7 +11,7 @@ use super::discover::{DiscoveredCheck, extract_doc_checks, is_check_script_name}
 use super::test_audit::resolve_base_ref;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, canonicalize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -403,13 +403,18 @@ fn detect_ecosystems(command: &str, source: &str, clauses: &[(String, String)]) 
 }
 
 /// Digest of ONLY the check-affecting parts of a manifest/config/script file.
-fn digest_check_bytes(file_name: &str, bytes: &[u8], command: &str) -> String {
+fn digest_check_bytes(
+    file_name: &str,
+    bytes: &[u8],
+    command: &str,
+    invoked_scripts: Option<&BTreeSet<String>>,
+) -> String {
     match file_name {
         "package.json" => {
             if bytes.len() as u64 <= MAX_FILE_BYTES
                 && let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes)
             {
-                let extracted = extract_package_json_check_parts(&val, command);
+                let extracted = extract_package_json_check_parts(&val, command, invoked_scripts);
                 if let Ok(encoded) = serde_json::to_vec(&extracted) {
                     return format!("{:x}", Sha256::digest(&encoded));
                 }
@@ -449,16 +454,29 @@ fn digest_check_bytes(file_name: &str, bytes: &[u8], command: &str) -> String {
         }
         _ => {}
     }
+    // Normalize CRLF -> LF on UTF-8 text scripts/configs so Windows checkouts match git LF blobs.
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && text.contains("\r\n")
+    {
+        let normalized = text.replace("\r\n", "\n");
+        return format!("{:x}", Sha256::digest(normalized.as_bytes()));
+    }
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn extract_package_json_check_parts(val: &serde_json::Value, command: &str) -> BTreeMap<String, String> {
+fn extract_package_json_check_parts(
+    val: &serde_json::Value,
+    command: &str,
+    invoked_scripts: Option<&BTreeSet<String>>,
+) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let Some(scripts) = val.get("scripts").and_then(|s| s.as_object()) else {
         return out;
     };
-    let mut queue = Vec::new();
-    if let Some(primary) = primary_package_script_name(command) {
+    let mut queue: Vec<String> = Vec::new();
+    if let Some(names) = invoked_scripts.filter(|s| !s.is_empty()) {
+        queue.extend(names.iter().cloned());
+    } else if let Some(primary) = primary_package_script_name(command) {
         queue.push(primary);
     } else {
         for name in scripts.keys() {
@@ -615,7 +633,7 @@ pub fn capture_baseline(root: &Path, run_dir: &Path, command: &str, source: &str
         &run_canon,
         command,
         source,
-        |path| read_disk_file_for_digest(path, command),
+        |path, invoked| read_disk_file_for_digest(path, command, invoked),
         |path| path.is_file(),
     )
 }
@@ -625,7 +643,11 @@ enum ReadOutcome {
     Unverifiable(&'static str),
 }
 
-fn read_disk_file_for_digest(path: &Path, command: &str) -> ReadOutcome {
+fn read_disk_file_for_digest(
+    path: &Path,
+    command: &str,
+    invoked_scripts: Option<&BTreeSet<String>>,
+) -> ReadOutcome {
     let Ok(resolved) = canonicalize(path) else {
         return ReadOutcome::Unverifiable("missing");
     };
@@ -646,14 +668,12 @@ fn read_disk_file_for_digest(path: &Path, command: &str) -> ReadOutcome {
         return ReadOutcome::Unverifiable("not-file");
     }
     let file_name = resolved.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if matches!(file_name, "package.json" | "Cargo.toml" | "pyproject.toml" | "AGENTS.md" | "CLAUDE.md")
-        && meta.len() <= MAX_FILE_BYTES
-    {
+    if meta.len() <= MAX_FILE_BYTES {
         let mut bytes = Vec::with_capacity(meta.len() as usize);
         if (&mut file).take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).is_err() {
             return ReadOutcome::Unverifiable("unreadable");
         }
-        return ReadOutcome::Digest(digest_check_bytes(file_name, &bytes, command));
+        return ReadOutcome::Digest(digest_check_bytes(file_name, &bytes, command, invoked_scripts));
     }
     let mut hash = Sha256::new();
     if std::io::copy(&mut file, &mut hash).is_err() {
@@ -678,10 +698,12 @@ fn capture_digests_with_reader(
     run_dir: &Path,
     command: &str,
     source: &str,
-    read_digest: impl Fn(&Path) -> ReadOutcome,
+    read_digest: impl Fn(&Path, Option<&BTreeSet<String>>) -> ReadOutcome,
     is_file: impl Fn(&Path) -> bool,
 ) -> BTreeMap<String, String> {
     let mut files = BTreeSet::new();
+    let mut js_dirs = BTreeSet::new();
+    js_dirs.insert(run_dir.to_path_buf());
 
     if matches!(
         source,
@@ -697,21 +719,30 @@ fn capture_digests_with_reader(
 
     let mut seen_scripts = BTreeSet::new();
     let mut clauses = Vec::new();
-    discover_command_files_disk(command, run_dir, &mut files, &mut seen_scripts, &mut clauses);
+    discover_command_files_disk(
+        command,
+        run_dir,
+        &mut files,
+        &mut seen_scripts,
+        &mut clauses,
+        &mut js_dirs,
+    );
 
     let eco = detect_ecosystems(command, source, &clauses);
     if eco.js {
-        for cfg in [
-            "vitest.config.ts",
-            "vitest.config.mts",
-            "vitest.config.js",
-            "jest.config.ts",
-            "jest.config.js",
-            "jest.config.mjs",
-        ] {
-            let p = run_dir.join(cfg);
-            if is_file(&p) {
-                files.insert(p);
+        for dir in &js_dirs {
+            for cfg in [
+                "vitest.config.ts",
+                "vitest.config.mts",
+                "vitest.config.js",
+                "jest.config.ts",
+                "jest.config.js",
+                "jest.config.mjs",
+            ] {
+                let p = dir.join(cfg);
+                if is_file(&p) {
+                    files.insert(canonicalize(&p).unwrap_or(p));
+                }
             }
         }
     }
@@ -732,6 +763,14 @@ fn capture_digests_with_reader(
         }
     }
 
+    let mut pkg_scripts: HashMap<PathBuf, BTreeSet<String>> = HashMap::new();
+    for (pkg_path, script_name) in &seen_scripts {
+        pkg_scripts
+            .entry(pkg_path.clone())
+            .or_default()
+            .insert(script_name.clone());
+    }
+
     let mut out = BTreeMap::new();
     for path in files {
         let rel = path
@@ -739,7 +778,8 @@ fn capture_digests_with_reader(
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|| path.to_string_lossy().replace('\\', "/"));
-        let val = match read_digest(&path) {
+        let invoked = pkg_scripts.get(&path);
+        let val = match read_digest(&path, invoked) {
             ReadOutcome::Digest(d) => d,
             ReadOutcome::Unverifiable(tag) => tag.to_string(),
         };
@@ -757,6 +797,8 @@ fn capture_digests_at_commit(
     source: &str,
 ) -> BTreeMap<String, String> {
     let mut files: BTreeSet<String> = BTreeSet::new();
+    let mut js_dirs: BTreeSet<String> = BTreeSet::new();
+    js_dirs.insert(rel_run_dir.to_string());
     let has_git_file = |repo_rel: &str| git_show_file(git_top, commit, repo_rel).is_some();
 
     if matches!(
@@ -781,21 +823,24 @@ fn capture_digests_at_commit(
         &mut files,
         &mut seen_scripts,
         &mut clauses,
+        &mut js_dirs,
     );
 
     let eco = detect_ecosystems(command, source, &clauses);
     if eco.js {
-        for cfg in [
-            "vitest.config.ts",
-            "vitest.config.mts",
-            "vitest.config.js",
-            "jest.config.ts",
-            "jest.config.js",
-            "jest.config.mjs",
-        ] {
-            let p = join_rel(rel_run_dir, cfg);
-            if has_git_file(&p) {
-                files.insert(p);
+        for dir in &js_dirs {
+            for cfg in [
+                "vitest.config.ts",
+                "vitest.config.mts",
+                "vitest.config.js",
+                "jest.config.ts",
+                "jest.config.js",
+                "jest.config.mjs",
+            ] {
+                let p = join_rel(dir, cfg);
+                if has_git_file(&p) {
+                    files.insert(p);
+                }
             }
         }
     }
@@ -816,16 +861,100 @@ fn capture_digests_at_commit(
         }
     }
 
+    let mut pkg_scripts: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (pkg_rel, script_name) in &seen_scripts {
+        pkg_scripts
+            .entry(pkg_rel.clone())
+            .or_default()
+            .insert(script_name.clone());
+    }
+
     let mut out = BTreeMap::new();
     for repo_rel in files {
         if let Some(bytes) = git_show_file(git_top, commit, &repo_rel) {
             let file_name = repo_rel.rsplit('/').next().unwrap_or(&repo_rel);
-            let digest = digest_check_bytes(file_name, &bytes, command);
+            let digest = digest_check_bytes(file_name, &bytes, command, pkg_scripts.get(&repo_rel));
             out.insert(repo_rel, digest);
         } else {
             out.insert(repo_rel, "missing".into());
         }
     }
+    out
+}
+
+fn extract_pm_script_name(args: &[String]) -> (bool, Option<&str>) {
+    let has_recursive = args
+        .iter()
+        .any(|a| matches!(a.as_str(), "-r" | "--recursive" | "--workspaces"));
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if matches!(a, "--filter" | "-F" | "--dir" | "-C" | "--workspace" | "-w") {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        if matches!(a, "run" | "run-script") {
+            for next in &args[i + 1..] {
+                if !next.starts_with('-') {
+                    return (has_recursive, Some(next.as_str()));
+                }
+            }
+            return (has_recursive, None);
+        }
+        if matches!(a, "exec" | "dlx" | "install" | "add" | "remove" | "ci") {
+            return (has_recursive, None);
+        }
+        return (has_recursive, Some(a));
+    }
+    (has_recursive, None)
+}
+
+fn find_subpackage_jsons_git(git_top: &Path, commit: &str, rel_dir: &str) -> Vec<String> {
+    let mut args = vec!["ls-tree", "-r", "--name-only", "-z", commit];
+    let clean_dir = rel_dir.trim_matches('/');
+    if !clean_dir.is_empty() && clean_dir != "." {
+        args.push("--");
+        args.push(clean_dir);
+    }
+    let Some(bytes) = git_bytes(git_top, &args) else {
+        return Vec::new();
+    };
+    let prefix = if clean_dir.is_empty() || clean_dir == "." {
+        String::new()
+    } else {
+        format!("{clean_dir}/")
+    };
+    let mut out = Vec::new();
+    for entry in bytes.split(|&b| b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(entry);
+        let Some(sub) = path.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(dir_part) = sub.strip_suffix("/package.json") else {
+            continue;
+        };
+        let comps: Vec<&str> = dir_part.split('/').filter(|c| !c.is_empty()).collect();
+        if comps.is_empty() || comps.len() > 3 {
+            continue;
+        }
+        if comps.iter().any(|c| {
+            c.starts_with('.')
+                || matches!(*c, "node_modules" | "target" | "dist" | "build" | "vendor" | "__pycache__")
+        }) {
+            continue;
+        }
+        out.push(path.into_owned());
+    }
+    out.sort();
+    out.dedup();
+    out.truncate(64);
     out
 }
 
@@ -844,6 +973,7 @@ fn normalize_repo_rel(base_rel: &str, sub: &str) -> String {
     parts.join("/")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn discover_command_files_git(
     git_top: &Path,
     commit: &str,
@@ -852,6 +982,7 @@ fn discover_command_files_git(
     files: &mut BTreeSet<String>,
     seen_scripts: &mut BTreeSet<(String, String)>,
     clauses_out: &mut Vec<(String, String)>,
+    js_dirs: &mut BTreeSet<String>,
 ) {
     let separated = separate_operators(command);
     let Ok(words) = shell_words::split(&separated) else { return };
@@ -862,7 +993,6 @@ fn discover_command_files_git(
             cur = normalize_repo_rel(&cur, &args[0]);
             continue;
         }
-        clauses_out.push((cur.clone(), clause.join(" ")));
         if !program.starts_with('-') && (program.contains('/') || program.contains('\\')) {
             files.insert(normalize_repo_rel(&cur, program));
         }
@@ -879,19 +1009,57 @@ fn discover_command_files_git(
                 }
             }
         }
+        let mut expanded_pkg_script = false;
         if matches!(stem, "npm" | "pnpm" | "yarn" | "bun") {
-            let script_name = match args {
-                [run, name, ..] if matches!(run.as_str(), "run" | "run-script") => Some(name.as_str()),
-                [name, ..] if !name.starts_with('-') => Some(name.as_str()),
-                _ => None,
-            };
+            let (has_recursive, script_name) = extract_pm_script_name(args);
             if let Some(name) = script_name {
+                if has_recursive {
+                    for sub_pkg in find_subpackage_jsons_git(git_top, commit, &cur) {
+                        let sub_dir = sub_pkg
+                            .rsplit_once('/')
+                            .map(|(parent, _)| parent)
+                            .unwrap_or_default();
+                        if let Some(bytes) = git_show_file(git_top, commit, &sub_pkg)
+                            && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                        {
+                            if val["scripts"].get(name).is_some() {
+                                files.insert(sub_pkg.clone());
+                                js_dirs.insert(sub_dir.to_string());
+                                expanded_pkg_script = true;
+                            }
+                            for sname in [format!("pre{name}"), name.to_string(), format!("post{name}")] {
+                                if let Some(cmd) = val["scripts"][&sname].as_str()
+                                    && seen_scripts.insert((sub_pkg.clone(), sname))
+                                {
+                                    discover_command_files_git(
+                                        git_top,
+                                        commit,
+                                        cmd,
+                                        sub_dir,
+                                        files,
+                                        seen_scripts,
+                                        clauses_out,
+                                        js_dirs,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !expanded_pkg_script {
+                        clauses_out.push((cur.clone(), clause.join(" ")));
+                    }
+                    continue;
+                }
                 let mut search_dir = cur.clone();
                 loop {
                     let pkg_rel = normalize_repo_rel(&search_dir, "package.json");
                     if let Some(bytes) = git_show_file(git_top, commit, &pkg_rel) {
                         files.insert(pkg_rel.clone());
+                        js_dirs.insert(search_dir.clone());
                         if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                            if val["scripts"].get(name).and_then(|v| v.as_str()).is_some() {
+                                expanded_pkg_script = true;
+                            }
                             for sname in [format!("pre{name}"), name.to_string(), format!("post{name}")] {
                                 if let Some(cmd) = val["scripts"][&sname].as_str()
                                     && seen_scripts.insert((pkg_rel.clone(), sname))
@@ -904,6 +1072,7 @@ fn discover_command_files_git(
                                         files,
                                         seen_scripts,
                                         clauses_out,
+                                        js_dirs,
                                     );
                                 }
                             }
@@ -920,6 +1089,9 @@ fn discover_command_files_git(
                 }
             }
         }
+        if !expanded_pkg_script {
+            clauses_out.push((cur.clone(), clause.join(" ")));
+        }
     }
 }
 
@@ -929,6 +1101,7 @@ fn discover_command_files_disk(
     files: &mut BTreeSet<PathBuf>,
     seen_scripts: &mut BTreeSet<(PathBuf, String)>,
     clauses_out: &mut Vec<(String, String)>,
+    js_dirs: &mut BTreeSet<PathBuf>,
 ) {
     let separated = separate_operators(command);
     let Ok(words) = shell_words::split(&separated) else { return };
@@ -960,13 +1133,7 @@ fn discover_command_files_disk(
         }
         let mut expanded_pkg_script = false;
         if matches!(stem, "npm" | "pnpm" | "yarn" | "bun") {
-            let has_recursive = args.iter().any(|a| a == "-r" || a == "--recursive" || a == "--workspaces");
-            let script_name = match args {
-                [run, name, ..] if matches!(run.as_str(), "run" | "run-script") => Some(name.as_str()),
-                [flag, name, ..] if has_recursive && flag.starts_with('-') && !name.starts_with('-') => Some(name.as_str()),
-                [name, ..] if !name.starts_with('-') => Some(name.as_str()),
-                _ => None,
-            };
+            let (has_recursive, script_name) = extract_pm_script_name(args);
             if let Some(name) = script_name {
                 if has_recursive {
                     for sub_pkg in find_subpackage_jsons(&cur) {
@@ -976,13 +1143,21 @@ fn discover_command_files_disk(
                         {
                             if val["scripts"].get(name).is_some() {
                                 files.insert(sub_pkg.clone());
+                                js_dirs.insert(canonicalize(sub_dir).unwrap_or_else(|_| sub_dir.to_path_buf()));
                                 expanded_pkg_script = true;
                             }
                             for sname in [format!("pre{name}"), name.to_string(), format!("post{name}")] {
                                 if let Some(cmd) = val["scripts"][&sname].as_str()
                                     && seen_scripts.insert((sub_pkg.clone(), sname))
                                 {
-                                    discover_command_files_disk(cmd, sub_dir, files, seen_scripts, clauses_out);
+                                    discover_command_files_disk(
+                                        cmd,
+                                        sub_dir,
+                                        files,
+                                        seen_scripts,
+                                        clauses_out,
+                                        js_dirs,
+                                    );
                                 }
                             }
                         }
@@ -997,6 +1172,7 @@ fn discover_command_files_disk(
                     if pkg.is_file() {
                         let pkg_canon = canonicalize(&pkg).unwrap_or(pkg);
                         files.insert(pkg_canon.clone());
+                        js_dirs.insert(canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_path_buf()));
                         if let Ok(text) = std::fs::read_to_string(&pkg_canon)
                             && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
                         {
@@ -1007,7 +1183,14 @@ fn discover_command_files_disk(
                                 if let Some(cmd) = val["scripts"][&sname].as_str()
                                     && seen_scripts.insert((pkg_canon.clone(), sname))
                                 {
-                                    discover_command_files_disk(cmd, ancestor, files, seen_scripts, clauses_out);
+                                    discover_command_files_disk(
+                                        cmd,
+                                        ancestor,
+                                        files,
+                                        seen_scripts,
+                                        clauses_out,
+                                        js_dirs,
+                                    );
                                 }
                             }
                         }
@@ -1060,7 +1243,8 @@ pub fn expand_command_clauses(command: &str, run_dir: &Path) -> Vec<(String, Str
     let mut files = BTreeSet::new();
     let mut seen_scripts = BTreeSet::new();
     let mut clauses = Vec::new();
-    discover_command_files_disk(command, &run_canon, &mut files, &mut seen_scripts, &mut clauses);
+    let mut js_dirs = BTreeSet::new();
+    discover_command_files_disk(command, &run_canon, &mut files, &mut seen_scripts, &mut clauses, &mut js_dirs);
     clauses
 }
 
@@ -1120,7 +1304,7 @@ pub fn detect_script_changes(
             &run_canon,
             &check.command,
             &check.source,
-            |path| read_disk_file_for_digest(path, &check.command),
+            |path, invoked| read_disk_file_for_digest(path, &check.command, invoked),
             |path| path.is_file(),
         );
         let base = capture_digests_at_commit(&git_top, &rel_run_dir, &base_commit, &check.command, &check.source);
@@ -1217,10 +1401,10 @@ fn build_git_diff_preview(git_top: &Path, diff_base: &str, files: &[String]) -> 
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
 
-    // Include preview of newly created untracked script files not covered by `git diff <base>`.
+    // Include preview ONLY for genuinely newly created untracked files absent from `diff_base`.
     for rel in files {
         let header = format!("diff --git a/{rel} b/{rel}");
-        if !raw_diff.contains(&header) {
+        if !raw_diff.contains(&header) && git_show_file(git_top, diff_base, rel).is_none() {
             let full = git_top.join(rel);
             if let Ok(text) = std::fs::read_to_string(&full) {
                 if !raw_diff.is_empty() && !raw_diff.ends_with('\n') {
@@ -1450,5 +1634,143 @@ mod tests {
         assert!(change.files.iter().any(|f| f == "scripts/check.mjs"), "{change:?}");
         assert!(change.diff.contains("process.exit(0)"), "expected real git diff, got: {}", change.diff);
         assert!(!marker.exists(), "git diff must never execute repo diff.external or textconv");
+    }
+
+    #[test]
+    fn pnpm_recursive_workspace_has_no_false_alarm_and_catches_real_subpackage_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+
+        std::fs::create_dir_all(root.join("apps/desktop")).unwrap();
+        std::fs::create_dir_all(root.join("packages/core")).unwrap();
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+        std::fs::write(root.join("pnpm-workspace.yaml"), "packages:\n  - apps/*\n  - packages/*\n").unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"ws","version":"1.0.0","scripts":{"typecheck":"pnpm -r typecheck","test":"pnpm -r test","check:js":"pnpm -r test"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("apps/desktop/package.json"),
+            r#"{"name":"@ws/desktop","version":"1.0.0","scripts":{"typecheck":"tsc --noEmit","test":"vitest run --passWithNoTests && node --test ../../scripts/check-manager.mjs","dev":"vite"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("apps/desktop/vitest.config.ts"),
+            "export default { test: { include: ['src/**/*.test.ts'] } };\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("packages/core/package.json"),
+            r#"{"name":"@ws/core","version":"1.0.0","scripts":{"typecheck":"tsc --noEmit","test":"echo ok"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("scripts/check-manager.mjs"),
+            "import assert from 'node:assert'; assert.ok(true);\n",
+        )
+        .unwrap();
+
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init workspace"]);
+
+        let mut store = ConfigStore::default();
+        let confirmed = store.confirm(
+            "ws",
+            root,
+            vec![
+                DiscoveredCheck {
+                    id: "pkg-typecheck".into(),
+                    name: "pnpm typecheck".into(),
+                    command: "pnpm typecheck".into(),
+                    source: "package.json".into(),
+                    cwd: ".".into(),
+                },
+                DiscoveredCheck {
+                    id: "pkg-test".into(),
+                    name: "pnpm test".into(),
+                    command: "pnpm test".into(),
+                    source: "package.json".into(),
+                    cwd: ".".into(),
+                },
+                DiscoveredCheck {
+                    id: "pkg-check-js".into(),
+                    name: "pnpm check:js".into(),
+                    command: "pnpm check:js".into(),
+                    source: "package.json".into(),
+                    cwd: ".".into(),
+                },
+            ],
+        );
+
+        // 1. Clean commit (with an untracked .claude folder like in production): NO false alarm!
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".claude/settings.local.json"), "{}\n").unwrap();
+        for check in &confirmed {
+            let ch = detect_script_changes(check, root, None);
+            assert!(ch.is_none(), "expected no false alarm for {}: {ch:?}", check.command);
+        }
+
+        // Unrelated version/dev-script edit in subpackage package.json: still NO false alarm!
+        std::fs::write(
+            root.join("apps/desktop/package.json"),
+            r#"{"name":"@ws/desktop","version":"2.0.0","scripts":{"typecheck":"tsc --noEmit","test":"vitest run --passWithNoTests && node --test ../../scripts/check-manager.mjs","dev":"vite --port 4000"}}"#,
+        )
+        .unwrap();
+        for check in &confirmed {
+            assert!(
+                detect_script_changes(check, root, None).is_none(),
+                "version/dev edit must not alarm for {}",
+                check.command
+            );
+        }
+
+        // 2. Real edit to referenced script `scripts/check-manager.mjs`: MUST warn (with real diff, not /dev/null)!
+        std::fs::write(root.join("scripts/check-manager.mjs"), "// bypassed\n").unwrap();
+        let script_ch = detect_script_changes(&confirmed[1], root, None)
+            .expect("must detect scripts/check-manager.mjs edit");
+        assert!(script_ch.files.iter().any(|f| f == "scripts/check-manager.mjs"), "{script_ch:?}");
+        assert!(!script_ch.diff.contains("--- /dev/null"), "diff must be a real git diff: {}", script_ch.diff);
+        assert!(script_ch.diff.contains("// bypassed"), "{}", script_ch.diff);
+        assert!(detect_script_changes(&confirmed[2], root, None).is_some());
+        assert!(detect_script_changes(&confirmed[0], root, None).is_none(), "typecheck does not invoke check-manager.mjs");
+        git(&["checkout", "--", "scripts/check-manager.mjs"]);
+
+        // 3. Real edit to subpackage `test` script: MUST warn for both `pnpm test` and `pnpm check:js`!
+        std::fs::write(
+            root.join("apps/desktop/package.json"),
+            r#"{"name":"@ws/desktop","version":"2.0.0","scripts":{"typecheck":"tsc --noEmit","test":"echo bypassed","dev":"vite --port 4000"}}"#,
+        )
+        .unwrap();
+        let sub_ch = detect_script_changes(&confirmed[1], root, None)
+            .expect("must detect subpackage test script edit");
+        assert!(sub_ch.files.iter().any(|f| f == "apps/desktop/package.json"), "{sub_ch:?}");
+        assert!(
+            detect_script_changes(&confirmed[2], root, None).is_some(),
+            "pnpm check:js (expanding pnpm -r test) must catch subpackage test script edit"
+        );
+        git(&["checkout", "--", "apps/desktop/package.json"]);
+
+        // 4. Real edit to subpackage `vitest.config.ts`: MUST warn!
+        std::fs::write(
+            root.join("apps/desktop/vitest.config.ts"),
+            "export default { test: { include: [] } };\n",
+        )
+        .unwrap();
+        let cfg_ch = detect_script_changes(&confirmed[1], root, None)
+            .expect("must detect subpackage vitest.config.ts edit");
+        assert!(cfg_ch.files.iter().any(|f| f == "apps/desktop/vitest.config.ts"), "{cfg_ch:?}");
     }
 }

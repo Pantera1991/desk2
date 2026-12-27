@@ -505,6 +505,7 @@ export const PROOF_CHANGED_EVENT = "proof://changed";
 
 export type ProofMode = "auto" | "ask" | "manual";
 export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
+export type ProofAbortReason = "newMessage" | "user" | "timeout" | "codeChanged" | "shutdown";
 export type ProofNotRunReason = "noChecks" | "noTests" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
 export type ProofOverall =
   | "passed"
@@ -566,6 +567,7 @@ export interface ProofRun {
   codeState: ProofCodeState;
   startedAtMs: number;
   finishedAtMs: number | null;
+  abortReason?: ProofAbortReason;
   checks: ProofCheckRun[];
 }
 

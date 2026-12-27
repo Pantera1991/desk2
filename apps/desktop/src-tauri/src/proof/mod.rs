@@ -92,6 +92,17 @@ pub struct ProofCheckRun {
     pub finished_at_ms: Option<i64>,
 }
 
+/// Why a `ProofRun` ended as `"aborted"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AbortReason {
+    NewMessage,
+    User,
+    Timeout,
+    CodeChanged,
+    Shutdown,
+}
+
 /// Complete verification run bound to one exact `code_state`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +113,8 @@ pub struct ProofRun {
     pub code_state: CodeState,
     pub started_at_ms: i64,
     pub finished_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abort_reason: Option<AbortReason>,
     pub checks: Vec<ProofCheckRun>,
 }
 
@@ -249,6 +262,12 @@ struct TurnBaseline {
     head: Option<String>,
 }
 
+struct ActiveRun {
+    run_id: String,
+    cancel: Arc<AtomicBool>,
+    abort_reason: Arc<Mutex<Option<AbortReason>>>,
+}
+
 #[derive(Clone, Debug)]
 struct TurnState {
     cwd_key: String,
@@ -260,14 +279,17 @@ struct TurnState {
     touched_worktrees: Vec<String>,
     /// True when an unrelated session had an overlapping active turn in the same `project_root`.
     had_concurrent_unrelated_turn: bool,
+    /// True when this turn interrupted an active proof run (or carried over a `NewMessage`-aborted run)
+    /// for `cwd`, so Desk resumes checking at turn end even if the turn made no code edits.
+    resume_after_turn: bool,
 }
 
 struct Inner {
     mode: ProofMode,
     config: ConfigStore,
     runs: Vec<ProofRun>,
-    /// Active cancel tokens keyed by canonical cwd.
-    active: HashMap<String, Arc<AtomicBool>>,
+    /// Active runs keyed by canonical cwd.
+    active: HashMap<String, ActiveRun>,
     /// Active agent turn state, keyed by canonical session slug.
     turns: HashMap<String, TurnState>,
     /// Effective worktree path last verified for a session slug (when work happens outside session cwd).
@@ -574,7 +596,7 @@ impl ProofEngine {
         let cwd_canon = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let cwd_key = cwd_canon.display().to_string();
         let project_root = Self::project_root_key(&cwd_canon);
-        let cancelled = self.cancel(&cwd_canon);
+        let cancelled = self.cancel_with_reason(&cwd_canon, AbortReason::NewMessage);
         let state = snapshot(&cwd_canon);
         let cwd_baseline = TurnBaseline {
             fingerprint: state.fingerprint,
@@ -608,6 +630,18 @@ impl ProofEngine {
                     had_concurrent_unrelated_turn = true;
                 }
             }
+            let had_pending_new_msg_abort = g
+                .runs
+                .iter()
+                .rev()
+                .find(|r| r.cwd == cwd_key && r.code_state.fingerprint == cwd_baseline.fingerprint)
+                .is_some_and(|r| {
+                    r.overall(false) == "aborted" && r.abort_reason == Some(AbortReason::NewMessage)
+                });
+            let prev_resume = g
+                .turns
+                .get(&slug)
+                .is_some_and(|t| t.cwd_key == cwd_key && t.resume_after_turn);
             g.last_seen
                 .insert((slug.clone(), cwd_key.clone()), cwd_baseline.clone());
             g.turns.insert(
@@ -619,6 +653,7 @@ impl ProofEngine {
                     peer_baselines,
                     touched_worktrees: Vec::new(),
                     had_concurrent_unrelated_turn,
+                    resume_after_turn: cancelled || had_pending_new_msg_abort || prev_resume,
                 },
             );
         }
@@ -840,6 +875,11 @@ impl ProofEngine {
             }
             let _ = self.run_auto_for_session(&target_wt, base_head.as_deref(), Some(&slug));
             self.host.changed(&cwd_key);
+        } else if turn.resume_after_turn {
+            // A previous proof run in `cwd` was interrupted by this turn's new message; finish
+            // checking `cwd` now even though the follow-up turn did not edit files. Already-passed
+            // checks for this exact fingerprint are reused inside `run_with_trigger`.
+            let _ = self.run_auto_for_session(&cwd_canon, turn.cwd_baseline.head.as_deref(), Some(&slug));
         }
     }
 
@@ -953,8 +993,11 @@ impl ProofEngine {
                 .rev()
                 .find(|r| r.cwd == cwd_key && r.code_state.fingerprint == code_state.fingerprint)
                 .is_some_and(|existing| {
+                    let cancelling = g.active.get(&cwd_key).is_some_and(|a| {
+                        a.run_id == existing.run_id && a.cancel.load(Ordering::SeqCst)
+                    });
                     if existing.is_active() {
-                        return true;
+                        return !cancelling;
                     }
                     if force {
                         return false;
@@ -992,8 +1035,8 @@ impl ProofEngine {
             return Ok(self.view_for_session(&cwd_canon, base_ref, session_slug));
         }
 
-        // Cancel any previous run still active for this cwd (older code).
-        self.cancel(&cwd_canon);
+        // Cancel any previous run still active for this cwd (older code or superseded run).
+        self.cancel_with_reason(&cwd_canon, AbortReason::CodeChanged);
 
         let pause_on_script_change = !user_initiated && mode == ProofMode::Ask;
         let now = chrono::Utc::now().timestamp_millis();
@@ -1006,11 +1049,53 @@ impl ProofEngine {
             }
         }
 
-        // Determine which checks would run vs pause, then compute subsumption relationships
+        // Reuse individual checks that already passed for this exact code fingerprint (e.g. when
+        // resuming a run interrupted by a new message) unless the user forced a full re-run.
+        let reused_passed: HashMap<String, ProofCheckRun> = if force {
+            HashMap::new()
+        } else {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut map = HashMap::new();
+            for prev in g.runs.iter().rev().filter(|r| {
+                r.cwd == cwd_key && r.code_state.fingerprint == code_state.fingerprint
+            }) {
+                for check in &confirmed {
+                    if map.contains_key(&check.id) {
+                        continue;
+                    }
+                    if pause_on_script_change && detected_changes.contains_key(&check.id) {
+                        continue;
+                    }
+                    let expected_change = detected_changes.get(&check.id);
+                    if let Some(prev_check) = prev.checks.iter().find(|pc| {
+                        same_check(
+                            &pc.id,
+                            &pc.cwd,
+                            &pc.command,
+                            &check.id,
+                            &check.cwd,
+                            &check.command,
+                        ) && pc.status == CheckStatus::Passed
+                            && pc.script_change.as_ref() == expected_change
+                    }) {
+                        let mut reused = prev_check.clone();
+                        reused.id = check.id.clone();
+                        reused.name = check.name.clone();
+                        map.insert(check.id.clone(), reused);
+                    }
+                }
+            }
+            map
+        };
+
+        // Determine which checks still need to run vs pause/reuse, then compute subsumption
         // (e.g. `pnpm check:rust` contains `cargo test` in `apps/desktop/src-tauri`).
         let runnable: Vec<&ConfirmedCheck> = confirmed
             .iter()
-            .filter(|c| !(pause_on_script_change && detected_changes.contains_key(&c.id)))
+            .filter(|c| {
+                !reused_passed.contains_key(&c.id)
+                    && !(pause_on_script_change && detected_changes.contains_key(&c.id))
+            })
             .collect();
         let covering = compute_covering_map(&runnable, &cwd_canon);
 
@@ -1019,7 +1104,9 @@ impl ProofEngine {
 
         for check in confirmed {
             let change = detected_changes.get(&check.id).cloned();
-            if pause_on_script_change && let Some(change) = change {
+            if let Some(reused) = reused_passed.get(&check.id) {
+                initial_checks.push(reused.clone());
+            } else if pause_on_script_change && let Some(change) = change {
                 initial_checks.push(ProofCheckRun {
                     id: check.id,
                     name: check.name,
@@ -1081,10 +1168,12 @@ impl ProofEngine {
             code_state,
             started_at_ms: now,
             finished_at_ms: all_blocked.then_some(now),
+            abort_reason: None,
             checks: initial_checks,
         };
 
         let cancel = Arc::new(AtomicBool::new(false));
+        let abort_reason = Arc::new(Mutex::new(None));
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.runs.push(proof_run);
@@ -1093,7 +1182,14 @@ impl ProofEngine {
                 g.runs.drain(..extra);
             }
             if !all_blocked {
-                g.active.insert(cwd_key.clone(), cancel.clone());
+                g.active.insert(
+                    cwd_key.clone(),
+                    ActiveRun {
+                        run_id: run_id.clone(),
+                        cancel: cancel.clone(),
+                        abort_reason: abort_reason.clone(),
+                    },
+                );
             }
             self.save_store(&g);
         }
@@ -1115,6 +1211,7 @@ impl ProofEngine {
                         base_owned.as_deref(),
                         work_items,
                         cancel,
+                        abort_reason,
                     );
                 });
         }
@@ -1133,6 +1230,7 @@ impl ProofEngine {
         base_ref: Option<&str>,
         items: Vec<WorkItem>,
         cancel: Arc<AtomicBool>,
+        abort_reason: Arc<Mutex<Option<AbortReason>>>,
     ) {
         let mut outcomes: HashMap<String, (CheckStatus, String, Option<ScriptChange>)> = HashMap::new();
 
@@ -1293,6 +1391,16 @@ impl ProofEngine {
                 && (snapshot(cwd).fingerprint != fingerprint || post_change != expected_change)
             {
                 res.status = CheckStatus::Aborted;
+                let mut reason = abort_reason.lock().unwrap_or_else(|e| e.into_inner());
+                if reason.is_none() {
+                    *reason = Some(AbortReason::CodeChanged);
+                }
+            }
+            if res.timed_out {
+                let mut reason = abort_reason.lock().unwrap_or_else(|e| e.into_inner());
+                if reason.is_none() {
+                    *reason = Some(AbortReason::Timeout);
+                }
             }
 
             let done_at = chrono::Utc::now().timestamp_millis();
@@ -1326,12 +1434,16 @@ impl ProofEngine {
         }
 
         let finished_at = chrono::Utc::now().timestamp_millis();
+        let final_abort_reason = *abort_reason.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(run) = g.runs.iter_mut().find(|r| r.run_id == run_id) {
                 run.finished_at_ms = Some(finished_at);
+                if run.overall(false) == "aborted" && run.abort_reason.is_none() {
+                    run.abort_reason = final_abort_reason;
+                }
             }
-            if g.active.get(cwd_key).is_some_and(|tok| Arc::ptr_eq(tok, &cancel)) {
+            if g.active.get(cwd_key).is_some_and(|a| Arc::ptr_eq(&a.cancel, &cancel)) {
                 g.active.remove(cwd_key);
             }
             self.save_store(&g);
@@ -1353,36 +1465,42 @@ impl ProofEngine {
         }
     }
 
-    /// Cancels an active verification run in `cwd`.
+    /// Cancels an active verification run in `cwd` (human click on ProofCard).
     pub fn cancel(&self, cwd: &Path) -> bool {
+        self.cancel_with_reason(cwd, AbortReason::User)
+    }
+
+    fn cancel_with_reason(&self, cwd: &Path, reason: AbortReason) -> bool {
         let cwd_key = canonical_key(cwd);
-        let token = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .get(&cwd_key)
-            .cloned();
-        if let Some(tok) = token {
-            tok.store(true, Ordering::SeqCst);
-            true
-        } else {
-            false
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = g.active.get(&cwd_key) else {
+            return false;
+        };
+        let already = active.cancel.swap(true, Ordering::SeqCst);
+        let run_id = active.run_id.clone();
+        {
+            let mut slot = active.abort_reason.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(reason);
+            }
         }
+        if let Some(run) = g.runs.iter_mut().find(|r| r.run_id == run_id)
+            && run.abort_reason.is_none()
+        {
+            run.abort_reason = Some(reason);
+        }
+        !already
     }
 
     /// Cancels all active runs when Desk shuts down.
     pub fn shutdown(&self) {
-        let tokens: Vec<Arc<AtomicBool>> = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active
-            .values()
-            .cloned()
-            .collect();
-        for tok in tokens {
-            tok.store(true, Ordering::SeqCst);
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for active in g.active.values() {
+            let mut slot = active.abort_reason.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(AbortReason::Shutdown);
+            }
+            active.cancel.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -2983,5 +3101,132 @@ mod tests {
         let failed = wait_done(&engine, root);
         assert_eq!(failed.overall, "failed");
         assert_eq!(failed.run.as_ref().unwrap().checks[0].status, CheckStatus::Failed);
+    }
+
+    #[test]
+    fn aborted_by_new_message_resumes_after_no_edit_turn_without_repeating_passed_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let support = tempfile::tempdir().unwrap();
+        let fast_log = support.path().join("fast.log");
+        let slow_log = support.path().join("slow.log");
+        let gate = support.path().join("slow-gate.txt");
+
+        let fast_cmd = format!(
+            "node -e \"require('fs').appendFileSync(process.argv[1], 'fast\\n')\" {}",
+            quoted(&fast_log)
+        );
+        let slow_cmd = format!(
+            "node -e \"const fs=require('fs'),g=process.argv[1],l=process.argv[2];const t=setInterval(()=>{{if(fs.existsSync(g)){{fs.appendFileSync(l,'slow\\n');clearInterval(t);process.exit(0);}}}},20);\" {} {}",
+            quoted(&gate),
+            quoted(&slow_log)
+        );
+
+        std::fs::write(
+            root.join("package.json"),
+            serde_json::json!({
+                "name": "sample",
+                "scripts": {
+                    "typecheck": fast_cmd,
+                    "test:slow": slow_cmd,
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(root.join("index.js"), "console.log('v1');\n").unwrap();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "init"]);
+
+        let host = Arc::new(FakeHost::new());
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        let ids: Vec<String> = engine.view(root, None).discovered.into_iter().map(|d| d.id).collect();
+        assert_eq!(ids.len(), 2);
+        engine.confirm(root, &ids).unwrap();
+
+        // Turn 1 edits code -> starts both checks (`typecheck` passes quickly, `test:slow` stays running).
+        engine.on_turn_start(root, "sess-1");
+        std::fs::write(root.join("index.js"), "console.log('v2');\n").unwrap();
+        engine.on_turn_end(root, "sess-1", false, false);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let v = engine.view(root, None);
+            let fast_done = v.run.as_ref().is_some_and(|r| {
+                r.checks.iter().any(|c| c.name.contains("typecheck") && c.status == CheckStatus::Passed)
+                    && r.checks.iter().any(|c| c.name.contains("test:slow") && c.status == CheckStatus::Running)
+            });
+            if fast_done {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "waiting for fast check to pass and slow check to run");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Turn 2 starts (new message arrives) -> interrupts the running check with AbortReason::NewMessage.
+        engine.on_turn_start(root, "sess-1");
+        let aborted = wait_done(&engine, root);
+        assert_eq!(aborted.overall, "aborted", "interrupted run must never look green");
+        let aborted_run = aborted.run.as_ref().unwrap();
+        assert_eq!(aborted_run.abort_reason, Some(AbortReason::NewMessage));
+        assert!(aborted_run.checks.iter().any(|c| c.name.contains("typecheck") && c.status == CheckStatus::Passed));
+        assert!(aborted_run.checks.iter().any(|c| c.name.contains("test:slow") && c.status == CheckStatus::Aborted));
+
+        // Release the gate and end Turn 2 WITHOUT editing any files -> Desk must resume checking!
+        std::fs::write(&gate, "go\n").unwrap();
+        engine.on_turn_end(root, "sess-1", false, false);
+
+        let resumed = wait_done(&engine, root);
+        assert_eq!(resumed.overall, "passed", "Desk must finish checking after the follow-up turn even with no code edits");
+        assert_eq!(resumed.run.as_ref().unwrap().abort_reason, None);
+        assert_eq!(
+            std::fs::read_to_string(&fast_log).unwrap().lines().count(),
+            1,
+            "already-passed check must NOT be repeated for the exact same code state"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&slow_log).unwrap().lines().count(),
+            1,
+            "previously aborted check must execute and complete once"
+        );
+    }
+
+    #[test]
+    fn preexisting_untracked_config_dir_does_not_trigger_checks_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let support = tempfile::tempdir().unwrap();
+        make_project(root, "echo should-not-run");
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "clean main"]);
+
+        // Pre-existing untracked `.claude/` config directory sitting in clean repo.
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".claude/settings.local.json"), "{\"permissions\":{}}\n").unwrap();
+
+        // Confirm project checks before restart.
+        let host1 = Arc::new(FakeHost::new());
+        let engine1 = Arc::new(ProofEngine::new(support.path().to_path_buf(), host1));
+        let id = engine1.view(root, None).discovered[0].id.clone();
+        engine1.confirm(root, &[id]).unwrap();
+        drop(engine1);
+
+        // Simulate Desk restart: fresh ProofEngine with no in-memory turn baseline.
+        let host2 = Arc::new(FakeHost::new());
+        let engine2 = Arc::new(ProofEngine::new(support.path().to_path_buf(), host2.clone()));
+
+        // 1. `on_turn_end` with no remembered start baseline (e.g. turn finished right after restart).
+        engine2.on_turn_end(root, "sess-after-restart", false, false);
+        assert_eq!(host2.slots_taken.load(Ordering::SeqCst), 0);
+        assert_eq!(engine2.view(root, None).overall, "notRun");
+        assert!(engine2.view(root, None).run.is_none());
+
+        // 2. Full turn where `.claude/` already existed before the turn and nothing changed.
+        engine2.on_turn_start(root, "sess-after-restart");
+        engine2.on_turn_end(root, "sess-after-restart", false, false);
+        assert_eq!(host2.slots_taken.load(Ordering::SeqCst), 0);
+        assert_eq!(engine2.view(root, None).overall, "notRun");
     }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Clock, HelpCircle, Play, Square, XCircle } from "lucide-react";
-import type { ProofCheckRun, ProofMode, ProofOverall, ProofScriptChange, ProofView } from "@desk2/protocol";
+import type { ProofAbortReason, ProofCheckRun, ProofMode, ProofOverall, ProofScriptChange, ProofView } from "@desk2/protocol";
 import {
   buildFrontProofModel,
   FrontProofBeforeAfter,
@@ -64,9 +64,16 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       base = tr("nieaktualny (kod się zmienił)");
       break;
     case "aborted":
-      base = view.run?.checks.some((c) => c.timedOut)
-        ? tr("przerwane: za długo")
-        : tr("przerwane");
+      if (view.run?.abortReason === "newMessage") {
+        const passed = view.run.checks.filter((c) => c.status === "passed").length;
+        base = passed > 0
+          ? `${tr("wstrzymane przez nową wiadomość")} · ${pluralChecks(passed, tr)}`
+          : tr("wstrzymane przez nową wiadomość");
+      } else {
+        base = view.run?.checks.some((c) => c.timedOut)
+          ? tr("przerwane: za długo")
+          : tr("przerwane");
+      }
       break;
     case "notRun":
     default:
@@ -194,7 +201,7 @@ function durationShort(ms: number): string {
   return `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
+function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason): string {
   const parts: string[] = [];
   if (c.status === "passed") {
     if (c.coveredBy) {
@@ -210,7 +217,13 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
     if (c.scriptChange) parts.push(tr("zmieniono sprawdzenie"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "aborted") {
-    parts.push(c.timedOut ? tr("przerwane: za długo") : tr("przerwane"));
+    parts.push(
+      c.timedOut
+        ? tr("przerwane: za długo")
+        : abortReason === "newMessage"
+          ? tr("przerwane nową wiadomością")
+          : tr("przerwane"),
+    );
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "running") {
     parts.push(tr("trwa…"));
@@ -275,6 +288,14 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
       };
     }
     case "aborted":
+      if (view.run?.abortReason === "newMessage") {
+        const passed = view.run.checks.filter((c) => c.status === "passed").length;
+        return {
+          stan: "przerwane",
+          title: tr("Wstrzymane przez nową wiadomość"),
+          subtitle: [passed > 0 ? pluralChecks(passed, tr) : null, place, code].filter(Boolean).join(" · "),
+        };
+      }
       return {
         stan: "przerwane",
         title: view.run?.checks.some((c) => c.timedOut)
@@ -457,7 +478,7 @@ export function ProofCard({
               <AlertTriangle size={20} />
             ) : head.stan === "blad" ? (
               <XCircle size={20} />
-            ) : head.stan === "sprawdza" ? (
+            ) : head.stan === "sprawdza" || (head.stan === "przerwane" && view.run?.abortReason === "newMessage") ? (
               <Clock size={20} />
             ) : (
               <HelpCircle size={20} />
@@ -506,6 +527,19 @@ export function ProofCard({
             })}
           </ul>
         </aside>
+      )}
+
+      {view.overall === "aborted" && view.run?.abortReason === "newMessage" && (
+        <div className="dw-brak">
+          <p>{tr("Sprawdzanie przerwała nowa wiadomość. Desk sprawdzi ponownie po tej turze.")}</p>
+          {passedChecks.length > 0 && (
+            <p className="dw-m">
+              {fill(tr("Przeszło już: {names}. Desk nie będzie ich powtarzać dla tego samego kodu."), {
+                names: passedChecks.map((c) => c.name).join(", "),
+              })}
+            </p>
+          )}
+        </div>
       )}
 
       {view.overall === "stale" && (
@@ -715,7 +749,7 @@ export function ProofCard({
                   <FrontProofRowItem cwd={cwd} model={frontModel} stale={false} onOpenWall={onOpenWall} tr={tr} />
                 )}
                 {abortedChecks.map((c) => (
-                  <CheckRow key={c.id} c={c} tr={tr} stale={false} />
+                  <CheckRow key={c.id} c={c} tr={tr} stale={false} abortReason={view.run?.abortReason} />
                 ))}
               </ul>
             </section>
@@ -796,7 +830,7 @@ export function ProofCard({
   );
 }
 
-function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }) {
+function CheckRow({ c, tr, stale, abortReason }: { c: ProofCheckRun; tr: Tr; stale: boolean; abortReason?: ProofAbortReason }) {
   const hasWarn = Boolean(c.scriptChange) || c.notRunReason === "brakeBlocked";
   return (
     <li>
@@ -819,7 +853,7 @@ function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }
         <span>
           {c.name}
           <small>
-            {checkSubtitle(c, tr)} · <code>{c.command}</code>
+            {checkSubtitle(c, tr, abortReason)} · <code>{c.command}</code>
           </small>
         </span>
       </div>
