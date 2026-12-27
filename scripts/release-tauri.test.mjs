@@ -68,3 +68,11 @@ test("Linux .deb config recommends tmux and has no unused tauri.deb.conf.json", 
     "unused tauri.deb.conf.json should be removed",
   );
 });
+
+test("release workflow lists build-essential and pkg-config for Linux builds", () => {
+  const workflow = fs.readFileSync(path.join(rootDir, ".github/workflows/release.yml"), "utf8");
+  const installLine = workflow.split("\n").find((line) => line.includes("libwebkit2gtk-4.1-dev"));
+  assert.ok(installLine, "Linux apt-get install step should exist in release.yml");
+  assert.match(installLine, /\bbuild-essential\b/);
+  assert.match(installLine, /\bpkg-config\b/);
+});
