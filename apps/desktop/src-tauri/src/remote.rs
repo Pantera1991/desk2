@@ -2323,7 +2323,7 @@ where
                         send,
                     )
                     .await;
-                    core.release_call_audio(&call_id);
+                    // serve_stream already released its own stream id before shutdown. A new one may own the call now.
                     return false;
                 }
                 Err(err_resp) => (err_resp, true),
@@ -3022,6 +3022,7 @@ mod tests {
         fn silence(&self) -> Silence {
             self.silence.clone()
         }
+        fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
         fn idle(&self) -> bool {
             self.idle.load(Ordering::SeqCst)
         }
@@ -3850,6 +3851,41 @@ mod tests {
         fn answer_permission(&self, _id: &str, _allow: bool) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn old_audio_shutdown_cannot_release_a_reconnected_phone() {
+        use std::{pin::Pin, task::{Context, Poll}};
+        struct Reconnect(Arc<Core>, String);
+        impl AsyncWrite for Reconnect {
+            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+                Poll::Ready(Ok(buf.len()))
+            }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                self.0.authorize_call_audio("phone", &self.1, "adpcm", 16000, now()).unwrap();
+                Poll::Ready(Ok(()))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        paired_phone(&core, true);
+        for _ in 0..100 {
+            let Response::CallStarted { call_id, .. } = start(&core, "phone", now()) else { panic!() };
+            let (mut client, server) = tokio::io::duplex(1024);
+            write_frame(&mut client, &Request::CallAudio {
+                call_id: call_id.clone(), codec: "adpcm".into(), sample_rate: 16000,
+            }).await.unwrap();
+            drop(client);
+            handle_stream(core.clone(), "phone".into(), server, Reconnect(core.clone(), call_id.clone()),
+                Duration::from_secs(2), Duration::from_secs(2), Arc::new(tokio::sync::Semaphore::new(MAX_MEMORY_BUDGET))).await;
+            assert!(core.audio_stream_id(&call_id).is_some());
+            core.release_call_audio(&call_id);
+            core.handle("phone", Request::CallEnd { call_id }, now());
+        }
+        assert!(core.audio_streams.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
