@@ -1,7 +1,6 @@
 //! Creating a new project folder from the palette.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Folder names allowed for a new project: letters, digits, `.`, `_`, `-`, space.
 pub fn validate_name(name: &str) -> Result<&str, String> {
@@ -88,7 +87,7 @@ fn is_missing_git_stderr(stderr: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 fn macos_clt_installed() -> bool {
-    Command::new("xcode-select")
+    crate::background::command("xcode-select")
         .arg("-p")
         .output()
         .is_ok_and(|o| o.status.success())
@@ -112,7 +111,7 @@ fn resolve_git_binary() -> Result<PathBuf, String> {
 }
 
 fn run_git_init(git_bin: &Path, dir: &Path) -> Result<(), String> {
-    let out = Command::new(git_bin)
+    let out = crate::background::command(git_bin)
         .args(["init", "-q", "-b", "main"])
         .current_dir(dir)
         .output()

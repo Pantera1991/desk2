@@ -1,7 +1,6 @@
 //! Owner-triggered paid resume. The original CLI session is never killed or reconfigured.
 use super::vault::Vault;
 use super::*;
-use std::process::Command;
 
 fn args(p: &Profile, resume: &str, max_usd: f64) -> Result<Vec<String>, String> {
     if p.provider != Provider::Anthropic || !crate::conversations::is_session_id(resume) {
@@ -100,7 +99,7 @@ pub fn resume(
     let executable = crate::agents::which(crate::env::claude_bin())
         .ok_or("Zainstaluj CLI Claude przed wznowieniem.")?;
     let key = super::vault::SystemVault.get(&p.credential_id)?;
-    let mut cmd = Command::new(executable);
+    let mut cmd = crate::background::command(executable);
     cmd.args(argv).current_dir(&project);
     // Do not inherit alternate provider endpoints, OAuth or project MCP configuration.
     // Only the explicit key is available to this isolated process.

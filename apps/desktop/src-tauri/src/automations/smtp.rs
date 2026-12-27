@@ -111,7 +111,7 @@ fn deliver_with(
         .map_err(|_| "Nie można zapisać wiadomości.")?;
     let settings = config(smtp, password, to, temp.path())?;
     // -q is first: no user curlrc can override TLS or copy credentials.
-    let mut command = Command::new(super::resolve_executable("curl"));
+    let mut command = crate::background::command(super::resolve_executable("curl"));
     command.args(["-q", "--config", "-"]);
     match transport(command, settings)? {
         super::CommandOutput::Ok { .. } => Ok(()),

@@ -20,12 +20,6 @@ fn no_new_console_launches() {
                 let allowed = match name.as_str() {
                     "background.rs" if root.ends_with("front-check/src") => 1,
                     "context_open.rs" => 4, // explicit user terminals
-                    // Existing calls in modules being migrated separately. Never increase.
-                    "new_project.rs" | "api_bots/fallback.rs" | "automations/smtp.rs"
-                    | "automations/vibe.rs" | "automations/remote_report.rs" => 1,
-                    "accounts/api_keys.rs" | "accounts/browser_mcp.rs" | "automations/events.rs"
-                    | "gesture_environment.rs" => 2,
-                    "automations.rs" => 7,
                     _ => 0,
                 };
                 let source = std::fs::read_to_string(&path).unwrap();

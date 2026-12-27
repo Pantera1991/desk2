@@ -8,7 +8,6 @@ use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -299,7 +298,7 @@ async fn poll<T: Clone + PartialEq + serde::Serialize + serde::de::DeserializeOw
 }
 
 fn output(project: &str, program: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new(resolve_executable(program));
+    let mut cmd = crate::background::command(resolve_executable(program));
     cmd.current_dir(project)
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
@@ -591,7 +590,7 @@ mod tests {
     }
 
     fn git(project: &Path, args: &[&str]) {
-        let result = Command::new("git")
+        let result = crate::background::command("git")
             .current_dir(project)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", project.join("empty.gitconfig"))
