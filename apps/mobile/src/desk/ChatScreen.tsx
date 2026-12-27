@@ -8,6 +8,7 @@ import { apart, clock, doingNow, failures, planStep, stepsOf, tracesOf, whenBack
 import { ChangesSheet, StepsSheet } from './ChatSheets';
 import { ReportAct } from './Composer';
 import { agentName, changes, folderName, lasted } from './logic';
+import { MadePicture, type PictureActs } from './MadePicture';
 import { Markdown, type Pictures } from './Markdown';
 import { MotionEnter, MotionPulse, motionTokens, useChatMotion } from './motion';
 import type { OnDemand } from './pictures';
@@ -95,8 +96,8 @@ function Quiet({ w, turn, agent, bot, model, busy, onSteps }: { w: Words; turn: 
 }
 
 /** What was written and answered, in the order in which it came. */
-const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = false, stale = false, onSteps, onCopy, onSendCard, pictures }: {
-  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; fresh?: boolean; stale?: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; onSendCard?: (text: string) => void; pictures?: Pictures;
+const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = false, stale = false, onSteps, onCopy, onSendCard, pictures, acts }: {
+  w: Words; turn: PhoneTurn; agent: string; bot?: PhoneBot; model: string; busy: boolean; fresh?: boolean; stale?: boolean; onSteps: (turn: PhoneTurn) => void; onCopy: OnCopy; onSendCard?: (text: string) => void; pictures?: Pictures; acts?: PictureActs;
 }) {
   let lastText = -1;
   if (busy) {
@@ -113,7 +114,7 @@ const Turn = memo(function Turn({ w, turn, agent, bot, model, busy, fresh = fals
           <Txt size="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</Txt>
           <Markdown w={w} text={b.text} onCopy={onCopy} pictures={pictures} />
         </View>
-      ) : null))}
+      ) : b.kind === 'picture' ? <MadePicture key={i} w={w} block={b} pictures={pictures} acts={acts} /> : null))}
     </>
   );
 });
@@ -275,7 +276,7 @@ function useTyping(): boolean {
   return on;
 }
 
-export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
+export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, queue, reported, load, onReport, onCopy, onQuote, onAnother, onStop, onRetry, onModel, onBack, onMenu, onTabs }: {
   w: Words; locale: string; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   /** Missing where there is no computer to ask. */
   load?: OnDemand;
@@ -292,6 +293,8 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   reported: (started: number) => boolean; onReport: (turn: PhoneTurn, model: string) => void;
   /** Resolves to whether it is in the clipboard. */
   onCopy: OnCopy; onQuote: (answer: string) => void;
+  /** The user wants another picture in place of the one with this name. */
+  onAnother?: (name: string) => void;
   /** Missing where nothing can stop it. */
   onStop?: () => void; onRetry: () => void; onModel?: () => void;
   onBack: () => void; onMenu?: () => void; onTabs: () => void;
@@ -323,11 +326,15 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const [sheet, setSheet] = useState<{ k: 'steps' | 'changes'; started: number } | null>(null);
   const typing = useTyping();
   // The same functions every time, so an answer that did not change is not drawn again each second.
-  const live = useRef({ onCopy, load });
-  live.current = { onCopy, load };
+  const live = useRef({ onCopy, load, onAnother });
+  live.current = { onCopy, load, onAnother };
   const [seen, setSeen] = useState<Seen | null>(null);
   const canPicture = !!load?.picture;
   const pictures = useMemo<Pictures | undefined>(() => (canPicture ? { read: (path) => live.current.load!.picture!(path), onOpen: setSeen } : undefined), [canPicture]);
+  const [canSave, canAsk] = [!!load?.save, !!onAnother];
+  const acts = useMemo<PictureActs>(() => ({
+    save: canSave ? (id) => live.current.load!.save!(id) : undefined, another: canAsk ? (name) => live.current.onAnother!(name) : undefined,
+  }), [canSave, canAsk]);
   const copy = useMemo<OnCopy>(() => (text) => live.current.onCopy(text), []);
   const steps = useMemo(() => (turn: PhoneTurn) => setSheet({ k: 'steps', started: turn.started }), []);
 
@@ -415,7 +422,7 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
               return (
                 <View key={`${turn.started}:${chat.turns.length - turns.length + i}`} style={{ gap: 16 }}>
                   {i === later ? run?.card : null}
-                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} fresh={freshTurn} stale={!end} onSteps={steps} onCopy={copy} onSendCard={onQuote} pictures={pictures} />
+                  <Turn w={w} turn={turn} agent={chat.agent} bot={chat.bot} model={model} busy={busy} fresh={freshTurn} stale={!end} onSteps={steps} onCopy={copy} onSendCard={onQuote} pictures={pictures} acts={acts} />
                   {tracesOf(chat.traces, turns, i).map((t) => (
                     <MotionEnter key={t.at} active={motion && !seenRef.current!.traces.has(t.at)} fromY={4} duration={tokens.base}>
                       <View style={{ flexDirection: 'row', gap: 8 }}>

@@ -200,6 +200,8 @@ const pl = {
     limitBack: (who: string, time: string) => `Limit ${who} wróci ${time}`, limit: (who: string) => `Skończył się limit ${who}`, at: (time: string) => `o ${time}`, limitNote: (left: string) => `Za ${left}. To, co zrobione, zostaje.`, limitStays: 'To, co zrobione, zostaje.',
     retry: 'Ponów', goOn: 'Kontynuuj', otherModel: 'Zmień model', mockupWaits: 'Makieta czeka na decyzję', pictureThere: 'Obraz jest na komputerze', showPicture: 'Dotknij, żeby pokazać obraz', picture: 'Obraz',
     pinch: 'Rozsuń palce, żeby powiększyć', share: 'Zapisz lub udostępnij', shareFailed: 'Nie udało się otworzyć udostępniania.', enlarge: 'Powiększ obraz', pictureBroken: 'Nie udało się pokazać obrazu.',
+    drawing: 'Rysuje obrazek', pictureLimit: (who: string) => `Z Twojego limitu ${who}`, savePicture: 'Zapisz w projekcie', pictureSaved: (path: string) => `Zapisano: ${path}`, anotherPicture: 'Zrób inny',
+    askAnother: (name: string) => `Zrób inny obrazek zamiast „${name}”.`, noMorePictures: 'Ta rozmowa ma już wszystkie obrazki, na które pozwalają ustawienia.',
     copyOutput: 'Kopiuj wynik', output: 'Wynik', noOutput: 'Tego wyniku nie ma już na komputerze.', outputCut: 'Pokazujemy tylko koniec wyniku.',
   },
 
@@ -439,6 +441,8 @@ const en: Words = {
     limitBack: (who, time) => `${who} limit is back ${time}`, limit: (who) => `${who} limit reached`, at: (time) => `at ${time}`, limitNote: (left) => `In ${left}. What is done stays.`, limitStays: 'What is done stays.',
     retry: 'Retry', goOn: 'Continue', otherModel: 'Change the model', mockupWaits: 'Mockup waits for a decision', pictureThere: 'The picture is on the computer', showPicture: 'Tap to show the picture', picture: 'Picture',
     pinch: 'Pinch to zoom', share: 'Save or share', shareFailed: 'Sharing could not be opened.', enlarge: 'Enlarge the picture', pictureBroken: 'The picture could not be shown.',
+    drawing: 'Drawing a picture', pictureLimit: (who) => `From your ${who} limit`, savePicture: 'Save in the project', pictureSaved: (path) => `Saved: ${path}`, anotherPicture: 'Make another',
+    askAnother: (name) => `Make another picture instead of "${name}".`, noMorePictures: 'This conversation has all the pictures that the settings allow.',
     copyOutput: 'Copy output', output: 'Output', noOutput: 'This output is no longer on the computer.', outputCut: 'Only the end of the output is shown.',
   },
 

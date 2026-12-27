@@ -305,6 +305,8 @@
     "allow-flow-peek",
     "allow-flow-edit",
     "allow-artifact-list",
+    "allow-picture-view",
+    "allow-picture-save",
     "allow-artifact-decide",
     "allow-artifact-restore",
     "allow-workflow-pause",

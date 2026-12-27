@@ -317,6 +317,18 @@
 <input id="opt-chat-contrast" type="range" min="50" max="100" step="1" value="{{chat.contrast}}" onChange="{{chat.contrastChange}}" style="width: 100%; accent-color: var(--accent); cursor: pointer">
 <div class="between muted"><span>Łagodniej</span><span>Ostrzej</span></div>
 </div>
+<h2 class="section">Obrazki</h2>
+<div class="surface list opt-list">
+<div class="between" style="gap: 16px"><div><label for="opt-chat-pictures">Obrazki w rozmowie</label><span class="opt-hint">Agent może zlecić ilustrację. Robi ją Antigravity na Twoim limicie Google, a gdy go brak, Codex na limicie ChatGPT. Wysyłany jest tylko opis obrazka i ewentualny wzór.</span></div><button id="opt-chat-pictures" class="switch" role="switch" aria-label="Obrazki w rozmowie" aria-checked="{{chat.pictures}}" disabled="{{chat.saving}}" onClick="{{chat.togglePictures}}"></button></div>
+<sc-if value="{{chat.pictures}}">
+<div class="between" style="gap: 16px"><div><span>Najwięcej obrazków w jednej rozmowie</span><span class="opt-hint">Po tej liczbie agent nie zamówi kolejnego.</span></div>
+<div class="opt-stepper">
+<button class="icon-btn" aria-label="Mniej obrazków" disabled="{{picturesPerChat.atMin}}" onClick="{{picturesPerChat.down}}">−</button>
+<input type="number" aria-label="Najwięcej obrazków w jednej rozmowie" min="1" max="50" value="{{picturesPerChat.raw}}" onChange="{{picturesPerChat.type}}" onBlur="{{picturesPerChat.finish}}">
+<button class="icon-btn" aria-label="Więcej obrazków" disabled="{{picturesPerChat.atMax}}" onClick="{{picturesPerChat.up}}">+</button>
+</div></div>
+</sc-if>
+</div>
 </div>
 </section>
 </sc-if>

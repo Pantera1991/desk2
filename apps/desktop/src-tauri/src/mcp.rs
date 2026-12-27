@@ -648,6 +648,14 @@ pub trait McpHost: Send + Sync + 'static {
     fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Artifact tools are not available".into())
     }
+    /// Whether the person lets agents have pictures made.
+    fn pictures_on(&self) -> bool {
+        true
+    }
+    /// `stop`: the agent no longer waits for the picture.
+    fn make_picture(&self, _who: crate::artifacts::tools::Caller, _args: &Value, _stop: &dyn Fn() -> bool) -> Result<Value, String> {
+        Err("Pictures are not available".into())
+    }
     fn on_approvals_changed(&self, _pending: Vec<PendingApproval>) {}
     fn on_action_logged(&self, _entry: ActionLogEntry) {}
 }
@@ -1113,7 +1121,7 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 
 /// Whether Desk itself has a tool of this name.
 pub fn is_own_tool(tool: &str) -> bool {
-    tool == LOOK_TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
+    tool == LOOK_TOOL || tool == crate::pictures::TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
 }
 
 /// Hard-limit guard enforced in Rust for every MCP tool call.
@@ -1736,6 +1744,7 @@ fn delegation_tools() -> [Value; 3] {
 fn session_tools(session: &ActiveSession) -> Value {
     if only_artifacts(session) {
         let mut tools = crate::artifacts::tools::definitions();
+        tools.push(crate::pictures::definition());
         if bot_may_ring(session) {
             tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
         }
@@ -1746,6 +1755,7 @@ fn session_tools(session: &ActiveSession) -> Value {
         if let Some(list) = tools.as_array_mut() {
             list.extend(crate::flow::tools::definitions());
             list.extend(crate::artifacts::tools::definitions());
+            list.push(crate::pictures::definition());
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
             }
@@ -1767,6 +1777,15 @@ fn session_tools(session: &ActiveSession) -> Value {
         tools.push(crate::browser_tool::tool_definition());
     }
     Value::Array(tools)
+}
+
+/// The same, without what the person switched off.
+fn offered_tools(session: &ActiveSession, pictures: bool) -> Value {
+    let mut tools = session_tools(session);
+    if let Some(list) = tools.as_array_mut().filter(|_| !pictures) {
+        list.retain(|t| t["name"] != crate::pictures::TOOL);
+    }
+    tools
 }
 
 // ── Engine implementation ───────────────────────────────────────────────────
@@ -2794,7 +2813,7 @@ impl McpEngine {
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
         }
-        if crate::artifacts::tools::ALL.contains(&tool) {
+        if tool == crate::pictures::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
         }
         if only_artifacts(session) && !(tool == CALL_OWNER && bot_may_ring(session)) {
@@ -3033,10 +3052,13 @@ impl McpEngine {
         result
     }
 
-    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder.
+    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder. A picture does
+    /// not: it uses the person's limit and sends its description out.
     fn call_artifact_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
         let result = if session.project_path.is_empty() {
             Err("Artifact tools need a session with a folder.".to_string())
+        } else if tool == crate::pictures::TOOL && self.host.is_locked() {
+            Err(crate::pictures::locked())
         } else {
             let who = crate::artifacts::tools::Caller {
                 agent: session.agent.clone(),
@@ -3047,7 +3069,7 @@ impl McpEngine {
                 project: String::new(),
                 token: session.token.clone(),
             };
-            self.host.artifact_tool(who, tool, args)
+            if tool == crate::pictures::TOOL { self.host.make_picture(who, args, &caller_left) } else { self.host.artifact_tool(who, tool, args) }
         };
         let summary = result.as_ref().err().map_or("Artifact tool completed", String::as_str);
         self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
@@ -4744,7 +4766,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": session_tools(&session) }
+            "result": { "tools": offered_tools(&session, engine.host.pictures_on()) }
         }),
         "tools/call" => {
             let tool = params
@@ -4862,6 +4884,7 @@ mod tests {
         chat_calls: Mutex<Vec<(String, String)>>,
         page_changed: AtomicBool,
         flow_calls: Mutex<Vec<(String, String, String)>>,
+        pictures_off: AtomicBool,
         notifications: Mutex<Vec<(String, String)>>,
         pub(in crate::mcp) opened: Mutex<Vec<OpenSessionRequest>>,
         /// Parent and slug.
@@ -4973,6 +4996,7 @@ mod tests {
                 chat_calls: Mutex::new(vec![]),
                 page_changed: AtomicBool::new(false),
                 flow_calls: Mutex::new(vec![]),
+                pictures_off: AtomicBool::new(false),
                 notifications: Mutex::new(vec![]),
                 opened: Mutex::new(vec![]),
                 children: Mutex::new(vec![]),
@@ -5329,6 +5353,18 @@ mod tests {
             self.flow_calls.lock().unwrap().push((format!("{} {}", who.agent, who.session), who.tile.unwrap_or_default(), tool.into()));
             Ok(json!({ "about": "A", "image": "cG5n", "mimeType": "image/png" }))
         }
+        fn pictures_on(&self) -> bool {
+            !self.pictures_off.load(Ordering::SeqCst)
+        }
+        fn make_picture(&self, who: crate::artifacts::tools::Caller, args: &Value, stop: &dyn Fn() -> bool) -> Result<Value, String> {
+            self.flow_calls.lock().unwrap().push((format!("{} {}", who.agent, who.session), who.tile.unwrap_or_default(), "make_picture".into()));
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while args["description"] == "slow" && !stop() {
+                assert!(std::time::Instant::now() < until, "nobody said that the agent had left");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(json!({ "picture": "a" }))
+        }
         fn flow_tool(&self, slug: &str, project: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.flow_calls.lock().unwrap().push((slug.into(), project.into(), tool.into()));
             match tool {
@@ -5598,6 +5634,10 @@ mod tests {
         assert!(!tool_definitions(true).to_string().contains("workflow_draft"));
     }
 
+    fn with_pictures(tools: &[&str]) -> Vec<String> {
+        tools.iter().chain([&crate::pictures::TOOL]).map(|t| t.to_string()).collect()
+    }
+
     /// Every agent saves artifacts; those Desk gives nothing else to get nothing else.
     #[test]
     fn opencode_and_other_acp_agents_get_artifacts_and_nothing_more() {
@@ -5630,7 +5670,7 @@ mod tests {
             tokens.push(config.acp.unwrap()["headers"][0]["value"].as_str().unwrap()[7..].into());
         }
         for token in &tokens {
-            assert_eq!(names(token), ALL);
+            assert_eq!(names(token), with_pictures(ALL));
             assert!(ask(token, "initialize")["result"].get("instructions").is_none(), "no words about a browser it does not have");
             for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).chain([&LOOK_TOOL]) {
                 assert_eq!(rpc_call(port, token, 2, tool, json!({}))["result"]["isError"], true, "{tool}");
@@ -5655,6 +5695,45 @@ mod tests {
         assert!(host.approvals.lock().unwrap().is_empty());
         assert!(engine.call_from_voice("save_artifact", &json!({})).is_err(), "it works in no folder");
         server.abort();
+    }
+
+    #[test]
+    fn a_picture_ends_with_the_agent_that_asked_and_the_tool_goes_away_when_it_is_switched_off() {
+        use std::io::Write;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(20));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let (chat, _lease) = chat_session(&engine, &home, "seschat:p-claude-1", crate::chat::Permission::Ask);
+        let made = rpc_call(port, &chat.token, 1, "make_picture", json!({ "description": "A kite" }));
+        assert_eq!(made["result"]["isError"], false, "{made}");
+        assert!(host.approvals.lock().unwrap().is_empty(), "nobody is asked");
+        assert_eq!(host.flow_calls.lock().unwrap()[0], ("claude seschat:p-claude-1".into(), "p-claude-1".into(), "make_picture".into()));
+        let refused = rpc_call(port, &chat.token, 2, "make_picture", json!({ "description": "A kite", "yolo": true }));
+        assert_eq!(refused["result"]["isError"], true);
+        host.locked.store(true, Ordering::SeqCst);
+        let locked = rpc_call(port, &chat.token, 5, "make_picture", json!({ "description": "A kite" }));
+        assert!(locked["result"]["isError"] == true && locked.to_string().contains("zablokowany"), "{locked}");
+        assert_eq!(host.flow_calls.lock().unwrap().len(), 1, "it orders nothing while Desk is locked");
+        host.locked.store(false, Ordering::SeqCst);
+
+        let body = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "make_picture", "arguments": { "description": "slow" } } }).to_string();
+        let mut agent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(agent, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", chat.token, body.len()).unwrap();
+        wait_until("drawing", || host.flow_calls.lock().unwrap().len() == 2);
+        let logged = engine.action_log(50).len();
+        drop(agent);
+        wait_until("ended", || engine.action_log(50).len() > logged);
+
+        let has = |on: bool| offered_tools(&chat, on).as_array().unwrap().iter().any(|t| t["name"] == crate::pictures::TOOL);
+        assert!(has(true) && !has(false));
+        host.pictures_off.store(true, Ordering::SeqCst);
+        let list = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {} }).to_string();
+        let (_, listed) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {}", chat.token)), &list);
+        assert!(!listed.contains("make_picture") && listed.contains("save_artifact"));
+        engine.shutdown();
     }
 
     #[test]
@@ -7950,7 +8029,7 @@ mod tests {
         };
 
         let (bot, _bot_lease) = open("bot:bot-test");
-        let mut expected: Vec<String> = crate::artifacts::tools::ALL.iter().map(|t| t.to_string()).collect();
+        let mut expected: Vec<String> = with_pictures(crate::artifacts::tools::ALL);
         expected.push("call_owner".into());
         assert_eq!(names(&bot), expected);
         let res = engine.call_tool_blocking(&bot, "call_owner", &json!({ "reason": "Raport gotowy" })).unwrap();
@@ -7960,7 +8039,7 @@ mod tests {
         }
 
         let (tile, _tile_lease) = open("seschat:p-mistral-vibe-1");
-        assert_eq!(names(&tile), crate::artifacts::tools::ALL);
+        assert_eq!(names(&tile), with_pictures(crate::artifacts::tools::ALL));
         assert!(engine.call_tool_blocking(&tile, "call_owner", &json!({})).is_err());
 
         host.locked.store(true, Ordering::SeqCst);

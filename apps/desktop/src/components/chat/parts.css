@@ -72,6 +72,18 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 .cx-plan li[data-state="done"] svg { color:var(--emerald) }
 .cx-plan li[data-state="now"] svg { color:var(--fg) }
 
+/* a picture that was made: its place has the size of the picture from the start */
+.cx-picture { background:var(--cx-well); border-bottom:1px solid var(--hairline) }
+.cx-picture-box { display:grid; place-items:center; width:min(100%,calc(440px * var(--cx-ratio))); aspect-ratio:var(--cx-ratio); margin-inline:auto; font-size:13px }
+button.cx-picture-box:not(:disabled) { cursor:zoom-in }
+button.cx-picture-box:focus-visible { outline-offset:-2px }
+.cx-picture-box img { display:block; width:100%; height:100%; min-height:0; object-fit:contain }
+figure.cx-card { margin:0 }
+.cx-picture-foot { flex-wrap:wrap; padding-block:var(--space-1\.5) }
+.cx-picture-note { flex-basis:100%; font:12px/18px var(--font-sans); white-space:normal; overflow-wrap:anywhere }
+.cx-picture-said { align-items:flex-start; padding-block:10px; color:var(--fg-muted) }
+.cx-picture-said svg { height:20px }
+
 .cx-role { flex:none; font-size:12px }
 .cx-agent { display:flex; flex-direction:column; gap:12px; padding:12px; border-top:1px solid var(--hairline) }
 

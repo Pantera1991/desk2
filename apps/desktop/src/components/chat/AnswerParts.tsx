@@ -11,6 +11,7 @@ import { tokenCount } from "@/lib/contextReport";
 import { usePrefs } from "@/state/prefs";
 import { Counts, DiffLine, FileName } from "./DiffLines";
 import { Chevron, D, Icon } from "./icons";
+import { PictureCard } from "./PictureCard";
 import { RichMarkdown } from "./RichMarkdown";
 import { ChatCardProvider, useChatCardEnv } from "./cards/ChatCardContext";
 import { MentionedAt, SlugText } from "./SessionLink";
@@ -639,6 +640,7 @@ function activeShimmerKey(parts: AnswerPart[], running: boolean, motionActive: b
     if (p.kind === "thinking" && p.running) return p.key;
     if (p.kind === "quiet" && p.running) return p.key;
     if ((p.kind === "command" || p.kind === "file") && p.status === "running") return p.key;
+    if (p.kind === "picture" && p.drawing) return p.key;
   }
   return null;
 }
@@ -702,6 +704,8 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
         return <File part={part} {...ids} root={root} view={view} tr={tr} shimmer={shimmer} motionActive={motionActive} liveCounts={motionActive && running} enter={enter} />;
       case "command":
         return <Command part={part} view={view} tr={tr} lang={lang} shimmer={shimmer} motionActive={motionActive} enter={enter} />;
+      case "picture":
+        return <PictureCard part={part} tr={tr} enter={enter} label={shimmer ? <ShimmerLabel text={tr("Rysuje obrazek")} active /> : <><span>{tr("Rysuje obrazek")}</span><Dots /></>} />;
       case "plan":
         return <Plan steps={part.steps} tr={tr} enter={enter} />;
       case "agent":

@@ -5,6 +5,7 @@ import {
   describeTool, editedPaths, sentMessage, subagentCards,
   type Block, type CompactionBlock, type PlanBlock, type SubagentCard, type ToolBlock, type ToolKind, type ToolStatus, type Turn,
 } from "./chatModel";
+import { pictureStep, type MadePicture } from "./madePicture";
 import { commandLooks } from "./shellCommand";
 
 /** An answer as the chat draws it: its parts in the order in which they happened. */
@@ -40,6 +41,8 @@ export type AnswerPart = { key: string } & (
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string; status: ToolStatus; output: string }
   | { kind: "changes"; files: FileChange[] }
+  /** `picture` is null while it is drawn (`drawing`) and when there is none, which `said` explains. */
+  | { kind: "picture"; shape: string; drawing: boolean; picture: MadePicture | null; said: string }
   /** What the owner answered to the agent's questions; an empty answer: none was given. */
   | { kind: "answers"; at: number; items: { label: string; answer: string }[] }
 );
@@ -291,6 +294,14 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
         if (withCard.has(b.id)) return;
         const sent = sentMessage(b);
         if (sent) return show({ key, kind: "peer", sent: true, who: sent.who, text: sent.text, status: b.status, output: b.status === "error" ? b.output ?? "" : "" });
+        const picture = pictureStep(b);
+        if (picture) {
+          const { shape, made, failed } = picture;
+          if (made.length) return made.forEach((one, n) => show({ key: n ? `${key}.${n}` : key, kind: "picture", shape, drawing: false, picture: one, said: "" }));
+          // An agent that was stopped never tells how the step ended.
+          const drawing = b.status === "running" && running;
+          return show({ key, kind: "picture", shape, drawing, picture: null, said: drawing ? "" : failed || tr("Przerwano rysowanie obrazka.") });
+        }
         const steps = quietSteps(b, key, view, root, tr);
         if (steps) return add(steps);
         const info = describeTool(b.name, b.input, tr);

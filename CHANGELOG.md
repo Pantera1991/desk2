@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Pictures in a conversation: an agent can ask Desk for an illustration (`make_picture`: a description, a shape and an optional reference from its folder), and the picture stands in the answer on the computer and on the phone.
+  - Desk uses a tool you already have: Antigravity, and when it is missing, signed out or out of limit, Codex with a ChatGPT plan. With neither, the agent hears why and draws a card or an SVG instead.
+  - The tool runs without a window in a new empty folder, with no access to the project, one picture at a time and for at most 160 seconds. Desk stops it as soon as it wants to do anything but draw, and takes only one file, checked to be a real picture.
+  - Under the picture you see whose limit it used, with "Save in the project" and "Make another"; a click enlarges it.
+  - Settings -> Chat -> Pictures turns it off and sets how many one conversation may have (5 at first). A limit that has ended is told in one sentence and not tried again until it is back. Nothing is ordered while Desk is locked.
+  - Only the description and the reference leave the computer: see `docs/PRIVACY.md`.
 - Inline graphic cards (`desk-karta`) in chat replies on desktop and mobile, sharing schema, strict validation, limits, and deterministic math in `packages/protocol/src/chatCards/` (reusing `liveBoard` plurals and number formatting).
   - Seven card kinds matching the approved mockup: decisions (`sprawy`), work status (`prace`), line chart (`wykres`), timeline (`os`), before/after comparison (`porownanie`), diagram (`schemat`), and line drawing (`rysunek`).
   - Five states: ready, streaming (delayed ~300 ms skeleton to prevent flicker), empty, invalid data (safe plain-text fallback), and older/stale (read-only).

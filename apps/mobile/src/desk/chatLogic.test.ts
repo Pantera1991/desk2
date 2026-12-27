@@ -18,6 +18,8 @@ describe('what the agent does now', () => {
     expect(doingNow(turn([step('Read', '/a.ts'), text('So')]), w)).toBe('Writing the answer');
     expect(doingNow(turn([command('pnpm test', 'running')]), w)).toBe('Running: pnpm test');
     expect(doingNow(turn([command('pnpm test', 'running')]), pl)).toBe('Uruchamia: pnpm test');
+    expect(doingNow(turn([{ kind: 'picture', state: 'drawing', shape: '16:9' }]), pl)).toBe('Rysuje obrazek');
+    expect(doingNow(turn([{ kind: 'picture', state: 'failed', shape: '16:9', text: 'x' }]), w)).toBe('Thinking');
     // The command ended: what comes next is not known yet.
     expect(doingNow(turn([command('pnpm test', 'done')]), w)).toBe('Thinking');
   });

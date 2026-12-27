@@ -62,6 +62,8 @@ function change(id: string, saved: boolean, next: (a: Artifact) => ArtifactVersi
 export const artifactFixture = {
   page: PAGE,
   list: () => all,
+  picture: (_id: string) =>
+    `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><path fill="#9cc3dd" d="M0 0h160v90H0z"/><path fill="#7a9b6b" d="M0 62q40-14 80-4t80-6v38H0z"/><path fill="#c4513f" d="m104 14 14 18-14 18-14-18z"/></svg>')}`,
   decide: (id: string, verdict: ArtifactVerdict | null, note: string) =>
     change(id, false, ({ versions }) => versions.map((v, i) => (i === versions.length - 1 ? { ...v, decision: verdict && { verdict, note, atMs: Date.now() } } : v))),
   restore: (id: string, n: number) =>

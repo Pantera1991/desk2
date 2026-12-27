@@ -18,7 +18,7 @@ describe("chat appearance", () => {
   });
 
   it("uses the normal interface font and colors when matching is disabled", () => {
-    expect(chatSettings()).toEqual({ on: true, cards: true, matchTerminal: false, contrast: 100 });
+    expect(chatSettings()).toEqual({ on: true, cards: true, pictures: true, matchTerminal: false, contrast: 100 });
     expect(chatAppearance()).toMatchObject({ "--chat-font": "var(--font-sans)", "--chat-bg": "var(--canvas)" });
     expect(chatAppearance({ chatContrast: 50 })).not.toEqual(chatAppearance({ chatContrast: 100 }));
     expect(chatSettings({ chatContrast: -10 }).contrast).toBe(50);

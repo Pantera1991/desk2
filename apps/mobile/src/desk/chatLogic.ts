@@ -81,6 +81,7 @@ export function doingNow(turn: PhoneTurn | undefined, w: Words): string {
   const last = turn?.blocks[turn.blocks.length - 1];
   const d = w.conv.doing;
   if (!last) return d.none;
+  if (last.kind === 'picture') return last.state === 'drawing' ? w.conv.drawing : d.none;
   if (last.kind !== 'step') return d.text;
   if (last.command) return last.state === 'running' && last.detail ? `${d.shell}: ${last.detail}` : d.none;
   const kind = kindOfStep(last.name);

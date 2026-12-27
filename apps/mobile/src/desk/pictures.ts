@@ -6,6 +6,8 @@ export interface OnDemand {
   output: (turn: number, step: string) => Promise<PhoneOutput>;
   /** A picture from the computer as base64 of a JPEG. Missing: this Desk cannot send it, or the phone may not read files. */
   picture?: (path: string) => Promise<string>;
+  /** Copies a picture that an agent had made into the project and answers where. Missing where there is no project. */
+  save?: (id: string) => Promise<string>;
   /** Opens the sheet of the phone in which a picture is saved or sent on. */
   share: (jpeg: string, name: string) => Promise<void>;
 }
