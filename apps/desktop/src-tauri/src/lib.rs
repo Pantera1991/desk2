@@ -846,7 +846,8 @@ impl remote::Bridge for AppBridge {
     fn call_codex_env(&self) -> Vec<(String, String)> {
         resolve_codex_call_account()
             .map(|(_, env)| env)
-            .unwrap_or_default()
+            // The account may have become ineligible after the readiness probe.
+            .unwrap_or_else(|| vec![("DESK_API_ACCOUNT".into(), String::new())])
     }
 
     fn call_codex_context(&self, call_id: &str) -> Option<String> {
@@ -908,13 +909,16 @@ impl remote::Bridge for AppBridge {
             if !allow_send() || !self.call_voice_allows_openai() {
                 return None;
             }
-            if resolve_codex_call_account().is_none() {
-                return None;
-            }
+            let Some((id, account)) = resolve_codex_call_account() else {
+                return Some(Err("Codex account unavailable".into()));
+            };
+            let still_selected = || allow_send() && resolve_codex_call_account()
+                .is_some_and(|(current, env)| current == id && env == account);
             return Some(voice::native_dictate::transcribe_with_codex(
                 &self.app,
+                &account,
                 samples,
-                allow_send,
+                &still_selected,
             ));
         }
         #[cfg(not(feature = "voice"))]
@@ -2442,12 +2446,22 @@ fn account_rename(id: String, name: String) -> Result<(), String> {
 /// The account's folder moves to Desk's trash folder; the path is returned.
 #[tauri::command]
 fn account_remove(id: String) -> Result<String, String> {
-    accounts::remove(&env::support_dir(), &id).map(|p| p.display().to_string())
+    let previous = resolve_codex_call_account();
+    let path = accounts::remove(&env::support_dir(), &id)?;
+    if previous != resolve_codex_call_account() {
+        remote_audio_codex::notify_call_voice_policy_changed();
+    }
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
 fn account_set_default(id: String) -> Result<(), String> {
-    accounts::set_default(&env::support_dir(), &id)
+    let previous = resolve_codex_call_account();
+    accounts::set_default(&env::support_dir(), &id)?;
+    if previous != resolve_codex_call_account() {
+        remote_audio_codex::notify_call_voice_policy_changed();
+    }
+    Ok(())
 }
 
 /// Limits per account (local files, plus what each provider tells about itself). `fresh`: ask the providers again.
@@ -2809,9 +2823,8 @@ fn resolve_codex_call_account() -> Option<(String, Vec<(String, String)>)> {
         Ok(Some((account_id, Some(codex_home)))) => {
             Some((account_id, vec![("CODEX_HOME".into(), codex_home)]))
         }
-        Ok(Some((account_id, None))) => Some((account_id, Vec::new())),
-        Ok(None) => None,
-        Err(_) => Some(("default".into(), Vec::new())),
+        Ok(Some((account_id, None))) => Some((account_id, remote_audio_codex::sanitize_codex_env(&[]).ok()?)),
+        Ok(None) | Err(_) => None,
     }
 }
 
