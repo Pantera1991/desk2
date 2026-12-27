@@ -18,9 +18,9 @@ use crate::discover::discover_static_routes;
 use crate::events::{DEFAULT_BATCH_INTERVAL, EventBatcher};
 use crate::launch::RunningServer;
 use crate::map::{
-    apply_viewport, execute_action, inspect_page, join_route_url, navigate_and_settle,
-    push_unique_unanswered, read_visible_text_digest, replay_steps, reset_coverage, settle_page,
-    take_page_js_errors,
+    InspectedAction, apply_viewport, execute_action, inspect_page, join_route_url,
+    navigate_and_settle, push_unique_unanswered, read_visible_text_digest, replay_steps,
+    reset_coverage, settle_page, take_page_js_errors,
 };
 use crate::probe::{
     ProbeConfig, collect_view_probe, reconcile_problems, run_probe, view_has_open_problem,
@@ -454,169 +454,10 @@ impl WarmSession {
         let selected_indices: Vec<usize> = selected_set.into_iter().collect();
         let impact_ms = impact_start.elapsed().as_millis() as u64;
 
-        // Discover NEW interactive actions on affected states (e.g. newly added button).
-        if !selected_indices.is_empty() && !self.pages.is_empty() && !changed_files.is_empty() {
-            let mut cov = CoverageCollector::new(
-                Path::new(&map.project.root),
-                &self.server.copy_root,
-                &map.project.dir,
-                self.server.port,
-            );
-            cov.enable(&self.pages[0]).await;
-            let mut seen_fps: BTreeSet<String> =
-                map.meta.values().map(|m| m.fingerprint.clone()).collect();
-
-            for &idx in &selected_indices {
-                let st = map.states[idx].clone();
-                let Some(st_meta) = map.meta.get(&st.id).cloned() else {
-                    continue;
-                };
-                if replay_steps(
-                    &self.pages[0],
-                    &self.server.base_url,
-                    &st.steps,
-                    &st_meta.selectors,
-                    step_timeout,
-                    &default_variant,
-                    &self.config,
-                )
-                .await
-                .is_err()
-                {
-                    continue;
-                }
-                let Ok(insp) = inspect_page(&self.pages[0], step_timeout).await else {
-                    continue;
-                };
-                if let Some(compile_err) = insp.compile_error {
-                    run.phase = FrontPhase::Failed;
-                    run.reason = Some(FrontReason::Code);
-                    run.log = Some(compile_err);
-                    run.ms = total_start.elapsed().as_millis() as u64;
-                    map.last_run = Some(run.clone());
-                    batcher.emit_run(run.clone());
-                    return Ok(CheckOutcome {
-                        run,
-                        views: map.views.values().cloned().collect(),
-                        problems: map.problems.values().cloned().collect(),
-                        review: map.review.values().cloned().collect(),
-                        review_count: map.open_review_count(),
-                        timing: CheckTiming {
-                            impact_ms,
-                            total_ms: total_start.elapsed().as_millis() as u64,
-                            states_total: map.states.len(),
-                            ..CheckTiming::default()
-                        },
-                    });
-                }
-                let old_slots: BTreeSet<&str> =
-                    st_meta.known_actions.iter().map(String::as_str).collect();
-                let new_actions: Vec<_> = insp
-                    .actions
-                    .iter()
-                    .filter(|a| !old_slots.contains(a.slot.as_str()))
-                    .cloned()
-                    .collect();
-                if let Some(m) = map.meta.get_mut(&st.id) {
-                    m.known_actions = insp.actions.iter().map(|a| a.slot.clone()).collect();
-                }
-
-                for act in new_actions {
-                    if replay_steps(
-                        &self.pages[0],
-                        &self.server.base_url,
-                        &st.steps,
-                        &st_meta.selectors,
-                        step_timeout,
-                        &default_variant,
-                        &self.config,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        continue;
-                    }
-                    self.pages[0].clear_loaded_assets().await;
-                    reset_coverage(&self.pages[0]).await;
-                    if execute_action(
-                        &self.pages[0],
-                        &act.act,
-                        &act.selector,
-                        &act.label,
-                        act.value.as_deref(),
-                        step_timeout,
-                    )
-                    .await
-                    .is_err()
-                    {
-                        continue;
-                    }
-                    let _ = settle_page(&self.pages[0], 350).await;
-                    if let Ok(child_insp) = inspect_page(&self.pages[0], step_timeout).await
-                        && !child_insp.server_error
-                        && child_insp.compile_error.is_none()
-                    {
-                        let fp = state_fingerprint(&child_insp.route_key, &child_insp.skeleton);
-                        if seen_fps.insert(fp.clone()) {
-                            let mut child_steps = st.steps.clone();
-                            child_steps.push(FrontStep {
-                                act: match act.act.as_str() {
-                                    "type" => FrontStepAct::Type,
-                                    "key" => FrontStepAct::Key,
-                                    _ => FrontStepAct::Click,
-                                },
-                                target: act.label.clone(),
-                                value: act.value.clone(),
-                            });
-                            let cid = stable_state_id(&child_steps);
-                            if !map.states.iter().any(|s| s.id == cid) {
-                                let files = cov
-                                    .collect_state_files(&self.pages[0], &child_insp.vite_css)
-                                    .await;
-                                let mut child_sels = st_meta.selectors.clone();
-                                child_sels.push(act.selector.clone());
-                                let child_st = FrontState {
-                                    id: cid.clone(),
-                                    screen: child_insp.screen,
-                                    name: act.label.clone(),
-                                    parent: Some(st.id.clone()),
-                                    steps: child_steps,
-                                    files,
-                                };
-                                map.meta.insert(
-                                    cid.clone(),
-                                    StateMeta {
-                                        fingerprint: fp,
-                                        url: child_insp.url,
-                                        selectors: child_sels,
-                                        known_actions: child_insp
-                                            .actions
-                                            .iter()
-                                            .map(|a| a.slot.clone())
-                                            .collect(),
-                                    },
-                                );
-                                map.states.push(child_st.clone());
-                                newly_added_states.push(child_st);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         for st in &newly_added_states {
             batcher.push_state(st.clone());
         }
         batcher.flush();
-
-        let mut final_selected: BTreeSet<usize> = selected_indices.into_iter().collect();
-        for st in &newly_added_states {
-            if let Some(pos) = map.states.iter().position(|s| s.id == st.id) {
-                final_selected.insert(pos);
-            }
-        }
-        let selected_indices: Vec<usize> = final_selected.into_iter().collect();
 
         let mut variants = if opts.variants.is_empty() {
             vec![default_variant.clone()]
@@ -639,7 +480,7 @@ impl WarmSession {
             .await;
         }
 
-        let expected_views = selected_indices.len() * variants.len();
+        let mut expected_views = selected_indices.len() * variants.len();
         run.states = map.states.len();
         run.views = expected_views;
         batcher.emit_run(run.clone());
@@ -678,10 +519,10 @@ impl WarmSession {
             .iter()
             .map(|&idx| {
                 let st = map.states[idx].clone();
-                let selectors = map
+                let (selectors, known_actions) = map
                     .meta
                     .get(&st.id)
-                    .map(|m| m.selectors.clone())
+                    .map(|m| (m.selectors.clone(), m.known_actions.clone()))
                     .unwrap_or_default();
                 let asset_changed = !changed_assets.is_empty()
                     && st.files.iter().any(|sf| {
@@ -695,6 +536,7 @@ impl WarmSession {
                 CheckJob {
                     state: st,
                     selectors,
+                    known_actions,
                     asset_changed,
                 }
             })
@@ -705,6 +547,8 @@ impl WarmSession {
         let existing_views = Arc::new(map.views.clone());
         let existing_problems = Arc::new(map.problems.clone());
         let compile_err_flag = Arc::new(Mutex::new(Option::<String>::None));
+        let has_changed_files = !changed_files.is_empty();
+        let default_variant_arc = Arc::new(default_variant.clone());
 
         let (tx, mut rx) = mpsc::unbounded_channel::<CheckWorkerEvent>();
 
@@ -714,7 +558,7 @@ impl WarmSession {
         let copy_root_arc = Arc::new(self.server.copy_root.clone());
         let front_dir_arc = Arc::new(map.project.dir.clone());
         let config_arc = self.config.clone();
-        let variants_arc = Arc::new(variants);
+        let variants_arc = Arc::new(variants.clone());
         let cancel = opts.cancel.clone();
         let force_shots = opts.force_screenshots;
         let probe_unchanged = opts.probe_unchanged;
@@ -736,6 +580,7 @@ impl WarmSession {
             let front_dir = front_dir_arc.clone();
             let config = config_arc.clone();
             let variants = variants_arc.clone();
+            let default_variant_c = default_variant_arc.clone();
             let probe_js = probe_js.clone();
             let cancel = cancel.clone();
             let shots_dir = shots_dir.clone();
@@ -812,6 +657,8 @@ impl WarmSession {
                                     .then(|| job.state.id.clone()),
                                 observed_shapes: HashMap::new(),
                                 unanswered: Vec::new(),
+                                updated_known_actions: None,
+                                new_actions: Vec::new(),
                                 replay_ms,
                                 snapshot_ms: 0,
                                 screenshot_ms: 0,
@@ -846,6 +693,8 @@ impl WarmSession {
                                         gone_state: None,
                                         observed_shapes: HashMap::new(),
                                         unanswered: Vec::new(),
+                                        updated_known_actions: None,
+                                        new_actions: Vec::new(),
                                         replay_ms,
                                         snapshot_ms: 0,
                                         screenshot_ms: 0,
@@ -861,6 +710,29 @@ impl WarmSession {
                         let snapshot_changed = prev
                             .map(|b| b.snapshot_hash != snap_hash)
                             .unwrap_or(true);
+
+                        // Discover NEW interactive action slots ONLY when `DOMSnapshot` actually
+                        // changed (using the already-rendered page, 0 extra replays!).
+                        let mut updated_known_actions: Option<Vec<String>> = None;
+                        let mut new_actions: Vec<InspectedAction> = Vec::new();
+                        if has_changed_files
+                            && prev.is_some()
+                            && snapshot_changed
+                            && variant == default_variant_c.as_ref()
+                            && let Ok(insp) = inspect_page(&page, step_timeout).await
+                            && insp.compile_error.is_none()
+                        {
+                            let old_slots: BTreeSet<&str> =
+                                job.known_actions.iter().map(String::as_str).collect();
+                            new_actions = insp
+                                .actions
+                                .iter()
+                                .filter(|a| !old_slots.contains(a.slot.as_str()))
+                                .cloned()
+                                .collect();
+                            updated_known_actions =
+                                Some(insp.actions.iter().map(|a| a.slot.clone()).collect());
+                        }
 
                         let mut screenshot_hash = prev.and_then(|b| b.screenshot_hash.clone());
                         let mut current_shot = prev
@@ -990,6 +862,8 @@ impl WarmSession {
                             gone_state: None,
                             observed_shapes,
                             unanswered,
+                            updated_known_actions,
+                            new_actions,
                             replay_ms,
                             snapshot_ms: snap_ms,
                             screenshot_ms,
@@ -1007,6 +881,7 @@ impl WarmSession {
         let mut all_views = Vec::<FrontView>::new();
         let mut new_baselines = BTreeMap::<String, ViewBaseline>::new();
         let mut gone_states_set = BTreeSet::<String>::new();
+        let mut pending_new_actions: Vec<(String, Vec<InspectedAction>)> = Vec::new();
         let mut compile_error: Option<String> = None;
         let mut replay_ms_total = 0u64;
         let mut snapshot_ms_total = 0u64;
@@ -1028,6 +903,8 @@ impl WarmSession {
                     gone_state,
                     observed_shapes,
                     unanswered,
+                    updated_known_actions,
+                    new_actions,
                     replay_ms,
                     snapshot_ms,
                     screenshot_ms,
@@ -1040,6 +917,14 @@ impl WarmSession {
                     probe_ms_total += probe_ms;
                     if took_shot {
                         screenshots_taken += 1;
+                    }
+                    if let Some(slots) = updated_known_actions
+                        && let Some(m) = map.meta.get_mut(&view.state)
+                    {
+                        m.known_actions = slots;
+                    }
+                    if !new_actions.is_empty() {
+                        pending_new_actions.push((view.state.clone(), new_actions));
                     }
                     for (k, v) in observed_shapes {
                         map.observed_api_shapes.insert(k, v);
@@ -1100,6 +985,247 @@ impl WarmSession {
                     worker_failed = Some(format!("worker task panicked or aborted: {e}"));
                 }
             }
+        }
+
+        // Explore NEW interactive actions ONLY for states whose `DOMSnapshot` actually changed!
+        if !pending_new_actions.is_empty()
+            && compile_error.is_none()
+            && worker_failed.is_none()
+            && self.server.alive()
+            && !self.pages.is_empty()
+        {
+            let mut cov = CoverageCollector::new(
+                Path::new(&map.project.root),
+                &self.server.copy_root,
+                &map.project.dir,
+                self.server.port,
+            );
+            cov.enable(&self.pages[0]).await;
+            let mut seen_fps: BTreeSet<String> =
+                map.meta.values().map(|m| m.fingerprint.clone()).collect();
+            let mut new_children: Vec<FrontState> = Vec::new();
+
+            for (parent_id, actions) in pending_new_actions {
+                let Some(parent_st) = map.states.iter().find(|s| s.id == parent_id).cloned() else {
+                    continue;
+                };
+                let Some(parent_meta) = map.meta.get(&parent_id).cloned() else {
+                    continue;
+                };
+                let _ = apply_variant_pre_nav(&self.pages[0], &default_variant).await;
+
+                for act in actions {
+                    if opts.cancel.is_cancelled() {
+                        break;
+                    }
+                    if replay_steps(
+                        &self.pages[0],
+                        &self.server.base_url,
+                        &parent_st.steps,
+                        &parent_meta.selectors,
+                        step_timeout,
+                        &default_variant,
+                        &self.config,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        continue;
+                    }
+                    self.pages[0].clear_loaded_assets().await;
+                    reset_coverage(&self.pages[0]).await;
+                    if execute_action(
+                        &self.pages[0],
+                        &act.act,
+                        &act.selector,
+                        &act.label,
+                        act.value.as_deref(),
+                        step_timeout,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        continue;
+                    }
+                    let _ = settle_page(&self.pages[0], 350).await;
+                    if let Ok(child_insp) = inspect_page(&self.pages[0], step_timeout).await
+                        && !child_insp.server_error
+                        && child_insp.compile_error.is_none()
+                    {
+                        let fp = state_fingerprint(&child_insp.route_key, &child_insp.skeleton);
+                        if seen_fps.insert(fp.clone()) {
+                            let mut child_steps = parent_st.steps.clone();
+                            child_steps.push(FrontStep {
+                                act: match act.act.as_str() {
+                                    "type" => FrontStepAct::Type,
+                                    "key" => FrontStepAct::Key,
+                                    _ => FrontStepAct::Click,
+                                },
+                                target: act.label.clone(),
+                                value: act.value.clone(),
+                            });
+                            let cid = stable_state_id(&child_steps);
+                            if !map.states.iter().any(|s| s.id == cid) {
+                                let files = cov
+                                    .collect_state_files(&self.pages[0], &child_insp.vite_css)
+                                    .await;
+                                let mut child_sels = parent_meta.selectors.clone();
+                                child_sels.push(act.selector.clone());
+                                let child_st = FrontState {
+                                    id: cid.clone(),
+                                    screen: child_insp.screen,
+                                    name: act.label.clone(),
+                                    parent: Some(parent_st.id.clone()),
+                                    steps: child_steps,
+                                    files,
+                                };
+                                map.meta.insert(
+                                    cid.clone(),
+                                    StateMeta {
+                                        fingerprint: fp,
+                                        url: child_insp.url,
+                                        selectors: child_sels,
+                                        known_actions: child_insp
+                                            .actions
+                                            .iter()
+                                            .map(|a| a.slot.clone())
+                                            .collect(),
+                                    },
+                                );
+                                map.states.push(child_st.clone());
+                                batcher.push_state(child_st.clone());
+                                new_children.push(child_st);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Capture baseline/view/probe for each newly discovered child state so it appears immediately.
+            for child_st in new_children {
+                let sels = map
+                    .meta
+                    .get(&child_st.id)
+                    .map(|m| m.selectors.clone())
+                    .unwrap_or_default();
+                for variant in &variants {
+                    expected_views += 1;
+                    let view_id = format!("{}:{}", child_st.id, variant.key());
+                    let (vw, vh, _) = variant.size.viewport();
+                    let _ = apply_variant_pre_nav(&self.pages[0], variant).await;
+                    let _ = self.pages[0].take_stats().await;
+                    let t_rep = Instant::now();
+                    let ok = replay_steps(
+                        &self.pages[0],
+                        &self.server.base_url,
+                        &child_st.steps,
+                        &sels,
+                        step_timeout,
+                        variant,
+                        &self.config,
+                    )
+                    .await
+                    .is_ok();
+                    replay_ms_total += t_rep.elapsed().as_millis() as u64;
+                    if !ok {
+                        all_views.push(FrontView {
+                            id: view_id,
+                            state: child_st.id.clone(),
+                            size: variant.size,
+                            theme: variant.theme.clone(),
+                            language: variant.language.clone(),
+                            data: variant.data,
+                            status: FrontViewStatus::Failed,
+                            changed: false,
+                            shot: None,
+                            before: None,
+                        });
+                        continue;
+                    }
+                    let (snap_hash, sms) =
+                        capture_dom_snapshot_hash(&self.pages[0], server_port)
+                            .await
+                            .unwrap_or_default();
+                    snapshot_ms_total += sms;
+                    let mut current_shot: Option<FrontShot> = None;
+                    let mut screenshot_hash: Option<String> = None;
+                    if let Ok(captured) = capture_full_page_shot(&self.pages[0], vw, vh).await {
+                        screenshot_ms_total += captured.ms;
+                        screenshots_taken += 1;
+                        screenshot_hash = Some(captured.hash.clone());
+                        current_shot = Some(if let Some(ref dir) = shots_dir {
+                            write_shot_and_prune(dir, &view_id, &captured, None)
+                        } else {
+                            let safe = view_id.replace(':', "_");
+                            FrontShot {
+                                name: format!("{safe}-{}.webp", &captured.hash[..12]),
+                                width: captured.width,
+                                height: captured.height,
+                            }
+                        });
+                    }
+                    let net = self.pages[0].take_stats().await;
+                    let js_errs = take_page_js_errors(&self.pages[0]).await;
+                    if let Ok((report, pms)) =
+                        run_probe(&self.pages[0], &probe_js, variant.size == FrontSize::Phone).await
+                    {
+                        probe_ms_total += pms;
+                        let collected = collect_view_probe(
+                            &view_id,
+                            &report,
+                            &net,
+                            &js_errs,
+                            &child_st.steps,
+                            &project_root_arc,
+                            &copy_root_arc,
+                            &front_dir_arc,
+                        );
+                        let checked_set: BTreeSet<String> =
+                            [view_id.clone()].into_iter().collect();
+                        let obs_map: BTreeMap<String, Vec<FrontProblem>> =
+                            [(view_id.clone(), collected.problems)].into_iter().collect();
+                        let touched =
+                            reconcile_problems(&mut map.problems, &checked_set, &obs_map);
+                        let rev_map: BTreeMap<String, Vec<FrontProblem>> =
+                            [(view_id.clone(), collected.review)].into_iter().collect();
+                        reconcile_problems(&mut map.review, &checked_set, &rev_map);
+                        batcher.push_problems(
+                            touched
+                                .iter()
+                                .filter_map(|id| map.problems.get(id).cloned()),
+                        );
+                    }
+                    new_baselines.insert(
+                        view_id.clone(),
+                        ViewBaseline {
+                            snapshot_hash: snap_hash,
+                            screenshot_hash,
+                            shot: current_shot.clone(),
+                        },
+                    );
+                    let status = if view_has_open_problem(&map.problems, &view_id) {
+                        FrontViewStatus::Problem
+                    } else {
+                        FrontViewStatus::Ok
+                    };
+                    let view = FrontView {
+                        id: view_id.clone(),
+                        state: child_st.id.clone(),
+                        size: variant.size,
+                        theme: variant.theme.clone(),
+                        language: variant.language.clone(),
+                        data: variant.data,
+                        status,
+                        changed: false,
+                        shot: current_shot,
+                        before: None,
+                    };
+                    map.views.insert(view_id, view.clone());
+                    batcher.push_view(view.clone());
+                    all_views.push(view);
+                }
+            }
+            batcher.flush();
         }
 
         all_views.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1178,6 +1304,7 @@ impl WarmSession {
         run.log = log;
         run.ms = total_ms;
         run.states = map.states.len();
+        run.views = expected_views;
         run.checked = views_checked;
         run.changed = views_changed;
         run.problems = map.open_problem_count();
@@ -1223,6 +1350,7 @@ impl WarmSession {
 struct CheckJob {
     state: FrontState,
     selectors: Vec<String>,
+    known_actions: Vec<String>,
     asset_changed: bool,
 }
 
@@ -1237,6 +1365,8 @@ enum CheckWorkerEvent {
         gone_state: Option<String>,
         observed_shapes: HashMap<String, Value>,
         unanswered: Vec<UnansweredRequest>,
+        updated_known_actions: Option<Vec<String>>,
+        new_actions: Vec<InspectedAction>,
         replay_ms: u64,
         snapshot_ms: u64,
         screenshot_ms: u64,

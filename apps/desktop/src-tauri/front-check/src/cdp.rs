@@ -579,6 +579,15 @@ impl CdpPage {
                 Duration::from_secs(1),
             )
             .await;
+        // Reset to `about:blank` so hash-routed SPAs do not carry stale in-memory state
+        // or skip full mount when navigating from `/#/a` to `/#/b`.
+        let _ = self
+            .call(
+                "Page.navigate",
+                json!({ "url": "about:blank" }),
+                Duration::from_secs(2),
+            )
+            .await;
     }
 
     pub async fn call(
