@@ -337,4 +337,44 @@ describe("Desktop Front real Tauri contract (items 2, 4, 5, 6, 7)", () => {
     expect(plModel?.subtitle).toBe("czeka na kompilację");
     expect(enModel?.subtitle).toBe("waiting for build");
   });
+
+  it("8. resyncs automatically when Desk restarts and resets seq to 1 with a new epoch", async () => {
+    let calls = 0;
+    const snap1 = makeSnapshot("/proj/restart", "");
+    const snap2 = { ...snap1, run: { ...snap1.run!, id: "after-restart", checked: 99 } };
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "front_state") {
+        calls++;
+        if (calls === 1) return { epoch: "ep-1", seq: 10, snapshot: snap1, meta: makeMeta() };
+        return { epoch: "ep-2", seq: 1, snapshot: snap2, meta: makeMeta() };
+      }
+      return null;
+    });
+
+    const store = getFrontStore("/proj/restart");
+    const unsub = store.subscribe(() => {});
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(store.getSnapshot().seq).toBe(10);
+
+    // Desk restarted: new epoch `ep-2` and seq resets to 1 (lower than 10!).
+    // Must NOT drop the event as stale; must re-fetch full state and adopt seq=1!
+    emitFrontEvent({
+      epoch: "ep-2",
+      root: "/proj/restart",
+      dir: "",
+      seq: 1,
+      events: [],
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(calls).toBe(2);
+    expect(store.getSnapshot().seq).toBe(1);
+    expect(store.getSnapshot().state?.run?.checked).toBe(99);
+    unsub();
+  });
 });

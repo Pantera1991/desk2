@@ -195,6 +195,49 @@ describe('Mobile Front real phone.rs wire contract (items 3, 13-15)', () => {
     expect(afterGap.state.run?.checked).toBe(12);
   });
 
+  it('resyncs full state when backend reports resync: true (evicted >64 batches) or new Desk epoch after restart', async () => {
+    const pf = makePhoneFrontState({ epoch: 'ep-1', seq: 10 });
+    let phase: 'evicted' | 'restarted' = 'evicted';
+    const { transport, sent } = makeNativeTransport((req: unknown) => {
+      const action = (req as { action: Record<string, unknown> }).action;
+      if (action.kind === 'frontState' && action.afterSeq !== undefined) {
+        if (phase === 'evicted') {
+          return { type: 'done', data: { epoch: 'ep-1', seq: 90, resync: true, events: [] } };
+        }
+        return { type: 'done', data: { epoch: 'ep-2', seq: 1, resync: true, events: [] } };
+      }
+      if (action.kind === 'frontState' && action.afterSeq === undefined) {
+        if (phase === 'evicted') {
+          return {
+            type: 'done',
+            data: makePhoneFrontState({ epoch: 'ep-1', seq: 90, run: { ...pf.run!, checked: 90 } }),
+          };
+        }
+        return {
+          type: 'done',
+          data: makePhoneFrontState({ epoch: 'ep-2', seq: 1, run: { ...pf.run!, checked: 1 } }),
+        };
+      }
+      return { type: 'done', data: null };
+    });
+
+    const initial = hydratePhoneFrontState(pf);
+    const synced1 = await pollFrontUpdates(transport, '/proj/shop', initial);
+    expect(sent[0]).toEqual({
+      type: 'do',
+      action: { kind: 'frontState', path: '/proj/shop', dir: 'apps/web', afterSeq: 10, epoch: 'ep-1' },
+    });
+    expect(synced1.seq).toBe(90);
+    expect(synced1.state.run?.checked).toBe(90);
+
+    // Desk restarted with new epoch ep-2 and seq=1 -> must resync instead of silently skipping!
+    phase = 'restarted';
+    const synced2 = await pollFrontUpdates(transport, '/proj/shop', synced1);
+    expect(synced2.epoch).toBe('ep-2');
+    expect(synced2.seq).toBe(1);
+    expect(synced2.state.run?.checked).toBe(1);
+  });
+
   it('older Desk (bad_request / unknown action) silently returns null, while real connection error on owner action propagates', async () => {
     const { transport: olderDesk } = makeNativeTransport(() => ({
       type: 'error',
