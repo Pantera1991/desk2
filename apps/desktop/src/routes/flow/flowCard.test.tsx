@@ -15,6 +15,7 @@ import { emptyChat, type Block, type Turn } from "@/lib/chatModel";
 const mocks = vi.hoisted(() => ({
   flows: [] as unknown[],
   runs: [] as unknown[],
+  tmuxMissing: false,
   drafted: null as ((e: unknown) => void) | null,
   planned: null as (() => void) | null,
   navigate: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock("@/lib/api", () => ({
     onFlowDraft: vi.fn(async (cb: (e: unknown) => void) => ((mocks.drafted = cb), () => {})),
   },
 }));
-vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ hiddenSessions: [] }) }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ hiddenSessions: [], tmuxMissing: mocks.tmuxMissing }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
@@ -165,6 +166,21 @@ describe("the card", () => {
 
   const plan = (more: Partial<FlowPlan> = {}): FlowPlan => ({ at: "23:00", daily: false, nextMs: new Date(2026, 11, 23, 23).getTime(), stale: false, why: null, ...more });
   const field = (type: string) => host.querySelector<HTMLInputElement>(`input[type="${type}"]`)!;
+
+  it("M-31: without tmux says so before the click, with the command to copy, and offers no start", async () => {
+    mocks.tmuxMissing = true;
+    await card();
+    mocks.tmuxMissing = false;
+    expect(host.querySelector('.fl-warn[role="note"]')!.textContent).toContain("tmux");
+    expect(host.querySelector(".fl-warn code")!.textContent).toMatch(/install tmux$/);
+    expect(button("Uruchom teraz")!.disabled).toBe(true);
+    expect(button("O godzinie…")!.disabled).toBe(true);
+    const write = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { platform: navigator.platform, clipboard: { writeText: write } });
+    await click("Kopiuj polecenie");
+    vi.unstubAllGlobals();
+    expect(write).toHaveBeenCalledWith(expect.stringMatching(/install tmux$/));
+  });
 
   it("lets the owner pick the hour it starts at", async () => {
     await card();

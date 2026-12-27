@@ -7,7 +7,7 @@ import { useNow } from "./flowData";
 import { clockText, dayText, fill, nextAt } from "./flowModel";
 
 /** The hour a workflow starts at by itself: setting it, confirming it again, calling it off. */
-export function FlowStart({ view, def, active, busy, act }: { view: FlowView; def: FlowDef; active: boolean; busy: boolean; act: (work: () => Promise<unknown>) => void }) {
+export function FlowStart({ view, def, active, busy, blocked = false, act }: { view: FlowView; def: FlowDef; active: boolean; busy: boolean; /** Nothing can start here now: an hour would be a promise without cover. */ blocked?: boolean; act: (work: () => Promise<unknown>) => void }) {
   const tr = useTr();
   const now = useNow();
   const { plan } = view;
@@ -27,7 +27,7 @@ export function FlowStart({ view, def, active, busy, act }: { view: FlowView; de
     return (
       <div className="fl-plan" data-tone="wait">
         <p>{tr("Workflow zmienił się od czasu ustawienia godziny. Sam nie ruszy, dopóki jej nie potwierdzisz.")}</p>
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => set(plan.at, plan.daily)}>
+        <button type="button" className="btn-ghost" disabled={busy || blocked} onClick={() => set(plan.at, plan.daily)}>
           <Clock size={14} aria-hidden="true" />
           {fill(tr("Potwierdź {n}"), clockText(plan.at))}
         </button>
@@ -67,7 +67,7 @@ export function FlowStart({ view, def, active, busy, act }: { view: FlowView; de
           <input type="checkbox" checked={form.daily} onChange={(e) => setForm({ ...form, daily: e.target.checked })} />
           {tr("codziennie")}
         </label>
-        <button type="submit" className="btn-ghost" disabled={busy || !form.at}>
+        <button type="submit" className="btn-ghost" disabled={busy || blocked || !form.at}>
           {tr("Ustaw")}
         </button>
         <button type="button" className="btn-ghost" onClick={() => setForm(null)}>
@@ -79,12 +79,12 @@ export function FlowStart({ view, def, active, busy, act }: { view: FlowView; de
     <>
       {missed}
       {wish && (
-        <button type="button" className="btn-ghost" disabled={busy} onClick={() => set(wish.at, wish.daily)}>
+        <button type="button" className="btn-ghost" disabled={busy || blocked} onClick={() => set(wish.at, wish.daily)}>
           <Clock size={14} aria-hidden="true" />
           {wish.daily ? fill(tr("Uruchamiaj codziennie o {n}"), clockText(wish.at)) : fill(tr("Uruchom {n}"), dayText(nextAt(wish.at, now), now, tr))}
         </button>
       )}
-      <button type="button" className="btn-ghost" disabled={busy} onClick={() => setForm(wish ?? { at: plan?.at ?? "23:00", daily: plan?.daily ?? false })}>
+      <button type="button" className="btn-ghost" disabled={busy || blocked} onClick={() => setForm(wish ?? { at: plan?.at ?? "23:00", daily: plan?.daily ?? false })}>
         {!wish && <Clock size={14} aria-hidden="true" />}
         {tr("O godzinie…")}
       </button>

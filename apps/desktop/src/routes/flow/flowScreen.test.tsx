@@ -9,6 +9,7 @@ import { FLOW_NOW, flowRunning, flowSaved } from "@/lib/flowFixture";
 const mocks = vi.hoisted(() => ({
   flows: [] as unknown[],
   runs: [] as unknown[],
+  tmuxMissing: false,
   push: null as ((run: unknown) => void) | null,
   drafted: null as (() => void) | null,
   navigate: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("@/state/deskContext", () => ({
     projects: [{ path: "/Users/demo/projects/sklep", name: "sklep" }, { path: "/Users/demo/projects/crm", name: "crm" }],
     sessions: mocks.sessions,
     hiddenSessions: [],
+    tmuxMissing: mocks.tmuxMissing,
     activeSlug: null,
     setActiveSlug: mocks.setActiveSlug,
     restoreSessionTiles: vi.fn(async () => {}),
@@ -112,6 +114,16 @@ describe("the Workflow screen", () => {
   const button = (name: string, within: ParentNode = host) => [...within.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim().includes(name));
   const area = (label: string) => host.querySelector(`[aria-label="${label}"]`)!;
   const push = (run: FlowRun) => step(() => mocks.push!(run));
+
+  it("M-31: without tmux the workflow does not pretend that it can start", async () => {
+    mocks.tmuxMissing = true;
+    mocks.runs = [];
+    mocks.flows = [{ ...flowSaved(), run: null }];
+    await show();
+    mocks.tmuxMissing = false;
+    expect(host.querySelector(".fl-warn code")!.textContent).toMatch(/install tmux$/);
+    expect(button("Uruchom teraz")!.disabled).toBe(true);
+  });
 
   it("shows who works, the round and what was handed over", async () => {
     await show();

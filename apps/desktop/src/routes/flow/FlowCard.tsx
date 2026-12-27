@@ -3,10 +3,12 @@ import { useNavigate } from "@tanstack/react-router";
 import { Eye, Play, Workflow } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { agentName } from "@/lib/projectView";
+import { useDesk } from "@/state/deskContext";
 import type { FlowDraft } from "./drafts";
 import { FlowDiagram } from "./FlowDiagram";
 import { FlowRules, FlowWarnings } from "./FlowRules";
@@ -39,6 +41,7 @@ function Tasks({ def }: { def: FlowDef }) {
 function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: FlowRun }) {
   const tr = useTr();
   const navigate = useNavigate();
+  const { tmuxMissing } = useDesk();
   const [refused, setRefused] = useState("");
   const { busy, run: perform } = useCommand(setRefused);
   const act = (work: () => Promise<unknown>) => {
@@ -77,6 +80,7 @@ function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: Flow
         )}
         <Tasks def={def} />
         <FlowWarnings list={view.warnings} />
+        {tmuxMissing && !active && <TmuxNeeded />}
         {refused && (
           <p className="fl-error" role="alert">
             {refused}
@@ -89,12 +93,12 @@ function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: Flow
             </button>
           )}
           {!active && (
-            <button type="button" className="btn-primary" disabled={busy} onClick={() => act(() => api.flowRun(view.project, view.id, view.hash))}>
+            <button type="button" className="btn-primary" disabled={busy || tmuxMissing} onClick={() => act(() => api.flowRun(view.project, view.id, view.hash))}>
               <Play size={14} aria-hidden="true" />
               {own ? tr("Uruchom jeszcze raz") : tr("Uruchom teraz")}
             </button>
           )}
-          <FlowStart view={view} def={def} active={active} busy={busy} act={act} />
+          <FlowStart view={view} def={def} active={active} busy={busy} blocked={tmuxMissing} act={act} />
           {run && (
             <button
               type="button"

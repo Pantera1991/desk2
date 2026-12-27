@@ -38,6 +38,15 @@ describe("native Agent dzwoni settings",()=>{
     a.c.props={...a.c.props,persistentSessions:true};
     expect(a.vals().showTestCall).toBe(true);
   });
+  it("M-31: without tmux says what is missing and how to get it, before a call is tried",()=>{
+    const a=make();
+    expect(a.vals().callsNeedTmux).toBe(false);
+    a.c.props={...a.c.props,persistentSessions:false,tmuxMissing:true};
+    const v=a.vals();
+    expect(v.callsNeedTmux).toBe(true);
+    expect(v.callsTmuxText).toMatch(/tmux/);
+    expect(v.tmuxCommand).toMatch(/install tmux$/);
+  });
   it("test call targets the selected actual session",()=>{
     const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
   });

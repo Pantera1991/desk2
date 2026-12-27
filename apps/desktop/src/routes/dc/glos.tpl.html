@@ -135,6 +135,10 @@ Zadzwoń teraz (test)
 </button></div>
 </sc-if>
 </div>
+<sc-if value="{{callsNeedTmux}}" hint-placeholder-val="{{false}}">
+<div class="stack" role="note" style="gap: 8px"><p class="muted">{{callsTmuxText}}</p>
+<div class="row wrap"><code class="mono">{{tmuxCommand}}</code><button class="btn-ghost btn-sm" type="button" onClick="{{copyTmux}}">Kopiuj polecenie</button></div></div>
+</sc-if>
 <div class="dv-calls">
 <div>
 <h3 class="subheading">Kiedy może zadzwonić</h3>
