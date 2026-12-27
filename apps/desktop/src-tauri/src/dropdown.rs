@@ -47,7 +47,7 @@ const SOMEWHERE: Place = Place { x: 0.0, y: 0.0, width: 1600.0, height: 1000.0 }
 pub struct Dropdown {
     layout_path: PathBuf,
     /// The window's place before it first dropped down; Some while docked.
-    normal: Mutex<Option<Place>>,
+    normal: Mutex<Option<(Place, bool)>>,
     /// A slide is running; presses in the meantime are dropped.
     sliding: AtomicBool,
     /// The shortcut registered now.
@@ -66,6 +66,18 @@ impl Dropdown {
 
     fn options(&self) -> crate::layout::Layout {
         crate::layout::load(&self.layout_path)
+    }
+
+    // sliding serializes callers. Both reading and setting the window can
+    // synchronously re-enter docked() via resize events on Windows.
+    fn dock(&self, read: impl FnOnce() -> (Place, bool), float: impl FnOnce()) -> bool {
+        if self.docked() {
+            return false;
+        }
+        let normal = read();
+        *self.normal.lock().unwrap() = Some(normal);
+        float();
+        true
     }
 
     pub(crate) fn docked(&self) -> bool {
@@ -432,15 +444,16 @@ fn slide_down(app: &AppHandle, window: Window) {
         return;
     }
     let options = dropdown.options();
-    let docking = {
-        let mut normal = dropdown.normal.lock().unwrap();
-        let docking = normal.is_none();
-        if docking {
-            *normal = Some(place::here(&window).unwrap_or(SOMEWHERE));
-            float(app, &window, true);
-        }
-        docking
-    };
+    let docking = dropdown.dock(
+        || {
+            let maximized = cfg!(windows) && window.is_maximized().unwrap_or(false);
+            if maximized {
+                let _ = window.unmaximize();
+            }
+            (place::here(&window).unwrap_or(SOMEWHERE), maximized)
+        },
+        || float(app, &window, true),
+    );
     let duration = Duration::from_millis(options.dropdown_animation.into());
     let to = frame(&window, options.dropdown_height);
     let above = to.y - to.height;
@@ -510,11 +523,14 @@ fn ease(step: u32, steps: u32) -> f64 {
 
 /// Back to the window desk had before the first ⌘`.
 fn undock(app: &AppHandle, window: &Window) {
-    let Some(normal) = app.state::<Dropdown>().normal.lock().unwrap().take() else {
+    let Some((normal, maximized)) = app.state::<Dropdown>().normal.lock().unwrap().take() else {
         return;
     };
     float(app, window, false);
     place::put(window, normal);
+    if maximized {
+        let _ = window.maximize();
+    }
     #[cfg(target_os = "macos")]
     let _ = app.show();
     let _ = window.show();
@@ -775,4 +791,17 @@ mod tests {
         assert_eq!(current, None);
         assert_eq!(*events.borrow(), vec!["unreg-new"]);
     }
+}
+
+#[test]
+fn docking_allows_resize_callbacks_to_read_the_state() {
+    let dropdown = Dropdown::new(PathBuf::new());
+    assert!(dropdown.dock(
+        || {
+            assert!(dropdown.normal.try_lock().unwrap().is_none());
+            (SOMEWHERE, true)
+        },
+        || assert_eq!(*dropdown.normal.try_lock().unwrap(), Some((SOMEWHERE, true))),
+    ));
+    assert!(!dropdown.dock(|| unreachable!(), || unreachable!()));
 }
