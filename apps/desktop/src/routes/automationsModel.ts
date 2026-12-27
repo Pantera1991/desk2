@@ -1,4 +1,4 @@
-import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, BotWake, ChatAgent } from "@desk2/protocol";
+import { splitRun, type AgentInfo, type Bot, type BotReply, type BotRun, type BotSpec, type BotTrigger, type BotWake, type ChatAgent } from "@desk2/protocol";
 import { isNoActionRun } from "@/lib/botMemory";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
@@ -119,6 +119,17 @@ export function chatRuns(runs: readonly BotRun[], quiet: boolean, since: number 
   return once.filter((r, i) => since === undefined || r.startedMs >= since || i === once.length - 1).slice(-CHAT_RUNS);
 }
 
+/** What a run said, without the lines Desk writes first ("claude / / : …"), and those lines for the log. */
+function runText(run: BotRun, tr: Tr): { result: string; head: string } {
+  if (run.status === "skipped") return { result: tr(SKIPS[run.summary] ?? run.summary), head: "" };
+  const { head, denied, answer } = splitRun(run.summary, run.status);
+  return {
+    result: [denied && `${tr("Brak uprawnień")}: ${denied}`, answer].filter(Boolean).join("\n") || run.summary,
+    // The chosen model, without the parts nobody chose.
+    head: head.replace(/(?: +\/)+(?= |$)/gm, " ·").replace(/ · *:/g, ":"),
+  };
+}
+
 export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity) {
   const history = runs
     .filter((r) => r.status !== "running")
@@ -128,7 +139,7 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
       trigger: r.trigger,
       time: fmtRunTime(r.startedMs, now, tr),
       duration: r.endedMs ? fmtDuration(r.endedMs - r.startedMs) : "—",
-      result: r.status === "skipped" ? tr(SKIPS[r.summary] ?? r.summary) : r.summary,
+      ...runText(r, tr),
       failed: r.status === "failed",
       skipped: r.status === "skipped",
     }));

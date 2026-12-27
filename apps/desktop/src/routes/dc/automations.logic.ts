@@ -195,7 +195,8 @@ export class Component extends DCLogic<Props, State> {
       const last = job.history[0];
       const historyError = this.props.runErrors?.[job.id] || "";
       const status = !job.supported ? this.tr("Nieobsługiwane") : live ? this.tr("W toku")
-        : last ? statusOf(last) : this.tr(job.enabled ? "W kolejce" : "Wstrzymano");
+        : last ? statusOf(last) : this.tr(!job.enabled ? "Wstrzymano" : job.spec.triggers.some((t) => t.kind === "schedule") ? "W kolejce"
+          : isJob(job.spec) ? "Gotowa" : "Nasłuchuje");
       return {
         ...job, ...controls, live, ready: !live, status,
         avatarState: mapAvatarState({ error: !live && !!last?.failed, working: live }),
@@ -315,13 +316,16 @@ export class Component extends DCLogic<Props, State> {
       asking: !!asking, notAsking: !asking, keepEditing: () => this.setState({ asking: false }),
       title: this.tr(showJobs ? (editing ? "Edytuj automatyzację" : "Nowa automatyzacja") : (editing ? "Edytuj bota" : "Nowy bot")),
       saveBtnLabel: this.tr(editing ? "Zapisz" : "Utwórz"),
+      removeTitle: this.tr(showJobs ? "Usunąć automatyzację?" : "Usunąć bota?"),
+      removeText: this.tr(showJobs ? "Usuniesz też jej historię uruchomień i MEMORY.md. Tej operacji nie można cofnąć." : "Usuniesz też jego historię uruchomień i MEMORY.md. Tej operacji nie można cofnąć."),
+      removeLabel: this.tr(showJobs ? "Usuń automatyzację" : "Usuń bota"),
       confirmRemove: async () => {
         if (!deleting || this.state.saving) return;
         this.setState({ saving: true, error: "" });
         try {
           await actions.remove(deleting.id);
           this.setState({ deleting: undefined });
-          toast(this.tr("Usunięto bota · {name}", { name: deleting.name }));
+          toast(this.tr(showJobs ? "Usunięto automatyzację · {name}" : "Usunięto bota · {name}", { name: deleting.name }));
         } catch (e) { this.setState({ error: String(e) }); }
         finally { this.setState({ saving: false }); }
       },

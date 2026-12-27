@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { BotTemplate } from "@desk2/protocol";
+import type { BotSpec, BotTemplate } from "@desk2/protocol";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { makeTr } from "@/i18n/tpl";
@@ -284,5 +284,40 @@ describe("automation dialog and cards", () => {
     expect(html()).toContain("Webhook nie nasłuchuje.");
     Object.assign(logic.props, { jobs: [jobView({ id: "j", createdMs: 1, ...spec, triggers: [{ kind: "manual" }] }, [], 0)] });
     expect(html()).not.toContain("Kopiuj curl");
+  });
+
+  it("says of an automation that has not run yet what it waits for", () => {
+    const { view, logic } = screen();
+    Object.assign(logic.props, { page: "jobs" });
+    const status = (triggers: BotSpec["triggers"], paused = false) => {
+      logic.props.jobs = [jobView({ id: "j", createdMs: 1, ...repair.spec, triggers, paused }, [], 0)];
+      return view().jobs[0].status;
+    };
+    expect(status([{ kind: "manual" }])).toBe("Gotowa");
+    expect(status([{ kind: "schedule", cron: "0 9 * * *" }, { kind: "manual" }])).toBe("W kolejce");
+    expect(status([{ kind: "webhook", path: "/a" }])).toBe("Nasłuchuje");
+    expect(status([{ kind: "manual" }], true)).toBe("Wstrzymano");
+  });
+
+  it("shows what a run said, without the raw header of Desk", () => {
+    const { view, html, logic } = screen();
+    const run = { id: "r", botId: "j", startedMs: 1, endedMs: 2, status: "ok" as const, trigger: "manual", summary: "claude /  / : wybrany w ustawieniach\nTokeny: 12\nWszystko działa." };
+    Object.assign(logic.props, { page: "jobs", jobs: [jobView({ id: "j", createdMs: 1, ...repair.spec }, [run], 0)] });
+    view().jobs[0].toggleHistory();
+    expect(html()).toContain("Wszystko działa.");
+    expect(html()).not.toContain("claude /");
+    view().jobs[0].history[0].openLog();
+    expect(html()).toContain("claude: wybrany w ustawieniach");
+    expect(html()).toContain("Tokeny: 12");
+  });
+
+  it("asks about the automation, not about a bot, and says that it was deleted", async () => {
+    const { view, html, toast, logic } = screen();
+    Object.assign(logic.props, { page: "jobs", jobs: [jobView({ id: "j", createdMs: 1, ...repair.spec }, [], 0)] });
+    view().jobs[0].remove();
+    expect(html()).toContain("Usunąć automatyzację?");
+    expect(html()).not.toContain("bota");
+    await view().confirmRemove();
+    expect(toast).toHaveBeenCalledWith("Usunięto automatyzację · Naprawa");
   });
 });

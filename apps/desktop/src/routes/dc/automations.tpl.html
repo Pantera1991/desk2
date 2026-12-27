@@ -252,12 +252,12 @@
 
 <sc-if value="{{deleting}}">
   <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
-    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Usunąć bota?" onClick="{{stop}}">
-      <h2 class="heading">Usunąć bota?</h2>
+    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="{{removeTitle}}" onClick="{{stop}}">
+      <h2 class="heading">{{removeTitle}}</h2>
       <p class="ui-strong">{{deleting.name}}</p>
-      <p>Usuniesz też jego historię uruchomień i MEMORY.md. Tej operacji nie można cofnąć.</p>
+      <p>{{removeText}}</p>
       <sc-if value="{{hasError}}"><p role="alert" class="t-rose">{{error}}</p></sc-if>
-      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">Usuń bota</button></div>
+      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">{{removeLabel}}</button></div>
     </div>
   </div>
 </sc-if>
@@ -270,6 +270,7 @@
         <button class="icon-btn" autoFocus="{{true}}" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
       </div>
       <span class="mono muted">{{log.time}} · {{log.trigger}} · {{log.duration}}</span>
+      <sc-if value="{{log.head}}"><p class="mono caption muted result">{{log.head}}</p></sc-if>
       <p class="body result">{{log.result}}</p>
     </div>
   </div>
