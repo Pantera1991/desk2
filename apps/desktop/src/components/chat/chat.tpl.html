@@ -31,6 +31,7 @@
       <sc-if value="{{t.agentTurn}}">
         <article class="agent-turn">
           <div class="turn-body">
+            <sc-if value="{{t.hasFrontAutoFix}}"><sc-slot value="{{t.frontAutoFix}}"></sc-slot></sc-if>
             <sc-slot value="{{t.parts}}"></sc-slot>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>
             <sc-for list="{{t.flowCards}}" as="fc">

@@ -5,11 +5,13 @@ import { detectSummarySentence, type FrontLang } from "./frontText";
 export interface FrontDetectProps {
   project: FrontProject;
   onAllowAndStart: () => void;
+  busy?: boolean;
+  error?: string | null;
   tr: (text: string) => string;
   lang: FrontLang;
 }
 
-export function FrontDetect({ project, onAllowAndStart, tr, lang }: FrontDetectProps) {
+export function FrontDetect({ project, onAllowAndStart, busy = false, error = null, tr, lang }: FrontDetectProps) {
   const summary = detectSummarySentence(
     project.label,
     project.screens,
@@ -69,10 +71,15 @@ export function FrontDetect({ project, onAllowAndStart, tr, lang }: FrontDetectP
       </div>
 
       <div className="fr-detect-actions">
-        <button type="button" className="fr-btn is-primary is-lg" onClick={onAllowAndStart}>
+        <button type="button" className="fr-btn is-primary is-lg" disabled={busy} onClick={onAllowAndStart}>
           <Play size={14} aria-hidden="true" />
-          {tr("Uruchom i sprawdź ekrany")}
+          {busy ? tr("Uruchamianie…") : tr("Uruchom i sprawdź ekrany")}
         </button>
+        {error && (
+          <span className="fr-action-err" role="alert">
+            {error}
+          </span>
+        )}
       </div>
     </section>
   );

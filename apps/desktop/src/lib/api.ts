@@ -82,7 +82,89 @@ import {
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
-import { ARTIFACT_EVENT, PROOF_CHANGED_EVENT, REJECTED_CHANGED_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict, type Passes, type ProofView, type RejectedIdea, type RejectedSource } from "@desk2/protocol";
+import {
+  ARTIFACT_EVENT,
+  PROOF_CHANGED_EVENT,
+  REJECTED_CHANGED_EVENT,
+  type Artifact,
+  type ArtifactEvent,
+  type ArtifactVerdict,
+  type FrontEvent,
+  type FrontKind,
+  type FrontProject,
+  type FrontRun,
+  type FrontSnapshot,
+  type FrontText,
+  type Passes,
+  type ProofView,
+  type RejectedIdea,
+  type RejectedSource,
+} from "@desk2/protocol";
+
+export const FRONT_EVENT = "front://event";
+
+export type FrontSandboxKind = "macosSandboxExec" | "linuxBwrap" | "unsupported";
+
+export interface FrontSandboxInfo {
+  kind: FrontSandboxKind;
+  detail: string;
+  warning?: FrontText;
+}
+
+export interface FrontConsentChange {
+  files: string[];
+  diff: string;
+  previousStart: string;
+  currentStart: string;
+}
+
+export interface FrontAutoFixRecord {
+  problemId: string;
+  title: FrontText;
+  kind: FrontKind;
+}
+
+export interface FrontAutoFixSummary {
+  sessionId: string;
+  rounds: number;
+  fixed: FrontAutoFixRecord[];
+  remaining: number;
+  atMs: number;
+}
+
+export interface FrontMeta {
+  waitingReason?: FrontText;
+  diskWarning?: FrontText;
+  sandbox: FrontSandboxInfo;
+  consentChanged?: FrontConsentChange;
+  autoFix: boolean;
+  lastAutoFix?: FrontAutoFixSummary;
+  unansweredRequests: number;
+  hasMockConfig: boolean;
+  preexistingOpenProblems: number;
+}
+
+export interface FrontStateEnvelope {
+  epoch?: string;
+  seq: number;
+  snapshot: FrontSnapshot;
+  meta: FrontMeta;
+}
+
+export interface FrontEventBatch {
+  epoch?: string;
+  root: string;
+  dir: string;
+  seq: number;
+  events: FrontEvent[];
+  meta?: FrontMeta;
+}
+
+export interface FrontFixResult {
+  sessionId: string;
+  openedNew: boolean;
+  problemIds: string[];
+}
 import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
@@ -2430,6 +2512,76 @@ export const api = {
   onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
     if (!isTauriRuntime()) return () => {};
     return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
+  },
+
+  // --- Frontend screen checker (front/) ---
+  frontDetect: async (cwd: string): Promise<FrontProject[]> =>
+    isTauriRuntime() ? invoke<FrontProject[]>("front_detect", { cwd }) : [],
+  frontState: async (cwd: string, dir?: string | null): Promise<FrontStateEnvelope | null> =>
+    isTauriRuntime() ? invoke<FrontStateEnvelope | null>("front_state", { cwd, dir: dir ?? null }) : null,
+  frontAllow: async (cwd: string, dir?: string | null, startRun = true): Promise<FrontStateEnvelope | null> =>
+    isTauriRuntime()
+      ? invoke<FrontStateEnvelope>("front_allow", { cwd, dir: dir ?? null, startRun })
+      : null,
+  frontRun: async (
+    cwd: string,
+    scope: FrontRun["scope"],
+    dir?: string | null,
+    changedFiles?: string[] | null,
+  ): Promise<FrontStateEnvelope | null> =>
+    isTauriRuntime()
+      ? invoke<FrontStateEnvelope>("front_run", {
+          cwd,
+          dir: dir ?? null,
+          scope,
+          changedFiles: changedFiles ?? null,
+        })
+      : null,
+  frontStop: async (cwd: string, dir?: string | null): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("front_stop", { cwd, dir: dir ?? null }) : false,
+  frontKeep: async (
+    cwd: string,
+    problemId: string,
+    kept: boolean,
+    dir?: string | null,
+  ): Promise<FrontStateEnvelope | null> =>
+    isTauriRuntime()
+      ? invoke<FrontStateEnvelope>("front_keep", { cwd, dir: dir ?? null, problemId, kept })
+      : null,
+  frontShot: async (
+    cwd: string,
+    name: string,
+    thumb = false,
+    dir?: string | null,
+  ): Promise<string | null> =>
+    isTauriRuntime()
+      ? invoke<string>("front_shot", { cwd, dir: dir ?? null, name, thumb })
+      : null,
+  frontFix: async (
+    cwd: string,
+    problemIds: string[],
+    dir?: string | null,
+  ): Promise<FrontFixResult | null> =>
+    isTauriRuntime()
+      ? invoke<FrontFixResult>("front_fix", { cwd, dir: dir ?? null, problemIds })
+      : null,
+  frontFixStart: async (cwd: string, dir?: string | null): Promise<FrontFixResult | null> =>
+    isTauriRuntime() ? invoke<FrontFixResult>("front_fix_start", { cwd, dir: dir ?? null }) : null,
+  frontPrepareMocks: async (cwd: string, dir?: string | null): Promise<FrontFixResult | null> =>
+    isTauriRuntime()
+      ? invoke<FrontFixResult>("front_prepare_mocks", { cwd, dir: dir ?? null })
+      : null,
+  frontSetAutoFix: async (
+    cwd: string,
+    enabled: boolean,
+    dir?: string | null,
+  ): Promise<FrontStateEnvelope | null> =>
+    isTauriRuntime()
+      ? invoke<FrontStateEnvelope>("front_set_auto_fix", { cwd, dir: dir ?? null, enabled })
+      : null,
+  onFrontEvent: async (cb: (batch: FrontEventBatch) => void): Promise<() => void> => {
+    if (!isTauriRuntime()) return () => {};
+    return listen<FrontEventBatch>(FRONT_EVENT, (ev) => cb(ev.payload));
   },
 
   // --- Rejected ideas list (rejected.rs) ---

@@ -37,6 +37,7 @@ import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
 import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
 import { ProofCard } from "@/components/ProofCard";
+import { FrontAutoFixSummary } from "@/components/front/FrontProofParts";
 import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
 import "./attachments.css";
 
@@ -44,6 +45,8 @@ const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 const artifactCard = (id: string) => createElement(ArtifactCard, { id });
 const proofCard = (cwd: string, baseRef?: string | null) =>
   createElement(ProofCard, { cwd, baseRef, inChat: true, showHeader: true, autoRun: true });
+const frontAutoFix = (cwd: string) =>
+  createElement(FrontAutoFixSummary, { cwd });
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -219,6 +222,7 @@ export function ChatPane({
       flowCard,
       artifactCard,
       proofCard,
+      frontAutoFix,
       artifacts,
       events,
       focusRun,

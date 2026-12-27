@@ -1947,6 +1947,7 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
     crate::worktree_disk::unlock(project, &path);
     // No --force: git refuses when the worktree has uncommitted changes.
     git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, &path))?;
+    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), &path);
     Ok(())
 }
 

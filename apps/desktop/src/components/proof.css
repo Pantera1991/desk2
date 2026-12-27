@@ -240,3 +240,163 @@
 @media (prefers-reduced-motion: reduce) {
   .dw-enter { animation: none; }
 }
+
+/* ---- Front appearance proof in Done card (1:1 with docs/mockups/front-ekrany.html) ---- */
+.dw-para {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dw-para figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dw-para figcaption {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fg-muted);
+}
+
+.dw-shot-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas);
+  cursor: pointer;
+}
+
+.dw-shot-btn img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dw-front-row {
+  align-items: center;
+}
+
+.dw-front-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.dw-front-copy strong {
+  font-weight: 600;
+}
+
+.dw-open-wall {
+  flex: none;
+}
+
+.dw-zoom-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.dw-zoom-box {
+  max-width: 960px;
+  max-height: 88vh;
+  width: 100%;
+  background: var(--elevated);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+}
+
+.dw-zoom-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dw-zoom-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.dw-autofix {
+  background: var(--elevated);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+}
+
+.dw-autofix > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--fg);
+  font-weight: 500;
+  list-style: none;
+}
+
+.dw-autofix-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--emerald);
+  flex: none;
+}
+
+.dw-autofix-list {
+  margin: 8px 0 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dw-autofix-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dw-autofix-list code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.dw-shot-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+  background: var(--elevated-2);
+}
+
+.dw-shot-placeholder.is-error {
+  color: var(--rose);
+}

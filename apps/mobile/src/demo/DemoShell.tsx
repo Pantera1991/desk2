@@ -1,11 +1,13 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Linking, View } from 'react-native';
-import type { PhoneEvening, PhoneTurn } from '@desk2/protocol';
+import type { FrontStoreState, PhoneEvening, PhoneTurn } from '@desk2/protocol';
+import { applyFrontEvents, hydrateFrontSnapshot, setProblemKept } from '@desk2/protocol';
 import { Toast } from '../components/Toast';
 import { ComputerScreen, computerState, RemoteScreen } from '../desk/ComputerScreens';
 import { EveningCard, EveningRow, EveningSheet } from '../desk/Evening';
 import { nightOf, planOf } from '../desk/eveningPlan';
+import { FrontMobileFlow, FrontSummaryEntry } from '../desk/FrontScreens';
 import { HomeScreen } from '../desk/Home';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from '../desk/ListScreens';
 import { agentName, greeting, places, sessionRows, talkRows, waits, type Wait } from '../desk/logic';
@@ -29,10 +31,11 @@ import { useI18n } from '../i18n';
 import { policyUrl } from '../privacyPolicy';
 import { useTheme } from '../theme';
 import { ASK, CART, DEMO_MODEL, demoData, demoReply, MORNING, type Decision } from './data';
+import { demoFrontSnapshot, getDemoMobileShot } from './frontDemo';
 import { DemoBar } from './DemoBar';
 import { DRAWN, DrawnScreen } from './DrawnScreen';
 
-type Screen = { k: 'chat'; id: string } | { k: 'computer' | 'bots' | 'usage' | 'settings' | 'remote' };
+type Screen = { k: 'chat'; id: string } | { k: 'front'; path: string; name: string } | { k: 'computer' | 'bots' | 'usage' | 'settings' | 'remote' };
 /** These fill the phone, as in the real app. */
 const WHOLE: Screen['k'][] = ['chat', 'remote'];
 const HERE: MorePlace[] = ['computer', 'bots', 'usage', 'settings'];
@@ -76,6 +79,49 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const talks = talkRows(data.talks, w);
   const [evening, setEvening] = useState<PhoneEvening | null>(null);
   const [asking, setAsking] = useState(false);
+  const [frontState, setFrontState] = useState<FrontStoreState>(() => hydrateFrontSnapshot(demoFrontSnapshot(locale)));
+  const frontByProject = useMemo(() => ({ [frontState.project.root]: frontState }), [frontState]);
+  const demoFrontLoader = useMemo(
+    () => ({ loadShot: async (opts: { name?: string }) => getDemoMobileShot(opts.name ?? '') }),
+    [],
+  );
+  const demoFrontActions = useMemo(
+    () => ({
+      onFixAll: async (ids: string[]) => {
+        setFrontState((cur) => {
+          const updated = ids
+            .map((id) => cur.problems[id])
+            .filter(Boolean)
+            .map((p) => ({ ...p, status: 'fixed' as const }));
+          return applyFrontEvents(cur, [{ type: 'problems', run: cur.run?.id ?? 'demo-run-1', problems: updated }]);
+        });
+      },
+      onFixOne: async (id: string) => {
+        setFrontState((cur) => {
+          const p = cur.problems[id];
+          if (!p) return cur;
+          const vId = p.places[0]?.view;
+          const v = vId ? cur.views[vId] : undefined;
+          return applyFrontEvents(cur, [
+            { type: 'problems', run: cur.run?.id ?? 'demo-run-1', problems: [{ ...p, status: 'fixed' }] },
+            ...(v
+              ? [
+                  {
+                    type: 'views' as const,
+                    run: cur.run?.id ?? 'demo-run-1',
+                    views: [{ ...v, status: 'ok' as const, changed: true, shot: { name: 'demo-cart-after', width: 390, height: 844 } }],
+                  },
+                ]
+              : []),
+          ]);
+        });
+      },
+      onKeep: async (id: string) => setFrontState((cur) => setProblemKept(cur, id, true)),
+      onUndoKeep: async (id: string) => setFrontState((cur) => setProblemKept(cur, id, false)),
+      onOpenOnComputer: () => notHere(),
+    }),
+    [],
+  );
   const computer = { ...data.computer, evening: evening ?? data.computer.evening };
   const night = nightOf(computer, now);
   const working = rows.filter((r) => r.group === 'working').length;
@@ -153,9 +199,19 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     const mine = written[id] ?? NONE;
     const ask: Ask | null = id === CART && !decision ? { id: 'demo-ask', view: { full: ASK }, block: null, reason: null, where } : null;
     const traces: Trace[] = id === CART && decision ? [{ allow: decision === 'allow', what: ASK, at: decidedAt }] : NONE;
+    const projFront = row?.session.project?.path ? frontByProject[row.session.project.path] : undefined;
     return (
       <ChatScreen
         key={`${id}:${look}`} w={w} locale={locale} now={now} ask={ask} answering={false} terminalHint={false} onAnswer={decide} onTerminal={notHere} onStarter={notHere} onBack={back} onMenu={notHere} onTabs={() => toTab('sessions')}
+        frontEntry={
+          projFront && row?.session.project ? (
+            <FrontSummaryEntry
+              state={projFront}
+              locale={locale}
+              onPress={() => open({ k: 'front', path: row.session.project!.path, name: row.session.project!.name })}
+            />
+          ) : null
+        }
         // The clipboard of the phone is not touched here either.
         onCopy={async () => { notHere(); return false; }} onQuote={(text) => setQuotes((all) => ({ ...all, [id]: quoteOf(text) }))} onStop={notHere} onRetry={notHere} onModel={notHere}
         reported={(started) => reported.has(`${id}:${started}`)} onReport={(turn, model) => setReport({ id: `${id}:${turn.started}`, answer: { text: answerOf(turn), agent: agentName(agent, w), model } })}
@@ -176,6 +232,16 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const screen = () => {
     switch (top?.k) {
       case 'chat': return chatView(top.id);
+      case 'front': return (
+        <FrontMobileFlow
+          projectName={top.name}
+          state={frontState}
+          loader={demoFrontLoader}
+          actions={demoFrontActions}
+          locale={locale}
+          onBack={back}
+        />
+      );
       case 'computer': return (
         <ComputerScreen w={w} computer={data.computer} frame={null} drawn={<DrawnScreen />} screenNote={null} onControl={() => open({ k: 'remote' })} onAct={notHere} onAwake={notHere} onAccess={notHere} onBack={back} />
       );
@@ -198,7 +264,12 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
         />
       );
     }
-    const tree: TreeProps = { w, locale, now, places: placed, computer: data.computer.name, online: true, message: null, onComputer: () => open({ k: 'computer' }), onOpen: openChat, onNew: notHere, onProject: notHere };
+    const tree: TreeProps = {
+      w, locale, now, places: placed, computer: data.computer.name, online: true, message: null,
+      onComputer: () => open({ k: 'computer' }), onOpen: openChat, onNew: notHere, onProject: notHere,
+      frontByProject,
+      onOpenFront: (place) => open({ k: 'front', path: place.path, name: place.name }),
+    };
     switch (tab) {
       case 'sessions': return <SessionsScreen {...tree} banner={null} onSearch={notHere} />;
       case 'talks': return (

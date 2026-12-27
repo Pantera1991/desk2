@@ -2,7 +2,10 @@
 //! rendering for zero-diff determinism, DNS isolation, and clean process-group teardown.
 
 use crate::launch::free_port;
-use crate::resources::{configure_low_priority_group, kill_process_group};
+use crate::resources::{
+    configure_low_priority_group, kill_process_group, notify_process_exited,
+    notify_process_spawned,
+};
 use crate::sandbox::create_temp_dir;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -163,6 +166,7 @@ impl HeadlessChrome {
         let child = cmd
             .spawn()
             .map_err(|e| format!("Failed to launch {}: {e}", chrome.name))?;
+        notify_process_spawned(child.id(), "front-chrome", profile_dir.path());
 
         let mut instance = Self {
             browser_name: chrome.name,
@@ -203,6 +207,7 @@ impl HeadlessChrome {
             kill_process_group(pid);
             let _ = ch.kill();
             let _ = ch.wait();
+            notify_process_exited(pid);
         }
     }
 }

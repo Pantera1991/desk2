@@ -1706,7 +1706,74 @@ export type PhoneAction =
   /** One piece of a file, base64. The first has `offset` 0; the answer names the file on the computer. */
   | { kind: "upload"; id: string; name: string; offset: number; data: string }
   /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
-  | { kind: "inbox"; act?: NoticeAct };
+  | { kind: "inbox"; act?: NoticeAct }
+  /** Frontend screen check state for a known project, or ordered event batches since `afterSeq`. */
+  | { kind: "frontState"; path: string; dir?: string; afterSeq?: number; epoch?: string }
+  /** Small view screenshot (by `name`) or cropped problem image (by `problemId`), width in 100..=2000, chunked by `offset`. */
+  | { kind: "frontShot"; path: string; dir?: string; name?: string; problemId?: string; width: number; offset?: number }
+  /** Dispatch a fix task for one or more frontend problems in a known project. */
+  | { kind: "frontFix"; path: string; dir?: string; problemIds: string[] }
+  /** Mark a frontend problem as intentional ("to celowe") or undo it. */
+  | { kind: "frontKeep"; path: string; dir?: string; problemId: string; kept: boolean };
+
+export interface PhoneFrontProblem {
+  id: string;
+  kind: import("./front").FrontKind;
+  severity: import("./front").FrontProblem["severity"];
+  title: import("./front").FrontText;
+  places: import("./front").FrontProblem["places"];
+  status: import("./front").FrontProblem["status"];
+}
+
+export interface PhoneFrontState {
+  epoch?: string;
+  seq: number;
+  root: string;
+  dir: string;
+  label: string;
+  allowed: boolean;
+  run: import("./front").FrontRun | null;
+  views: import("./front").FrontView[];
+  problems: PhoneFrontProblem[];
+  waitingReason?: import("./front").FrontText | null;
+  autoFix: boolean;
+  lastAutoFix?: {
+    sessionId: string;
+    rounds: number;
+    fixed: { problemId: string; title: import("./front").FrontText; kind: import("./front").FrontKind }[];
+    remaining: number;
+    atMs: number;
+  } | null;
+  preexistingOpenProblems: number;
+}
+
+export interface PhoneFrontEventBatch {
+  epoch?: string;
+  root: string;
+  dir: string;
+  seq: number;
+  events: import("./front").FrontEvent[];
+}
+
+export interface PhoneFrontEventsPage {
+  epoch?: string;
+  seq?: number;
+  resync?: boolean;
+  events: PhoneFrontEventBatch[];
+}
+
+export interface PhoneFrontShotChunk {
+  data: string;
+  next: number | null;
+  size: number;
+  mimeType: string;
+}
+
+export interface PhoneFrontFixResult {
+  sessionId: string;
+  openedNew: boolean;
+  problemIds: string[];
+}
 
 /** `lid`: only when the person has changed it. */
 export type PhoneEveningAct = { act: "start"; hour: number; lid?: boolean } | { act: "end" };
@@ -2832,6 +2899,7 @@ export * from "./avatar";
 export * from "./consent";
 export * from "./evening";
 export * from "./front";
+export * from "./frontState";
 export * from "./chatCards";
 export * from "./liveBoard";
 export * from "./report";

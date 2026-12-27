@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-front-set-auto-fix"
+description = "Enables the front_set_auto_fix command without any pre-configured scope."
+commands.allow = ["front_set_auto_fix"]
+
+[[permission]]
+identifier = "deny-front-set-auto-fix"
+description = "Denies the front_set_auto_fix command without any pre-configured scope."
+commands.deny = ["front_set_auto_fix"]

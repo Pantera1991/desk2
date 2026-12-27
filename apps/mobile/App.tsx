@@ -1,4 +1,5 @@
-import type { ChangeApplies, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import { setProblemKept } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +17,8 @@ import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
 import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
 import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
+import { fetchFrontShotChunked, fetchFrontSnapshot, pollFrontUpdates, runFrontFix, runFrontKeep, type MobileFrontProjectState } from './src/desk/frontClient';
+import { FrontMobileFlow, FrontSummaryEntry } from './src/desk/FrontScreens';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
@@ -71,6 +74,7 @@ type Screen =
   | { k: 'session'; slug: string; terminal: boolean }
   | { k: 'changes'; files: PhoneTurn['files']; title: string }
   | { k: 'mockup'; id: string }
+  | { k: 'front'; path: string; name: string }
   | { k: 'computer'| 'bots' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
 type Sheet =
   | { k: 'new'; preset?: string; place?: string }
@@ -157,6 +161,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [usageError, setUsageError] = useState<string | null>(null);
   const [mockups, setMockups] = useState<PhoneMockup[] | null>(null);
   const [mockupError, setMockupError] = useState<string | null>(null);
+  const [frontByProject, setFrontByProject] = useState<Record<string, MobileFrontProjectState>>({});
+  const frontByProjectRef = useRef(frontByProject);
+  frontByProjectRef.current = frontByProject;
+  const frontFetchedRef = useRef<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [rights, setRights] = useState<PhoneRights>(ALL_RIGHTS);
   const [trail, setTrail] = useState<{ path: string; file?: boolean }[]>([]);
@@ -1017,10 +1025,54 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const r = approvals.requests.find((x) => x.id === wait.request);
     if (r) void approvals.answer(r, allow);
   };
+  const frontStatesByProject = useMemo(() => {
+    const out: Record<string, FrontStoreState> = {};
+    for (const [k, v] of Object.entries(frontByProject)) out[k] = v.state;
+    return out;
+  }, [frontByProject]);
   const shared: TreeProps = {
     w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
+    frontByProject: frontStatesByProject,
+    onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },
   };
+  useEffect(() => {
+    if (!on || !transport || placed.length === 0) return;
+    let alive = true;
+    for (const place of placed) {
+      if (!place.path || frontFetchedRef.current.has(place.path)) continue;
+      frontFetchedRef.current.add(place.path);
+      void fetchFrontSnapshot(transport, place.path).then((entry) => {
+        if (!alive || !entry) return;
+        setFrontByProject((cur) => ({ ...cur, [place.path]: entry }));
+      });
+    }
+    return () => { alive = false; };
+  }, [on, transport, placed]);
+
+  // Poll incremental Front events (`afterSeq`) ONLY while the Front screen is open.
+  const openFrontPath = top?.k === 'front' ? top.path : null;
+  useEffect(() => {
+    if (!on || !transport || !openFrontPath) return;
+    let alive = true;
+    const tick = async () => {
+      const cur = frontByProjectRef.current[openFrontPath];
+      if (!cur) return;
+      try {
+        const next = await pollFrontUpdates(transport, openFrontPath, cur);
+        if (alive && next !== cur) {
+          setFrontByProject((all) => ({ ...all, [openFrontPath]: next }));
+        }
+      } catch {
+        // Ignore transient poll errors; owner-initiated commands surface errors directly.
+      }
+    };
+    const timer = setInterval(() => { void tick(); }, 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [on, transport, openFrontPath]);
   const newTalk = () => { setTalkPermission(null); setTalkAccount(null); openSession(NEW_TALK); };
   const go = (place: MorePlace) => {
     if (place === 'files') setTrail([]);
@@ -1083,6 +1135,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     const run = bot && botRun?.bot === bot.id ? botRun.run : null;
+    const activeSession = sessions?.find((s) => s.slug === at1.slug);
+    const projPath = activeSession?.project?.path ?? activeSession?.path ?? '';
+    const projFront = projPath ? frontByProject[projPath]?.state : undefined;
     return (
       <ChatScreen
         run={bot && run ? {
@@ -1090,6 +1145,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           card: <RunCard key={run.id} w={w} locale={locale} now={now} run={run} busy={busy || run.status === 'running'}
             onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [], true)).then(askChat); }} onCopy={copy} />,
         } : undefined}
+        frontEntry={
+          projFront && projPath ? (
+            <FrontSummaryEntry
+              state={projFront}
+              locale={locale}
+              onPress={() => open({ k: 'front', path: projPath, name: activeSession?.project?.name ?? folderName(projPath) })}
+            />
+          ) : undefined
+        }
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}
@@ -1132,6 +1196,60 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const screen = () => {
     switch (top?.k) {
       case 'session': return sessionView(top);
+      case 'front': {
+        const entry = frontByProject[top.path];
+        if (!entry) return null;
+        const dir = entry.dir || undefined;
+        return (
+          <FrontMobileFlow
+            projectName={top.name}
+            state={entry.state}
+            loader={{
+              loadShot: (opts) =>
+                fetchFrontShotChunked(transport, {
+                  path: top.path,
+                  dir,
+                  problemId: opts.problemId,
+                  name: opts.problemId ? undefined : opts.name,
+                }),
+            }}
+            actions={{
+              onFixAll: (ids) => runFrontFix(transport, top.path, ids, dir),
+              onFixOne: (id) => runFrontFix(transport, top.path, [id], dir),
+              onKeep: async (id) => {
+                setFrontByProject((cur) =>
+                  cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, true) } } : cur,
+                );
+                try {
+                  const updated = await runFrontKeep(transport, top.path, id, true, dir);
+                  if (updated) setFrontByProject((cur) => ({ ...cur, [top.path]: updated }));
+                } catch (err) {
+                  setFrontByProject((cur) =>
+                    cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, false) } } : cur,
+                  );
+                  throw err;
+                }
+              },
+              onUndoKeep: async (id) => {
+                setFrontByProject((cur) =>
+                  cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, false) } } : cur,
+                );
+                try {
+                  const updated = await runFrontKeep(transport, top.path, id, false, dir);
+                  if (updated) setFrontByProject((cur) => ({ ...cur, [top.path]: updated }));
+                } catch (err) {
+                  setFrontByProject((cur) =>
+                    cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, true) } } : cur,
+                  );
+                  throw err;
+                }
+              },
+            }}
+            locale={locale}
+            onBack={back}
+          />
+        );
+      }
       case 'changes': return <ChangesScreen w={w} files={top.files} title={top.title} onBack={back} />;
       case 'review': return <ReviewScreen w={w} rows={rows} onOpen={(id) => reviewOf(id, rows.find((r) => r.session.slug === id)?.title ?? id)} onBack={back} />;
       case 'mockup': return mockup && (

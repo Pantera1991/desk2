@@ -10,6 +10,7 @@ import {
   frontThemeLabel,
   type FrontLang,
 } from "./frontText";
+import { useFrontShot, type FrontShotLoadFn } from "./frontShots";
 
 export interface FrontProblemDetailProps {
   problem: FrontProblem;
@@ -18,9 +19,15 @@ export interface FrontProblemDetailProps {
   views: Record<string, FrontView>;
   states: Record<string, FrontState>;
   /** Resolves an image URL strictly by shot.name / before.name. */
-  getShotImage: (shotName: string) => string;
+  getShotImage?: (shotName: string) => string;
+  /** Async full-size shot loader backed by `api.frontShot`. */
+  loadShotImage?: FrontShotLoadFn;
+  shotCacheScope?: string;
   showDataMode?: boolean;
   aiDisabled?: boolean;
+  busyFix?: boolean;
+  busyKeep?: boolean;
+  actionError?: string | null;
   onBack: () => void;
   onFix: (problemId: string) => void;
   onKeep: (problemId: string) => void;
@@ -94,8 +101,13 @@ export function FrontProblemDetail({
   views,
   states,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   showDataMode = false,
   aiDisabled = false,
+  busyFix = false,
+  busyKeep = false,
+  actionError = null,
   onBack,
   onFix,
   onKeep,
@@ -106,6 +118,17 @@ export function FrontProblemDetail({
   const [placeIdx, setPlaceIdx] = useState(() => Math.max(0, problem.places.findIndex((pl) => pl.view === viewId)));
   const [sliderPos, setSliderPos] = useState(50);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onBack();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack]);
 
   const safeIdx = Math.min(placeIdx, Math.max(0, problem.places.length - 1));
   const activePlace = problem.places[safeIdx];
@@ -121,6 +144,18 @@ export function FrontProblemDetail({
   const beforeShot = activeView?.before;
   const showCompare = Boolean(beforeShot && shot && (isFixed || activeView?.changed));
   const displayShot = showCompare ? beforeShot! : shot;
+  const loadedShot = useFrontShot(shot?.name, {
+    thumb: false,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
+  const loadedBefore = useFrontShot(showCompare ? beforeShot?.name : undefined, {
+    thumb: false,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
   const rects = activePlace?.rects ?? [];
   const firstRectY = rects[0]?.y ?? null;
 
@@ -262,12 +297,18 @@ export function FrontProblemDetail({
                   style={{ aspectRatio: `${beforeShot.width} / ${beforeShot.height}`, maxWidth: beforeShot.width }}
                 >
                   <div className="fr-shot-layer is-before">
-                    <img
-                      className="fr-shot-img"
-                      src={getShotImage(beforeShot.name)}
-                      alt={`${tr("Przed")}: ${title}`}
-                      data-shot-name={beforeShot.name}
-                    />
+                    {loadedBefore.status === "loading" ? (
+                      <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                    ) : loadedBefore.status === "error" || !loadedBefore.src ? (
+                      <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                    ) : (
+                      <img
+                        className="fr-shot-img"
+                        src={loadedBefore.src}
+                        alt={`${tr("Przed")}: ${title}`}
+                        data-shot-name={beforeShot.name}
+                      />
+                    )}
                     {rects.map((r, i) => (
                       <div
                         key={i}
@@ -279,12 +320,18 @@ export function FrontProblemDetail({
                   </div>
 
                   <div className="fr-shot-layer is-after">
-                    <img
-                      className="fr-shot-img"
-                      src={getShotImage(shot.name)}
-                      alt={`${tr("Po poprawce")}: ${title}`}
-                      data-shot-name={shot.name}
-                    />
+                    {loadedShot.status === "loading" ? (
+                      <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                    ) : loadedShot.status === "error" || !loadedShot.src ? (
+                      <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                    ) : (
+                      <img
+                        className="fr-shot-img"
+                        src={loadedShot.src}
+                        alt={`${tr("Po poprawce")}: ${title}`}
+                        data-shot-name={shot.name}
+                      />
+                    )}
                   </div>
 
                   <div className="fr-ba-line" aria-hidden="true">
@@ -310,12 +357,18 @@ export function FrontProblemDetail({
                 className="fr-shot-canvas"
                 style={{ aspectRatio: `${shot.width} / ${shot.height}`, maxWidth: shot.width }}
               >
-                <img
-                  className="fr-shot-img"
-                  src={getShotImage(shot.name)}
-                  alt={title}
-                  data-shot-name={shot.name}
-                />
+                {loadedShot.status === "loading" ? (
+                  <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                ) : loadedShot.status === "error" || !loadedShot.src ? (
+                  <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                ) : (
+                  <img
+                    className="fr-shot-img"
+                    src={loadedShot.src}
+                    alt={title}
+                    data-shot-name={shot.name}
+                  />
+                )}
                 {!isFixed &&
                   rects.map((r, i) => (
                     <div
@@ -378,24 +431,30 @@ export function FrontProblemDetail({
           {isKept && (
             <div className="fr-inline-status is-quiet" role="status">
               <span>{tr("Zapamiętane jako celowe — Desk nie będzie tego zgłaszał.")}</span>
-              <button type="button" className="fr-btn is-subtle" onClick={() => onUndoKeep(problem.id)}>
+              <button type="button" className="fr-btn is-subtle" disabled={busyKeep} onClick={() => onUndoKeep(problem.id)}>
                 {tr("Cofnij")}
               </button>
             </div>
+          )}
+
+          {actionError && (
+            <p className="fr-action-err" role="alert">
+              {actionError}
+            </p>
           )}
 
           <div className="fr-info-acts">
             <button
               type="button"
               className="fr-btn is-primary is-lg"
-              disabled={isFixed || isFixing || aiDisabled}
+              disabled={isFixed || isFixing || busyFix || aiDisabled}
               title={aiDisabled ? tr("Czeka na limit AI") : undefined}
               onClick={() => onFix(problem.id)}
             >
               <Wrench size={14} aria-hidden="true" />
               {isFixed
                 ? tr("Naprawione")
-                : problem.status === "fixing"
+                : busyFix || problem.status === "fixing"
                   ? tr("Naprawia…")
                   : problem.status === "checking"
                     ? tr("Sprawdza ponownie…")
@@ -407,7 +466,7 @@ export function FrontProblemDetail({
               <button
                 type="button"
                 className="fr-btn is-ghost is-lg"
-                disabled={isFixing}
+                disabled={isFixing || busyKeep}
                 onClick={() => onKeep(problem.id)}
               >
                 {tr("To celowe")}

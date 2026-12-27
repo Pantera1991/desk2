@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Play, RotateCcw, Square, Wrench, Zap } from "lucide-react";
 import type { FrontDataMode, FrontProblem, FrontSize, FrontView } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
@@ -51,26 +51,34 @@ import {
   type FrontAiLimitInfo,
 } from "./FrontEdgeState";
 import { FrontProblemDetail } from "./FrontProblemDetail";
+import { FrontViewDetail } from "./FrontViewDetail";
 import { FrontWall } from "./FrontWall";
+import type { FrontShotLoadFn } from "./frontShots";
 import "./front.css";
 
 export interface FrontActions {
-  onAllowAndStart?: () => void;
-  onStartCheck?: () => void;
-  onStopCheck?: () => void;
-  onFixProblem?: (problemId: string) => void;
-  onFixAll?: (problemIds: string[]) => void;
-  onKeepProblem?: (problemId: string) => void;
-  onUndoKeep?: (problemId: string) => void;
-  onAskAgentStart?: () => void;
-  onPrepareSampleData?: () => void;
-  onSwitchAccount?: () => void;
+  onAllowAndStart?: () => void | Promise<void>;
+  onStartCheck?: () => void | Promise<void>;
+  onStopCheck?: () => void | Promise<void>;
+  onFixProblem?: (problemId: string) => void | Promise<void>;
+  onFixAll?: (problemIds: string[]) => void | Promise<void>;
+  onKeepProblem?: (problemId: string) => void | Promise<void>;
+  onUndoKeep?: (problemId: string) => void | Promise<void>;
+  onAskAgentStart?: () => void | Promise<void>;
+  onPrepareSampleData?: () => void | Promise<void>;
+  onSwitchAccount?: () => void | Promise<void>;
 }
 
 export interface FrontScreensViewProps {
   state: FrontStoreState;
-  /** Resolves an image URL strictly by shot.name / before.name (never view.id). */
-  getShotImage: (shotName: string) => string;
+  /** Resolves an image URL strictly by shot.name / before.name (sync fast-path for demo/preview). */
+  getShotImage?: (shotName: string) => string;
+  /** Async shot loader backed by `api.frontShot` (thumb on wall, full in details). */
+  loadShotImage?: FrontShotLoadFn;
+  /** Cache scope key so a new run with the same shot name never reuses an old cached image. */
+  shotCacheScope?: string;
+  /** Called when a tile leaves the virtualized window so object URLs can be released. */
+  onReleaseShotImage?: (shotName: string) => void;
   actions?: FrontActions;
   aiLimit?: FrontAiLimitInfo;
   /** Optional problem id to open directly in detail view (e.g. deep link or preview). */
@@ -79,6 +87,13 @@ export interface FrontScreensViewProps {
   lang?: FrontLang;
   /** Optional translator override (e.g. for preview or tests). */
   tr?: (text: string) => string;
+}
+
+function errorSentence(err: unknown, tr: (s: string) => string): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const cleaned = raw.trim();
+  if (!cleaned) return tr("Nie udało się wykonać polecenia. Spróbuj ponownie.");
+  return cleaned;
 }
 
 function fill(template: string, vars: Record<string, string | number>): string {
@@ -109,6 +124,9 @@ function problemStatusBadge(
 export function FrontScreensView({
   state,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
+  onReleaseShotImage,
   actions = {},
   aiLimit,
   initialProblemId = null,
@@ -123,7 +141,41 @@ export function FrontScreensView({
   const [filters, setFilters] = useState<FrontFilters>(DEFAULT_FRONT_FILTERS);
   const [selectedProblemId, setSelectedProblemId] = useState<string | null>(initialProblemId);
   const [selectedViewId, setSelectedViewId] = useState<string | null>(null);
+  const [inspectingViewId, setInspectingViewId] = useState<string | null>(null);
+  const [returnFocusViewId, setReturnFocusViewId] = useState<string | null>(null);
   const [showRunOnly, setShowRunOnly] = useState(true);
+  const [busyActions, setBusyActions] = useState<Record<string, boolean>>({});
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+
+  const runAction = useCallback(
+    async (key: string, fn: (() => void | Promise<void>) | undefined) => {
+      if (!fn) return;
+      setBusyActions((prev) => ({ ...prev, [key]: true }));
+      setActionErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      try {
+        await fn();
+      } catch (err) {
+        setActionErrors((prev) => ({ ...prev, [key]: errorSentence(err, tr) }));
+      } finally {
+        setBusyActions((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+    },
+    [tr],
+  );
+
+  const handleReturnFocusHandled = useCallback(() => {
+    setReturnFocusViewId(null);
+  }, []);
 
   const run = state.run;
   const isChangedRun = run?.scope === "changed";
@@ -148,6 +200,7 @@ export function FrontScreensView({
   const displayedScopeViews = effectiveRunOnly ? runViews : allViews;
   const viewCounts = useMemo(() => selectViewCounts(displayedScopeViews), [displayedScopeViews]);
   const selectedProblem = selectedProblemId ? state.problems[selectedProblemId] ?? null : null;
+  const inspectedView = !selectedProblem && inspectingViewId ? state.views[inspectingViewId] ?? null : null;
 
   // 1. First-time detection before project is allowed and before any run
   if (!state.project.allowed && !run) {
@@ -155,7 +208,9 @@ export function FrontScreensView({
       <div className="fr-root">
         <FrontDetect
           project={state.project}
-          onAllowAndStart={() => actions.onAllowAndStart?.()}
+          onAllowAndStart={() => void runAction("allow", actions.onAllowAndStart)}
+          busy={Boolean(busyActions.allow)}
+          error={actionErrors.allow ?? null}
           tr={tr}
           lang={lang}
         />
@@ -172,8 +227,11 @@ export function FrontScreensView({
         <FrontFailedCard
           run={run}
           hasPreviousResults={false}
-          onAskAgentStart={actions.onAskAgentStart}
-          onStartCheck={actions.onStartCheck}
+          onAskAgentStart={actions.onAskAgentStart ? () => void runAction("askAgent", actions.onAskAgentStart) : undefined}
+          onStartCheck={actions.onStartCheck ? () => void runAction("start", actions.onStartCheck) : undefined}
+          busyAskAgent={Boolean(busyActions.askAgent)}
+          busyStart={Boolean(busyActions.start)}
+          error={actionErrors.askAgent ?? actionErrors.start ?? null}
           tr={tr}
           lang={lang}
         />
@@ -221,8 +279,27 @@ export function FrontScreensView({
     setSelectedViewId(view.id);
     // Sorted, so of several problems of this view the most important open one comes first.
     const hit = sortedProblems.find((p) => p.places.some((pl) => pl.view === view.id));
-    if (hit) setSelectedProblemId(hit.id);
+    if (hit) {
+      setInspectingViewId(null);
+      setSelectedProblemId(hit.id);
+    } else {
+      setSelectedProblemId(null);
+      setInspectingViewId(view.id);
+    }
   };
+
+  const handleBackToWall = () => {
+    const returnTo = selectedViewId ?? inspectedView?.id ?? selectedProblem?.places[0]?.view ?? null;
+    setSelectedProblemId(null);
+    setInspectingViewId(null);
+    if (returnTo) setReturnFocusViewId(returnTo);
+  };
+
+  const effectiveShotCacheScope =
+    shotCacheScope ??
+    `${state.project.root}\0${state.project.dir}\0${run?.id ?? ""}\0${run?.startedAt ?? 0}`;
+
+  const heroActionError = actionErrors.fixAll ?? actionErrors.stop ?? actionErrors.start ?? null;
 
   return (
     <div className="fr-root">
@@ -235,8 +312,11 @@ export function FrontScreensView({
         <FrontFailedCard
           run={run}
           hasPreviousResults={true}
-          onAskAgentStart={actions.onAskAgentStart}
-          onStartCheck={actions.onStartCheck}
+          onAskAgentStart={actions.onAskAgentStart ? () => void runAction("askAgent", actions.onAskAgentStart) : undefined}
+          onStartCheck={actions.onStartCheck ? () => void runAction("start", actions.onStartCheck) : undefined}
+          busyAskAgent={Boolean(busyActions.askAgent)}
+          busyStart={Boolean(busyActions.start)}
+          error={actionErrors.askAgent ?? actionErrors.start ?? null}
           tr={tr}
           lang={lang}
         />
@@ -296,28 +376,45 @@ export function FrontScreensView({
             <button
               type="button"
               className="fr-btn is-primary"
-              disabled={aiExhausted}
+              disabled={aiExhausted || Boolean(busyActions.fixAll)}
               title={aiExhausted ? tr("Czeka na limit AI") : undefined}
-              onClick={() => actions.onFixAll?.(openProblems.map((p) => p.id))}
+              onClick={() => void runAction("fixAll", () => actions.onFixAll?.(openProblems.map((p) => p.id)))}
             >
               <Wrench size={14} aria-hidden="true" />
               {aiExhausted
                 ? tr("Czeka na limit AI")
-                : fill(tr("Napraw wszystkie ({n})"), { n: openProblems.length })}
+                : busyActions.fixAll
+                  ? tr("Naprawia…")
+                  : fill(tr("Napraw wszystkie ({n})"), { n: openProblems.length })}
             </button>
           )}
           {isRunning && actions.onStopCheck ? (
-            <button type="button" className="fr-btn is-ghost" onClick={actions.onStopCheck}>
+            <button
+              type="button"
+              className="fr-btn is-ghost"
+              disabled={Boolean(busyActions.stop)}
+              onClick={() => void runAction("stop", actions.onStopCheck)}
+            >
               <Square size={12} aria-hidden="true" />
               {tr("Przerwij")}
             </button>
           ) : (
             actions.onStartCheck && (
-              <button type="button" className="fr-btn is-ghost" onClick={actions.onStartCheck}>
+              <button
+                type="button"
+                className="fr-btn is-ghost"
+                disabled={Boolean(busyActions.start)}
+                onClick={() => void runAction("start", actions.onStartCheck)}
+              >
                 {run ? <RotateCcw size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                 {tr("Sprawdź ponownie")}
               </button>
             )
+          )}
+          {heroActionError && (
+            <span className="fr-action-err" role="alert">
+              {heroActionError}
+            </span>
           )}
         </div>
       </header>
@@ -384,12 +481,25 @@ export function FrontScreensView({
 
       {/* AI limit notice (checking still works!) */}
       {aiLimit?.exhausted && (
-        <FrontAiLimitBanner aiLimit={aiLimit} onSwitchAccount={actions.onSwitchAccount} tr={tr} />
+        <FrontAiLimitBanner
+          aiLimit={aiLimit}
+          onSwitchAccount={actions.onSwitchAccount ? () => void runAction("switchAccount", actions.onSwitchAccount) : undefined}
+          busy={Boolean(busyActions.switchAccount)}
+          error={actionErrors.switchAccount ?? null}
+          tr={tr}
+        />
       )}
 
       {/* Interrupted run banner */}
       {run?.phase === "stopped" && (
-        <FrontStoppedBanner run={run} onStartCheck={actions.onStartCheck} tr={tr} lang={lang} />
+        <FrontStoppedBanner
+          run={run}
+          onStartCheck={actions.onStartCheck ? () => void runAction("start", actions.onStartCheck) : undefined}
+          busy={Boolean(busyActions.start)}
+          error={actionErrors.start ?? null}
+          tr={tr}
+          lang={lang}
+        />
       )}
 
       {/* Honest top verdict banners */}
@@ -411,7 +521,7 @@ export function FrontScreensView({
         />
       )}
 
-      {/* Problem detail view OR split Problems + Virtualized Wall */}
+      {/* Problem detail view OR clean View detail OR split Problems + Virtualized Wall */}
       {selectedProblem ? (
         <FrontProblemDetail
           problem={selectedProblem}
@@ -419,12 +529,34 @@ export function FrontScreensView({
           views={state.views}
           states={state.states}
           getShotImage={getShotImage}
+          loadShotImage={loadShotImage}
+          shotCacheScope={effectiveShotCacheScope}
           showDataMode={showDataMode}
           aiDisabled={aiExhausted}
-          onBack={() => setSelectedProblemId(null)}
-          onFix={(id) => actions.onFixProblem?.(id)}
-          onKeep={(id) => actions.onKeepProblem?.(id)}
-          onUndoKeep={(id) => actions.onUndoKeep?.(id)}
+          busyFix={Boolean(busyActions[`fix:${selectedProblem.id}`])}
+          busyKeep={Boolean(busyActions[`keep:${selectedProblem.id}`] || busyActions[`undoKeep:${selectedProblem.id}`])}
+          actionError={
+            actionErrors[`fix:${selectedProblem.id}`] ??
+            actionErrors[`keep:${selectedProblem.id}`] ??
+            actionErrors[`undoKeep:${selectedProblem.id}`] ??
+            null
+          }
+          onBack={handleBackToWall}
+          onFix={(id) => void runAction(`fix:${id}`, () => actions.onFixProblem?.(id))}
+          onKeep={(id) => void runAction(`keep:${id}`, () => actions.onKeepProblem?.(id))}
+          onUndoKeep={(id) => void runAction(`undoKeep:${id}`, () => actions.onUndoKeep?.(id))}
+          tr={tr}
+          lang={lang}
+        />
+      ) : inspectedView ? (
+        <FrontViewDetail
+          view={inspectedView}
+          state={state.states[inspectedView.state]}
+          getShotImage={getShotImage}
+          loadShotImage={loadShotImage}
+          shotCacheScope={effectiveShotCacheScope}
+          showDataMode={showDataMode}
+          onBack={handleBackToWall}
           tr={tr}
           lang={lang}
         />
@@ -617,7 +749,12 @@ export function FrontScreensView({
               states={state.states}
               openProblemsByView={openByView}
               selectedViewId={selectedViewId}
+              returnFocusViewId={returnFocusViewId}
+              onReturnFocusHandled={handleReturnFocusHandled}
               getShotImage={getShotImage}
+              loadShotImage={loadShotImage}
+              shotCacheScope={effectiveShotCacheScope}
+              onReleaseShotImage={onReleaseShotImage}
               onSelectView={handleSelectView}
               tr={tr}
               lang={lang}
@@ -632,7 +769,11 @@ export function FrontScreensView({
       {run && run.skipped.length > 0 && (
         <FrontSkippedNotice
           skipped={run.skipped}
-          onPrepareSampleData={actions.onPrepareSampleData}
+          onPrepareSampleData={
+            actions.onPrepareSampleData ? () => void runAction("sampleData", actions.onPrepareSampleData) : undefined
+          }
+          busy={Boolean(busyActions.sampleData)}
+          error={actionErrors.sampleData ?? null}
           tr={tr}
           lang={lang}
         />

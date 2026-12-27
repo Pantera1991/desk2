@@ -1,6 +1,6 @@
-# Co Desk na komputerze wysyła na zewnątrz
+# Co Desk na komputerze wysyła i zapisuje
 
-Ten plik opisuje funkcje Deska na komputerze, które same wysyłają coś poza Maca. Na razie jest tu jedna: obrazki w rozmowie.
+Ten plik opisuje, co nowsze funkcje Deska na komputerze wysyłają na zewnątrz i co zostawiają na dysku: obrazki w rozmowie i sprawdzanie ekranów.
 Aplikacja na telefon ma osobną politykę: [`play-store/privacy-policy.pl.md`](play-store/privacy-policy.pl.md).
 
 ## Obrazki w rozmowie
@@ -30,3 +30,27 @@ Opis pisze agent, a on zna rozmowę. Desk prosi go, żeby nie wpisywał nazwisk 
 - własna kopia programu, który rysował: Antigravity trzyma ją w `~/.gemini/antigravity-cli/brain/`, a Codex w `~/.codex/generated_images/`. Desk bierze stamtąd tylko ten jeden plik, nie czyta innych rozmów i niczego tam nie usuwa.
 
 **Jak to wyłączyć:** Opcje → Czat i głos → Obrazki. Tam jest też limit na jedną rozmowę (na początku 5). Po wyłączeniu agenci nie widzą tego narzędzia. Gdy Desk jest zablokowany, nie zamawia obrazków.
+
+## Sprawdzanie ekranów
+
+Desk uruchamia front projektu i ogląda jego ekrany na Twoim komputerze. Samo sprawdzanie nie używa modelu AI, niczego nie wysyła i nie zbiera statystyk. Rusza dopiero po Twojej zgodzie dla danego projektu.
+
+**Co może wyjść z komputera**
+
+- Do agenta, na którym pracujesz: opis problemu i wycinek zdjęcia, gdy klikniesz „Napraw”, gdy działa automatyczna poprawka przed „gotowe” (wyłączysz ją dla projektu) albo gdy agent sam zapyta o problemy w swoim folderze.
+- Na Twój sparowany telefon, szyfrowanym połączeniem: tylko projekt, który tam otworzysz. Bez ścieżek plików, numerów linii, kroków i logu serwera, ze zmniejszonymi zdjęciami.
+
+Przeglądarka bez okna łączy się tylko z lokalnym serwerem projektu (`127.0.0.1`, jeden port). Inne adresy są zablokowane.
+
+**Co zostaje na dysku**
+
+Wszystko leży w folderze Deska `front/`, dostępnym tylko dla Twojego konta. W folderze projektu Desk nic nie zapisuje.
+
+| Plik | Co w nim jest | Jak długo |
+| --- | --- | --- |
+| `consent.json` | zgody na projekty, skróty SHA-256 polecenia startowego i konfiguracji, wybór automatycznej poprawki | do cofnięcia zgody |
+| `workspaces/<skrót>/map.json`, `meta.json` | mapa ekranów, problemy, czas ostatniego obejrzenia | do usunięcia worktree albo przekroczenia limitu miejsca |
+| `workspaces/<skrót>/shots/` | zdjęcia ekranów: najnowsze i poprzednie | jak wyżej; razem najwyżej 2 GB, najdawniej oglądane znikają pierwsze |
+| `mocks/<skrót>.json` | zmyślone odpowiedzi serwera, przygotowane po kliknięciu | razem z projektem |
+| `pids.json` | programy uruchomione na czas sprawdzania | do ich zakończenia |
+| `copies/` (albo `.desk-front-copies/` na dysku z worktree) | kopia projektu na czas sprawdzania, bez plików `.env*` | do końca sprawdzania |

@@ -214,6 +214,45 @@ pub enum Action {
     Upload { id: String, name: String, offset: u64, data: String },
     /// The owner's list (`inbox.rs`), after `act` when there is one.
     Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
+    /// Frontend screen check state for a known project (no steps, file paths, or server logs),
+    /// or ordered event batches since `after_seq` for the phone watching this project.
+    FrontState {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_seq: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epoch: Option<String>,
+    },
+    /// Small view screenshot (by validated `name`) or cropped problem image (by `problem_id`).
+    FrontShot {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem_id: Option<String>,
+        width: u32,
+        #[serde(default)]
+        offset: usize,
+    },
+    /// Dispatch a fix task for one or more frontend problems in a known project.
+    FrontFix {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        problem_ids: Vec<String>,
+    },
+    /// Mark a frontend problem as intentional ("to celowe") or undo it.
+    FrontKeep {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
+        problem_id: String,
+        kept: bool,
+    },
 }
 
 /// Longest list of movements in one request.
@@ -270,7 +309,11 @@ impl Action {
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Picture { .. } | Self::SavePicture { .. } | Self::Upload { .. } => Right::Files,
             Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
-            Self::Inbox { .. } => Right::Sessions,
+            Self::Inbox { .. }
+            | Self::FrontState { .. }
+            | Self::FrontShot { .. }
+            | Self::FrontFix { .. }
+            | Self::FrontKeep { .. } => Right::Sessions,
         }
     }
 
@@ -310,6 +353,24 @@ impl Action {
             Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
             Self::Key { key, .. } => !terminal_key(key),
             Self::Inbox { act: Some(act) } => !act.from_a_phone(),
+            Self::FrontState { path, .. } => path.is_empty() || path.len() > 4096,
+            Self::FrontShot { path, name, problem_id, width, .. } => {
+                path.is_empty()
+                    || path.len() > 4096
+                    || !picture::WIDTHS.contains(width)
+                    || (name.as_deref().is_none_or(str::is_empty)
+                        && problem_id.as_deref().is_none_or(str::is_empty))
+            }
+            Self::FrontFix { path, problem_ids, .. } => {
+                path.is_empty()
+                    || path.len() > 4096
+                    || problem_ids.is_empty()
+                    || problem_ids.len() > 50
+                    || problem_ids.iter().any(|id| id.is_empty() || id.len() > 200)
+            }
+            Self::FrontKeep { path, problem_id, .. } => {
+                path.is_empty() || path.len() > 4096 || problem_id.is_empty() || problem_id.len() > 200
+            }
             _ => false,
         };
         if long { Err("not a valid request") } else { Ok(()) }

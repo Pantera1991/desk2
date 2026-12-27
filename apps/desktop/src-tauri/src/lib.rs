@@ -52,6 +52,7 @@ pub mod drag;
 pub mod dropdown;
 pub mod env;
 pub mod freefall;
+pub mod front;
 pub mod git;
 mod gesture_environment;
 pub mod github;
@@ -1740,6 +1741,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
         persistent_tools::chat_closed(handle, &id);
     }
+    front::on_session_closed(handle, &slug);
     let mut owners = app.owners();
     // The chat has an agent of its own beside the terminal. The window closes it too, but only one it knows of.
     let ended = chats.close_tile(&slug);
@@ -3449,6 +3451,32 @@ impl mcp::McpHost for DesktopMcpHost {
         review::pr_checks(Path::new(project_path), pr).map_err(|e| e.to_string())
     }
 
+    fn front_problems(
+        &self,
+        project_path: &str,
+        dir: Option<&str>,
+        problem_id: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let Some(front) = self.app.try_state::<front::AppFront>() else {
+            return Ok(serde_json::json!({ "detected": false, "problems": [] }));
+        };
+        front
+            .0
+            .mcp_problems(Path::new(project_path), dir, problem_id)
+    }
+
+    fn front_check_changed(
+        &self,
+        project_path: &str,
+        dir: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let front = self
+            .app
+            .try_state::<front::AppFront>()
+            .ok_or("Front check engine is unavailable")?;
+        front.0.mcp_run_changed(Path::new(project_path), dir)
+    }
+
     fn is_locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
     }
@@ -4471,6 +4499,7 @@ pub fn run() {
             artifacts::host::setup(app.handle(), &support);
             pictures::host::setup(app.handle(), &support);
             proof::setup(app.handle(), &support);
+            front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
@@ -4523,6 +4552,17 @@ pub fn run() {
             proof::proof_confirm,
             proof::proof_run,
             proof::proof_cancel,
+            front::front_detect,
+            front::front_state,
+            front::front_allow,
+            front::front_run,
+            front::front_stop,
+            front::front_keep,
+            front::front_shot,
+            front::front_fix,
+            front::front_fix_start,
+            front::front_prepare_mocks,
+            front::front_set_auto_fix,
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,
@@ -5074,6 +5114,9 @@ pub fn run() {
                 }
                 if let Some(proof) = handle.try_state::<proof::AppProof>() {
                     proof.0.shutdown();
+                }
+                if let Some(front) = handle.try_state::<front::AppFront>() {
+                    front.0.shutdown();
                 }
                 handle
                     .state::<DockerLogs>()
