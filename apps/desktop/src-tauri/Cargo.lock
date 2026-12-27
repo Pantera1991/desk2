@@ -1497,6 +1497,7 @@ version = "2.0.16"
 dependencies = [
  "base64 0.21.7",
  "block2",
+ "bzip2",
  "chrono",
  "core-foundation 0.10.1",
  "core-graphics",
@@ -1506,6 +1507,7 @@ dependencies = [
  "front-check",
  "futures-util",
  "glob",
+ "gtk",
  "hound",
  "http",
  "httparse",

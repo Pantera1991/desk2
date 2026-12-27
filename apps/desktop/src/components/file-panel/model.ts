@@ -13,6 +13,24 @@ export interface PanelSettings { open: boolean; width: number; selected: string 
 export const PANEL_KEY = "desk.file-panels.v1";
 export const OPEN_FILE_EVENT = "desk-open-project-file";
 
+/**
+ * Shortcut that toggles the session file panel without colliding with fullscreen (`⌘E` = `Ctrl+Shift+E` on Linux/Windows):
+ * `⌘⇧E` on macOS, `Ctrl+Shift+Alt+E` on Windows and Linux (matching `WIN_LINUX_DEFAULTS` in `keys.ts`).
+ */
+export function isFilePanelToggleShortcut(
+  e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "code">,
+  mac: boolean,
+): boolean {
+  if (e.code !== "KeyE" || !e.shiftKey) return false;
+  return mac
+    ? e.metaKey && !e.ctrlKey && !e.altKey
+    : e.ctrlKey && !e.metaKey && e.altKey;
+}
+
+export function filePanelToggleHint(mac: boolean): string {
+  return mac ? "⌘⇧E" : "Ctrl+Shift+Alt+E";
+}
+
 export function filePath(root: string, value: string): string | null {
   let path = value.trim().replace(/:\d+(?::\d+)?$/, "").replace(/#L\d+(?:-L\d+)?$/, "");
   const base = root.replace(/\\/g, "/").replace(/\/+$/, "");

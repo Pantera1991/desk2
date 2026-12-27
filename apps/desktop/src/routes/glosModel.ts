@@ -326,13 +326,16 @@ export interface SpeechModelRow {
   done: boolean;
   busy: boolean;
   idle: boolean;
+  unavailable: boolean;
   pct: string;
 }
 
 export function speechModelRows(status: VoiceModelStatus | null | undefined): SpeechModelRow[] {
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
+  const reverbUnsupported = status?.tts?.reason === "unsupported_platform";
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
+    const unsupported = entry.id === "reverb" && reverbUnsupported;
     const state = info?.state ?? "missing";
     const pctNum = Math.max(0, Math.min(100, Math.round(info?.progress ?? (state === "ready" ? 100 : 0))));
     const size = info && info.sizeBytes > 0 ? formatModelSize(info.sizeBytes) : entry.size;
@@ -342,10 +345,11 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
       kind: info?.kind || entry.kind,
       note: entry.note,
       size,
-      rec: info ? info.recommended : Boolean(entry.rec),
-      done: state === "ready",
-      busy: state === "downloading",
-      idle: state === "missing" || state === "error",
+      rec: unsupported ? false : info ? info.recommended : Boolean(entry.rec),
+      done: !unsupported && state === "ready",
+      busy: !unsupported && state === "downloading",
+      idle: !unsupported && (state === "missing" || state === "error"),
+      unavailable: unsupported,
       pct: `${pctNum}%`,
     };
   });

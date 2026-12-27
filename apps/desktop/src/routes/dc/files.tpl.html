@@ -64,7 +64,7 @@
     <sc-if value="{{emptySearch}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px">{{emptyHint}}</div></sc-if>
   </div>
   <button class="launcher between surface lift" onClick="{{openWeb}}" aria-pressed="{{web}}" aria-label="Otwórz localhost:5173">
-    <span class="row"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> <span class="mono">localhost:5173</span></span><span class="dot dot--emerald live-dot"></span>
+    <span class="row"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> <span class="mono">localhost:5173</span></span><sc-if value="{{webPortLive}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald live-dot"></span></sc-if>
   </button>
 </aside>
 <sc-if value="{{folderMenu}}" hint-placeholder-val="{{false}}">

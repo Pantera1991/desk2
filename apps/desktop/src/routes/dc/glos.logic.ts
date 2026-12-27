@@ -510,8 +510,8 @@ export class Component extends DCLogic {
 
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
-      idle: sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
-      unavailable: !preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id),
+      idle: !sm.unavailable && sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
+      unavailable: sm.unavailable || (!preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id)),
       name: this.tr(sm.name),
       kind: this.tr(sm.kind),
       note: this.tr(sm.note),
@@ -606,6 +606,7 @@ export class Component extends DCLogic {
       micDot: (preview ? !s.muted : nativeMicActive) ? "dot--emerald" : "",
       toggleMic,
       wakeShortcutText: preview ? this.tr("Otwarta dłoń 0,6 s · „hej {wake}” ·", { wake }) : wakeCopy.gestureShortcut,
+      wayland: Boolean(this.props.wayland),
       voiceAgentHint: this.tr("Do agenta trafiają tylko zdania zaczynające się od „{wake}”. Do Claude Code zwróć się po imieniu.", { wake }),
       preview: s.preview,
       previewAction: s.preview ? this.tr("Ukryj podgląd") : this.tr("Pokaż podgląd"),

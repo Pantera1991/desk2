@@ -30,6 +30,27 @@ const FOCUS_SETTLE: Duration = Duration::from_millis(100);
 /// How long becoming an accessory app takes to deactivate desk, at most.
 const POLICY_SETTLE: Duration = Duration::from_millis(250);
 
+/// True when the Linux environment is a Wayland session (`global-hotkey` is X11-only).
+pub fn is_wayland_env(session_type: Option<&str>, wayland_display: Option<&str>) -> bool {
+    session_type.is_some_and(|v| v.trim().eq_ignore_ascii_case("wayland"))
+        || wayland_display.is_some_and(|v| !v.trim().is_empty())
+}
+
+/// True on Linux when running under Wayland, where X11 global hotkeys cannot fire outside Desk.
+pub fn is_wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        is_wayland_env(
+            std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+        )
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// ⌘` on macOS, Ctrl+` elsewhere (with Shift, ` is ~ on most layouts).
 pub const DEFAULT_HOTKEY: &str = if cfg!(target_os = "macos") {
     "Super+Backquote"
@@ -259,7 +280,7 @@ pub fn apply_with_keys(
         }
         None
     };
-    {
+    if !is_wayland() {
         let mut hotkey = dropdown.hotkey.lock().unwrap();
         let shortcuts = app.global_shortcut();
         swap_hotkey(
@@ -790,6 +811,16 @@ mod tests {
         .unwrap();
         assert_eq!(current, None);
         assert_eq!(*events.borrow(), vec!["unreg-new"]);
+    }
+
+    #[test]
+    fn wayland_detection_checks_session_type_and_display() {
+        assert!(is_wayland_env(Some("wayland"), None));
+        assert!(is_wayland_env(Some("Wayland"), Some("")));
+        assert!(is_wayland_env(Some("x11"), Some("wayland-0")));
+        assert!(!is_wayland_env(Some("x11"), None));
+        assert!(!is_wayland_env(Some("x11"), Some("   ")));
+        assert!(!is_wayland_env(None, None));
     }
 }
 

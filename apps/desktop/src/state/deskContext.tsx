@@ -75,6 +75,7 @@ interface DeskContextValue {
   /** True on macOS/Linux when tmux is not installed (native fallback). */
   tmuxMissing: boolean;
   tmuxSocket: string;
+  wayland: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -759,6 +760,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const persistent = bootstrap?.persistent ?? false;
   const tmuxMissing = bootstrap?.tmuxMissing ?? false;
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
+  const wayland = bootstrap?.wayland ?? false;
   const layout = bootstrap?.layout ?? null;
 
   const value = useMemo<DeskContextValue>(
@@ -772,6 +774,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       persistent,
       tmuxMissing,
       tmuxSocket,
+      wayland,
       layout,
       projects,
       sessions,
@@ -815,7 +818,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, persistent, tmuxMissing, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, persistent, tmuxMissing, tmuxSocket, wayland, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

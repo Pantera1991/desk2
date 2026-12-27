@@ -25,6 +25,7 @@
 
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -99,10 +100,12 @@ impl Coffee {
     }
 
     pub fn level(&self) -> Level {
+        self.reap_exited();
         *self.level.lock().unwrap()
     }
 
     pub fn status(&self) -> Status {
+        self.reap_exited();
         Status {
             level: *self.level.lock().unwrap(),
             helper_installed: cfg!(target_os = "macos") && helper_installed(),
@@ -110,6 +113,27 @@ impl Coffee {
             stopped_because: self.stopped_because.lock().unwrap().clone(),
             held: self.held(),
         }
+    }
+
+    /// If the OS keep-awake process exited on its own (e.g. logind dropped the inhibitor),
+    /// reset level to Off so Desk never claims coffee is still on.
+    fn reap_exited(&self) -> bool {
+        let mut keepawake = self.keepawake.lock().unwrap();
+        let exited = match keepawake.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => false,
+        };
+        if !exited {
+            return false;
+        }
+        let mut level = self.level.lock().unwrap();
+        // With the lid setting macOS and Windows hold a system setting besides the
+        // process. Only `set` puts it back, so the level must not say Off before that.
+        if *level == Level::Lid && !cfg!(target_os = "linux") {
+            return false;
+        }
+        keepawake.take();
+        std::mem::replace(&mut *level, Level::Off) != Level::Off
     }
 
     /// `Lid` would first ask for a password, on the screen of this computer.
@@ -196,7 +220,7 @@ impl Coffee {
         #[cfg(not(windows))]
         let restore: Option<String> = None;
         if level != Level::Off {
-            let child = quietly(keepawake_command(level, true, restore.as_deref()))?;
+            let child = start_keepawake(keepawake_command(level, true, restore.as_deref()))?;
             *self.keepawake.lock().unwrap() = Some(child);
         }
         *self.level.lock().unwrap() = level;
@@ -248,7 +272,58 @@ impl Coffee {
 }
 
 fn held_awake() -> Option<Child> {
-    quietly(keepawake_command(Level::Awake, false, None)).inspect_err(|e| eprintln!("coffee: not held awake: {e}")).ok()
+    start_keepawake(keepawake_command(Level::Awake, false, None))
+        .inspect_err(|e| eprintln!("coffee: not held awake: {e}"))
+        .ok()
+}
+
+fn start_keepawake(command: Command) -> Result<Child, String> {
+    if cfg!(target_os = "linux") {
+        spawn_confirmed(command)
+    } else {
+        quietly(command)
+    }
+}
+
+/// Spawns a keep-awake command that prints `ok\n` to stdout once the OS has
+/// actually granted the wake lock (on Linux, `systemd-inhibit` only executes
+/// its child command after `systemd-logind` accepts the inhibitor). If the OS
+/// refuses, stdout closes without `ok` and stderr explains why.
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn spawn_confirmed(mut command: Command) -> Result<Child, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut ready = String::new();
+    let got_ok = child
+        .stdout
+        .take()
+        .is_some_and(|out| BufReader::new(out).read_line(&mut ready).is_ok() && ready.trim() == "ok");
+    if got_ok && !matches!(child.try_wait(), Ok(Some(_))) {
+        return Ok(child);
+    }
+    let mut err_buf = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut err_buf);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let detail = err_buf.trim();
+    if detail.is_empty() {
+        Err(tr!(
+            "System odmówił blokady usypiania.",
+            "System refused to keep the computer awake."
+        )
+        .into())
+    } else {
+        Err(tr!(
+            format!("System odmówił blokady usypiania: {detail}"),
+            format!("System refused to keep the computer awake: {detail}")
+        ))
+    }
 }
 
 fn quietly(mut command: Command) -> Result<Child, String> {
@@ -273,7 +348,9 @@ pub fn spawn_guard(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_secs(20));
             let coffee = app.state::<crate::AppCoffee>();
-            if coffee.0.watched() && coffee.0.guard(guard_reason(thermal_hot(), battery())) {
+            if coffee.0.reap_exited()
+                || (coffee.0.watched() && coffee.0.guard(guard_reason(thermal_hot(), battery())))
+            {
                 let _ = app.emit("coffee", coffee.0.status());
             }
         }
@@ -335,10 +412,9 @@ fn keepawake_command(level: Level, screen: bool, restore: Option<&str>) -> Comma
             "--who=desk",
             "--why=Claude Code sessions are running",
             "--mode=block",
-            "tail",
-            &format!("--pid={pid}"),
-            "-f",
-            "/dev/null",
+            "sh",
+            "-c",
+            &format!("printf 'ok\\n'; exec tail --pid={pid} -f /dev/null"),
         ]);
         c
     }
@@ -830,4 +906,46 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn spawn_confirmed_checks_os_refusal_and_reaps_exited_child() {
+        // Refused by system (exits non-zero with stderr, never prints "ok").
+        let mut refused = Command::new("/bin/sh");
+        refused.args(["-c", "echo 'Failed to inhibit: Access denied' >&2; exit 1"]);
+        let err = spawn_confirmed(refused).unwrap_err();
+        assert!(err.contains("Access denied"), "unexpected error: {err}");
+
+        // Silent failure without "ok" is also rejected.
+        let mut silent = Command::new("/bin/sh");
+        silent.args(["-c", "exit 1"]);
+        assert!(spawn_confirmed(silent).is_err());
+
+        // Granted: prints "ok" and keeps running until stopped.
+        let mut ok_cmd = Command::new("/bin/sh");
+        ok_cmd.args(["-c", "printf 'ok\\n'; exec sleep 30"]);
+        let child = spawn_confirmed(ok_cmd).expect("ready child should succeed");
+        stop(Some(child));
+
+        // If a running inhibitor later dies, Coffee::status resets level to Off.
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Coffee::new(tmp.path());
+        let mut short_cmd = Command::new("/bin/sh");
+        short_cmd.args(["-c", "exit 0"]);
+        let mut short = short_cmd.spawn().unwrap();
+        let _ = short.wait();
+        *c.keepawake.lock().unwrap() = Some(short);
+        *c.level.lock().unwrap() = Level::Awake;
+        assert_eq!(c.status().level, Level::Off);
+
+        // The lid setting stays on until `set` has restored normal sleep.
+        #[cfg(target_os = "macos")]
+        {
+            let mut short = Command::new("/usr/bin/true").spawn().unwrap();
+            let _ = short.wait();
+            *c.keepawake.lock().unwrap() = Some(short);
+            *c.level.lock().unwrap() = Level::Lid;
+            assert_eq!(c.status().level, Level::Lid);
+            *c.level.lock().unwrap() = Level::Off;
+        }
+    }
 }

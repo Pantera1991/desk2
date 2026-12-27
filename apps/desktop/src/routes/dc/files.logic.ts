@@ -737,6 +737,7 @@ export class Component extends DCLogic {
         ? this.tr("Nie udało się otworzyć podglądu w panelu.")
         : this.tr("Podgląd binarny (obraz/PDF/HTML) działa w aplikacji desktopowej Desk."),
       web: isWeb,
+      webPortLive: Array.isArray(this.props.listeningPorts) && this.props.listeningPorts.includes(5173),
       nativeWeb: isWeb && isTauri,
       demoWeb: isWeb && !isTauri,
       hasWebError: !!s.webError,

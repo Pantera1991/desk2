@@ -30,6 +30,9 @@
 <div class="between">Chowaj, gdy klikniesz inną aplikację<button class="switch" role="switch" aria-label="Chowaj, gdy klikniesz inną aplikację" aria-checked="{{s.hide}}" onClick="{{toggleHide}}"></button></div>
 </div>
 <div class="row muted">W systemach Windows i Linux użyj <span class="kbd">Ctrl+`</span></div>
+<sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
+<div class="surface card" role="note" data-wayland-notice="dropdown">Wayland blokuje skróty działające poza oknem Deska. Skrót działa wewnątrz Deska; żeby wywoływać okno z innych programów, ustaw własny skrót w Ustawieniach systemu → Klawiatura lub uruchom sesję X11.</div>
+</sc-if>
 </div>
 </section>
 </sc-if>
@@ -39,6 +42,9 @@
 <div class="page view-fade">
 <div class="stack"><h1 class="hero-title">Skróty</h1>
 <p class="muted">Kliknij skrót i naciśnij nową kombinację. Esc anuluje zmianę. Zwykłe Esc trafia do terminala, więc dalej przerywa Claude.</p></div>
+<sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
+<div class="surface card" role="note" data-wayland-notice="shortcuts">Na Waylandzie skróty działające poza Deskiem (Dropdown, globalne dyktowanie) są blokowane przez system. Ustaw je w Ustawieniach systemu → Klawiatura lub uruchom sesję X11.</div>
+</sc-if>
 <div class="surface" style="border-radius: 14px; overflow: auto">
 <table class="data">
 <thead><tr><th scope="col">Akcja</th><th scope="col" style="width: 156px; text-align: center">Skrót</th><th scope="col" style="width: 88px; text-align: center">Domyślny</th></tr></thead>
