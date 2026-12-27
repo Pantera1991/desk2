@@ -13,7 +13,7 @@ import { copyText } from "@/lib/clipboard";
 import { isNaming } from "@/lib/naming";
 import { FrameQueue } from "@/lib/frameQueue";
 import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalMacEditAction, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
-import { LensTracker, type LensView } from "@/lib/lenses";
+import { isAlternateFullscreen, LensTracker, type LensView } from "@/lib/lenses";
 import { openLink } from "@/lib/links";
 import { terminalTheme, themeById } from "@/lib/themes";
 import { FULL_SCROLLBACK, TerminalSurface, type PaneRestore } from "@/lib/terminalSurface";
@@ -50,6 +50,7 @@ interface LiveTerminal {
   shownAt: number;
   disposed: boolean;
   preview: boolean;
+  tmux: boolean;
   dataSub: { dispose(): void } | null;
   /** Clipboard writes from programs here, allowed right after a click or a key in this terminal. */
   clip: ClipGate;
@@ -192,7 +193,7 @@ function finishLens(live: LiveTerminal): void {
   live.lens.idle = undefined;
   if (live.disposed || !tracker.running) return;
   const lines = visibleLines(live.term);
-  if (tracker.interactive || live.term.buffer.active.type === "alternate") {
+  if (tracker.interactive || isAlternateFullscreen(live.tmux, live.term.buffer.active.type)) {
     tracker.complete(lines);
     return;
   }
@@ -339,6 +340,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     shownAt: 0,
     disposed: false,
     preview: !isTauriRuntime(),
+    tmux: Boolean(opts.tmux),
     dataSub: null,
     clip,
     inputs: new AbortController(),
