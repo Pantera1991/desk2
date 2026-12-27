@@ -1470,7 +1470,7 @@ export class Component extends DCLogic {
       })) : [],
       collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
       expanded,
-      foldText: fmtKey(proj.collapsed ? 'Rozwiń ⌘J' : 'Zwiń ⌘J'),
+      foldText: this.tr(proj.collapsed ? "Rozwiń ⌘J" : "Zwiń ⌘J"),
       foldIcon: proj.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
       maximize: () => {
         if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
@@ -1479,7 +1479,7 @@ export class Component extends DCLogic {
           this.setState({ mode: 'full', split: false, focusedProj: proj.id, focusedSess: first.id });
         }
       },
-      maxText: fmtKey(s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E'),
+      maxText: this.tr(s.mode === 'full' ? "Wróć do siatki ⌘Esc" : "Pełny ekran ⌘E"),
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
       more: (e) => {
         const pos = this.menuPos(e, 'right');

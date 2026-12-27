@@ -1,5 +1,9 @@
 /** English for the Polish texts written right in the screens: the text itself is the key. `tpl.*` has the older ones. */
 export const screensEn: Record<string, string> = {
+  "Rozwiń ⌘J": "Expand ⌘J",
+  "Zwiń ⌘J": "Collapse ⌘J",
+  "Wróć do siatki ⌘Esc": "Back to grid ⌘Esc",
+  "Pełny ekran ⌘E": "Full screen ⌘E",
   // Start
   "{n} minuty": "{n} minutes",
   "{n} minut": "{n} minutes",

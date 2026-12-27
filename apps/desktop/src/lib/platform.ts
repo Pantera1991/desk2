@@ -7,13 +7,18 @@ export function isMac(platform: string = typeof navigator === "undefined" ? "" :
  * belongs to the terminal), so "⌘P" becomes "Ctrl+Shift+P".
  */
 export function fmtKey(chord: string, mac: boolean = isMac()): string {
-  if (mac) return chord;
-  return fmtHint(chord, false);
+  return fmtHint(chord, mac);
 }
 
 /** Replaces every ⌘ in a free-form hint, e.g. the palette footer. */
 export function fmtHint(text: string, mac: boolean = isMac()): string {
-  return mac ? text : text.replace(/⌘`/g, "Ctrl+`").replace(/⌘⇧T/g, "Ctrl+Shift+Alt+T").replace(/⌘⇧Q/g, "Ctrl+Shift+Backspace").replace(/⌘⇧/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+Shift+").replace(/⌥/g, "Alt+");
+  if (mac) return text;
+  return text
+    .replace(/⌘`/g, "Ctrl+`")
+    .replace(/⌘⇧T/g, "Ctrl+Shift+Alt+T")
+    .replace(/⌘⇧Q/g, "Ctrl+Shift+Backspace")
+    .replace(/⌘⇧?/g, "Ctrl+Shift+")
+    .replace(/⌥/g, "Alt+");
 }
 
 /** True when the keyboard event is the Desk modifier: ⌘ on macOS, Ctrl+Shift elsewhere. */
