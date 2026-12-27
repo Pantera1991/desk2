@@ -364,7 +364,7 @@ pub async fn serve_stream<R, W>(
     let stream_cancelled = Arc::new(AtomicBool::new(false));
     let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut initial_muted = false;
-    let mut barge = crate::remote_audio_codex::BargeInState::new(1);
+    let mut resume = crate::remote_audio_codex::LiveResume::default();
     let mut fallback_notice: Option<String> = None;
 
     // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
@@ -412,7 +412,7 @@ pub async fn serve_stream<R, W>(
             stream_id,
             stream_cancelled.clone(),
             greeting.as_deref(),
-            &mut barge,
+            &mut resume,
             &mut recv,
             &mut send,
         )
@@ -527,18 +527,12 @@ pub async fn serve_stream<R, W>(
         ears.clone(),
         out_tx.clone(),
     );
-    talk.voice.resume_after(barge.speech_gen);
+    talk.voice.resume_after(resume.generation.max(1));
     #[cfg(feature = "voice")]
     let sentences = talk.listen();
     let mut stt_cancel = Arc::new(AtomicBool::new(false));
     let mut policy_rx = core.bridge().call_voice_changed_rx();
     let started_at = Instant::now();
-
-    // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
-    if let Some(greet) = opening {
-        let talk = talk.clone();
-        tokio::task::spawn_blocking(move || talk.greet(&greet));
-    }
 
     let mut limiter = RateLimiter::new();
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
@@ -555,6 +549,32 @@ pub async fn serve_stream<R, W>(
     // The sentence now being said began while Desk talked, and was so much like Desk.
     #[cfg(feature = "voice")]
     let mut over_desk: Option<f32> = None;
+
+    #[cfg(feature = "voice")]
+    if !resume.speech.is_empty() {
+        // Feed already validated samples straight to VAD without charging the phone twice.
+        let mut blocks = resume.speech.make_contiguous().chunks_exact(crate::voice::vad::N);
+        for block in &mut blocks {
+            if let (_, Some(audio)) = vad.push(block.try_into().unwrap()) {
+                talk.voice.recognizing();
+                if sentences.try_send(talk::Sentence {
+                    audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None,
+                }).is_err() {
+                    talk.voice.recognized();
+                    talk.cannot_hear();
+                }
+            }
+        }
+        pcm_accum.extend_from_slice(blocks.remainder());
+        talk.voice.hear(vad.hearing());
+        resume.speech.clear();
+    }
+
+    // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
+    if let Some(greet) = opening {
+        let talk = talk.clone();
+        tokio::task::spawn_blocking(move || talk.greet(&greet));
+    }
 
     'outer: loop {
         if started_at.elapsed() >= MAX_STREAM_DURATION

@@ -1133,6 +1133,23 @@ pub fn deny_codex_server_request(method: &str) -> Value {
     }
 }
 
+/// State shared by both halves of a call. Audio is kept only until the live
+/// recognizer finishes the sentence, and never across a policy change.
+#[derive(Default)]
+pub struct LiveResume {
+    pub generation: u32,
+    pub speech: std::collections::VecDeque<f32>,
+}
+
+impl LiveResume {
+    fn remember(&mut self, frame: &[f32]) {
+        const LIMIT: usize = 14 * SAMPLE_RATE as usize;
+        let old = (self.speech.len() + frame.len()).saturating_sub(LIMIT);
+        self.speech.drain(..old);
+        self.speech.extend(frame);
+    }
+}
+
 /// Outcome of `serve_codex_stream`: either the call ended cleanly or fell back to local voice.
 pub enum CodexOutcome {
     Ended,
@@ -1831,7 +1848,7 @@ pub async fn serve_codex_stream<R, W>(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     greeting: Option<&str>,
-    barge: &mut BargeInState,
+    resume: &mut LiveResume,
     recv: &mut R,
     send: &mut W,
 ) -> CodexOutcome
@@ -2439,6 +2456,7 @@ where
     let mut last_assistant_reply = String::new();
 
     let mut limiter = RateLimiter::new();
+    let mut barge = BargeInState::new(1);
     let mut down_seq: u32 = 0;
     let mut down_adpcm_step: u8 = 0;
     let mut down_pcm_i16: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 4);
@@ -2506,6 +2524,7 @@ where
                 && let Some(human_task) = human_gate.accept_handoff(&$proposed)
                 && handled_handoffs.insert($dedup_key)
             {
+                resume.speech.clear();
                 let seq = next_handoff_seq;
                 next_handoff_seq = next_handoff_seq.wrapping_add(1);
                 let handoff_cancel = Arc::new(AtomicBool::new(false));
@@ -2631,6 +2650,7 @@ where
                             }
                             OaiDataEvent::UserTurnDone(transcript) => {
                                 user_interim.clear();
+                                resume.speech.clear();
                                 human_gate.on_user_turn_done(&transcript);
                                 maybe_stop_active_handoff!(&transcript);
                                 if transcript != last_user_final {
@@ -2803,6 +2823,7 @@ where
                     }
                     Some(CodexNotif::TranscriptDone { role, text }) => {
                         if role == "user" {
+                            resume.speech.clear();
                             human_gate.on_user_turn_done(&text);
                             maybe_stop_active_handoff!(&text);
                             if text != last_user_final {
@@ -2898,6 +2919,7 @@ where
                             muted = payload[0] == 1;
                             if muted {
                                 up_pcm_f32.clear();
+                                resume.speech.clear();
                                 barge.barge_hot = 0;
                             }
                         }
@@ -2925,6 +2947,9 @@ where
                                 let rms = (frame.iter().map(|s| s * s).sum::<f32>()
                                     / frame.len() as f32)
                                     .sqrt();
+                                if !barge.assistant_speaking {
+                                    resume.remember(&frame);
+                                }
                                 human_gate.note_uplink_audio(rms);
                                 if let Some(since) = barge.assistant_speaking_since {
                                     if should_remote_barge_in(
@@ -3009,6 +3034,10 @@ where
     opus_dec_buf.fill(0.0);
     opus_dec_buf.clear();
 
+    resume.generation = barge.speech_gen;
+    if muted || !allows_live() {
+        resume.speech.clear();
+    }
     rx_buf.extend_from_slice(input.get_ref().0);
     setup.fill(0);
     if let Some(kind) = fallback_kind {
@@ -3431,7 +3460,7 @@ mod tests {
                 stream_id,
                 stream_cancelled,
                 None,
-                &mut BargeInState::new(1),
+                &mut LiveResume::default(),
                 &mut sr,
                 &mut sw,
             )
@@ -4129,7 +4158,13 @@ stop_evt.set()
     }
 
     #[cfg(all(unix, feature = "voice"))]
-    enum FailureAt { Start, Account }
+    #[tokio::test]
+    async fn limit_mid_sentence_preserves_untranscribed_audio() {
+        check_local_fallback(FailureAt::Speech).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    enum FailureAt { Start, Account, Speech }
 
     #[cfg(all(unix, feature = "voice"))]
     async fn check_local_fallback(at: FailureAt) {
@@ -4219,6 +4254,19 @@ stop_evt.set()
 
         // Drain fallback notice + Reverb speech until `listening`.
         let mut len_buf = [0u8; 4];
+        if matches!(at, FailureAt::Speech) {
+            send_speech_frames(&mut cw, 25, &mut 0, &mut 0).await;
+            write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    cr.read_exact(&mut len_buf).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_PONG { break; }
+                }
+            }).await.unwrap();
+            harness.inject_notif(json!({"method":"thread/realtime/error","params":{"message":"quota exhausted"}}));
+        }
         let mut saw_local = false;
         loop {
             tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut len_buf)).await.unwrap().unwrap();
@@ -4228,6 +4276,7 @@ stop_evt.set()
                 let s = std::str::from_utf8(&f[1..]).unwrap();
                 if s.contains("przechodzę na głos lokalny") {
                     saw_local = true;
+                    if matches!(at, FailureAt::Speech) { break; }
                 }
                 if s.contains("\"listening\"") {
                     break;
@@ -4242,7 +4291,11 @@ stop_evt.set()
         // Speak a full utterance + silence -> MUST go to local Whisper, ZERO calls to Codex STT!
         let mut step = 0u8;
         let mut seq = 0u32;
-        send_speech_frames(&mut cw, 25, &mut step, &mut seq).await;
+        if !matches!(at, FailureAt::Speech) {
+            send_speech_frames(&mut cw, 25, &mut step, &mut seq).await;
+        } else {
+            seq = 25;
+        }
         let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
         for _ in 0..55 {
             let mut p = Vec::with_capacity(4 + silence_adpcm.len());
@@ -4420,7 +4473,7 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut BargeInState::new(1), &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut LiveResume::default(), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
         let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -4716,7 +4769,7 @@ stop_evt.set()
         let mut bad_w = FailingWriter;
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut BargeInState::new(1), &mut srv_rx, &mut bad_w),
+            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut LiveResume::default(), &mut srv_rx, &mut bad_w),
         )
         .await
         .expect("serve_codex_stream must exit immediately on write error");
@@ -5223,7 +5276,7 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut BargeInState::new(1), &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut LiveResume::default(), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
         // The microphone starts before ICE completes. Leave more than 4 KiB in the pipe.
@@ -5432,7 +5485,7 @@ stop_evt.set()
                 stream_id,
                 stream_cancelled,
                 None,
-                &mut BargeInState::new(1),
+                &mut LiveResume::default(),
                 &mut sr,
                 &mut sw,
             )
