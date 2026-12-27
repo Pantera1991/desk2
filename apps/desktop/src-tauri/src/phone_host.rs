@@ -72,6 +72,16 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             let talk = mirror::conversation(state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, None, CHAT_BYTES)?;
             Ok(phone::output(&talk.past.unwrap_or_default(), turn, id))
         }
+        Action::Picture { ref path, width, offset, .. } if path.starts_with("artifact:") => {
+            phone::picture::piece(&crate::pictures::host::file_of(app, &path["artifact:".len()..])?, width, offset)
+        }
+        Action::SavePicture { slug, id } => {
+            crate::unlocked(&app.state::<lock::Lock>())?;
+            let sessions = crate::build_remote_sessions(app);
+            let root = sessions.iter().find(|s| s.slug == slug).map(|s| s.path.clone());
+            let root = root.ok_or_else(|| tr!("Ta rozmowa nie jest w projekcie.", "This conversation is not in a project.").to_string())?;
+            Ok(json!({ "path": crate::pictures::host::save_in(app, &id, None, Path::new(&root))? }))
+        }
         Action::Picture { slug, path, width, offset } => {
             let place = in_session(&path, &slug, &crate::build_remote_sessions(app)).ok_or_else(phone::picture::missing)?;
             let mut open = folders(app);

@@ -240,6 +240,10 @@ export interface Layout {
   chatUi?: boolean;
   /** Inline graphic cards (`desk-karta`) in chat replies and agent prompt. Missing = on. */
   chatCards?: boolean;
+  /** Agents may have pictures made by Antigravity or Codex, on the person's own limit. Missing = on. */
+  pictures?: boolean;
+  /** How many of them one conversation may have. Missing = 5. */
+  picturesPerChat?: number;
   launchModes?: Record<string, "chat" | "cli">;
   chatMatchTerminal?: boolean;
   chatContrast?: number;
@@ -1634,6 +1638,8 @@ export type PhoneAction =
    * Only from the folders whose files the phone may read. Answers `PhoneMockupPart`; `offset` is the `next` of the piece before.
    */
   | { kind: "picture"; slug: string; path: string; width: number; offset: number }
+  /** Copies the picture `id` that an agent had made into the project of the session. Answers `{ path }`, its place there. */
+  | { kind: "savePicture"; slug: string; id: string }
   /** `quote`: the text is a bot's own report sent back to it: Desk reads no order for itself in it. */
   | { kind: "say"; slug: string; text: string; files?: string[]; quote?: boolean }
   | { kind: "interrupt"; slug: string }
@@ -1853,7 +1859,12 @@ export type PhoneBlock =
   /** `ms`: how long a command took. `state` of a step that is no command: only "failed". `id`: the command wrote something, which `step` gives. */
   | { kind: "step"; name: string; detail: string; command?: boolean; state?: "running" | "done" | "failed"; ms?: number; id?: string }
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
-  | { kind: "peer"; sent: boolean; who: string; text: string };
+  | { kind: "peer"; sent: boolean; who: string; text: string }
+  /**
+   * A picture that the agent had made. `shape`: "16:9". Once `made`: `id` (read it with `picture`, `path` "artifact:<id>"),
+   * `from`: whose limit it used, `left`: how many more this conversation may have. `failed`: `text` says why.
+   */
+  | { kind: "picture"; state: "drawing" | "made" | "failed"; shape: string; id?: string; name?: string; from?: string; left?: number; text?: string };
 
 export interface PhoneTurn {
   /** Whose answer it is, where several bots write. */

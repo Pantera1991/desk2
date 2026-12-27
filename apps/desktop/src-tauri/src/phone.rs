@@ -133,7 +133,10 @@ pub enum Action {
     Step { slug: String, turn: i64, id: String },
     /// One piece of a picture from an answer, for a screen of this width. A `path` from the root of the disk, or from
     /// the folder of the session.
+    /// `artifact:<id>`: one that an agent had made.
     Picture { slug: String, path: String, width: u32, #[serde(default)] offset: usize },
+    /// Copies a picture that an agent had made into the project of the session.
+    SavePicture { slug: String, id: String },
     /// A message to the agent, pasted as one piece also when it has many lines.
     /// `files`: what `Upload` put on the computer. `quote`: the text is a bot's own report, not an order.
     Say { slug: String, text: String, #[serde(default)] files: Vec<String>, #[serde(default)] quote: bool },
@@ -265,7 +268,7 @@ impl Action {
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
-            | Self::Picture { .. } | Self::Upload { .. } => Right::Files,
+            | Self::Picture { .. } | Self::SavePicture { .. } | Self::Upload { .. } => Right::Files,
             Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
             Self::Inbox { .. } => Right::Sessions,
         }
@@ -291,6 +294,7 @@ impl Action {
             Self::Chat { have: Some(have), .. } => have.len() > MAX_TURNS || have.iter().any(|rev| rev.len() > 16),
             Self::Step { id, .. } => id.is_empty() || id.len() > 200,
             Self::Picture { path, width, .. } => path.is_empty() || path.len() > 4096 || !picture::WIDTHS.contains(width),
+            Self::SavePicture { id, .. } => id.is_empty() || id.len() > 80,
             Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
             Self::Say { text, files, .. } | Self::NewTalk { text, files, .. } => {
                 (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > MAX_FILES
@@ -427,6 +431,52 @@ pub enum Block {
     },
     /// A message between two sessions. `who`: the other one; empty when its name is not known.
     Peer { sent: bool, who: String, text: String },
+    /// A picture that the agent had made; `state`: drawing, made or failed (then `text` says why).
+    Picture {
+        state: &'static str,
+        shape: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        left: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+/// The place of a picture that is being made, as `pictureStep` in src/lib/madePicture.ts. Codex calls tools from inside
+/// a script, so there the name stands in the code.
+fn drawing(name: &str, input: &str) -> Option<Block> {
+    let tool = crate::pictures::TOOL;
+    if !(if name == "exec" { input.contains(tool) } else { name.ends_with(tool) }) {
+        return None;
+    }
+    let shape = crate::pictures::SHAPES.iter().find(|s| input.contains(**s)).unwrap_or(&crate::pictures::SHAPES[0]);
+    Some(Block::Picture { state: "drawing", shape: shape.to_string(), id: None, name: None, from: None, left: None, text: None })
+}
+
+/// How that ended, from the answer of the tool, which can be wrapped in other JSON.
+fn drawn(shape: &str, ok: bool, output: &str) -> Block {
+    let answer = output.char_indices().filter(|(_, c)| *c == '{').find_map(|(at, _)| {
+        let first = serde_json::Deserializer::from_str(&output[at..]).into_iter::<Value>().next()?.ok()?;
+        first["picture"].is_string().then_some(first)
+    });
+    let word = |key: &str| answer.as_ref().and_then(|a| a[key].as_str()).map(str::to_string);
+    let failed = !ok || answer.is_none();
+    Block::Picture {
+        state: if failed { "failed" } else { "made" },
+        shape: shape.into(),
+        id: word("picture"),
+        name: word("name"),
+        from: word("from"),
+        left: answer.as_ref().and_then(|a| a["leftInChat"].as_u64()),
+        // The first line is for the person, the next one tells the agent what to do.
+        text: failed.then(|| head(output.lines().next().unwrap_or_default().trim(), 400)),
+    }
 }
 
 /// The tools that run a command, as in `TOOL_KINDS` (src/lib/chatModel.ts).
@@ -511,13 +561,19 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
     for crate::mirror::Past { at, event } in past {
         if let E::ToolResult { id, ok, ms, output, .. } = &event
             && let Some((turn, block, since)) = running.remove(id)
-            && let Some(Block::Step { state, ms: took, id: written, .. }) = out.get_mut(turn).and_then(|t| t.blocks.get_mut(block))
+            && let Some(block) = out.get_mut(turn).and_then(|t| t.blocks.get_mut(block))
         {
-            if state.is_some() {
-                *took = ms.or_else(|| u64::try_from(at - since).ok());
-                *written = (!output.trim().is_empty()).then(|| id.clone());
+            match block {
+                Block::Step { state, ms: took, id: written, .. } => {
+                    if state.is_some() {
+                        *took = ms.or_else(|| u64::try_from(at - since).ok());
+                        *written = (!output.trim().is_empty()).then(|| id.clone());
+                    }
+                    *state = if !ok { Some("failed") } else { state.map(|_| "done") };
+                }
+                Block::Picture { shape, .. } => *block = drawn(shape, *ok, output),
+                _ => {}
             }
-            *state = if !ok { Some("failed") } else { state.map(|_| "done") };
         }
         if let E::UserMessage { text } = event {
             out.push(Turn { user: text, started: at, ended: at, ..Turn::default() });
@@ -550,7 +606,7 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
                 paragraph = false;
                 let command = runs_command(&name);
                 running.insert(id, (this, turn.blocks.len(), at));
-                turn.blocks.push(sent(&name, &input).unwrap_or_else(|| Block::Step {
+                turn.blocks.push(sent(&name, &input).or_else(|| drawing(&name, &input)).unwrap_or_else(|| Block::Step {
                     detail: step_detail(&input, &file_paths), name, command, state: command.then_some("running"), ms: None, id: None,
                 }));
             }
@@ -584,8 +640,13 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
     // The agent went on without the result of these: they do not run any more.
     let last = out.len().saturating_sub(1);
     for (turn, block, _) in running.into_values().filter(|(turn, ..)| *turn < last) {
-        if let Some(Block::Step { state, .. }) = out[turn].blocks.get_mut(block) {
-            *state = None;
+        match out[turn].blocks.get_mut(block) {
+            Some(Block::Step { state, .. }) => *state = None,
+            Some(Block::Picture { state, text, .. }) => {
+                *state = "failed";
+                *text = Some(tr!("Przerwano rysowanie obrazka.", "The picture was stopped.").into());
+            }
+            _ => {}
         }
     }
     for file in out.iter_mut().flat_map(|t| &mut t.files) {
@@ -903,6 +964,36 @@ mod tests {
         let file = &turn["files"][0];
         assert_eq!(file["parts"], json!([{ "from": 0, "old": 3, "new": 3 }, { "from": 2, "old": 9, "new": 11 }, { "from": 3, "old": 40, "new": 43 }]));
         assert_eq!((file["added"].as_u64(), file["lines"].as_array().unwrap().len()), (Some(2), MAX_FILE_LINES));
+    }
+
+    #[test]
+    fn a_picture_that_the_agent_had_made_is_a_block_of_its_own() {
+        let call = |id: &str, name: &str, input: &str| E::ToolCall {
+            id: id.into(), name: name.into(), input: input.into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![],
+        };
+        let result = |id: &str, ok: bool, output: &str| E::ToolResult { id: id.into(), ok, output: output.into(), file_paths: vec![], changes: vec![], ms: None };
+        let ask = r#"{"description":"Latawiec","shape":"4:3"}"#;
+        let answer = r#"{"picture":"p1","version":1,"name":"Latawiec","shape":"4:3","from":"Antigravity","leftInChat":4,"next":"x"}"#;
+        let past = [
+            call("1", "mcp__desk__make_picture", ask), result("1", true, answer),
+            call("2", "exec", "await tools.mcp__desk__make_picture({shape: '1:1'})"),
+            result("2", true, &format!("Script completed\nOutput:\n{}", json!([{ "type": "text", "text": "x" }])).replace("[{", &format!("{answer}[{{"))),
+            call("3", "mcp__desk__make_picture", ask), result("3", false, "Limit się skończył.\nDraw a card instead."),
+            call("4", "mcp__desk__make_picture", ask),
+            E::UserMessage { text: "dalej".into() },
+            call("5", "mcp__desk__make_picture", "{}"),
+        ];
+        let (turns, ..) = turns(past.into_iter().map(|event| Past { at: 1, event }).collect());
+        let blocks = json!(turns.iter().flat_map(|t| &t.blocks).collect::<Vec<_>>());
+        assert_eq!(blocks[0], json!({ "kind": "picture", "state": "made", "shape": "4:3", "id": "p1", "name": "Latawiec", "from": "Antigravity", "left": 4 }));
+        assert_eq!((&blocks[1]["state"], &blocks[1]["shape"], &blocks[1]["id"]), (&json!("made"), &json!("1:1"), &json!("p1")));
+        assert_eq!(blocks[2], json!({ "kind": "picture", "state": "failed", "shape": "4:3", "text": "Limit się skończył." }));
+        assert_eq!(blocks[3]["state"], "failed", "nothing draws it any more");
+        assert_eq!(blocks[4], json!({ "kind": "picture", "state": "drawing", "shape": "16:9" }));
+
+        let save = serde_json::from_value::<Action>(json!({ "kind": "savePicture", "slug": "a", "id": "p1" })).unwrap();
+        assert!(save.right() == Right::Files && !save.while_locked() && !save.in_window() && save.check().is_ok());
+        assert!(Action::SavePicture { slug: "a".into(), id: String::new() }.check().is_err());
     }
 
     #[test]
