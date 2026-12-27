@@ -164,8 +164,9 @@ impl Pictures {
                     self.spent.lock().unwrap_or_else(|e| e.into_inner()).insert(way, until.unwrap_or(now + LIMIT_SECS));
                     reasons.push(limit(way, until));
                 }
-                // The other tool would only repeat the cost.
-                Err(fail) => return Err((failed(way, &fail), fail != Fail::Stopped)),
+                // The other tool would only repeat the cost. A run that was stopped counts too: the order was already sent,
+                // and an agent that stops its own calls must not get more of them.
+                Err(fail) => return Err((failed(way, &fail), true)),
             }
         }
         let reasons = reasons.join("; ");
@@ -211,6 +212,11 @@ fn instead() -> &'static str {
         "\nNie próbuj ponownie. Jeśli rysunek jest potrzebny, narysuj kartę albo SVG; jeśli nie, odpowiedz słowami.",
         "\nDo not try again. If a drawing is needed, draw a card or an SVG; if not, answer in words."
     )
+}
+
+/// Like other work that an agent hands over, a picture is not started while Desk is locked.
+pub fn locked() -> String {
+    tr!("Desk jest zablokowany, więc nie zamawia obrazków.", "Desk is locked, so it orders no pictures.").to_string() + instead()
 }
 
 fn stopped() -> String {
@@ -457,7 +463,8 @@ mod tests {
 
     #[test]
     fn two_agents_at_once_get_their_pictures_one_after_the_other() {
-        struct Slow<'a>(&'a AtomicUsize, &'a AtomicUsize, bool);
+        /// Stopped at once, or while it draws.
+        struct Slow<'a>(&'a AtomicUsize, &'a AtomicUsize, bool, bool);
         impl World for Slow<'_> {
             fn settings(&self) -> Settings {
                 Settings { on: true, per_chat: 9 }
@@ -469,7 +476,7 @@ mod tests {
                 self.1.fetch_max(self.0.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(50));
                 self.0.fetch_sub(1, Ordering::SeqCst);
-                Err(Fail::NoPicture)
+                Err(if self.3 { Fail::Stopped } else { Fail::NoPicture })
             }
             fn save(&self, _: &str, _: Draft) -> Result<Artifact, String> {
                 Err(String::new())
@@ -487,16 +494,20 @@ mod tests {
         let who: Vec<Caller> = ["a", "b", "c"].map(|chat| desk.who(chat)).into();
         std::thread::scope(|s| {
             for who in &who {
-                let (pictures, world) = (&pictures, Slow(&now, &most, false));
+                let (pictures, world) = (&pictures, Slow(&now, &most, false, false));
                 s.spawn(move || pictures.make(who, &kite(), &world).unwrap_err());
             }
         });
         assert_eq!(most.load(Ordering::SeqCst), 1);
         // An agent stopped while it waits for its turn leaves the line, and its picture is not counted.
         let turn = pictures.turn.lock().unwrap();
-        assert!(pictures.make(&who[0], &kite(), &Slow(&now, &most, true)).unwrap_err().contains("Przerwano"));
+        assert!(pictures.make(&who[0], &kite(), &Slow(&now, &most, true, false)).unwrap_err().contains("Przerwano"));
         drop(turn);
-        assert_eq!(pictures.counts(|all| all["a"].made).unwrap(), 1);
+        let counted = || pictures.counts(|all| all["a"].made).unwrap();
+        assert_eq!(counted(), 1);
+        // Stopped in the middle it is counted: the order was sent, and stopping must not be a way around the number.
+        assert!(pictures.make(&who[0], &kite(), &Slow(&now, &most, false, true)).unwrap_err().contains("Przerwano"));
+        assert_eq!(counted(), 2);
     }
 
     #[test]

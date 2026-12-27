@@ -170,8 +170,9 @@ fn agy_step(step: &Value) -> Option<String> {
     if let Some(tool) = tool {
         return (tool != "generate_image").then(|| tool.to_string());
     }
+    // A step of a tool that does not say which one.
     let kind = step["step_type"].as_str().unwrap_or_default();
-    let other = ["command", "url", "browser", "file", "dir", "search", "grep", "mcp", "subagent", "code_action"].iter().any(|word| kind.contains(word));
+    let other = kind.starts_with("tool") || ["command", "url", "browser", "file", "dir", "search", "grep", "mcp", "subagent", "code_action"].iter().any(|word| kind.contains(word));
     other.then(|| kind.to_string())
 }
 
@@ -536,6 +537,7 @@ pub(super) mod tests {
         for step in [
             r#"{"step_type":"tool_call","tool_name":"run_command"}"#,
             r#"{"step_type":"run_command"}"#,
+            r#"{"step_type":"tool"}"#,
             r#"{"step_type":"tool","tool_info":{"name":"view_file"}}"#,
         ] {
             fake.agy(&format!("cp \"$T/a.png\" \"$BRAIN/desk_picture.png\"\necho '{{\"event\":\"step_update\",\"step_update\":{step}}}'\nsleep 30\n{DONE}"));

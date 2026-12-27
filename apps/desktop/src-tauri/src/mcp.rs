@@ -3052,10 +3052,13 @@ impl McpEngine {
         result
     }
 
-    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder.
+    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder. A picture does
+    /// not: it uses the person's limit and sends its description out.
     fn call_artifact_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
         let result = if session.project_path.is_empty() {
             Err("Artifact tools need a session with a folder.".to_string())
+        } else if tool == crate::pictures::TOOL && self.host.is_locked() {
+            Err(crate::pictures::locked())
         } else {
             let who = crate::artifacts::tools::Caller {
                 agent: session.agent.clone(),
@@ -5710,6 +5713,11 @@ mod tests {
         assert_eq!(host.flow_calls.lock().unwrap()[0], ("claude seschat:p-claude-1".into(), "p-claude-1".into(), "make_picture".into()));
         let refused = rpc_call(port, &chat.token, 2, "make_picture", json!({ "description": "A kite", "yolo": true }));
         assert_eq!(refused["result"]["isError"], true);
+        host.locked.store(true, Ordering::SeqCst);
+        let locked = rpc_call(port, &chat.token, 5, "make_picture", json!({ "description": "A kite" }));
+        assert!(locked["result"]["isError"] == true && locked.to_string().contains("zablokowany"), "{locked}");
+        assert_eq!(host.flow_calls.lock().unwrap().len(), 1, "it orders nothing while Desk is locked");
+        host.locked.store(false, Ordering::SeqCst);
 
         let body = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "make_picture", "arguments": { "description": "slow" } } }).to_string();
         let mut agent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

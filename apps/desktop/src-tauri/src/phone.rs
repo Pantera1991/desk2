@@ -461,10 +461,14 @@ fn drawing(name: &str, input: &str) -> Option<Block> {
 
 /// How that ended, from the answer of the tool, which can be wrapped in other JSON.
 fn drawn(shape: &str, ok: bool, output: &str) -> Block {
-    let answer = output.char_indices().filter(|(_, c)| *c == '{').find_map(|(at, _)| {
-        let first = serde_json::Deserializer::from_str(&output[at..]).into_iter::<Value>().next()?.ok()?;
-        first["picture"].is_string().then_some(first)
-    });
+    let find = |output: &str| {
+        output.char_indices().filter(|(_, c)| *c == '{').find_map(|(at, _)| {
+            let first = serde_json::Deserializer::from_str(&output[at..]).into_iter::<Value>().next()?.ok()?;
+            first["picture"].is_string().then_some(first)
+        })
+    };
+    // Inside other JSON its quotes are escaped.
+    let answer = find(output).or_else(|| find(&output.replace("\\\"", "\"")));
     let word = |key: &str| answer.as_ref().and_then(|a| a[key].as_str()).map(str::to_string);
     let failed = !ok || answer.is_none();
     Block::Picture {
@@ -475,7 +479,7 @@ fn drawn(shape: &str, ok: bool, output: &str) -> Block {
         from: word("from"),
         left: answer.as_ref().and_then(|a| a["leftInChat"].as_u64()),
         // The first line is for the person, the next one tells the agent what to do.
-        text: failed.then(|| head(output.lines().next().unwrap_or_default().trim(), 400)),
+        text: (!ok).then(|| head(output.lines().next().unwrap_or_default().trim().trim_start_matches("Error: "), 400)),
     }
 }
 
@@ -977,8 +981,8 @@ mod tests {
         let past = [
             call("1", "mcp__desk__make_picture", ask), result("1", true, answer),
             call("2", "exec", "await tools.mcp__desk__make_picture({shape: '1:1'})"),
-            result("2", true, &format!("Script completed\nOutput:\n{}", json!([{ "type": "text", "text": "x" }])).replace("[{", &format!("{answer}[{{"))),
-            call("3", "mcp__desk__make_picture", ask), result("3", false, "Limit się skończył.\nDraw a card instead."),
+            result("2", true, &format!("Script completed\nOutput:\n{}", json!([{ "type": "text", "text": answer }]))),
+            call("3", "mcp__desk__make_picture", ask), result("3", false, "Error: Limit się skończył.\nDraw a card instead."),
             call("4", "mcp__desk__make_picture", ask),
             E::UserMessage { text: "dalej".into() },
             call("5", "mcp__desk__make_picture", "{}"),
