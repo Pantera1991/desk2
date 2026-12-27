@@ -277,8 +277,8 @@ export function ChatPane({
             return [];
           }
         },
-        attachFiles: async (list, from) => {
-          const paths = await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
+        attachFiles: async (list, from, nativePaths) => {
+          const paths = nativePaths ?? await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
           const { attachments, refused } = await attachFiles(list, paths, { cwd, keep: api.chatKeepImage, terminal: !!thread.meta.mirror });
           if (refused.length) toast(tr("Nie udało się dołączyć: {names}. Wybierz plik przez + → Załącznik.").replace("{names}", refused.join(", ")));
           return attachments;

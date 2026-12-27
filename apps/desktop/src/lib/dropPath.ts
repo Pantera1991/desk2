@@ -20,7 +20,7 @@ function isWindowsPlatform(mac: boolean): boolean {
 }
 
 /**
- * Desk inserts dropped file paths via the macOS drag pasteboard.
+ * Desk inserts dropped file paths via the macOS drag event.
  * On Windows/Linux `dragDropEnabled` stays false so tile dragging works,
  * and webviews do not expose local paths for dropped files.
  */
@@ -153,4 +153,20 @@ export function resolveDroppedPaths(
     }
   }
   return out;
+}
+
+const targets = new WeakMap<Element, (paths: string[]) => void>();
+
+export function registerFileDrop(el: Element, receive: (paths: string[]) => void): () => void {
+  targets.set(el, receive);
+  return () => { targets.delete(el); };
+}
+
+export function routeNativeDrop({ x, y }: { x: number; y: number }, paths: string[]) {
+  if (!paths.length) return;
+  // Wry 0.57 on macOS forwards draggingLocation in AppKit points, even on Retina.
+  for (let at = document.elementFromPoint(x, y); at; at = at.parentElement) {
+    const receive = targets.get(at);
+    if (receive) return receive(paths.map((path) => path.normalize()));
+  }
 }

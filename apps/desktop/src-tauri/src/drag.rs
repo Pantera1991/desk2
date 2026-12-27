@@ -1,10 +1,7 @@
 //! Files dropped on the window or pasted into it, by path.
 //!
-//! The main webview handles drag and drop itself (`dragDropEnabled: false`, so
-//! tiles can be dragged between lanes), and WebKit hides where a dropped or
-//! pasted file lives: the page gets its bytes, not its path. macOS keeps the
-//! last drag on the drag pasteboard and copied files on the general one, so the
-//! page asks for the paths from its `drop` and `paste` handlers.
+//! Native Finder drops now carry paths directly. Keep the pasteboard reader
+//! for DOM fallback and copied files, whose paths WebKit hides.
 
 /// Paths of the files in the last drag; empty when there were none (or off macOS).
 pub fn paths() -> Vec<String> {

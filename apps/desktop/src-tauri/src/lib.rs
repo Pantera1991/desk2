@@ -4510,7 +4510,18 @@ fn only_a_new_page_of_desk_ends_what_the_last_one_has_begun() {
 
 /// One expansion only: it embeds Info.plist, which may be defined once.
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
-    tauri::generate_context!()
+    let ctx: tauri::Context<R> = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let ctx = {
+        let mut ctx = ctx;
+        // Finder paths must be captured during NSDraggingInfo, before the
+        // pasteboard disappears. Desk arranges tiles with pointer events.
+        if let Some(main) = ctx.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.drag_drop_enabled = true;
+        }
+        ctx
+    };
+    ctx
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -5759,6 +5770,13 @@ mod acl_tests {
     use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    #[test]
+    fn native_file_drops_only_on_mac() {
+        let ctx = super::context::<tauri::test::MockRuntime>();
+        let main = ctx.config().app.windows.iter().find(|w| w.label == "main").unwrap();
+        assert_eq!(main.drag_drop_enabled, cfg!(target_os = "macos"));
+    }
 
     /// A command missing there is refused only when somebody clicks.
     #[test]

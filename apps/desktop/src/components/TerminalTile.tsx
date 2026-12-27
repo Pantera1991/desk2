@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { api, isTauriRuntime } from "@/lib/api";
 import { type KeyMap } from "@/lib/keys";
-import { hasFileDrag, isDropPathSupported, prepareDroppedPaths, resolveDroppedPaths } from "@/lib/dropPath";
+import { hasFileDrag, isDropPathSupported, prepareDroppedPaths, registerFileDrop, resolveDroppedPaths } from "@/lib/dropPath";
 import {
   acquireLiveTerminal,
   dismissLiveTerminalLens,
@@ -126,6 +126,27 @@ export function TerminalTile({
     e.dataTransfer.dropEffect = "copy";
   };
 
+  const dropRef = useRef<HTMLDivElement>(null);
+  const insertPaths = (paths: string[]) => {
+    if (paths.length === 0) {
+      toast(t("drop.unavailable"));
+      return;
+    }
+    const prepared = prepareDroppedPaths(paths);
+    if (prepared.rejected.length > 0) {
+      toast(t("drop.skipped", { n: prepared.rejected.length }));
+    }
+    if (!prepared.text) return;
+    writeLiveTerminalInput(session.slug, prepared.text);
+  };
+  useEffect(() => {
+    if (!canDropPath || !dropRef.current) return;
+    return registerFileDrop(dropRef.current, (paths) => {
+      onFocus?.();
+      insertPaths(paths);
+    });
+  });
+
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     if (!canDropPath || !hasFileDrag(e.dataTransfer)) return;
     e.preventDefault();
@@ -135,22 +156,13 @@ export function TerminalTile({
     void (async () => {
       const nativePaths = isTauriRuntime() ? await api.droppedPaths().catch(() => []) : [];
       const paths = resolveDroppedPaths(nativePaths, files);
-      if (paths.length === 0) {
-        toast(t("drop.unavailable"));
-        return;
-      }
-      const prepared = prepareDroppedPaths(paths);
-      if (prepared.rejected.length > 0) {
-        toast(t("drop.skipped", { n: prepared.rejected.length }));
-      }
-      if (!prepared.text) return;
-      writeLiveTerminalInput(session.slug, prepared.text);
+      insertPaths(paths);
     })();
   };
 
   if (bare) {
     return (
-      <div className="lens-host h-full w-full min-h-0" onMouseDown={onFocus} onDragOver={onDragOver} onDrop={onDrop}>
+      <div ref={dropRef} className="lens-host h-full w-full min-h-0" onMouseDown={onFocus} onDragOver={onDragOver} onDrop={onDrop}>
         <div ref={hostRef} className="h-full w-full min-h-0" />
         {lensPanel}
       </div>
@@ -159,6 +171,7 @@ export function TerminalTile({
 
   return (
     <div
+      ref={dropRef}
       onMouseDown={onFocus}
       onDragOver={onDragOver}
       onDrop={onDrop}

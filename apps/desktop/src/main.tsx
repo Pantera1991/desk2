@@ -7,7 +7,9 @@ import "./index.css";
 import { startBotEyes } from "@/lib/botEyes";
 import { startArrowText } from "@/lib/arrowText";
 import { startAutocorrect } from "@/lib/autocorrect";
-import { hasFileDrag } from "@/lib/dropPath";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauriRuntime } from "@/lib/api";
+import { hasFileDrag, isDropPathSupported, routeNativeDrop } from "@/lib/dropPath";
 import { startSelectAll } from "@/lib/selectAll";
 import { applyPrefs } from "@/state/prefs";
 
@@ -16,6 +18,12 @@ startBotEyes();
 startAutocorrect();
 startSelectAll();
 startArrowText();
+
+if (isTauriRuntime() && isDropPathSupported() && getCurrentWindow().label === "main") {
+  void getCurrentWindow().onDragDropEvent(({ payload }) => {
+    if (payload.type === "drop") routeNativeDrop(payload.position, payload.paths);
+  });
+}
 
 // Mirror document.hidden onto <html data-page-hidden> so CSS pauses all infinite GPU animations when hidden.
 const syncPageHidden = () => {

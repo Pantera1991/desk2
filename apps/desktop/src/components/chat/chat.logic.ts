@@ -33,7 +33,7 @@ import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/li
 import { keepDraft, readDraft } from "@/lib/composerDrafts";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
-import { hasFileDrag } from "@/lib/dropPath";
+import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
 import { insertNewLine, startsNewLine } from "@/lib/newLine";
 import type { MessageQueue, QueuedMessage } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
@@ -109,7 +109,7 @@ export interface ChatPaneProps {
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
     /** Pasted or dropped files, ready to send. */
-    attachFiles?: (files: File[], from: "paste" | "drop") => Promise<PickedAttachment[]>;
+    attachFiles?: (files: File[], from: "paste" | "drop", paths?: string[]) => Promise<PickedAttachment[]>;
     openFolder: () => void;
     /** `/resume [search]`: the conversations to go back to. */
     openHistory?: (search: string) => void;
@@ -216,7 +216,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private grownFor = "";
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
-  private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
+  private unregisterDrop?: () => void;
+  private setField = (el: HTMLTextAreaElement | null) => {
+    this.unregisterDrop?.();
+    this.field = el;
+    const talk = this.talkEl();
+    if (talk) this.unregisterDrop = registerFileDrop(talk, (paths) => this.read([], "drop", paths));
+  };
   private historyEl: HTMLElement | null = null;
   private setHistory = (el: HTMLElement | null) => {
     if (this.historyEl === el) return;
@@ -665,19 +671,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Reads pasted or dropped files and attaches them. */
-  private read(files: File[], from: "paste" | "drop") {
+  private read(files: File[], from: "paste" | "drop", paths?: string[]) {
     const { attachFiles } = this.props.actions;
-    if (!files.length || !attachFiles) return;
+    const count = paths?.length || files.length;
+    if (!count || !attachFiles) return;
     const now: Promise<void> = (this.reading ?? Promise.resolve())
-      .then(() => attachFiles(files, from))
+      .then(() => paths ? attachFiles(files, from, paths) : attachFiles(files, from))
       .then((picked) => this.add(picked))
       .catch((e) => this.props.toast(String(e)))
       .finally(() => {
         if (this.reading === now) this.reading = null;
-        this.setState((s) => ({ loading: s.loading - files.length }));
+        this.setState((s) => ({ loading: s.loading - count }));
       });
     this.reading = now;
-    this.setState((s) => ({ loading: s.loading + files.length }));
+    this.setState((s) => ({ loading: s.loading + count }));
   }
 
   /** Attaches files; an image leaves its number at the cursor, so the text can point at it. */
