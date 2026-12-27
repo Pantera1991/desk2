@@ -194,6 +194,8 @@ struct Bootstrap {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TileInfo {
+    missing: bool,
+    worktree_of: Option<String>,
     path: String,
     branch: Option<String>,
     dirty_count: Option<u32>,
@@ -1269,6 +1271,7 @@ fn open_session_selected(
             "tmux session {slug} already belongs to another folder"
         ));
     }
+    tiles::checkout::observe(&app.hooks.state_dir, Path::new(&path));
     let info = tmux::SessionInfo {
         slug: slug.clone(), path, agent, instance, account: account_tag.to_string(),
     };
@@ -1697,8 +1700,14 @@ fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str)
 fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
-    // With the parent's tile gone, its folder cannot vouch for anything.
-    tiles::work_taken_over(&child, &tile_path(handle, parent).unwrap_or_default())?;
+    let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
+    if !tiles::checkout::missing(&child)? {
+        tiles::work_taken_over(&child, &lead)?;
+    }
+    let chats = handle.state::<chat::Chats>();
+    let working = app.states().iter().any(|s| s.slug == slug && matches!(s.state, hooks::State::Working | hooks::State::Waiting))
+        || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
+    tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
     tiles::remember_parent(&app.hooks.state_dir, slug, None)
 }
@@ -1715,6 +1724,19 @@ fn close_outside_window(handle: &AppHandle, slug: &str) -> Result<(), String> {
 }
 
 fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(), String> {
+    if let Some(tile) = app.tiles(&handle.state::<chat::Chats>()).into_iter().find(|t| t.info.slug == slug) {
+        let path = PathBuf::from(tile.info.path);
+        if worktree_disk::holds(&slug, Some(&path)) { return Err("Worktree disk unavailable".into()); }
+        if tiles::checkout::missing(&path)? {
+            let state = &app.hooks.state_dir;
+            let lead = tiles::parent_of(state, &slug).and_then(|p| tile_path(handle, &p));
+            tiles::checkout::check(state, &path, lead.as_deref())?;
+        }
+        // A terminal, unlike a Desk chat, may not have registered its transcript yet.
+        if let Some(id) = tile.session_id {
+            let _ = conversations::history::remember(&env::support_dir(), &id, &format!("tile:{slug}"));
+        }
+    }
     // Whose session it was is known now; its next one under this slug is another.
     conversations::history::keep_leads(&env::support_dir(), &app.hooks.state_dir);
     // Persistent mode first: the end of the closing turn must not start another round.
@@ -2800,13 +2822,18 @@ async fn git_switch(lock: State<'_, lock::Lock>, path: String, branch: String) -
 }
 
 #[tauri::command]
-async fn tile_info(paths: Vec<String>) -> Result<Vec<TileInfo>, String> {
+async fn tile_info(app: State<'_, App>, paths: Vec<String>) -> Result<Vec<TileInfo>, String> {
+    let state = app.hooks.state_dir.clone();
     // git status may walk a large worktree; never run it on the window thread.
     tauri::async_runtime::spawn_blocking(move || {
         paths.into_iter().map(|path| {
             let dir = Path::new(&path);
+            let missing = tiles::checkout::missing(dir).unwrap_or(false);
+            let last = missing.then(|| tiles::checkout::saved(&state, dir)).flatten();
             TileInfo {
-                branch: git::branch(dir),
+                missing,
+                worktree_of: last.as_ref().map(|c| c.root.display().to_string()),
+                branch: if missing { last.and_then(|c| c.branch) } else { tiles::checkout::observe(&state, dir) },
                 dirty_count: git::dirty_count(dir),
                 path,
             }
@@ -3632,6 +3659,10 @@ impl mcp::McpHost for DesktopMcpHost {
         let app = self.app.state::<App>();
         let tiles = app.tiles(&self.app.state::<chat::Chats>());
         tiles.iter().filter(|t| tiles::parent_of(&app.hooks.state_dir, &t.info.slug).as_deref() == Some(parent)).count()
+    }
+
+    fn same_close_project(&self, a: &str, b: &str) -> bool {
+        tiles::checkout::same_project(&self.app.state::<App>().hooks.state_dir, Path::new(a), Path::new(b))
     }
 
     fn same_project(&self, a: &str, b: &str) -> bool {

@@ -437,6 +437,8 @@ export interface Bootstrap {
 }
 
 export interface TileInfo {
+  missing?: boolean;
+  worktreeOf?: string | null;
   path: string;
   branch: string | null;
   dirtyCount?: number | null;

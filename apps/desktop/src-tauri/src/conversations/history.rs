@@ -222,11 +222,13 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
         }
         let summary = summary_of(file)?;
         let mine = !summary.program || summary.answered || chat.is_some() || Path::new(&summary.path) == loose;
-        // A deleted folder (a finished worktree) cannot continue its sessions.
+        // Desk keeps a tile's transcript readable even when its worktree is gone.
+        // Unrelated transcripts still need a folder in which they can continue.
+        let tile = chat.is_some_and(|id| id.starts_with(TILE_CHAT) || id.starts_with("tile:"));
         let exists = || {
             *folders.lock().unwrap().entry(summary.path.clone()).or_insert_with(|| Path::new(&summary.path).is_dir())
         };
-        if !mine || !exists() {
+        if !mine || (!tile && !exists()) {
             return None;
         }
         let messages = messages_of(file, count);
@@ -843,6 +845,26 @@ mod tests {
         add_leads(&mut found, &leads);
         assert_eq!(found.iter().map(|s| (s.lead.as_deref(), s.children)).collect::<Vec<_>>(), [(Some(A), 0), (None, 1)]);
         assert!(exists(std::slice::from_ref(&account), "claude", A) && !exists(&[account], "claude", D));
+    }
+
+    #[test]
+    fn a_closed_tile_keeps_its_transcript_after_worktree_removal() {
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let tree = desk.folder("project-worktrees/topic");
+        let support = desk.folder("support");
+        for (id, chat) in [(A, "seschat:kid"), (B, "tile:terminal"), (C, "bot:test")] {
+            write(&claude_file(&account, &tree, id), 1, &[typed_line(1, &tree, "sdk-cli", "test"), answer(2, &tree, "done")]);
+            remember(&support, id, chat).unwrap();
+        }
+        fs::remove_dir(&tree).unwrap();
+        slug_reused(&support, "kid");
+        let found = desk.list(std::slice::from_ref(&account), &[], true);
+        assert_eq!(found.len(), 2);
+        for id in [A, B] {
+            assert!(found.iter().any(|s| s.id == id && s.messages == Some(2)));
+            assert!(!read(std::slice::from_ref(&account), "claude", "claude-default", id).unwrap().is_empty());
+        }
     }
 
     #[test]

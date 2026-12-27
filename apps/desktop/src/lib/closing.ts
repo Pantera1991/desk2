@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /** What the person wants to close: a whole project (its root folder) or one session. */
 export type CloseRequest =
-  | { kind: "project"; path: string; name: string; /** Also takes the project off the list of Desk. */ remove?: boolean }
+  | { kind: "project"; worktree?: boolean; path: string; name: string; /** Also takes the project off the list of Desk. */ remove?: boolean }
   | { kind: "session"; slug: string; /** Asks also about a session that does nothing (⌘⇧Q). */ ask?: boolean; /** Puts it to sleep, without a question (⌘Q). */ sleep?: boolean };
 
 let request: CloseRequest | null = null;

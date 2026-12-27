@@ -111,6 +111,15 @@ afterEach(async () => {
 });
 
 describe("the question before closing", () => {
+  it("closes only the missing worktree and keeps its conversation", async () => {
+    await act(async () => { await chat("kid"); });
+    await ask({ kind: "project", worktree: true, path: "/p/crm-wt", name: "topic" });
+    expect(button("Zakończ i usuń z listy")).toBeUndefined();
+    await click("Zakończ sesje");
+    expect(fake.desk.killSession.mock.calls).toEqual([["kid"]]);
+    expect(closedRecords.list()[0].sessions[0].chat).toContain("Temat kid");
+  });
+
   it("tells how many sessions there are, which work, whose Manager is among them and what waits unsent", async () => {
     await act(async () => { chat("lead", { managerMode: true }); await chat("kid", {}, true); });
     fake.chats.queue.add(tileChatId("kid"), "Jeszcze to", [], "after");

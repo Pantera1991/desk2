@@ -382,9 +382,13 @@ pub fn entries(project: &Path) -> Result<Vec<Entry>, String> {
     Ok(text.split("\0\0").filter_map(one).collect())
 }
 
-fn entry(project: &Path, path: &Path) -> Option<Entry> {
-    // Git writes real paths. The folder itself may be gone, those above it are not.
-    let real = path.ancestors().find_map(|a| Some(a.canonicalize().ok()?.join(path.strip_prefix(a).ok()?)));
+// Git writes real paths. The folder itself may be gone, those above it are not.
+pub(crate) fn real_path(path: &Path) -> Option<PathBuf> {
+    path.ancestors().find_map(|a| Some(crate::discovery::strip_verbatim_on_windows(a.canonicalize().ok()?).join(path.strip_prefix(a).ok()?)))
+}
+
+pub(crate) fn entry(project: &Path, path: &Path) -> Option<Entry> {
+    let real = real_path(path);
     entries(project).ok()?.into_iter().find(|e| e.path == path || Some(&e.path) == real.as_ref())
 }
 

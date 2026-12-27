@@ -9,7 +9,7 @@ import { projectOnDisk, type KnownDisk } from "@/lib/worktreeDisk";
 import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
-export interface SesWorktree { id: string; branch: string; path: string; main: boolean }
+export interface SesWorktree { label?: string; missing?: boolean; id: string; branch: string; path: string; main: boolean }
 export interface SesProject {
   id: string; name: string; hostId: "local"; color: string; path: string; branch: string; branches: string[];
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
@@ -50,10 +50,10 @@ export interface SesHelper { id: string; name: string; task: string; status: "ru
 export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
 
 /** The branch rows of a project in the tree. Folders on the same branch share one row, the first folder's; an unknown branch joins none. */
-export function branchRows<T extends { id: string; branch: string }>(worktrees: T[]): { wt: T; ids: Set<string> }[] {
+export function branchRows<T extends { id: string; branch: string; missing?: boolean }>(worktrees: T[]): { wt: T; ids: Set<string> }[] {
   const rows: { wt: T; ids: Set<string> }[] = [];
   for (const wt of worktrees) {
-    const same = wt.branch ? rows.find((row) => row.wt.branch === wt.branch) : undefined;
+    const same = wt.branch && !wt.missing ? rows.find((row) => !row.wt.missing && row.wt.branch === wt.branch) : undefined;
     if (same) same.ids.add(wt.id);
     else rows.push({ wt, ids: new Set([wt.id]) });
   }
@@ -155,6 +155,7 @@ export interface SesInput {
   /** Sessions closed with the tile close button but still running in tmux. */
   hidden: SessionInfo[];
   states: SessionState[];
+  missingFolders?: Map<string, string | null>;
   branches: Map<string, string | null>;
   dirtyCounts?: Map<string, number | null>;
   layout: Layout;
@@ -183,7 +184,7 @@ function newCopies(i: SesInput): Project[] {
   return all.flatMap((s) => {
     // Only a worktree Desk itself made (<project>-worktrees/…) is taken for a copy of the parent's project.
     const parent = all.find((x) => x.slug === s.parent)?.path;
-    const from = i.flows?.get(s.slug)?.project ?? projectOnDisk(s.path, i.disks ?? [])
+    const from = i.missingFolders?.get(s.path) ?? i.flows?.get(s.slug)?.project ?? projectOnDisk(s.path, i.disks ?? [])
       ?? (parent && s.path.startsWith(`${rootPathOf(parent, i.projects)}-worktrees/`) ? parent : undefined);
     if (!from || from === s.path || known.has(s.path)) return [];
     known.add(s.path);
@@ -297,7 +298,13 @@ export function buildSesModel(input: SesInput): SesModel {
     const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
-      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path }));
+      .map((wp) => {
+        const branch = i.branches.get(wp) ?? "";
+        const missing = i.missingFolders?.has(wp);
+        const name = branch.trim() || baseName(wp) || wp;
+        const label = missing ? name + " · " + tr("folder usunięty") : name;
+        return { id: wp, branch, path: wp, main: wp === path, label, missing };
+      });
     const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
     worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));

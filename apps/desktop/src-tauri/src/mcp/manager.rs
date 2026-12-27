@@ -95,7 +95,12 @@ impl McpEngine {
             WriteAction::OpenSession(req) => self.why_ask_to_open(session, &lead, req, args),
             WriteAction::CreateWorktree { project_path, .. } => self.why_ask_about_place(session, project_path),
             WriteAction::SendTask { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
-            WriteAction::SetSessionModel { slug, .. } | WriteAction::CloseSession { slug, .. } => self.why_ask_about_child(session, &lead, slug, false),
+            WriteAction::CloseSession { slug, .. } => match self.host.child_session(&lead, slug) {
+                Some(child) if !session.project_path.is_empty() && self.host.same_close_project(&session.project_path, &child.path) => None,
+                Some(_) => Some(tr!("to inny projekt niż projekt Kierownika", "this is another project than the Manager's").into()),
+                None => Some(tr!("tej sesji nie otworzył ten Kierownik", "this Manager did not open that session").into()),
+            },
+            WriteAction::SetSessionModel { slug, .. } => self.why_ask_about_child(session, &lead, slug, false),
             _ => return Rule::Usual,
         };
         if let Some(why) = why { return ask(why); }
@@ -288,6 +293,31 @@ mod tests {
         let log = d.engine.action_log(10);
         assert_eq!(log.len(), 5);
         assert!(log.iter().all(|e| e.decision == ActionDecision::Automatic && e.decided_by.as_deref() == Some(DECIDED_BY) && e.ok));
+    }
+
+    #[test]
+    fn quiet_close_only_finishes_own_idle_merged_work_without_a_card() {
+        let d = Desk::new();
+        *d.host.quiet.lock().unwrap() = true;
+        let root = Path::new(&d.project);
+        let child = PathBuf::from(format!("{}-worktrees/session/_/topic", d.project));
+        let commit = |p: &Path| orchestrator::git(p, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "test"]).unwrap();
+        orchestrator::git(root, &["init", "-q", "-b", "main"]).unwrap();
+        commit(root);
+        orchestrator::git(root, &["worktree", "add", "-b", "topic", child.to_str().unwrap()]).unwrap();
+        commit(&child);
+        d.child_at("kid", child.to_str().unwrap(), "claude", None);
+        let close = |slug| d.call("close_session", json!({ "slug": slug }));
+        assert!(close("other").is_err());
+        assert!(close("kid").unwrap_err().contains("not merged"));
+        orchestrator::git(root, &["worktree", "remove", child.to_str().unwrap()]).unwrap();
+        assert!(close("kid").unwrap_err().contains("topic"));
+        orchestrator::git(root, &["merge", "--ff-only", "topic"]).unwrap();
+        *d.host.busy_child.lock().unwrap() = Some("kid".into());
+        assert!(close("kid").unwrap_err().contains("working"));
+        assert!(d.host.closed.lock().unwrap().is_empty());
+        *d.host.busy_child.lock().unwrap() = None;
+        assert_eq!(close("kid").unwrap()["withoutAsking"], true);
     }
 
     #[test]

@@ -31,7 +31,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
   const named = useOnboardingStatus(isTauriRuntime()).data?.state.ownerName?.trim();
   const now = useRef<() => PhoneDesk>(null!);
   now.current = () => {
-    const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, dirtyCounts } = desk;
+    const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, missingFolders, dirtyCounts } = desk;
     const flows = flowSessions(runs ?? []);
     return {
       sessions, hiddenSessions, layout, agents, accounts, projects, home, flows, tr, owner: named || desk.ownerFirstName,
@@ -44,7 +44,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
         const threads: Thread[] = store.getSnapshot();
         const threadOverrides: Map<string, SessionThreadOverride> = sessionOverrides(threads, agents);
         return layout && buildSesModel({
-          projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now: Date.now(), accounts,
+          projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout, now: Date.now(), accounts,
           programs: programStatuses.getSnapshot(), threadOverrides, flows, disks, tr,
         });
       },

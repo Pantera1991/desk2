@@ -1,5 +1,6 @@
 //! A tile has one owner. The application's open lock covers checking the
 //! owner, stopping it, and publishing its replacement (including failures).
+pub(crate) mod checkout;
 use crate::{accounts, chat, hooks, tmux::SessionInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -146,7 +147,8 @@ pub(crate) fn work_taken_over(child: &Path, parent: &Path) -> Result<(), String>
     let own = git(child, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
     let holders = git(child, &["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads"])?;
     if holders.lines().all(|branch| branch == own.trim()) {
-        return Err("the session's commits are not merged yet: merge its branch into yours first".into());
+        let branch = own.trim().strip_prefix("refs/heads/").unwrap_or("HEAD");
+        return Err(format!("the session's commits on {branch} are not merged yet: merge its branch into yours first"));
     }
     Ok(())
 }

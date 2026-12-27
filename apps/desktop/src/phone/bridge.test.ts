@@ -230,6 +230,15 @@ describe("sessions", () => {
     expect(backend.answer).toHaveBeenLastCalledWith("seschat:a", "p2", false, false);
   });
 
+  it("uses the same missing-folder label in the phone list and its branch heading", async () => {
+    const { bridge, now } = setup();
+    now.model = () => buildSesModel({ projects: now.projects, sessions: now.sessions, hidden: [], states: [],
+      branches: new Map(), missingFolders: new Map([["/b-wt", "/b"]]), layout, now: 0 });
+    expect((await rowsOf(bridge)).find((r) => r.slug === "w")?.branch).toBe("b-wt · folder usunięty");
+    const { places } = await bridge.answer({ kind: "overview" }) as PhoneOverview;
+    expect(places!.find((p) => p.path === "/b")!.branches[1].name).toBe("b-wt · folder usunięty");
+  });
+
   it("lists sessions by project and branch like the desktop", async () => {
     const { bridge } = setup();
     const rows = await rowsOf(bridge);

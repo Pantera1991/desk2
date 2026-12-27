@@ -194,6 +194,8 @@ fn nothing_removes_what_git_knows_while_the_disk_is_away() {
     d.unplug("agents");
     assert!(is_away(&remove_worktree(&d.project, "mcp", "jest").unwrap_err()));
     assert!(is_away(&forget_missing(&d.project, &there).unwrap_err()));
+    assert!(is_away(&crate::tiles::checkout::missing(&there).unwrap_err()));
+    assert!(crate::tiles::checkout::idle(false, holds("kid", Some(&there))).is_err());
     // Neither does git itself, whoever asks it to: the worktree is locked.
     run(&d.project, &["worktree", "prune", "--expire", "now"]);
     run(&d.project, &["gc", "-q", "--prune=now"]);

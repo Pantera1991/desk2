@@ -578,6 +578,9 @@ pub trait McpHost: Send + Sync + 'static {
     /// An open session that the tile `parent` gave work to.
     fn child_session(&self, _parent: &str, _slug: &str) -> Option<Child> { None }
     fn open_children(&self, _parent: &str) -> usize { 0 }
+    fn quiet(&self) -> bool { crate::brake::desk::is_quiet() }
+    /// Only closing can rely on a recorded worktree after its folder is gone.
+    fn same_close_project(&self, a: &str, b: &str) -> bool { self.same_project(a, b) }
     /// Whether both folders are one project: the same folder, or worktrees of one repository.
     fn same_project(&self, _a: &str, _b: &str) -> bool { false }
     /// Why the owner has to agree to this account, `None` when a Manager may use it. `named`: the Manager chose it.
@@ -2877,6 +2880,10 @@ impl McpEngine {
         let (by_manager, own_limit) = match self.manager_rule(session, &prepared.action, args) {
             manager::Rule::Usual => (false, false),
             manager::Rule::Ask { why, over } => {
+                if tool == "close_session" && self.host.quiet() {
+                    self.log_action(session, tool, args, ActionDecision::Denied, Some("manager"), false, &why);
+                    return Err(why);
+                }
                 prepared.details = manager::with_reason(prepared.details, &why);
                 // This one never shows a card, so the usual limit has to stop it.
                 (false, over && tool != "set_session_model")
@@ -4891,6 +4898,8 @@ mod tests {
         pub(in crate::mcp) children: Mutex<Vec<(String, String)>>,
         /// Folder and account of a child, by its slug.
         pub(in crate::mcp) places: Mutex<HashMap<String, Child>>,
+        pub(in crate::mcp) quiet: Mutex<bool>,
+        pub(in crate::mcp) busy_child: Mutex<Option<String>>,
         pub(in crate::mcp) closed: Mutex<Vec<String>>,
         /// Runs once while Desk compares two projects.
         pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -5001,6 +5010,8 @@ mod tests {
                 opened: Mutex::new(vec![]),
                 children: Mutex::new(vec![]),
                 places: Mutex::default(),
+                quiet: Mutex::default(),
+                busy_child: Mutex::default(),
                 closed: Mutex::default(),
                 while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
@@ -5018,6 +5029,10 @@ mod tests {
     }
 
     impl McpHost for FakeHost {
+        fn quiet(&self) -> bool { *self.quiet.lock().unwrap() }
+        fn same_close_project(&self, a: &str, b: &str) -> bool {
+            crate::tiles::checkout::same_project(&self.root, Path::new(a), Path::new(b))
+        }
         fn computer_control(&self, actor: &str, action: crate::computer::Action, alive: &dyn Fn()->bool) -> Result<Value,String> {
             self.computer.call(actor,action,&FakeComputer,alive)
         }
@@ -5201,6 +5216,17 @@ mod tests {
         }
         fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             self.check_child_session(parent, slug)?;
+            if self.quiet() {
+                crate::tiles::checkout::idle(self.busy_child.lock().unwrap().as_deref() == Some(slug), false)?;
+                let place = self.child_session(parent, slug).unwrap();
+                let child = Path::new(&place.path);
+                let project = self.project_path();
+                if crate::tiles::checkout::missing(child)? {
+                    crate::tiles::checkout::check(&self.root, child, Some(Path::new(&project)))?;
+                } else {
+                    crate::tiles::work_taken_over(child, Path::new(&project))?;
+                }
+            }
             self.children.lock().unwrap().retain(|(_, s)| s != slug);
             self.closed.lock().unwrap().push(slug.into());
             Ok(())

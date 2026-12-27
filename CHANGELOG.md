@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Sessions on removed worktrees keep a name on desktop and phone. Managers can close their idle, merged sessions overnight. Closing checks the last known branch and waits for disconnected disks.
+
 ### Added
 - Pictures in a conversation: an agent can ask Desk for an illustration (`make_picture`: a description, a shape and an optional reference from its folder), and the picture stands in the answer on the computer and on the phone.
   - Desk uses a tool you already have: Antigravity, and when it is missing, signed out or out of limit, Codex with a ChatGPT plan. With neither, the agent hears why and draws a card or an SVG instead.
