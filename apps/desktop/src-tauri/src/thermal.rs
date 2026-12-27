@@ -589,6 +589,16 @@ const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh", "powershell", "cmd",
 ];
 
+/// Whether `name` (normalized by `program_name`) is an interactive shell.
+pub(crate) fn is_shell_name(name: &str) -> bool {
+    SHELLS.contains(&name)
+}
+
+/// Snapshot of running OS processes (macOS `ps`, Linux `ps`, Windows `CreateToolhelp32Snapshot`).
+pub(crate) fn processes() -> Vec<Proc> {
+    os::processes()
+}
+
 /// What to slow among the sessions' processes (`roots` and everything they
 /// started), so that typing never stutters: the work, not what you type into.
 /// - A session's shell and the shells it starts are never slowed.
