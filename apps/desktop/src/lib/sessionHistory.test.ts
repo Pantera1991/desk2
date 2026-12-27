@@ -48,6 +48,8 @@ describe("session history", () => {
       ["/p/crm", "crm"], ["/p/crm-wt", "crm / crm-wt"], ["/p/crm/apps/web", "crm / apps/web"], ["/p/crm-wt/apps/web", "crm / web"],
       ["/x/notes", "x/notes"], ["/y/notes", "y/notes"], ["/z/shop", "shop"],
     ]);
+    // One parent is not always enough.
+    expect([...folderNames(["/a/one/workspace", "/b/one/workspace", "/b/two/workspace"], []).values()]).toEqual(["a/one/workspace", "b/one/workspace", "two/workspace"]);
   });
 
   it("names models as the chat does", () => {

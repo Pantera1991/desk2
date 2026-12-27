@@ -2,6 +2,7 @@ import type { FlowRun, FlowView } from "@desk2/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, GitBranch, MessageSquare, Pause, Play, Plus, Square, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -212,6 +213,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
   const { busy, run: perform } = useCommand();
   const [picked, setPicked] = useState("");
   const [target, setTarget] = useState<BusTarget>({ kind: "all" });
+  const { tmuxMissing } = useDesk();
   // The newer version being looked at. It stays as it was opened: only what was shown can be applied.
   const [opened, setOpened] = useState<{ view: FlowView; run: string } | null>(null);
   const active = Boolean(run && !isOver(run));
@@ -270,12 +272,12 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
                 {tr("Zmień słowami")}
               </button>
               {!active && view.def && (
-                <button type="button" className="btn-primary" disabled={busy} onClick={() => void perform(() => api.flowRun(view.project, view.id, view.hash))}>
+                <button type="button" className="btn-primary" disabled={busy || tmuxMissing} onClick={() => void perform(() => api.flowRun(view.project, view.id, view.hash))}>
                   <Play size={14} aria-hidden="true" />
                   {run ? tr("Uruchom jeszcze raz") : tr("Uruchom teraz")}
                 </button>
               )}
-              {view.def && <FlowStart view={view} def={view.def} active={active} busy={busy} act={(work) => void perform(work)} />}
+              {view.def && <FlowStart view={view} def={view.def} active={active} busy={busy} blocked={tmuxMissing} act={(work) => void perform(work)} />}
             </div>
           </div>
           {next ? (
@@ -299,6 +301,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
             )
           )}
           {(next || !active) && <FlowWarnings list={(next ?? view).warnings} />}
+          {tmuxMissing && !active && view.def && <TmuxNeeded />}
           {view.error && (
             <p className="fl-error" role="alert">
               {tr("Nie da się odczytać tego workflow:")} {view.error}

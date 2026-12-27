@@ -737,8 +737,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         await whileClosing(slug, async () => {
           await api.killSession(slug);
           // A session put to sleep gets its chat back when it wakes up.
-          const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
-          if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
+          const now = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
+          if (!now?.slept?.some((s) => s.slug === slug)) forgetTileChat(slug, now?.titles[slug]);
           setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
           if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
           await qc.invalidateQueries({ queryKey: ["sessions"] });

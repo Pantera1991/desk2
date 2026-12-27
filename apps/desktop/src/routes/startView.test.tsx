@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, Bot, BotRun, EveningView, HistorySession, NoticeView, ProofView } from "@desk2/protocol";
 import { translate, type MessageKey } from "@/i18n";
 import { api } from "@/lib/api";
+import * as frontProof from "@/components/front/FrontProofParts";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
 import { partsOf } from "@/lib/notices";
 
@@ -443,5 +444,18 @@ describe("the rest of Start", () => {
     const finishedSection = host.querySelector('[aria-label="Skończone"]')!;
     expect(finishedSection.textContent).toContain("uwaga: zmieniono sprawdzenie");
     expect(finishedSection.querySelector(".is-wait")).not.toBeNull();
+  });
+  it("M-27: a finished item is not green when the look has a problem", async () => {
+    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
+    vi.spyOn(api, "proofView").mockResolvedValue({ cwd: "/p", overall: "passed", scriptChanges: {}, run: { checks: [{ status: "passed" }] } } as unknown as ProofView);
+    const look = vi.spyOn(frontProof, "useFrontProof").mockReturnValue({ section: "failed", title: "", subtitle: "", shortLine: "Wygląd: 1 problem", pair: null, canOpenWall: true });
+    set(noticeFixture("#/?notices=all"));
+    await show();
+    await act(async () => { await Promise.resolve(); });
+    const finished = host.querySelector('[aria-label="Skończone"]')!;
+    expect(finished.textContent).toContain("Wygląd: 1 problem");
+    expect(finished.querySelector(".is-done")).toBeNull();
+    expect(finished.querySelector(".is-bad")).not.toBeNull();
+    look.mockRestore();
   });
 });

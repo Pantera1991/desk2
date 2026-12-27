@@ -119,7 +119,7 @@ export function buildFrontProofModel(
     return {
       section: "aborted",
       title: tr("Wygląd: przerwane"),
-      subtitle: `${why} (${run.checked} / ${run.views})`,
+      subtitle: run.views > 0 ? `${why} (${run.checked} / ${run.views})` : why,
       shortLine: tr("Wygląd: przerwane"),
       pair,
       canOpenWall: true,
@@ -215,6 +215,14 @@ export function buildFrontProofModel(
     pair,
     canOpenWall: true,
   };
+}
+
+/** What the check of the look says about a project, for the places that show its proof. */
+export function useFrontProof(projectPath: string | null): FrontProofModel | null {
+  const tr = useTr();
+  const { lang } = usePrefs();
+  const entry = useFrontProject(projectPath);
+  return buildFrontProofModel(entry.status === "ready" ? entry.state : null, entry.queue, entry.autoFixed, tr, lang);
 }
 
 export function FrontProofBeforeAfter({

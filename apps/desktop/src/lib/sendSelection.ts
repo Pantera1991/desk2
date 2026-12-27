@@ -11,6 +11,8 @@ export interface SelectionRef {
   start: number;
   end: number;
   text: string;
+  /** A view without lines of the file (the outline of a JSON file): only its path can be named. */
+  loose?: true;
 }
 
 /** Turns selected lines of one file (or diff) into a reference; null when there is nothing to send. */
@@ -27,7 +29,7 @@ export function selectionRef(path: string, lines: SelectedLine[]): SelectionRef 
 
 /** The prompt text: where the lines are, then the lines in a fence the text cannot close. */
 export function formatSelection(ref: SelectionRef): string {
-  const place = ref.start === 0 ? `${ref.path} (deleted lines)` : ref.start === ref.end ? `${ref.path}:${ref.start}` : `${ref.path}:${ref.start}-${ref.end}`;
+  const place = ref.loose ? ref.path : ref.start === 0 ? `${ref.path} (deleted lines)` : ref.start === ref.end ? `${ref.path}:${ref.start}` : `${ref.path}:${ref.start}-${ref.end}`;
   const longest = Math.max(2, ...(ref.text.match(/`+/g) ?? []).map((m) => m.length));
   const fence = "`".repeat(longest + 1);
   return `${place}\n${fence}\n${ref.text}\n${fence}\n`;
@@ -41,6 +43,26 @@ export function agentTargets<T extends { slug: string; agent: string }>(sessions
   return [...agents.filter((s) => s.slug === activeSlug), ...agents.filter((s) => s.slug !== activeSlug)];
 }
 
+/** The text of a line without its number, as a range: the number is not a part of the file. */
+function lineRange(line: HTMLElement): Range {
+  const r = document.createRange();
+  const code = line.querySelector<HTMLElement>(".rv-source");
+  r.selectNodeContents(code ?? line);
+  const numbers = code ? [] : [...line.querySelectorAll(".ln")];
+  if (numbers.length) r.setStartAfter(numbers[numbers.length - 1]);
+  return r;
+}
+
+const withoutBreak = (text: string) => text.replace(/\r?\n$/, "");
+
+/** Whether any of the text of the line is selected. A selection that only ends at its beginning takes none of it. */
+function touchesText(range: Range, line: Range): boolean {
+  const both = line.cloneRange();
+  if (range.compareBoundaryPoints(Range.START_TO_START, line) > 0) both.setStart(range.startContainer, range.startOffset);
+  if (range.compareBoundaryPoints(Range.END_TO_END, line) < 0) both.setEnd(range.endContainer, range.endOffset);
+  return withoutBreak(both.toString()) !== "";
+}
+
 /** Reads the current text selection when it lies on lines marked `data-sel-line` inside a `data-sel-path` container. */
 export function readDomSelection(sel: Selection | null = typeof window === "undefined" ? null : window.getSelection()): SelectionRef | null {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
@@ -49,20 +71,20 @@ export function readDomSelection(sel: Selection | null = typeof window === "unde
   const el = anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
   const root = el?.closest<HTMLElement>("[data-sel-path]");
   if (!root) return null;
-  const lines: SelectedLine[] = [];
-  root.querySelectorAll<HTMLElement>("[data-sel-line]").forEach((line) => {
-    if (!range.intersectsNode(line)) return;
+  const path = root.dataset.selPath ?? "";
+  const marked = [...root.querySelectorAll<HTMLElement>("[data-sel-line]")];
+  if (!marked.length) {
+    const text = sel.toString().trim();
+    return path && text ? { path, start: 0, end: 0, text, loose: true } : null;
+  }
+  const lines = marked.filter((line) => range.intersectsNode(line)).map((line) => {
+    const own = lineRange(line);
     const raw = line.dataset.selLine ?? "";
-    const code = line.querySelector<HTMLElement>(".rv-source");
-    let text: string;
-    if (code) text = code.textContent ?? "";
-    else {
-      const clone = line.cloneNode(true) as HTMLElement;
-      clone.querySelectorAll(".ln").forEach((n) => n.remove());
-      text = clone.textContent ?? "";
-    }
     const sign = line.dataset.selSign;
-    lines.push({ n: raw === "" ? null : Number(raw), text, ...(sign !== undefined ? { sign } : {}) });
+    return { taken: touchesText(range, own), line: { n: raw === "" ? null : Number(raw), text: withoutBreak(own.toString()), ...(sign !== undefined ? { sign } : {}) } };
   });
-  return selectionRef(root.dataset.selPath ?? "", lines);
+  // A click three times on a line selects to the beginning of the next one: that one was not picked.
+  const first = lines.findIndex((l) => l.taken);
+  const last = lines.map((l) => l.taken).lastIndexOf(true);
+  return selectionRef(path, (first < 0 ? lines : lines.slice(first, last + 1)).map((l) => l.line));
 }

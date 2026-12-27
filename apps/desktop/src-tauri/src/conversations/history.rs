@@ -106,6 +106,8 @@ static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Known>>> = LazyLock::new(Mutex::de
 
 /// The sessions of Desk's own chats, one line each: the session and the chat that held it.
 const OWN: &str = "chat-sessions.txt";
+/// How the chat of an answer beside the work is called ("Odpowiedz teraz", messageQueue.ts).
+const SIDE_CHAT: &str = "side-";
 
 /// Session id → the chat of Desk that held it.
 pub fn own(support: &Path) -> HashMap<String, String> {
@@ -210,14 +212,15 @@ pub fn exists(accounts: &[Account], agent: &str, id: &str) -> bool {
 /// Newest first. The CLIs mark Desk's own chats (`own`) as run by a program,
 /// and other such runs are left out unless someone went on talking in them.
 /// `loose` is the folder of Rozmowy, where only people talk. A bot keeps its
-/// conversation on its own screen.
+/// conversation on its own screen, and an answer given beside the work ends up
+/// in the conversation it was about.
 pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, count: bool) -> Vec<Session> {
     let files = transcripts(accounts);
     let names = codex_names(accounts);
     let folders = Mutex::new(HashMap::<String, bool>::new());
     let mut found: Vec<Session> = each(&files, |file| {
         let chat = own.get(&file.id);
-        if chat.is_some_and(|chat| chat.starts_with("bot:")) {
+        if chat.is_some_and(|chat| chat.starts_with("bot:") || chat.starts_with(SIDE_CHAT)) {
             return None;
         }
         let summary = summary_of(file)?;
@@ -758,6 +761,19 @@ mod tests {
         assert_eq!(ids(&[(A, "seschat:app-claude-1"), (D, "bot:reports")]), [C, B, A]);
         assert_eq!(ids(&[(A, "c2"), ("not a session", "c3")]), [C, B, A]);
         assert_eq!(fs::read_to_string(desk.folder("support").join(OWN)).unwrap(), format!("{A} seschat:app-claude-1\n{D} bot:reports\n"));
+    }
+
+    #[test]
+    fn an_answer_beside_the_work_is_not_a_conversation_of_the_person() {
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let (app, loose) = (desk.folder("app"), desk.folder("rozmowa"));
+        let prompt = "Another copy of you is working on the conversation below and keeps working.";
+        write(&claude_file(&account, &app, A), 1, &[typed_line(1, &app, "sdk-cli", prompt), answer(2, &app, "ok")]);
+        write(&claude_file(&account, &loose, B), 2, &[typed_line(1, &loose, "sdk-cli", prompt), answer(2, &loose, "ok")]);
+        write(&claude_file(&account, &app, C), 3, &[typed_line(1, &app, "sdk-cli", "dodaj koszyk"), answer(2, &app, "ok")]);
+        let found = desk.list(&[account], &[(A, "side-mjo1-1"), (B, "side-mjo1-2"), (C, "seschat:app-claude-1")], false);
+        assert_eq!(found.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [C]);
     }
 
     #[test]

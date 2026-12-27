@@ -407,7 +407,7 @@ describe("frontText plurals, themes, and exhaustive PL/EN dictionaries", () => {
     }
 
     const allReasons: FrontReason[] = [
-      "packages", "command", "code", "timeout", "browser", "lost", "limit", "person",
+      "packages", "command", "code", "timeout", "browser", "lost", "limit", "person", "turn", "closed",
     ];
     expect(Object.keys(FRONT_REASON_TEXT).sort()).toEqual([...allReasons].sort());
     for (const r of allReasons) {

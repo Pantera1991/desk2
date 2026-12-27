@@ -30,7 +30,7 @@ import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextFiel
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
 import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
@@ -217,6 +217,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
   private unregisterDrop?: () => void;
+  private unregisterDraft?: () => void;
   private setField = (el: HTMLTextAreaElement | null) => {
     this.unregisterDrop?.();
     this.field = el;
@@ -457,7 +458,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Escape closes the open list and nothing else: the persistent mode and a mirrored terminal listen for it too. */
   private escape = (e: KeyboardEvent) => {
     const at = document.activeElement;
-    const mine = !at || at === document.body || !!this.field?.closest(".chat-appearance")?.contains(at);
+    const pane = this.field?.closest(".chat-appearance");
+    // WebKit gives a clicked button no focus: it stays on the session around this chat, which would leave full screen.
+    const mine = !at || at === document.body || (!!pane && (pane.contains(at) || at.contains(pane)));
     if (e.key !== "Escape" || !this.state.menu || !mine || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
@@ -588,7 +591,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   };
 
+  /** Lines sent here from a file go into the message that is being written. */
+  private bindDraft() {
+    this.unregisterDraft?.();
+    this.unregisterDraft = registerComposer(this.id, (edit) => this.setDraft(edit(this.draft)));
+  }
+
   componentDidMount() {
+    this.bindDraft();
     this.growField();
     this.syncScrollKeeper();
     this.bindQueueWatcher();
@@ -613,6 +623,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     el.style.height = `${el.scrollHeight}px`;
   }
   componentWillUnmount() {
+    this.unregisterDraft?.();
     document.removeEventListener("mousedown", this.outside);
     document.removeEventListener("mousedown", this.onPointerDown, true);
     document.removeEventListener("keydown", this.escape, true);
@@ -640,6 +651,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
+      this.bindDraft();
       this.resetThreadMotion(this.props);
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();
@@ -808,6 +820,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
       attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
     }));
+    this.field?.focus();
+    // At its end, before what was written there already.
+    requestAnimationFrame(() => {
+      if (this.field?.value.startsWith(m.text)) this.field.setSelectionRange(m.text.length, m.text.length);
+    });
   }
 
   /**

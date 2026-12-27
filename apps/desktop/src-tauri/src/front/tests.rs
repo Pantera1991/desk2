@@ -966,7 +966,7 @@ fn series_of_agent_turns_interrupts_previous_run_and_finishes_latest() {
                 checked: map.views.len(),
                 changed: 0,
                 problems: 0,
-                reason: req.cancel.is_cancelled().then_some(FrontReason::Person),
+                reason: req.cancel.is_cancelled().then(|| req.cancel.reason()),
                 log: None,
                 skipped: Vec::new(),
             };
@@ -1016,6 +1016,13 @@ fn series_of_agent_turns_interrupts_previous_run_and_finishes_latest() {
     // Turn 2 starts -> interrupts run #2!
     engine.on_agent_turn_start(dir.path(), "sess-1");
     wait_until(Duration::from_secs(2), || cancelled_first.load(Ordering::SeqCst));
+    // M-26: nobody stopped it by hand, so the state does not say that somebody did.
+    wait_until(Duration::from_secs(2), || {
+        engine
+            .state(dir.path(), None)
+            .and_then(|e| e.snapshot.run)
+            .is_some_and(|r| r.phase == FrontPhase::Stopped && r.reason == Some(FrontReason::Turn))
+    });
 
     // Turn 2 ends -> starts changed check (#3) and finishes cleanly!
     engine.on_agent_turn_end(dir.path(), "sess-1", false);

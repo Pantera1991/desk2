@@ -1326,7 +1326,7 @@ impl FrontEngine {
                 };
                 if cancel.is_cancelled() && !matches!(final_run.phase, FrontPhase::Stopped) {
                     final_run.phase = FrontPhase::Stopped;
-                    final_run.reason = Some(FrontReason::Person);
+                    final_run.reason = Some(cancel.reason());
                 }
                 final_map.last_run = Some(final_run.clone());
 
@@ -1440,7 +1440,7 @@ impl FrontEngine {
                                 changed: 0,
                                 problems: ws.map.open_problem_count(),
                                 reason: Some(if cancel.is_cancelled() {
-                                    FrontReason::Person
+                                    cancel.reason()
                                 } else {
                                     reason
                                 }),
@@ -1477,15 +1477,12 @@ impl FrontEngine {
     ) {
         let stopped_run_opt = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let still_ours = g
+            let reason = g
                 .active_runs
                 .get(ws_key)
-                .is_some_and(|a| a.run_id == run_id);
-            if !still_ours {
-                // Point 4 & 6: superseded by a newer run -> do NOT clobber newer run's state,
-                // AND deliver our armed ticket cleanly if it belonged to a different session!
-                None
-            } else {
+                .filter(|a| a.run_id == run_id)
+                .map(|a| a.cancel.reason());
+            if let Some(reason) = reason {
                 g.active_runs.remove(ws_key);
                 g.workspaces.get_mut(ws_key).map(|ws| {
                     ws.waiting_reason = None;
@@ -1501,16 +1498,20 @@ impl FrontEngine {
                         checked: 0,
                         changed: 0,
                         problems: ws.map.open_problem_count(),
-                        reason: Some(FrontReason::Person),
+                        reason: Some(reason),
                         log: None,
                         skipped: ws.map.skipped.clone(),
                     });
                     run.phase = FrontPhase::Stopped;
-                    run.reason = Some(FrontReason::Person);
+                    run.reason = Some(reason);
                     ws.map.last_run = Some(run.clone());
                     let _ = save_map_atomic(&map_path(&self.support_dir, cwd, &ws.dir), &ws.map);
                     run
                 })
+            } else {
+                // Point 4 & 6: superseded by a newer run -> do NOT clobber newer run's state,
+                // AND deliver our armed ticket cleanly if it belonged to a different session!
+                None
             }
         };
         if let Some(stopped_run) = stopped_run_opt {
@@ -2166,7 +2167,7 @@ impl FrontEngine {
                         .get(ws_key)
                         .is_some_and(|w| w.root == prefix)
                 {
-                    active.cancel.cancel();
+                    active.cancel.cancel_for(FrontReason::Turn);
                 }
             }
             held
@@ -2189,7 +2190,7 @@ impl FrontEngine {
                     .get(ws_key)
                     .is_some_and(|w| w.root == prefix)
             {
-                active.cancel.cancel();
+                active.cancel.cancel_for(FrontReason::Turn);
             }
         }
     }
@@ -2208,7 +2209,7 @@ impl FrontEngine {
             for active in g.active_runs.values() {
                 if active.turn_session.as_deref() == Some(slug.as_str()) {
                     if closed {
-                        active.cancel.cancel();
+                        active.cancel.cancel_for(FrontReason::Closed);
                     }
                     if let Some(ref t) = active.done_ticket {
                         tickets.push(t.clone());
@@ -2586,7 +2587,7 @@ impl FrontEngine {
             (tokens, tickets, held)
         };
         for tok in tokens {
-            tok.cancel();
+            tok.cancel_for(FrontReason::Closed);
         }
         for t in tickets {
             t.deliver_now();

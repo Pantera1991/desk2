@@ -106,7 +106,11 @@ export type FrontReason =
   /** Out of time or states. The rest is in `skipped` and the next run goes on from there. */
   | "limit"
   /** The person stopped it. */
-  | "person";
+  | "person"
+  /** The agent of the session got the next message. */
+  | "turn"
+  /** Desk or the session was closed. */
+  | "closed";
 
 export interface FrontSkipped {
   /** In the words of the project: an address or a button. */

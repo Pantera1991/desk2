@@ -359,6 +359,32 @@ describe("the \"/\" list", () => {
     }
   });
 
+  it("closes only the list of models when a click in it left the focus on the fullscreen session", () => {
+    const c = composer();
+    const session = document.body.appendChild(document.createElement("div"));
+    session.tabIndex = 0;
+    const chat = session.appendChild(document.createElement("div"));
+    chat.className = "chat-appearance";
+    (c.logic.renderVals() as unknown as { fieldRef: (el: HTMLTextAreaElement) => void }).fieldRef(chat.appendChild(document.createElement("textarea")));
+    c.logic.componentDidMount();
+    const exitFull = vi.fn();
+    session.addEventListener("keydown", exitFull);
+    const escape = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    try {
+      c.enter("/model");
+      expect(c.vals()).toMatchObject({ showModels: true });
+      session.focus();
+      escape();
+      expect(c.vals()).toMatchObject({ showModels: false });
+      expect(exitFull).not.toHaveBeenCalled();
+      escape();
+      expect(exitFull).toHaveBeenCalledTimes(1);
+    } finally {
+      c.logic.componentWillUnmount();
+      session.remove();
+    }
+  });
+
   it("closes on Escape, which goes no further while a list is open", () => {
     const c = composer();
     c.logic.componentDidMount();

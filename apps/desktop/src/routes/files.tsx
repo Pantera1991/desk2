@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { usePageStage } from "@/lib/pageStage";
+import { putInPrompt } from "@/lib/sessionPrompt";
 import { joinProjectPath, pushRecentFile, sendFileMentionToSession } from "./filesModel";
 import { Component } from "./dc/files.logic";
 import template from "./dc/files.tpl.html?raw";
@@ -213,7 +214,8 @@ export function FilesView() {
           sessions,
           slept: layout?.slept ?? [],
           pasteIntoSession: async (slug, text) => {
-            if (tauri) await api.pasteIntoSession(slug, `${text} `);
+            const target = sessions.find((s) => s.slug === slug);
+            if (target) await putInPrompt(target, `${text} `, layout ?? {}, (to, mention) => api.pasteIntoSession(to, mention), " ");
           },
           copyToClipboard: async (text) => {
             await navigator.clipboard?.writeText(text);
@@ -239,7 +241,7 @@ export function FilesView() {
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
     }),
-    [activeSlug, layout?.browser, layout?.slept, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
+    [activeSlug, layout, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
   );
 
   return (

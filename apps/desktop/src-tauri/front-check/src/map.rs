@@ -417,7 +417,7 @@ pub async fn map_project(
             continue;
         }
         if opts.cancel.is_cancelled() {
-            fatal_reason = Some((FrontReason::Person, None));
+            fatal_reason = Some((opts.cancel.reason(), None));
             record_skip(&mut skipped, &mut skipped_keys, route, SkipWhy::Time);
             continue;
         }
@@ -681,7 +681,7 @@ pub async fn map_project(
                 for (act_i, action) in node.actions.iter().enumerate() {
                     if cancel.is_cancelled() {
                         let mut st = shared.lock().await;
-                        st.fatal = Some((FrontReason::Person, None));
+                        st.fatal = Some((cancel.reason(), None));
                         remaining_actions.extend_from_slice(&node.actions[act_i..]);
                         break;
                     }
@@ -1237,7 +1237,7 @@ pub async fn map_project(
         .count();
 
     run.phase = match fatal_reason {
-        Some((FrontReason::Person, _)) => FrontPhase::Stopped,
+        Some((reason, _)) if reason.called_off() => FrontPhase::Stopped,
         Some((
             FrontReason::Code | FrontReason::Lost | FrontReason::Browser | FrontReason::Timeout,
             _,

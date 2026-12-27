@@ -43,7 +43,10 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
       return slug ? showTile(slug, view) : undefined;
     }
     const { turns, usage } = pastChat(await api.sessionTranscript(agent, account, id), session);
-    const past = { title, sessionId: id, turns, usage, ...resumeModel(session) };
+    // The transcript knows neither the name a chat had in Desk nor how hard its agent was told to think.
+    const before = kept.before(id, agent);
+    const name = (chat?.tile && layout?.titles?.[chat.tile]) || before?.title || title;
+    const past = { title: name, sessionId: id, turns, usage, ...(before?.choice ?? resumeModel(session)) };
     if (loose) {
       const perm = layout?.permDefault === "yolo" ? "yolo" : "ask";
       return showChat(store.create({ cwd: path, projectPath: null, projectName: "", perm, account, ...past }));

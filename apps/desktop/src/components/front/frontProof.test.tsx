@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FrontProblem, FrontSnapshot, ProofView } from "@desk2/protocol";
+import type { FrontProblem, FrontReason, FrontSnapshot, ProofView } from "@desk2/protocol";
 import { ProofCard } from "@/components/ProofCard";
 import { buildFrontProofModel, FrontAutoFixSummary } from "./FrontProofParts";
 import {
@@ -318,5 +318,37 @@ describe("ProofCard & Front appearance proof (items 8-12)", () => {
     });
     expect(host.textContent).toContain("19 s");
     expect(host.textContent).toContain("15");
+  });
+
+  const problem: FrontProblem = {
+    id: "p-new", kind: "contrast", severity: "low", title: { pl: "Słaby kontrast", en: "Low contrast" },
+    places: [{ view: "v-cart", rects: [] }], status: "new",
+  };
+
+  it("M-27: passing commands are not a green card while the look has a problem or is still being checked", async () => {
+    const draw = async (snap: FrontSnapshot) => {
+      resetFrontStores();
+      setFrontDataSource(makeSource(snap));
+      await act(async () => { root.render(<ProofCard key={Math.random()} cwd="/proj/shop" inChat initialView={makeProofView()} />); });
+      return host.querySelector<HTMLElement>("article.dw")!;
+    };
+    expect((await draw(makeFrontSnapshot())).dataset.stan).toBe("ok");
+    const bad = await draw(makeFrontSnapshot({ problems: [problem] }));
+    expect(bad.dataset.stan).toBe("blad");
+    expect(bad.querySelector("h3")?.textContent).toBe("Check failed");
+    expect(bad.querySelector("header")?.textContent).toContain("1 problem");
+    const busy = await draw(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "checking" } }));
+    expect(busy.dataset.stan).toBe("sprawdza");
+    // Nobody agreed to look, or the check was interrupted: the commands have still passed.
+    expect((await draw(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "stopped", reason: "person" } }))).dataset.stan).toBe("ok");
+  });
+
+  it("M-26: only a check the person stopped says so", () => {
+    const why = (reason: FrontReason, views = 12) =>
+      buildFrontProofModel(hydrateFrontSnapshot(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "stopped", reason, checked: 0, views } })), null, [], (s) => s, "pl")!.subtitle;
+    expect(why("person")).toContain("zatrzymane przez Ciebie");
+    expect(why("turn")).toContain("nowa wiadomość do agenta");
+    expect(why("closed")).toContain("Desk albo sesja");
+    expect(why("turn", 0)).not.toContain("0 / 0");
   });
 });

@@ -2,6 +2,8 @@
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
 import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
 import { isLinux, isMac } from "@/lib/platform";
+import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
+import { copyText } from "@/lib/clipboard";
 import { mapAvatarState } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
@@ -921,6 +923,10 @@ export class Component extends DCLogic {
       phoneBlocked:callRules.destination!=="mac" && !this.props.callStatus?.phoneReady,
       noAutoCalls:!callRules.agents.length || !(callRules.approval || callRules.tests || callRules.deploy || callRules.limit),
       showTestCall: this.props.persistentSessions === true,
+      callsNeedTmux: this.props.tmuxMissing === true,
+      callsTmuxText: tmuxText("call", (text) => this.tr(text)),
+      tmuxCommand: tmuxCommand(),
+      copyTmux: () => void copyText(tmuxCommand()).then(() => this.notify(this.tr("Skopiowano polecenie.")), (e) => this.notify(String(e))),
       noCallSessions:!this.props.callStatus?.sessions?.length,
       noCallHistory:!this.props.callStatus?.history?.length,
       noCallAgents:!this.props.callStatus?.agents?.length,
