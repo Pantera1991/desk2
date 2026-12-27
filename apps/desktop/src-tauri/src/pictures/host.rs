@@ -59,6 +59,10 @@ impl World for Desk<'_> {
         (self.stop)()
     }
 
+    fn locked(&self) -> bool {
+        self.app.state::<lock::Lock>().is_locked()
+    }
+
     fn now(&self) -> u64 {
         chrono::Utc::now().timestamp().max(0) as u64
     }

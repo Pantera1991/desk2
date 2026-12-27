@@ -86,6 +86,7 @@ pub trait World {
     fn save(&self, name: &str, draft: Draft) -> Result<Artifact, String>;
     /// The agent that asked was stopped.
     fn stopped(&self) -> bool;
+    fn locked(&self) -> bool;
     fn now(&self) -> u64;
 }
 
@@ -140,15 +141,16 @@ impl Pictures {
             match self.turn.try_lock() {
                 Ok(turn) => break turn,
                 Err(TryLockError::Poisoned(turn)) => break turn.into_inner(),
-                Err(TryLockError::WouldBlock) if world.stopped() => return Err((stopped(), false)),
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+                Err(TryLockError::WouldBlock) => {
+                    may_start(world)?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
         };
         let mut reasons = vec![];
         for way in Way::ALL {
-            if world.stopped() {
-                return Err((stopped(), false));
-            }
+            // Desk may have been locked while this one waited for its turn.
+            may_start(world)?;
             let now = world.now();
             let met = self.spent.lock().unwrap_or_else(|e| e.into_inner()).get(&way).copied();
             if let Some(until) = met.filter(|until| *until > now).or_else(|| world.spent(way)) {
@@ -217,6 +219,16 @@ fn instead() -> &'static str {
 /// Like other work that an agent hands over, a picture is not started while Desk is locked.
 pub fn locked() -> String {
     tr!("Desk jest zablokowany, więc nie zamawia obrazków.", "Desk is locked, so it orders no pictures.").to_string() + instead()
+}
+
+fn may_start(world: &dyn World) -> Result<(), (String, bool)> {
+    if world.stopped() {
+        Err((stopped(), false))
+    } else if world.locked() {
+        Err((locked(), false))
+    } else {
+        Ok(())
+    }
 }
 
 fn stopped() -> String {
@@ -329,6 +341,9 @@ mod tests {
             self.store.create("/p", name, Kind::Other, draft)
         }
         fn stopped(&self) -> bool {
+            false
+        }
+        fn locked(&self) -> bool {
             false
         }
         fn now(&self) -> u64 {
@@ -465,6 +480,31 @@ mod tests {
     fn two_agents_at_once_get_their_pictures_one_after_the_other() {
         /// Stopped at once, or while it draws.
         struct Slow<'a>(&'a AtomicUsize, &'a AtomicUsize, bool, bool);
+        /// Desk is locked while this one waits.
+        struct Night;
+        impl World for Night {
+            fn settings(&self) -> Settings {
+                Settings { on: true, per_chat: 9 }
+            }
+            fn spent(&self, _: Way) -> Option<u64> {
+                None
+            }
+            fn run(&self, _: Way, _: &Order) -> Result<Made, Fail> {
+                panic!("nothing starts while Desk is locked")
+            }
+            fn save(&self, _: &str, _: Draft) -> Result<Artifact, String> {
+                Err(String::new())
+            }
+            fn stopped(&self) -> bool {
+                false
+            }
+            fn locked(&self) -> bool {
+                true
+            }
+            fn now(&self) -> u64 {
+                1_900_000_000
+            }
+        }
         impl World for Slow<'_> {
             fn settings(&self) -> Settings {
                 Settings { on: true, per_chat: 9 }
@@ -484,6 +524,9 @@ mod tests {
             fn stopped(&self) -> bool {
                 self.2
             }
+            fn locked(&self) -> bool {
+                false
+            }
             fn now(&self) -> u64 {
                 1_900_000_000
             }
@@ -502,7 +545,9 @@ mod tests {
         // An agent stopped while it waits for its turn leaves the line, and its picture is not counted.
         let turn = pictures.turn.lock().unwrap();
         assert!(pictures.make(&who[0], &kite(), &Slow(&now, &most, true, false)).unwrap_err().contains("Przerwano"));
+        assert!(pictures.make(&who[0], &kite(), &Night).unwrap_err().contains("zablokowany"));
         drop(turn);
+        assert!(pictures.make(&who[0], &kite(), &Night).unwrap_err().contains("zablokowany"));
         let counted = || pictures.counts(|all| all["a"].made).unwrap();
         assert_eq!(counted(), 1);
         // Stopped in the middle it is counted: the order was sent, and stopping must not be a way around the number.
