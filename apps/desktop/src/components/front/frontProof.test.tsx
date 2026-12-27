@@ -19,6 +19,7 @@ import { api } from "@/lib/api";
 function makeProofView(overrides: Partial<ProofView> = {}): ProofView {
   return {
     projectRoot: "/proj/shop",
+    cwd: "/proj/shop",
     codeState: { fingerprint: "fp-1", head: "a4c81e", dirty: false, label: "main (a4c81e)" },
     discovered: [],
     confirmed: [
@@ -28,7 +29,7 @@ function makeProofView(overrides: Partial<ProofView> = {}): ProofView {
         command: "pnpm test",
         source: "package.json",
         confirmedAtMs: 1_700_000_000_000,
-        baseline: { files: {}, hash: "h-1" },
+        baseline: {},
         cwd: "/proj/shop",
       },
     ],
@@ -36,6 +37,7 @@ function makeProofView(overrides: Partial<ProofView> = {}): ProofView {
     needsConfirmation: false,
     overall: "passed",
     stale: false,
+    testAudit: { baseRef: null, warnings: [] },
     run: {
       runId: "proof-run-1",
       projectRoot: "/proj/shop",
@@ -48,6 +50,8 @@ function makeProofView(overrides: Partial<ProofView> = {}): ProofView {
           id: "test",
           name: "Testy",
           command: "pnpm test",
+          source: "package.json",
+          cwd: "/proj/shop",
           status: "passed",
           exitCode: 0,
           durationMs: 4000,
