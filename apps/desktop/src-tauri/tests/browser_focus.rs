@@ -15,10 +15,13 @@
 fn main() {}
 
 #[cfg(target_os = "macos")]
+mod window;
+
+#[cfg(target_os = "macos")]
 fn main() {
     if std::env::var_os(mac::PORT).is_some() {
         mac::app();
-    } else {
+    } else if window::allowed("browser_focus") {
         mac::run();
     }
 }

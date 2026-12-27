@@ -115,6 +115,9 @@ jobs:
       - name: Rust check and tests
         working-directory: apps/desktop/src-tauri
         shell: bash
+        env:
+          # The tests of the built-in browser open real windows. On the Mac of a person they are skipped.
+          DESK_WINDOW_TESTS: '1'
         # sherpa-rs-sys copies its shared libraries into target/<profile>/deps
         # from its build script and fails when that folder does not exist yet.
         run: |
