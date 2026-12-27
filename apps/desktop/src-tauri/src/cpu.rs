@@ -263,7 +263,7 @@ mod os {
 
     /// `ps` runs as root, so it sees the processes of the system too.
     pub fn ps() -> String {
-        std::process::Command::new("/bin/ps")
+        crate::background::command("/bin/ps")
             .args(["-A", "-o", "pid=,ppid=,time=,comm="])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())

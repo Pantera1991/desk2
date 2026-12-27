@@ -11,7 +11,7 @@
 
 use crate::layout::PromptAi;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Seconds the whole request may take; Claude Code waits for the editor.
 const TIMEOUT_SECS: u32 = 45;
@@ -319,7 +319,7 @@ fn open_own_editor(file: &str) {
         .ok()
         .filter(|e| !e.trim().is_empty() && !e.contains("desk-prompt-editor"))
         .unwrap_or_else(|| "vi".into());
-    let _ = Command::new("/bin/sh")
+    let _ = crate::background::command("/bin/sh")
         .args(["-c", &format!("{editor} \"$1\""), "sh", file])
         .status();
 }
@@ -387,7 +387,7 @@ pub fn parse_reply(body: &str) -> Result<String, String> {
 
 fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> Result<String, String> {
     let body = request_body(cfg, text).to_string();
-    let mut curl = Command::new("curl");
+    let mut curl = crate::background::command("curl");
     if let Some(c) = connect_to {
         curl.args(["--connect-to", c]);
     }

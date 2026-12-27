@@ -11,7 +11,7 @@ pub fn run_admin(script: &str, prompt: &str) -> Result<(), String> {
         applescript_quote(script),
         applescript_quote(prompt)
     );
-    let out = std::process::Command::new("/usr/bin/osascript")
+    let out = crate::background::command("/usr/bin/osascript")
         .args(["-e", &apple])
         .output()
         .map_err(|e| e.to_string())?;

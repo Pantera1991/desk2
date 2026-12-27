@@ -122,7 +122,7 @@ pub fn switch(work_tree: &Path, branch: &str) -> Result<(), String> {
 fn git(work_tree: &Path, args: &[&str]) -> Result<String, String> {
     // A repository's own config cannot start a program through fsmonitor;
     // its hooks still run, as with `git switch` in a terminal.
-    let out = std::process::Command::new("git")
+    let out = crate::background::command("git")
         .arg("-C")
         .arg(work_tree)
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])

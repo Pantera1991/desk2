@@ -40,7 +40,7 @@ use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UdpSocket;
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::{mpsc, oneshot};
 
 pub const CALL_VOICE_AUTO: &str = "auto";
@@ -1427,7 +1427,7 @@ impl CodexRpc {
             .tempdir()
             .map_err(|_| CodexFailureKind::ConnectionFailed)?;
 
-        let mut cmd = Command::new(program);
+        let mut cmd = crate::background::async_command(program);
         cmd.args([
             "app-server",
             "--enable",
@@ -3437,7 +3437,7 @@ mod tests {
         // Synthesize two short Polish utterances via macOS `say` into RAM (temp file deleted right away).
         fn synth_pcm_16k(phrase: &str) -> Vec<i16> {
             let tmp = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
-            let status = std::process::Command::new("say")
+            let status = crate::background::command("say")
                 .args([
                     "-v",
                     "Zosia",

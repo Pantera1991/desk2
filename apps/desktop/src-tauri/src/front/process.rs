@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -58,7 +58,7 @@ impl ReaperHandle {
             // `/bin/sh` blocks on `cat >/dev/null` reading our pipe.
             // If Desk crashes or receives SIGKILL, the OS closes the pipe write end immediately,
             // `cat` hits EOF, and the shell kills `-<pgid>` with SIGTERM then SIGKILL.
-            let mut cmd = Command::new("/bin/sh");
+            let mut cmd = crate::background::command("/bin/sh");
             cmd.args([
                 "-c",
                 "cat >/dev/null 2>&1; kill -TERM -$1 2>/dev/null || true; sleep 0.2; kill -KILL -$1 2>/dev/null || true",
@@ -280,7 +280,7 @@ fn is_our_orphan_process(pid: u32, kind: &str, work_dir: &str) -> bool {
     if pid <= 1 || work_dir.is_empty() {
         return false;
     }
-    let Ok(out) = Command::new("/bin/ps")
+    let Ok(out) = crate::background::command("/bin/ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

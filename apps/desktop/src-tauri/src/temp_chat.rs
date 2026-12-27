@@ -214,7 +214,7 @@ fn worktree_is_clean(path: &Path) -> bool {
     if !path.join(".git").exists() && !path.join(".git").is_file() {
         return true;
     }
-    let out = std::process::Command::new("git")
+    let out = crate::background::command("git")
         .args(["status", "--porcelain"])
         .current_dir(path)
         .output();

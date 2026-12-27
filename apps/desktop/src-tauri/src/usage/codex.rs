@@ -233,7 +233,7 @@ fn augmented_path(exe: &Path, current: Option<&std::ffi::OsStr>, extra: &[PathBu
 pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem> {
     use serde_json::json;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Stdio};
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::{Duration, Instant};
 
@@ -258,7 +258,7 @@ pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem>
         return Err(Problem::NoReading);
     }
 
-    let mut cmd = Command::new(&exe);
+    let mut cmd = crate::background::command(&exe);
     cmd.args([
         "app-server",
         "--listen",

@@ -1226,7 +1226,7 @@ fn tty_takes_keys(tty: Option<&str>) -> bool {
 
 #[cfg(unix)]
 fn ps_processes() -> Vec<Proc> {
-    std::process::Command::new("ps")
+    crate::background::command("ps")
         .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,tty=,comm="])
         .output()
         .map(|o| parse_ps(&String::from_utf8_lossy(&o.stdout)))
@@ -1495,7 +1495,6 @@ mod os {
 mod os {
     use super::{attach_args, in_scope, pick_linux, quota_args, quota_usec, start_args};
     use std::fs;
-    use std::process::Command;
 
     pub struct Sensor;
 
@@ -1571,7 +1570,7 @@ mod os {
     }
 
     fn busctl(args: &[String]) -> Result<(), String> {
-        let out = Command::new("busctl")
+        let out = crate::background::command("busctl")
             .args(args)
             .output()
             .map_err(|e| format!("busctl: {e}"))?;
@@ -2144,12 +2143,12 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn slows_a_process_and_gives_it_its_speed_back() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = crate::background::command("sleep").arg("30").spawn().unwrap();
         let pid = child.id();
         // getpriority() only reports this for the calling process; ps shows
         // the scheduling priority: 31 normally, 4 in the background.
         let background = || {
-            let out = std::process::Command::new("ps")
+            let out = crate::background::command("ps")
                 .args(["-o", "pri=", "-p", &pid.to_string()])
                 .output()
                 .unwrap();
@@ -2576,10 +2575,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn freezes_a_process_and_lets_it_run_again() {
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut child = crate::background::command("sleep").arg("30").spawn().unwrap();
         let pid = child.id();
         let state = || {
-            let out = std::process::Command::new("ps")
+            let out = crate::background::command("ps")
                 .args(["-o", "stat=", "-p", &pid.to_string()])
                 .output()
                 .unwrap();
@@ -2601,15 +2600,15 @@ mod tests {
     fn needing_the_power_slows_a_cool_computer_and_ends_when_told() {
         let dir = tempfile::tempdir().unwrap();
         // The guard under test does not know this one: when it is slow too, a Desk that runs these tests slows them.
-        let mut control = std::process::Command::new("sleep").arg("600").spawn().unwrap();
-        let mut session = std::process::Command::new("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
+        let mut control = crate::background::command("sleep").arg("600").spawn().unwrap();
+        let mut session = crate::background::command("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
         let root = session.id();
         let guard = Guard::new(Mode::Off, 75, Vec::new(), StepDown::default(), 0, dir.path());
         let roots = || vec![("shop".to_string(), root)];
         let tick = || guard.tick(Reading { celsius: Some(40.0), ..Default::default() }, || vec![root]);
         // ps shows 4 for a process in the background, as in the test above.
         let slow = |pid: u32| {
-            let out = std::process::Command::new("ps").args(["-o", "pri=", "-p", &pid.to_string()]).output().unwrap();
+            let out = crate::background::command("ps").args(["-o", "pri=", "-p", &pid.to_string()]).output().unwrap();
             String::from_utf8_lossy(&out.stdout).trim() == "4"
         };
         let holds = |right: bool, what: &str| {
@@ -2683,7 +2682,7 @@ mod tests {
     fn the_guard_freezes_a_sessions_work_and_only_the_user_resumes_it() {
         let dir = tempfile::tempdir().unwrap();
         // A session as desk starts it: a shell running a program, no job control.
-        let mut session = std::process::Command::new("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
+        let mut session = crate::background::command("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
         let root = session.id();
         let mut work = None;
         for _ in 0..50 {
@@ -2744,7 +2743,7 @@ mod tests {
     #[test]
     fn a_chats_agent_freezes_and_the_classic_desk_takes_over() {
         let dir = tempfile::tempdir().unwrap();
-        let mut agent = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut agent = crate::background::command("sleep").arg("30").spawn().unwrap();
         let pid = agent.id();
         let stopped = || os::processes().iter().any(|p| p.pid == pid && p.stopped);
         let guard = Guard::new(Mode::Off, 75, Vec::new(), StepDown::default(), 95, dir.path());

@@ -530,7 +530,7 @@ const SCREEN_SYSTEM: &str = "Sterujesz komputerem Mac przez aplikację Desk. Odp
 
 impl Config {
     fn base_command(&self) -> Command {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::background::command(&self.program);
         cmd.current_dir(&self.cwd);
         crate::accounts::api_keys::apply_process_env(&mut cmd, &self.env);
         cmd.envs(self.mcp.env.iter().map(|(k, v)| (k, v)));
@@ -1055,7 +1055,7 @@ impl Drop for Process {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill.exe")
+            let _ = crate::background::command("taskkill.exe")
                 .args(["/T", "/F", "/PID", &self.child.id().to_string()])
                 .creation_flags(0x0800_0000)
                 .output();
@@ -2902,7 +2902,7 @@ mod tests {
         if std::env::var_os(CHILD).is_none() {
             // The support folder comes from the environment, so in a process of its own.
             let support = tempfile::tempdir().unwrap();
-            let child = Command::new(std::env::current_exe().unwrap())
+            let child = crate::background::command(std::env::current_exe().unwrap())
                 .args(["--exact", "chat::tests::a_picture_of_the_screen_reaches_claude_without_tools_and_nobody_else"])
                 .env(CHILD, "1")
                 .env("DESK_SUPPORT_DIR", support.path())
@@ -3040,7 +3040,7 @@ mod tests {
     /// The test binary doubles as the agent, so even the pipe and process
     /// lifecycle tests work without installed CLIs, a shell, or credentials.
     fn launch_fixture(chat: &Shared, kind: &str) {
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let mut cmd = crate::background::command(std::env::current_exe().unwrap());
         cmd.args(["--exact", "chat::tests::pipe_round_trip", "--nocapture"])
             .env("DESK_TEST_CHAT_PIPE", kind);
         chat.lock().unwrap().launch(chat, cmd).unwrap();
@@ -3328,7 +3328,7 @@ mod tests {
     }
 
     fn launch_stalling_child(chat: &Shared, test_name: &str) {
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        let mut cmd = crate::background::command(std::env::current_exe().unwrap());
         cmd.args(["--exact", test_name, "--nocapture"])
             .env("DESK_TEST_CHAT_STALL", "1");
         chat.lock().unwrap().launch(chat, cmd).unwrap();
@@ -3552,11 +3552,11 @@ mod rich_chat_tests {
     fn per_chat_mcp_exclusions_are_process_arguments_not_global_writes() {
         let mut cfg=Config{agent:Agent::Claude,program:"fake".into(),cwd:".".into(),model:None,effort:None,permission:Permission::Ask,env:vec![],disabled_mcp:vec!["files".into()],mcp:Default::default(),computer:None,acp:None};
         assert!(cfg.validate().is_ok());
-        let mut cmd=Command::new("fake");
+        let mut cmd=crate::background::command("fake");
         cfg.mcp_args(&mut cmd);
         assert!(cmd.get_args().any(|a|a=="--disallowedTools=mcp__files__*"));
         cfg.agent=Agent::Codex;
-        let mut cmd=Command::new("fake");
+        let mut cmd=crate::background::command("fake");
         cfg.mcp_args(&mut cmd);
         assert!(cmd.get_args().any(|a|a=="mcp_servers.\"files\".enabled=false"));
         cfg.agent=Agent::Gemini;

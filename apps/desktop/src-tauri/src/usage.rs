@@ -42,7 +42,7 @@ exit 0
 /// would use (Git Bash when installed, else PowerShell) and passes its output on.
 pub fn run_statusline() {
     use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     if let (Ok(slug), Ok(dir)) = (std::env::var("DESK_SLUG"), std::env::var("DESK_STATE_DIR"))
@@ -59,15 +59,15 @@ pub fn run_statusline() {
         return;
     }
     let mut cmd = if !cfg!(windows) {
-        let mut c = Command::new("sh");
+        let mut c = crate::background::command("sh");
         c.args(["-c", &user]);
         c
     } else if let Some(bash) = git_bash_exe() {
-        let mut c = Command::new(bash);
+        let mut c = crate::background::command(bash);
         c.args(["-c", &user]);
         c
     } else {
-        let mut c = Command::new("powershell.exe");
+        let mut c = crate::background::command("powershell.exe");
         c.args(["-NoProfile", "-Command", &user]);
         c
     };
@@ -426,7 +426,7 @@ pub fn keychain_service(config_dir: Option<&Path>) -> String {
 /// refreshes it (that would rotate the refresh token under Claude Code).
 fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Result<String, Problem> {
     let json = if cfg!(target_os = "macos") && !cfg!(test) {
-        let out = std::process::Command::new("/usr/bin/security")
+        let out = crate::background::command("/usr/bin/security")
             .args(["find-generic-password", "-s", &keychain_service(config_dir), "-w"])
             .output()
             .ok();
@@ -455,8 +455,8 @@ pub fn token_from(creds: &Value, now: u64) -> Option<String> {
 #[cfg(not(test))]
 fn fetch_account(token: &str) -> Option<Value> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new("curl");
+    use std::process::Stdio;
+    let mut cmd = crate::background::command("curl");
     cmd.args(["-sS", "--fail", "--max-time", "10", "-H", "@-", USAGE_URL])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

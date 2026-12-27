@@ -1066,7 +1066,7 @@ impl PiperModel {
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
-        let mut cmd = Command::new("tar");
+        let mut cmd = crate::background::command("tar");
         cmd.args(["-xjf"])
             .arg(tmp.path())
             .arg("-C")
@@ -1618,7 +1618,7 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
 
 fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(), String> {
     let started = Instant::now();
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = crate::background::command(&spec.program);
     cmd.args(&spec.args)
         .stdin(if spec.stdin.is_some() {
             Stdio::piped()
@@ -1713,7 +1713,7 @@ pub(super) fn kill_process_tree(mut child: Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill.exe")
+        let _ = crate::background::command("taskkill.exe")
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .creation_flags(0x0800_0000)
             .output();

@@ -120,7 +120,7 @@ impl ChatPane {
                 } else {
                     "tui.terminal_title=".into()
                 };
-                Command::new("ps").args(["-p", &self.pid.to_string(), "-o", "command=", "-ww"])
+                crate::background::command("ps").args(["-p", &self.pid.to_string(), "-o", "command=", "-ww"])
                     .output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&flag))
             }
             _ => false,
@@ -137,7 +137,7 @@ pub(crate) fn foreground_name(pane_pid: u32, current: &str) -> String {
     if !matches!(current.trim_start_matches('-'), "zsh" | "bash" | "sh" | "fish" | "dash" | "ksh" | "tcsh") {
         return current.into();
     }
-    let Ok(out) = Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,comm="]).output() else {
+    let Ok(out) = crate::background::command("ps").args(["-A", "-o", "pid=,ppid=,pgid=,comm="]).output() else {
         return current.into();
     };
     let text = String::from_utf8_lossy(&out.stdout);
@@ -185,7 +185,7 @@ pub(crate) struct CallFrame {
 /// AppImage that is no longer mounted. None: no tmux at all.
 pub fn find(support_dir: &Path) -> Option<PathBuf> {
     let works = |bin: &Path| {
-        Command::new(bin)
+        crate::background::command(bin)
             .arg("-V")
             .output()
             .is_ok_and(|o| o.status.success())
@@ -241,7 +241,7 @@ impl Tmux {
 
     /// Base command: `tmux -u -L desk -f <conf>`.
     pub fn command(&self) -> Command {
-        let mut c = Command::new(&self.bin);
+        let mut c = crate::background::command(&self.bin);
         c.arg("-u")
             .arg("-L")
             .arg(&self.socket)
@@ -322,7 +322,7 @@ impl Tmux {
     /// tmux's own right-click bindings, from a throwaway server without a config.
     fn default_menus(&self) -> String {
         let scratch = format!("{}-defaults", self.socket);
-        let out = Command::new(&self.bin)
+        let out = crate::background::command(&self.bin)
             .args(["-f", "/dev/null", "-L", &scratch, "list-keys", "-T", "root"])
             .output();
         out.map(|o| right_click_bindings(&String::from_utf8_lossy(&o.stdout)))
@@ -854,7 +854,7 @@ impl Tmux {
         // Older tmux has only its own words for this.
         let _ = self.run(&["set-option", "-p", "-t", &target, "remain-on-exit-format", &literal(note)]);
         self.run(&["set-option", "-t", &target, "@desk_asleep", "1"])?;
-        let ps = crate::within::output(Command::new("ps").args(["-axo", "pid=,ppid="]), std::time::Duration::from_secs(10));
+        let ps = crate::within::output(crate::background::command("ps").args(["-axo", "pid=,ppid="]), std::time::Duration::from_secs(10));
         let all = crate::restore::descendants(&String::from_utf8_lossy(&ps.map(|o| o.stdout).unwrap_or_default()), pid);
         let send = |all: &[u32], signal| all.iter().filter_map(|p| i32::try_from(*p).ok()).filter(|p| *p > 1).for_each(|p| {
             // SAFETY: plain signals to processes this very session started.
@@ -1165,7 +1165,7 @@ mod tests {
     fn an_agent_in_the_launch_shells_group_is_the_foreground_program() {
         use std::os::unix::process::CommandExt;
         // Like a tile: the shell runs the agent in its own process group, without job control.
-        let mut shell = std::process::Command::new("/bin/sh")
+        let mut shell = crate::background::command("/bin/sh")
             .args(["-c", "sleep 5; exit 0"])
             .process_group(0)
             .spawn()
@@ -1334,7 +1334,7 @@ esac
     #[cfg(unix)]
     #[test]
     fn call_reply_stays_in_the_originating_pane_after_switching_windows() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1366,7 +1366,7 @@ esac
     #[cfg(unix)]
     #[test]
     fn a_command_is_not_sent_together_with_words_left_in_the_composer() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1655,7 +1655,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
     #[test]
     fn legacy_session_survives_startup_and_shutdown_on_private_socket() {
         use std::fs;
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }
@@ -1739,7 +1739,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
     /// The shell of a tile starts once, not twice, and a taken name does not end the session that has it.
     #[test]
     fn a_plain_shell_starts_directly_and_a_taken_name_stays() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }
@@ -1769,7 +1769,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
     /// (tmux 3.6 rejects `set-option -t =name`, which left every session untagged).
     #[test]
     fn a_session_sleeps_without_its_processes_and_wakes_in_another_folder() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }
@@ -1797,7 +1797,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         t.0.new_session("s", &old, "echo in \"${PWD##*/}\"; sleep 61 & sleep 62", &[], "claude", 0, "").unwrap();
         shown("in a#(touch ran)");
         let pid = t.0.pane_pid("s").unwrap();
-        let ps = || String::from_utf8(Command::new("ps").args(["-axo", "pid=,ppid="]).output().unwrap().stdout).unwrap();
+        let ps = || String::from_utf8(crate::background::command("ps").args(["-axo", "pid=,ppid="]).output().unwrap().stdout).unwrap();
         let before = crate::restore::descendants(&ps(), pid);
         assert!(before.len() > 1);
         t.0.sleep("s", "Paused: disk #1").unwrap();
@@ -1823,7 +1823,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
 
     #[test]
     fn new_sessions_are_tagged_and_untagged_ones_repaired() {
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }
@@ -1834,7 +1834,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         };
         let dir = tmp.path().canonicalize().unwrap();
         let git = |args: &[&str]| {
-            let result = Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            let result = crate::background::command("git").arg("-C").arg(&dir).args(args).output().unwrap();
             assert!(result.status.success());
             String::from_utf8(result.stdout).unwrap().trim().to_string()
         };
@@ -1960,7 +1960,7 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
     #[test]
     fn a_full_screen_program_is_restored_as_it_is_now() {
         let dir = tempfile::tempdir().unwrap();
-        if !Command::new("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
+        if !crate::background::command("tmux").arg("-V").output().is_ok_and(|o| o.status.success()) {
             eprintln!("skipped: no tmux");
             return;
         }

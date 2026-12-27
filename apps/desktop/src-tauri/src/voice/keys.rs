@@ -1,7 +1,7 @@
 //! OS keychain for live-voice API keys. Secrets never go to disk files or logs.
 
 use super::engine::Keychain;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const SERVICE: &str = "desk.voice";
 
@@ -31,7 +31,7 @@ impl Keychain for OsKeychain {
         }
         #[cfg(target_os = "macos")]
         {
-            let out = Command::new("security")
+            let out = crate::background::command("security")
                 .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
                 .stderr(Stdio::null())
                 .output()
@@ -48,7 +48,7 @@ impl Keychain for OsKeychain {
         }
         #[cfg(target_os = "linux")]
         {
-            let out = Command::new("secret-tool")
+            let out = crate::background::command("secret-tool")
                 .args(["lookup", "service", SERVICE, "account", account])
                 .stderr(Stdio::null())
                 .output()
@@ -91,7 +91,7 @@ impl Keychain for OsKeychain {
                 quote_security(account),
                 quote_security(secret),
             );
-            let mut child = Command::new("security")
+            let mut child = crate::background::command("security")
                 .arg("-i")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -113,7 +113,7 @@ impl Keychain for OsKeychain {
         }
         #[cfg(target_os = "linux")]
         {
-            let mut child = Command::new("secret-tool")
+            let mut child = crate::background::command("secret-tool")
                 .args(["store", "--label", "Desk voice", "service", SERVICE, "account", account])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -146,7 +146,7 @@ impl Keychain for OsKeychain {
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = Command::new("security")
+            let _ = crate::background::command("security")
                 .args(["delete-generic-password", "-s", SERVICE, "-a", account])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -155,7 +155,7 @@ impl Keychain for OsKeychain {
         }
         #[cfg(target_os = "linux")]
         {
-            let _ = Command::new("secret-tool")
+            let _ = crate::background::command("secret-tool")
                 .args(["clear", "service", SERVICE, "account", account])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

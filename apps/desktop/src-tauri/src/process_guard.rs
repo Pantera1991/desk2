@@ -187,7 +187,7 @@ impl ManagedProcess {
                 job.terminate();
             } else {
                 use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill.exe")
+                let _ = crate::background::command("taskkill.exe")
                     .args(["/T", "/F", "/PID", &self.child.id().to_string()])
                     .creation_flags(0x0800_0000)
                     .stdout(Stdio::null())
@@ -226,7 +226,7 @@ pub(crate) fn process_rss_bytes(pid: u32) -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn process_rss_bytes(pid: u32) -> Option<u64> {
-    let out = Command::new("/bin/ps")
+    let out = crate::background::command("/bin/ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

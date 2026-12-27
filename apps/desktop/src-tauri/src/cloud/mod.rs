@@ -473,7 +473,7 @@ mod tests {
 
     pub(super) fn run_git(dir: &Path, args: &[&str]) -> String {
         let who = ["-c", "user.name=test", "-c", "user.email=test@example.com"];
-        let out = std::process::Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+        let out = crate::background::command("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }

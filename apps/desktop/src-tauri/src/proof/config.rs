@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, canonicalize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -233,7 +232,7 @@ fn join_rel(prefix: &str, rel: &str) -> String {
 }
 
 fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(dir)
         .args(args)
@@ -1388,7 +1387,7 @@ pub fn detect_script_changes(
 }
 
 fn build_git_diff_preview(git_top: &Path, diff_base: &str, files: &[String]) -> String {
-    let mut diff_cmd = Command::new("git");
+    let mut diff_cmd = crate::background::command("git");
     diff_cmd
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(git_top)
@@ -1592,7 +1591,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
-            let status = Command::new("git")
+            let status = crate::background::command("git")
                 .arg("-C")
                 .arg(root)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
@@ -1641,7 +1640,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
-            let status = Command::new("git")
+            let status = crate::background::command("git")
                 .arg("-C")
                 .arg(root)
                 .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"])

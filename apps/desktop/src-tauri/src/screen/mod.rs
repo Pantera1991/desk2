@@ -595,7 +595,7 @@ pub async fn screen_open_app(app: AppHandle, name: String) -> Result<String, Str
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
         }
-        let status = std::process::Command::new("/usr/bin/open")
+        let status = crate::background::command("/usr/bin/open")
             .args(["-a", &resolved])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

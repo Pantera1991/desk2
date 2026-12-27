@@ -275,7 +275,7 @@ fn fork_before_exec_does_not_freeze_parent_shell_args_as_command() {
 #[test]
 fn real_commands_are_found_and_one_stop_ends_only_one() {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     // Another run of this test has other numbers, so neither touches the other.
     let tag = format!(".{}", std::process::id());
     let gate_dir = tempfile::tempdir().unwrap();
@@ -299,7 +299,7 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
         }
     }
     let _tidy = Tidy(tag.clone());
-    let mut agent = Command::new("/bin/bash").args(["-c", &script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let mut agent = crate::background::command("/bin/bash").args(["-c", &script]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let pid = agent.id();
     let shells = Shells::default();
     let background = Background::default();

@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -473,7 +473,7 @@ fn load_codex_auth(codex_home: &Path, is_default_home: bool) -> Result<CodexDotA
     }
     #[cfg(all(target_os = "macos", not(test)))]
     if is_default_home {
-        if let Ok(out) = Command::new("/usr/bin/security")
+        if let Ok(out) = crate::background::command("/usr/bin/security")
             .args(["find-generic-password", "-s", "Codex Auth", "-w"])
             .output()
             && out.status.success()
@@ -507,7 +507,7 @@ fn refresh_codex_auth_via_app_server_blocking(
         .ok_or_else(|| "Brak zainstalowanego CLI `codex` do odświeżenia sesji ChatGPT.".to_string())?;
     let work_dir = std::env::temp_dir();
 
-    let mut cmd = Command::new(codex_bin);
+    let mut cmd = crate::background::command(codex_bin);
     cmd.args([
         "app-server",
         "--listen",

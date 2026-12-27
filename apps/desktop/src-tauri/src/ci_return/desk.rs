@@ -9,7 +9,6 @@ use crate::remote::RemoteSession;
 use crate::{App, chat, discovery, evening, flow, lock, phone_host, remote, routing_runtime, within};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -21,7 +20,7 @@ pub(super) struct Desk {
 }
 
 fn git(folder: &Path, args: &[&str]) -> Option<String> {
-    let mut command = Command::new("git");
+    let mut command = crate::background::command("git");
     command.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"]).arg(folder).args(args).env("GIT_TERMINAL_PROMPT", "0");
     let out = within::output(&mut command, GIT).ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -29,7 +28,7 @@ fn git(folder: &Path, args: &[&str]) -> Option<String> {
 
 /// What `gh` printed, and whether it is content with it.
 fn gh(folder: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
-    let mut command = Command::new("gh");
+    let mut command = crate::background::command("gh");
     command.arg("api").args(["--hostname", "github.com"]).args(args).current_dir(folder).env("GH_PROMPT_DISABLED", "1").env("GIT_TERMINAL_PROMPT", "0");
     let out = within::output(&mut command, GH).ok()?;
     Some((out.status.success(), out.stdout))

@@ -3,7 +3,7 @@
 //! claude would not be found or would mangle UTF-8.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
@@ -268,7 +268,7 @@ fn probe_shell() -> Option<Probe> {
     let (tx, rx) = mpsc::channel();
     let shell = user_shell();
     std::thread::spawn(move || {
-        let mut cmd = Command::new(shell);
+        let mut cmd = crate::background::command(shell);
         cmd.args([
             "-ilc",
             "printf '__DESK_PATH__%s__DESK_CLAUDE__%s__DESK_END__' \"$PATH\" \"$(command -v claude)\"",

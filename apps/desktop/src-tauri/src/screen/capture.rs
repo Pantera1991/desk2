@@ -138,7 +138,6 @@ mod mac {
         frame::{self, Rect},
         picture,
     };
-    use std::process::Command;
 
     /// Longest edge sent to the model; keeps the image cheap and the click
     /// coordinates easy to scale back to display points.
@@ -158,7 +157,7 @@ mod mac {
 
     /// The system's own tool, for macOS older than 14. It shows Desk's bar too.
     fn with_system_tool(path: &Path, area: Rect, edge: f64) -> Result<Vec<u8>, String> {
-        let status = Command::new("/usr/sbin/screencapture")
+        let status = crate::background::command("/usr/sbin/screencapture")
             .args(["-x", "-t", "png", "-R"])
             .arg(format!("{},{},{},{}", area.x, area.y, area.w, area.h))
             .arg(path)
@@ -168,7 +167,7 @@ mod mac {
             return Err(denied());
         }
         // Best effort: shrink the long edge; the original is fine if sips is missing.
-        let _ = Command::new("/usr/bin/sips")
+        let _ = crate::background::command("/usr/bin/sips")
             .arg("-Z")
             .arg(edge.to_string())
             .arg(path)

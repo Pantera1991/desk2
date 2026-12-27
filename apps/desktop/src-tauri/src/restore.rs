@@ -237,12 +237,11 @@ pub fn descendants(ps: &str, root: u32) -> Vec<u32> {
 /// Paths of the files a pane's process tree holds open (`lsof`); empty where
 /// that is not available.
 pub fn open_files(pane_pid: u32) -> Vec<String> {
-    use std::process::Command;
-    let Ok(ps) = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+    let Ok(ps) = crate::background::command("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
         return Vec::new();
     };
     let pids: Vec<String> = descendants(&String::from_utf8_lossy(&ps.stdout), pane_pid).iter().map(u32::to_string).collect();
-    let Ok(out) = Command::new("lsof").args(["-Fn", "-p", &pids.join(",")]).output() else {
+    let Ok(out) = crate::background::command("lsof").args(["-Fn", "-p", &pids.join(",")]).output() else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -670,8 +669,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn real_tmux_screen_is_saved_and_survives_the_server_going_away() {
-        use std::process::Command;
-        if Command::new("tmux").arg("-V").output().is_err() {
+        if crate::background::command("tmux").arg("-V").output().is_err() {
             eprintln!("tmux not installed; skipped");
             return;
         }

@@ -43,7 +43,6 @@ use front_check::{
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1000,7 +999,7 @@ fn two_worktrees_inherit_map_serialize_runs_and_cleanup_on_removal() {
     fs::create_dir_all(&repo).unwrap();
     make_vite_project(&repo, "vite");
     let git = |cwd: &Path, args: &[&str]| {
-        let st = Command::new("git")
+        let st = crate::background::command("git")
             .arg("-C")
             .arg(cwd)
             .args([

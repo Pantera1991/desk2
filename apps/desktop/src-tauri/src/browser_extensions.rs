@@ -666,7 +666,7 @@ pub(crate) fn browser_extension_open(place: Place) -> Result<(), String> {
         Place::Store => BITWARDEN_STORE,
         Place::Update => SYSTEM_UPDATE,
     };
-    std::process::Command::new("/usr/bin/open").arg(address).spawn().map(drop).map_err(|e| e.to_string())
+    crate::background::command("/usr/bin/open").arg(address).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// For `tests/browser_extensions.rs`, which has no UI to press the buttons.

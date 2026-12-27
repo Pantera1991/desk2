@@ -108,7 +108,7 @@ impl ClaudeCloud {
     }
 
     fn command(&self, env: &[(String, String)]) -> Result<Command, String> {
-        let mut cmd = Command::new(crate::env::claude_bin());
+        let mut cmd = crate::background::command(crate::env::claude_bin());
         cmd.current_dir(self.desk_folder()?).env("DISABLE_AUTOUPDATER", "1").envs(env.iter().cloned());
         Ok(cmd)
     }
@@ -220,7 +220,7 @@ impl Provider for ClaudeCloud {
         if cfg!(windows) || crate::agents::which("git").is_none() {
             return false;
         }
-        let ask = |args: &[&str]| within::output(Command::new(crate::env::claude_bin()).args(args), Duration::from_secs(30)).map(|o| o.stdout).unwrap_or_default();
+        let ask = |args: &[&str]| within::output(crate::background::command(crate::env::claude_bin()).args(args), Duration::from_secs(30)).map(|o| o.stdout).unwrap_or_default();
         let help = String::from_utf8_lossy(&ask(&["--help"])).into_owned();
         help.contains("--cloud") && help.contains("--teleport") && signed_in(&ask(&["auth", "status", "--json"]))
     }
@@ -339,7 +339,7 @@ fn git(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
 
 /// No hooks and no watcher of the person's repository run for what Desk does here.
 pub(super) fn git_env(dir: &Path, args: &[&str], input: &[u8], env: &[(&str, &std::ffi::OsStr)]) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::background::command("git");
     cmd.arg("-C").arg(dir).args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]);
     cmd.args(args).envs(env.iter().copied()).env("GIT_LFS_SKIP_SMUDGE", "1");
     let mut child = cmd

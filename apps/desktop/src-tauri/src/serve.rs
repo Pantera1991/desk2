@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 const KEY_TYPE: &str = "ssh-ed25519";
@@ -127,7 +127,7 @@ pub fn known_hosts_line(host: &str, port: u16, key: &HostKey) -> String {
 
 pub fn probe_with(keyscan: &Path, user: &str, host: &str, port: u16) -> Result<HostKey, String> {
     validate_target(user, host, port)?;
-    let out = Command::new(keyscan)
+    let out = crate::background::command(keyscan)
         .args(["-T", "6", "-t", "ed25519", "-p", &port.to_string(), host])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -178,7 +178,7 @@ pub struct SshTransport {
 impl Transport for SshTransport {
     fn exec(&self, host: &ServeHost, remote: &str, stdin: Option<&[u8]>) -> Result<ExecOut, String> {
         validate_target(&host.user, &host.host, host.port)?;
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::background::command(&self.program);
         cmd.args(ssh_args(host, &self.known_hosts)).args(&self.extra_args).arg(&host.host).arg(remote)
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -416,7 +416,7 @@ pub fn open_tunnel(t: &dyn Transport, store: &Store, host: &ServeHost) -> Result
     let local_port = std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string())?;
     let mut args = ssh_args(host, &store.known_hosts());
     args.extend(["-o".into(), "ExitOnForwardFailure=yes".into(), "-N".into(), "-L".into(), format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"), host.host.clone()]);
-    let mut child = Command::new("ssh").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|_| "Nie można uruchomić SSH.")?;
+    let mut child = crate::background::command("ssh").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|_| "Nie można uruchomić SSH.")?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -605,14 +605,14 @@ mod tests {
         let (Some(sshd), Some(keygen), Some(keyscan)) = (tool("sshd"), tool("ssh-keygen"), tool("ssh-keyscan")) else { eprintln!("no OpenSSH tools, skipped"); return };
         let tmp = tempfile::tempdir().unwrap();
         let t = tmp.path();
-        let gen_key = |name: &str| { assert!(Command::new(&keygen).args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(t.join(name)).status().unwrap().success()); };
+        let gen_key = |name: &str| { assert!(crate::background::command(&keygen).args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(t.join(name)).status().unwrap().success()); };
         gen_key("hostkey"); gen_key("client");
         std::fs::copy(t.join("client.pub"), t.join("authorized_keys")).unwrap();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let start_sshd = |hostkey: &str| -> std::process::Child {
             let cfg = t.join("sshd_config");
             std::fs::write(&cfg, format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel ERROR\n", t.join(hostkey).display(), t.join("sshd.pid").display(), t.join("authorized_keys").display())).unwrap();
-            let child = Command::new(&sshd).args(["-D", "-f"]).arg(&cfg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            let child = crate::background::command(&sshd).args(["-D", "-f"]).arg(&cfg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             for _ in 0..100 { if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() { return child; } std::thread::sleep(Duration::from_millis(50)); }
             panic!("sshd did not start");
         };
@@ -621,10 +621,10 @@ mod tests {
         let first = Guard(start_sshd("hostkey"));
 
         let key = probe_with(&keyscan, "me", "127.0.0.1", port).unwrap();
-        let expect = String::from_utf8(Command::new(&keygen).arg("-lf").arg(t.join("hostkey.pub")).output().unwrap().stdout).unwrap();
+        let expect = String::from_utf8(crate::background::command(&keygen).arg("-lf").arg(t.join("hostkey.pub")).output().unwrap().stdout).unwrap();
         assert!(expect.contains(&key.fingerprint), "{expect} vs {}", key.fingerprint);
 
-        let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap().trim().to_string();
+        let user = String::from_utf8(crate::background::command("id").arg("-un").output().unwrap().stdout).unwrap().trim().to_string();
         let dir = t.join("desk-serve");
         let host = ServeHost { alias: "local".into(), user, host: "127.0.0.1".into(), port, dir: dir.display().to_string(), key, version: None };
         let store = Store::new(t);
@@ -632,7 +632,7 @@ mod tests {
         let mut tr = ssh_transport(&store);
         tr.extra_args = vec!["-F".into(), "/dev/null".into(), "-i".into(), t.join("client").display().to_string(), "-o".into(), "IdentitiesOnly=yes".into(), "-o".into(), "IdentityAgent=none".into()];
 
-        let uname = String::from_utf8(Command::new("uname").arg("-sm").output().unwrap().stdout).unwrap();
+        let uname = String::from_utf8(crate::background::command("uname").arg("-sm").output().unwrap().stdout).unwrap();
         let art = tempfile::tempdir().unwrap();
         std::fs::write(art.path().join(artifact_name(uname.trim()).unwrap()), "#!/bin/sh\ncase \"$1\" in\n version) echo desk-serve-test;;\n init) mkdir -p \"$DESK_SERVE_HOME\"; [ -f \"$DESK_SERVE_HOME/token\" ] || echo 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff > \"$DESK_SERVE_HOME/token\";;\n token) cat \"$DESK_SERVE_HOME/token\";;\n list) echo '[{\"id\":\"one\",\"created\":1,\"attached\":0,\"cwd\":\"/\",\"command\":\"sh\"}]';;\nesac\n").unwrap();
         let done = install(&tr, &host, &[art.path().to_path_buf()]).unwrap();

@@ -188,7 +188,7 @@ fn run_cli(
     let (bin, args) = resolve_npm_shim(&bin, &args, find_bin);
     let workspace = tempfile::tempdir().map_err(|e| e.to_string())?;
     let env = crate::accounts::env_for(support, &crate::env::home(), agent.id(), account)?;
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::background::command(bin);
     // Keep transcript text out of argv and out of any project workspace.
     cmd.args(args).current_dir(workspace.path());
     // As in a chat: with an API account no other key inherited by Desk may win over the chosen one.

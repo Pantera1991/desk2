@@ -221,7 +221,7 @@ fn system_name() -> Option<String> {
     NAME.get_or_init(|| {
         #[cfg(all(target_os = "macos", not(test)))]
         {
-            let result = std::process::Command::new("/usr/bin/id").arg("-F")
+            let result = crate::background::command("/usr/bin/id").arg("-F")
                 .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
             if !result.status.success() { return None; }
             let full = String::from_utf8(result.stdout).ok()?;

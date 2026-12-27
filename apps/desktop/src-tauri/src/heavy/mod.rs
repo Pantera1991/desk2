@@ -202,7 +202,7 @@ fn processes() -> Vec<Proc> {
     if cfg!(windows) {
         return Vec::new();
     }
-    std::process::Command::new("ps")
+    crate::background::command("ps")
         .args(["-A", "-o", "pid=,ppid=,etime=,args="])
         .output()
         .map(|o| parse_ps(&String::from_utf8_lossy(&o.stdout)))
@@ -703,7 +703,7 @@ mod tests {
         let mut work = Work { compilers: None, ..Work::new(Smooth { on: false, ..Smooth::default() }, dir.path()) };
         // A shell that goes by the name of cargo and reads the script "build".
         std::fs::write(dir.path().join("build"), "read x\n").unwrap();
-        let mut build = std::process::Command::new("/bin/sh").arg0("cargo").arg("build").current_dir(dir.path()).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut build = crate::background::command("/bin/sh").arg0("cargo").arg("build").current_dir(dir.path()).stdin(std::process::Stdio::piped()).spawn().unwrap();
         let roots = [("shop".to_string(), build.id())];
         assert!(work.goes_on(&roots));
         assert!(!work.goes_on(&[]), "not from a session of Desk");
@@ -739,7 +739,7 @@ mod tests {
         let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
         let queue = work.watched().unwrap();
         // An agent of its own: under this process other tests run builds.
-        let mut agent = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+        let mut agent = crate::background::command("sleep").arg("600").spawn().unwrap();
         let pid = agent.id();
         let roots = || vec![("shop".to_string(), pid)];
         let calm = Signs { busy: Some(60.0), load: Some(0.5), ..Signs::default() };
@@ -793,7 +793,7 @@ mod tests {
             }
         });
         let queue = work.watched().unwrap();
-        let mut agent = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+        let mut agent = crate::background::command("sleep").arg("600").spawn().unwrap();
         let pid = agent.id();
         let roots = || vec![("shop".to_string(), pid)];
         let calm = Signs { busy: Some(60.0), load: Some(0.5), ..Signs::default() };
@@ -821,7 +821,7 @@ mod tests {
     fn a_command_waits_while_the_person_needs_the_power() {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
         let dir = tempfile::tempdir().unwrap();
         let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
         let runtime = crate::env::runtime_dir(dir.path());
@@ -833,7 +833,7 @@ mod tests {
         work.need_power(true);
         work.step(false, false, &Signs::default(), roots);
         let ask = |command: &str| {
-            let mut child = Command::new(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let mut child = crate::background::command(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let payload = serde_json::json!({ "tool_input": { "command": command } }).to_string();
             // After Desk has quit the hook ends at once and may not read the question.
             let _ = child.stdin.take().unwrap().write_all(payload.as_bytes());

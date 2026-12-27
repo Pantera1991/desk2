@@ -9,6 +9,7 @@ pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 mod after_update;
+mod background;
 pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
@@ -427,7 +428,7 @@ fn computer_name() -> String {
     if let Some(bin) = ["/bin/hostname", "/usr/bin/hostname"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        && let Ok(out) = std::process::Command::new(bin).output()
+        && let Ok(out) = crate::background::command(bin).output()
         && out.status.success()
     {
         let raw = String::from_utf8_lossy(&out.stdout);

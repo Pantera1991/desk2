@@ -1,7 +1,7 @@
 //! One local helper per TTS worker. Audio files are generation-scoped and private.
 use super::tts::{SpeakCommand, kill_process_tree};
 use serde::Deserialize;
-use std::{io::{BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, Mutex, mpsc}, thread, time::{Duration, Instant}};
+use std::{io::{BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, process::{Child, ChildStdin, Stdio}, sync::{Arc, Mutex, mpsc}, thread, time::{Duration, Instant}};
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -109,7 +109,7 @@ struct Process {
 impl Process {
     fn start(spec: &SpeakCommand, control: Arc<Control>) -> Result<Self, String> {
         let audio = tempfile::Builder::new().prefix("desk-reverb-").tempdir().map_err(|e| e.to_string())?;
-        let mut command = Command::new(&spec.program);
+        let mut command = crate::background::command(&spec.program);
         command.args(spec.args.iter().filter(|a| a.as_str() != "--stdin"))
             .arg("--serve").arg("--output-dir").arg(audio.path())
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());

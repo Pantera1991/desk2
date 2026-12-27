@@ -116,7 +116,7 @@ async fn send(stdin: &mut tokio::process::ChildStdin, value: &Value) -> Result<(
 
 async fn stdio(config: Value, timeout: Duration) -> Result<usize, String> {
     let command = config.get("command").and_then(Value::as_str).filter(|v| !v.is_empty()).ok_or("Brak polecenia serwera MCP.")?;
-    let mut cmd = tokio::process::Command::new(command);
+    let mut cmd = crate::background::async_command(command);
     if let Some(args) = config.get("args").and_then(Value::as_array) {
         for arg in args { cmd.arg(arg.as_str().ok_or("Niepoprawny argument serwera MCP.")?); }
     }

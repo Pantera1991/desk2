@@ -286,7 +286,7 @@ fn folder() -> Result<tempfile::TempDir, Fail> {
 
 fn command(exe: &Path, args: &[String], folder: &Path, place: &Place) -> Command {
     let (exe, args) = resolve_npm_shim(exe, args, place.find);
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::background::command(exe);
     cmd.args(args).current_dir(folder);
     cmd
 }
@@ -605,7 +605,7 @@ pub(super) mod tests {
     fn left_nothing(fake: &Fake) {
         let pid = fake.read("child").trim().to_string();
         let until = Instant::now() + Duration::from_secs(5);
-        while Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success() {
+        while crate::background::command("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success() {
             assert!(Instant::now() < until, "{pid} still runs");
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_FILES: usize = 20_000;
@@ -369,7 +369,7 @@ fn no_filters(names: &[u8], version: impl FnOnce() -> Option<(u32, u32)>) -> Res
 }
 fn git_version() -> Option<(u32, u32)> {
     static VERSION: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
-    *VERSION.get_or_init(|| parse_version(&String::from_utf8_lossy(&Command::new("git").arg("--version").output().ok()?.stdout)))
+    *VERSION.get_or_init(|| parse_version(&String::from_utf8_lossy(&crate::background::command("git").arg("--version").output().ok()?.stdout)))
 }
 fn parse_version(text: &str) -> Option<(u32, u32)> {
     let mut parts = text.strip_prefix("git version ")?.split('.');
@@ -381,7 +381,7 @@ pub(crate) fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, Strin
     let filters = if args.first() == Some(&"config") { Vec::new() } else {
         git(root, &["config", "--null", "--name-only", "--list"], 256 * 1024)?
     };
-    let mut command = Command::new("git");
+    let mut command = crate::background::command("git");
     command.arg("-C").arg(root);
     // Git may run clean/process filters even for a status or a diff. A project
     // must not turn this read-only panel into execution of its local config.
@@ -419,7 +419,7 @@ pub(crate) fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, Strin
 mod tests {
     use super::*;
     fn git_cmd(p: &Path, args: &[&str]) {
-        assert!(Command::new("git").arg("-C").arg(p).args(args).status().unwrap().success());
+        assert!(crate::background::command("git").arg("-C").arg(p).args(args).status().unwrap().success());
     }
 
     fn init(p: &Path) {
@@ -514,7 +514,7 @@ mod tests {
             config.write_all(&section).unwrap();
             // The same length: only then git has to look inside, through the filter.
             std::fs::write(p.join("src/a.ts"), "const a = 2;").unwrap();
-            Command::new("git").arg("-C").arg(p).args(["status", "--porcelain"]).output().unwrap();
+            crate::background::command("git").arg("-C").arg(p).args(["status", "--porcelain"]).output().unwrap();
             assert!(p.join("panel-filter-ran").exists(), "{name:?}");
             std::fs::remove_file(p.join("panel-filter-ran")).unwrap();
             std::fs::write(p.join("src/a.ts"), "const a = 3;").unwrap();

@@ -9,7 +9,6 @@ use crate::{App, accounts, agents, backend, chat, layout, lock, phone_host, tile
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -464,7 +463,7 @@ pub fn users(app: &AppHandle, k: &Known) -> Users {
     let paused = |slug: &str| disks.as_ref().is_some_and(|d| d.is_paused(slug));
     let sessions: Vec<String> = sessions_on(app, k).into_iter().map(|t| t.info.slug).filter(|s| !paused(s)).collect();
     // What the sessions started themselves stops with them.
-    let ps = crate::within::output(Command::new("ps").args(["-axo", "pid=,ppid="]), Duration::from_secs(10)).map(|o| o.stdout).unwrap_or_default();
+    let ps = crate::within::output(crate::background::command("ps").args(["-axo", "pid=,ppid="]), Duration::from_secs(10)).map(|o| o.stdout).unwrap_or_default();
     let ps = String::from_utf8_lossy(&ps);
     let mut own: Vec<u32> = vec![std::process::id()];
     let started = app.state::<App>().sessions.pids().into_iter().filter(|(slug, _)| sessions.contains(slug)).map(|(_, pid)| pid);
@@ -477,7 +476,7 @@ pub fn users(app: &AppHandle, k: &Known) -> Users {
 
 /// Programs with an open file or their folder on the disk mounted there.
 pub fn programs_on(mount: &Path) -> Vec<(u32, String)> {
-    let out = crate::within::output(Command::new("lsof").args(["-w", "-F", "pc", "+f", "--"]).arg(mount), Duration::from_secs(20));
+    let out = crate::within::output(crate::background::command("lsof").args(["-w", "-F", "pc", "+f", "--"]).arg(mount), Duration::from_secs(20));
     parse_lsof(&out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default())
 }
 

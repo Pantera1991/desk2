@@ -209,7 +209,7 @@ pub fn told(kind: Kind, waited: Duration, reason: Option<Reason>) -> String {
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::process::{Child, Command, Stdio};
+    use std::process::{Child, Stdio};
 
     struct Bench {
         _dir: tempfile::TempDir,
@@ -230,7 +230,7 @@ mod tests {
     }
 
     fn run(bench: &Bench, command: &str, wait: &str) -> Child {
-        let mut child = Command::new(&bench.script).env("DESK_QUEUE_WAIT", wait).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = crate::background::command(&bench.script).env("DESK_QUEUE_WAIT", wait).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let payload = json!({ "tool_name": "Bash", "tool_input": { "command": command } }).to_string();
         // A hook that has nothing to ask may be gone already.
         let _ = child.stdin.take().unwrap().write_all(payload.as_bytes());

@@ -2522,7 +2522,7 @@ pub(crate) fn restrict_windows_acl(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let who = std::process::Command::new("whoami")
+    let who = crate::background::command("whoami")
         .args(["/user", "/fo", "csv", "/nh"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -2544,7 +2544,7 @@ pub(crate) fn restrict_windows_acl(path: &Path) -> Result<(), String> {
         })
         .ok_or_else(|| "could not determine current Windows user SID".to_string())?;
     let grant = format!("*{sid}:(F)");
-    let status = std::process::Command::new("icacls")
+    let status = crate::background::command("icacls")
         .arg(path)
         .args(["/inheritance:r", "/grant:r", &grant])
         .creation_flags(CREATE_NO_WINDOW)
@@ -2727,7 +2727,7 @@ impl Cloudflared {
         if matches!(self.status(Some(bin)), TunnelStatus::Running { .. }) {
             return Ok(());
         }
-        let child = std::process::Command::new(bin)
+        let child = crate::background::command(bin)
             .args(["tunnel", "run", tunnel])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

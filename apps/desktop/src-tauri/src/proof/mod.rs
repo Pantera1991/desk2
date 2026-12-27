@@ -21,7 +21,6 @@ use runner::{CheckStatus, DEFAULT_TIMEOUT_SECS, NotRunReason, canonical_key, exe
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1625,7 +1624,7 @@ fn snapshot_all(worktrees: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String, Code
 /// Lists all existing git worktree root directories belonging to the same repository as `dir`.
 fn repo_worktrees(dir: &Path) -> Vec<PathBuf> {
     let run_list = |args: &[&str]| {
-        let mut cmd = Command::new("git");
+        let mut cmd = crate::background::command("git");
         cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
             .arg(dir)
             .args(args)
@@ -2006,7 +2005,6 @@ pub fn proof_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
     use std::sync::atomic::AtomicUsize;
 
     struct FakeHost {
@@ -2053,7 +2051,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let st = Command::new("git")
+        let st = crate::background::command("git")
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"])
