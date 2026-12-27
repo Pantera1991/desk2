@@ -2054,7 +2054,7 @@ pub fn native_browser_state() -> NativeBrowserSnapshot {
     snapshot_locked(&lock())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_open_tab(
     app: AppHandle,
     session_id: Option<String>,
@@ -2112,7 +2112,7 @@ pub fn native_browser_close_tab(
     Ok(native_browser_state())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_select_session(
     app: AppHandle,
     session_id: String,
@@ -2141,7 +2141,7 @@ pub fn native_browser_select_session(
     Ok(emit_snapshot(&app))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn native_browser_navigate(
     app: AppHandle,
     tab_id: String,

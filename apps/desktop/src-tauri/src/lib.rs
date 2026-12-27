@@ -2117,7 +2117,7 @@ fn unlock_desk(
 }
 
 /// Show a link in the side panel; returns what the address bar shows.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_preview(handle: AppHandle, url: String) -> Result<String, String> {
     preview::open(&handle, &url)
 }
@@ -3005,7 +3005,7 @@ fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, 
         _ => Err("Invalid file action".into()),
     }
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
     unlocked(&lock)?;
     file_panel_preview::open(&window, Path::new(&path), &file)
@@ -3084,7 +3084,7 @@ fn open_folder_in_editor(path: String) -> Result<(), String> {
     context_open::open_folder_in_editor(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_session_window(handle: AppHandle, kind: String, id: String) -> Result<(), String> {
     context_open::open_session_window(&handle, &kind, &id)
 }
@@ -3094,7 +3094,7 @@ fn open_file(path: String, file: String) -> Result<(), String> {
     project::open_in_editor(Path::new(&path), &file)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn preview_file(
     handle: AppHandle,
     path: String,
@@ -6447,5 +6447,20 @@ mod automations_lock_tests {
             (Agent::Opencode, "opencode".into(), "opencode")
         );
         assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
+    }
+}
+
+/// WebView2 deadlocks if the IPC callback waits for a new view on the UI thread.
+#[test]
+fn webview_creation_dispatches_off_the_ipc_thread() {
+    for (source, commands) in [
+        (include_str!("lib.rs"), "open_preview preview_file file_panel_preview open_session_window"),
+        (include_str!("native_browser.rs"), "native_browser_open_tab native_browser_select_session native_browser_navigate"),
+    ] {
+        for name in commands.split_whitespace() {
+            let (before, _) = source.split_once(&format!("fn {name}(")).unwrap();
+            let attr = before.trim_end().trim_end_matches("pub").trim_end();
+            assert!(attr.ends_with("#[tauri::command(async)]"), "{name}");
+        }
     }
 }
