@@ -647,10 +647,11 @@ describe('conversation', () => {
 
   it('reads the output of a command and a picture from the computer, when this Desk can send one', async () => {
     let can: string[] | undefined = ['picture'];
-    const { get, actions, settle, pass } = await shell({
+    const { get, composer, actions, settle, pass } = await shell({
       on: {
         chat: () => ({ type: 'done', data: { ...chatOf(), rev: String(can), can } }),
         step: () => ({ type: 'done', data: { text: 'ok', cut: false } }),
+        savePicture: () => ({ type: 'done', data: { path: 'pictures/a.png' } }),
         picture: (a) => (a.path === '/a b.png' ? { type: 'done', data: { data: a.offset ? 'BB' : 'AA', next: a.offset ? null : 2, size: 4 } } : { type: 'error', code: 'bad_request', message: 'no' }),
       },
     });
@@ -662,6 +663,11 @@ describe('conversation', () => {
     expect(await load.picture('file:///a%20b.png')).toBe('AABB');
     expect(actions('picture').map((a) => [a.width, a.offset])).toEqual([[1082, 0], [1082, 2]]);
     await expect(load.picture('x.png')).rejects.toThrow('newer Desk');
+    expect(await load.save('p1')).toBe('pictures/a.png');
+    expect(actions('savePicture')).toEqual([{ kind: 'savePicture', slug, id: 'p1' }]);
+    composer().onDraft('Half a message');
+    get('ChatScreen').onAnother('Kite');
+    expect(composer().draft).toBe('Half a message\nMake another picture instead of "Kite".');
     can = undefined;
     await pass(4000);
     expect(get('ChatScreen').load.picture).toBeUndefined();

@@ -456,13 +456,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   /** What a conversation reads after a tap. Its errors go to the screen as they are, so they are put into words here. */
   const loads = useMemo(() => {
     const said = (e: unknown): never => { throw new Error(explain(e)); };
-    return (of: string, sends: boolean): OnDemand => ({
+    return (of: string, sends: boolean, project: boolean): OnDemand => ({
       output: (turn, id) => act<PhoneOutput>({ kind: 'step', slug: of, turn, id }).catch(said),
       picture: sends ? (path) => {
         // Sharp also when it is brought closer, but no larger than what a phone shows at once.
         const width = Math.min(2000, Math.round(Dimensions.get('window').width * PixelRatio.get()));
         return pictureOf((offset) => act({ kind: 'picture', slug: of, path: pathOf(path), width, offset })).catch(said);
       } : undefined,
+      save: sends && project ? (id) => act<{ path: string }>({ kind: 'savePicture', slug: of, id }).then((done) => done.path, said) : undefined,
       share: sharePicture,
     });
   }, [act, explain]);
@@ -1091,7 +1092,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         } : undefined}
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
-        load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false)}
+        load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}
+        onAnother={(name) => setDraft(at1.slug, (old) => [old.trimEnd(), w.conv.askAnother(name)].filter(Boolean).join('\n'))}
         onStarter={(text) => setDraft(at1.slug, () => text)} onCopy={copy} onQuote={(text) => setQuote(at1.slug, quoteOf(text))}
         // The computer cannot stop Dot.
         onStop={kind === 'dot' ? undefined : () => { void attempt(() => act({ kind: 'interrupt', slug: at1.slug }), w.stopped).then(askChat); }}

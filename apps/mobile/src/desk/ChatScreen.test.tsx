@@ -188,6 +188,51 @@ describe('the conversation', () => {
     expect(chat({ turns }, { load: load({ picture: undefined }) }).press(`Shot, ${w.conv.pictureThere}`).disabled).toBe(true);
   });
 
+  const drawn = (more: object = {}) => [turn({ blocks: [{ kind: 'picture', state: 'made', shape: '4:3', id: 'p1', name: 'Red kite', from: 'Antigravity', left: 4, ...more }] })];
+
+  it('shows a picture that the agent had made at once, opens it, saves it and asks for another', async () => {
+    const save = vi.fn(async () => 'pictures/red-kite.png');
+    const from = load({ save });
+    const onAnother = vi.fn();
+    const { press, all, texts, labels } = chat({ turns: drawn() }, { load: from, onAnother });
+    labels();
+    await flush();
+    expect(from.picture).toHaveBeenCalledExactlyOnceWith('artifact:p1');
+    expect(all('Image')[0].props.source).toEqual({ uri: 'data:image/jpeg;base64,AAAA' });
+    expect(texts()).toEqual(expect.arrayContaining(['Red kite', 'From your Antigravity limit']));
+    press('Red kite').onPress();
+    expect(all('WebView')).toHaveLength(1);
+    press(w.close).onPress();
+    press(w.conv.anotherPicture).onPress();
+    expect(onAnother).toHaveBeenCalledWith('Red kite');
+    press(w.conv.savePicture).onPress();
+    await flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(texts()).toContain('Saved: pictures/red-kite.png');
+    expect(labels()).not.toContain(w.conv.savePicture);
+  });
+
+  it('keeps the place of a picture while it is drawn, and says why there is none', async () => {
+    const drawing = chat({ turns: [turn({ ended: 0, blocks: [{ kind: 'picture', state: 'drawing', shape: '1:1' }] })], busy: true }, { load: load() });
+    expect(drawing.texts().filter((t) => t === w.conv.drawing)).toHaveLength(2);
+    expect(drawing.all('View').some((v) => [v.props.style].flat().some((s) => s?.aspectRatio === 1))).toBe(true);
+    expect(chat({ turns: [turn({ blocks: [{ kind: 'picture', state: 'failed', shape: '1:1', text: 'The limit has ended.' }] })] }).texts()).toContain('The limit has ended.');
+    // Outside a project there is nowhere to save it, and a full conversation gets no more.
+    const full = chat({ turns: drawn({ left: 0 }) }, { load: load(), onAnother: vi.fn() });
+    expect(full.labels()).not.toContain(w.conv.savePicture);
+    expect(full.press(w.conv.anotherPicture).disabled).toBe(true);
+    expect(full.texts()).toContain(w.conv.noMorePictures);
+    let tries = 0;
+    const lost = chat({ turns: drawn() }, { load: load({ picture: async () => { tries += 1; throw new Error('No connection'); } }) });
+    lost.labels();
+    await flush();
+    lost.press('Red kite, No connection').onPress();
+    lost.labels();
+    await flush();
+    expect(tries).toBe(2);
+    expect(chat({ turns: drawn() }).texts()).toContain(w.conv.pictureThere);
+  });
+
   it('shows the time of a message after a tap, with its quote apart', () => {
     const { press, texts } = chat({ turns: [turn({ user: '> Done.\n\nWhy?' })] });
     expect(texts()).toEqual(expect.arrayContaining(['Done.', 'Why?']));
