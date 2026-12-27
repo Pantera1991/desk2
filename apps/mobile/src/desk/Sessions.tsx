@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { PhoneHelper } from '@desk2/protocol';
+import type { FrontStoreState, PhoneHelper } from '@desk2/protocol';
 import { useTheme } from '../theme';
+import { FrontSummaryEntry } from './FrontScreens';
 import { metaOf, type Place, type TreeRow } from './logic';
 import type { News } from './inboxLogic';
 import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top } from './ui';
@@ -19,6 +20,9 @@ export interface TreeProps {
   onComputer: () => void; onOpen: (slug: string) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onProject: (place: Place) => void;
+  /** Optional front state per project path (absent on older Desk). */
+  frontByProject?: Record<string, FrontStoreState>;
+  onOpenFront?: (place: Place) => void;
 }
 
 /** A sub-agent inside a session: only to be seen, it has no conversation of its own. */
@@ -102,6 +106,13 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
               ))}
             </View>
           ))}
+          {p.frontByProject?.[place.path] && p.onOpenFront ? (
+            <FrontSummaryEntry
+              state={p.frontByProject[place.path]}
+              locale={p.locale}
+              onPress={() => p.onOpenFront?.(place)}
+            />
+          ) : null}
         </View>
       ) : null}
     </View>
