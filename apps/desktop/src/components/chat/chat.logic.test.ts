@@ -330,6 +330,35 @@ describe("the \"/\" list", () => {
     expect(c.actions.send).not.toHaveBeenCalled();
   });
 
+  it("keeps Escape inside + when WebKit leaves focus on the fullscreen session", () => {
+    const c = composer();
+    const session = document.body.appendChild(document.createElement("div"));
+    session.tabIndex = 0;
+    const chat = session.appendChild(document.createElement("div"));
+    chat.className = "chat-appearance";
+    const field = chat.appendChild(document.createElement("textarea"));
+    const plus = chat.appendChild(document.createElement("button"));
+    const { fieldRef, plusMenu } = c.logic.renderVals() as unknown as {
+      fieldRef: (el: HTMLTextAreaElement | null) => void; plusMenu: (e: MouseEvent) => void;
+    };
+    fieldRef(field);
+    c.logic.componentDidMount();
+    const exitFull = vi.fn();
+    session.addEventListener("keydown", exitFull);
+    try {
+      session.focus();
+      plus.addEventListener("click", plusMenu);
+      plus.click();
+      expect(c.logic.state.menu).toBe("plus");
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(c.logic.state.menu).toBe("");
+      expect(exitFull).not.toHaveBeenCalled();
+    } finally {
+      c.logic.componentWillUnmount();
+      session.remove();
+    }
+  });
+
   it("closes on Escape, which goes no further while a list is open", () => {
     const c = composer();
     c.logic.componentDidMount();

@@ -1483,7 +1483,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         this.setState({ dropping: false });
         this.read(Array.from(e.dataTransfer!.files), "drop");
       },
-      showPlus: s.menu === "plus", plusMenu: menu("plus"),
+      showPlus: s.menu === "plus",
+      plusMenu: (e: MouseEvent) => {
+        // WebKit can leave focus on the session behind the clicked button.
+        // Keep Escape in this pane even when its composer was not focused.
+        (e.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+        menu("plus")();
+      },
       files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({
