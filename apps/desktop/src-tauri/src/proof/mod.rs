@@ -13,14 +13,15 @@ pub mod test_audit;
 
 use config::{
     ConfigStore, ConfirmedCheck, ScriptChange, applicable_checks, detect_script_changes,
-    expand_command_clauses, git_toplevel, resolve_run_dir,
+    expand_command_clauses, git_toplevel, resolve_run_dir, same_check,
 };
 use discover::{DiscoveredCheck, discover_checks};
 use fingerprint::{CodeState, snapshot};
 use runner::{CheckStatus, DEFAULT_TIMEOUT_SECS, NotRunReason, canonical_key, execute};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,7 +30,9 @@ use test_audit::{TestAudit, audit_tests};
 
 pub const EVENT: &str = "proof://changed";
 const MAX_STORED_RUNS: usize = 200;
+const MAX_STORED_TARGETS: usize = 200;
 const SLOT_WAIT_POLL: Duration = Duration::from_millis(120);
+const WORKTREE_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Owner setting in Options → Agents controlling when Desk runs confirmed checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +134,17 @@ impl ProofRun {
             }
             return "passed";
         }
+        if self
+            .checks
+            .iter()
+            .any(|c| c.not_run_reason == Some(NotRunReason::NoTests))
+            && self.checks.iter().all(|c| {
+                c.status == CheckStatus::Passed
+                    || c.not_run_reason == Some(NotRunReason::NoTests)
+            })
+        {
+            return "noTests";
+        }
         "notRun"
     }
 }
@@ -141,6 +155,9 @@ impl ProofRun {
 pub struct ProofView {
     pub project_root: String,
     pub cwd: String,
+    /// Branch or folder name when the proof comes from another worktree than the requested folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place_label: Option<String>,
     pub code_state: CodeState,
     pub discovered: Vec<DiscoveredCheck>,
     pub confirmed: Vec<ConfirmedCheck>,
@@ -150,7 +167,7 @@ pub struct ProofView {
     pub script_changes: BTreeMap<String, ScriptChange>,
     pub run: Option<ProofRun>,
     pub stale: bool,
-    /// "passed" | "passedWithWarning" | "failed" | "running" | "aborted" | "stale" | "notRun"
+    /// "passed" | "passedWithWarning" | "failed" | "noTests" | "running" | "aborted" | "stale" | "notRun"
     pub overall: &'static str,
     /// Informational audit of existing tests modified, removed, or disabled in git diff. Never blocks `overall`.
     pub test_audit: TestAudit,
@@ -160,6 +177,16 @@ pub struct ProofView {
 #[serde(default)]
 struct RunsStore {
     runs: Vec<ProofRun>,
+    /// Latest worktree path checked for a session slug (used when a session works in another worktree).
+    session_targets: HashMap<String, String>,
+}
+
+/// Live Desk session metadata used for worktree attribution and parent/child relationships.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionEntry {
+    pub slug: String,
+    pub cwd: PathBuf,
+    pub parent: Option<String>,
 }
 
 /// Abstraction over "Smooth work" heavy test slots + window notification, so unit tests run without Tauri.
@@ -167,6 +194,10 @@ pub trait Host: Send + Sync + 'static {
     fn try_take_slot(&self, id: &str, owner: &str) -> Result<(), crate::heavy::Reason>;
     fn release_slot(&self, id: &str);
     fn changed(&self, cwd: &str);
+    /// Live Desk sessions for worktree attribution and Manager/sub-session deduplication.
+    fn sessions(&self) -> Vec<SessionEntry> {
+        Vec::new()
+    }
 }
 
 struct TauriHost {
@@ -191,6 +222,25 @@ impl Host for TauriHost {
     fn changed(&self, cwd: &str) {
         let _ = self.app.emit_to("main", EVENT, cwd);
     }
+
+    fn sessions(&self) -> Vec<SessionEntry> {
+        let (Some(app_state), Some(chats)) = (
+            self.app.try_state::<crate::App>(),
+            self.app.try_state::<crate::chat::Chats>(),
+        ) else {
+            return Vec::new();
+        };
+        app_state
+            .tiles(&chats)
+            .into_iter()
+            .filter(|t| !t.info.path.is_empty())
+            .map(|t| SessionEntry {
+                slug: t.info.slug,
+                cwd: PathBuf::from(t.info.path),
+                parent: t.parent,
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -199,14 +249,31 @@ struct TurnBaseline {
     head: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct TurnState {
+    cwd_key: String,
+    project_root: String,
+    cwd_baseline: TurnBaseline,
+    /// Baselines of peer worktrees in the same repository at turn start.
+    peer_baselines: HashMap<String, TurnBaseline>,
+    /// Peer worktree keys explicitly touched by this session's edit/write/worktree tools during the turn.
+    touched_worktrees: Vec<String>,
+    /// True when an unrelated session had an overlapping active turn in the same `project_root`.
+    had_concurrent_unrelated_turn: bool,
+}
+
 struct Inner {
     mode: ProofMode,
     config: ConfigStore,
     runs: Vec<ProofRun>,
     /// Active cancel tokens keyed by canonical cwd.
     active: HashMap<String, Arc<AtomicBool>>,
-    /// Code baseline at the start of an active agent turn, keyed by `(session_slug, cwd_key)`.
-    turns: HashMap<(String, String), TurnBaseline>,
+    /// Active agent turn state, keyed by canonical session slug.
+    turns: HashMap<String, TurnState>,
+    /// Effective worktree path last verified for a session slug (when work happens outside session cwd).
+    session_targets: HashMap<String, String>,
+    /// Last observed baseline per `(session_slug, cwd_key)` for stateless terminal turn hooks (e.g. Codex).
+    last_seen: HashMap<(String, String), TurnBaseline>,
 }
 
 pub struct ProofEngine {
@@ -255,11 +322,12 @@ impl ProofEngine {
         let config_path = support_dir.join("proof-config.json");
         let runs_path = support_dir.join("proof-runs.json");
         let config = ConfigStore::load(&config_path);
-        let mut runs: Vec<ProofRun> = std::fs::read(&runs_path)
+        let stored: RunsStore = std::fs::read(&runs_path)
             .ok()
             .and_then(|b| serde_json::from_slice::<RunsStore>(&b).ok())
-            .map(|s| s.runs)
             .unwrap_or_default();
+        let mut runs = stored.runs;
+        let session_targets = stored.session_targets;
         // Any run that was mid-flight when Desk exited is marked aborted so it never hangs forever.
         for run in &mut runs {
             for check in &mut run.checks {
@@ -285,6 +353,8 @@ impl ProofEngine {
                 runs,
                 active: HashMap::new(),
                 turns: HashMap::new(),
+                session_targets,
+                last_seen: HashMap::new(),
             }),
         }
     }
@@ -298,10 +368,31 @@ impl ProofEngine {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).mode
     }
 
-    fn save_runs(&self, runs: &[ProofRun]) {
-        let store = RunsStore { runs: runs.to_vec() };
+    fn save_store(&self, g: &Inner) {
+        let store = RunsStore {
+            runs: g.runs.clone(),
+            session_targets: g.session_targets.clone(),
+        };
         if let Ok(bytes) = serde_json::to_vec(&store) {
             let _ = crate::accounts::write_atomic(&self.runs_path, &bytes);
+        }
+    }
+
+    fn set_session_target(&self, g: &mut Inner, session_slug: &str, target_key: String) {
+        let slug = crate::front::canonical_session_slug(session_slug);
+        if slug.is_empty() {
+            return;
+        }
+        g.session_targets.insert(slug, target_key);
+        if g.session_targets.len() > MAX_STORED_TARGETS {
+            g.session_targets.retain(|_, p| Path::new(p).is_dir());
+            while g.session_targets.len() > MAX_STORED_TARGETS {
+                if let Some(key) = g.session_targets.keys().next().cloned() {
+                    g.session_targets.remove(&key);
+                } else {
+                    break;
+                }
+            }
         }
     }
 
@@ -312,36 +403,79 @@ impl ProofEngine {
 
     /// Read-only view of verification checks, script changes, proposed commands, and latest run for `cwd`.
     pub fn view(&self, cwd: &Path, base_ref: Option<&str>) -> ProofView {
-        let cwd_key = canonical_key(cwd);
-        let project_root = Self::project_root_key(cwd);
-        let code_state = snapshot(cwd);
-        let discovered = discover_checks(cwd);
+        self.view_for_session(cwd, base_ref, None)
+    }
 
-        let (all_confirmed, proposed, latest_run) = {
+    /// Read-only view for `cwd`, following a session's last verified worktree when its work happened
+    /// in another worktree of the same repository.
+    pub fn view_for_session(
+        &self,
+        cwd: &Path,
+        base_ref: Option<&str>,
+        session: Option<&str>,
+    ) -> ProofView {
+        let requested_key = canonical_key(cwd);
+        let requested_root = Self::project_root_key(cwd);
+        let effective_cwd = session
+            .map(crate::front::canonical_session_slug)
+            .filter(|s| !s.is_empty())
+            .and_then(|slug| {
+                let target = self
+                    .inner
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .session_targets
+                    .get(&slug)
+                    .cloned()?;
+                let p = PathBuf::from(&target);
+                (p.is_dir() && Self::project_root_key(&p) == requested_root).then_some(p)
+            })
+            .unwrap_or_else(|| cwd.to_path_buf());
+
+        let cwd_key = canonical_key(&effective_cwd);
+        let project_root = Self::project_root_key(&effective_cwd);
+        let code_state = snapshot(&effective_cwd);
+        let discovered = discover_checks(&effective_cwd);
+
+        let (all_confirmed, proposed) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let confirmed = g.config.confirmed_for(&project_root);
-            let proposed = g.config.proposed_for(&project_root, cwd, base_ref, &discovered);
-            // Prefer exact match for current fingerprint, otherwise newest run for this cwd.
-            let run = g
-                .runs
-                .iter()
-                .rev()
-                .find(|r| r.cwd == cwd_key && r.code_state.fingerprint == code_state.fingerprint)
-                .or_else(|| g.runs.iter().rev().find(|r| r.cwd == cwd_key))
-                .cloned();
-            (confirmed, proposed, run)
+            let proposed = g
+                .config
+                .proposed_for(&project_root, &effective_cwd, base_ref, &discovered);
+            (confirmed, proposed)
         };
 
         let needs_confirmation = all_confirmed.is_empty() && !discovered.is_empty();
         let confirmed = if all_confirmed.is_empty() {
             all_confirmed
         } else {
-            applicable_checks(&all_confirmed, &discovered, cwd, base_ref)
+            applicable_checks(&all_confirmed, &discovered, &effective_cwd, base_ref)
+        };
+
+        let latest_run = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            // 1. Exact match in effective cwd for current fingerprint.
+            // 2. Exact match in another worktree of the same repo for identical fingerprint (e.g. sub-session ran it).
+            // 3. Newest (possibly stale) run in effective cwd.
+            g.runs
+                .iter()
+                .rev()
+                .find(|r| r.cwd == cwd_key && r.code_state.fingerprint == code_state.fingerprint)
+                .or_else(|| {
+                    g.runs.iter().rev().find(|r| {
+                        r.project_root == project_root
+                            && r.code_state.fingerprint == code_state.fingerprint
+                            && reusable_cross_worktree_run(r, &confirmed)
+                    })
+                })
+                .or_else(|| g.runs.iter().rev().find(|r| r.cwd == cwd_key))
+                .cloned()
         };
 
         let mut script_changes = BTreeMap::new();
         for check in &confirmed {
-            if let Some(change) = detect_script_changes(check, cwd, base_ref) {
+            if let Some(change) = detect_script_changes(check, &effective_cwd, base_ref) {
                 script_changes.insert(check.id.clone(), change);
             }
         }
@@ -359,11 +493,19 @@ impl ProofEngine {
             }
             None => "notRun",
         };
-        let test_audit = audit_tests(cwd, base_ref);
+        let test_audit = audit_tests(&effective_cwd, base_ref);
+        let place_label = if cwd_key != requested_key {
+            place_label_for(&effective_cwd)
+        } else if let Some(run) = latest_run.as_ref().filter(|r| r.cwd != requested_key) {
+            place_label_for(Path::new(&run.cwd))
+        } else {
+            None
+        };
 
         ProofView {
             project_root,
             cwd: cwd_key,
+            place_label,
             code_state,
             discovered,
             confirmed,
@@ -397,7 +539,7 @@ impl ProofEngine {
     /// script or config changed in this work still carries `script_change` and results in
     /// `"passedWithWarning"` rather than plain green.
     pub fn run(self: &Arc<Self>, cwd: &Path, base_ref: Option<&str>, force: bool) -> Result<ProofView, String> {
-        self.run_with_trigger(cwd, base_ref, force, true)
+        self.run_with_trigger(cwd, base_ref, force, true, None)
     }
 
     /// Automatic verification run triggered by Desk after an agent turn that changed files.
@@ -407,25 +549,76 @@ impl ProofEngine {
     /// - `Auto` (default): runs all confirmed checks, tagging modified-script checks with `script_change`
     ///   so the result is `"passedWithWarning"` (never plain green).
     pub fn run_auto(self: &Arc<Self>, cwd: &Path, base_ref: Option<&str>) -> Result<ProofView, String> {
-        if self.mode() == ProofMode::Manual {
-            return Ok(self.view(cwd, base_ref));
-        }
-        self.run_with_trigger(cwd, base_ref, false, false)
+        self.run_auto_for_session(cwd, base_ref, None)
     }
 
-    /// Records the code state at the start of an agent turn and cancels any stale in-flight proof run in `cwd`.
+    fn run_auto_for_session(
+        self: &Arc<Self>,
+        cwd: &Path,
+        base_ref: Option<&str>,
+        session_slug: Option<&str>,
+    ) -> Result<ProofView, String> {
+        if self.mode() == ProofMode::Manual {
+            return Ok(self.view_for_session(cwd, base_ref, session_slug));
+        }
+        self.run_with_trigger(cwd, base_ref, false, false, session_slug)
+    }
+
+    /// Records the code state at the start of an agent turn (both `cwd` and peer worktrees of the
+    /// same repository) and cancels any stale in-flight proof run in `cwd`.
     pub fn on_turn_start(&self, cwd: &Path, session_slug: &str) {
+        let slug = crate::front::canonical_session_slug(session_slug);
+        if slug.is_empty() {
+            return;
+        }
         let cwd_canon = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let cwd_key = cwd_canon.display().to_string();
+        let project_root = Self::project_root_key(&cwd_canon);
         let cancelled = self.cancel(&cwd_canon);
         let state = snapshot(&cwd_canon);
+        let cwd_baseline = TurnBaseline {
+            fingerprint: state.fingerprint,
+            head: state.head,
+        };
+        let mut peer_baselines = HashMap::new();
+        for wt in repo_worktrees(&cwd_canon) {
+            let wt_key = canonical_key(&wt);
+            if wt_key == cwd_key {
+                continue;
+            }
+            let st = snapshot(&wt);
+            peer_baselines.insert(
+                wt_key,
+                TurnBaseline {
+                    fingerprint: st.fingerprint,
+                    head: st.head,
+                },
+            );
+        }
+        let sessions = self.host.sessions();
         {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut had_concurrent_unrelated_turn = false;
+            for (other_slug, other_turn) in &mut g.turns {
+                if other_slug != &slug
+                    && other_turn.project_root == project_root
+                    && !is_related(&sessions, &slug, other_slug)
+                {
+                    other_turn.had_concurrent_unrelated_turn = true;
+                    had_concurrent_unrelated_turn = true;
+                }
+            }
+            g.last_seen
+                .insert((slug.clone(), cwd_key.clone()), cwd_baseline.clone());
             g.turns.insert(
-                (session_slug.to_string(), cwd_key.clone()),
-                TurnBaseline {
-                    fingerprint: state.fingerprint,
-                    head: state.head,
+                slug,
+                TurnState {
+                    cwd_key: cwd_key.clone(),
+                    project_root,
+                    cwd_baseline,
+                    peer_baselines,
+                    touched_worktrees: Vec::new(),
+                    had_concurrent_unrelated_turn,
                 },
             );
         }
@@ -434,8 +627,76 @@ impl ProofEngine {
         }
     }
 
+    /// Records that `session_slug` explicitly wrote/edited a file or created a worktree at `path`
+    /// during its active turn. Ignored if outside the turn's repository.
+    pub fn on_turn_touch(&self, session_slug: &str, session_cwd: &Path, path: &Path) {
+        let slug = crate::front::canonical_session_slug(session_slug);
+        if slug.is_empty() || path.as_os_str().is_empty() {
+            return;
+        }
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            session_cwd.join(path)
+        };
+        let Some(existing_dir) = nearest_existing_dir(&resolved) else {
+            return;
+        };
+        let wt_dir = git_toplevel(&existing_dir).unwrap_or(existing_dir);
+        let wt_key = canonical_key(&wt_dir);
+        let wt_root = Self::project_root_key(&wt_dir);
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(turn) = g.turns.get_mut(&slug)
+            && turn.project_root == wt_root
+            && wt_key != turn.cwd_key
+        {
+            turn.touched_worktrees.retain(|k| k != &wt_key);
+            turn.touched_worktrees.push(wt_key);
+        }
+    }
+
+    /// Scans a shell command run during `session_slug`'s active turn for references to peer
+    /// worktrees of the same repository so edits made via shell in another worktree are attributed
+    /// cleanly (still gated at turn end by actual fingerprint changes and unrelated-session exclusion).
+    pub fn on_turn_command(&self, session_slug: &str, session_cwd: &Path, command: &str) {
+        let slug = crate::front::canonical_session_slug(session_slug);
+        if slug.is_empty() || command.trim().is_empty() {
+            return;
+        }
+        let cwd_key = canonical_key(session_cwd);
+        let peers = repo_worktrees(session_cwd);
+        if peers.len() <= 1 {
+            return;
+        }
+        let cmd_norm = command.replace('\\', "/");
+        let mut matched: Vec<PathBuf> = Vec::new();
+        for wt in peers {
+            let wt_key = canonical_key(&wt);
+            if wt_key == cwd_key {
+                continue;
+            }
+            let wt_plain = crate::discovery::strip_verbatim_on_windows(wt.clone())
+                .to_string_lossy()
+                .replace('\\', "/");
+            let wt_key_norm = wt_key.replace('\\', "/");
+            if (!wt_plain.is_empty() && cmd_norm.contains(&wt_plain))
+                || (!wt_key_norm.is_empty() && cmd_norm.contains(&wt_key_norm))
+            {
+                matched.push(wt);
+            }
+        }
+        for wt in matched {
+            self.on_turn_touch(&slug, session_cwd, &wt);
+        }
+    }
+
     /// Called from core when an agent turn ends (chat, subsession, or terminal).
-    /// Runs confirmed checks automatically only when files actually changed during the turn.
+    /// Runs confirmed checks automatically ONLY where files actually changed during this turn:
+    /// - If `cwd` changed -> checks `cwd`.
+    /// - If `cwd` did NOT change -> never runs checks in `cwd`; follows an unambiguously
+    ///   attributed changed peer worktree of the same repository (never claiming an unrelated
+    ///   session's worktree or guessing during concurrent unrelated turns).
+    /// - If no turn baseline was captured -> never infers changes from pre-existing `dirty` state.
     pub fn on_turn_end(
         self: &Arc<Self>,
         cwd: &Path,
@@ -443,25 +704,222 @@ impl ProofEngine {
         interrupted: bool,
         errored: bool,
     ) {
+        let slug = crate::front::canonical_session_slug(session_slug);
         let cwd_canon = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let cwd_key = cwd_canon.display().to_string();
-        let baseline = {
+        let turn = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            g.turns.remove(&(session_slug.to_string(), cwd_key))
+            g.turns.remove(&slug)
         };
         if interrupted || errored || self.mode() == ProofMode::Manual {
             return;
         }
-        let now = snapshot(&cwd_canon);
-        let files_changed = match &baseline {
-            Some(b) => now.fingerprint != b.fingerprint,
-            None => now.dirty,
+        let Some(turn) = turn else {
+            // Without a start baseline we cannot know whether pre-existing dirty files belong to
+            // this turn; never run checks blindly on an untouched dirty folder.
+            return;
         };
-        if !files_changed {
+
+        let now_cwd = snapshot(&cwd_canon);
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.last_seen.insert(
+                (slug.clone(), cwd_key.clone()),
+                TurnBaseline {
+                    fingerprint: now_cwd.fingerprint.clone(),
+                    head: now_cwd.head.clone(),
+                },
+            );
+        }
+
+        if now_cwd.fingerprint != turn.cwd_baseline.fingerprint {
+            {
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                self.set_session_target(&mut g, &slug, cwd_key.clone());
+                self.save_store(&g);
+            }
+            let _ = self.run_auto_for_session(&cwd_canon, turn.cwd_baseline.head.as_deref(), Some(&slug));
             return;
         }
-        let base_head = baseline.and_then(|b| b.head);
-        let _ = self.run_auto(&cwd_canon, base_head.as_deref());
+
+        // `cwd` did NOT change during this turn — never run checks in `cwd`.
+        // Look for an unambiguously attributed changed peer worktree in the same repository.
+        let sessions = self.host.sessions();
+        let mut child_cwds: HashSet<String> = HashSet::new();
+        let mut unrelated_cwds: HashSet<String> = HashSet::new();
+        for s in &sessions {
+            let s_slug = crate::front::canonical_session_slug(&s.slug);
+            let s_key = canonical_key(&s.cwd);
+            if s_key == cwd_key {
+                continue;
+            }
+            if is_descendant(&sessions, &s_slug, &slug) {
+                child_cwds.insert(s_key);
+            } else if !is_related(&sessions, &s_slug, &slug) {
+                unrelated_cwds.insert(s_key);
+            }
+        }
+        // Also exclude peer worktrees where another unrelated session currently has an active turn.
+        {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            for (other_slug, other_turn) in &g.turns {
+                if other_slug != &slug
+                    && other_turn.cwd_key != cwd_key
+                    && !is_related(&sessions, other_slug, &slug)
+                {
+                    unrelated_cwds.insert(other_turn.cwd_key.clone());
+                }
+            }
+        }
+
+        let mut touched_candidates: Vec<(usize, PathBuf, String, Option<String>)> = Vec::new();
+        let mut child_candidates: Vec<(PathBuf, String, Option<String>)> = Vec::new();
+        let mut unowned_candidates: Vec<(PathBuf, String, Option<String>)> = Vec::new();
+
+        for wt in repo_worktrees(&cwd_canon) {
+            let wt_key = canonical_key(&wt);
+            if wt_key == cwd_key || unrelated_cwds.contains(&wt_key) {
+                continue;
+            }
+            let now_wt = snapshot(&wt);
+            let (changed, base_head) = match turn.peer_baselines.get(&wt_key) {
+                Some(b) => (now_wt.fingerprint != b.fingerprint, b.head.clone()),
+                None => (
+                    now_wt.dirty
+                        || now_wt.head != turn.cwd_baseline.head
+                        || turn.touched_worktrees.iter().any(|k| k == &wt_key)
+                        || child_cwds.contains(&wt_key),
+                    turn.cwd_baseline.head.clone(),
+                ),
+            };
+            if !changed {
+                continue;
+            }
+            if let Some(pos) = turn.touched_worktrees.iter().rposition(|k| k == &wt_key) {
+                touched_candidates.push((pos, wt, wt_key, base_head));
+            } else if child_cwds.contains(&wt_key) {
+                child_candidates.push((wt, wt_key, base_head));
+            } else if !turn.had_concurrent_unrelated_turn {
+                unowned_candidates.push((wt, wt_key, base_head));
+            }
+        }
+
+        let chosen: Option<(PathBuf, String, Option<String>)> = if let Some((_, wt, key, base)) =
+            touched_candidates.into_iter().max_by_key(|(pos, _, _, _)| *pos)
+        {
+            Some((wt, key, base))
+        } else if child_candidates.len() == 1 {
+            child_candidates.into_iter().next()
+        } else if !child_candidates.is_empty() {
+            // Multiple child worktrees changed during this Manager turn: prefer one with an
+            // existing run (especially failed) or the most recently started run.
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            child_candidates
+                .into_iter()
+                .max_by_key(|(_, key, _)| {
+                    g.runs
+                        .iter()
+                        .rev()
+                        .find(|r| r.cwd == *key)
+                        .map_or((0u8, 0i64), |r| {
+                            let sev = u8::from(r.overall(false) == "failed");
+                            (sev, r.started_at_ms)
+                        })
+                })
+        } else if unowned_candidates.len() == 1 {
+            unowned_candidates.into_iter().next()
+        } else {
+            None
+        };
+
+        if let Some((target_wt, target_key, base_head)) = chosen {
+            {
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                self.set_session_target(&mut g, &slug, target_key);
+                self.save_store(&g);
+            }
+            let _ = self.run_auto_for_session(&target_wt, base_head.as_deref(), Some(&slug));
+            self.host.changed(&cwd_key);
+        }
+    }
+
+    /// Turn-end handler for terminal agents without a turn-start hook (e.g. Codex `.turn` marker).
+    /// Compares against the previous observed fingerprint for this session; on first observation
+    /// records the baseline without running checks on pre-existing dirty files.
+    pub fn on_stateless_turn_end(self: &Arc<Self>, cwd: &Path, session_slug: &str) {
+        let slug = crate::front::canonical_session_slug(session_slug);
+        if slug.is_empty() || self.mode() == ProofMode::Manual {
+            return;
+        }
+        let cwd_canon = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let cwd_key = cwd_canon.display().to_string();
+        let now = snapshot(&cwd_canon);
+        let prev = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.last_seen.insert(
+                (slug.clone(), cwd_key.clone()),
+                TurnBaseline {
+                    fingerprint: now.fingerprint.clone(),
+                    head: now.head.clone(),
+                },
+            )
+        };
+        let Some(prev) = prev else {
+            return;
+        };
+        if prev.fingerprint == now.fingerprint {
+            return;
+        }
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            self.set_session_target(&mut g, &slug, cwd_key);
+            self.save_store(&g);
+        }
+        let _ = self.run_auto_for_session(&cwd_canon, prev.head.as_deref(), Some(&slug));
+    }
+
+    fn link_parent_session(&self, session_slug: Option<&str>, target_key: &str, project_root: &str) {
+        let Some(raw) = session_slug else {
+            return;
+        };
+        let slug = crate::front::canonical_session_slug(raw);
+        if slug.is_empty() {
+            return;
+        }
+        let sessions = self.host.sessions();
+        let Some(parent_slug) = sessions
+            .iter()
+            .find(|s| crate::front::canonical_session_slug(&s.slug) == slug)
+            .and_then(|s| s.parent.as_deref())
+            .map(crate::front::canonical_session_slug)
+            .filter(|p| !p.is_empty())
+        else {
+            return;
+        };
+        let Some(parent_entry) = sessions
+            .iter()
+            .find(|s| crate::front::canonical_session_slug(&s.slug) == parent_slug)
+        else {
+            return;
+        };
+        let parent_cwd_key = canonical_key(&parent_entry.cwd);
+        if parent_cwd_key == target_key || Self::project_root_key(&parent_entry.cwd) != project_root {
+            return;
+        }
+        let updated = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            // Do not overwrite if the parent itself has an active proof run in its own folder.
+            if g.active.contains_key(&parent_cwd_key) {
+                false
+            } else {
+                self.set_session_target(&mut g, &parent_slug, target_key.to_string());
+                self.save_store(&g);
+                true
+            }
+        };
+        if updated {
+            self.host.changed(&parent_cwd_key);
+        }
     }
 
     fn run_with_trigger(
@@ -470,6 +928,7 @@ impl ProofEngine {
         base_ref: Option<&str>,
         force: bool,
         user_initiated: bool,
+        session_slug: Option<&str>,
     ) -> Result<ProofView, String> {
         let cwd_canon = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let cwd_key = cwd_canon.display().to_string();
@@ -477,10 +936,18 @@ impl ProofEngine {
         let code_state = snapshot(&cwd_canon);
         let discovered = discover_checks(&cwd_canon);
 
-        let (mode, already_done, all_confirmed) = {
+        let (mode, all_confirmed) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let mode = g.mode;
-            let reuse = g
+            (g.mode, g.config.confirmed_for(&project_root))
+        };
+        let confirmed = applicable_checks(&all_confirmed, &discovered, &cwd_canon, base_ref);
+        if confirmed.is_empty() {
+            return Ok(self.view_for_session(&cwd_canon, base_ref, session_slug));
+        }
+
+        let already_done = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let same_cwd_reuse = g
                 .runs
                 .iter()
                 .rev()
@@ -497,20 +964,32 @@ impl ProofEngine {
                         .iter()
                         .any(|c| c.not_run_reason == Some(NotRunReason::ScriptChanged));
                     // When the user explicitly clicks run on a paused script-changed card, run it now.
-                    if user_initiated && (has_paused_script_change || existing.overall(false) == "aborted") {
+                    if user_initiated
+                        && (has_paused_script_change || existing.overall(false) == "aborted")
+                    {
                         return false;
                     }
                     // Otherwise reuse any completed run for this exact fingerprint (including
-                    // BrakeBlocked / ScriptChanged / Passed / PassedWithWarning / Failed) so
-                    // auto-run never loops endlessly on the same code state.
+                    // BrakeBlocked / ScriptChanged / NoTests / Passed / PassedWithWarning / Failed)
+                    // so auto-run never loops endlessly on the same code state.
                     existing.overall(false) != "aborted"
                 });
-            (mode, reuse, g.config.confirmed_for(&project_root))
+            let cross_worktree_reuse = !same_cwd_reuse
+                && !force
+                && !user_initiated
+                && g.runs.iter().rev().any(|existing| {
+                    existing.cwd != cwd_key
+                        && existing.project_root == project_root
+                        && existing.code_state.fingerprint == code_state.fingerprint
+                        && reusable_cross_worktree_run(existing, &confirmed)
+                });
+            same_cwd_reuse || cross_worktree_reuse
         };
 
-        let confirmed = applicable_checks(&all_confirmed, &discovered, &cwd_canon, base_ref);
-        if already_done || confirmed.is_empty() {
-            return Ok(self.view(&cwd_canon, base_ref));
+        self.link_parent_session(session_slug, &cwd_key, &project_root);
+
+        if already_done {
+            return Ok(self.view_for_session(&cwd_canon, base_ref, session_slug));
         }
 
         // Cancel any previous run still active for this cwd (older code).
@@ -616,7 +1095,7 @@ impl ProofEngine {
             if !all_blocked {
                 g.active.insert(cwd_key.clone(), cancel.clone());
             }
-            self.save_runs(&g.runs);
+            self.save_store(&g);
         }
         self.host.changed(&cwd_key);
 
@@ -640,7 +1119,7 @@ impl ProofEngine {
                 });
         }
 
-        Ok(self.view(&cwd_canon, base_ref))
+        Ok(self.view_for_session(&cwd_canon, base_ref, session_slug))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -855,18 +1334,22 @@ impl ProofEngine {
             if g.active.get(cwd_key).is_some_and(|tok| Arc::ptr_eq(tok, &cancel)) {
                 g.active.remove(cwd_key);
             }
-            self.save_runs(&g.runs);
+            self.save_store(&g);
         }
         self.host.changed(cwd_key);
     }
 
     fn update_check(&self, run_id: &str, check_id: &str, f: impl FnOnce(&mut ProofCheckRun)) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut updated = false;
         if let Some(run) = g.runs.iter_mut().find(|r| r.run_id == run_id)
             && let Some(check) = run.checks.iter_mut().find(|c| c.id == check_id)
         {
             f(check);
-            self.save_runs(&g.runs);
+            updated = true;
+        }
+        if updated {
+            self.save_store(&g);
         }
     }
 
@@ -1000,6 +1483,146 @@ fn clause_covers(outer_cmd: &str, inner_cmd: &str) -> bool {
     false
 }
 
+/// Lists all existing git worktree root directories belonging to the same repository as `dir`.
+fn repo_worktrees(dir: &Path) -> Vec<PathBuf> {
+    let run_list = |args: &[&str]| {
+        let mut cmd = Command::new("git");
+        cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+            .arg(dir)
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0");
+        crate::within::output(&mut cmd, WORKTREE_LIST_TIMEOUT)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout)
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Some(bytes) = run_list(&["worktree", "list", "--porcelain", "-z"]) {
+        for rec in bytes.split(|&b| b == 0) {
+            if let Some(rest) = rec.strip_prefix(b"worktree ") {
+                let raw = String::from_utf8_lossy(rest);
+                let p = PathBuf::from(raw.as_ref());
+                if p.is_dir() {
+                    paths.push(p);
+                }
+            }
+        }
+    } else if let Some(bytes) = run_list(&["worktree", "list", "--porcelain"]) {
+        let text = String::from_utf8_lossy(&bytes);
+        for line in text.lines() {
+            if let Some(raw) = line.strip_prefix("worktree ") {
+                let p = PathBuf::from(raw.trim());
+                if p.is_dir() {
+                    paths.push(p);
+                }
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in paths {
+        let canon = std::fs::canonicalize(&p).unwrap_or(p);
+        let key = canon.display().to_string();
+        if seen.insert(key) {
+            out.push(canon);
+        }
+    }
+    out
+}
+
+/// Short human-readable place name (git branch name, or folder name when detached/non-git).
+fn place_label_for(dir: &Path) -> Option<String> {
+    if let Some(gd) = crate::git::git_dir(dir)
+        && let Ok(head) = std::fs::read_to_string(gd.join("HEAD"))
+        && let Some(r) = head.trim().strip_prefix("ref:")
+    {
+        let r = r.trim();
+        let branch = r.strip_prefix("refs/heads/").unwrap_or(r);
+        if !branch.is_empty() {
+            return Some(branch.to_string());
+        }
+    }
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    let mut cur = path.parent();
+    while let Some(p) = cur {
+        if p.is_dir() {
+            return Some(p.to_path_buf());
+        }
+        cur = p.parent();
+    }
+    None
+}
+
+fn is_descendant(sessions: &[SessionEntry], candidate: &str, ancestor: &str) -> bool {
+    let cand = crate::front::canonical_session_slug(candidate);
+    let anc = crate::front::canonical_session_slug(ancestor);
+    if cand.is_empty() || anc.is_empty() || cand == anc {
+        return false;
+    }
+    let mut current = cand;
+    for _ in 0..16 {
+        let Some(parent) = sessions
+            .iter()
+            .find(|s| crate::front::canonical_session_slug(&s.slug) == current)
+            .and_then(|s| s.parent.as_deref())
+            .map(crate::front::canonical_session_slug)
+        else {
+            return false;
+        };
+        if parent == anc {
+            return true;
+        }
+        if parent == current || parent.is_empty() {
+            return false;
+        }
+        current = parent;
+    }
+    false
+}
+
+fn is_related(sessions: &[SessionEntry], a: &str, b: &str) -> bool {
+    let a = crate::front::canonical_session_slug(a);
+    let b = crate::front::canonical_session_slug(b);
+    !a.is_empty() && (a == b || is_descendant(sessions, &a, &b) || is_descendant(sessions, &b, &a))
+}
+
+fn reusable_cross_worktree_run(run: &ProofRun, confirmed: &[ConfirmedCheck]) -> bool {
+    if confirmed.is_empty() {
+        return false;
+    }
+    if run.is_active() {
+        return confirmed.iter().all(|c| {
+            run.checks
+                .iter()
+                .any(|ec| same_check(&ec.id, &ec.cwd, &ec.command, &c.id, &c.cwd, &c.command))
+        });
+    }
+    if run.checks.is_empty() || run.overall(false) == "aborted" {
+        return false;
+    }
+    if run.checks.iter().any(|c| {
+        matches!(
+            c.not_run_reason,
+            Some(NotRunReason::MissingDir | NotRunReason::ScriptChanged)
+        )
+    }) {
+        return false;
+    }
+    confirmed.iter().all(|c| {
+        run.checks
+            .iter()
+            .any(|ec| same_check(&ec.id, &ec.cwd, &ec.command, &c.id, &c.cwd, &c.command))
+    })
+}
+
 pub fn setup(app: &AppHandle, support: &Path, initial_mode: &str) {
     let host = Arc::new(TauriHost { app: app.clone() });
     let engine = ProofEngine::new(support.to_path_buf(), host);
@@ -1026,6 +1649,18 @@ fn resolve_session_cwd<R: Runtime>(app: &AppHandle<R>, session_or_chat_id: &str)
     Some((slug, PathBuf::from(tile.info.path)))
 }
 
+fn resolve_chat_cwd<R: Runtime>(
+    app: &AppHandle<R>,
+    chat_id: &str,
+    explicit_cwd: Option<&Path>,
+) -> Option<(String, PathBuf)> {
+    resolve_session_cwd(app, chat_id).or_else(|| {
+        let dir = explicit_cwd.filter(|p| !p.as_os_str().is_empty())?;
+        let slug = crate::front::canonical_session_slug(chat_id);
+        (!slug.is_empty()).then(|| (slug, dir.to_path_buf()))
+    })
+}
+
 pub fn on_chat_turn_start<R: Runtime>(
     app: &AppHandle<R>,
     chat_id: &str,
@@ -1034,13 +1669,72 @@ pub fn on_chat_turn_start<R: Runtime>(
     let Some(proof) = app.try_state::<AppProof>() else {
         return;
     };
-    if let Some((slug, cwd)) = resolve_session_cwd(app, chat_id).or_else(|| {
-        let dir = explicit_cwd.filter(|p| !p.as_os_str().is_empty())?;
-        let slug = crate::front::canonical_session_slug(chat_id);
-        (!slug.is_empty()).then(|| (slug, dir.to_path_buf()))
-    }) {
+    if let Some((slug, cwd)) = resolve_chat_cwd(app, chat_id, explicit_cwd) {
         proof.0.on_turn_start(&cwd, &slug);
     }
+}
+
+pub fn on_chat_tool_event<R: Runtime>(
+    app: &AppHandle<R>,
+    chat_id: &str,
+    explicit_cwd: Option<&Path>,
+    event: &crate::chat::ChatEvent,
+) {
+    let Some(proof) = app.try_state::<AppProof>() else {
+        return;
+    };
+    let Some((slug, cwd)) = resolve_chat_cwd(app, chat_id, explicit_cwd) else {
+        return;
+    };
+    match event {
+        crate::chat::ChatEvent::ToolCall {
+            name,
+            input,
+            file_paths,
+            changes,
+            ..
+        } => {
+            for p in file_paths {
+                proof.0.on_turn_touch(&slug, &cwd, Path::new(p));
+            }
+            for ch in changes {
+                proof.0.on_turn_touch(&slug, &cwd, Path::new(&ch.path));
+            }
+            let lower = name.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "bash" | "shell" | "command_execution" | "run_command" | "execute_command" | "terminal"
+            ) {
+                proof.0.on_turn_command(&slug, &cwd, input);
+            }
+        }
+        crate::chat::ChatEvent::ToolResult {
+            ok: true,
+            file_paths,
+            changes,
+            ..
+        } => {
+            for p in file_paths {
+                proof.0.on_turn_touch(&slug, &cwd, Path::new(p));
+            }
+            for ch in changes {
+                proof.0.on_turn_touch(&slug, &cwd, Path::new(&ch.path));
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn on_worktree_created<R: Runtime>(
+    app: &AppHandle<R>,
+    session_slug: &str,
+    project_path: &Path,
+    worktree_path: &Path,
+) {
+    let Some(proof) = app.try_state::<AppProof>() else {
+        return;
+    };
+    proof.0.on_turn_touch(session_slug, project_path, worktree_path);
 }
 
 pub fn on_chat_turn_end<R: Runtime>(
@@ -1053,16 +1747,16 @@ pub fn on_chat_turn_end<R: Runtime>(
     let Some(proof) = app.try_state::<AppProof>() else {
         return;
     };
-    if let Some((slug, cwd)) = resolve_session_cwd(app, chat_id).or_else(|| {
-        let dir = explicit_cwd.filter(|p| !p.as_os_str().is_empty())?;
-        let slug = crate::front::canonical_session_slug(chat_id);
-        (!slug.is_empty()).then(|| (slug, dir.to_path_buf()))
-    }) {
+    if let Some((slug, cwd)) = resolve_chat_cwd(app, chat_id, explicit_cwd) {
         proof.0.on_turn_end(&cwd, &slug, interrupted, errored);
     }
 }
 
-pub fn on_terminal_hook<R: Runtime>(app: &AppHandle<R>, state: &crate::hooks::SessionState) {
+pub fn on_terminal_hook<R: Runtime>(
+    app: &AppHandle<R>,
+    state_path: &Path,
+    state: &crate::hooks::SessionState,
+) {
     let Some(proof) = app.try_state::<AppProof>() else {
         return;
     };
@@ -1073,21 +1767,42 @@ pub fn on_terminal_hook<R: Runtime>(app: &AppHandle<R>, state: &crate::hooks::Se
         proof.0.on_turn_end(&cwd, &slug, true, true);
     } else if state.event == "UserPromptSubmit" || state.state == crate::hooks::State::Working {
         // Only record baseline once at the start of a working turn; subsequent PostToolUse events
-        // keep the initial turn baseline intact.
-        let cwd_canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
-        let cwd_key = cwd_canon.display().to_string();
+        // keep the initial turn baseline intact while recording any touched worktree paths.
         let already_tracked = proof
             .0
             .inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .turns
-            .contains_key(&(slug.clone(), cwd_key));
+            .contains_key(&slug);
         if state.event == "UserPromptSubmit" || !already_tracked {
             proof.0.on_turn_start(&cwd, &slug);
         }
+        if state.event == "PostToolUse" {
+            record_terminal_tool_touch(&proof.0, &slug, &cwd, state_path);
+        }
     } else if state.event == "Stop" {
         proof.0.on_turn_end(&cwd, &slug, false, false);
+    }
+}
+
+fn record_terminal_tool_touch(engine: &ProofEngine, slug: &str, cwd: &Path, state_path: &Path) {
+    let Ok(text) = std::fs::read_to_string(state_path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    let payload = &val["payload"];
+    let tool_name = payload["tool_name"].as_str().unwrap_or_default();
+    let input = &payload["tool_input"];
+    for p in crate::file_panel::tool_paths(tool_name, input) {
+        engine.on_turn_touch(slug, cwd, Path::new(&p));
+    }
+    if tool_name.eq_ignore_ascii_case("bash")
+        && let Some(cmd) = input["command"].as_str()
+    {
+        engine.on_turn_command(slug, cwd, cmd);
     }
 }
 
@@ -1096,7 +1811,7 @@ pub fn on_codex_terminal_turn<R: Runtime>(app: &AppHandle<R>, slug: &str) {
         return;
     };
     if let Some((canon_slug, cwd)) = resolve_session_cwd(app, slug) {
-        proof.0.on_turn_end(&cwd, &canon_slug, false, false);
+        proof.0.on_stateless_turn_end(&cwd, &canon_slug);
     }
 }
 
@@ -1108,9 +1823,12 @@ pub fn proof_view(
     proof: State<AppProof>,
     cwd: String,
     base_ref: Option<String>,
+    session: Option<String>,
 ) -> Result<ProofView, String> {
     crate::unlocked(&lock)?;
-    Ok(proof.0.view(Path::new(&cwd), base_ref.as_deref()))
+    Ok(proof
+        .0
+        .view_for_session(Path::new(&cwd), base_ref.as_deref(), session.as_deref()))
 }
 
 #[tauri::command(async)]
@@ -1978,5 +2696,292 @@ mod tests {
         assert_eq!(done.overall, "passed");
         assert!(host.views_from_callbacks.load(Ordering::SeqCst) > 0);
         *host.engine.lock().unwrap() = None;
+    }
+
+    struct SessionsHost {
+        slots_taken: AtomicUsize,
+        slots_released: AtomicUsize,
+        sessions: Mutex<Vec<SessionEntry>>,
+    }
+
+    impl SessionsHost {
+        fn new(sessions: Vec<SessionEntry>) -> Self {
+            Self {
+                slots_taken: AtomicUsize::new(0),
+                slots_released: AtomicUsize::new(0),
+                sessions: Mutex::new(sessions),
+            }
+        }
+    }
+
+    impl Host for SessionsHost {
+        fn try_take_slot(&self, _id: &str, _owner: &str) -> Result<(), crate::heavy::Reason> {
+            self.slots_taken.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn release_slot(&self, _id: &str) {
+            self.slots_released.fetch_add(1, Ordering::SeqCst);
+        }
+        fn changed(&self, _cwd: &str) {}
+        fn sessions(&self) -> Vec<SessionEntry> {
+            self.sessions.lock().unwrap().clone()
+        }
+    }
+
+    fn wait_done_session(engine: &ProofEngine, cwd: &Path, session: Option<&str>) -> ProofView {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let v = engine.view_for_session(cwd, None, session);
+            if v.overall != "running" {
+                return v;
+            }
+            assert!(std::time::Instant::now() < deadline, "proof run did not finish");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn untouched_dirty_conversation_folder_does_not_run_checks_even_without_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let support = tempfile::tempdir().unwrap();
+        // Dirty repo with an unborn branch, untracked files, and a failing test command.
+        git(root, &["init", "-q", "-b", "main"]);
+        make_project(root, "node -e \"process.exit(1)\"");
+        std::fs::write(root.join("untracked.txt"), "skeleton\n").unwrap();
+
+        let host = Arc::new(FakeHost::new());
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        let id = engine.view(root, None).discovered[0].id.clone();
+        engine.confirm(root, &[id]).unwrap();
+
+        // 1. Normal turn with no edits -> must not run checks.
+        engine.on_turn_start(root, "lead");
+        engine.on_turn_end(root, "lead", false, false);
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+        let v1 = engine.view_for_session(root, None, Some("lead"));
+        assert_eq!(v1.overall, "notRun");
+        assert!(v1.run.is_none());
+
+        // 2. Turn end WITHOUT prior turn_start (missing baseline) in a dirty folder -> must NOT
+        //    fall back to `now.dirty` and show a red failure on untouched code.
+        engine.on_turn_end(root, "missed-start", false, false);
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+        assert_eq!(engine.view(root, None).overall, "notRun");
+
+        // 3. Stateless terminal turn (e.g. Codex `.turn`): first observation seeds baseline without
+        //    running on pre-existing dirty files; only a real edit afterwards triggers checks.
+        engine.on_stateless_turn_end(root, "codex-term");
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+        engine.on_stateless_turn_end(root, "codex-term");
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+        std::fs::write(root.join("index.js"), "console.log('edited');\n").unwrap();
+        engine.on_stateless_turn_end(root, "codex-term");
+        let after = wait_done(&engine, root);
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1);
+        assert_eq!(after.overall, "failed");
+    }
+
+    #[test]
+    fn turn_editing_another_worktree_checks_that_worktree_and_reports_place_label() {
+        let base = tempfile::tempdir().unwrap();
+        let main_wt = base.path().join("repo");
+        let feat_wt = base.path().join("repo-worktrees/feat-work");
+        let support = tempfile::tempdir().unwrap();
+        let marker = support.path().join("wt-ran.txt");
+
+        std::fs::create_dir_all(&main_wt).unwrap();
+        make_project(&main_wt, &format!("echo wt-ok > {}", quoted(&marker)));
+        std::fs::write(main_wt.join("app.test.js"), "test('works', () => expect(1).toBe(1));\n").unwrap();
+        git(&main_wt, &["init", "-q", "-b", "main"]);
+        git(&main_wt, &["add", "."]);
+        git(&main_wt, &["commit", "-q", "-m", "init"]);
+        git(&main_wt, &["worktree", "add", "-q", "-b", "feat/work", feat_wt.to_str().unwrap()]);
+
+        // Turn main_wt into an orphan skeleton without commits and with untracked failing package.json.
+        git(&main_wt, &["checkout", "-q", "--orphan", "skeleton"]);
+        git(&main_wt, &["rm", "-q", "-rf", "--cached", "."]);
+        make_project(&main_wt, "node -e \"console.error('No test files found, exiting with code 1'); process.exit(1)\"");
+
+        let host = Arc::new(SessionsHost::new(vec![SessionEntry {
+            slug: "lead".into(),
+            cwd: main_wt.clone(),
+            parent: None,
+        }]));
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+
+        // Confirm project once from feat_wt (shared across all worktrees).
+        let id = engine.view(&feat_wt, None).discovered[0].id.clone();
+        engine.confirm(&feat_wt, &[id]).unwrap();
+
+        // Lead session sits in main_wt, edits a file in feat_wt, and leaves main_wt untouched.
+        engine.on_turn_start(&main_wt, "lead");
+        std::fs::write(feat_wt.join("index.js"), "console.log('from-worktree');\n").unwrap();
+        engine.on_turn_touch("lead", &main_wt, &feat_wt.join("index.js"));
+        engine.on_turn_end(&main_wt, "lead", false, false);
+
+        let lead_view = wait_done_session(&engine, &main_wt, Some("lead"));
+        assert!(marker.exists(), "checks must execute in the edited worktree");
+        assert_eq!(lead_view.overall, "passed");
+        assert_eq!(lead_view.cwd, canonical_key(&feat_wt));
+        assert_eq!(lead_view.place_label.as_deref(), Some("feat/work"));
+
+        // Untouched main_wt itself was never checked and has no red failure!
+        let main_view = engine.view(&main_wt, None);
+        assert_eq!(main_view.overall, "notRun");
+        assert!(main_view.run.is_none());
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1);
+
+        // Sole active session editing feat_wt via shell (without explicit `on_turn_touch`) ALSO follows feat_wt,
+        // and test-audit warning on disabling an existing test in feat_wt stays intact!
+        engine.on_turn_start(&main_wt, "lead");
+        std::fs::write(feat_wt.join("app.test.js"), "test.skip('works', () => expect(1).toBe(1));\n").unwrap();
+        engine.on_turn_end(&main_wt, "lead", false, false);
+        let audited = wait_done_session(&engine, &main_wt, Some("lead"));
+        assert_eq!(audited.overall, "passed");
+        assert_eq!(audited.cwd, canonical_key(&feat_wt));
+        assert_eq!(audited.place_label.as_deref(), Some("feat/work"));
+        assert!(
+            !audited.test_audit.warnings.is_empty(),
+            "test-audit warning must stay active when following a worktree"
+        );
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn does_not_attribute_another_sessions_worktree_changes_to_idle_conversation() {
+        let base = tempfile::tempdir().unwrap();
+        let main_wt = base.path().join("repo");
+        let other_wt = base.path().join("repo-worktrees/other");
+        let unowned_wt = base.path().join("repo-worktrees/unowned");
+        let support = tempfile::tempdir().unwrap();
+
+        std::fs::create_dir_all(&main_wt).unwrap();
+        make_project(&main_wt, "echo ok");
+        git(&main_wt, &["init", "-q", "-b", "main"]);
+        git(&main_wt, &["add", "."]);
+        git(&main_wt, &["commit", "-q", "-m", "init"]);
+        git(&main_wt, &["worktree", "add", "-q", "-b", "feat/other", other_wt.to_str().unwrap()]);
+        git(&main_wt, &["worktree", "add", "-q", "-b", "feat/unowned", unowned_wt.to_str().unwrap()]);
+
+        let host = Arc::new(SessionsHost::new(vec![
+            SessionEntry { slug: "lead".into(), cwd: main_wt.clone(), parent: None },
+            SessionEntry { slug: "peer".into(), cwd: other_wt.clone(), parent: None },
+        ]));
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        let id = engine.view(&main_wt, None).discovered[0].id.clone();
+        engine.confirm(&main_wt, &[id]).unwrap();
+
+        // Both unrelated sessions start turns concurrently.
+        engine.on_turn_start(&main_wt, "lead");
+        engine.on_turn_start(&other_wt, "peer");
+
+        // `peer` edits its own worktree AND an unowned worktree changes concurrently without `lead` touching it.
+        std::fs::write(other_wt.join("index.js"), "console.log('peer-edit');\n").unwrap();
+        std::fs::write(unowned_wt.join("index.js"), "console.log('external-edit');\n").unwrap();
+
+        // `lead` finishes without editing anything -> must NOT claim `other_wt` or ambiguous `unowned_wt`.
+        engine.on_turn_end(&main_wt, "lead", false, false);
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 0);
+        let lead_view = engine.view_for_session(&main_wt, None, Some("lead"));
+        assert_eq!(lead_view.overall, "notRun");
+        assert_eq!(lead_view.cwd, canonical_key(&main_wt));
+        assert!(lead_view.place_label.is_none());
+
+        // `peer` finishes its own turn -> runs checks in `other_wt` only.
+        engine.on_turn_end(&other_wt, "peer", false, false);
+        let peer_view = wait_done_session(&engine, &other_wt, Some("peer"));
+        assert_eq!(peer_view.overall, "passed");
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1);
+
+        // `lead` still must not inherit unrelated `peer`'s result.
+        let lead_after = engine.view_for_session(&main_wt, None, Some("lead"));
+        assert_eq!(lead_after.overall, "notRun");
+        assert!(lead_after.place_label.is_none());
+    }
+
+    #[test]
+    fn manager_does_not_repeat_checks_already_run_by_subsession() {
+        let base = tempfile::tempdir().unwrap();
+        let main_wt = base.path().join("repo");
+        let child_wt = base.path().join("repo-worktrees/child");
+        let support = tempfile::tempdir().unwrap();
+        let counter = support.path().join("runs.log");
+
+        std::fs::create_dir_all(&main_wt).unwrap();
+        make_project(&main_wt, &format!("echo ran >> {}", quoted(&counter)));
+        git(&main_wt, &["init", "-q", "-b", "main"]);
+        git(&main_wt, &["add", "."]);
+        git(&main_wt, &["commit", "-q", "-m", "init"]);
+        git(&main_wt, &["worktree", "add", "-q", "-b", "feat/child", child_wt.to_str().unwrap()]);
+
+        let host = Arc::new(SessionsHost::new(vec![
+            SessionEntry { slug: "lead".into(), cwd: main_wt.clone(), parent: None },
+            SessionEntry { slug: "child".into(), cwd: child_wt.clone(), parent: Some("lead".into()) },
+        ]));
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        let id = engine.view(&main_wt, None).discovered[0].id.clone();
+        engine.confirm(&main_wt, &[id]).unwrap();
+
+        // 1. Manager starts turn, sub-session edits child_wt, commits, and finishes -> checks run once.
+        engine.on_turn_start(&main_wt, "lead");
+        engine.on_turn_start(&child_wt, "child");
+        std::fs::write(child_wt.join("index.js"), "console.log('child-work');\n").unwrap();
+        git(&child_wt, &["add", "index.js"]);
+        git(&child_wt, &["commit", "-q", "-m", "child commit"]);
+        engine.on_turn_end(&child_wt, "child", false, false);
+        let child_done = wait_done_session(&engine, &child_wt, Some("child"));
+        assert_eq!(child_done.overall, "passed");
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1);
+
+        // 2. Manager finishes turn -> points to child_wt with place label, and does NOT re-run checks!
+        engine.on_turn_end(&main_wt, "lead", false, false);
+        let lead_done = wait_done_session(&engine, &main_wt, Some("lead"));
+        assert_eq!(lead_done.overall, "passed");
+        assert_eq!(lead_done.cwd, canonical_key(&child_wt));
+        assert_eq!(lead_done.place_label.as_deref(), Some("feat/child"));
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1, "manager must not repeat child's checks");
+
+        // 3. Manager fast-forwards main_wt to the exact same commit already verified by child -> still no re-run!
+        engine.on_turn_start(&main_wt, "lead");
+        git(&main_wt, &["merge", "-q", "--ff-only", "feat/child"]);
+        engine.on_turn_end(&main_wt, "lead", false, false);
+        let lead_merged = wait_done_session(&engine, &main_wt, Some("lead"));
+        assert_eq!(lead_merged.overall, "passed");
+        assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1, "identical code state after ff-merge must reuse child's proof");
+        let lines = std::fs::read_to_string(&counter).unwrap();
+        assert_eq!(lines.lines().count(), 1, "check command must have executed exactly once");
+    }
+
+    #[test]
+    fn no_tests_found_is_distinct_state_and_real_failure_stays_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let support = tempfile::tempdir().unwrap();
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), Arc::new(FakeHost::new())));
+
+        // 1. Vitest "No test files found, exiting with code 1" -> overall = "noTests" (not failed, not passed).
+        make_project(
+            root,
+            "node -e \"console.log('RUN  v3.2.7'); console.error('No test files found, exiting with code 1'); process.exit(1)\"",
+        );
+        let id = engine.view(root, None).discovered[0].id.clone();
+        engine.confirm(root, &[id.clone()]).unwrap();
+        engine.run(root, None, false).unwrap();
+        let no_tests = wait_done(&engine, root);
+        assert_eq!(no_tests.overall, "noTests");
+        let check = &no_tests.run.as_ref().unwrap().checks[0];
+        assert_eq!(check.status, CheckStatus::NotRun);
+        assert_eq!(check.not_run_reason, Some(NotRunReason::NoTests));
+
+        // 2. Real failure that also mentions "No test files found" -> MUST stay "failed" (never hidden!).
+        make_project(
+            root,
+            "node -e \"console.error('FAIL src/app.test.ts'); console.error('AssertionError: No test files found, exiting with code 1'); process.exit(1)\"",
+        );
+        engine.run(root, None, true).unwrap();
+        let failed = wait_done(&engine, root);
+        assert_eq!(failed.overall, "failed");
+        assert_eq!(failed.run.as_ref().unwrap().checks[0].status, CheckStatus::Failed);
     }
 }

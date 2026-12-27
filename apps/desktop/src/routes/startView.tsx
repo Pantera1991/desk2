@@ -284,7 +284,7 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
 
 function FinishedRow({ n, now, open }: { n: Notice; now: number; open: (chat: string, runId?: string) => void }) {
   const tr = useTr();
-  const { view } = useProof(n.project || null);
+  const { view } = useProof(n.project || null, null, n.chat || null);
   const mark = view ? proofMark(view.overall) : "done";
   const proofText = view ? proofSummaryText(view, tr) : "";
   const timeText = agoText(now - n.at * 1000, tr);

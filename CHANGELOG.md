@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Code checks at "Done" now follow the worktree where a turn actually changed files instead of running in an untouched conversation folder, label the card with the branch or folder that was checked, skip repeating checks that a sub-session already ran for the same code state, avoid attributing edits from unrelated concurrent sessions, and report "No tests" as its own neutral state rather than a red failure or green pass.
 - Windows: the consent to check the screens of a project holds in its other worktrees too. Git writes files there with other line ends, and Desk took that for a change and asked again.
 
 ## [2.0.16] - 2026-12-27

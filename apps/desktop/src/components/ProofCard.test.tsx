@@ -322,4 +322,102 @@ describe("ProofCard", () => {
     expect(html).toContain("src/b.test.ts");
     expect(html).toContain("usunięto");
   });
+
+  it("renders dedicated noTests state that is neither green passed nor red failed", () => {
+    expect(proofMark("noTests")).toBe("bez");
+    const noTests = baseView({
+      overall: "noTests",
+      run: {
+        runId: "r-empty",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef123456", dirty: false, fingerprint: "fp1", label: "abcdef1" },
+        startedAtMs: 1000,
+        finishedAtMs: 1500,
+        checks: [{
+          id: "pkg-test",
+          name: "pnpm test",
+          command: "pnpm test",
+          source: "package.json",
+          cwd: ".",
+          status: "notRun",
+          notRunReason: "noTests",
+          exitCode: 1,
+          timedOut: false,
+          durationMs: 500,
+          output: "No test files found, exiting with code 1",
+          finishedAtMs: 1500,
+        }],
+      },
+    });
+    expect(proofSummaryText(noTests, tr)).toBe("brak testów");
+    const html = renderToStaticMarkup(<ProofCard cwd="/p" initialView={noTests} />);
+    expect(html).toContain('data-stan="brak"');
+    expect(html).not.toContain('data-stan="ok"');
+    expect(html).not.toContain('data-stan="blad"');
+    expect(html).toContain("Brak testów");
+    expect(html).toContain("nie znaleziono plików testów");
+    expect(html).not.toContain("Sprawdzenie nie przeszło");
+  });
+
+  it("shows placeLabel for worktree proof and targets the redirected worktree on actions", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const redirected = baseView({
+      projectRoot: "/p",
+      cwd: "/p-worktrees/feat-a",
+      placeLabel: "feat/a",
+      overall: "passed",
+      run: {
+        runId: "r-wt",
+        projectRoot: "/p",
+        cwd: "/p-worktrees/feat-a",
+        codeState: { head: "abcdef123456", dirty: false, fingerprint: "fp-wt", label: "abcdef1" },
+        startedAtMs: 1000,
+        finishedAtMs: 2000,
+        checks: [{
+          id: "pkg-test",
+          name: "pnpm test",
+          command: "pnpm test",
+          source: "package.json",
+          cwd: ".",
+          status: "passed",
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 1000,
+          output: "ok",
+          finishedAtMs: 2000,
+        }],
+      },
+    });
+    expect(proofSummaryText(redirected, tr)).toContain("feat/a");
+    const headerHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={redirected} />);
+    expect(headerHtml).toContain("feat/a");
+    const noHeaderHtml = renderToStaticMarkup(<ProofCard cwd="/p" showHeader={false} initialView={redirected} />);
+    expect(noHeaderHtml).toContain("Sprawdzono w: feat/a");
+
+    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
+    const viewSpy = vi.spyOn(api, "proofView").mockResolvedValue(redirected);
+    const runSpy = vi.spyOn(api, "proofRun").mockResolvedValue(redirected);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+
+    await act(async () => root.render(<ProofCard cwd="/p" session="lead" />));
+    await flush();
+    expect(viewSpy).toHaveBeenCalledWith("/p", undefined, "lead");
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Sprawdź ponownie"));
+    expect(btn).toBeTruthy();
+    await act(async () => {
+      btn!.click();
+    });
+    await flush();
+    expect(runSpy).toHaveBeenCalledWith("/p-worktrees/feat-a", undefined, true);
+
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+  });
 });

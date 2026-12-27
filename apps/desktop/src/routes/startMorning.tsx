@@ -239,7 +239,7 @@ function Field({ title, says, children }: { title: ReactNode; says?: string; chi
 /** Nothing waits: the newest result, large. */
 function Result({ n, m, onChat }: { n: Result; m: Morning; onChat: () => void }) {
   const tr = useTr();
-  const { view: proofView } = useProof(n.project || null);
+  const { view: proofView } = useProof(n.project || null, null, n.chat || null);
   const place = placeText(n, tr);
   const who = n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place;
   const proofLine = proofView ? proofSummaryText(proofView, tr) : "";
@@ -411,8 +411,8 @@ function GoneOn({ w, m }: { w: WentOn; m: Morning }) {
 function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
   const tr = useTr();
   const { lang } = usePrefs();
-  const { view } = useProof(n.project || null);
-  const frontEntry = useFrontProject(n.project || null);
+  const { view } = useProof(n.project || null, null, n.chat || null);
+  const frontEntry = useFrontProject(view?.cwd || n.project || null);
   const place = placeText(n, tr);
   const proofText = proofSummaryText(view, tr);
   const frontModel = buildFrontProofModel(
@@ -434,7 +434,7 @@ function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
       </summary>
       <div>
         {view ? (
-          <ProofCard cwd={n.project} showHeader={false} summary={n.text} />
+          <ProofCard cwd={n.project} session={n.chat || null} showHeader={false} summary={n.text} />
         ) : (
           <>
             <p>{n.text}</p>

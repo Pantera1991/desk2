@@ -2123,6 +2123,8 @@ fn open_chat<R: tauri::Runtime>(
             if matches!(event, ChatEvent::TurnStart) {
                 crate::front::on_chat_turn_start(&app, &chat_id);
                 crate::proof::on_chat_turn_start(&app, &chat_id, proof_cwd.as_deref());
+            } else if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. }) {
+                crate::proof::on_chat_tool_event(&app, &chat_id, proof_cwd.as_deref(), &event);
             }
             let ended = match &event {
                 ChatEvent::Error { .. } => {

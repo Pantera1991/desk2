@@ -37,6 +37,7 @@ pub enum CheckStatus {
 #[serde(rename_all = "camelCase")]
 pub enum NotRunReason {
     NoChecks,
+    NoTests,
     NeedsConfirmation,
     ScriptChanged,
     BrakeBlocked,
@@ -450,6 +451,16 @@ pub fn execute(
     }
     let code = exit_status.and_then(|s| s.code());
     let passed = exit_status.is_some_and(|s| s.success());
+    if detect_no_tests(code, &combined) {
+        return ExecResult {
+            status: CheckStatus::NotRun,
+            exit_code: code,
+            timed_out: false,
+            duration_ms,
+            output: combined,
+            not_run_reason: Some(NotRunReason::NoTests),
+        };
+    }
     ExecResult {
         status: if passed { CheckStatus::Passed } else { CheckStatus::Failed },
         exit_code: code,
@@ -458,6 +469,271 @@ pub fn execute(
         output: combined,
         not_run_reason: None,
     }
+}
+
+/// Strips ANSI escape sequences so runner output checks never trip on terminal color codes.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for ch in chars.by_ref() {
+                    if ('@'..='~').contains(&ch) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Strips optional pnpm/workspace line prefixes like `apps/desktop test: ` or `│ `.
+fn strip_runner_prefix(line: &str) -> &str {
+    let mut s = line.trim();
+    if let Some(rest) = s.strip_prefix('│') {
+        s = rest.trim_start();
+    }
+    if let Some((head, tail)) = s.split_once(": ") {
+        let mut parts = head.trim().split_whitespace();
+        if let (Some(pkg), Some(script), None) = (parts.next(), parts.next(), parts.next())
+            && !pkg.eq_ignore_ascii_case("test")
+            && !pkg.contains("Error")
+            && !pkg.contains("ERROR")
+            && !pkg.eq_ignore_ascii_case("fail")
+            && !pkg.eq_ignore_ascii_case("error")
+            && (pkg.contains('/')
+                || pkg.starts_with('@')
+                || matches!(script, "test" | "check" | "lint" | "typecheck")
+                || script.starts_with("test:")
+                || script.starts_with("check:"))
+        {
+            s = tail.trim_start();
+        }
+    }
+    s
+}
+
+/// True when the output shows ANY sign of a genuine test failure, syntax/compile/runtime error,
+/// missing command, or failing assertion — so a real failure is never misclassified as `NoTests`.
+fn has_failure_signal(clean: &str) -> bool {
+    for raw_line in clean.lines() {
+        let line = strip_runner_prefix(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        // Ignore only the exact zero-tests error messages emitted by Mocha / Playwright.
+        if line == "Error: No tests found"
+            || line.starts_with("Error: No tests found.")
+            || line.starts_with("Error: No test files found:")
+        {
+            continue;
+        }
+        if line.starts_with("FAIL ")
+            || line.starts_with("FAIL\t")
+            || line.starts_with("--- FAIL:")
+            || line.starts_with("FAILED ")
+            || line.starts_with("ERROR collecting")
+            || line.starts_with("× ")
+            || line.starts_with("✗ ")
+            || line.starts_with("❯ ")
+            || line.starts_with("error[")
+            || line.starts_with("error: ")
+            || line.starts_with("Error: ")
+            || line.starts_with("SyntaxError")
+            || line.starts_with("TypeError")
+            || line.starts_with("ReferenceError")
+            || line.starts_with("RangeError")
+            || line.starts_with("EvalError")
+            || line.starts_with("AggregateError")
+            || line.starts_with("AssertionError")
+            || line.starts_with("Unhandled ")
+            || line.starts_with("Uncaught ")
+            || line.starts_with("panicked at")
+            || line.starts_with("thread '")
+        {
+            return true;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("test result: failed")
+            || lower.contains("assertionerror")
+            || lower.contains("syntaxerror")
+            || lower.contains("typeerror")
+            || lower.contains("referenceerror")
+            || lower.contains("cannot find module")
+            || lower.contains("err_module_not_found")
+            || lower.contains("enoent")
+            || lower.contains("command not found")
+            || lower.contains("is not recognized as an internal or external command")
+            || lower.contains("segmentation fault")
+            || lower.contains("unhandled rejection")
+            || lower.contains("unhandled error")
+            || lower.contains("error ts")
+            || lower.contains("compilation failed")
+            || lower.contains("could not compile")
+        {
+            return true;
+        }
+        if (line.starts_with("Tests ") || line.starts_with("Test Files ") || line.starts_with("Test Suites:"))
+            && lower.contains("failed")
+        {
+            return true;
+        }
+        if let Some(num) = line.strip_suffix(" failing")
+            && num.trim().parse::<u64>().is_ok_and(|n| n > 0)
+        {
+            return true;
+        }
+        if line.starts_with('=')
+            && line.ends_with('=')
+            && (lower.contains(" failed") || lower.contains(" error"))
+        {
+            return true;
+        }
+        if let Some(rest) = line.strip_prefix("ℹ fail ").or_else(|| line.strip_prefix("# fail "))
+            && rest.trim().parse::<u64>().is_ok_and(|n| n > 0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detects an unambiguous "zero tests found / 0 tests ran" outcome from known test runners,
+/// rejecting whenever any sign of a real failure, compile/config error, or executed failure exists.
+pub fn detect_no_tests(exit_code: Option<i32>, output: &str) -> bool {
+    if output.trim().is_empty() {
+        return false;
+    }
+    let clean = strip_ansi(output);
+    if has_failure_signal(&clean) {
+        return false;
+    }
+    let lines: Vec<&str> = clean
+        .lines()
+        .map(strip_runner_prefix)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    // 1. Vitest ("No test files found, exiting with code 1" or "No test files found" with Vitest output).
+    if matches!(exit_code, Some(0) | Some(1)) {
+        let has_vitest_exact = lines.iter().any(|l| {
+            l.starts_with("No test files found, exiting with code 1")
+                || *l == "No test files found"
+        });
+        let has_vitest_ctx = lines.iter().any(|l| l.starts_with("No test files found"))
+            && lines.iter().any(|l| {
+                l.starts_with("RUN  v")
+                    || l.starts_with("include:")
+                    || l.to_ascii_lowercase().contains("vitest")
+            });
+        let vitest_passed_tests = lines.iter().any(|l| {
+            (l.starts_with("Tests ") || l.starts_with("Test Files ")) && l.contains("passed")
+        });
+        if (has_vitest_exact || has_vitest_ctx) && !(exit_code == Some(0) && vitest_passed_tests) {
+            return true;
+        }
+    }
+
+    // 2. Jest ("No tests found, exiting with code 1" or "No tests found" with Jest hint).
+    if matches!(exit_code, Some(0) | Some(1)) {
+        let has_jest_exact = lines
+            .iter()
+            .any(|l| l.starts_with("No tests found, exiting with code 1"));
+        let has_jest_ctx = lines.iter().any(|l| *l == "No tests found")
+            && lines
+                .iter()
+                .any(|l| l.contains("--passWithNoTests") || l.to_ascii_lowercase().contains("jest"));
+        let jest_passed_tests = lines
+            .iter()
+            .any(|l| (l.starts_with("Tests:") || l.starts_with("Test Suites:")) && l.contains("passed"));
+        if (has_jest_exact || has_jest_ctx) && !(exit_code == Some(0) && jest_passed_tests) {
+            return true;
+        }
+    }
+
+    // 3. Pytest (dedicated exit code 5 = NO_TESTS_COLLECTED + pytest zero-tests text).
+    if exit_code == Some(5)
+        && lines.iter().any(|l| {
+            let low = l.to_ascii_lowercase();
+            low.contains("collected 0 items") || low.contains("no tests ran")
+        })
+    {
+        return true;
+    }
+
+    // 4. Cargo test (exit 0, only "running 0 tests" and every "test result:" line is 0 passed / 0 failed / 0 ignored).
+    if exit_code == Some(0) {
+        let has_running_zero = lines.iter().any(|l| *l == "running 0 tests");
+        let has_running_nonzero = lines.iter().any(|l| {
+            l.strip_prefix("running ")
+                .and_then(|r| r.strip_suffix(" tests").or_else(|| r.strip_suffix(" test")))
+                .and_then(|n| n.trim().parse::<u64>().ok())
+                .is_some_and(|n| n > 0)
+        });
+        let result_lines: Vec<&&str> = lines
+            .iter()
+            .filter(|l| l.starts_with("test result:"))
+            .collect();
+        if has_running_zero
+            && !has_running_nonzero
+            && !result_lines.is_empty()
+            && result_lines
+                .iter()
+                .all(|l| l.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored;"))
+        {
+            return true;
+        }
+    }
+
+    // 5. Go test (exit 0, at least one "[no test files]" package and zero packages with ran tests).
+    if exit_code == Some(0) {
+        let has_go_no_tests = lines
+            .iter()
+            .any(|l| l.starts_with('?') && l.ends_with("[no test files]"));
+        let has_go_ran = lines
+            .iter()
+            .any(|l| l.starts_with("ok ") || l.starts_with("ok\t") || l.starts_with("--- PASS:"));
+        if has_go_no_tests && !has_go_ran {
+            return true;
+        }
+    }
+
+    // 6. Node built-in test runner (`node --test`: 0 tests, 0 pass, 0 fail).
+    if matches!(exit_code, Some(0) | Some(1)) {
+        let has_zero_tests = lines.iter().any(|l| *l == "ℹ tests 0" || *l == "# tests 0");
+        let has_zero_pass = lines.iter().any(|l| *l == "ℹ pass 0" || *l == "# pass 0");
+        let has_zero_fail = lines.iter().any(|l| *l == "ℹ fail 0" || *l == "# fail 0");
+        if has_zero_tests && has_zero_pass && has_zero_fail {
+            return true;
+        }
+    }
+
+    // 7. Mocha / Playwright zero-test messages (already verified no other error in `has_failure_signal`).
+    if exit_code == Some(1) {
+        if lines
+            .iter()
+            .any(|l| l.starts_with("Error: No test files found:"))
+        {
+            return true;
+        }
+        if lines
+            .iter()
+            .any(|l| *l == "Error: No tests found" || l.starts_with("Error: No tests found."))
+            && lines.iter().any(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("playwright") || low.contains("running 0 tests")
+            })
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn shell_command(command: &str, run_dir: &Path) -> Command {
@@ -709,5 +985,69 @@ mod tests {
         assert_eq!(aborted.status, CheckStatus::Aborted);
         assert!(!aborted.timed_out);
         assert!(c0.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn detect_no_tests_recognizes_known_runners_and_never_hides_real_failures() {
+        // Positive: Vitest direct and via pnpm recursive workspace output.
+        assert!(detect_no_tests(
+            Some(1),
+            "\n RUN  v3.2.7 /tmp/proj\n\nNo test files found, exiting with code 1\ninclude: **/*.test.ts\n"
+        ));
+        assert!(detect_no_tests(
+            Some(1),
+            "Scope: 2 of 3 workspace projects\napps/desktop test: No test files found, exiting with code 1\napps/desktop test: Failed\nERR_PNPM_RECURSIVE_RUN_FIRST_FAIL @app/desktop@0.1.0 test: `vitest run`\nExit status 1\n"
+        ));
+        assert!(detect_no_tests(
+            Some(0),
+            " RUN  v3.2.7 /tmp/proj\nNo test files found\n"
+        ));
+        // Positive: Jest, Pytest (exit 5), Cargo (0 passed), Go, Node test runner, Mocha.
+        assert!(detect_no_tests(Some(1), "No tests found, exiting with code 1\nRun with `--passWithNoTests`\n"));
+        assert!(detect_no_tests(Some(5), "collected 0 items\n\n=== no tests ran in 0.01s ===\n"));
+        assert!(detect_no_tests(
+            Some(0),
+            "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        ));
+        assert!(detect_no_tests(Some(0), "?   \texample.com/app\t[no test files]\n"));
+        assert!(detect_no_tests(Some(0), "ℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\n"));
+        assert!(detect_no_tests(Some(1), "Error: No test files found: \"test\"\n"));
+
+        // Negative: real failures must NEVER be misclassified as NoTests!
+        assert!(!detect_no_tests(
+            Some(1),
+            "FAIL src/foo.test.ts\n  AssertionError: expected 'No test files found, exiting with code 1' to equal 'ok'\nTests  1 failed (1)\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(1),
+            "SyntaxError: Unexpected token\nNo test files found, exiting with code 1\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(1),
+            "sh: vitest: command not found\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(2),
+            "ERROR collecting tests/test_app.py\ncollected 0 items\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(1),
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored;\nrunning 0 tests\n"
+        ));
+        // Negative: passing suites with real tests must stay Passed!
+        assert!(!detect_no_tests(
+            Some(0),
+            "RUN  v3.2.7 /tmp/proj\nstdout: No test files found\nTest Files  1 passed (1)\nTests  2 passed (2)\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(0),
+            "running 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored;\nrunning 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored;\n"
+        ));
+        assert!(!detect_no_tests(
+            Some(0),
+            "?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.01s\n"
+        ));
+        assert!(!detect_no_tests(Some(0), "all-green\n"));
+        assert!(!detect_no_tests(Some(1), ""));
     }
 }

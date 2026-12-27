@@ -36,7 +36,7 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
                 crate::owner_events::terminal(&app, state.clone());
                 crate::ci_return::terminal(&app, &path, &state);
                 crate::front::on_terminal_hook(&app, &path, &state);
-                crate::proof::on_terminal_hook(&app, &state);
+                crate::proof::on_terminal_hook(&app, &path, &state);
                 let _ = app.emit("session-state", state);
             }
         }

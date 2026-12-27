@@ -4032,6 +4032,10 @@ impl mcp::McpHost for DesktopMcpHost {
         orchestrator::create_worktree(Path::new(project_path), group, name)
     }
 
+    fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {
+        crate::proof::on_worktree_created(&self.app, session, Path::new(project_path), worktree);
+    }
+
     fn wait_for_worktree(&self, slug: &str, project_path: &str, group: &str, name: &str) -> Result<String, String> {
         worktree_disk::commands::queue_worktree(slug, project_path, group, name).map(|t| t.disk)
     }
