@@ -233,6 +233,7 @@ fn remove_worktree_if_clean(path: &Path) {
         return;
     }
     let _ = fs::remove_dir_all(path);
+    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
 }
 
 fn scrub_mcp_log(support: &Path, chat_id: &str) -> Result<(), String> {

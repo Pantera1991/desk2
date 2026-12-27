@@ -141,6 +141,52 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
             let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
             Ok(json!({ "path": phone::upload(&uploads(), &id, &name, offset, &data)? }))
         }
+        Action::FrontState { path, dir, after_seq } => {
+            let real = phone::allowed_path(&path, &folders(app), &env::home())?;
+            let front = app
+                .try_state::<crate::front::AppFront>()
+                .ok_or("Front check engine is unavailable")?;
+            if let Some(seq) = after_seq {
+                let events = front.0.phone_events_since(node, &real, dir.as_deref(), seq);
+                Ok(json!({ "events": events }))
+            } else {
+                let state = front.0.phone_state(node, &real, dir.as_deref());
+                serde_json::to_value(state).map_err(|e| e.to_string())
+            }
+        }
+        Action::FrontShot { path, dir, name, problem_id, width, offset } => {
+            let real = phone::allowed_path(&path, &folders(app), &env::home())?;
+            let front = app
+                .try_state::<crate::front::AppFront>()
+                .ok_or("Front check engine is unavailable")?;
+            front.0.phone_shot_chunk(
+                &real,
+                dir.as_deref(),
+                name.as_deref(),
+                problem_id.as_deref(),
+                width,
+                offset,
+            )
+        }
+        Action::FrontFix { path, dir, problem_ids } => {
+            crate::unlocked(&app.state::<lock::Lock>())?;
+            let real = phone::allowed_path(&path, &folders(app), &env::home())?;
+            let front = app
+                .try_state::<crate::front::AppFront>()
+                .ok_or("Front check engine is unavailable")?;
+            let res = front.0.fix_problems(&real, dir.as_deref(), &problem_ids)?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        Action::FrontKeep { path, dir, problem_id, kept } => {
+            crate::unlocked(&app.state::<lock::Lock>())?;
+            let real = phone::allowed_path(&path, &folders(app), &env::home())?;
+            let front = app
+                .try_state::<crate::front::AppFront>()
+                .ok_or("Front check engine is unavailable")?;
+            let _ = front.0.set_kept(&real, dir.as_deref(), &problem_id, kept)?;
+            let state = front.0.phone_state(node, &real, dir.as_deref());
+            serde_json::to_value(state).map_err(|e| e.to_string())
+        }
         // The rest went to the window.
         _ => Err("not a valid request".into()),
     }
