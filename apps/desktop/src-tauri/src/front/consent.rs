@@ -39,7 +39,6 @@ const SERVER_CONFIG_FILES: &[&str] = &[
     "webpack.config.ts",
     "remix.config.js",
     "angular.json",
-    "index.html",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,7 +365,10 @@ fn detect_stamp(cwd: &Path) -> String {
             .strip_prefix(cwd)
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        for name in std::iter::once("package.json").chain(SERVER_CONFIG_FILES.iter().copied()) {
+        for name in ["package.json", "index.html"]
+            .into_iter()
+            .chain(SERVER_CONFIG_FILES.iter().copied())
+        {
             let p = dir.join(name);
             if let Ok(meta) = fs::metadata(&p) {
                 let mtime = meta
