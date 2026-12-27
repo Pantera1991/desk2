@@ -3,13 +3,26 @@ import { createElement } from "react";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
 import { WeeklyLimits } from "../WeeklyLimits";
-import { accountWeek, decidingOf, fmtReset, quotaColor, switchAdvice } from "../accountsModel";
+import {
+  accountWeek,
+  clockHHMM,
+  dayClock,
+  decidingOf,
+  fmtPace,
+  hasKnownReset,
+  isWindowExpired,
+  quotaColor,
+  resetsIn,
+  switchAdvice,
+  windowElapsed,
+  windowForecast,
+} from "../accountsModel";
 
 // API credentials are stored by the native backend, never by the view.
 const sources = [
   { name: 'Claude', avatar: 'claude', agent: 'claude', plan: 'Claude Code', path: 'CLAUDE_CONFIG_DIR', period: 'Okno 5 h' },
   { name: 'Codex', avatar: 'codex', agent: 'codex', plan: 'ChatGPT', path: 'CODEX_HOME', period: 'Okno 5 h' },
-  { name: 'Gemini', avatar: 'gemini', agent: 'gemini', plan: 'Google', path: 'GEMINI_CLI_HOME', period: 'Dzisiaj' },
+  { name: 'Gemini', avatar: 'gemini', agent: 'gemini', plan: 'Google', path: 'GEMINI_CLI_HOME', period: 'Dzisiaj', fixed: true },
   { name: 'Grok API', avatar: 'grok', agent: 'opencode', provider: 'grok', plan: 'API · OpenCode', period: 'Brak danych limitu API', api: true },
   { name: 'OpenAI API', avatar: 'codex', agent: 'codex', provider: 'openai', plan: 'API · Codex', period: 'Brak danych limitu API', api: true },
   { name: 'Anthropic API', avatar: 'claude', agent: 'claude', provider: 'anthropic', plan: 'API · Claude', period: 'Brak danych limitu API', api: true },
@@ -37,7 +50,7 @@ export class Component extends DCLogic {
     const toast = this.props.toast || (() => {});
     const actions = this.props.actions;
     const s = this.state;
-    const allRows = this.props.rows || [];
+    const allRows = (this.props.rows || []).filter(a => !(a.agent === 'gemini' && !a.apiProvider));
     const q = (s.search || '').trim().toLowerCase();
     const rows = q
       ? allRows.filter(a => {
@@ -48,8 +61,15 @@ export class Component extends DCLogic {
     const autoSwitch = s.autoSwitchLocal !== undefined ? s.autoSwitchLocal : !!this.props.autoSwitch;
     const nowSec = Math.floor(Date.now() / 1000);
     const active = allRows.find(a => a.isDefault && a.agent === 'claude') || allRows.find(a => a.isDefault);
-    const advice = switchAdvice(allRows);
+    const advice = switchAdvice(allRows, nowSec);
     const showAdvice = s.suggest && !s.dismissed && !!advice;
+    const shortDays = [this.tr('nd.'), this.tr('pn.'), this.tr('wt.'), this.tr('śr.'), this.tr('czw.'), this.tr('pt.'), this.tr('sob.')];
+    const around = (atSec) => {
+      const time = clockHHMM(atSec);
+      const d = new Date(atSec * 1000);
+      if (d.toDateString() === new Date(nowSec * 1000).toDateString()) return this.tr('dziś ok. {time}', { time });
+      return this.tr('{day} ok. {time}', { day: shortDays[d.getDay()], time });
+    };
     const select = async (a) => {
       this.setState({ menu: null, dismissed: false });
       try { await actions.setDefault(a.id); toast(this.tr('Nowe sesje będą korzystać z konta {name}', { name: a.name })); }
@@ -74,22 +94,69 @@ export class Component extends DCLogic {
       const source = sources[sourceIndex(a.agent, a.apiProvider)];
       const current = a.isDefault;
       const wide = i < wideCount;
-      const resets = a.windows.map(w => w.resetsAt).filter(at => at > nowSec);
-      const reset = resets.length ? fmtReset(Math.min(...resets), nowSec) : '';
       const windows = a.windows.length ? a.windows.map((w) => {
         const period = w.label === '5h' ? this.tr(source.period) : this.tr('7 dni');
+        const label = w.group ? groupName(w.group) + ' · ' + period : period;
+        if (isWindowExpired(w, nowSec)) {
+          const ended = this.tr('Okno minęło · brak nowego odczytu');
+          return {
+            label, value: '—', title: ended, percent: 0, width: '0%', color: 'var(--fg-muted)',
+            hasTick: false, tickLeft: '0%', hasMeta: true, resetText: ended,
+            hasElapsed: false, elapsedText: '', hasForecast: false, forecastText: '', forecastClass: '',
+            hasBudget: false, budgetText: '',
+          };
+        }
+        if (!hasKnownReset(w, nowSec)) {
+          const unknown = this.tr('Nieznany czas odnowienia');
+          return {
+            label, value: w.percent + '%', title: unknown, percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent),
+            hasTick: false, tickLeft: '0%', hasMeta: true, resetText: unknown,
+            hasElapsed: false, elapsedText: '', hasForecast: false, forecastText: '', forecastClass: '',
+            hasBudget: false, budgetText: '',
+          };
+        }
+        const gone = windowElapsed(w.resetsAt, w.label, nowSec);
+        const resetText = this.tr('reset {when} · za {left}', { when: dayClock(w.resetsAt, nowSec, shortDays), left: resetsIn(w.resetsAt, nowSec) });
+        const elapsedText = gone !== null ? this.tr('▲ minęło {n}% okna', { n: Math.round(gone * 100) }) : '';
+        const f = windowForecast(w.percent, w.resetsAt, w.label, nowSec);
+        let forecastText = '';
+        let forecastClass = '';
+        let budgetText = '';
+        if (f) {
+          if (f.endsAt !== null) {
+            forecastText = this.tr('tempo {pace}%/h → 100% {when}, {left} przed resetem', {
+              pace: fmtPace(f.pacePerHour), when: around(f.endsAt), left: resetsIn(nowSec + f.beforeReset, nowSec),
+            });
+            forecastClass = f.beforeReset > 86_400 ? 'high' : 'warn';
+          } else {
+            forecastText = this.tr('tempo {pace}%/h → na koniec okna ok. {end}%', {
+              pace: fmtPace(f.pacePerHour), end: Math.round(f.endPercent),
+            });
+          }
+          if (f.dailyBudget !== null) {
+            budgetText = this.tr('żeby dociągnąć do resetu: najwyżej {n}% dziennie', { n: f.dailyBudget.toFixed(1) });
+          }
+        }
         return {
-          label: w.group ? groupName(w.group) + ' · ' + period : period, value: w.percent + '%',
-          title: w.resetsAt > nowSec ? this.tr('Reset za {t}', { t: fmtReset(w.resetsAt, nowSec) }) : '',
-          percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
+          label, value: w.percent + '%',
+          title: [resetText, elapsedText, forecastText, budgetText].filter(Boolean).join(' · '),
+          percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent),
+          hasTick: gone !== null, tickLeft: gone !== null ? (gone * 100).toFixed(1) + '%' : '0%',
+          hasMeta: true, resetText,
+          hasElapsed: !!elapsedText, elapsedText,
+          hasForecast: !!forecastText, forecastText, forecastClass,
+          hasBudget: !!budgetText, budgetText,
         };
-      }) : [{ label: this.tr(source.period), value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0) }];
+      }) : [{
+        label: this.tr(source.period), value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0),
+        hasTick: false, tickLeft: '0%', hasMeta: false, resetText: '', hasElapsed: false, elapsedText: '',
+        hasForecast: false, forecastText: '', forecastClass: '', hasBudget: false, budgetText: '',
+      }];
       const note = [why(a), readNote(a)].filter(Boolean).join(' ');
       return {
-        ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
+        ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
-        hasReset: !!reset, resetHint: reset ? this.tr('Najbliższy reset za {reset}', { reset }) : '',
         windows, note, hasNote: !!note, canLogin: !!a.loginCommand,
         login: async () => {
           try { await actions.login(a.loginCommand); }
@@ -116,8 +183,8 @@ export class Component extends DCLogic {
     while (inUse(source.name + ' #' + number)) number++;
     const exampleName = source.name + ' #' + number;
     const chartRow = active;
-    const chartWindow = chartRow && decidingOf(chartRow).find(w => w.label === '5h');
-    const chartReset = chartWindow ? fmtReset(chartWindow.resetsAt, nowSec) : '';
+    const chartWindow = chartRow && decidingOf(chartRow, nowSec).find(w => w.label === '5h');
+    const chartReset = chartWindow && hasKnownReset(chartWindow, nowSec) ? resetsIn(chartWindow.resetsAt, nowSec) : '';
     const week = accountWeek(this.props.history || [], active?.id, new Date(), chartWindow?.percent);
     const readAt = Math.max(0, ...allRows.map(a => a.checkedAt || 0));
     return {
@@ -150,7 +217,7 @@ export class Component extends DCLogic {
           color: value === null ? 'var(--fg-subtle)' : quotaColor(value) };
       }),
       chartLabel: chartRow ? this.tr('limitu w oknie 5 h') : this.tr('Ostatni odczyt'),
-      chartNote: chartReset ? this.tr('Reset za {t}', { t: chartReset }) : this.tr('Brak odczytu limitów'),
+      chartNote: chartReset ? this.tr('Reset za {t}', { t: chartReset }) : chartWindow ? this.tr('Nieznany czas odnowienia') : this.tr('Brak odczytu limitów'),
       suggest: s.suggest, showAdvice, hideAdvice: !showAdvice, adviceClass: showAdvice ? 'amber-glow' : '',
       adviceText: advice ? this.tr('{from} przekroczy limit niedługo. Przełączyć nowe sesje na {to}?', { from: advice.from.name, to: advice.to.name }) : '',
       adviceState: !s.suggest ? this.tr('Sugestie są wyłączone.') : s.dismissed && advice ? this.tr('Konto {name} pozostaje aktywne.', { name: advice.from.name }) :

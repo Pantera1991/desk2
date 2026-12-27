@@ -23,8 +23,8 @@ it("the refresh button asks the providers again and the screen says when it read
   const root = createRoot(host);
   await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><AccountsView /></QueryClientProvider>));
   await act(() => vi.waitFor(() => expect(host.textContent).toMatch(/Odczyt \d\d:\d\d/)));
-  expect(usage.mock.calls).toEqual([[["claude", "codex", "gemini", "agy"]]]);
+  expect(usage.mock.calls).toEqual([[["claude", "codex", "agy"]]]);
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Odśwież konta i limity"]')!.click());
-  await act(() => vi.waitFor(() => expect(usage.mock.calls).toContainEqual([["claude", "codex", "gemini", "agy"], true])));
+  await act(() => vi.waitFor(() => expect(usage.mock.calls).toContainEqual([["claude", "codex", "agy"], true])));
   await act(async () => root.unmount());
 });

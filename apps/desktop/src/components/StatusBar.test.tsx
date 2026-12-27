@@ -51,6 +51,8 @@ it("shows labeled windows for every agent and forces a fresh read on refresh cli
   expect(host.textContent).toContain("7d 100%");
   expect(host.textContent).not.toContain("5h 0%");
 
+  expect(usage.mock.calls[0]?.[0]).not.toContain("gemini");
+  expect(usage.mock.calls[0]?.[0]).toContain("agy");
   expect(usage.mock.calls[0]?.[1]).toBe(false);
   const refresh = host.querySelector<HTMLButtonElement>('[aria-label="Odśwież limity"]')!;
   await act(async () => refresh.click());

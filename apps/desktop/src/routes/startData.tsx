@@ -51,7 +51,7 @@ export function NativeStartView() {
   const bots = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, refetchInterval: 30_000 });
   const tasks = useQuery({ queryKey: ["mcp-plan"], queryFn: () => api.mcpPlan(), refetchInterval: 15_000 });
   const browserStatus = useQuery({ queryKey: ["agent-browser-status"], queryFn: () => api.agentBrowserStatus(), staleTime: 30_000, retry: false });
-  const accountAgents = [...new Set(desk.accounts.map(a => a.agent))].sort();
+  const accountAgents = [...new Set(desk.accounts.map(a => a.agent).filter(a => a !== "gemini"))].sort();
   const usage = useQuery({ queryKey: ["accounts-usage", accountAgents], queryFn: () => api.accountsUsage(accountAgents), enabled: accountAgents.length > 0, refetchInterval: 60_000 });
   const runs = useQueries({ queries: (bots.data ?? []).map(b => ({ queryKey: ["automation-runs", b.id], queryFn: () => api.automationsRuns(b.id) })) });
   useEffect(() => {

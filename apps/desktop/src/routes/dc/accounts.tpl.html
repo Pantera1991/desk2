@@ -119,11 +119,22 @@
           <div class="meters">
             <sc-for list="{{acct.windows}}" as="quota" hint-placeholder-count="1">
               <div class="stack meter" title="{{quota.title}}">
-                <div class="between wrap">
-                  <span class="muted">{{quota.label}}</span>
+                <div class="meter-head">
+                  <span class="muted meter-label">{{quota.label}}</span>
                   <b style="color:{{quota.color}}">{{quota.value}}</b>
                 </div>
-                <div class="bar" role="meter" aria-label="{{quota.label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{quota.percent}}" aria-valuetext="{{quota.value}}"><i style="width:{{quota.width}};background:{{quota.color}}"></i></div>
+                <div class="meter-bar">
+                  <div class="bar" role="meter" aria-label="{{quota.label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{quota.percent}}" aria-valuetext="{{quota.value}}"><i style="width:{{quota.width}};background:{{quota.color}}"></i></div>
+                  <sc-if value="{{quota.hasTick}}"><i class="meter-tick" style="left:{{quota.tickLeft}}" aria-hidden="true"></i></sc-if>
+                </div>
+                <sc-if value="{{quota.hasMeta}}">
+                  <div class="meter-meta">
+                    <span class="mono-caption">{{quota.resetText}}</span>
+                    <sc-if value="{{quota.hasElapsed}}"><span class="caption">{{quota.elapsedText}}</span></sc-if>
+                  </div>
+                </sc-if>
+                <sc-if value="{{quota.hasForecast}}"><div class="meter-sub {{quota.forecastClass}}">{{quota.forecastText}}</div></sc-if>
+                <sc-if value="{{quota.hasBudget}}"><div class="meter-sub">{{quota.budgetText}}</div></sc-if>
               </div>
             </sc-for>
           </div>
@@ -133,10 +144,7 @@
               <sc-if value="{{acct.canLogin}}"><button class="btn-ghost btn-sm" onClick="{{acct.login}}">Zaloguj</button></sc-if>
             </div>
           </sc-if>
-          <div class="between wrap">
-            <span class="row rest mono" title="{{acct.resetHint}}">
-              <sc-if value="{{acct.hasReset}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>{{acct.reset}}</sc-if>
-            </span>
+          <div class="account-foot">
             <sc-if value="{{acct.active}}" hint-placeholder-val="{{true}}">
               <span class="caption t-emerald row" style="min-height:28px">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Do nowych sesji
