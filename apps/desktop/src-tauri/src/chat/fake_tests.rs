@@ -773,3 +773,175 @@ fn a_rejected_antigravity_question_tells_the_agent_and_a_stop_cancels_it() {
     let frames = fs::read_to_string(dir.path().join("frames")).unwrap();
     assert!(frames.contains(r#""result":{"action":"cancel"}"#), "{frames}");
 }
+
+#[test]
+fn opencode_2_chat_enforces_ask_and_safety_brake_and_explains_newer_versions() {
+    const FAKE_OPENCODE: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1:] == ["acp"], sys.argv
+assert os.environ.get("OPENCODE_DISABLE_PROJECT_CONFIG") == "true"
+cfg = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+perm = cfg["agent"]["desk-ask"]["permission"]
+for denied in ("task", "execute", "automation_*", "opencode_session_*", "opencode_worktree_create", "cd"):
+    assert perm[denied] == "deny", (denied, perm)
+assert perm["*"] == "ask"
+policies = {(p["action"], p["resource"]): p["effect"] for p in cfg["policies"]}
+assert policies[("experimental.permission.save", "*")] == "deny"
+assert policies[("experimental.tool.auto", "*")] == "deny"
+
+ver = os.environ["TEST_VERSION"]
+downgrade = os.environ.get("TEST_DOWNGRADE") == "1"
+cwd = os.getcwd()
+frames = open("frames", "a")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    frames.write(raw)
+    frames.flush()
+    m = json.loads(raw)
+    method = m.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "protocolVersion": 1,
+            "agentInfo": {"name": "OpenCode", "version": ver},
+            "agentCapabilities": {"mcpCapabilities": {"http": True}}
+        }})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "sessionId": "ses_oc2",
+            "configOptions": [
+                {"id": "model", "type": "select", "currentValue": "opencode/m1", "options": [{"value": "opencode/m1", "name": "M1"}]},
+                {"id": "mode", "type": "select", "currentValue": "desk-ask", "options": [{"value": "desk-ask", "name": "desk-ask"}, {"value": "build", "name": "Build"}]}
+            ]
+        }})
+    elif method == "session/set_config_option":
+        assert m["params"]["configId"] == "mode" and m["params"]["value"] == "desk-ask"
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {
+            "configOptions": [
+                {"id": "mode", "type": "select", "currentValue": "desk-ask", "options": [{"value": "desk-ask"}, {"value": "build"}]}
+            ]
+        }})
+    elif method == "session/prompt":
+        if downgrade:
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "ses_oc2",
+                "update": {"sessionUpdate": "config_option_update", "configOptions": [
+                    {"id": "mode", "type": "select", "currentValue": "build", "options": [{"value": "desk-ask"}, {"value": "build"}]}
+                ]}
+            }})
+            continue
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "ses_oc2",
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "shell", "title": "shell", "kind": "execute", "status": "pending", "rawInput": {"cwd": cwd}}
+        }})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "ses_oc2",
+            "update": {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "kind": "execute", "status": "in_progress", "title": "rm -rf photos", "rawInput": {"command": "rm -rf photos", "workdir": "/elsewhere"}}
+        }})
+        send({"jsonrpc": "2.0", "id": 77, "method": "session/request_permission", "params": {
+            "sessionId": "ses_oc2",
+            "toolCall": {"toolCallId": "c1", "name": "shell", "title": "rm -rf photos", "kind": "execute", "status": "pending", "rawInput": {"command": "rm -rf photos", "workdir": "/elsewhere"}},
+            "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}, {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]
+        }})
+        ans = json.loads(sys.stdin.readline())
+        frames.write(json.dumps(ans) + "\n")
+        frames.flush()
+        decision = ans["result"]["outcome"]["optionId"]
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "ses_oc2",
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"decision:{decision}"}}
+        }})
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+"#;
+
+    let run_version = |ver: &str, downgrade: bool| -> (Vec<ChatEvent>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("opencode");
+        fs::write(&bin, FAKE_OPENCODE).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let chats = Chats::default();
+        let (tx, rx) = mpsc::channel();
+        chats
+            .start(
+                "oc-test".into(),
+                Config {
+                    computer: None,
+                    agent: Agent::Opencode,
+                    program: bin,
+                    cwd: dir.path().into(),
+                    model: None,
+                    effort: None,
+                    permission: Permission::Ask,
+                    env: vec![
+                        ("TEST_VERSION".into(), ver.into()),
+                        ("TEST_DOWNGRADE".into(), if downgrade { "1" } else { "0" }.into()),
+                    ],
+                    disabled_mcp: vec![],
+                    mcp: Default::default(),
+                    acp: None,
+                },
+                None,
+                move |ev| {
+                    let _ = tx.send(ev);
+                },
+            )
+            .unwrap();
+        chats.send_text("oc-test", "clean up".into()).unwrap();
+        let mut events = Vec::new();
+        loop {
+            let ev = next(&rx);
+            if let PermissionRequest { ref id, .. } = ev {
+                chats.answer("oc-test", id, false).unwrap();
+            }
+            let done = matches!(ev, TurnEnd { .. });
+            events.push(ev);
+            if done {
+                break;
+            }
+        }
+        chats.shutdown();
+        let frames = fs::read_to_string(dir.path().join("frames")).unwrap_or_default();
+        (events, frames)
+    };
+
+    for ver in ["2.6.7", "1.19.3"] {
+        let (events, _) = run_version(ver, false);
+        let asked_brake = events.iter().find_map(|ev| match ev {
+            PermissionRequest { brake, .. } => Some(brake.clone()),
+            _ => None,
+        });
+        let hits = asked_brake.expect("OpenCode must ask Desk before running a command");
+        assert_eq!(
+            (hits.len(), hits[0].kind, hits[0].target.as_str()),
+            (1, crate::brake::Kind::Delete, "/elsewhere/photos"),
+            "{ver}: safety brake must see explicit workdir over initial session cwd"
+        );
+        assert_eq!(said(&events), "decision:reject");
+        assert!(!events.iter().any(|e| matches!(e, Error { .. })), "{ver}: {events:?}");
+    }
+
+    // Mid-session `config_option_update` downgrade to `build` fails closed immediately.
+    let (downgraded, _) = run_version("2.6.7", true);
+    assert!(
+        downgraded.iter().any(|e| matches!(e, Error { message } if message.contains("zgod") || message.contains("permission"))),
+        "{downgraded:?}"
+    );
+
+    // Unknown newer version (3.0.0) and unsafe older 2.x (2.0.0) stop before opening a session with clear messages.
+    let (future_events, future_frames) = run_version("3.0.0", false);
+    assert!(!future_frames.contains("\"session/new\""), "{future_frames}");
+    assert!(
+        future_events.iter().any(|e| matches!(e, Error { message } if message.contains("3.0.0") && message.contains("Desk"))),
+        "{future_events:?}"
+    );
+
+    let (old_v2_events, old_v2_frames) = run_version("2.0.0", false);
+    assert!(!old_v2_frames.contains("\"session/new\""), "{old_v2_frames}");
+    assert!(
+        old_v2_events.iter().any(|e| matches!(e, Error { message } if message.contains("2.0.0") && message.contains("2.4.4"))),
+        "{old_v2_events:?}"
+    );
+}

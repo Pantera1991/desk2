@@ -88,7 +88,15 @@ const MAX_DAILY_COUNT_DAYS: usize = 32;
 const CODEX_BEGIN: &str = "# >>> desk local mcp server (managed per active Desk session)";
 const CODEX_END: &str = "# <<< desk local mcp server";
 
-const SUPPORTED_PROTOCOLS: &[&str] = &["2025-03-26", "2024-11-05"];
+const MODERN_PROTOCOL: &str = "2026-07-28";
+const LEGACY_PROTOCOLS: &[&str] = &["2025-03-26", "2024-11-05"];
+const SUPPORTED_PROTOCOLS: &[&str] = &[MODERN_PROTOCOL, "2025-03-26", "2024-11-05"];
+const MCP_HEADER_MISMATCH: i64 = -32020;
+const MCP_UNSUPPORTED_VERSION: i64 = -32022;
+const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
+const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 pub const READ_TOOLS: &[&str] = &[
     "api_bot_profiles",
     "web_chat_result",
@@ -4665,6 +4673,377 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
     })
 }
 
+fn jsonrpc_error_data(id: Value, code: i64, message: impl Into<String>, data: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message.into(), "data": data }
+    })
+}
+
+fn unsupported_protocol_error(id: Value, requested: &str) -> Value {
+    jsonrpc_error_data(
+        id,
+        MCP_UNSUPPORTED_VERSION,
+        "Unsupported protocol version",
+        json!({
+            "supported": SUPPORTED_PROTOCOLS,
+            "requested": requested
+        }),
+    )
+}
+
+fn server_info_meta() -> Value {
+    json!({
+        META_SERVER_INFO: {
+            "name": SERVER_NAME,
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
+}
+
+fn valid_mcp_header_ascii(raw: &str) -> bool {
+    !raw.is_empty() && raw.bytes().all(|b| matches!(b, 0x09 | 0x20 | 0x21..=0x7E))
+}
+
+fn decode_mcp_header_value(raw: &str) -> Result<String, &'static str> {
+    if !valid_mcp_header_ascii(raw) {
+        return Err("header value contains invalid characters");
+    }
+    if let Some(encoded) = raw.strip_prefix("=?base64?").and_then(|s| s.strip_suffix("?=")) {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| "invalid base64 header encoding")?;
+        return String::from_utf8(bytes).map_err(|_| "invalid UTF-8 in base64 header");
+    }
+    Ok(raw.to_string())
+}
+
+fn is_modern_mcp_request(
+    headers: &HashMap<String, String>,
+    rpc_method: &str,
+    params: Option<&Value>,
+) -> bool {
+    if rpc_method == "server/discover" {
+        return true;
+    }
+    if headers.contains_key("mcp-method")
+        || headers.contains_key("mcp-name")
+        || headers.keys().any(|k| k.starts_with("mcp-param-"))
+    {
+        return true;
+    }
+    if headers
+        .get("mcp-protocol-version")
+        .is_some_and(|v| !LEGACY_PROTOCOLS.contains(&v.as_str()))
+    {
+        return true;
+    }
+    params
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("_meta"))
+        .and_then(Value::as_object)
+        .is_some_and(|m| m.keys().any(|k| k.starts_with("io.modelcontextprotocol/")))
+}
+
+fn validate_modern_mcp_request(
+    headers: &HashMap<String, String>,
+    obj: &Map<String, Value>,
+    rpc_method: &str,
+) -> Result<(Value, Value), (u16, &'static str, Value)> {
+    let raw_id = obj.get("id").cloned().unwrap_or(Value::Null);
+    if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || rpc_method.is_empty() {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(Value::Null, -32600, "invalid request"),
+        ));
+    }
+    let Some(id) = obj.get("id").cloned() else {
+        return Err((400, "Bad Request", jsonrpc_error(Value::Null, -32600, "missing request id")));
+    };
+    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(Value::Null, -32600, "invalid request: id must be a string or integer"),
+        ));
+    }
+    let _ = raw_id;
+
+    let Some(header_version) = headers.get("mcp-protocol-version").map(String::as_str) else {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                MCP_HEADER_MISMATCH,
+                "Header mismatch: missing MCP-Protocol-Version header",
+            ),
+        ));
+    };
+    if !valid_mcp_header_ascii(header_version) {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                MCP_HEADER_MISMATCH,
+                "Header mismatch: invalid MCP-Protocol-Version header",
+            ),
+        ));
+    }
+    if !SUPPORTED_PROTOCOLS.contains(&header_version) {
+        let meta_ver = obj
+            .get("params")
+            .and_then(Value::as_object)
+            .and_then(|p| p.get("_meta"))
+            .and_then(Value::as_object)
+            .and_then(|m| m.get(META_PROTOCOL_VERSION))
+            .and_then(Value::as_str);
+        if meta_ver.is_some_and(|mv| mv != header_version) {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(
+                    id,
+                    MCP_HEADER_MISMATCH,
+                    "Header mismatch: MCP-Protocol-Version header does not match _meta protocolVersion",
+                ),
+            ));
+        }
+        if headers.get("mcp-method").is_some_and(|m| !valid_mcp_header_ascii(m) || m != rpc_method) {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(
+                    id,
+                    MCP_HEADER_MISMATCH,
+                    "Header mismatch: Mcp-Method header does not match body method",
+                ),
+            ));
+        }
+        return Err((
+            400,
+            "Bad Request",
+            unsupported_protocol_error(id, header_version),
+        ));
+    }
+
+    let Some(header_method) = headers.get("mcp-method").map(String::as_str) else {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(id, MCP_HEADER_MISMATCH, "Header mismatch: missing Mcp-Method header"),
+        ));
+    };
+    if !valid_mcp_header_ascii(header_method) || header_method != rpc_method {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                MCP_HEADER_MISMATCH,
+                "Header mismatch: Mcp-Method header does not match body method",
+            ),
+        ));
+    }
+
+    for (k, v) in headers {
+        if k.starts_with("mcp-param-") && decode_mcp_header_value(v).is_err() {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(id, MCP_HEADER_MISMATCH, format!("Header mismatch: invalid {k} header")),
+            ));
+        }
+    }
+
+    let params = match obj.get("params") {
+        Some(v) if v.is_object() => v.clone(),
+        Some(_) => {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(id, -32602, "invalid params: expected object"),
+            ));
+        }
+        None => {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(id, -32602, "invalid params: missing required _meta"),
+            ));
+        }
+    };
+
+    if matches!(rpc_method, "tools/call" | "resources/read" | "prompts/get") {
+        let Some(raw_name) = headers.get("mcp-name") else {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(id, MCP_HEADER_MISMATCH, "Header mismatch: missing Mcp-Name header"),
+            ));
+        };
+        let Ok(decoded_name) = decode_mcp_header_value(raw_name) else {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(id, MCP_HEADER_MISMATCH, "Header mismatch: invalid Mcp-Name header"),
+            ));
+        };
+        let key = if rpc_method == "resources/read" { "uri" } else { "name" };
+        let body_target = params.get(key).and_then(Value::as_str);
+        if body_target != Some(decoded_name.as_str()) {
+            return Err((
+                400,
+                "Bad Request",
+                jsonrpc_error(
+                    id,
+                    MCP_HEADER_MISMATCH,
+                    "Header mismatch: Mcp-Name header does not match request body",
+                ),
+            ));
+        }
+    } else if let Some(raw_name) = headers.get("mcp-name")
+        && decode_mcp_header_value(raw_name).is_err()
+    {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(id, MCP_HEADER_MISMATCH, "Header mismatch: invalid Mcp-Name header"),
+        ));
+    }
+
+    let Some(meta) = params.get("_meta").and_then(Value::as_object) else {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(id, -32602, "invalid params: missing required _meta object"),
+        ));
+    };
+    let Some(meta_version) = meta.get(META_PROTOCOL_VERSION).and_then(Value::as_str) else {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                -32602,
+                "invalid params: missing required io.modelcontextprotocol/protocolVersion",
+            ),
+        ));
+    };
+    if header_version != meta_version {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                MCP_HEADER_MISMATCH,
+                "Header mismatch: MCP-Protocol-Version header does not match _meta protocolVersion",
+            ),
+        ));
+    }
+    if meta_version != MODERN_PROTOCOL {
+        return Err((
+            400,
+            "Bad Request",
+            unsupported_protocol_error(id, meta_version),
+        ));
+    }
+    if !meta.get(META_CLIENT_CAPABILITIES).is_some_and(Value::is_object) {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(
+                id,
+                -32602,
+                "invalid params: missing required io.modelcontextprotocol/clientCapabilities",
+            ),
+        ));
+    }
+    if let Some(client_info) = meta.get(META_CLIENT_INFO)
+        && (!client_info.get("name").is_some_and(Value::is_string)
+            || !client_info.get("version").is_some_and(Value::is_string))
+    {
+        return Err((
+            400,
+            "Bad Request",
+            jsonrpc_error(id, -32602, "invalid params: malformed io.modelcontextprotocol/clientInfo"),
+        ));
+    }
+
+    Ok((id, params))
+}
+
+async fn execute_mcp_tool_call(
+    engine: &Arc<McpEngine>,
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    session: ActiveSession,
+    tool: String,
+    args: Value,
+) -> Value {
+    let eng = engine.clone();
+    let browser = tool == crate::browser_tool::NAME;
+    let pictures = browser
+        || tool == "computer_control"
+        || tool == LOOK_TOOL
+        || tool == crate::artifacts::tools::READ
+        || tool == "front_problems";
+    let left = Arc::new(AtomicBool::new(false));
+    let caller = left.clone();
+    let mut call = tokio::task::spawn_blocking(move || {
+        CALLER_LEFT.set(Some(caller));
+        let outcome = eng.call_tool_blocking(&session, &tool, &args);
+        CALLER_LEFT.set(None);
+        outcome
+    });
+    // The agent gave up or was stopped: an approval it no longer waits for must go away.
+    let gone = async {
+        let mut rest = [0u8; 256];
+        while reader.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+    };
+    let outcome = tokio::select! {
+        outcome = &mut call => outcome,
+        () = gone => { left.store(true, Ordering::SeqCst); call.await }
+    }
+    .map_err(|e| format!("tool task failed: {e}"))
+    .and_then(|r| r);
+    match outcome {
+        Ok(mut data) => {
+            // Send pixels as an MCP image, not an enormous JSON string to the model.
+            let take = |data: &mut Value, key: &str| {
+                data.as_object_mut()
+                    .and_then(|v| v.remove(key))
+                    .and_then(|v| v.as_str().map(str::to_owned))
+            };
+            let image = if pictures { take(&mut data, "image") } else { None };
+            let mime = if pictures { take(&mut data, "mimeType") } else { None }
+                .unwrap_or_else(|| "image/png".into());
+            // The browser and the workflow guide answer with text to read, everything else with data.
+            let text = match data {
+                Value::String(text) => text,
+                data => match data.get("text").and_then(Value::as_str) {
+                    Some(text) if browser => text.to_string(),
+                    _ => serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into()),
+                },
+            };
+            let mut content = vec![json!({"type":"text","text":text})];
+            if let Some(data) = image {
+                content.push(json!({"type":"image","mimeType":mime,"data":data}));
+            }
+            json!({
+                "content": content,
+                "isError": false
+            })
+        }
+        Err(msg) => json!({
+            "content": [{ "type": "text", "text": msg }],
+            "isError": true
+        }),
+    }
+}
+
 async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<(), String> {
     let ends = stream.peer_addr().ok().zip(stream.local_addr().ok());
     let (read_half, mut write_half) = stream.into_split();
@@ -4741,10 +5120,10 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
     };
 
     match method.as_str() {
-        "DELETE" => {
+        "DELETE" if headers.get("mcp-protocol-version").is_none_or(|v| v != MODERN_PROTOCOL) => {
             return write_http_response(&mut write_half, 200, "OK", "application/json", b"{}").await;
         }
-        "GET" | "OPTIONS" => {
+        "DELETE" | "GET" | "OPTIONS" => {
             return write_http_response(
                 &mut write_half,
                 405,
@@ -4804,10 +5183,109 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
         .await;
     };
     let rpc_method = obj.get("method").and_then(Value::as_str).unwrap_or("");
-    let Some(id) = obj.get("id").cloned() else {
+    let modern = is_modern_mcp_request(&headers, rpc_method, obj.get("params"));
+    if !obj.contains_key("id") {
+        if modern {
+            if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") || rpc_method.is_empty() {
+                let resp = serde_json::to_vec(&jsonrpc_error(Value::Null, -32600, "invalid notification"))
+                    .unwrap_or_default();
+                return write_http_response(&mut write_half, 400, "Bad Request", "application/json", &resp).await;
+            }
+            if let Some(m) = headers.get("mcp-method")
+                && (!valid_mcp_header_ascii(m) || m != rpc_method)
+            {
+                let resp = serde_json::to_vec(&jsonrpc_error(
+                    Value::Null,
+                    MCP_HEADER_MISMATCH,
+                    "Header mismatch: Mcp-Method header does not match body method",
+                ))
+                .unwrap_or_default();
+                return write_http_response(&mut write_half, 400, "Bad Request", "application/json", &resp).await;
+            }
+            if let Some(v) = headers.get("mcp-protocol-version")
+                && v != MODERN_PROTOCOL
+            {
+                let resp = serde_json::to_vec(&unsupported_protocol_error(Value::Null, v)).unwrap_or_default();
+                return write_http_response(&mut write_half, 400, "Bad Request", "application/json", &resp).await;
+            }
+        }
         // Notification (e.g. notifications/initialized): no response body.
         return write_http_response(&mut write_half, 202, "Accepted", "text/plain", b"").await;
-    };
+    }
+
+    if modern {
+        let (id, params) = match validate_modern_mcp_request(&headers, obj, rpc_method) {
+            Ok(valid) => valid,
+            Err((status, reason, err)) => {
+                let resp_bytes = serde_json::to_vec(&err).unwrap_or_default();
+                return write_http_response(&mut write_half, status, reason, "application/json", &resp_bytes).await;
+            }
+        };
+        let meta = server_info_meta();
+        let (status, reason, response) = match rpc_method {
+            "server/discover" => {
+                let mut result = json!({
+                    "resultType": "complete",
+                    "supportedVersions": SUPPORTED_PROTOCOLS,
+                    "capabilities": {
+                        "tools": { "listChanged": false }
+                    },
+                    "_meta": meta,
+                    "ttlMs": 0,
+                    "cacheScope": "private"
+                });
+                if session.chat.is_some() && !only_artifacts(&session) {
+                    result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+                }
+                (200, "OK", json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+            }
+            "tools/list" => (
+                200,
+                "OK",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "resultType": "complete",
+                        "tools": offered_tools(&session, engine.host.pictures_on()),
+                        "ttlMs": 0,
+                        "cacheScope": "private",
+                        "_meta": meta
+                    }
+                }),
+            ),
+            "tools/call" => {
+                let Some(tool) = params.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    let err = serde_json::to_vec(&jsonrpc_error(id, -32602, "invalid params: missing tool name"))
+                        .unwrap_or_default();
+                    return write_http_response(&mut write_half, 400, "Bad Request", "application/json", &err).await;
+                };
+                if params.get("arguments").is_some_and(|a| !a.is_object()) {
+                    let err = serde_json::to_vec(&jsonrpc_error(
+                        id,
+                        -32602,
+                        "invalid params: arguments must be an object",
+                    ))
+                    .unwrap_or_default();
+                    return write_http_response(&mut write_half, 400, "Bad Request", "application/json", &err).await;
+                }
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                let mut result = execute_mcp_tool_call(&engine, &mut reader, session, tool.to_string(), args).await;
+                result["resultType"] = json!("complete");
+                result["_meta"] = meta;
+                (200, "OK", json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+            }
+            other => (
+                404,
+                "Not Found",
+                jsonrpc_error(id, -32601, format!("method not found: {other}")),
+            ),
+        };
+        let resp_bytes = serde_json::to_vec(&response).unwrap_or_default();
+        return write_http_response(&mut write_half, status, reason, "application/json", &resp_bytes).await;
+    }
+
+    let id = obj.get("id").cloned().unwrap_or(Value::Null);
     let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
 
     let response = match rpc_method {
@@ -4815,12 +5293,12 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let requested = params
                 .get("protocolVersion")
                 .and_then(Value::as_str)
-                .unwrap_or(SUPPORTED_PROTOCOLS[0]);
-            let version = SUPPORTED_PROTOCOLS
+                .unwrap_or(LEGACY_PROTOCOLS[0]);
+            let version = LEGACY_PROTOCOLS
                 .iter()
                 .copied()
                 .find(|v| *v == requested)
-                .unwrap_or(SUPPORTED_PROTOCOLS[0]);
+                .unwrap_or(LEGACY_PROTOCOLS[0]);
             let mut result = json!({
                 "protocolVersion": version,
                 "capabilities": {
@@ -4849,66 +5327,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                 .unwrap_or("")
                 .to_string();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let eng = engine.clone();
-            let browser = tool == crate::browser_tool::NAME;
-            let pictures = browser
-                || tool == "computer_control"
-                || tool == LOOK_TOOL
-                || tool == crate::artifacts::tools::READ
-                || tool == "front_problems";
-            let left = Arc::new(AtomicBool::new(false));
-            let caller = left.clone();
-            let mut call = tokio::task::spawn_blocking(move || {
-                CALLER_LEFT.set(Some(caller));
-                let outcome = eng.call_tool_blocking(&session, &tool, &args);
-                CALLER_LEFT.set(None);
-                outcome
-            });
-            // The agent gave up or was stopped: an approval it no longer waits for must go away.
-            let gone = async {
-                let mut rest = [0u8; 256];
-                while reader.read(&mut rest).await.is_ok_and(|n| n > 0) {}
-            };
-            let outcome = tokio::select! {
-                outcome = &mut call => outcome,
-                () = gone => { left.store(true, Ordering::SeqCst); call.await }
-            }
-            .map_err(|e| format!("tool task failed: {e}"))
-            .and_then(|r| r);
-            match outcome {
-                Ok(mut data) => {
-                    // Send pixels as an MCP image, not an enormous JSON string to the model.
-                    let take = |data: &mut Value, key: &str| data.as_object_mut().and_then(|v| v.remove(key)).and_then(|v| v.as_str().map(str::to_owned));
-                    let image = if pictures { take(&mut data, "image") } else { None };
-                    let mime = if pictures { take(&mut data, "mimeType") } else { None }.unwrap_or_else(|| "image/png".into());
-                    // The browser and the workflow guide answer with text to read, everything else with data.
-                    let text = match data {
-                        Value::String(text) => text,
-                        data => match data.get("text").and_then(Value::as_str) {
-                            Some(text) if browser => text.to_string(),
-                            _ => serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into()),
-                        },
-                    };
-                    let mut content = vec![json!({"type":"text","text":text})];
-                    if let Some(data) = image { content.push(json!({"type":"image","mimeType":mime,"data":data})); }
-                    json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {
-                            "content": content,
-                            "isError": false
-                        }
-                    })
-                }
-                Err(msg) => json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "content": [{ "type": "text", "text": msg }],
-                        "isError": true
-                    }
-                }),
-            }
+            let result = execute_mcp_tool_call(&engine, &mut reader, session, tool, args).await;
+            json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
         other => jsonrpc_error(id, -32601, format!("method not found: {other}")),
     };
@@ -8240,6 +8660,247 @@ mod tests {
             .call_tool_blocking(&session, "front_check_changed", &json!({}))
             .unwrap_err();
         assert!(err.contains("locked"), "{err}");
+    }
+
+    #[test]
+    fn mcp_speaks_stateless_2026_07_28_and_keeps_legacy_2025_03_26_and_2024_11_05() {
+        use std::io::{Read, Write};
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+
+        let (chat, _chat_lease) = chat_session(&engine, &home, "loose-modern", crate::chat::Permission::Ask);
+        let (oc_cfg, _oc_lease) = engine
+            .register_chat_session("seschat:p-opencode-1", "opencode", "/fixture", &home, &[], crate::chat::Permission::Ask)
+            .unwrap()
+            .unwrap();
+        let oc_token = oc_cfg.acp.unwrap()["headers"][0]["value"].as_str().unwrap()[7..].to_string();
+
+        let raw_http = |verb: &str, token: &str, extra_headers: &[(&str, &str)], body: &str| -> (u16, Value) {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            let mut head = format!(
+                "{verb} /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"
+            );
+            for (k, v) in extra_headers {
+                head.push_str(&format!("{k}: {v}\r\n"));
+            }
+            head.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+            stream.write_all(head.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            let (resp_head, payload) = resp.split_once("\r\n\r\n").unwrap();
+            let code: u16 = resp_head.lines().next().unwrap().split_whitespace().nth(1).unwrap().parse().unwrap();
+            let val = if payload.is_empty() { Value::Null } else { serde_json::from_str(payload).unwrap() };
+            (code, val)
+        };
+
+        let modern_meta = |ver: &str| {
+            json!({
+                "io.modelcontextprotocol/protocolVersion": ver,
+                "io.modelcontextprotocol/clientInfo": { "name": "test-client", "version": "1.0.0" },
+                "io.modelcontextprotocol/clientCapabilities": {}
+            })
+        };
+
+        // 1. Modern 2026-07-28 `server/discover` for full chat vs artifact-only OpenCode chat.
+        let discover_body = json!({
+            "jsonrpc": "2.0",
+            "id": "disc-1",
+            "method": "server/discover",
+            "params": { "_meta": modern_meta("2026-07-28") }
+        })
+        .to_string();
+        let discover_headers = [("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "server/discover")];
+        let (code, disc) = raw_http("POST", &chat.token, &discover_headers, &discover_body);
+        assert_eq!(code, 200, "{disc}");
+        assert_eq!(disc["id"], "disc-1");
+        assert_eq!(disc["result"]["resultType"], "complete");
+        assert_eq!(disc["result"]["supportedVersions"], json!(["2026-07-28", "2025-03-26", "2024-11-05"]));
+        assert_eq!(disc["result"]["capabilities"]["tools"]["listChanged"], false);
+        assert_eq!(disc["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
+        assert_eq!(disc["result"]["ttlMs"], 0);
+        assert_eq!(disc["result"]["cacheScope"], "private");
+        assert_eq!(disc["result"]["instructions"], crate::browser_tool::INSTRUCTIONS);
+
+        let (code, oc_disc) = raw_http("POST", &oc_token, &discover_headers, &discover_body);
+        assert_eq!(code, 200);
+        assert!(oc_disc["result"].get("instructions").is_none());
+
+        // 2. Modern 2026-07-28 `tools/list` and `tools/call` (plain and Base64-encoded `Mcp-Name`).
+        let list_body = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": { "_meta": modern_meta("2026-07-28") }
+        })
+        .to_string();
+        let (code, listed) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/list")],
+            &list_body,
+        );
+        assert_eq!(code, 200, "{listed}");
+        assert_eq!(listed["result"]["resultType"], "complete");
+        assert_eq!(listed["result"]["ttlMs"], 0);
+        assert_eq!(listed["result"]["cacheScope"], "private");
+        assert_eq!(listed["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
+        assert!(listed["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "list_projects"));
+
+        let call_body = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "list_projects",
+                "arguments": {},
+                "_meta": modern_meta("2026-07-28")
+            }
+        })
+        .to_string();
+        let encoded_name = format!("=?base64?{}?=", base64::engine::general_purpose::STANDARD.encode("list_projects"));
+        for name_hdr in ["list_projects", encoded_name.as_str()] {
+            let (code, called) = raw_http(
+                "POST",
+                &chat.token,
+                &[
+                    ("MCP-Protocol-Version", "2026-07-28"),
+                    ("Mcp-Method", "tools/call"),
+                    ("Mcp-Name", name_hdr),
+                ],
+                &call_body,
+            );
+            assert_eq!(code, 200, "{called}");
+            assert_eq!(called["result"]["resultType"], "complete");
+            assert_eq!(called["result"]["isError"], false);
+            assert_eq!(called["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
+            assert!(tool_text(&called).contains("acme"));
+        }
+
+        // 3. Header validation (-32020), unsupported version (-32022), missing _meta (-32602), and retired/unknown methods (404 / -32601).
+        let (code, mismatch_method) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/call")],
+            &list_body,
+        );
+        assert_eq!((code, mismatch_method["error"]["code"].as_i64()), (400, Some(-32020)));
+
+        let (code, mismatch_name) = raw_http(
+            "POST",
+            &chat.token,
+            &[
+                ("MCP-Protocol-Version", "2026-07-28"),
+                ("Mcp-Method", "tools/call"),
+                ("Mcp-Name", "list_bots"),
+            ],
+            &call_body,
+        );
+        assert_eq!((code, mismatch_name["error"]["code"].as_i64()), (400, Some(-32020)));
+
+        let (code, missing_name) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/call")],
+            &call_body,
+        );
+        assert_eq!((code, missing_name["error"]["code"].as_i64()), (400, Some(-32020)));
+
+        let (code, mismatch_ver) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2028-01-01"), ("Mcp-Method", "tools/list")],
+            &list_body,
+        );
+        assert_eq!((code, mismatch_ver["error"]["code"].as_i64()), (400, Some(-32020)));
+
+        let future_body = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/list",
+            "params": { "_meta": modern_meta("2028-01-01") }
+        })
+        .to_string();
+        let (code, unsupported) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2028-01-01"), ("Mcp-Method", "tools/list")],
+            &future_body,
+        );
+        assert_eq!(code, 400, "{unsupported}");
+        assert_eq!(unsupported["error"]["code"], -32022);
+        assert_eq!(unsupported["error"]["data"]["requested"], "2028-01-01");
+        assert_eq!(unsupported["error"]["data"]["supported"], json!(["2026-07-28", "2025-03-26", "2024-11-05"]));
+
+        let missing_caps = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/list",
+            "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } }
+        })
+        .to_string();
+        let (code, bad_meta) = raw_http(
+            "POST",
+            &chat.token,
+            &[("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", "tools/list")],
+            &missing_caps,
+        );
+        assert_eq!((code, bad_meta["error"]["code"].as_i64()), (400, Some(-32602)));
+
+        for retired in ["ping", "initialize", "resources/list"] {
+            let body = json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": retired,
+                "params": { "_meta": modern_meta("2026-07-28") }
+            })
+            .to_string();
+            let (code, err) = raw_http(
+                "POST",
+                &chat.token,
+                &[("MCP-Protocol-Version", "2026-07-28"), ("Mcp-Method", retired)],
+                &body,
+            );
+            assert_eq!((code, err["error"]["code"].as_i64()), (404, Some(-32601)), "{retired}");
+        }
+
+        assert_eq!(raw_http("DELETE", &chat.token, &[("MCP-Protocol-Version", "2026-07-28")], "").0, 405);
+        assert_eq!(raw_http("DELETE", &chat.token, &[], "").0, 200);
+
+        // 4. Legacy 2025-03-26 and 2024-11-05 work without any change.
+        for (requested, negotiated) in [
+            ("2025-03-26", "2025-03-26"),
+            ("2024-11-05", "2024-11-05"),
+            ("2025-11-25", "2025-03-26"),
+        ] {
+            let init = json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": requested }
+            })
+            .to_string();
+            let (code, res) = raw_http("POST", &chat.token, &[], &init);
+            assert_eq!(code, 200);
+            assert_eq!(res["result"]["protocolVersion"], negotiated);
+        }
+        let notif = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string();
+        assert_eq!(raw_http("POST", &chat.token, &[], &notif).0, 202);
+        let ping = json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }).to_string();
+        let (code, pong) = raw_http("POST", &chat.token, &[("MCP-Protocol-Version", "2025-03-26")], &ping);
+        assert_eq!((code, &pong["result"]), (200, &json!({})));
+        let legacy_list = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {} }).to_string();
+        let (code, lres) = raw_http("POST", &chat.token, &[("MCP-Protocol-Version", "2024-11-05")], &legacy_list);
+        assert_eq!(code, 200);
+        assert!(lres["result"].get("resultType").is_none());
+        assert!(lres["result"]["tools"].is_array());
+
+        engine.shutdown();
+        let _ = rt.block_on(server);
     }
 }
 
