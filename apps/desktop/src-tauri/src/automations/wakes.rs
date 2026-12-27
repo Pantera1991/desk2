@@ -902,8 +902,9 @@ mod tests {
         let later = now_ms();
         e.happened(&hourly.id, vec![file("b.pdf")], later).unwrap();
         assert!(e.ready(later + MERGE_MS).0.is_empty());
-        // Tomorrow at noon: an hour later may be past midnight or in another limit.
-        assert_eq!(e.ready(next_morning(later, 12 * 60)).0, vec![hourly.id.clone()]);
+        // Tomorrow at noon: an hour later may be past midnight or in another limit. Today's noon may be minutes away.
+        let tomorrow = next_morning(later, 0);
+        assert_eq!(e.ready(next_morning(tomorrow, 12 * 60)).0, vec![hourly.id.clone()]);
 
         let daily = listener(&e, Wake { pace: Pace::Daily, ..Wake::default() });
         e.happened(&daily.id, vec![file("a.pdf")], at(4, 5, 0)).unwrap();
