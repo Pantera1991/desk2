@@ -108,3 +108,13 @@ describe("first-run view and real rail progress", () => {
     expect(legacy).not.toContain(`>${onboardingEn["onboard.import"]}</button>`);
   });
 });
+
+it.each(["windows", "linux"])("skips macOS permissions in the wizard and progress on %s", platform => {
+  const data = fresh();
+  data.platform = platform;
+  data.state.ownerName = "Zofia";
+  data.state.agent = "claude";
+  expect(rail(data)).toContain("2/6");
+  expect(render(data)).not.toContain(onboardingEn["onboard.permissions"]);
+  expect(render(data)).toContain(onboardingEn["onboard.voice"]);
+});

@@ -6,7 +6,7 @@ import { useT } from "@/state/prefs";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
-import { ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
+import { ONBOARDING_QUERY, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
 import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
@@ -43,7 +43,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
   const [showAllAgents, setShowAllAgents] = useState(false);
   const claimed = useRef(false);
   const promptedPermissions = useRef(false);
-  const step = ONBOARDING_STEPS[index];
+  const step = progress.steps[index]?.id;
   const native = isTauriRuntime();
   const patchDraft = (patch: OnboardingPatch) => setDraft(value => ({ ...value, ...patch }));
 
@@ -100,7 +100,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
       : step === "phone" ? { phone: snapshot.paired ? "done" : "skipped" }
       : draft.legacy === "done" ? {} : { legacy: "skipped" };
     await save(patch);
-    if (index < ONBOARDING_STEPS.length - 1) setIndex(index + 1);
+    if (index < progress.steps.length - 1) setIndex(index + 1);
     else void navigate({ to: "/" });
   }
 
@@ -191,7 +191,6 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           </div>}
           {step === "permissions" && <div className="stack">
             <p className="muted">{t("onboard.permissionHint")}</p>
-            {snapshot.platform !== "macos" && <p className="muted">{t("onboard.permissionOther")}</p>}
             {permissionList.map(permission => {
               const status = snapshot.permissions[permission];
               const optional = permission === "fullDisk" && status === "denied";
