@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { selectOpenProblems, type PhoneFrontState } from '@desk2/protocol';
-import { IrohTransport, type DeskIrohNative } from '../irohTransport';
+import { IrohTransport, type IrohNative } from '../irohTransport';
 import { demoFrontSnapshot, getDemoMobileShot } from '../demo/frontDemo';
 import {
   fetchFrontShotChunked,
@@ -13,10 +13,12 @@ import {
 
 function makeNativeTransport(handler: (req: unknown) => unknown) {
   const sent: unknown[] = [];
-  const native: DeskIrohNative = {
-    connect: vi.fn(async () => 'client-1'),
-    disconnect: vi.fn(async () => {}),
-    request: vi.fn(async (_clientId: string, body: string) => {
+  const native: IrohNative = {
+    generateSecretKey: vi.fn(() => '00'),
+    publicId: vi.fn(async () => 'pub-1'),
+    connect: vi.fn(async () => 1),
+    close: vi.fn(async () => {}),
+    request: vi.fn(async (_handle: number, body: string) => {
       const parsed = JSON.parse(body) as unknown;
       sent.push(parsed);
       return JSON.stringify(await handler(parsed));
@@ -24,8 +26,8 @@ function makeNativeTransport(handler: (req: unknown) => unknown) {
   };
   const transport = new IrohTransport(
     native,
-    { node: 'node-1', relay: 'https://relay.example', addrs: [] },
     'desk-key',
+    { node: 'node-1', relay: 'https://relay.example', addrs: [] },
   );
   return { transport, sent };
 }
