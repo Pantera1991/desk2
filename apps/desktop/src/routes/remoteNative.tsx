@@ -11,7 +11,7 @@ import { qrFor } from "./remoteModel";
 import { AskFirst } from "@/components/AskFirst";
 import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
-import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
+import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, tunnelText, type PushEvent } from "./remoteNativeApi";
 
 /** The other kinds have their switches in Opcje, beside those of Desk and of this computer. */
 const EVENTS: [PushEvent, string][] = [["call", "Agent dzwoni"]];
@@ -441,7 +441,7 @@ export function NativeRemoteView() {
                     {tr("Sesje")}: <span className="mono">{activeSessionsCount}</span>
                   </span>
                 </div>
-                <span className="badge mono">{tunnel.data?.state || "iroh"}</span>
+                <span className="badge mono">{tunnel.data?.state === "running" ? tr("Tunel Cloudflare") : "iroh"}</span>
               </div>
             </section>
           </div>
@@ -453,7 +453,7 @@ export function NativeRemoteView() {
                 <h2 className="subheading">{tr("Połączenie spoza domu")}</h2>
                 <span className="row" style={{ gap: 6 }}>
                   <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
-                  <span className="muted caption">{tunnel.data?.state || "Desk Relay E2E"}</span>
+                  <span className="muted caption">{tunnel.data?.state === "running" ? tr("Tunel Cloudflare") : "Desk Relay E2E"}</span>
                 </span>
               </div>
               <p className="muted caption">
@@ -505,7 +505,7 @@ export function NativeRemoteView() {
                 <span className="grow stack" style={{ gap: 2}}>
                   <span className="row between" style={{ width: "100%" }}>
                     <span className="ui-strong">{tr("Tunel Cloudflare")}</span>
-                    <span className="mono caption muted">{tunnel.data?.state || tr("Nie sprawdzono")}</span>
+                    <span className="mono caption muted">{tunnel.data ? tunnelText(tunnel.data.state, tr) : tr("Nie sprawdzono")}</span>
                   </span>
                   <span className="muted caption">{tr("Własny tunel cloudflared skonfigurowany na tym Macu.")}</span>
                 </span>
