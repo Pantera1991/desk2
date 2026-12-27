@@ -500,4 +500,17 @@ describe("waking up", () => {
     expect(left()).toEqual(["s2"]);
     expect(toast.mock.calls.map(([text]) => text).join("\n")).toContain("nie zapisała jej polecenia");
   });
+
+  it("the tile of a sleeping session says that it sleeps and wakes it", async () => {
+    desk.openProjectSession = vi.fn(async () => "s1");
+    // Beside a session that is awake: a project where all sleep has no tile, only its own bar.
+    await start([slept("s1", 1, { path: "/p/one" })]);
+    await click($(ONE).querySelector(".se-item")!);
+    const tile = $('[data-asleep="s1"]');
+    expect(tile.textContent).toContain("Ta sesja śpi.");
+    expect($('[data-chat="s1"], [data-xterm="s1"]')).toBeNull();
+    await click(tile.querySelector("button")!);
+    expect(desk.openProjectSession).toHaveBeenCalledTimes(1);
+    expect(left()).toEqual([]);
+  });
 });

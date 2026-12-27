@@ -1466,6 +1466,8 @@ export const screensEn: Record<string, string> = {
   "Rozmowy": "Conversations",
   "Zwiń panel boczny": "Fold the sidebar",
   "Uśpij sesję": "Put the session to sleep",
+  "Ta sesja śpi.": "This session is asleep.",
+  "Obudź": "Wake",
   "Więcej działań": "More actions",
   "Nowa sesja w {{proj.name}}": "New session in {{proj.name}}",
   "Nowa sesja w {name}. Shift i kliknięcie: wybór czat albo terminal.": "New session in {name}. Shift-click: choose a chat or a terminal.",

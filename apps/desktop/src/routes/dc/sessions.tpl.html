@@ -316,6 +316,12 @@
 </div>
 </div>
 </sc-if>
+<sc-if value="{{pane.asleep}}" hint-placeholder-val="{{false}}">
+<div class="stack se-empty-board" data-asleep="{{pane.slug}}">
+  <p class="muted">Ta sesja śpi.</p>
+  <button class="btn-primary" onClick="{{pane.wake}}">Obudź</button>
+</div>
+</sc-if>
 <sc-if value="{{pane.chat}}" hint-placeholder-val="{{false}}">
 <div class="se-chat se-chat-host" data-chat="{{pane.slug}}"></div>
 </sc-if>
