@@ -239,4 +239,61 @@ describe('mobile chat motion', () => {
     scroll.props.onContentSizeChange();
     expect(env.scrollCalls).toEqual([{ animated: true }, { animated: false }]);
   });
+
+  it('detaches auto-follow when iOS status-bar tap jumps to top without a drag gesture', () => {
+    const view: ChatView = {
+      agent: 'claude', title: 'Bakery', turns: [turn({ started: at(11, 0) })],
+      busy: true, cut: false, model: 'Model', effort: 'high', message: null, waiting: [], traces: [],
+    };
+    shown = mount(() => (
+      <ChatScreen w={w} locale="en" now={at(12, 0)} chat={view} ask={null} answering={false} terminalHint={false} composer={null} reported={() => false} {...spies()} />
+    ));
+    const scroll = shown.all('ScrollView')[0];
+    scroll.props.ref.current = { scrollToEnd: (o: unknown) => env.scrollCalls.push(o) };
+
+    // Initial scrollable content size at bottom.
+    scroll.props.onContentSizeChange(412, 1600);
+    env.scrollCalls.length = 0;
+
+    // iOS status-bar tap scrolls to y = 0 without firing onScrollBeginDrag.
+    scroll.props.onScroll({ nativeEvent: { contentSize: { height: 1600 }, contentOffset: { y: 0 }, layoutMeasurement: { height: 600 } } });
+    expect(shown.labels()).toContain(w.conv.toEnd);
+
+    // Growing content must NOT pull the reader back to the bottom.
+    scroll.props.onContentSizeChange(412, 1800);
+    expect(env.scrollCalls).toHaveLength(0);
+  });
+
+  it('recovers auto-follow when React Native misses onMomentumScrollEnd', () => {
+    vi.useFakeTimers();
+    try {
+      const view: ChatView = {
+        agent: 'claude', title: 'Bakery', turns: [turn({ started: at(11, 0) })],
+        busy: true, cut: false, model: 'Model', effort: 'high', message: null, waiting: [], traces: [],
+      };
+      shown = mount(() => (
+        <ChatScreen w={w} locale="en" now={at(12, 0)} chat={view} ask={null} answering={false} terminalHint={false} composer={null} reported={() => false} {...spies()} />
+      ));
+      const scroll = shown.all('ScrollView')[0];
+      scroll.props.ref.current = { scrollToEnd: (o: unknown) => env.scrollCalls.push(o) };
+
+      // User flicks back to the bottom, momentum starts, onScroll lands at bottom, but onMomentumScrollEnd never fires.
+      scroll.props.onMomentumScrollBegin();
+      scroll.props.onScroll({ nativeEvent: { contentSize: { height: 1600 }, contentOffset: { y: 1000 }, layoutMeasurement: { height: 600 } } });
+      // During active momentum, content growth does not fight the fling.
+      scroll.props.onContentSizeChange(412, 1700);
+      expect(env.scrollCalls).toHaveLength(0);
+
+      // Once momentum goes idle without onMomentumScrollEnd, auto-follow recovers automatically.
+      vi.advanceTimersByTime(300);
+      expect(env.scrollCalls).toEqual([{ animated: false }]);
+      env.scrollCalls.length = 0;
+
+      // Subsequent streamed chunks keep following without requiring another gesture.
+      scroll.props.onContentSizeChange(412, 1850);
+      expect(env.scrollCalls).toEqual([{ animated: false }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

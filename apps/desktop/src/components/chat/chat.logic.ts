@@ -2,10 +2,12 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { AnswerParts } from "./AnswerParts";
+import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { PriceMark } from "@/components/PriceMark";
+import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
+import { attachChatScroll, type ScrollKeeper } from "@/lib/chatScroll";
 import { isExpensive, pricedModel } from "@/lib/modelPrice";
 import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
@@ -184,6 +186,10 @@ interface PaneState {
   tick: number;
   /** Number of latest turns rendered in DOM (prevents unbounded DOM/RAM growth on long chats). */
   visibleLimit: number;
+  /** True when the reader scrolled up above the bottom of the log (shows the floating "Na dół" button). */
+  away: boolean;
+  /** Collapsed 1-line confirmation shown after answering an approval bar in this pane. */
+  resolvedAsks: Record<string, { text: string; allow: boolean }>;
 }
 
 /** How long a message waits for its last dictated words, also when none are on the screen yet. */
@@ -207,6 +213,35 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
   private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
+  private historyEl: HTMLElement | null = null;
+  private setHistory = (el: HTMLElement | null) => {
+    if (this.historyEl === el) return;
+    this.historyEl = el;
+    this.syncScrollKeeper();
+  };
+  private turnsNode: HTMLElement | null = null;
+  private setTurns = (el: HTMLElement | null) => {
+    if (this.turnsNode === el) return;
+    this.turnsNode = el;
+    this.syncScrollKeeper();
+  };
+  private scrollKeeper: ScrollKeeper<HTMLElement> | null = null;
+  private scrollDispose: (() => void) | null = null;
+  private scrollBound: { history: HTMLElement; turns: HTMLElement } | null = null;
+  private shrinkTimer: number | undefined;
+  /** User turn ids sent now from this pane (or promoted from this pane's queue): only these animate in. */
+  private sentHereIds = new Set<string>();
+  private pendingLocalSend: { threadId: string; prevCount: number } | null = null;
+  /** Snapshot of queued items in this pane so messages leaving the queue into the conversation glide in. */
+  private prevQueueTexts = new Map<string, string>();
+  private queueUnsub: (() => void) | null = null;
+  private recentlyDequeuedTexts = new Set<string>();
+  /** Live turns observed running in this pane, and those that just settled with motion active. */
+  private runningTurnIds = new Set<string>();
+  private settledLiveTurns = new Set<string>();
+  /** Approval ids present on mount vs newly arrived live with motion active. */
+  private seenAskIds = new Set<string>();
+  private enteredAskIds = new Set<string>();
   private allSelected = false;
   private selecting = false;
   private pendingSelectAll = false;
@@ -260,7 +295,143 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       room: 0,
       tick: 0,
       visibleLimit: INITIAL_VISIBLE_TURNS,
+      away: false,
+      resolvedAsks: {},
     };
+    const initialPending = props.thread.chat.pending?.id;
+    if (initialPending) this.seenAskIds.add(initialPending);
+    for (const t of props.thread.chat.turns) {
+      if (t.role === "agent" && t.running) this.runningTurnIds.add(t.id);
+    }
+    this.snapshotQueue(props);
+  }
+
+  private snapshotQueue(props: ChatPaneProps = this.props) {
+    const q = props.actions.queue;
+    this.prevQueueTexts.clear();
+    if (!q || typeof q.list !== "function") return;
+    for (const m of q.list(props.thread.meta.id)) {
+      if (m.mode !== "later") this.prevQueueTexts.set(m.id, m.text);
+    }
+  }
+
+  private bindQueueWatcher() {
+    this.queueUnsub?.();
+    this.queueUnsub = null;
+    const q = this.props.actions.queue;
+    if (!q || typeof q.list !== "function" || typeof q.subscribe !== "function") return;
+    this.snapshotQueue();
+    this.queueUnsub = q.subscribe(() => {
+      const next = new Map<string, string>();
+      for (const m of q.list(this.id)) {
+        if (m.mode !== "later") next.set(m.id, m.text);
+      }
+      for (const [id, text] of this.prevQueueTexts) {
+        if (!next.has(id)) this.recentlyDequeuedTexts.add(text);
+      }
+      this.prevQueueTexts = next;
+    });
+  }
+
+  private syncScrollKeeper() {
+    if (this.scrollBound && (this.scrollBound.history !== this.historyEl || this.scrollBound.turns !== this.turnsNode)) {
+      this.scrollDispose?.();
+      this.scrollDispose = null;
+      this.scrollKeeper = null;
+      this.scrollBound = null;
+    }
+    if (!this.historyEl || !this.turnsNode || this.scrollBound) return;
+    const attached = attachChatScroll(this.historyEl, this.turnsNode, (away) => {
+      if (!this.disposed && this.state.away !== away) this.setState({ away });
+    });
+    this.scrollKeeper = attached.keeper;
+    this.scrollDispose = attached.dispose;
+    this.scrollBound = { history: this.historyEl, turns: this.turnsNode };
+  }
+
+  /** Smoothly shrinks a tall multi-line composer back to its base height right after sending. */
+  private animateComposerShrink() {
+    const el = this.field;
+    if (!el || !isChatMotionActive(this.id)) return;
+    const beforeH = el.getBoundingClientRect().height;
+    const minH = parseFloat(window.getComputedStyle(el).minHeight) || 36;
+    if (beforeH <= minH + 6) return;
+    window.clearTimeout(this.shrinkTimer);
+    el.style.height = `${beforeH}px`;
+    el.classList.add("is-shrinking");
+    requestAnimationFrame(() => {
+      if (this.disposed || this.field !== el) return;
+      el.style.height = `${minH}px`;
+    });
+    const finish = () => {
+      window.clearTimeout(this.shrinkTimer);
+      el.classList.remove("is-shrinking");
+      el.style.height = "";
+      this.grownFor = "";
+      this.growField();
+    };
+    this.shrinkTimer = window.setTimeout(finish, MOTION_MS.enter + 40);
+  }
+
+  private resetThreadMotion(nextProps: ChatPaneProps) {
+    this.sentHereIds.clear();
+    this.pendingLocalSend = null;
+    this.recentlyDequeuedTexts.clear();
+    this.runningTurnIds.clear();
+    this.settledLiveTurns.clear();
+    this.seenAskIds.clear();
+    this.enteredAskIds.clear();
+    const pendId = nextProps.thread.chat.pending?.id;
+    if (pendId) this.seenAskIds.add(pendId);
+    for (const t of nextProps.thread.chat.turns) {
+      if (t.role === "agent" && t.running) this.runningTurnIds.add(t.id);
+    }
+    this.scrollKeeper?.reset();
+    if (this.historyEl) this.historyEl.scrollTop = 0;
+    if (this.state.away || Object.keys(this.state.resolvedAsks).length) {
+      this.setState({ away: false, resolvedAsks: {} });
+    }
+    this.bindQueueWatcher();
+  }
+
+  /** Tracks live transitions synchronously during render so entrances apply on the very first frame. */
+  private syncLiveTransitions() {
+    const curTurns = this.props.thread.chat.turns;
+    const motion = isChatMotionActive(this.id);
+    // Detect locally sent or queue-dispatched user turns (never remote/phone/history turns).
+    if (this.pendingLocalSend && this.pendingLocalSend.threadId === this.id && curTurns.length > this.pendingLocalSend.prevCount) {
+      for (let i = this.pendingLocalSend.prevCount; i < curTurns.length; i++) {
+        const t = curTurns[i]!;
+        if (t.role === "user") {
+          if (motion) this.sentHereIds.add(t.id);
+          this.pendingLocalSend = null;
+          break;
+        }
+      }
+    } else if (this.recentlyDequeuedTexts.size > 0) {
+      for (let i = curTurns.length - 1; i >= 0; i--) {
+        const t = curTurns[i]!;
+        if (t.role === "user" && !this.sentHereIds.has(t.id) && this.recentlyDequeuedTexts.delete(t.text)) {
+          if (motion) this.sentHereIds.add(t.id);
+          break;
+        }
+      }
+    }
+    // Track live running -> finished turns so end meta actions settle smoothly once.
+    for (const t of curTurns) {
+      if (t.role !== "agent") continue;
+      if (t.running) {
+        this.runningTurnIds.add(t.id);
+      } else if (this.runningTurnIds.delete(t.id) && motion) {
+        this.settledLiveTurns.add(t.id);
+      }
+    }
+    // Track newly appearing approval bars (never replay on old/switched threads).
+    const pendId = this.props.thread.chat.pending?.id;
+    if (pendId && !this.seenAskIds.has(pendId)) {
+      this.seenAskIds.add(pendId);
+      if (motion) this.enteredAskIds.add(pendId);
+    }
   }
 
   /** What is written survives a switch to another conversation, which builds the composer anew. */
@@ -409,6 +580,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   componentDidMount() {
     this.growField();
+    this.syncScrollKeeper();
+    this.bindQueueWatcher();
     this.disposed = false; // React mounts twice in development
     document.addEventListener("mousedown", this.outside);
     document.addEventListener("mousedown", this.onPointerDown, true);
@@ -439,6 +612,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     window.removeEventListener("desk-shortcut", this.onSelectShortcut);
     window.clearInterval(this.timer);
     window.clearTimeout(this.dropTimer);
+    window.clearTimeout(this.shrinkTimer);
+    this.scrollDispose?.();
+    this.scrollDispose = null;
+    this.scrollKeeper = null;
+    this.scrollBound = null;
+    this.queueUnsub?.();
+    this.queueUnsub = null;
     this.disposed = true;
     this.clearAllSelected();
     this.forgetLastWords();
@@ -446,14 +626,18 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
   componentDidUpdate(prev: ChatPaneProps) {
     this.growField();
+    this.syncScrollKeeper();
     if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
+      this.resetThreadMotion(this.props);
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();
         void this.dictation?.dispose();
         this.setState({ listening: false, partialDraft: "" });
       }
+    } else {
+      if (prev.actions.queue !== this.props.actions.queue) this.bindQueueWatcher();
     }
     if (this.pendingSelectAll) {
       this.pendingSelectAll = false;
@@ -701,9 +885,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private deliver(text: string, attachments: PickedAttachment[]) {
     const { thread: { chat }, actions } = this.props;
     keepSentImages(attachments);
+    this.animateComposerShrink();
     if (chat.busy) return actions.enqueue?.(text, attachments);
-    const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
-    if (hist) hist.scrollTop = 0;
+    this.pendingLocalSend = { threadId: this.id, prevCount: chat.turns.length };
+    if (this.scrollKeeper) {
+      this.scrollKeeper.goToBottom(false);
+    } else {
+      const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
+      if (hist) hist.scrollTop = 0;
+    }
     actions.send(text, attachments);
   }
 
@@ -782,7 +972,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.field?.focus();
   };
 
-  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, flowCards: Vals[]): Vals {
+  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, thinkLabel: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
     const text = textOf(t.blocks);
@@ -808,20 +998,72 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const turnProg = t.program ?? (t.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
     const turnAvatar = this.props.botAvatar || (t.agent ? brandAvatarId(t.agent, turnProg) : fallbackAvatar);
     const turnModel = this.props.botName || t.model || fallbackModel;
+    const view = this.props.view ?? "normal";
+    const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, working: running });
+    const thinking = live && (!lastBlock || lastBlock.kind === "thinking");
+    const working = live && !!lastBlock && lastBlock.kind !== "thinking";
+    const allowWorkShimmer = !hasActivePartShimmer(t.blocks, view, running);
+    const workStatus = thinking
+      ? createElement(WorkStatusLine, {
+          chatId: thread.meta.id,
+          agent: turnAvatar,
+          avatarState,
+          running,
+          label: thinkLabel,
+          allowShimmer: allowWorkShimmer,
+        })
+      : working
+        ? createElement(WorkStatusLine, {
+            chatId: thread.meta.id,
+            agent: turnAvatar,
+            avatarState,
+            running,
+            label: this.tr("Pracuje"),
+            elapsedMs: elapsed,
+            showElapsed: true,
+            allowShimmer: allowWorkShimmer,
+          })
+        : null;
+    const answerAsk = (allow: boolean, always: boolean) => {
+      if (!pend) return;
+      const title = asks?.title ?? "";
+      const summaryLine = allow
+        ? (always ? this.tr("Zatwierdzono zawsze") : this.tr("Zatwierdzono"))
+        : this.tr("Odrzucono");
+      this.setState((prev) => ({
+        resolvedAsks: {
+          ...prev.resolvedAsks,
+          [t.id]: { text: title ? `${summaryLine} · ${title}` : summaryLine, allow },
+        },
+      }));
+      actions.answer(pend.id, allow, always);
+      const at = document.activeElement;
+      if (!at || at === document.body || at.closest?.(".approve-bar")) {
+        this.field?.focus();
+      }
+    };
+    const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
+    const askEnter = Boolean(pid && this.enteredAskIds.has(pid));
+    const metaEnter = this.settledLiveTurns.has(t.id);
     return {
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
       model: turnModel,
       hasModelTag: Boolean(turnModel),
-      avatarState: mapAvatarState({ error: t.error, waitingForApproval: ask, working: running }),
-      thinking: live && (!lastBlock || lastBlock.kind === "thinking"),
-      working: live && !!lastBlock && lastBlock.kind !== "thinking",
+      avatarState,
+      thinking,
+      working,
+      workStatus,
       workLabel: this.tr("Pracuje · {t}", { t: workedLabel(elapsed) }),
       durationLabel: elapsed >= 1000 ? this.tr("Pracował {t}", { t: workedLabel(elapsed) }) : "",
-      hasText, showMetaActions, hasCopy: !!copyText,
+      hasText,
+      showMetaActions,
+      hasFoot: Boolean(workStatus || showMetaActions),
+      metaActionsClass: metaEnter ? "msg-actions is-agent is-enter" : "msg-actions is-agent",
+      hasCopy: !!copyText,
       parts: t.blocks.length
         ? createElement(AnswerParts, {
-            chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view: this.props.view ?? "normal", root: thread.meta.cwd, running, noText: sameAsError,
+            chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view, root: thread.meta.cwd, running, noText: sameAsError,
             at: running ? undefined : t.endedAt ?? t.seen ?? t.at,
           })
         : null,
@@ -829,7 +1071,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
-      ask, askTitle: asks?.title ?? "",
+      ask,
+      askBarClass: askEnter ? "approve-bar amber-glow live-border is-amber is-enter" : "approve-bar amber-glow live-border is-amber",
+      askTitle: asks?.title ?? "",
       askHasCwd: !!pend?.cwd,
       askCwd: pend?.cwd ? this.tr("Katalog: {cwd}", { cwd: pend.cwd }) : "",
       askSummary: asks?.text ?? "",
@@ -843,9 +1087,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       },
       askHasAlways: !!pend?.alwaysRule,
       askAlwaysHint: pend?.alwaysRule ? alwaysText(pend.alwaysRule, (text) => this.tr(text)) : "",
-      askAllow: () => pend && actions.answer(pend.id, true, false),
-      askAlways: () => pend?.alwaysRule && actions.answer(pend.id, true, true),
-      askDeny: () => pend && actions.answer(pend.id, false, false),
+      askAllow: () => answerAsk(true, false),
+      askAlways: () => pend?.alwaysRule && answerAsk(true, true),
+      askDeny: () => answerAsk(false, false),
+      askResolved: Boolean(resolved),
+      askResolvedAllow: resolved?.allow ? "true" : "false",
+      askResolvedText: resolved?.text ?? "",
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
       hasProofCard:
@@ -962,6 +1209,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       // Older side-events before the visible turn window stay hidden until earlier turns are expanded.
       eventsBefore(chat.turns[startIdx]!.at);
     }
+    this.syncLiveTransitions();
     const turns: Vals[] = chat.turns.slice(startIdx).flatMap((t, offset) => {
       const i = startIdx + offset;
       return [
@@ -970,6 +1218,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           ? {
               user: true,
               agentTurn: false,
+              userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
               at: t.at,
               text: t.text,
               hasText: !!t.text,
@@ -980,7 +1229,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
               quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
             }
-          : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, flowCards[i]),
+          : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }), flowCards[i]),
       ];
     });
     turns.push(...eventsBefore(Infinity));
@@ -1087,6 +1336,24 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hasOlderTurns: hiddenTurns > 0,
       olderTurnsLabel: this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns }),
       showOlderTurns: () => this.setState({ visibleLimit: s.visibleLimit + LOAD_MORE_TURNS }),
+      historyRef: this.setHistory,
+      turnsRef: this.setTurns,
+      showScrollDown: s.away ? "true" : "false",
+      scrollDownTabIndex: s.away ? 0 : -1,
+      scrollDownHidden: s.away ? "false" : "true",
+      scrollDownLabel: this.tr("Przewiń na dół rozmowy"),
+      scrollDownText: this.tr("Na dół"),
+      scrollToBottom: () => {
+        const smooth = isChatMotionActive(this.id);
+        this.scrollKeeper?.goToBottom(smooth);
+        if (this.historyEl) {
+          if (smooth && typeof this.historyEl.scrollTo === "function") {
+            this.historyEl.scrollTo({ top: 0, behavior: "smooth" });
+          } else {
+            this.historyEl.scrollTop = 0;
+          }
+        }
+      },
       turns,
       chatError: !!chat.error && !(lastAgent && lastAgent.error),
       chatErrorText: this.failure(chat.error ?? "").text,

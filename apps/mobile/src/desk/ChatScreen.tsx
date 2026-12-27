@@ -300,9 +300,13 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const tokens = motionTokens();
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
-  // Only a human gesture (drag or post-release momentum) can detach auto-follow; programmatic layout jumps never do.
+  // Track human gestures, upward non-drag scrolls (iOS status-bar tap), and missed momentum-end events.
   const dragging = useRef(false);
   const momentum = useRef(false);
+  const glidingDown = useRef(false);
+  const lastScroll = useRef<{ y: number; contentH: number } | null>(null);
+  const momentumTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(momentumTimer.current), []);
   // Snapshot what was already in this conversation on mount so opening an old thread never replays entrances.
   const seenRef = useRef<{ turns: Set<number>; traces: Set<number>; waiting: number; busy: boolean } | null>(null);
   if (!seenRef.current) {
@@ -337,8 +341,24 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
     setAway(below > 240);
   };
   // Always follow without animation (initial load, tab return, growing reply); only tapping "To the bottom" animates.
-  const toEnd = () => {
+  const toEnd = (_w?: number, contentH?: number) => {
+    if (typeof contentH === 'number' && contentH > 0) {
+      lastScroll.current = { y: lastScroll.current?.y ?? 0, contentH };
+    }
     if (atEnd.current && !dragging.current && !momentum.current) list.current?.scrollToEnd({ animated: false });
+  };
+  const clearMomentumTimer = () => {
+    clearTimeout(momentumTimer.current);
+    momentumTimer.current = undefined;
+  };
+  const armMomentumSettle = () => {
+    clearMomentumTimer();
+    momentumTimer.current = setTimeout(() => {
+      momentumTimer.current = undefined;
+      if (!momentum.current) return;
+      momentum.current = false;
+      if (atEnd.current && !dragging.current) list.current?.scrollToEnd({ animated: false });
+    }, 250);
   };
   const none = !chat.turns.length && !chat.waiting.length;
   const working = chat.busy && !ask;
@@ -353,12 +373,29 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
           <Fade height={16} style={{ top: 0 }} />
           <ScrollView
             ref={list} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
-            onScrollBeginDrag={() => { dragging.current = true; }}
+            onScrollBeginDrag={() => { dragging.current = true; glidingDown.current = false; clearMomentumTimer(); }}
             onScrollEndDrag={({ nativeEvent: e }) => { readScroll(e); dragging.current = false; }}
-            onMomentumScrollBegin={() => { momentum.current = true; }}
-            onMomentumScrollEnd={({ nativeEvent: e }) => { readScroll(e); momentum.current = false; }}
-            onScroll={({ nativeEvent: e }) => { if (dragging.current || momentum.current) readScroll(e); }}
-            onContentSizeChange={toEnd} onLayout={toEnd} contentContainerStyle={s.list}
+            onMomentumScrollBegin={() => { momentum.current = true; glidingDown.current = false; armMomentumSettle(); }}
+            onMomentumScrollEnd={({ nativeEvent: e }) => { clearMomentumTimer(); readScroll(e); momentum.current = false; }}
+            onScroll={({ nativeEvent: e }) => {
+              if (!e?.contentSize || !e.contentOffset || !e.layoutMeasurement) return;
+              const below = e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height;
+              if (dragging.current || momentum.current) {
+                if (momentum.current) armMomentumSettle();
+                readScroll(e);
+              } else if (glidingDown.current) {
+                if (below < 80) glidingDown.current = false;
+              } else {
+                // Detect non-drag upward jumps (e.g. iOS status-bar tap -> scrollsToTop) while ignoring bottom growth.
+                const prev = lastScroll.current;
+                const contentGrew = prev !== null && e.contentSize.height > prev.contentH + 1;
+                const movedUp = prev !== null && e.contentOffset.y < prev.y - 20;
+                const hitTop = e.contentOffset.y <= 2 && below >= 80 && !contentGrew;
+                if ((movedUp || hitTop) && below >= 80 && !contentGrew) readScroll(e);
+              }
+              lastScroll.current = { y: e.contentOffset.y, contentH: e.contentSize.height };
+            }}
+            onContentSizeChange={toEnd} onLayout={() => toEnd()} contentContainerStyle={s.list}
           >
             {turns.length < chat.turns.length ? <Act label={w.earlier} style={{ alignSelf: 'center' }} onPress={() => { atEnd.current = false; setAll(true); }} />
               : chat.cut ? <Txt size="xs" muted style={{ textAlign: 'center' }}>{w.cut}</Txt>
@@ -401,8 +438,10 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
               <Tap
                 tone d={ICON.down} label={w.conv.toEnd}
                 onPress={() => {
+                  clearMomentumTimer();
                   dragging.current = false;
                   momentum.current = false;
+                  glidingDown.current = motion;
                   atEnd.current = true;
                   setAway(false);
                   list.current?.scrollToEnd({ animated: motion });

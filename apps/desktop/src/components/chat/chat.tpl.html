@@ -1,8 +1,9 @@
 <x-dc>
 <div class="cx-split" onKeyDown="{{paneKeys}}">
 <div class="cx-talk">
-<div class="history grow" tabIndex="-1" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
-  <div class="content stack turns">
+<div class="history-wrap grow">
+<div class="history grow" ref="{{historyRef}}" tabIndex="-1" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
+  <div class="content stack turns" ref="{{turnsRef}}">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
       <div class="stack pop-in chat-empty" style="align-items:center; text-align:center; gap:12px">
@@ -16,7 +17,7 @@
     <sc-for list="{{turns}}" as="t">
       <sc-if value="{{t.event}}"><sc-slot value="{{t.card}}"></sc-slot></sc-if>
       <sc-if value="{{t.user}}">
-        <div class="user-turn stack">
+        <div class="{{t.userTurnClass}}">
           <sc-if value="{{t.hasImages}}"><div class="sent-images"><sc-for list="{{t.images}}" as="im"><img src="{{im.src}}" alt="{{im.name}}" title="{{im.name}}"/></sc-for></div></sc-if>
           <sc-if value="{{t.hasText}}"><div class="bubble say">{{t.text}}</div></sc-if>
           <sc-for list="{{t.files}}" as="f"><div class="row mono muted"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{f}}</div></sc-for>
@@ -31,8 +32,6 @@
         <article class="agent-turn">
           <div class="turn-body">
             <sc-slot value="{{t.parts}}"></sc-slot>
-            <sc-if value="{{t.thinking}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span>{{thinkLabel}}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></sc-if>
-            <sc-if value="{{t.working}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span>{{t.workLabel}}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></sc-if>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>
             <sc-for list="{{t.flowCards}}" as="fc">
               <sc-if value="{{fc.full}}"><sc-slot value="{{fc.card}}"></sc-slot></sc-if>
@@ -40,7 +39,7 @@
             </sc-for>
             <sc-if value="{{t.hasProofCard}}"><sc-slot value="{{t.proofCard}}"></sc-slot></sc-if>
             <sc-if value="{{t.ask}}">
-              <div class="approve-bar amber-glow live-border is-amber">
+              <div class="{{t.askBarClass}}">
                 <div class="stack" style="gap:6px; min-width:0; flex:1 1 100%">
                   <span class="row section"><span class="dot dot--amber live-dot"></span>{{t.askTitle}}</span>
                   <sc-if value="{{t.askHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{t.askCwd}}</span></sc-if>
@@ -52,18 +51,26 @@
                 <div class="row"><sc-if value="{{t.askHasAlways}}"><button class="sbtn" onClick="{{t.askAlways}}">Zawsze</button></sc-if><button class="sbtn" onClick="{{t.askDeny}}">Odrzuć</button><button class="allow" onClick="{{t.askAllow}}">Zatwierdź</button></div>
               </div>
             </sc-if>
+            <sc-if value="{{t.askResolved}}">
+              <div class="approve-done" role="status"><span class="approve-done-dot" data-allow="{{t.askResolvedAllow}}" aria-hidden="true"></span><span>{{t.askResolvedText}}</span></div>
+            </sc-if>
             <sc-if value="{{t.interrupted}}"><span class="mono muted" style="font-size:11px">Przerwano</span></sc-if>
             <sc-if value="{{t.error}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{t.errorText}}<sc-if value="{{t.errorRaw}}"><span class="chat-err-raw">{{t.errorRaw}}</span></sc-if></span></div></sc-if>
-            <sc-if value="{{t.showMetaActions}}">
-              <div class="msg-actions is-agent">
-                <sc-if value="{{t.hasCopy}}">
-                <button type="button" class="msg-icon-btn" onClick="{{t.copy}}" title="Kopiuj" aria-label="Kopiuj"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
-                <button type="button" class="msg-icon-btn" onClick="{{t.quote}}" title="Odpowiedz cytatem" aria-label="Odpowiedz cytatem"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+            <sc-if value="{{t.hasFoot}}">
+              <div class="turn-foot">
+                <sc-slot value="{{t.workStatus}}"></sc-slot>
+                <sc-if value="{{t.showMetaActions}}">
+                  <div class="{{t.metaActionsClass}}">
+                    <sc-if value="{{t.hasCopy}}">
+                    <button type="button" class="msg-icon-btn" onClick="{{t.copy}}" title="Kopiuj" aria-label="Kopiuj"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                    <button type="button" class="msg-icon-btn" onClick="{{t.quote}}" title="Odpowiedz cytatem" aria-label="Odpowiedz cytatem"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+                    </sc-if>
+                    <button type="button" class="msg-icon-btn" onClick="{{t.fork}}" title="Nowa rozmowa stąd" aria-label="Nowa rozmowa stąd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
+                    <time class="msg-time">{{t.time}}</time>
+                    <sc-if value="{{t.durationLabel}}"><span class="msg-time">{{t.durationLabel}}</span></sc-if>
+                    <sc-if value="{{t.hasModelTag}}"><span class="msg-model-tag"><desk-avatar id="{{t.agent}}" size="xs"></desk-avatar><span>{{t.model}}</span></span></sc-if>
+                  </div>
                 </sc-if>
-                <button type="button" class="msg-icon-btn" onClick="{{t.fork}}" title="Nowa rozmowa stąd" aria-label="Nowa rozmowa stąd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
-                <time class="msg-time">{{t.time}}</time>
-                <sc-if value="{{t.durationLabel}}"><span class="msg-time">{{t.durationLabel}}</span></sc-if>
-                <sc-if value="{{t.hasModelTag}}"><span class="msg-model-tag"><desk-avatar id="{{t.agent}}" size="xs"></desk-avatar><span>{{t.model}}</span></span></sc-if>
               </div>
             </sc-if>
           </div>
@@ -72,6 +79,8 @@
     </sc-for>
     <sc-if value="{{chatError}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{chatErrorText}}<sc-if value="{{chatErrorRaw}}"><span class="chat-err-raw">{{chatErrorRaw}}</span></sc-if></span></div></sc-if>
   </div>
+</div>
+<button type="button" class="dc-scroll-down" data-show="{{showScrollDown}}" tabIndex="{{scrollDownTabIndex}}" aria-hidden="{{scrollDownHidden}}" aria-label="{{scrollDownLabel}}" onClick="{{scrollToBottom}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-7-7 7 7 7-7"/></svg><span>{{scrollDownText}}</span></button>
 </div>
 <footer class="content composer-wrap" onDragOver="{{dragOver}}" onDrop="{{drop}}">
  <sc-slot value="{{persistentBar}}"></sc-slot>

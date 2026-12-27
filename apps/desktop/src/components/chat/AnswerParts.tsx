@@ -1,10 +1,10 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { mapAvatarState } from "@desk2/protocol";
+import { mapAvatarState, type AvatarState } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPart, type ChatView, type QuietStep } from "@/lib/answerParts";
 import { hasCssTransition, MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
-import type { Block, CompactionBlock, ToolStatus } from "@/lib/chatModel";
+import { workedLabel, type Block, type CompactionBlock, type ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
 import { splitSlugs } from "@/lib/sessionLinks";
 import { tokenCount } from "@/lib/contextReport";
@@ -51,7 +51,7 @@ function ShimmerLabel({ text, active }: { text: string; active: boolean }) {
 }
 
 /** Tabular rolling seconds counter for active thinking; instant text under reduced motion. */
-function RollingSeconds({ seconds, animate }: { seconds: number; animate: boolean }) {
+function RollingSeconds({ seconds, animate, unit = "s" }: { seconds: number; animate: boolean; unit?: string }) {
   const prevRef = useRef(seconds);
   const prev = prevRef.current;
   prevRef.current = seconds;
@@ -69,8 +69,64 @@ function RollingSeconds({ seconds, animate }: { seconds: number; animate: boolea
           </span>
         );
       })}
-      <span>s</span>
+      <span>{unit}</span>
     </span>
+  );
+}
+
+/** True when `AnswerParts` itself already displays an active shimmer for this turn (enforces max 1 shimmer per chat). */
+export function hasActivePartShimmer(blocks: Block[], view: ChatView, running: boolean): boolean {
+  if (!running) return false;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]!;
+    if (b.kind === "tool" && b.status === "running") return true;
+    if (b.kind === "thinking" && !b.to && view !== "normal") return true;
+  }
+  return false;
+}
+
+/**
+ * Live thinking / working status line below `AnswerParts`:
+ * carries the single soft shimmer when no step inside `AnswerParts` is shimmering, and rolls
+ * fixed-width tabular digits for elapsed seconds so the line never jitters.
+ */
+export function WorkStatusLine({
+  chatId,
+  agent,
+  avatarState,
+  running,
+  label,
+  elapsedMs,
+  showElapsed = false,
+  allowShimmer,
+}: {
+  chatId: string;
+  agent: string;
+  avatarState: AvatarState;
+  running: boolean;
+  label: string;
+  elapsedMs?: number;
+  showElapsed?: boolean;
+  allowShimmer: boolean;
+}) {
+  const motionActive = useChatMotionActive(chatId);
+  const shimmer = running && allowShimmer && motionActive;
+  const sec = Math.max(0, Math.round((elapsedMs ?? 0) / 1000));
+  const useMin = sec >= 60;
+  const num = useMin ? Math.round(sec / 60) : sec;
+  const unit = useMin ? " min" : " s";
+  return (
+    <div className="row work-line">
+      <AgentAvatar id={agent} size="xs" state={avatarState} working={running} />
+      {shimmer ? <ShimmerLabel text={label} active /> : <span>{label}</span>}
+      {showElapsed && (
+        <span className="work-elapsed">
+          {" · "}
+          {motionActive ? <RollingSeconds seconds={num} animate unit={unit} /> : <span className="cx-clock">{workedLabel(elapsedMs ?? 0)}</span>}
+        </span>
+      )}
+      <span className="typing" aria-hidden="true"><i /><i /><i /></span>
+    </div>
   );
 }
 

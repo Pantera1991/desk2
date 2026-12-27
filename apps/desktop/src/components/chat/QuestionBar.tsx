@@ -2,16 +2,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ChevronDown, ChevronUp, Clock, TriangleAlert } from "lucide-react";
 import { buildAnswers, goesOut, isConsent, isQuestionTool, isRefusal, parseQuestions, passText, questionCount, questionLabel, recommended, type Question } from "@/lib/attention";
 import type { PermissionDetails } from "@/lib/chatModel";
+import { MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
 import { useTr } from "@/dc/useTr";
 import "./questions.css";
 
-/** As long as `questions-out` in questions.css. */
-const LEAVE_MS = 180;
+/** As long as `questions-out` in questions.css (`var(--m-base)`). */
+const LEAVE_MS = MOTION_MS.base;
 /** How long a consent has to be held, as in questions.css. */
 const HOLD_MS = 800;
 /** How long an answer of plain choices waits before it goes, as in questions.css. */
 const SEND_MS = 4000;
-const stillness = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** What was chosen and typed, kept while the owner looks at another conversation. Gone with the answered question. */
 interface Draft { picks: Record<string, string[]>; typed: Record<string, string>; later: Record<string, boolean>; folded: boolean }
@@ -47,20 +47,33 @@ function answersTo(q: Question) {
 /** The agent's questions, grown out of the message field. Slides out when they come and back once they are answered. */
 export function QuestionBar(props: Props) {
   const { threadId, pending } = props;
+  const motionActive = useChatMotionActive(threadId);
+  const slotRef = useRef<HTMLDivElement>(null);
   const asked = pending && isQuestionTool(pending.tool) ? pending : null;
   const [shown, setShown] = useState(asked);
+  // Lock whether this card entered with motion so hiding/showing a tile never replays entrance.
+  const enteredMotionRef = useRef<{ id: string; animate: boolean } | null>(null);
   if (asked && asked.id !== shown?.id) setShown(asked);
+  const request = asked ?? shown;
+  if (request && enteredMotionRef.current?.id !== request.id) {
+    enteredMotionRef.current = { id: request.id, animate: motionActive };
+  }
   const leaving = !asked && !!shown;
   useEffect(() => {
     if (!leaving) return;
+    // Return focus to the composer if it was still inside the leaving question card before `inert` traps it.
+    const at = document.activeElement;
+    if (at && slotRef.current?.contains(at)) {
+      slotRef.current.closest(".composer-wrap")?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    }
     if (shown) drafts.delete(`${threadId}\n${shown.id}`);
-    const timer = setTimeout(() => setShown(null), stillness() ? 0 : LEAVE_MS);
+    const timer = setTimeout(() => setShown(null), motionActive ? LEAVE_MS : 0);
     return () => clearTimeout(timer);
-  }, [leaving, shown, threadId]);
-  const request = asked ?? shown;
+  }, [leaving, motionActive, shown, threadId]);
   if (!request) return null;
+  const instant = leaving ? !motionActive : !(enteredMotionRef.current?.animate ?? motionActive);
   return (
-    <div className="questions-slot" data-leaving={leaving || undefined} inert={leaving}>
+    <div ref={slotRef} className="questions-slot" data-leaving={leaving || undefined} data-instant={instant || undefined} inert={leaving}>
       <QuestionForm key={request.id} {...props} pending={request} leaving={leaving} />
     </div>
   );
@@ -341,7 +354,20 @@ function QuestionForm({ threadId, pending, mirror, leaving, onAnswer, onReject, 
                   {consents ? tr("Zaznacz polecane (bez zgód)") : tr("Zaznacz polecane")}
                 </button>
               )}
-              <button type="button" className="questions-text" onClick={() => onReject(pending.id)}>{tr("Odrzuć")}</button>
+              <button
+                type="button"
+                className="questions-text"
+                onClick={() => {
+                  const wrap = form.current?.closest(".composer-wrap");
+                  onReject(pending.id);
+                  const at = document.activeElement;
+                  if (!at || at === document.body || form.current?.contains(at)) {
+                    wrap?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+                  }
+                }}
+              >
+                {tr("Odrzuć")}
+              </button>
               {(answered > 0 || deferred > 0) && (
                 <button type="submit" className="questions-cta question-send">
                   {answered < open.length ? tr("Wyślij {n} z {all}").replace("{n}", String(answered)).replace("{all}", String(open.length)) : tr("Wyślij")}

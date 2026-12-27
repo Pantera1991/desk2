@@ -59,28 +59,39 @@
 .dc-talk .menu .choice:hover { background:var(--elevated-2) }
 .dc-talk .content { width:min(calc(100% - 56px),780px); margin-inline:auto }
 /* The conversation scrolls only up and down (owner 2026-12-23). Wide tables, code and diffs scroll inside their own frame. */
+.dc-talk .history-wrap { position:relative; display:flex; flex-direction:column; min-height:0 }
 .dc-talk .history { min-height:0; display:flex; flex-direction:column-reverse; overflow:hidden auto; overflow-anchor:none }
+.dc-talk .dc-scroll-down { position:absolute; left:50%; bottom:10px; transform:translate(-50%, 10px); opacity:0; pointer-events:none; display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; max-width:calc(100% - 24px); border-radius:999px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); color:var(--fg); font-size:12px; font-weight:500; white-space:nowrap; z-index:6; transition:transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-fast, 140ms) ease }
+.dc-talk .dc-scroll-down[data-show="true"] { transform:translate(-50%, 0); opacity:1; pointer-events:auto }
+.dc-talk .dc-scroll-down:hover { background:var(--elevated-2) }
+.dc-talk .dc-scroll-down svg { flex:none }
 .dc-talk .turns > * { min-width:0; max-width:100% }
 .dc-talk .turns { margin-block:auto; flex:none; gap:var(--space-3); padding:12px 0 10px }
 .dc-talk .chat-origin { font-size:12px; color:var(--fg-subtle); padding:0 0 4px; align-self:flex-start }
 .dc-talk .user-turn { align-items:flex-end; gap:4px }
+.dc-talk .user-turn.is-sent { animation:dcSendIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+@keyframes dcSendIn { from { opacity:0; transform:translateY(16px) } to { opacity:1; transform:none } }
 .dc-talk .agent-turn { display:flex; flex-direction:column; gap:var(--space-1); min-width:0 }
 /* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
 .dc-talk .turn-body { display:flex; flex-direction:column; gap:var(--space-2); margin-left:0; padding:0 0 0 calc(var(--space-3) + 1px); border-left:0 }
+.dc-talk .turn-foot { min-height:22px; display:flex; flex-direction:column; justify-content:center }
 .dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-body); line-height:1.56; color:var(--fg) }
 .dc-talk .bubble.say { font-size:var(--text-body); line-height:1.48; max-width:34rem; padding:var(--space-1\.5) var(--space-3); border-radius:13px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
-.dc-talk .work-line { font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
-.dc-talk .msg-actions { display:flex; align-items:center; gap:2px; min-height:22px; color:var(--fg-subtle); opacity:.76; transition:opacity .15s ease }
+.dc-talk .work-line { min-height:22px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
+.dc-talk .work-elapsed { display:inline-flex; align-items:baseline; font-variant-numeric:tabular-nums }
+.dc-talk .msg-actions { display:flex; align-items:center; gap:2px; min-height:22px; color:var(--fg-subtle); opacity:.76; transition:opacity var(--m-fast, 140ms) ease }
+.dc-talk .msg-actions.is-agent.is-enter { animation:dcEndIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) 60ms both }
+@keyframes dcEndIn { from { opacity:0; transform:translateY(3px) } to { opacity:1; transform:none } }
 .dc-talk .user-turn:hover .msg-actions, .dc-talk .agent-turn:hover .msg-actions, .dc-talk .msg-actions:focus-within { opacity:1 }
 .dc-talk .msg-actions.is-user { justify-content:flex-end; padding-right:2px }
 .dc-talk .msg-actions.is-agent { justify-content:flex-start; margin-top:1px }
-.dc-talk .msg-icon-btn { width:22px; height:22px; padding:0; border-radius:6px; border:0; background:transparent; color:var(--fg-subtle); display:grid; place-items:center; cursor:pointer; transition:background-color .14s ease, color .14s ease }
+.dc-talk .msg-icon-btn { width:22px; height:22px; padding:0; border-radius:6px; border:0; background:transparent; color:var(--fg-subtle); display:grid; place-items:center; cursor:pointer; transition:background-color var(--m-fast, 140ms) ease, color var(--m-fast, 140ms) ease }
 .dc-talk .msg-icon-btn:hover:not(:disabled) { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .msg-icon-btn:disabled { opacity:.35; cursor:default }
 /* The icons show up when the pointer is over the message (or on keyboard focus); time and model stay in place. */
 .dc-talk .is-agent .msg-icon-btn { order:1 }
 @media (hover:hover) {
-  .dc-talk .msg-actions:not(:focus-within) .msg-icon-btn { transition:opacity .12s ease, background-color .14s ease, color .14s ease }
+  .dc-talk .msg-actions:not(:focus-within) .msg-icon-btn { transition:opacity var(--m-fast, 140ms) ease, background-color var(--m-fast, 140ms) ease, color var(--m-fast, 140ms) ease }
   .dc-talk :is(.user-turn,.agent-turn):not(:hover) .msg-actions:not(:focus-within) .msg-icon-btn { opacity:0 }
 }
 .dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
@@ -92,11 +103,17 @@
 .dc-talk .quota-card-btn:hover { background:color-mix(in oklab, var(--fg) 12%, var(--elevated-2)) }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
 .dc-talk .approve-bar { margin:0; padding:var(--space-2\.5) var(--space-3); flex-wrap:wrap }
+.dc-talk .approve-bar.is-enter { animation:dcCardIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+@keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
+.dc-talk .approve-done { display:inline-flex; align-items:center; gap:8px; min-height:24px; padding:2px 0; font-size:12px; color:var(--fg-muted); animation:dcCardIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
+.dc-talk .approve-done-dot { width:6px; height:6px; border-radius:999px; flex:none; background:var(--rose) }
+.dc-talk .approve-done-dot[data-allow="true"] { background:var(--emerald) }
 .dc-talk .allow { min-height:28px; padding:var(--space-1) var(--space-3); border-radius:var(--radius-lg); color:var(--stage); background:var(--amber); font-weight:600 }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
 .dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-2\.5) var(--space-3) var(--space-2); gap:var(--space-1\.5); border-radius:15px; background:color-mix(in oklab, var(--elevated-2) 88%, var(--fg) 5%); border:1px solid var(--hairline-strong); position:relative }
 .dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 26%,transparent) }
 .dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-body); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
+.dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
 .dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
 .dc-talk .composer[data-dictating="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 /* The whole width between the buttons; the oldest bars go out on the left. */
@@ -619,8 +636,18 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .dc-talk .composer[data-live-state]::before,
-  .dc-talk .composer[data-live-state] {
+  .dc-talk .composer[data-live-state],
+  .dc-talk .user-turn.is-sent,
+  .dc-talk .msg-actions.is-agent.is-enter,
+  .dc-talk .approve-bar.is-enter,
+  .dc-talk .approve-done {
     animation: none !important;
+  }
+  .dc-talk .dc-scroll-down,
+  .dc-talk .composer textarea.is-shrinking,
+  .dc-talk .msg-actions,
+  .dc-talk .msg-icon-btn {
+    transition: none !important;
   }
 }
 
