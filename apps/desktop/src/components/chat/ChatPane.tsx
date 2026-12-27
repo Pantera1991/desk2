@@ -182,10 +182,11 @@ export function ChatPane({
   );
   const proofMode = layout?.proofMode ?? "auto";
   const proofCard = useCallback(
-    (cardCwd: string, baseRef?: string | null) =>
+    (cardCwd: string, baseRef?: string | null, session?: string | null) =>
       createElement(ProofCard, {
         cwd: cardCwd,
         baseRef,
+        session,
         inChat: true,
         showHeader: true,
         autoRun: false,

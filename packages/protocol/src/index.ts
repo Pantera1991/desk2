@@ -505,11 +505,13 @@ export const PROOF_CHANGED_EVENT = "proof://changed";
 
 export type ProofMode = "auto" | "ask" | "manual";
 export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
-export type ProofNotRunReason = "noChecks" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
+export type ProofAbortReason = "newMessage" | "user" | "timeout" | "codeChanged" | "shutdown";
+export type ProofNotRunReason = "noChecks" | "noTests" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
 export type ProofOverall =
   | "passed"
   | "passedWithWarning"
   | "failed"
+  | "noTests"
   | "running"
   | "aborted"
   | "stale"
@@ -565,6 +567,7 @@ export interface ProofRun {
   codeState: ProofCodeState;
   startedAtMs: number;
   finishedAtMs: number | null;
+  abortReason?: ProofAbortReason;
   checks: ProofCheckRun[];
 }
 
@@ -584,6 +587,7 @@ export interface ProofTestAudit {
 export interface ProofView {
   projectRoot: string;
   cwd: string;
+  placeLabel?: string;
   codeState: ProofCodeState;
   discovered: ProofDiscoveredCheck[];
   confirmed: ProofConfirmedCheck[];

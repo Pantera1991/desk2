@@ -70,7 +70,7 @@ export interface ChatPaneProps {
   /** The card of an artifact saved in this conversation, and all of them: some come as files. */
   artifactCard?: (id: string) => ReactNode;
   /** Desk-verified proof card rendered at the end of a completed turn in a project. */
-  proofCard?: (cwd: string, baseRef?: string | null) => ReactNode;
+  proofCard?: (cwd: string, baseRef?: string | null, session?: string | null) => ReactNode;
   /** Collapsed row rendered above the agent's reply when Desk caught & fixed visual issues before "gotowe". */
   frontAutoFix?: (cwd: string) => ReactNode;
   artifacts?: Artifact[];
@@ -1144,7 +1144,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         thread.meta.projectPath &&
         thread.meta.cwd &&
         this.props.proofCard
-          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase)
+          ? this.props.proofCard(thread.meta.cwd, thread.meta.fileBase, thread.meta.tile ?? thread.meta.id)
           : null,
     };
   }

@@ -255,8 +255,8 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
   const tr = useTr();
   const { lang } = usePrefs();
-  const { view: proofView } = useProof(r.projectPath || null);
-  const frontEntry = useFrontProject(r.projectPath || null);
+  const { view: proofView } = useProof(r.projectPath || null, null, r.slug || null);
+  const frontEntry = useFrontProject(proofView?.cwd || r.projectPath || null);
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,
     frontEntry.queue,

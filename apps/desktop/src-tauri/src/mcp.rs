@@ -578,6 +578,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn run_workflow(&self, id: &str) -> Result<(), String>;
     fn open_session(&self, req: OpenSessionRequest) -> Result<String, String>;
     fn create_worktree(&self, project_path: &str, group: &str, name: &str) -> Result<PathBuf, String>;
+    /// Records that `session` created a linked worktree so proof checks can follow edits there.
+    fn note_worktree_created(&self, _session: &str, _project_path: &str, _worktree: &Path) {}
     /// The disk for worktrees is away: the session hears when the worktree is there. Returns the name of the disk.
     fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
         Err("the disk for worktrees is not plugged in".into())
@@ -4119,6 +4121,7 @@ impl McpEngine {
                 if crate::temp_chat::is_temp(&self.support_dir, &session.slug) {
                     let _ = crate::temp_chat::remember_worktree(&self.support_dir, &session.slug, &path);
                 }
+                self.host.note_worktree_created(&session.slug, &project_path, &path);
                 let path_s = path.display().to_string();
                 let branch = format!("wf/{group}/{name}");
                 let summary = format!("created worktree {path_s} ({branch})");

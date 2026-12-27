@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Clock, HelpCircle, Play, Square, XCircle } from "lucide-react";
-import type { ProofCheckRun, ProofMode, ProofOverall, ProofScriptChange, ProofView } from "@desk2/protocol";
+import type { ProofAbortReason, ProofCheckRun, ProofMode, ProofOverall, ProofScriptChange, ProofView } from "@desk2/protocol";
 import {
   buildFrontProofModel,
   FrontProofBeforeAfter,
@@ -54,6 +54,9 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       base = bad > 1 ? fill(tr("nie przeszło ({n})"), { n: bad }) : tr("nie przeszło");
       break;
     }
+    case "noTests":
+      base = tr("brak testów");
+      break;
     case "running":
       base = tr("Desk sprawdza…");
       break;
@@ -61,9 +64,16 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       base = tr("nieaktualny (kod się zmienił)");
       break;
     case "aborted":
-      base = view.run?.checks.some((c) => c.timedOut)
-        ? tr("przerwane: za długo")
-        : tr("przerwane");
+      if (view.run?.abortReason === "newMessage") {
+        const passed = view.run.checks.filter((c) => c.status === "passed").length;
+        base = passed > 0
+          ? `${tr("wstrzymane przez nową wiadomość")} · ${pluralChecks(passed, tr)}`
+          : tr("wstrzymane przez nową wiadomość");
+      } else {
+        base = view.run?.checks.some((c) => c.timedOut)
+          ? tr("przerwane: za długo")
+          : tr("przerwane");
+      }
       break;
     case "notRun":
     default:
@@ -71,6 +81,8 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
         base = tr("zatrzymał hamulec bezpieczeństwa");
       } else if (Object.keys(view.scriptChanges).length > 0) {
         base = tr("sprawdzenie zmienione — czeka na decyzję");
+      } else if (view.run?.checks.some((c) => c.notRunReason === "noTests")) {
+        base = tr("brak testów");
       } else if (view.needsConfirmation) {
         base = tr("wymaga potwierdzenia sprawdzeń");
       } else {
@@ -78,14 +90,17 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       }
       break;
   }
+  const withPlace = view.placeLabel ? `${base} · ${view.placeLabel}` : base;
   const warns = view.testAudit?.warnings.length ?? 0;
-  return warns > 0 ? `${base} · ${tr("uwaga: zmienione testy")}` : base;
+  return warns > 0 ? `${withPlace} · ${tr("uwaga: zmienione testy")}` : withPlace;
 }
 
-export function useProof(cwd: string | null | undefined, baseRef?: string | null) {
+export function useProof(cwd: string | null | undefined, baseRef?: string | null, session?: string | null) {
   const [view, setView] = useState<ProofView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const targetCwdRef = useRef<string | null>(cwd ?? null);
+  targetCwdRef.current = view?.cwd || cwd || null;
 
   const refresh = useCallback(async () => {
     if (!cwd) {
@@ -93,13 +108,13 @@ export function useProof(cwd: string | null | undefined, baseRef?: string | null
       return null;
     }
     try {
-      const next = await api.proofView(cwd, baseRef);
+      const next = await api.proofView(cwd, baseRef, session);
       setView(next);
       return next;
     } catch {
       return null;
     }
-  }, [cwd, baseRef]);
+  }, [cwd, baseRef, session]);
 
   useEffect(() => {
     let alive = true;
@@ -126,11 +141,12 @@ export function useProof(cwd: string | null | undefined, baseRef?: string | null
 
   const confirm = useCallback(
     async (checkIds: string[]) => {
-      if (!cwd) return null;
+      const target = targetCwdRef.current || cwd;
+      if (!target) return null;
       setBusy(true);
       setError(null);
       try {
-        const next = await api.proofConfirm(cwd, checkIds);
+        const next = await api.proofConfirm(target, checkIds);
         if (next) setView(next);
         return next;
       } catch (e) {
@@ -145,11 +161,12 @@ export function useProof(cwd: string | null | undefined, baseRef?: string | null
 
   const run = useCallback(
     async (force = false) => {
-      if (!cwd) return null;
+      const target = targetCwdRef.current || cwd;
+      if (!target) return null;
       setBusy(true);
       setError(null);
       try {
-        const next = await api.proofRun(cwd, baseRef, force);
+        const next = await api.proofRun(target, baseRef, force);
         if (next) setView(next);
         return next;
       } catch (e) {
@@ -163,10 +180,11 @@ export function useProof(cwd: string | null | undefined, baseRef?: string | null
   );
 
   const cancel = useCallback(async () => {
-    if (!cwd) return;
+    const target = targetCwdRef.current || cwd;
+    if (!target) return;
     setBusy(true);
     try {
-      await api.proofCancel(cwd);
+      await api.proofCancel(target);
       await refresh();
     } finally {
       setBusy(false);
@@ -183,7 +201,7 @@ function durationShort(ms: number): string {
   return `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
+function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason): string {
   const parts: string[] = [];
   if (c.status === "passed") {
     if (c.coveredBy) {
@@ -199,7 +217,13 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
     if (c.scriptChange) parts.push(tr("zmieniono sprawdzenie"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "aborted") {
-    parts.push(c.timedOut ? tr("przerwane: za długo") : tr("przerwane"));
+    parts.push(
+      c.timedOut
+        ? tr("przerwane: za długo")
+        : abortReason === "newMessage"
+          ? tr("przerwane nową wiadomością")
+          : tr("przerwane"),
+    );
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "running") {
     parts.push(tr("trwa…"));
@@ -209,6 +233,9 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
     parts.push(tr("sprawdzenie zmienione — czeka na decyzję"));
   } else if (c.notRunReason === "brakeBlocked") {
     parts.push(tr("zatrzymał hamulec bezpieczeństwa"));
+  } else if (c.notRunReason === "noTests") {
+    parts.push(tr("nie znaleziono plików testów"));
+    if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else {
     parts.push(tr("nie uruchomiono"));
   }
@@ -217,6 +244,7 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
 
 function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; subtitle: string } {
   const code = view.codeState.label;
+  const place = view.placeLabel;
   switch (view.overall) {
     case "passed":
       return {
@@ -236,28 +264,44 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
         title: tr("Sprawdzenie nie przeszło"),
         subtitle: `${proofSummaryText(view, tr)} · ${code}`,
       };
+    case "noTests":
+      return {
+        stan: "brak",
+        title: tr("Brak testów"),
+        subtitle: `${proofSummaryText(view, tr)} · ${code}`,
+      };
     case "running":
       return {
         stan: "sprawdza",
         title: tr("Desk sprawdza kod"),
-        subtitle: code,
+        subtitle: place ? `${place} · ${code}` : code,
       };
-    case "stale":
+    case "stale": {
+      const staleText = fill(tr("Kod zmienił się od sprawdzenia ({old} → {now})."), {
+        old: view.run?.codeState.label ?? "",
+        now: code,
+      });
       return {
         stan: "nieaktualny",
         title: tr("Wynik nieaktualny"),
-        subtitle: fill(tr("Kod zmienił się od sprawdzenia ({old} → {now})."), {
-          old: view.run?.codeState.label ?? "",
-          now: code,
-        }),
+        subtitle: place ? `${place} · ${staleText}` : staleText,
       };
+    }
     case "aborted":
+      if (view.run?.abortReason === "newMessage") {
+        const passed = view.run.checks.filter((c) => c.status === "passed").length;
+        return {
+          stan: "przerwane",
+          title: tr("Wstrzymane przez nową wiadomość"),
+          subtitle: [passed > 0 ? pluralChecks(passed, tr) : null, place, code].filter(Boolean).join(" · "),
+        };
+      }
       return {
         stan: "przerwane",
         title: view.run?.checks.some((c) => c.timedOut)
           ? tr("Przerwane: za długo")
           : tr("Sprawdzenie przerwane"),
-        subtitle: code,
+        subtitle: place ? `${place} · ${code}` : code,
       };
     case "notRun":
     default:
@@ -272,6 +316,8 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
 export interface ProofCardProps {
   cwd: string;
   baseRef?: string | null;
+  /** Session or chat slug so Desk can follow work done in another worktree of the same repo. */
+  session?: string | null;
   /** Render inside chat turns with its own surface card. */
   inChat?: boolean;
   /** Hide the top header when already shown in a collapsible "Gotowe" summary row. */
@@ -292,6 +338,7 @@ export interface ProofCardProps {
 export function ProofCard({
   cwd,
   baseRef,
+  session,
   inChat = false,
   showHeader = true,
   summary,
@@ -302,9 +349,9 @@ export function ProofCard({
 }: ProofCardProps) {
   const tr = useTr();
   const { lang } = usePrefs();
-  const hook = useProof(initialView ? null : cwd, baseRef);
-  const frontEntry = useFrontProject(cwd || null);
+  const hook = useProof(initialView ? null : cwd, baseRef, session);
   const view = initialView ?? hook.view;
+  const frontEntry = useFrontProject(view?.cwd || cwd || null);
   const [selected, setSelected] = useState<string[]>([]);
   const [pickedProposed, setPickedProposed] = useState<string[]>([]);
   const [editingChecks, setEditingChecks] = useState(false);
@@ -431,7 +478,7 @@ export function ProofCard({
               <AlertTriangle size={20} />
             ) : head.stan === "blad" ? (
               <XCircle size={20} />
-            ) : head.stan === "sprawdza" ? (
+            ) : head.stan === "sprawdza" || (head.stan === "przerwane" && view.run?.abortReason === "newMessage") ? (
               <Clock size={20} />
             ) : (
               <HelpCircle size={20} />
@@ -443,6 +490,10 @@ export function ProofCard({
           </div>
           {finishedAt && <time>{clock(finishedAt)}</time>}
         </header>
+      )}
+
+      {!showHeader && view.placeLabel && (
+        <p className="dw-m">{fill(tr("Sprawdzono w: {place}"), { place: view.placeLabel })}</p>
       )}
 
       {summary && <p className="dw-co">{summary}</p>}
@@ -476,6 +527,19 @@ export function ProofCard({
             })}
           </ul>
         </aside>
+      )}
+
+      {view.overall === "aborted" && view.run?.abortReason === "newMessage" && (
+        <div className="dw-brak">
+          <p>{tr("Sprawdzanie przerwała nowa wiadomość. Desk sprawdzi ponownie po tej turze.")}</p>
+          {passedChecks.length > 0 && (
+            <p className="dw-m">
+              {fill(tr("Przeszło już: {names}. Desk nie będzie ich powtarzać dla tego samego kodu."), {
+                names: passedChecks.map((c) => c.name).join(", "),
+              })}
+            </p>
+          )}
+        </div>
       )}
 
       {view.overall === "stale" && (
@@ -685,7 +749,7 @@ export function ProofCard({
                   <FrontProofRowItem cwd={cwd} model={frontModel} stale={false} onOpenWall={onOpenWall} tr={tr} />
                 )}
                 {abortedChecks.map((c) => (
-                  <CheckRow key={c.id} c={c} tr={tr} stale={false} />
+                  <CheckRow key={c.id} c={c} tr={tr} stale={false} abortReason={view.run?.abortReason} />
                 ))}
               </ul>
             </section>
@@ -737,7 +801,7 @@ export function ProofCard({
         ) : view.confirmed.length > 0 ? (
           <button
             type="button"
-            className={`dw-b${view.overall === "passed" || view.overall === "passedWithWarning" || hasBrakeBlocked ? "" : " is-main"}`}
+            className={`dw-b${view.overall === "passed" || view.overall === "passedWithWarning" || view.overall === "noTests" || hasBrakeBlocked ? "" : " is-main"}`}
             disabled={hook.busy}
             onClick={() => void hook.run(true)}
           >
@@ -745,6 +809,7 @@ export function ProofCard({
             {view.overall === "passed" ||
             view.overall === "passedWithWarning" ||
             view.overall === "failed" ||
+            view.overall === "noTests" ||
             view.overall === "stale"
               ? tr("Sprawdź ponownie")
               : tr("Uruchom sprawdzenia")}
@@ -765,7 +830,7 @@ export function ProofCard({
   );
 }
 
-function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }) {
+function CheckRow({ c, tr, stale, abortReason }: { c: ProofCheckRun; tr: Tr; stale: boolean; abortReason?: ProofAbortReason }) {
   const hasWarn = Boolean(c.scriptChange) || c.notRunReason === "brakeBlocked";
   return (
     <li>
@@ -788,7 +853,7 @@ function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }
         <span>
           {c.name}
           <small>
-            {checkSubtitle(c, tr)} · <code>{c.command}</code>
+            {checkSubtitle(c, tr, abortReason)} · <code>{c.command}</code>
           </small>
         </span>
       </div>

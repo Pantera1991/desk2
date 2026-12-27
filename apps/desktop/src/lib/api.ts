@@ -2502,8 +2502,8 @@ export const api = {
   },
 
   // --- Desk-verified proof (proof/) ---
-  proofView: async (cwd: string, baseRef?: string | null): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null }) : null,
+  proofView: async (cwd: string, baseRef?: string | null, session?: string | null): Promise<ProofView | null> =>
+    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null, session: session ?? null }) : null,
   proofConfirm: async (cwd: string, checkIds: string[]): Promise<ProofView | null> =>
     isTauriRuntime() ? invoke<ProofView>("proof_confirm", { cwd, checkIds }) : null,
   proofRun: async (cwd: string, baseRef?: string | null, force = false): Promise<ProofView | null> =>
