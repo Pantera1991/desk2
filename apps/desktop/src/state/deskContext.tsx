@@ -71,6 +71,7 @@ interface DeskContextValue {
   /** Where new projects go. */
   projectsDir: string;
   tmuxSocket: string;
+  persistentSessions: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -752,6 +753,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const isDev = bootstrap?.isDev ?? false;
   const supportDir = bootstrap?.supportDir ?? "";
   const projectsDir = projectsFolder(bootstrap);
+  const persistentSessions = bootstrap?.persistent === true;
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
   const layout = bootstrap?.layout ?? null;
 
@@ -763,7 +765,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       isDev,
       supportDir,
       projectsDir,
-      tmuxSocket,
+      tmuxSocket, persistentSessions,
       layout,
       projects,
       sessions,
@@ -807,7 +809,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, persistentSessions, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

@@ -906,6 +906,7 @@ export class Component extends DCLogic {
         when:new Date(h.at*1000).toLocaleString(),status:tk("agentCalls."+h.status),reason:tk("agentCalls.reason."+h.reason)})),
       phoneBlocked:callRules.destination!=="mac" && !this.props.callStatus?.phoneReady,
       noAutoCalls:!callRules.agents.length || !(callRules.approval || callRules.tests || callRules.deploy || callRules.limit),
+      showTestCall: this.props.persistentSessions === true,
       noCallSessions:!this.props.callStatus?.sessions?.length,
       noCallHistory:!this.props.callStatus?.history?.length,
       noCallAgents:!this.props.callStatus?.agents?.length,

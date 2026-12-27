@@ -55,7 +55,7 @@ export function GlosView() {
   const toast = useToast();
   const t = useT();
   const { lang } = usePrefs();
-  const { layout, updateLayout } = useDesk();
+  const { layout, updateLayout, persistentSessions } = useDesk();
   const screenLive = useScreenLive();
   const seqRef = useRef(0);
   const [voicePartial, setVoicePartial] = useState<{ seq: number; text: string } | null>(null);
@@ -484,7 +484,7 @@ export function GlosView() {
         engineStatus,
         grounderStatus,
         callBargeIn: callState.bargeInEnabled,
-        callStatus,
+        callStatus, persistentSessions,
         saveCallRules,
         callVoice: callVoiceChoice,
         callVoiceConsent,
