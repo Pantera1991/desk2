@@ -2973,9 +2973,10 @@ impl McpEngine {
         };
 
         if !own_limit && let Err((count, limit)) = self.reserve_write_slot(&session.agent) {
-            let msg = format!(
-                "Daily write limit reached for agent '{}' ({count}/{limit}). Refusing desk.{tool}.",
-                session.agent
+            let agent = &session.agent;
+            let msg = tr!(
+                format!("Dzienny limit zapisów agenta „{agent}” jest wyczerpany ({count}/{limit}), więc Desk nie wykonał desk.{tool}. Limit zmienisz w Opcje → Orkiestracja."),
+                format!("Daily write limit reached for agent '{agent}' ({count}/{limit}). Refusing desk.{tool}. The owner can change it in Options → Orchestration."),
             );
             self.log_action(
                 session,
@@ -3900,7 +3901,7 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → close_session", session.agent, session.slug),
-                    details: format!("Close delegated session\nsession: {}", line(&slug)),
+                    details: tr!(format!("Zamknij podsesję\nsesja: {}", line(&slug)), format!("Close delegated session\nsession: {}", line(&slug))),
                     action: WriteAction::CloseSession { parent, slug },
                 })
             }
@@ -3912,9 +3913,10 @@ impl McpEngine {
                 if !orchestrator::safe_id(&name) || !orchestrator::safe_id(&group) {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
-                let details = format!(
-                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)",
-                    line(&project_path)
+                let project = line(&project_path);
+                let details = tr!(
+                    format!("Utwórz worktree gita (osobną kopię roboczą)\nprojekt: {project}\ngałąź: wf/{group}/{name}\nkatalog: <projekt>-worktrees/{group}/{name} (na dysku wybranym w Opcjach)"),
+                    format!("Create git worktree\nproject: {project}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)"),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_worktree", session.agent, session.slug),
@@ -6122,7 +6124,7 @@ mod tests {
         assert_eq!(log.iter().filter(|e| e.tool == "workflow_draft" && e.decision == ActionDecision::Automatic && e.ok).count(), 3);
         assert_eq!(log.iter().filter(|e| e.decision == ActionDecision::Blocked && !e.ok).count(), 1);
         // The limit for real writes is as it was.
-        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Daily write limit"));
+        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Dzienny limit zapisów"));
     }
 
     #[test]
@@ -6843,7 +6845,7 @@ mod tests {
 
         // 9. Daily write limit (3 slots consumed above) blocks the next ask_dot.
         let limit_err = engine.call_tool_blocking(&one, "ask_dot", &json!({ "task": "Ponad limit" })).unwrap_err();
-        assert!(limit_err.contains("Daily write limit"), "{limit_err}");
+        assert!(limit_err.contains("Dzienny limit zapisów"), "{limit_err}");
 
         // 10. A replaced registration with the same slug cannot read the previous session's task.
         let replacement = consent_session(&engine, "one", "fixture-replacement");
@@ -7916,7 +7918,7 @@ mod tests {
         let err = engine
             .call_tool_blocking(&claude, "notify_owner", &json!({ "title": "T", "body": "B" }))
             .unwrap_err();
-        assert!(err.contains("Daily write limit"), "{err}");
+        assert!(err.contains("Dzienny limit zapisów"), "{err}");
 
         // Codex has its own independent daily budget.
         let w = approve_next(&engine, "desktop", true);

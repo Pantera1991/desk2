@@ -319,6 +319,16 @@ mod tests {
     }
 
     #[test]
+    fn the_cards_of_a_worktree_and_of_a_close_speak_the_language_of_the_window() {
+        let d = Desk::new();
+        let card = |tool: &str, args: Value| d.engine.prepare_write_tool(&d.lead, tool, &args).unwrap().details;
+        let made = card("create_worktree", json!({ "projectPath": d.project, "name": "koszyk" }));
+        assert!(made.starts_with("Utwórz worktree") && made.contains(&format!("projekt: {}\ngałąź: wf/mcp/koszyk\nkatalog: ", d.project)), "{made}");
+        d.child("kid");
+        assert_eq!(card("close_session", json!({ "slug": "kid" })), "Zamknij podsesję\nsesja: kid");
+    }
+
+    #[test]
     fn quiet_close_only_finishes_own_idle_merged_work_without_a_card() {
         let d = Desk::new();
         *d.host.quiet.lock().unwrap() = true;
@@ -332,12 +342,12 @@ mod tests {
         d.child_at("kid", child.to_str().unwrap(), "claude", None);
         let close = |slug| d.call("close_session", json!({ "slug": slug }));
         assert!(close("other").is_err());
-        assert!(close("kid").unwrap_err().contains("not merged"));
+        assert!(close("kid").unwrap_err().contains("nie są jeszcze scalone"));
         orchestrator::git(root, &["worktree", "remove", child.to_str().unwrap()]).unwrap();
         assert!(close("kid").unwrap_err().contains("topic"));
         orchestrator::git(root, &["merge", "--ff-only", "topic"]).unwrap();
         *d.host.busy_child.lock().unwrap() = Some("kid".into());
-        assert!(close("kid").unwrap_err().contains("working"));
+        assert!(close("kid").unwrap_err().contains("jeszcze pracuje"));
         assert!(d.host.closed.lock().unwrap().is_empty());
         *d.host.busy_child.lock().unwrap() = None;
         assert_eq!(close("kid").unwrap()["withoutAsking"], true);
@@ -410,7 +420,7 @@ mod tests {
         // They use the limit of the other writes, 2 here.
         assert_eq!(d.used(), (None, Some(2)));
         let e = d.call("notify_owner", json!({ "title": "T", "body": "B" })).unwrap_err();
-        assert!(e.contains("Daily write limit"), "{e}");
+        assert!(e.contains("Dzienny limit zapisów"), "{e}");
         // The Manager's own work goes on.
         d.call("open_session", d.open()).unwrap();
         // The list of what goes without a card is closed: a new write tool has to ask.

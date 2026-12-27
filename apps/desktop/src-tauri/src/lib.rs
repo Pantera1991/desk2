@@ -1945,9 +1945,9 @@ fn tile_path(handle: &AppHandle, slug: &str) -> Option<PathBuf> {
 /// The folder of a session that the tile `parent` gave work to and that is still open.
 fn own_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<PathBuf, String> {
     if tiles::parent_of(&handle.state::<App>().hooks.state_dir, slug).as_deref() != Some(parent) {
-        return Err("only a session you opened with a task can be used this way".into());
+        return Err(tr!("tak można użyć tylko sesji, którą ta rozmowa otworzyła z zadaniem", "only a session you opened with a task can be used this way").into());
     }
-    tile_path(handle, slug).ok_or_else(|| "there is no such session, it was closed".into())
+    tile_path(handle, slug).ok_or_else(|| tr!("nie ma takiej sesji, została zamknięta", "there is no such session, it was closed").into())
 }
 
 /// The account of work that the tile `lead` gives away in this folder, by agent, and whose choice it is.
@@ -2010,7 +2010,7 @@ fn folders_in_use(handle: &AppHandle) -> Result<Vec<PathBuf>, String> {
 fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
-    let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
+    let lead = tile_path(handle, parent).ok_or_else(|| tr!("nie ma już sesji prowadzącej", "the leading session is gone"))?;
     if tiles::checkout::missing(&child)? {
         tiles::checkout::check(&app.hooks.state_dir, &child, Some(&lead))?;
     } else {

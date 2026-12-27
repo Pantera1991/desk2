@@ -72,7 +72,7 @@ pub fn missing(path: &Path) -> Result<bool, String> {
                     .next()
                     .is_some_and(|v| Path::new("/Volumes").join(v).is_dir())
                 {
-                    return Err("Worktree disk unavailable".into());
+                    return Err(disk_away());
                 }
             }
             Ok(true)
@@ -125,7 +125,7 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
     worktree_disk::present(root)?;
     let entry = worktree_disk::entry(root, child);
     let branch = match entry {
-        Some(e) => Some(e.branch.ok_or("Cannot verify a detached worktree")?),
+        Some(e) => Some(e.branch.ok_or_else(|| tr!("ten worktree nie stoi na żadnej gałęzi, więc nie wiadomo, czy jego praca jest scalona", "the worktree is on no branch, so Desk cannot tell whether its work is merged"))?),
         None => last
             .as_ref()
             .and_then(|c| c.branch.clone())
@@ -148,7 +148,7 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
                 ],
             )?;
             if holders.trim().is_empty() {
-                return Err(format!("Commit {branch} is not merged yet"));
+                return Err(tr!(format!("commit {branch} nie jest jeszcze scalony"), format!("commit {branch} is not merged yet")));
             }
         }
         return Ok(());
@@ -164,17 +164,21 @@ pub fn check(state: &Path, child: &Path, parent: Option<&Path>) -> Result<(), St
         ],
     )?;
     if holders.lines().all(|r| r == own) {
-        return Err(format!("The commits on branch {branch} are not merged yet"));
+        return Err(tr!(format!("commity na gałęzi {branch} nie są jeszcze scalone"), format!("the commits on branch {branch} are not merged yet")));
     }
     Ok(())
 }
 
+fn disk_away() -> String {
+    tr!("dysk z tym worktree nie jest podłączony", "the disk with this worktree is not plugged in").into()
+}
+
 pub fn idle(working: bool, held: bool) -> Result<(), String> {
     if held {
-        return Err("Worktree disk unavailable".into());
+        return Err(disk_away());
     }
     if working {
-        return Err("The session is still working".into());
+        return Err(tr!("ta sesja jeszcze pracuje", "the session is still working").into());
     }
     Ok(())
 }
