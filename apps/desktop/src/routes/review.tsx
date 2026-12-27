@@ -12,6 +12,7 @@ import { pl } from "@/i18n/pl";
 import type { DiffHunk } from "@desk2/protocol";
 import { findAgentSessionForProject, parseGhError, repoUndoShortcut } from "./reviewModel";
 import { Component } from "./dc/review.logic";
+import { useTr } from "@/dc/useTr";
 import template from "./dc/review.tpl.html?raw";
 
 const REVIEW_KEY_OF = new Map<string, MessageKey>();
@@ -35,13 +36,14 @@ export function ReviewView({ tile, thread, cloud }: { tile?: string; thread?: st
     : t.meta.tile === targetSession?.slug && Boolean(targetSession));
   const targetPath = cloud ? cloudRun?.workDir : thread ? targetThread?.meta.cwd : targetSession?.path;
 
+  const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
       if (lang === "pl") return text;
       const key = REVIEW_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
+      return key ? translate(lang, key) : sharedTr(text);
     },
-    [lang],
+    [lang, sharedTr],
   );
 
   const gitProjects = projects.filter((p) => p.isGit);

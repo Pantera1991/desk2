@@ -77,13 +77,13 @@ export class Component extends DCLogic {
       const resets = a.windows.map(w => w.resetsAt).filter(at => at > nowSec);
       const reset = resets.length ? fmtReset(Math.min(...resets), nowSec) : '';
       const windows = a.windows.length ? a.windows.map((w) => {
-        const period = w.label === '5h' ? source.period : this.tr('7 dni');
+        const period = w.label === '5h' ? this.tr(source.period) : this.tr('7 dni');
         return {
           label: w.group ? groupName(w.group) + ' · ' + period : period, value: w.percent + '%',
           title: w.resetsAt > nowSec ? this.tr('Reset za {t}', { t: fmtReset(w.resetsAt, nowSec) }) : '',
           percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
         };
-      }) : [{ label: source.period, value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0) }];
+      }) : [{ label: this.tr(source.period), value: a.apiProvider ? '—' : this.tr('brak odczytu'), title: '', percent: 0, width: '0%', color: quotaColor(0) }];
       const note = [why(a), readNote(a)].filter(Boolean).join(' ');
       return {
         ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
@@ -145,7 +145,7 @@ export class Component extends DCLogic {
       chartPercent: chartWindow ? chartWindow.percent + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent, chartRow.apiProvider)].avatar : 'claude',
       days: week.map(({label,day,value},i) => {
         const readout = value === null ? this.tr('brak') : value + '%';
-        return { label, readout, hint: day + ' · ' + (value === null ? this.tr('Brak danych') : this.tr('{readout} limitu', { readout })),
+        return { label: this.tr(label), readout, hint: this.tr(day) + ' · ' + (value === null ? this.tr('Brak danych') : this.tr('{readout} limitu', { readout })),
           labelClass: 'muted', height: (value || 0) + '%', delay: 50*i + 'ms',
           color: value === null ? 'var(--fg-subtle)' : quotaColor(value) };
       }),

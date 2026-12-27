@@ -1,8 +1,10 @@
+import { useTr } from "@/dc/useTr";
 import { IconCheck } from "@/components/icons";
 import type { WindowTheme } from "@/lib/windowThemes";
 
 /** Shared miniature Desk window preview used in Settings and Onboarding theme pickers. */
 export function WindowThemePreview({ theme, selected }: { theme: WindowTheme; selected: boolean }) {
+  const tr = useTr();
   return (
     <>
       <span className="opt-scene" data-theme={theme.id} aria-hidden="true">
@@ -22,7 +24,7 @@ export function WindowThemePreview({ theme, selected }: { theme: WindowTheme; se
         </span>
       </span>
       <span className="between opt-theme-name">
-        {theme.name}
+        {tr(theme.name)}
         <span className="opt-mark" aria-hidden="true">{selected && <IconCheck width={12} height={12} strokeWidth={2.5} />}</span>
       </span>
     </>
