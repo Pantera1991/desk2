@@ -1018,6 +1018,9 @@ export const en: Record<MessageKey, string> = {
   "files.openingTerm": "Opening terminal · {path}",
   "files.termErr": "Could not open terminal: {e}",
   "files.addedToSession": "Added @{path} to session · {project}",
+  "files.sessionAsleep": "The session for {project} is asleep. Wake it in Sessions to send the file.",
+  "files.noRunningSession": "No running session for {project}. Open a session in Sessions.",
+  "files.sendToSessionErr": "Could not send @{path} to session: {e}",
   "files.sentToChat": "Sent to chat · {selector}",
 
   // --- Servers & connections (Serwery.dc.html) ---

@@ -11,7 +11,7 @@ import { useToast } from "@/components/ui/toast";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { usePageStage } from "@/lib/pageStage";
-import { joinProjectPath, pushRecentFile } from "./filesModel";
+import { joinProjectPath, pushRecentFile, sendFileMentionToSession } from "./filesModel";
 import { Component } from "./dc/files.logic";
 import template from "./dc/files.tpl.html?raw";
 
@@ -198,17 +198,28 @@ export function FilesView() {
         }
       },
       sendToSession: async (rel: string) => {
-        const mention = `@${rel}`;
-        try {
-          await navigator.clipboard?.writeText(mention);
-        } catch {
-          // Clipboard may be unavailable outside a user gesture.
+        const res = await sendFileMentionToSession({
+          rel,
+          projectPath,
+          activeSlug,
+          sessions,
+          slept: layout?.slept ?? [],
+          typeIntoSession: async (slug, text) => {
+            if (tauri) await api.typeIntoSession(slug, text);
+          },
+          copyToClipboard: async (text) => {
+            await navigator.clipboard?.writeText(text);
+          },
+        });
+        if (res.kind === "sent") {
+          toast(tr("Dodano @{path} do sesji · {project}").replace("{path}", rel).replace("{project}", projectName));
+        } else if (res.kind === "asleep") {
+          toast(tr("Sesja projektu {project} śpi. Obudź ją w Sesjach, żeby wysłać plik.").replace("{project}", projectName));
+        } else if (res.kind === "noSession") {
+          toast(tr("Brak działającej sesji dla {project}. Otwórz sesję w Sesjach.").replace("{project}", projectName));
+        } else {
+          toast(tr("Nie udało się wysłać @{path} do sesji: {e}").replace("{path}", rel).replace("{e}", res.error));
         }
-        const target = sessions.find((s) => s.slug === activeSlug && s.path === projectPath) ?? sessions.find((s) => s.path === projectPath);
-        if (target && tauri) {
-          await api.typeIntoSession(target.slug, mention).catch(() => {});
-        }
-        toast(tr("Dodano @{path} do sesji · {project}").replace("{path}", rel).replace("{project}", projectName));
       },
       sendSelectorToChat: async (selector: string) => {
         try {
@@ -220,7 +231,7 @@ export function FilesView() {
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
     }),
-    [activeSlug, layout?.browser, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
+    [activeSlug, layout?.browser, layout?.slept, navigate, openProjectSession, projectName, projectPath, recordRecent, sessions, tauri, toast, tr],
   );
 
   return (

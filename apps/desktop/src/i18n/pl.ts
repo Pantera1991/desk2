@@ -1018,6 +1018,9 @@ export const pl = {
   "files.openingTerm": "Otwieram terminal · {path}",
   "files.termErr": "Nie udało się otworzyć terminala: {e}",
   "files.addedToSession": "Dodano @{path} do sesji · {project}",
+  "files.sessionAsleep": "Sesja projektu {project} śpi. Obudź ją w Sesjach, żeby wysłać plik.",
+  "files.noRunningSession": "Brak działającej sesji dla {project}. Otwórz sesję w Sesjach.",
+  "files.sendToSessionErr": "Nie udało się wysłać @{path} do sesji: {e}",
   "files.sentToChat": "Wysłano do czatu · {selector}",
 
   // --- Serwery i połączenia (Serwery.dc.html) ---
