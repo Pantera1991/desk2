@@ -1568,7 +1568,9 @@ export class Component extends DCLogic {
             const shut = keys.some((key) => s.folds.has(key));
             const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), s.focusedSess);
             return {
-              branch: wt.branch,
+              branch: wt.label ?? wt.branch,
+              missing: !!wt.missing && !wt.main,
+              close: () => this.props.actions.closeWorktree(wt.path, wt.label),
               path: wt.path,
               projPath: p.path,
               color: wSess.length ? wtColor : 'var(--fg-subtle)',

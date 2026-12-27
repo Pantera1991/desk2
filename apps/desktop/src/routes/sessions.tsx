@@ -83,7 +83,7 @@ export function SessionsView() {
   const qc = useQueryClient();
   const { term } = usePrefs();
   const {
-    home, layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, activeSlug, setActiveSlug,
+    home, layout, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, activeSlug, setActiveSlug,
     accounts, agents, accountSwitchSlug, setAccountSwitchSlug, accountAsk,
     openProjectSession, restoreSessionTiles, killSession, updateLayout,
     paletteOpen, setPaletteOpen, runOpen, setRunOpen,
@@ -201,8 +201,8 @@ export function SessionsView() {
   // Marked by hand, or something came that was not opened yet, here or on a phone.
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
   const model = useMemo(
-    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
-    [listed, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, cloudRuns, tr],
+    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
+    [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, cloudRuns, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -438,6 +438,7 @@ export function SessionsView() {
       await openUnifiedSession(path);
     },
     // The question, the end of the agents and the way back: ClosingHost.
+    closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
     closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
     sleepSession: (slug: string) => askClose({ kind: "session", slug, sleep: true }),

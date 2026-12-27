@@ -503,7 +503,8 @@ export class PhoneBridge {
     const at = (s: (typeof sessions)[number]) => place.get(`${s.projId}\n${s.wtId}`) ?? projects.length * 1000;
     const rows = sessions.filter((s) => !s.slept).sort((a, b) => at(a) - at(b)).map((s) => {
       const project = projects.find((p) => p.id === s.projId);
-      const branch = project?.worktrees.find((w) => w.id === s.wtId)?.branch;
+      const tree = project?.worktrees.find((w) => w.id === s.wtId);
+      const branch = tree?.label ?? tree?.branch;
       const id = this.tile(s.slug);
       const thread = id ? store.get(id) : undefined;
       const effort = thread && threadEffort(thread.meta);
@@ -532,7 +533,7 @@ export class PhoneBridge {
       sessions: rows, owner, permission: desk().layout?.permDefault === "yolo" ? "yolo" : "ask",
       // The tree of the desktop also has projects that no session works in. Conversations without a project are in Rozmowy.
       places: projects.filter((p) => !p.talks).map((p) => ({
-        path: p.path, name: p.name, color: p.color, group: p.groupName, branches: branchRows(p.worktrees).map(({ wt }) => ({ name: wt.branch, main: wt.main })),
+        path: p.path, name: p.name, color: p.color, group: p.groupName, branches: branchRows(p.worktrees).map(({ wt }) => ({ name: wt.label ?? wt.branch, main: wt.main })),
       })),
     };
   }

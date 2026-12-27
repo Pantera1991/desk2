@@ -28,6 +28,16 @@ describe("sessions model", () => {
   const projects = [proj("/p/crm"), proj("/p/crm-wt", { worktreeOf: "/p/crm" }), proj("/p/shop")];
   const now = 1_000_000;
 
+  it("labels removed folders in both trees and drops them after the last close", () => {
+    const path = "/elsewhere/topic";
+    const input = { projects, hidden: [], states: [], branches: new Map<string, string>(), layout, now, missingFolders: new Map([[path, "/p/crm"]]) };
+    const rows = (sessions: SessionInfo[]) => branchRows(buildSesModel({ ...input, sessions }).projects[0].worktrees);
+    expect(rows([sess("kid", path)])[1].wt.label).toBe("topic · folder usunięty");
+    input.branches.set(path, "feat/topic");
+    expect(rows([sess("kid", path)])[1].wt.label).toBe("feat/topic · folder usunięty");
+    expect(rows([])).toHaveLength(1);
+  });
+
   it("keeps a session on an external disk in its project, also while the disk is away", () => {
     const path = "/Volumes/agents/crm-worktrees/session/_/x";
     const disks = [{ id: "A", name: "agents", mount: "/Volumes/agents", present: false, was: [], folders: { "/p/crm": "/Volumes/agents/crm-worktrees" } }];

@@ -87,6 +87,7 @@ interface DeskContextValue {
   moveAccount: (session: SessionInfo, account: string, task?: string) => Promise<string>;
   /** Open while a new Claude session waits for the owner to pick its account. */
   accountAsk: AccountAsk | null;
+  missingFolders?: Map<string, string | null>;
   branches: Map<string, string | null>;
   dirtyCounts: Map<string, number | null>;
   activeSlug: string | null;
@@ -285,6 +286,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     refetchInterval: 10_000,
   });
 
+  const missingFolders = useMemo(() => new Map(tileInfos.filter((t) => t.missing).map((t) => [t.path, t.worktreeOf ?? null])), [tileInfos]);
   const branches = useMemo(() => new Map(tileInfos.map((t) => [t.path, t.branch])), [tileInfos]);
   const dirtyCounts = useMemo(() => new Map(tileInfos.map((t) => [t.path, t.dirtyCount ?? null])), [tileInfos]);
 
@@ -757,7 +759,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       setAccountSwitchSlug,
       switchAccount,
       moveAccount,
-      branches,
+      missingFolders, branches,
       dirtyCounts,
       activeSlug,
       setActiveSlug,
@@ -791,7 +793,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [
       home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
-      accountSwitchSlug, switchAccount, moveAccount, branches, dirtyCounts, activeSlug,
+      accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,
       workflowFocus, autostartNotice, clearAutostartNotice, restored, startupRestoring, resumeRestored,
       discardRestored, locked, setLocked, openProjectSession, accountAsk,

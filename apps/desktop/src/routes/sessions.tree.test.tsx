@@ -83,6 +83,7 @@ beforeEach(async () => {
     home: "/p", layout: { ...boot.layout, keys: {}, lanes: [[]], slept: [], hiddenProjects: [], unread: [] },
     projects: [{ path: "/p/one", name: "one", lastActiveMs: 0, isGit: true, worktreeOf: null, claudeSessions: 0 },
       { path: "/p/one-wt", name: "one-wt", lastActiveMs: 0, isGit: true, worktreeOf: "/p/one", claudeSessions: 0 }],
+    missingFolders: new Map(),
     hiddenSessions: [], states: [], branches: new Map([["/p/one", "main"], ["/p/one-wt", "feat"], ["/p/two", "main"]]), dirtyCounts: new Map(),
     sessions: [session("lead", "/p/one"), session("kid", "/p/one-wt", "lead"), session("grandkid", "/p/one", "kid"), session("other", "/p/one-wt"), session("two", "/p/two")],
     accounts: [], agents: [{ id: "claude", installed: true }], accountSwitchSlug: null, accountAsk: null, activeSlug: "lead",
@@ -209,6 +210,14 @@ describe("what works in the background", () => {
     await click(chips[0]);
     expect(toggle).toHaveBeenCalledTimes(2);
   });
+});
+
+it("names a removed folder and offers to close just that worktree", async () => {
+  desk.missingFolders = new Map([["/p/one-wt", "/p/one"]]);
+  await render();
+  const row = $('.se-work-row[data-ctx-id="/p/one-wt"]');
+  expect(row.textContent).toContain("feat · folder usunięty");
+  expect(row.querySelector(".icon-btn")).toBeTruthy();
 });
 
 describe("folding", () => {

@@ -68,6 +68,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   };
   const ownOf = (req: CloseRequest) => all.filter((s) =>
     req.kind === "session" ? s.slug === req.slug
+      : req.worktree ? s.path === req.path
       : rootPathOf(s.path, projects) === req.path || (!!req.remove && belongsToProject(s.path, req.path)));
   const sleptOf = (req: CloseRequest) =>
     req.kind === "project" && req.remove ? (layout?.slept ?? []).filter((s) => belongsToProject(s.path, req.path)).length : 0;
@@ -372,13 +373,13 @@ export function CloseDialog({ request, name, facts, slept, onHide, onSleep, onEn
             {facts.sessions > 0 && !remove && <p>{t("close.aboutSleep")}</p>}
             <p>{t(remove ? "close.aboutRemove" : "close.aboutEnd")}</p>
           </div>
-          {project && !remove && <p>{t("close.alsoRemove")}</p>}
+          {project && !request.worktree && !remove && <p>{t("close.alsoRemove")}</p>}
         </div>
         <div className="row close-ways">
           <button ref={remove ? first : undefined} type="button" className="btn-ghost" onClick={clearClose}>{t("common.cancel")}</button>
           {facts.sessions > 0 && <button type="button" className="btn-ghost" onClick={onHide}>{t(project ? "close.hideProject" : "close.hideSession")}</button>}
           {facts.sessions > 0 && !remove && <button type="button" className="btn-ghost" onClick={onSleep}>{t("ctx.sleep")}</button>}
-          {project && !remove && <button type="button" className="btn-ghost" onClick={onRemove}>{t("close.endRemoveList")}</button>}
+          {project && !request.worktree && !remove && <button type="button" className="btn-ghost" onClick={onRemove}>{t("close.endRemoveList")}</button>}
           <button ref={remove ? undefined : first} type="button" className="btn-primary" onClick={onEnd}>{t(remove ? "close.endRemove" : project ? "close.endProject" : "close.endSession")}</button>
         </div>
       </div>
