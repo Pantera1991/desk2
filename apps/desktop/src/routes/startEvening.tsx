@@ -3,11 +3,14 @@ import { BatteryLow, CircleCheck, Clock, Coffee, Moon, TriangleAlert, X } from "
 import type { EveningView, Notice } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Dialog } from "@/components/ui/dialog";
+import { buildFrontProofModel } from "@/components/front/FrontProofParts";
 import { Face } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
+import { useFrontProject } from "@/lib/frontSource";
 import { nameOf, placeOf } from "@/lib/notices";
 import type { Evening } from "@/state/evening";
 import { useNotices } from "@/state/notices";
+import { usePrefs } from "@/state/prefs";
 import { EveningCard } from "./startEveningCards";
 import type { Limit, StartSnapshot, WorkRow } from "./startModel";
 import { ALLOW, cardOf, LATER, limitCards, limitEnds, MOVE, nextHour, nightStarts, picksOf, shownCards, type Card, type LimitEnd } from "./startQuestions";
@@ -189,7 +192,7 @@ export function EveningWindow({ evening, work, waits, snapshot, onClose }: { eve
           <h2>{tr("Do rana")}</h2>
           {any ? (
             <ul className="kd-plan">
-              {works.map((r) => <Row key={r.slug} face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={r.place} is="work" says={working(r)} />)}
+              {works.map((r) => <WorkEveningRow key={r.slug} r={r} says={working(r)} />)}
               {stands.map((n) => <Row key={n.id} face={<Face n={n} size={28} />} name={nameOf(n, tr)} place={placeOf(n, tr)} {...waiting(n)} />)}
               {bots.map((b) => <Row key={b.id} face={<AgentAvatar id={b.avatar || "bot-blob-yellow"} size={28} />} name={b.name} place={tr("bot")} is="work" says={tr("pracuje")} />)}
               {starts.map((s) => (
@@ -246,6 +249,21 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
   if (!going) return tr("Mac może zasnąć, bo nikt nie pracuje.");
   // Only a computer with a battery has a lid.
   return view.battery && !lid ? tr("Mac nie zaśnie, dopóki trwa praca i klapa jest otwarta.") : tr("Mac nie zaśnie, dopóki trwa praca.");
+}
+
+function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
+  const tr = useTr();
+  const { lang } = usePrefs();
+  const frontEntry = useFrontProject(r.projectPath || null);
+  const frontModel = buildFrontProofModel(
+    frontEntry.status === "ready" ? frontEntry.state : null,
+    frontEntry.queue,
+    frontEntry.autoFixed,
+    tr,
+    lang,
+  );
+  const place = [r.place, frontModel?.shortLine].filter(Boolean).join(" · ");
+  return <Row face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={place} is="work" says={says} />;
 }
 
 function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {

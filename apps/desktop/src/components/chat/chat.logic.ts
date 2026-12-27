@@ -69,6 +69,8 @@ export interface ChatPaneProps {
   artifactCard?: (id: string) => ReactNode;
   /** Desk-verified proof card rendered at the end of a completed turn in a project. */
   proofCard?: (cwd: string, baseRef?: string | null) => ReactNode;
+  /** Collapsed row rendered above the agent's reply when Desk caught & fixed visual issues before "gotowe". */
+  frontAutoFix?: (cwd: string) => ReactNode;
   artifacts?: Artifact[];
   /** What happened beside the conversation (the runs of a bot), each card where it falls in time. Oldest first. */
   events?: { at: number; id: string; card: ReactNode }[];
@@ -1096,6 +1098,26 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       askResolvedText: resolved?.text ?? "",
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
+      hasFrontAutoFix:
+        last &&
+        !running &&
+        !t.interrupted &&
+        !t.error &&
+        !thread.meta.screen &&
+        !thread.meta.temporary &&
+        Boolean(thread.meta.projectPath && thread.meta.cwd && this.props.frontAutoFix),
+      frontAutoFix:
+        last &&
+        !running &&
+        !t.interrupted &&
+        !t.error &&
+        !thread.meta.screen &&
+        !thread.meta.temporary &&
+        thread.meta.projectPath &&
+        thread.meta.cwd &&
+        this.props.frontAutoFix
+          ? this.props.frontAutoFix(thread.meta.cwd)
+          : null,
       hasProofCard:
         last &&
         !running &&

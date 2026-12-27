@@ -3,7 +3,10 @@ import { ChevronDown, Lock, Undo2 } from "lucide-react";
 import type { EveningMorning, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { ProofCard, proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
+import { buildFrontProofModel } from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
+import { useFrontProject } from "@/lib/frontSource";
+import { usePrefs } from "@/state/prefs";
 import { roomiest } from "@/lib/limitForecast";
 import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { agentName } from "@/lib/projectView";
@@ -404,16 +407,25 @@ function GoneOn({ w, m }: { w: WentOn; m: Morning }) {
 
 function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
   const tr = useTr();
+  const { lang } = usePrefs();
   const { view } = useProof(n.project || null);
+  const frontEntry = useFrontProject(n.project || null);
   const place = placeText(n, tr);
   const proofText = proofSummaryText(view, tr);
+  const frontModel = buildFrontProofModel(
+    frontEntry.status === "ready" ? frontEntry.state : null,
+    frontEntry.queue,
+    frontEntry.autoFixed,
+    tr,
+    lang,
+  );
   return (
     <details className="kd-result">
       <summary>
         <Mark is={proofMark(view?.overall)} />
         <span className="st-grow">
           <span className="st-name">{nameOf(n, tr)}</span>
-          <span className="st-s">{[place, proofText, at(n.at)].filter(Boolean).join(", ")}</span>
+          <span className="st-s">{[place, proofText, frontModel?.shortLine, at(n.at)].filter(Boolean).join(", ")}</span>
         </span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Clock, HelpCircle, Play, Square, XCircle } from "lucide-react";
 import type { ProofCheckRun, ProofOverall, ProofView } from "@desk2/protocol";
+import {
+  buildFrontProofModel,
+  FrontProofBeforeAfter,
+  FrontProofRowItem,
+} from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { prefersReducedMotion } from "@/lib/chatMotion";
+import { useFrontProject } from "@/lib/frontSource";
 import { form } from "@/lib/notices";
 import { clock, fill, type Tr } from "@/routes/startText";
+import { usePrefs } from "@/state/prefs";
 import "./proof.css";
 
 /** State mark for Start/Morning "Gotowe" rows. Only Desk-verified passing checks get "done". */
@@ -250,6 +257,8 @@ export interface ProofCardProps {
   autoRun?: boolean;
   /** External preloaded view (mainly for unit tests). */
   initialView?: ProofView | null;
+  /** Optional handler when clicking "Otwórz ścianę". Defaults to opening Sessions → Ekrany. */
+  onOpenWall?: () => void;
 }
 
 /** Desk-verified proof card for "Gotowe" (Start/Morning and Chat). Agents cannot write or alter its verdict. */
@@ -261,9 +270,12 @@ export function ProofCard({
   summary,
   autoRun = false,
   initialView,
+  onOpenWall,
 }: ProofCardProps) {
   const tr = useTr();
+  const { lang } = usePrefs();
   const hook = useProof(initialView ? null : cwd, baseRef);
+  const frontEntry = useFrontProject(cwd || null);
   const view = initialView ?? hook.view;
   const [selected, setSelected] = useState<string[]>([]);
   const autoTriggeredFor = useRef<string | null>(null);
@@ -296,11 +308,19 @@ export function ProofCard({
   const scriptChangeEntries = Object.entries(view.scriptChanges);
   const hasScriptChanges = scriptChangeEntries.length > 0;
   const checks = view.run?.checks ?? [];
+  const frontModel = buildFrontProofModel(
+    frontEntry.status === "ready" ? frontEntry.state : null,
+    frontEntry.queue,
+    frontEntry.autoFixed,
+    tr,
+    lang,
+  );
   const passedChecks = checks.filter((c) => c.status === "passed");
   const failedChecks = checks.filter((c) => c.status === "failed");
   const activeChecks = checks.filter((c) => c.status === "running" || c.status === "queued");
   const abortedChecks = checks.filter((c) => c.status === "aborted");
   const notRunChecks = checks.filter((c) => c.status === "notRun");
+  const hasAnyList = checks.length > 0 || Boolean(frontModel);
 
   const toggle = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -443,7 +463,11 @@ export function ProofCard({
         </div>
       )}
 
-      {!view.needsConfirmation && !hasScriptChanges && view.overall === "notRun" && checks.length === 0 && (
+      {frontModel?.pair && (
+        <FrontProofBeforeAfter cwd={cwd} pair={frontModel.pair} tr={tr} />
+      )}
+
+      {!view.needsConfirmation && !hasScriptChanges && view.overall === "notRun" && !hasAnyList && (
         <div className="dw-brak">
           <p>{tr("Brak uruchomionych sprawdzeń.")}</p>
           <p className="dw-m">
@@ -454,52 +478,67 @@ export function ProofCard({
         </div>
       )}
 
-      {checks.length > 0 && (
+      {hasAnyList && (
         <div className="dw-listy">
-          {passedChecks.length > 0 && (
+          {(passedChecks.length > 0 || frontModel?.section === "passed") && (
             <section>
               <h4>{view.stale ? tr("Wcześniej przeszło (nieaktualne)") : tr("Sprawdzone")}</h4>
               <ul className={view.stale ? "is-nie" : "is-tak"}>
+                {frontModel?.section === "passed" && (
+                  <FrontProofRowItem cwd={cwd} model={frontModel} stale={view.stale} onOpenWall={onOpenWall} tr={tr} />
+                )}
                 {passedChecks.map((c) => (
                   <CheckRow key={c.id} c={c} tr={tr} stale={view.stale} />
                 ))}
               </ul>
             </section>
           )}
-          {failedChecks.length > 0 && (
+          {(failedChecks.length > 0 || frontModel?.section === "failed") && (
             <section>
               <h4>{tr("Nie przeszło")}</h4>
               <ul className="is-blad">
+                {frontModel?.section === "failed" && (
+                  <FrontProofRowItem cwd={cwd} model={frontModel} stale={view.stale} onOpenWall={onOpenWall} tr={tr} />
+                )}
                 {failedChecks.map((c) => (
                   <CheckRow key={c.id} c={c} tr={tr} stale={view.stale} />
                 ))}
               </ul>
             </section>
           )}
-          {activeChecks.length > 0 && (
+          {(activeChecks.length > 0 || frontModel?.section === "active") && (
             <section>
               <h4>{tr("W toku")}</h4>
               <ul className="is-nie">
+                {frontModel?.section === "active" && (
+                  <FrontProofRowItem cwd={cwd} model={frontModel} stale={false} onOpenWall={onOpenWall} tr={tr} />
+                )}
                 {activeChecks.map((c) => (
                   <CheckRow key={c.id} c={c} tr={tr} stale={false} />
                 ))}
               </ul>
             </section>
           )}
-          {abortedChecks.length > 0 && (
+          {(abortedChecks.length > 0 || frontModel?.section === "aborted") && (
             <section>
               <h4>{tr("Przerwane")}</h4>
               <ul className="is-nie">
+                {frontModel?.section === "aborted" && (
+                  <FrontProofRowItem cwd={cwd} model={frontModel} stale={false} onOpenWall={onOpenWall} tr={tr} />
+                )}
                 {abortedChecks.map((c) => (
                   <CheckRow key={c.id} c={c} tr={tr} stale={false} />
                 ))}
               </ul>
             </section>
           )}
-          {notRunChecks.length > 0 && (
+          {(notRunChecks.length > 0 || frontModel?.section === "notRun") && (
             <section>
               <h4>{tr("Niesprawdzone")}</h4>
               <ul className="is-nie">
+                {frontModel?.section === "notRun" && (
+                  <FrontProofRowItem cwd={cwd} model={frontModel} stale={false} onOpenWall={onOpenWall} tr={tr} />
+                )}
                 {notRunChecks.map((c) => (
                   <CheckRow key={c.id} c={c} tr={tr} stale={false} />
                 ))}
