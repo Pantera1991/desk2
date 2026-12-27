@@ -55,6 +55,10 @@ interface State {
   editing?: string;
   saving: boolean;
   draft: JobDraft;
+  /** The form as it was opened: anything else is unsaved work of the person. */
+  opened: JobDraft;
+  /** Asks whether to close the form and lose what was typed. */
+  asking?: boolean;
   error: string;
   expanded: Record<string, boolean>;
   docs: Record<string, Editor | undefined>;
@@ -83,7 +87,22 @@ function validCron(value: string) {
 
 export class Component extends DCLogic<Props, State> {
   state: State = {
-    tab: "jobs", dialog: false, saving: false, draft: draftFromSpec(""), error: "", expanded: {}, docs: {},
+    tab: "jobs", dialog: false, saving: false, draft: draftFromSpec(""), opened: draftFromSpec(""), error: "", expanded: {}, docs: {},
+  };
+
+  componentDidMount() {
+    window.addEventListener("keydown", this.strayKey);
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener("keydown", this.strayKey);
+  }
+
+  /** WebKit does not focus a clicked button: the focus goes to the page behind, and the window never hears its keys. */
+  private strayKey = (e: KeyboardEvent) => {
+    const scrim = document.querySelector(".desk-auto > .scrim");
+    if (!scrim || e.defaultPrevented || !(e.target instanceof Node) || e.target === scrim || !e.target.contains(scrim)) return;
+    this.renderVals().dialogKey(e);
   };
 
   private controls(item: JobView) {
@@ -109,7 +128,8 @@ export class Component extends DCLogic<Props, State> {
       },
       edit: () => {
         setDoc();
-        this.setState({ dialog: true, draft: draftFromSpec(item.projectHint, item.spec), modeChosen: true, editing: id, error: "" });
+        const draft = draftFromSpec(item.projectHint, item.spec);
+        this.setState({ dialog: true, draft, opened: draft, asking: false, modeChosen: true, editing: id, error: "" });
       },
       run: async () => {
         try { await actions.runNow(id); } catch (e) { toast(String(e)); }
@@ -165,7 +185,7 @@ export class Component extends DCLogic<Props, State> {
   renderVals() {
     const { actions, projects, toast, paired } = this.props;
     const templates = this.props.templates || [];
-    const { draft, editing, tab, expanded, error, dialog, saving, log, deleting, showProjectPick, showTemplatePick, showAdvanced } = this.state;
+    const { draft, editing, tab, expanded, error, dialog, saving, log, deleting, showProjectPick, showTemplatePick, showAdvanced, asking } = this.state;
     const showJobs = (this.props.page ?? tab) === "jobs";
     const statusOf = (record: JobView["history"][number]) =>
       this.tr(record.skipped ? "Pominięto" : record.failed ? "Błąd" : "Gotowe");
@@ -225,11 +245,15 @@ export class Component extends DCLogic<Props, State> {
     if (draft.project && !projectOptions.some((p) => p.id === draft.project)) {
       projectOptions.push({ id: draft.project, name: draft.project });
     }
-    const change = (patch: Partial<JobDraft>) => this.setState((s) => ({ draft: { ...s.draft, ...patch }, error: "" }));
+    const change = (patch: Partial<JobDraft>) => this.setState((s) => ({ draft: { ...s.draft, ...patch }, error: "", asking: false }));
     const closeDialog = () => {
       if (!this.state.saving) {
-        this.setState({ dialog: false, editing: undefined, log: undefined, deleting: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: false });
+        this.setState({ dialog: false, editing: undefined, log: undefined, deleting: undefined, asking: false, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: false });
       }
+    };
+    const leaveDialog = () => {
+      if (dialog && JSON.stringify(draft) !== JSON.stringify(this.state.opened)) this.setState({ asking: true });
+      else closeDialog();
     };
     const preset = SCHEDULES[draft.preset];
     const timed = draft.kind === "schedule";
@@ -270,7 +294,7 @@ export class Component extends DCLogic<Props, State> {
       newJob: () => {
         const next = draftFromSpec(projectList[0]?.path ?? "");
         if (!showJobs) next.kind = "manual";
-        this.setState({ draft: next, modeChosen: false, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
+        this.setState({ draft: next, opened: next, asking: false, modeChosen: false, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
       },
       isBotDialog: !showJobs,
       isJobDialog: showJobs,
@@ -287,7 +311,8 @@ export class Component extends DCLogic<Props, State> {
       showAdvanced: !!showAdvanced || showJobs,
       hideAdvanced: !(!!showAdvanced || showJobs),
       toggleAdvanced: () => this.setState((s) => ({ showAdvanced: !s.showAdvanced })),
-      dialog, draft, saving, log, deleting, modal: dialog || !!log || !!deleting, error, hasError: !!error, closeDialog,
+      dialog, draft, saving, log, deleting, modal: dialog || !!log || !!deleting, error, hasError: !!error, closeDialog, leaveDialog,
+      asking: !!asking, notAsking: !asking, keepEditing: () => this.setState({ asking: false }),
       title: this.tr(showJobs ? (editing ? "Edytuj automatyzację" : "Nowa automatyzacja") : (editing ? "Edytuj bota" : "Nowy bot")),
       saveBtnLabel: this.tr(editing ? "Zapisz" : "Utwórz"),
       confirmRemove: async () => {
@@ -302,8 +327,10 @@ export class Component extends DCLogic<Props, State> {
       },
       stop: (e: Event) => e.stopPropagation(),
       dialogKey: (e: KeyboardEvent) => {
-        if (e.key === "Escape") closeDialog();
-        else if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && dialog) {
+        if (e.key === "Escape") {
+          if (asking) this.setState({ asking: false });
+          else leaveDialog();
+        } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && dialog && !asking) {
           e.preventDefault();
           void this.renderVals().saveJob();
         }

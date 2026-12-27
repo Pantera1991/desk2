@@ -276,13 +276,13 @@
 </sc-if>
 
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
-  <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
+  <div class="scrim" onClick="{{leaveDialog}}" onKeyDown="{{dialogKey}}">
     <div class="dialog glass auto-studio-modal" role="dialog" aria-modal="true" aria-label="{{title}}" onClick="{{stop}}">
       <header class="auto-studio-head between">
         <h2 class="auto-studio-title">{{title}}</h2>
         <div class="row" style="gap:8px">
           <button type="button" class="btn-ghost btn-sm" onClick="{{toggleTemplatePick}}">✦ Szablony</button>
-          <button type="button" class="icon-btn" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
+          <button type="button" class="icon-btn" onClick="{{leaveDialog}}" aria-label="Zamknij okno">✕</button>
         </div>
       </header>
 
@@ -431,6 +431,16 @@
         <p class="t-rose auto-studio-err" role="alert">{{error}}</p>
       </sc-if>
 
+      <sc-if value="{{asking}}" hint-placeholder-val="{{false}}">
+        <footer class="auto-studio-foot between" role="alert">
+          <span>Zamknąć bez zapisywania? Wpisane zmiany przepadną.</span>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn-ghost" onClick="{{closeDialog}}">Odrzuć zmiany</button>
+            <button type="button" class="btn-primary" autoFocus="{{true}}" onClick="{{keepEditing}}">Wróć do edycji</button>
+          </div>
+        </footer>
+      </sc-if>
+      <sc-if value="{{notAsking}}" hint-placeholder-val="{{true}}">
       <footer class="auto-studio-foot between">
         <span class="caption muted">✦ Po zapisaniu działa automatycznie w tle, dopóki nie wstrzymasz.</span>
         <div class="row" style="gap:8px">
@@ -438,6 +448,7 @@
           <button type="button" class="btn-primary nb-create-btn" disabled="{{saving}}" onClick="{{saveJob}}">{{saveBtnLabel}} <span class="kbd">⌘↵</span></button>
         </div>
       </footer>
+      </sc-if>
     </div>
   </div>
 </sc-if>
