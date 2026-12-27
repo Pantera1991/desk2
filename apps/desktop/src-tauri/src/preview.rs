@@ -227,8 +227,8 @@ fn local_url(path: &Path) -> Result<Url, String> {
         return file_url(path);
     }
     Err(tr!(
-        format!("nie umiem pokazać tego pliku: {}", path.display()),
-        format!("cannot show this file: {}", path.display())
+        format!("nie umiem pokazać tego pliku: {}", shown(path)),
+        format!("cannot show this file: {}", shown(path))
     ))
 }
 
@@ -544,8 +544,8 @@ fn editable(path: &Path) -> Result<PathBuf, String> {
         Ok(path)
     } else {
         Err(tr!(
-            format!("tego pliku nie edytuję w desk: {}", path.display()),
-            format!("desk does not edit this file: {}", path.display())
+            format!("tego pliku nie edytuję w desk: {}", shown(&path)),
+            format!("desk does not edit this file: {}", shown(&path))
         ))
     }
 }
@@ -553,13 +553,35 @@ fn editable(path: &Path) -> Result<PathBuf, String> {
 /// Text of a file shown in the panel, for the editor.
 pub fn read_text(path: &Path) -> Result<String, String> {
     let path = editable(path)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", shown(&path)))?;
+    crate::text_file::decode(&bytes).ok_or_else(|| not_whole(&path))
 }
 
 /// Save the editor's text to a file shown in the panel.
 pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
     let path = editable(path)?;
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    let before = std::fs::read(&path).map_err(|e| format!("{}: {e}", shown(&path)))?;
+    // The file keeps its encoding. One that could not be read whole would lose the rest.
+    if crate::text_file::decode(&before).is_none() {
+        return Err(not_whole(&path));
+    }
+    std::fs::write(&path, crate::text_file::encode_like(&before, text)).map_err(|e| format!("{}: {e}", shown(&path)))
+}
+
+fn not_whole(path: &Path) -> String {
+    tr!(
+        format!("Desk nie zna kodowania tego pliku, więc go nie zmienia. Otwórz go w edytorze: {}", shown(path)),
+        format!("Desk does not know the encoding of this file, so it does not change it. Open it in an editor: {}", shown(path))
+    )
+}
+
+/// The path as the person knows it: Windows puts `\\\\?\\` before a canonical one.
+fn shown(path: &Path) -> String {
+    let path = path.display().to_string();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").map_or_else(|| path.clone(), str::to_string),
+    }
 }
 
 /// Files desk renders as a page itself.
@@ -598,7 +620,7 @@ impl Doc {
         if doc == Doc::Text {
             let mut head = vec![0; 8192];
             let n = std::io::Read::read(&mut std::fs::File::open(path).ok()?, &mut head).ok()?;
-            if head[..n].contains(&0) {
+            if !crate::text_file::is_text(&head[..n]) {
                 return None;
             }
         }
@@ -612,7 +634,7 @@ fn document(path: &Path, kind: Doc) -> Response<Vec<u8>> {
     let Ok(bytes) = std::fs::read(path) else {
         return not_found();
     };
-    let text = String::from_utf8_lossy(&bytes);
+    let text = crate::text_file::decode_lossy(&bytes);
     let nonce = format!("{:016x}", RandomState::new().hash_one(path));
     let html = render(path, kind, &text, &nonce);
     let csp = format!(
@@ -989,6 +1011,35 @@ mod tests {
             Ok(External::Open(_))
         ));
         assert!(open_external("javascript:alert(1)", "system").is_err());
+    }
+
+    #[test]
+    fn a_text_of_powershell_is_shown_and_saved_in_its_own_encoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (name, mark) in [("le.txt", [0xff, 0xfe]), ("be.txt", [0xfe, 0xff])] {
+            let file = tmp.path().canonicalize().unwrap().join(name);
+            std::fs::write(&file, crate::text_file::encode_like(&mark, "Zażółć\r\n")).unwrap();
+            assert!(local_url(&file).unwrap().path().starts_with("/doc/"));
+            let page = document(&file, Doc::of(&file).unwrap());
+            assert!(String::from_utf8_lossy(page.body()).contains("Zażółć"));
+            assert_eq!(read_text(&file).unwrap(), "Zażółć\r\n");
+            write_text(&file, "Gęś\r\n").unwrap();
+            assert_eq!(std::fs::read(&file).unwrap(), crate::text_file::encode_like(&mark, "Gęś\r\n"));
+        }
+        // Windows-1250 cannot be read whole: it is left alone.
+        let file = tmp.path().canonicalize().unwrap().join("old.txt");
+        std::fs::write(&file, b"za\xbf").unwrap();
+        local_url(&file).unwrap();
+        assert!(read_text(&file).is_err());
+        assert!(write_text(&file, "x").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"za\xbf");
+    }
+
+    #[test]
+    fn a_path_is_told_without_the_prefix_of_windows() {
+        assert_eq!(shown(Path::new(r"\\?\C:\Users\Jan\a.bin")), r"C:\Users\Jan\a.bin");
+        assert_eq!(shown(Path::new(r"\\?\UNC\nas\dane\a.bin")), r"\\nas\dane\a.bin");
+        assert_eq!(shown(Path::new("/home/jan/a.bin")), "/home/jan/a.bin");
     }
 
     #[test]

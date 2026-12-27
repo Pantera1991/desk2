@@ -82,6 +82,7 @@ pub mod stage;
 pub mod new_project;
 pub mod onboarding;
 mod one_copy;
+mod text_file;
 #[cfg(target_os = "linux")]
 mod pam;
 pub mod preview;

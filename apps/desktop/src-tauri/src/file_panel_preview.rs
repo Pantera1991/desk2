@@ -33,7 +33,7 @@ fn prepare(root: &Path, rel: &str) -> Result<Payload, String> {
         .to_ascii_lowercase();
     let (data, mime) = match ext.as_str() {
         "md" | "markdown" | "mdx" | "mmd" | "mermaid" => {
-            let text = std::str::from_utf8(&bytes).map_err(|_| {
+            let text = crate::text_file::decode(&bytes).ok_or_else(|| {
                 tr!(
                     "Nieobsługiwane kodowanie pliku.",
                     "Unsupported file encoding."
@@ -45,7 +45,7 @@ fn prepare(root: &Path, rel: &str) -> Result<Payload, String> {
                 crate::preview::Doc::Markdown
             };
             (
-                crate::preview::render_scoped(Path::new(rel), kind, text, &nonce).into_bytes(),
+                crate::preview::render_scoped(Path::new(rel), kind, &text, &nonce).into_bytes(),
                 "text/html; charset=utf-8",
             )
         }
