@@ -9,8 +9,15 @@
 fn main() {}
 
 #[cfg(target_os = "macos")]
+mod window;
+
+#[cfg(target_os = "macos")]
 fn main() {
-    if std::env::var_os(mac::ADDRESS).is_some() { mac::app() } else { mac::run() }
+    if std::env::var_os(mac::ADDRESS).is_some() {
+        mac::app();
+    } else if window::allowed("browser_sign_in") {
+        mac::run();
+    }
 }
 
 #[cfg(target_os = "macos")]

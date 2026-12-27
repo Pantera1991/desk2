@@ -3,15 +3,22 @@
 //! WebKit needs the main thread, so this file has a `main` of its own: it is the server of the site and starts itself
 //! again as a small app with one window for every case. All data stays in a folder that is deleted at the end.
 //!
-//! `DESK_TEST_EXTENSION=<path to a .appex> cargo test --test browser_extensions` tries only that extension: it adds it,
-//! opens its popup and prints what the popup says.
+//! `DESK_WINDOW_TESTS=1 DESK_TEST_EXTENSION=<path to a .appex> cargo test --test browser_extensions` tries only that
+//! extension: it adds it, opens its popup and prints what the popup says.
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
 #[cfg(target_os = "macos")]
+mod window;
+
+#[cfg(target_os = "macos")]
 fn main() {
-    if std::env::var_os(mac::APP).is_some() { mac::app() } else { mac::run() }
+    if std::env::var_os(mac::APP).is_some() {
+        mac::app();
+    } else if window::allowed("browser_extensions") {
+        mac::run();
+    }
 }
 
 #[cfg(target_os = "macos")]

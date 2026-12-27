@@ -13,12 +13,15 @@
 //!    with complete tab and control isolation while sharing owner sign-in.
 //! 3. A bot (`bot:isolated-worker`) stays isolated in both tabs and login cookies.
 
+#[cfg(target_os = "macos")]
+mod window;
+
 fn main() {
     #[cfg(target_os = "macos")]
     {
         if std::env::var_os(mac::PORT).is_some() {
             mac::app();
-        } else {
+        } else if window::allowed("browser_sessions") {
             mac::run();
         }
     }
