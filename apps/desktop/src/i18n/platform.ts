@@ -46,6 +46,9 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", "{model} · Parakeet + Piper · {steps} kroków · {actions} akcji"],
   ["Parakeet v3 + Reverb-TTS", { pl: "Parakeet v3 + Piper", en: "Parakeet v3 + Piper" }],
   ["Parakeet + Reverb", { pl: "Parakeet + Piper", en: "Parakeet + Piper" }],
+  // Saving in an editor, where ⌘S is not the shortcut of the side panel.
+  ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
+  ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],
   // OrbStack is only for macOS.
   ["Zainstaluj Docker lub OrbStack i kliknij Odśwież stan.", { pl: "Zainstaluj Dockera i kliknij Odśwież stan.", en: "Install Docker and click Refresh status." }],
   ["Uruchom demona Docker (np. OrbStack lub Docker Desktop), aby zarządzać kontenerami, obrazami i wolumenami.", { pl: "Uruchom Dockera, aby zarządzać kontenerami, obrazami i wolumenami.", en: "Start Docker to manage containers, images and volumes." }],

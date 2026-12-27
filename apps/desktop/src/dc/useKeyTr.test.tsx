@@ -31,7 +31,7 @@ async function said(lang: string, platform: string) {
 it("Files, Docker, Servers and Review say nothing about a Mac on Linux and Windows (L-20)", async () => {
   for (const platform of ["Linux x86_64", "Win32"]) {
     for (const lang of ["pl", "en"]) for (const text of await said(lang, platform)) expect(text).not.toMatch(/Finder|OrbStack|\bMac|macOS|⌘/);
-    expect((await said("pl", platform)).slice(0, 2)).toEqual(["Pokaż w folderze", "Cofnij Ctrl+Shift+Z"]);
+    expect((await said("pl", platform)).slice(0, 2)).toEqual(["Pokaż w folderze", "Cofnij Ctrl+Z"]);
   }
   expect((await said("pl", "MacIntel"))).toEqual(TEXTS);
   expect((await said("en", "MacIntel")).slice(0, 2)).toEqual(["Reveal in Finder", "Undo ⌘Z"]);

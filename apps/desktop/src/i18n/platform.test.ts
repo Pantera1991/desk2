@@ -36,4 +36,10 @@ it("renders template shortcuts like the actual Windows and Linux defaults", () =
   expect(tr("Nowy projekt ⌘N")).toBe("Nowy projekt Ctrl+Shift+N");
   expect(tr("⌘`")).toBe(displayCombo("dropdown", {}, false));
   expect(tr("⌘⇧T")).toBe(displayCombo("restore", {}, false));
+  // The keys of an editor: Ctrl alone, as `keys` in files.logic.ts and sessions.logic.ts take them.
+  for (const lang of ["pl", "en"] as const) {
+    expect(["⌘Z", "⌘⇧Z", "⇧⌘Z", "⌘S"].map(screenTranslator(lang, false))).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Shift+Z", "Ctrl+S"]);
+    expect(["Cofnij ⌘Z", "Ponów ⌘⇧Z"].map(screenTranslator(lang, false)).join()).toMatch(/ Ctrl\+Z,\S+ Ctrl\+Shift\+Z$/);
+    expect(screenTranslator(lang, false)("Cofnij operację Git (⌘Z / Ctrl+Z)")).toMatch(/ \(Ctrl\+Z\)$/);
+  }
 });
