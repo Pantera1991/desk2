@@ -29,7 +29,7 @@
     <div class="tabs">
       <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="3"><button class="row" aria-pressed="{{tab.selected}}" onClick="{{tab.show}}">{{tab.name}}<span class="sk-count">{{tab.count}}</span></button></sc-for>
     </div>
-    <sc-if value="{{showSkills}}" hint-placeholder-val="{{true}}">
+    <sc-if value="{{showSearch}}" hint-placeholder-val="{{true}}">
       <label class="row surface sk-search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
         <input type="search" aria-label="Szukaj skilla lub ścieżki" placeholder="Szukaj skilla lub ścieżki…" value="{{query}}" onChange="{{search}}">
@@ -44,6 +44,8 @@
       <span>Skille są czytane z <span class="mono">SKILL.md</span>. Przełącznik dotyczy kont danego agenta. Wyszarzone integracje nie mają obsługiwanej ścieżki zapisu.</span>
     </div>
     <div class="surface sk-table">
+      <sc-if value="{{empty}}"><div class="stack sk-empty"><div class="section">Brak skilli</div></div></sc-if>
+      <sc-if value="{{!empty}}">
       <table class="matrix" aria-label="Skille udostępnione agentom">
         <thead>
           <tr>
@@ -57,20 +59,21 @@
         <tbody class="stagger">
           <sc-for list="{{rows}}" as="row" hint-placeholder-count="9">
             <tr>
-              <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div></td>
+              <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div><span class="sk-inline-source mono muted" title="{{row.path}}">{{row.shortSource}}</span></td>
               <td class="mono muted sk-path" title="{{row.path}}"><sc-if value="{{row.builtin}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">wbudowany w Desk</span></sc-if><sc-if value="{{!row.builtin}}" hint-placeholder-val="{{true}}">{{row.source}}</sc-if></td>
               <td class="sk-access"><sc-if value="{{previewOnly}}"><span class="t-emerald row" style="justify-content:center;gap:6px"><i class="dot dot--emerald"></i>Natywnie</span></sc-if><sc-if value="{{!previewOnly}}"><button class="switch" role="switch" data-color="{{row.claude.color}}" aria-checked="{{row.claude.on}}" aria-label="{{row.claude.label}}" title="{{row.claude.hint}}" disabled="{{row.claude.disabled}}" onClick="{{row.claude.toggle}}"></button></sc-if></td>
               <sc-for list="{{row.access}}" as="a" hint-placeholder-count="4"><td class="sk-access"><button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.hint}}" disabled="{{a.disabled}}" onClick="{{a.toggle}}"></button></td></sc-for>
               <td>
-                <select class="field" aria-label="{{row.modeLabel}}" title="{{row.mode}}" value="{{row.mode}}" disabled="{{!previewOnly}}" onChange="{{row.changeMode}}">
-                  <sc-for list="{{modes}}" as="mode" hint-placeholder-count="3"><option value="{{mode}}">{{mode}}</option></sc-for>
+                <select class="field" aria-label="{{row.modeLabel}}" title="{{row.modeTitle}}" value="{{row.mode}}" disabled="{{!previewOnly}}" onChange="{{row.changeMode}}">
+                  <sc-for list="{{modes}}" as="mode" hint-placeholder-count="3"><option value="{{mode.value}}">{{mode.label}}</option></sc-for>
                 </select>
               </td>
             </tr>
           </sc-for>
         </tbody>
       </table>
-      <sc-if value="{{none}}" hint-placeholder-val="{{false}}"><div class="stack" style="align-items:center;padding:48px"><div class="section">Brak pasujących skilli</div><button class="btn-ghost btn-sm" onClick="{{clear}}">Wyczyść wyszukiwanie</button></div></sc-if>
+      </sc-if>
+      <sc-if value="{{none}}" hint-placeholder-val="{{false}}"><div class="stack sk-empty"><div class="section">Brak pasujących skilli</div><button class="btn-ghost btn-sm" onClick="{{clear}}">Wyczyść wyszukiwanie</button></div></sc-if>
     </div>
   </sc-if>
 
@@ -145,7 +148,7 @@
           <sc-if value="{{active.scripts}}" hint-placeholder-val="{{false}}"><h2>Skrypt</h2><code>{{active.scripts}}</code></sc-if>
           <h2>Udostępniono</h2>
           <div class="row wrap"><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></sc-for></div>
-          <h2>Tryb przekazania</h2><p>{{active.mode}}</p>
+          <h2>Tryb przekazania</h2><p>{{active.modeTitle}}</p>
           <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
         </article>
       </div>
