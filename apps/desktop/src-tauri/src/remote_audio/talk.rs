@@ -236,8 +236,11 @@ impl Talk {
                     if !self.allowed() || stt_cancel.load(Ordering::Acquire) {
                         return;
                     }
-                    // Once Codex STT fails and Desk falls back locally, disable external STT for this call.
+                    // Transition Tier 2 (CodexStt) -> Tier 3 (PhoneEars) -> Tier 4 (LocalWhisper)
+                    // without dropping the call; disable Codex STT for the rest of this call.
                     self.external_stt_disabled.store(true, Ordering::Release);
+                    #[cfg(feature = "voice")]
+                    self.ears.hand_over_from_codex();
                     None
                 }
                 None => None,

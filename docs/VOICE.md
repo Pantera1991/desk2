@@ -71,12 +71,19 @@ VAD i STT są lokalne. Niezwrócone do Desk wypowiedzi nie trafiają do webview,
 
 ## Rozmowa telefoniczna: kto słucha i dokąd idzie dźwięk
 
-Kolejność jest w jednym miejscu, w `listener()` w `remote_audio/ears.rs`: Codex, gdy właściciel komputera go wybrał, potem telefon, na końcu model na komputerze.
+Kolejność jest zapisana w jednym miejscu — w `CALL_SOURCE_ORDER` / `select_call_source()` w `remote_audio/ears.rs`:
+1. rozmowa na żywo przez Codexa (`CodexLive`, WebRTC v3, gdy konto subskrypcyjne ChatGPT jest gotowe i właściciel raz się zgodził),
+2. rozpoznawanie mowy przez Codexa (`CodexStt`, odpowiada agent rozmowy, mówi Reverb),
+3. rozpoznawanie słów na telefonie (`PhoneEars`, odpowiada agent rozmowy, mówi Reverb),
+4. lokalny Whisper na komputerze (`LocalWhisper`, odpowiada agent rozmowy, mówi Reverb).
+
+Awaria jednego źródła przechodzi automatycznie do kolejnego bez zerwania rozmowy. Bez jednorazowej zgody na OpenAI (albo przy wyborze głosu lokalnego) dźwięk nie trafia do Codexa ani w trybie na żywo, ani w transkrypcji — rozmowa od razu idzie ścieżką `PhoneEars -> LocalWhisper`.
 
 | Kto słucha | Kiedy | Dokąd idzie dźwięk |
 | --- | --- | --- |
-| Codex (ChatGPT) | wybrany na komputerze; wybór dochodzi razem z głosem ChatGPT | przez komputer do OpenAI |
-| Android, na urządzeniu | Android 13+ z pobranym językiem polskim | zostaje na telefonie |
+| Codex na żywo (ChatGPT WebRTC) | konto subskrypcyjne ChatGPT, oficjalny adres OpenAI, wolny limit, obsługa rozmowy na żywo i zgoda właściciela | przez komputer do OpenAI |
+| Codex transkrypcja (ChatGPT STT) | zgoda właściciela i gotowe konto Codexa, gdy rozmowa na żywo nie jest dostępna albo zawiedzie | przez komputer do OpenAI |
+| Android, na urządzeniu | Android 13+ z pobranym językiem polskim (bez Codexa lub po awarii Codexa) | zostaje na telefonie |
 | Android, usługa mowy telefonu | Android 13+ bez pobranego polskiego | do dostawcy usługi, zwykle Google |
 | iPhone, na urządzeniu | gdy `supportsOnDeviceRecognition` dla polskiego | zostaje na telefonie |
 | iPhone, serwer | w pozostałych przypadkach | do Apple |

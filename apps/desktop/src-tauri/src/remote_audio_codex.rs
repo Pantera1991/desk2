@@ -18,7 +18,7 @@ use crate::remote::{Core, now};
 use crate::remote_audio::{
     FRAME_SAMPLES, IDLE_TIMEOUT, MAX_INBOUND_FRAME, MAX_STREAM_DURATION, RateLimiter, SAMPLE_RATE,
     TAG_AUDIO_DOWN, TAG_AUDIO_UP, TAG_BARGE_IN, TAG_EVENT, TAG_MUTE, TAG_PING, TAG_PONG,
-    TAG_SPEECH_END, decode_adpcm_f32, encode_adpcm, f32_to_i16, should_remote_barge_in,
+    TAG_SPEECH_END, TAG_WORDS, decode_adpcm_f32, encode_adpcm, f32_to_i16, should_remote_barge_in,
     validate_inbound_frame, write_binary_frame,
 };
 use rusty_opus::{Application, OpusDecoder, OpusEncoder};
@@ -1627,6 +1627,7 @@ fn spawn_handoff_agent(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     handoff_cancel: Arc<AtomicBool>,
+    queued_additions: Arc<std::sync::Mutex<Vec<String>>>,
     handoff_seq: u64,
     request: String,
     out_tx: mpsc::Sender<(u8, Vec<u8>)>,
@@ -1679,12 +1680,24 @@ fn spawn_handoff_agent(
             if !alive() {
                 break Err("cancelled".into());
             }
-            match core.bridge().call_say(&call_id, &ask) {
-                Ok(r) => break Ok(r),
+            let res = core.bridge().call_say(&call_id, &ask);
+            match res {
                 Err(e) if (e == "timeout" || e == "collecting") && alive() => {
                     ask = String::new();
                 }
-                Err(e) => break Err(e),
+                other => {
+                    // If the user added words while the agent worked (and the agent restarted or queued them),
+                    // run one follow-up with the additions before returning the combined reply.
+                    let extra: Vec<String> = {
+                        let mut q = queued_additions.lock().unwrap();
+                        std::mem::take(&mut *q)
+                    };
+                    if !extra.is_empty() && alive() {
+                        ask = crate::remote::added_words(&extra.join("\n"));
+                        continue;
+                    }
+                    break other;
+                }
             }
         };
         done.store(true, Ordering::Release);
@@ -2305,7 +2318,7 @@ where
         mpsc::unbounded_channel::<(u64, Result<String, String>)>();
     let mut handled_handoffs: HashSet<String> = HashSet::new();
     let mut human_gate = HumanTurnGate::default();
-    let mut active_handoff: Option<(u64, Arc<AtomicBool>)> = None;
+    let mut active_handoff: Option<(u64, Arc<AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>)> = None;
     let mut next_handoff_seq: u64 = 1;
     let mut user_interim = String::new();
     let mut last_user_final = String::new();
@@ -2333,7 +2346,7 @@ where
     macro_rules! maybe_stop_active_handoff {
         ($spoken:expr) => {
             if is_stop_command($spoken)
-                && let Some((_, cancel)) = active_handoff.take()
+                && let Some((_, cancel, _)) = active_handoff.take()
             {
                 cancel.store(true, Ordering::Release);
                 let c = core.clone();
@@ -2351,18 +2364,45 @@ where
         };
     }
 
+    macro_rules! maybe_add_to_active_handoff {
+        ($spoken:expr) => {
+            let trimmed = $spoken.trim();
+            if !trimmed.is_empty()
+                && !is_stop_command(trimmed)
+                && let Some((_, cancel, queued)) = active_handoff.as_ref()
+                && !cancel.load(Ordering::Acquire)
+            {
+                let c = core.clone();
+                let cid = call_id.to_string();
+                let words = trimmed.to_string();
+                let q = queued.clone();
+                tokio::task::spawn_blocking(move || {
+                    match c.bridge().call_add(&cid, &words) {
+                        Ok(crate::remote::Added::Taken) => {}
+                        Ok(crate::remote::Added::Restart)
+                        | Ok(crate::remote::Added::Later)
+                        | Err(_) => {
+                            q.lock().unwrap().push(words);
+                        }
+                    }
+                });
+            }
+        };
+    }
+
     macro_rules! dispatch_validated_handoff {
         ($dedup_key:expr, $proposed:expr) => {
             if let Some(human_task) = human_gate.accept_handoff(&$proposed)
                 && handled_handoffs.insert($dedup_key)
             {
-                if let Some((_, prev_cancel)) = active_handoff.take() {
+                if let Some((_, prev_cancel, _)) = active_handoff.take() {
                     prev_cancel.store(true, Ordering::Release);
                 }
                 let seq = next_handoff_seq;
                 next_handoff_seq = next_handoff_seq.wrapping_add(1);
                 let handoff_cancel = Arc::new(AtomicBool::new(false));
-                active_handoff = Some((seq, handoff_cancel.clone()));
+                let queued_additions = Arc::new(std::sync::Mutex::new(Vec::new()));
+                active_handoff = Some((seq, handoff_cancel.clone(), queued_additions.clone()));
                 let summary = summarize_handoff_for_announcement(&human_task);
                 send_phone_event(
                     &out_tx,
@@ -2387,6 +2427,7 @@ where
                     stream_id,
                     stream_cancelled.clone(),
                     handoff_cancel,
+                    queued_additions,
                     seq,
                     human_task,
                     out_tx.clone(),
@@ -2483,6 +2524,7 @@ where
                                 maybe_stop_active_handoff!(&transcript);
                                 if transcript != last_user_final {
                                     last_user_final = transcript.clone();
+                                    maybe_add_to_active_handoff!(&transcript);
                                     send_phone_event(
                                         &out_tx,
                                         json!({ "kind": "final", "text": transcript }),
@@ -2579,7 +2621,7 @@ where
                 if let Some((seq, reply)) = maybe_handoff {
                     let is_active = active_handoff
                         .as_ref()
-                        .is_some_and(|(cur_seq, cancel)| *cur_seq == seq && !cancel.load(Ordering::Acquire));
+                        .is_some_and(|(cur_seq, cancel, _)| *cur_seq == seq && !cancel.load(Ordering::Acquire));
                     if !is_active {
                         continue;
                     }
@@ -2650,6 +2692,7 @@ where
                             maybe_stop_active_handoff!(&text);
                             if text != last_user_final {
                                 last_user_final = text.clone();
+                                maybe_add_to_active_handoff!(&text);
                                 send_phone_event(&out_tx, json!({ "kind": "final", "text": text }));
                             }
                         } else if role == "assistant" && text != last_assistant_reply {
@@ -2743,6 +2786,9 @@ where
                                 barge.barge_hot = 0;
                             }
                         }
+                        TAG_WORDS => {
+                            // New phone apps may send TAG_WORDS frames; ignore cleanly while Codex live voice owns audio.
+                        }
                         TAG_AUDIO_UP => {
                             if muted {
                                 continue;
@@ -2831,7 +2877,7 @@ where
         }
     }
 
-    if let Some((_, cancel)) = active_handoff.take() {
+    if let Some((_, cancel, _)) = active_handoff.take() {
         cancel.store(true, Ordering::Release);
     }
     if fallback_kind.is_none() {
@@ -4472,6 +4518,547 @@ stop_evt.set()
         assert!(matches!(outcome, CodexOutcome::Ended));
         assert!(sc2.load(Ordering::Acquire));
         harness2.stop().await;
+    }
+
+    /// Done-when #1 & #6: Full 4-tier cascade transitions inside ONE unbroken call without dropping:
+    /// CodexLive (fails connect) -> CodexStt (Turn 1 ok, Turn 2 fails) -> PhoneEars (Turn 3 ok, Turn 4 fails) -> LocalWhisper (Turn 4 ok).
+    #[cfg(all(unix, feature = "voice"))]
+    #[tokio::test]
+    async fn full_four_tier_cascade_transitions_without_dropping_call() {
+        use crate::remote::{Bridge, StartedCall};
+
+        struct Cascade4Bridge {
+            bin: PathBuf,
+            codex_home: PathBuf,
+            codex_stt_calls: AtomicU32,
+            local_stt_calls: AtomicU32,
+            say_calls: std::sync::Mutex<Vec<String>>,
+        }
+        impl Bridge for Cascade4Bridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { CALL_VOICE_AUTO }
+            fn call_voice_consent(&self) -> &'static str { CALL_VOICE_CONSENT_ALLOW }
+            fn call_codex_program(&self) -> Option<PathBuf> { Some(self.bin.clone()) }
+            fn call_codex_env(&self) -> Vec<(String, String)> {
+                vec![("CODEX_HOME".into(), self.codex_home.to_string_lossy().into())]
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some(CALL_VOICE_CODEX) }
+            fn call_audio_codex_stt_ready(&self) -> bool { true }
+            fn call_audio_local_ready(&self) -> bool { true }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
+                Ok(StartedCall { call_id: "call-cascade-4".into(), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
+                self.say_calls.lock().unwrap().push(text.to_string());
+                Ok(format!("Odpowiedź: {text}"))
+            }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_transcribe_codex(
+                &self,
+                _: &[f32],
+                allow_send: &(dyn Fn() -> bool + Send + Sync),
+            ) -> Option<Result<String, String>> {
+                if !allow_send() {
+                    return Some(Err("cancelled".into()));
+                }
+                let n = self.codex_stt_calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    Some(Ok("pierwsze z Codex STT".into()))
+                } else {
+                    Some(Err("codex stt failed".into()))
+                }
+            }
+            fn call_audio_transcribe(&self, _: Vec<f32>) -> Result<String, String> {
+                let n = self.local_stt_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(format!("lokalny Whisper {n}"))
+            }
+            fn call_audio_synthesize(
+                &self,
+                _: &str,
+                _: &str,
+                _: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        // Fake Codex fails Tier 1 (`thread/realtime/start`) -> must seamlessly enter Tier 2 (`CodexStt`).
+        let harness = FakeCodexHarness::start(true).await;
+        let bridge = Arc::new(Cascade4Bridge {
+            bin: harness.bin.clone(),
+            codex_home: harness.codex_home.clone(),
+            codex_stt_calls: AtomicU32::new(0),
+            local_stt_calls: AtomicU32::new(0),
+            say_calls: std::sync::Mutex::new(Vec::new()),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-cascade-4", "adpcm", SAMPLE_RATE, 102).unwrap();
+
+        let (client, server) = tokio::io::duplex(128 * 1024);
+        let (sr, sw) = tokio::io::split(server);
+        let srv = tokio::spawn(crate::remote_audio::serve_stream(
+            core.clone(),
+            "phone-1".into(),
+            "call-cascade-4".into(),
+            epoch,
+            None,
+            sr,
+            sw,
+        ));
+        let (mut cr, mut cw) = tokio::io::split(client);
+
+        async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> Vec<u8> {
+            let mut lb = [0u8; 4];
+            tokio::time::timeout(Duration::from_secs(6), r.read_exact(&mut lb))
+                .await
+                .unwrap()
+                .unwrap();
+            let mut buf = vec![0u8; u32::from_be_bytes(lb) as usize];
+            r.read_exact(&mut buf).await.unwrap();
+            buf
+        }
+
+        // Wait for honest transition notice to Codex STT + Reverb finishing (`listening`).
+        let mut saw_codex_stt_notice = false;
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_EVENT {
+                let s = std::str::from_utf8(&f[1..]).unwrap();
+                if s.contains("rozpoznawanie przez Codexa") {
+                    saw_codex_stt_notice = true;
+                }
+                if s.contains("\"listening\"") {
+                    break;
+                }
+            }
+        }
+        assert!(saw_codex_stt_notice, "expected honest notice for CodexLive -> CodexStt transition");
+
+        let mut step = 0u8;
+        let mut seq = 0u32;
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
+        async fn speak_turn<W: AsyncWrite + Unpin>(
+            w: &mut W,
+            step: &mut u8,
+            seq: &mut u32,
+            silence_adpcm: &[u8],
+        ) {
+            // Pace slightly below MAX_FRAMES_PER_SEC (100 fps) so 4 turns never trip the flood limiter.
+            let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
+                .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
+                .collect();
+            for _ in 0..18 {
+                let adpcm = encode_adpcm(&speech_pcm, step);
+                let mut p = Vec::with_capacity(4 + adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(&adpcm);
+                *seq += 1;
+                write_binary_frame(w, TAG_AUDIO_UP, &p).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(12)).await;
+            }
+            for _ in 0..55 {
+                let mut p = Vec::with_capacity(4 + silence_adpcm.len());
+                p.extend_from_slice(&seq.to_be_bytes());
+                p.extend_from_slice(silence_adpcm);
+                *seq += 1;
+                write_binary_frame(w, TAG_AUDIO_UP, &p).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(12)).await;
+            }
+        }
+        // Let Voice's brief playback tail elapse after the opening notice before Turn 1 begins.
+        tokio::time::sleep(Duration::from_millis(180)).await;
+
+        // Turn 1: handled by Tier 2 (CodexStt).
+        speak_turn(&mut cw, &mut step, &mut seq, &silence_adpcm).await;
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_EVENT && std::str::from_utf8(&f[1..]).unwrap().contains("\"listening\"") {
+                break;
+            }
+        }
+        assert_eq!(bridge.codex_stt_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 0);
+
+        // Turn 2: CodexStt fails -> falls back to LocalWhisper for Turn 2 AND sends `ears_offer` for Tier 3!
+        speak_turn(&mut cw, &mut step, &mut seq, &silence_adpcm).await;
+        let mut saw_ears_offer = false;
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_EVENT {
+                let s = std::str::from_utf8(&f[1..]).unwrap();
+                if s.contains("\"ears_offer\"") {
+                    saw_ears_offer = true;
+                }
+                if s.contains("\"listening\"") {
+                    break;
+                }
+            }
+        }
+        assert!(saw_ears_offer, "failing CodexStt must hand over to PhoneEars via ears_offer");
+        assert_eq!(bridge.codex_stt_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 1);
+
+        // Phone announces READY for Tier 3 (PhoneEars)!
+        write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
+        // Ping guarantees Desk processed READY before Turn 3 audio starts.
+        write_binary_frame(&mut cw, TAG_PING, &1u64.to_be_bytes()).await.unwrap();
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_PONG {
+                break;
+            }
+        }
+
+        // Turn 3: PhoneEars answers -> ZERO calls to Codex STT and ZERO calls to LocalWhisper!
+        speak_turn(&mut cw, &mut step, &mut seq, &silence_adpcm).await;
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_EVENT {
+                let v: Value = serde_json::from_slice(&f[1..]).unwrap();
+                if v["kind"] == "ears_close" {
+                    let id = v["id"].as_u64().unwrap() as u32;
+                    let mut payload = vec![1u8]; // WORDS
+                    payload.extend_from_slice(&id.to_be_bytes());
+                    payload.extend_from_slice("słowa z telefonu".as_bytes());
+                    write_binary_frame(&mut cw, TAG_WORDS, &payload).await.unwrap();
+                }
+                if v["kind"] == "listening" {
+                    break;
+                }
+            }
+        }
+        assert_eq!(bridge.codex_stt_calls.load(Ordering::SeqCst), 2, "Codex STT must stay disabled");
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 1, "PhoneEars must replace LocalWhisper");
+
+        // Turn 4: PhoneEars fails -> seamlessly falls back to Tier 4 (LocalWhisper)!
+        speak_turn(&mut cw, &mut step, &mut seq, &silence_adpcm).await;
+        loop {
+            let f = read_frame(&mut cr).await;
+            if f[0] == TAG_EVENT {
+                let v: Value = serde_json::from_slice(&f[1..]).unwrap();
+                if v["kind"] == "ears_close" {
+                    let id = v["id"].as_u64().unwrap() as u32;
+                    let mut payload = vec![3u8]; // FAILED
+                    payload.extend_from_slice(&id.to_be_bytes());
+                    write_binary_frame(&mut cw, TAG_WORDS, &payload).await.unwrap();
+                }
+                if v["kind"] == "listening" {
+                    break;
+                }
+            }
+        }
+        assert_eq!(bridge.codex_stt_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            *bridge.say_calls.lock().unwrap(),
+            vec![
+                "pierwsze z Codex STT".to_string(),
+                "lokalny Whisper 1".to_string(),
+                "słowa z telefonu".to_string(),
+                "lokalny Whisper 2".to_string(),
+            ]
+        );
+
+        let _ = cw.shutdown().await;
+        drop((cr, cw));
+        srv.await.unwrap();
+        harness.stop().await;
+    }
+
+    /// Done-when #2 & #4: Without Codex (or without OpenAI consent), PhoneEars recognizes words,
+    /// the call agent (e.g. Claude) answers, Reverb speaks, and ZERO audio/requests reach OpenAI.
+    #[cfg(feature = "voice")]
+    #[tokio::test]
+    async fn without_codex_phone_ears_listens_agent_answers_reverb_speaks_zero_openai() {
+        use crate::remote::{Bridge, StartedCall};
+
+        struct NoCodexPhoneBridge {
+            codex_touched: AtomicBool,
+            local_stt_calls: AtomicU32,
+            say_calls: std::sync::Mutex<Vec<String>>,
+            spoken: std::sync::Mutex<Vec<String>>,
+        }
+        impl Bridge for NoCodexPhoneBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { CALL_VOICE_AUTO }
+            fn call_voice_consent(&self) -> &'static str { CALL_VOICE_CONSENT_UNSET }
+            fn call_codex_program(&self) -> Option<PathBuf> {
+                self.codex_touched.store(true, Ordering::SeqCst);
+                None
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
+                Ok(StartedCall { call_id: "call-phone-only".into(), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
+                self.say_calls.lock().unwrap().push(text.to_string());
+                Ok(format!("Claude odpowiada: {text}"))
+            }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_transcribe_codex(
+                &self,
+                _: &[f32],
+                _: &(dyn Fn() -> bool + Send + Sync),
+            ) -> Option<Result<String, String>> {
+                self.codex_touched.store(true, Ordering::SeqCst);
+                Some(Ok("nie powinno trafić do OpenAI".into()))
+            }
+            fn call_audio_transcribe(&self, _: Vec<f32>) -> Result<String, String> {
+                self.local_stt_calls.fetch_add(1, Ordering::SeqCst);
+                Ok("z lokalnego".into())
+            }
+            fn call_audio_synthesize(
+                &self,
+                _: &str,
+                text: &str,
+                _: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                self.spoken.lock().unwrap().push(text.to_string());
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        let bridge = Arc::new(NoCodexPhoneBridge {
+            codex_touched: AtomicBool::new(false),
+            local_stt_calls: AtomicU32::new(0),
+            say_calls: std::sync::Mutex::new(Vec::new()),
+            spoken: std::sync::Mutex::new(Vec::new()),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-phone-only", "adpcm", SAMPLE_RATE, 102).unwrap();
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (sr, sw) = tokio::io::split(server);
+        let srv = tokio::spawn(crate::remote_audio::serve_stream(
+            core.clone(),
+            "phone-1".into(),
+            "call-phone-only".into(),
+            epoch,
+            None,
+            sr,
+            sw,
+        ));
+        let (mut cr, mut cw) = tokio::io::split(client);
+
+        let mut lb = [0u8; 4];
+        let mut saw_offer = false;
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(3), cr.read_exact(&mut lb)).await.unwrap().unwrap();
+            let mut f = vec![0u8; u32::from_be_bytes(lb) as usize];
+            cr.read_exact(&mut f).await.unwrap();
+            if f[0] == TAG_EVENT && std::str::from_utf8(&f[1..]).unwrap().contains("\"ears_offer\"") {
+                saw_offer = true;
+            }
+        }
+        assert!(saw_offer);
+        write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
+
+        let mut step = 0u8;
+        let mut seq = 0u32;
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
+        let loud: Vec<i16> = (0..FRAME_SAMPLES)
+            .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
+            .collect();
+        for _ in 0..25 {
+            let adpcm = encode_adpcm(&loud, &mut step);
+            let mut p = Vec::with_capacity(4 + adpcm.len());
+            p.extend_from_slice(&seq.to_be_bytes());
+            p.extend_from_slice(&adpcm);
+            seq += 1;
+            write_binary_frame(&mut cw, TAG_AUDIO_UP, &p).await.unwrap();
+        }
+        for _ in 0..55 {
+            let mut p = Vec::with_capacity(4 + silence_adpcm.len());
+            p.extend_from_slice(&seq.to_be_bytes());
+            p.extend_from_slice(&silence_adpcm);
+            seq += 1;
+            write_binary_frame(&mut cw, TAG_AUDIO_UP, &p).await.unwrap();
+        }
+        let mut saw_reverb_audio = false;
+        loop {
+            tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut lb)).await.unwrap().unwrap();
+            let mut f = vec![0u8; u32::from_be_bytes(lb) as usize];
+            cr.read_exact(&mut f).await.unwrap();
+            if f[0] == TAG_AUDIO_DOWN {
+                saw_reverb_audio = true;
+            } else if f[0] == TAG_EVENT {
+                let v: Value = serde_json::from_slice(&f[1..]).unwrap();
+                if v["kind"] == "ears_close" {
+                    let id = v["id"].as_u64().unwrap() as u32;
+                    let mut payload = vec![1u8];
+                    payload.extend_from_slice(&id.to_be_bytes());
+                    payload.extend_from_slice("Sprawdź status gałęzi".as_bytes());
+                    write_binary_frame(&mut cw, TAG_WORDS, &payload).await.unwrap();
+                }
+                if v["kind"] == "listening" {
+                    break;
+                }
+            }
+        }
+        let _ = cw.shutdown().await;
+        drop((cr, cw));
+        srv.await.unwrap();
+
+        assert!(!bridge.codex_touched.load(Ordering::SeqCst), "zero audio/calls to OpenAI without consent");
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 0, "phone ears recognized without local Whisper");
+        assert_eq!(*bridge.say_calls.lock().unwrap(), vec!["Sprawdź status gałęzi".to_string()]);
+        assert!(saw_reverb_audio && bridge.spoken.lock().unwrap().iter().any(|s| s.contains("Claude odpowiada")));
+    }
+
+    /// Done-when #3 & #5: Adding words while CodexLive agent handoff works forwards to `call_add`,
+    /// and incoming `TAG_WORDS` frames from a newer phone app do not drop a live Codex call.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fake_codex_mid_work_add_words_and_tag_words_compat() {
+        use crate::remote::{Added, Bridge, StartedCall};
+
+        struct AddWordsCodexBridge {
+            bin: PathBuf,
+            codex_home: PathBuf,
+            added: std::sync::Mutex<Vec<String>>,
+            release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        }
+        impl Bridge for AddWordsCodexBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { CALL_VOICE_CODEX }
+            fn call_voice_consent(&self) -> &'static str { CALL_VOICE_CONSENT_ALLOW }
+            fn call_codex_program(&self) -> Option<PathBuf> { Some(self.bin.clone()) }
+            fn call_codex_env(&self) -> Vec<(String, String)> {
+                vec![("CODEX_HOME".into(), self.codex_home.to_string_lossy().into())]
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some(CALL_VOICE_CODEX) }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
+                Ok(StartedCall { call_id: "call-add-codex".into(), project: None, greeting: None })
+            }
+            fn call_add(&self, _: &str, text: &str) -> Result<Added, String> {
+                self.added.lock().unwrap().push(text.to_string());
+                let (lock, cv) = &*self.release;
+                *lock.lock().unwrap() = true;
+                cv.notify_all();
+                Ok(Added::Taken)
+            }
+            fn call_say(&self, _: &str, _: &str) -> Result<String, String> {
+                let (lock, cv) = &*self.release;
+                let mut done = lock.lock().unwrap();
+                while !*done {
+                    done = cv.wait(done).unwrap();
+                }
+                Ok("Zrobione z dopowiedzianym detalem.".into())
+            }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+        }
+
+        let harness = FakeCodexHarness::start(false).await;
+        let bridge = Arc::new(AddWordsCodexBridge {
+            bin: harness.bin.clone(),
+            codex_home: harness.codex_home.clone(),
+            added: std::sync::Mutex::new(Vec::new()),
+            release: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-add-codex", "adpcm", SAMPLE_RATE, 102).unwrap();
+        let sid = core.audio_stream_id("call-add-codex").unwrap();
+        let sc = Arc::new(AtomicBool::new(false));
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let srv_core = core.clone();
+        let srv = tokio::spawn(async move {
+            let (mut sr, mut sw) = tokio::io::split(server);
+            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut sr, &mut sw).await
+        });
+        let (mut cr, mut cw) = tokio::io::split(client);
+        let mut lb = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut lb)).await.unwrap().unwrap();
+        let mut first = vec![0u8; u32::from_be_bytes(lb) as usize];
+        cr.read_exact(&mut first).await.unwrap();
+
+        // New phone app sends TAG_WORDS(READY) during CodexLive -> must be ignored without dropping the call!
+        write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
+
+        let mut step = 0u8;
+        let mut seq = 0u32;
+        send_speech_frames(&mut cw, 4, &mut step, &mut seq).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        harness.inject_notif(json!({
+            "method": "thread/realtime/transcript/done",
+            "params": { "role": "user", "text": "Zmień kolor nagłówka" }
+        }));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        harness.inject_notif(json!({
+            "method": "thread/realtime/itemAdded",
+            "params": { "item": { "type": "handoff_request", "handoff_id": "h-add-1", "input_transcript": "Zmień kolor nagłówka" } }
+        }));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        // While the agent is working, the human adds words -> must reach `call_add`!
+        send_speech_frames(&mut cw, 3, &mut step, &mut seq).await;
+        harness.inject_notif(json!({
+            "method": "thread/realtime/transcript/done",
+            "params": { "role": "user", "text": "na granatowy" }
+        }));
+        for _ in 0..80 {
+            if !bridge.added.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(*bridge.added.lock().unwrap(), vec!["na granatowy".to_string()]);
+
+        // Wait for the unified reply to reach fake Codex via appendText.
+        let mut got_reply = false;
+        for _ in 0..80 {
+            if harness
+                .rpc_messages()
+                .iter()
+                .any(|m| m.get("method") == Some(&json!("thread/realtime/appendText")))
+            {
+                got_reply = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(got_reply, "expected combined reply after mid-work addition");
+
+        let _ = cw.shutdown().await;
+        drop((cr, cw));
+        let outcome = srv.await.unwrap();
+        assert!(matches!(outcome, CodexOutcome::Ended));
+        harness.stop().await;
     }
 
     /// Point 13 live synthetic probe: Reverb-TTS as synthetic "human" speaking 10 short Polish

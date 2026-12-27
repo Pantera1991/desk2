@@ -31,9 +31,60 @@ const NOTHING: u8 = 2;
 const FAILED: u8 = 3;
 const OFF: u8 = 4;
 
+/// Canonical four-tier order of phone call voice/speech sources, defined in ONE place:
+/// 1. `CodexLive` — ChatGPT live voice over WebRTC (when Codex subscription is ready & consented once),
+/// 2. `CodexStt` — ChatGPT listens via Codex transcription, Desk call agent answers, Reverb speaks,
+/// 3. `PhoneEars` — phone-side speech recognition (`PhoneEars` / `TAG_WORDS`), Desk agent answers, Reverb speaks,
+/// 4. `LocalWhisper` — local offline Whisper/Parakeet on this computer, Desk agent answers, Reverb speaks.
+/// Failure of one source transitions to the next without dropping the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallSource {
+    CodexLive,
+    CodexStt,
+    PhoneEars,
+    LocalWhisper,
+}
+
+pub(crate) const CALL_SOURCE_ORDER: [CallSource; 4] = [
+    CallSource::CodexLive,
+    CallSource::CodexStt,
+    CallSource::PhoneEars,
+    CallSource::LocalWhisper,
+];
+
+/// Single source of truth for picking the active call source in `CALL_SOURCE_ORDER`.
+pub(crate) fn select_call_source(codex_live: bool, codex_stt: bool, phone: bool) -> CallSource {
+    for source in CALL_SOURCE_ORDER {
+        let ready = match source {
+            CallSource::CodexLive => codex_live,
+            CallSource::CodexStt => codex_stt,
+            CallSource::PhoneEars => phone,
+            CallSource::LocalWhisper => true,
+        };
+        if ready {
+            return source;
+        }
+    }
+    CallSource::LocalWhisper
+}
+
+/// Next source to transition to without dropping the call when `failed` fails.
+pub(crate) fn next_call_source_after_failure(
+    failed: CallSource,
+    can_codex_stt: bool,
+    phone: bool,
+) -> Option<CallSource> {
+    match failed {
+        CallSource::CodexLive => Some(select_call_source(false, can_codex_stt, phone)),
+        CallSource::CodexStt => Some(select_call_source(false, false, phone)),
+        CallSource::PhoneEars => Some(CallSource::LocalWhisper),
+        CallSource::LocalWhisper => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Listener {
-    /// ChatGPT through Codex: it hears the whole call and answers by itself.
+    /// ChatGPT through Codex: live voice or Codex transcription.
     Codex,
     /// The speech recognition of Android or iOS.
     Phone,
@@ -41,14 +92,12 @@ pub(super) enum Listener {
     Computer,
 }
 
-/// The only place with the order. `codex`: the owner of the computer chose it and it works.
+/// Delegates to `select_call_source` so there is only ONE place with the order.
 pub(super) fn listener(codex: bool, phone: bool) -> Listener {
-    if codex {
-        Listener::Codex
-    } else if phone {
-        Listener::Phone
-    } else {
-        Listener::Computer
+    match select_call_source(false, codex, phone) {
+        CallSource::CodexLive | CallSource::CodexStt => Listener::Codex,
+        CallSource::PhoneEars => Listener::Phone,
+        CallSource::LocalWhisper => Listener::Computer,
     }
 }
 
@@ -64,6 +113,10 @@ enum Answer {
 
 #[derive(Default)]
 struct State {
+    /// True while Codex STT owns recognition for this stream (phone is not asked until handover).
+    codex: bool,
+    /// True once `ears_offer` has been sent to the phone.
+    offered: bool,
     /// The phone said that it can listen, and has not failed since.
     phone: bool,
     misses: u8,
@@ -80,17 +133,40 @@ pub(super) struct Ears {
     state: Mutex<State>,
     answered: Condvar,
     out: mpsc::Sender<OutFrame>,
-    codex: bool,
     patience: Duration,
 }
 
 impl Ears {
     pub fn new(out: mpsc::Sender<OutFrame>, codex: bool) -> Self {
-        let ears = Self { state: Mutex::default(), answered: Condvar::new(), out, codex, patience: PATIENCE };
-        if listener(codex, true) == Listener::Phone {
+        let offered = listener(codex, true) == Listener::Phone;
+        let ears = Self {
+            state: Mutex::new(State { codex, offered, ..State::default() }),
+            answered: Condvar::new(),
+            out,
+            patience: PATIENCE,
+        };
+        if offered {
             send_event(&ears.out, json!({ "kind": "ears_offer", "lang": LANGUAGE }));
         }
         ears
+    }
+
+    /// Transitions from Codex STT to PhoneEars -> LocalWhisper mid-call without dropping the call.
+    /// Sends `ears_offer` once if it was deferred while Codex STT was active.
+    pub fn hand_over_from_codex(&self) {
+        let should_offer = {
+            let mut state = self.state.lock().unwrap();
+            state.codex = false;
+            if !state.offered {
+                state.offered = true;
+                true
+            } else {
+                false
+            }
+        };
+        if should_offer {
+            send_event(&self.out, json!({ "kind": "ears_offer", "lang": LANGUAGE }));
+        }
     }
 
     /// Sound was kept from the gate; only the last `blocks` of it may still reach the gate.
@@ -114,7 +190,7 @@ impl Ears {
         let mut state = self.state.lock().unwrap();
         state.whole += N;
         match (state.open, sentence) {
-            (None, Some(length)) if length < JUST_BEGUN && listener(self.codex, state.phone) == Listener::Phone => {
+            (None, Some(length)) if length < JUST_BEGUN && listener(state.codex, state.phone) == Listener::Phone => {
                 state.last_id += 1;
                 let id = state.last_id;
                 state.open = Some(id);
@@ -236,10 +312,36 @@ mod tests {
         assert_eq!(listener(false, true), Listener::Phone);
         assert_eq!(listener(false, false), Listener::Computer);
 
+        // Canonical 4-tier cascade order: CodexLive -> CodexStt -> PhoneEars -> LocalWhisper.
+        assert_eq!(
+            CALL_SOURCE_ORDER,
+            [
+                CallSource::CodexLive,
+                CallSource::CodexStt,
+                CallSource::PhoneEars,
+                CallSource::LocalWhisper,
+            ]
+        );
+        assert_eq!(select_call_source(true, true, true), CallSource::CodexLive);
+        assert_eq!(select_call_source(false, true, true), CallSource::CodexStt);
+        assert_eq!(select_call_source(false, false, true), CallSource::PhoneEars);
+        assert_eq!(select_call_source(false, false, false), CallSource::LocalWhisper);
+        assert_eq!(next_call_source_after_failure(CallSource::CodexLive, true, true), Some(CallSource::CodexStt));
+        assert_eq!(next_call_source_after_failure(CallSource::CodexLive, false, true), Some(CallSource::PhoneEars));
+        assert_eq!(next_call_source_after_failure(CallSource::CodexLive, false, false), Some(CallSource::LocalWhisper));
+        assert_eq!(next_call_source_after_failure(CallSource::CodexStt, false, true), Some(CallSource::PhoneEars));
+        assert_eq!(next_call_source_after_failure(CallSource::PhoneEars, false, false), Some(CallSource::LocalWhisper));
+        assert_eq!(next_call_source_after_failure(CallSource::LocalWhisper, false, false), None);
+
         let (with_codex, mut rx) = ears(true);
         assert_eq!(event(&mut rx), None, "the phone is not asked when Codex listens");
         with_codex.told(&told(READY, 0, ""));
         assert_eq!(sentence(&with_codex), None);
+
+        // Handing over from Codex STT immediately offers phone recognition without dropping the call.
+        with_codex.hand_over_from_codex();
+        assert_eq!(event(&mut rx).unwrap()["kind"], "ears_offer");
+        assert_eq!(sentence(&with_codex), Some(1));
     }
 
     #[test]

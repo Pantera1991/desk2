@@ -247,9 +247,12 @@ pub fn validate_inbound_frame(raw: &[u8]) -> Result<(u8, &[u8]), &'static str> {
                 return Err("invalid ping payload");
             }
         }
-        #[cfg(feature = "voice")]
         TAG_WORDS => {
-            if !ears::valid(payload) {
+            #[cfg(feature = "voice")]
+            let ok = ears::valid(payload);
+            #[cfg(not(feature = "voice"))]
+            let ok = payload.len() >= 5 && payload[0] <= 4;
+            if !ok {
                 return Err("invalid words payload");
             }
         }
@@ -354,13 +357,24 @@ pub async fn serve_stream<R, W>(
     let mut initial_muted = false;
     let mut fallback_notice: Option<String> = None;
 
-    // Single unified voice decision for UI, WebRTC, and Codex STT fallback.
+    // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
+    // 1. CodexLive -> 2. CodexStt -> 3. PhoneEars -> 4. LocalWhisper.
     let decision = core.bridge().call_voice_decision();
     if decision.needs_consent {
         core.bridge().call_voice_notify_consent_needed();
     }
 
-    // Once Desk decides or announces local voice, NOTHING goes to external STT in this call.
+    #[cfg(feature = "voice")]
+    let initial_source = ears::select_call_source(
+        decision.effective == crate::remote_audio_codex::CALL_VOICE_CODEX,
+        decision.effective == crate::remote_audio_codex::CALL_VOICE_CODEX_STT,
+        true,
+    );
+    #[cfg(not(feature = "voice"))]
+    let use_codex_live = decision.effective == crate::remote_audio_codex::CALL_VOICE_CODEX;
+    #[cfg(feature = "voice")]
+    let use_codex_live = initial_source == ears::CallSource::CodexLive;
+
     let external_stt_disabled = Arc::new(AtomicBool::new(
         decision.effective != crate::remote_audio_codex::CALL_VOICE_CODEX_STT,
     ));
@@ -374,7 +388,7 @@ pub async fn serve_stream<R, W>(
                 .into(),
         );
         external_stt_disabled.store(true, Ordering::Release);
-    } else if decision.effective == crate::remote_audio_codex::CALL_VOICE_CODEX {
+    } else if use_codex_live {
         match crate::remote_audio_codex::serve_codex_stream(
             core.clone(),
             &peer,
@@ -395,22 +409,49 @@ pub async fn serve_stream<R, W>(
                 return;
             }
             crate::remote_audio_codex::CodexOutcome::Fallback {
+                kind,
                 reason,
                 greeting_spoken,
                 rx_buf,
                 muted,
-                ..
             } => {
-                // Desk is announcing local voice: unconditionally disable all external STT in this call.
-                external_stt_disabled.store(true, Ordering::Release);
+                // Only transition to Tier 2 (CodexStt) when OpenAI is still allowed and ready
+                // (never on revoked consent, missing binary, auth failure, rate limit, or custom endpoint),
+                // and announce the actual destination honestly.
+                let can_try_codex_stt = matches!(
+                    kind,
+                    crate::remote_audio_codex::CodexFailureKind::ConnectionFailed
+                        | crate::remote_audio_codex::CodexFailureKind::Disconnected
+                ) && core.bridge().call_voice_allows_openai()
+                    && core.bridge().call_audio_codex_stt_ready();
+                #[cfg(feature = "voice")]
+                let next_source = ears::next_call_source_after_failure(
+                    ears::CallSource::CodexLive,
+                    can_try_codex_stt,
+                    true,
+                );
+                #[cfg(feature = "voice")]
+                let using_codex_stt = next_source == Some(ears::CallSource::CodexStt);
+                #[cfg(not(feature = "voice"))]
+                let using_codex_stt = false;
+
+                external_stt_disabled.store(!using_codex_stt, Ordering::Release);
                 if greeting_spoken {
                     greeting = None;
                 }
-                if !core.bridge().call_audio_local_ready() {
+                let reverb_ready = core.bridge().call_audio_local_ready()
+                    || (using_codex_stt && core.bridge().call_audio_codex_stt_ready());
+                let notice = if using_codex_stt {
+                    "Rozmowa na żywo ChatGPT niedostępna — przechodzę na rozpoznawanie przez Codexa i głos Reverb."
+                        .to_string()
+                } else {
+                    reason
+                };
+                if !reverb_ready {
                     let _ = write_binary_frame(
                         &mut send,
                         TAG_EVENT,
-                        json!({ "kind": "error", "message": reason, "fatal": false })
+                        json!({ "kind": "error", "message": notice, "fatal": false })
                             .to_string()
                             .as_bytes(),
                     )
@@ -428,7 +469,7 @@ pub async fn serve_stream<R, W>(
                     let _ = send.shutdown().await;
                     return;
                 }
-                fallback_notice = Some(reason);
+                fallback_notice = Some(notice);
                 initial_rx_buf = rx_buf;
                 initial_muted = muted;
             }
@@ -521,6 +562,8 @@ pub async fn serve_stream<R, W>(
                 }
                 if !core.bridge().call_voice_allows_openai() {
                     external_stt_disabled.store(true, Ordering::Release);
+                    #[cfg(feature = "voice")]
+                    ears.hand_over_from_codex();
                 }
             }
             maybe_out = out_rx.recv() => {
@@ -1712,8 +1755,19 @@ mod tests {
             seq += 1;
         }
         write_binary_frame(&mut client_io, TAG_PING, &42u64.to_be_bytes()).await.unwrap();
-        let pong = read_binary_frame(&mut client_io).await.unwrap().unwrap();
-        assert_eq!(pong[0], TAG_PONG);
+        let mut saw_ears_offer = false;
+        loop {
+            let frame = read_binary_frame(&mut client_io).await.unwrap().unwrap();
+            if frame[0] == TAG_EVENT {
+                if std::str::from_utf8(&frame[1..]).unwrap_or("").contains("\"ears_offer\"") {
+                    saw_ears_offer = true;
+                }
+                continue;
+            }
+            assert_eq!(frame[0], TAG_PONG);
+            break;
+        }
+        assert!(saw_ears_offer, "revoking consent must hand over to PhoneEars via ears_offer");
 
         drop(client_io);
         srv.await.unwrap();
