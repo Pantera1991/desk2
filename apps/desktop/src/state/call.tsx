@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useSyncEx
 import { api } from "@/lib/api";
 import { agentCalls } from "@/lib/agentCalls";
 import { CallEngine } from "@/lib/callEngine";
+import { CALL_HINT } from "@/lib/callHint";
 import type { CallState } from "@/lib/callModel";
 import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
@@ -27,7 +28,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         {
           create: (opts) => store.create(opts),
           openBot: (id, greeting) => phone.openBotCall(id, greeting),
-          send: (chatId, text, attachments) => store.send(chatId, text, attachments),
+          send: (chatId, text, attachments, written) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT),
           interrupt: (chatId) => store.interrupt(chatId),
           flush: () => store.flush(),
           isBusy: (chatId) => Boolean(store.get(chatId)?.chat.busy),

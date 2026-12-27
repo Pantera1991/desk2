@@ -5,9 +5,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Fixed
-- Sessions on removed worktrees keep a name on desktop and phone. Managers can close their idle, merged sessions overnight. Closing checks the last known branch and waits for disconnected disks.
-
 ### Added
 - Pictures in a conversation: an agent can ask Desk for an illustration (`make_picture`: a description, a shape and an optional reference from its folder), and the picture stands in the answer on the computer and on the phone.
   - Desk uses a tool you already have: Antigravity, and when it is missing, signed out or out of limit, Codex with a ChatGPT plan. With neither, the agent hears why and draws a card or an SVG instead.
@@ -28,11 +25,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Decision cards never grant tool approval: they compose a visible plain-text message sent via the existing send/queue path with a double-click guard. Drawing cards support stroke-by-stroke animation (respecting `lib/chatMotion` and reduced motion), pen, arrow, undo, comment, and sending the annotated PNG sketch through existing attachments.
   - Every card offers "Show as text" and "Copy as text" (charts copy as a tab-separated table); drafts, choices, and sketches persist across session switches and collapsed tiles.
   - Concise prompt instructions (<= 1200 chars, PL/EN) are injected only for chat-view sessions when enabled, with a toggle in Settings -> Chat. Older mobile clients receive stripped plain-text fallbacks automatically.
+- Phone calls with continuous audio: the phone recognizes your words, which works much better in Polish than the model on the computer. The agent of the call still answers and the computer still speaks with Reverb-TTS. It needs a new app and a new Desk; with an older one of them calls work as before.
+  - The sound comes from the microphone that the call already uses, so there is no beep and the earpiece does not change. Desk still decides when a sentence ends and when you interrupt it.
+  - The iPhone and phones with Android 13 or later can do it. When the phone cannot, reports an error or does not answer within 2.5 seconds, the computer recognizes the same sentence. A sentence never reaches the agent twice. After two failures in a row the computer listens until the end of the call.
+  - The sound stays on the phone when it has Polish for recognition without a network. Otherwise the phone sends it to its speech service, usually Google or Apple. The settings of the app say so.
+  - "The phone recognizes speech in calls" in the settings switches it off, from the next call on. Then only the computer listens and the phone sends no sound to Google or Apple. When the computer cannot listen, the call goes on in writing.
+- Phone calls with continuous audio: you can add something while Desk recognizes, thinks or works, and it changes the work that goes on. Before, those words were lost. Several additions keep their order, none is sent twice, and you hear one answer to everything. It needs only a new Desk on the computer, not a new app.
+  - Claude takes the words into its running work, in a call with Desk, with a bot and with a session in a terminal. In calls with Desk and with bots another agent is interrupted and asked again with both together, but only while it has not used a tool. After that, and in a terminal with another agent, the words go out right after its work ends.
+  - A cough or a knock no longer ends an answer. Desk goes quiet, and when there were no words it goes on from where it stopped. Real words interrupt it as before.
+  - "Stop", "przestań", "anuluj", "cancel" and the like, said as a whole sentence, end the work. Said while an answer is only being read, they end the reading.
+  - Words added while Desk is thinking are not shown in the conversation on the phone yet.
+- In a phone call with continuous audio you can interrupt Desk with an ordinary voice, at the ear and on the loudspeaker. Before, that took a loud voice without any gap between syllables. Desk usually goes quiet about a quarter of a second after you begin, and your first words are recognized with the rest.
+  - Desk measures in every call how much of its own voice comes back from the phone and how loud the room is, instead of using one fixed level. Its own echo does not interrupt it: what sounds like Desk and has the same words is ignored.
+  - A cough can quiet Desk for a moment, and then it goes on. Whoever talks quietly on a loudspeaker that plays Desk loudly still has to raise the voice.
+  - An agent in a call answers in Polish also after a single word that was recognized as another language. When ChatGPT writes your words in another alphabet, the model on this computer listens to the same recording again.
+  - The app on the phone does not need an update for this.
+- In a voice call the agent now knows that it is one: a call with Desk, with a bot and with a session, on the phone and on the computer. It is told that the words come from speech recognition and may be wrong, that the answer is read out, so one or two short sentences without lists, code and links, and to ask again when a sentence makes no sense.
+  - This goes along only with what is said. It is not shown as your words, and a written chat does not get it.
+  - A session of another agent than Claude in a terminal gets it only when its message field can take it; OpenCode gets a short version, and none with a long sentence.
+- Phone calls through ChatGPT: with Codex installed and signed in with a ChatGPT plan, a call goes through ChatGPT's live voice. You speak and interrupt as in an ordinary call, also when the window of Desk is hidden.
+  - Before any sound of a call goes to OpenAI, Desk asks once on a notice card ("Talk via ChatGPT" or "Stay with the voice on this computer"). Until you answer, the call runs on the local voice. You can take the consent back in the settings, also during a call: Desk then changes to the local voice at once and drops the sound it has collected.
+  - What you ask for goes to the agent of the call. Desk says and shows what it handed over, takes additions while the agent works, and "stop" cancels it. The safety brake works as everywhere, and nothing is approved by voice.
+  - Desk goes down one list, and a failure does not end the call: ChatGPT live, recognition by Codex, recognition by the phone, Whisper on the computer. In the last three the agent of the call answers and Reverb-TTS speaks.
+  - Settings have one choice in place of the earlier switch: "Automatic", "ChatGPT via Codex" and "On this Mac (Whisper and Reverb)", with a line that says which voice is used now and why. Choosing the voice on this computer also takes the consent back.
+  - The app on the phone does not need an update for this.
 
 ### Changed
 - Chat motion on the computer now covers the rest of the conversation: sending a message lifts the bubble out of the composer and settles the field back to one line, the active thinking/working line carries a single moving light and tabular rolling seconds, question and approval cards enter from below (with buttons active from the first frame) and fold to one line after you answer, queued messages slide smoothly into the conversation and reorder without jumping, the floating "To bottom" button slides in when you scroll up, and the time and action buttons settle in a reserved slot when an answer finishes or stops. Opening old threads, switching sessions, waking a sleeping session, reduced motion, hidden tiles and hidden windows play no animations.
 
 ### Fixed
+- Sessions on removed worktrees keep a name on desktop and phone. Managers can close their idle, merged sessions overnight. Closing checks the last known branch and waits for disconnected disks.
 - Accounts and limits ("Connected accounts", status bar and phone limits): removed the empty Gemini CLI card from limit views and the account counter while keeping Antigravity (including Gemini model group limits) and Gemini CLI session launching intact. Each quota window (5 h, 7 d, per-model and Antigravity groups) now displays its own reset time, countdown, elapsed marker and Desk 1 pace/budget forecast directly beneath its bar, removes the shared card-level footer timer, aligns meter rows cleanly across adjacent cards, reports unknown reset times without borrowing from other windows, hides stale percentages after a window expires, and ensures Codex live `app-server` probes find `node` on minimal GUI `PATH`s so both 5 h and 7 d windows load reliably.
 - Desktop views now fit the skills matrix and camera errors in narrow windows, guide users through empty skills and sessions, and keep automation channels, bot notices and proof checkboxes in place. Fixed missing English labels and Polish transcription counts.
 - Reading higher up in a conversation while an answer grows at the bottom no longer pulls the text away under your eyes, and expanding or collapsing steps keeps the clicked line in place.

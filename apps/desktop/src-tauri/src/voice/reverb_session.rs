@@ -80,7 +80,11 @@ fn stream(helper: &mut impl Helper, text: &str, next_id: &mut u64, current: impl
 }
 
 #[derive(Default)]
-pub(crate) struct Control { pipe: Mutex<Option<ChildStdin>> }
+pub(crate) struct Control {
+    pipe: Mutex<Option<ChildStdin>>,
+    #[cfg(test)]
+    cancels: std::sync::atomic::AtomicUsize,
+}
 impl Control {
     fn send(&self, value: serde_json::Value) -> Result<(), String> {
         let mut pipe = self.pipe.lock().unwrap();
@@ -88,7 +92,15 @@ impl Control {
         let line = format!("{value}\n");
         pipe.write_all(line.as_bytes()).and_then(|_| pipe.flush()).map_err(|e| e.to_string())
     }
-    pub(crate) fn cancel(&self) { let _ = self.send(serde_json::json!({"op":"cancel"})); }
+    pub(crate) fn cancel(&self) {
+        #[cfg(test)]
+        self.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.send(serde_json::json!({"op":"cancel"}));
+    }
+    #[cfg(test)]
+    pub(crate) fn cancel_count(&self) -> usize {
+        self.cancels.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 struct Process {

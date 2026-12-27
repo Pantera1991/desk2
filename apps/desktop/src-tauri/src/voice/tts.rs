@@ -1180,6 +1180,8 @@ struct Inner {
     helper_control: Arc<super::reverb_session::Control>,
     remote_helper_control: Arc<super::reverb_session::Control>,
     remote_helper: Mutex<super::reverb_session::Session>,
+    /// Call id currently owning `remote_helper`, so ending another call never cancels it.
+    active_remote_call: Mutex<Option<String>>,
     shutdown: AtomicBool,
 }
 
@@ -1277,6 +1279,7 @@ impl Tts {
                 helper_control: Arc::default(),
                 remote_helper_control,
                 remote_helper,
+                active_remote_call: Mutex::new(None),
                 shutdown: AtomicBool::new(false),
             }),
         }
@@ -1360,15 +1363,26 @@ impl Tts {
             });
     }
 
-    /// Cancels an in-flight remote Reverb synthesis (e.g. on phone barge-in or hang-up).
-    pub(crate) fn cancel_remote_reverb(&self) {
-        self.inner.remote_helper_control.cancel();
+    /// Cancels an in-flight remote Reverb synthesis ONLY when `call_id` currently owns it,
+    /// so ending one phone call never interrupts another call's Reverb voice.
+    pub(crate) fn cancel_remote_reverb_for(&self, call_id: &str) {
+        let owns = self
+            .inner
+            .active_remote_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            == Some(call_id);
+        if owns {
+            self.inner.remote_helper_control.cancel();
+        }
     }
 
     /// Synthesizes `text` sentence-by-sentence via Desk's Reverb-TTS (same Polish voice preset)
     /// into 16 kHz mono `f32` PCM slices streamed to `on_pcm`. Temporary WAVs are deleted immediately.
     pub(crate) fn synthesize_reverb_16k(
         &self,
+        call_id: &str,
         text: &str,
         alive: &(dyn Fn() -> bool + Sync),
         on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1386,6 +1400,30 @@ impl Tts {
             .remote_helper
             .lock()
             .map_err(|_| "Reverb-TTS jest zajęty".to_string())?;
+        if !alive() {
+            return Ok(());
+        }
+        struct ActiveCallGuard<'a> {
+            slot: &'a Mutex<Option<String>>,
+            id: &'a str,
+        }
+        impl Drop for ActiveCallGuard<'_> {
+            fn drop(&mut self) {
+                let mut g = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+                if g.as_deref() == Some(self.id) {
+                    *g = None;
+                }
+            }
+        }
+        *self
+            .inner
+            .active_remote_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(call_id.to_string());
+        let _owner_guard = ActiveCallGuard {
+            slot: &self.inner.active_remote_call,
+            id: call_id,
+        };
         let mut voice = super::playback::CallResampler::new();
         let res = session
             .speak(&spec, alive, |wav_path| on_pcm(&voice.push_wav(wav_path)?))
@@ -2373,6 +2411,7 @@ mod tests {
             helper_control: Arc::default(),
             remote_helper_control,
             remote_helper,
+            active_remote_call: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         }
     }
@@ -2656,5 +2695,20 @@ mod tests {
             .unwrap();
         drop(guard);
         assert!(model.ready());
+    }
+
+    #[test]
+    fn cancel_remote_reverb_for_only_cancels_owning_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tts = Tts { inner: Arc::new(test_inner(tmp.path())) };
+
+        // While call-B owns remote Reverb, ending call-A must NOT send cancel.
+        *tts.inner.active_remote_call.lock().unwrap() = Some("call-B".into());
+        tts.cancel_remote_reverb_for("call-A");
+        assert_eq!(tts.inner.remote_helper_control.cancel_count(), 0);
+
+        // Ending call-B itself DOES cancel it.
+        tts.cancel_remote_reverb_for("call-B");
+        assert_eq!(tts.inner.remote_helper_control.cancel_count(), 1);
     }
 }

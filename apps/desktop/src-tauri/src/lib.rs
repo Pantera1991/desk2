@@ -96,6 +96,7 @@ mod phone_host;
 mod phone_window;
 pub mod remote;
 pub mod remote_audio;
+pub mod remote_audio_codex;
 pub mod remote_delivery;
 pub mod remote_hosts;
 pub mod restore;
@@ -322,6 +323,56 @@ fn fire_call_watchdog(
         chats.interrupt_turn(call_id, turn).unwrap_or(false)
     } else {
         false
+    }
+}
+
+/// What the chat of a call tells about its turn.
+fn collect_call_event(turn: &remote::TurnWaiter, event: chat::ChatEvent) {
+    use chat::ChatEvent;
+    match event {
+        ChatEvent::TextDelta { text } => turn.push(&text),
+        ChatEvent::ThinkingDelta { .. } => turn.set_activity(Some(remote::thinking_activity())),
+        ChatEvent::ToolCall { name, input, .. } => {
+            turn.act();
+            turn.separate_text();
+            turn.set_activity(Some(remote::describe_tool_activity(&name, &input)));
+        }
+        ChatEvent::ToolResult { .. } => turn.set_activity(Some(remote::thinking_activity())),
+        ChatEvent::MessageTaken { .. } => turn.taken(),
+        ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
+            turn.set_activity(Some(remote::compacting_activity()));
+        }
+        ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+            turn.fail(tr!(
+                "Skończył się limit konta Claude na komputerze.",
+                "The Claude account limit on the computer is used up."
+            ).into());
+        }
+        ChatEvent::Error { message } => turn.fail(message),
+        ChatEvent::TurnEnd { interrupted, .. } => turn.finish(interrupted),
+        _ => {}
+    }
+}
+
+/// The agent of a call answers for the ear, not for the eye: it hears so with everything that is said to it.
+fn say_in_call(chats: &chat::Chats, call_id: &str, turn: u64, text: &str) -> Result<(), String> {
+    chats.send_text_for_turn(call_id, turn, remote::spoken_words(text))
+}
+
+/// Words said while the agent of a call works. Claude takes them into its turn. Another agent is interrupted for them,
+/// but only while it has not used a tool: work that stops halfway is worse than an answer that comes later.
+fn add_to_call_turn(waiter: &remote::TurnWaiter, chats: &chat::Chats, call_id: &str, text: &str) -> remote::Added {
+    let turn = waiter.turn();
+    if !waiter.give(turn) {
+        return remote::Added::Later;
+    }
+    if chats.steer_text_for_turn(call_id, turn, remote::added_words(text)).is_ok() {
+        return remote::Added::Taken;
+    }
+    waiter.take_back(turn);
+    match chats.interrupt_turn_if(call_id, turn, || waiter.untouched(turn)) {
+        Ok(true) => remote::Added::Restart,
+        _ => remote::Added::Later,
     }
 }
 
@@ -576,24 +627,6 @@ impl remote::Bridge for AppBridge {
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
             },
             move |event| match event {
-                ChatEvent::TextDelta { text } => sink.push(&text),
-                ChatEvent::ThinkingDelta { .. } => sink.set_activity(Some(remote::thinking_activity())),
-                ChatEvent::ToolCall { name, input, .. } => {
-                    sink.separate_text();
-                    sink.set_activity(Some(remote::describe_tool_activity(&name, &input)));
-                }
-                ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
-                ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
-                    sink.set_activity(Some(remote::compacting_activity()));
-                }
-                ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
-                    sink.fail(tr!(
-                        "Skończył się limit konta Claude na komputerze.",
-                        "The Claude account limit on the computer is used up."
-                    ).into());
-                }
-                ChatEvent::Error { message } => sink.fail(message),
-                ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
                 ChatEvent::PermissionRequest { id, .. } => {
                     // The event fires under the chat's lock: answer from another thread.
                     let (handle, chat) = (handle.clone(), chat.clone());
@@ -601,7 +634,7 @@ impl remote::Bridge for AppBridge {
                         let _ = handle.state::<Chats>().answer(&chat, &id, false);
                     });
                 }
-                _ => {}
+                event => collect_call_event(&sink, event),
             },
         )?;
         // The desktop's ring stops once the phone has picked up. If someone else
@@ -635,7 +668,7 @@ impl remote::Bridge for AppBridge {
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
-        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text); }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text, true); }
         if bot_calls::is_call(call_id) { return bot_calls::say(&self.app, call_id, text); }
         let waiter = self.call_waiter(call_id)?;
         let chats = self.app.state::<chat::Chats>();
@@ -657,7 +690,7 @@ impl remote::Bridge for AppBridge {
                     remote::CALL_TURN_HARD_LIMIT,
                 );
             });
-            if let Err(e) = chats.send_text_for_turn(call_id, turn, text.to_string()) {
+            if let Err(e) = say_in_call(&chats, call_id, turn, text) {
                 if waiter.turn() == turn {
                     waiter.cancel();
                 }
@@ -666,6 +699,30 @@ impl remote::Bridge for AppBridge {
             turn
         };
         waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+    }
+
+    fn call_add(&self, call_id: &str, text: &str) -> Result<remote::Added, String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::add(&self.app, call_id, text); }
+        if bot_calls::is_call(call_id) { return bot_calls::add(&self.app, call_id, text); }
+        Ok(add_to_call_turn(&*self.call_waiter(call_id)?, &self.app.state::<chat::Chats>(), call_id, text))
+    }
+
+    fn call_stop(&self, call_id: &str) -> Result<(), String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::stop(&self.app, call_id); }
+        if bot_calls::is_call(call_id) { return bot_calls::stop(&self.app, call_id); }
+        let waiter = self.call_waiter(call_id)?;
+        let (turn, chats) = (waiter.turn(), self.app.state::<chat::Chats>());
+        if waiter.in_progress() && !chats.interrupt_turn_if(call_id, turn, || true)? && waiter.in_progress() {
+            // The request has not reached the agent yet, and must not any more.
+            chats.interrupt_turn(call_id, turn)?;
+        }
+        Ok(())
     }
 
     fn call_capabilities(&self) -> Vec<String> {
@@ -679,7 +736,76 @@ impl remote::Bridge for AppBridge {
         caps
     }
 
-    fn call_audio_ready(&self) -> Option<&'static str> {
+    fn call_voice_engine(&self) -> &'static str {
+        let Some(app) = self.app.try_state::<App>() else {
+            return remote_audio_codex::CALL_VOICE_AUTO;
+        };
+        let layout = layout::load(&app.layout_path);
+        remote_audio_codex::normalize_call_voice(&layout.call_voice)
+    }
+
+    fn call_voice_consent(&self) -> &'static str {
+        let Some(app) = self.app.try_state::<App>() else {
+            return remote_audio_codex::CALL_VOICE_CONSENT_UNSET;
+        };
+        let layout = layout::load(&app.layout_path);
+        remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent)
+    }
+
+    fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(remote_audio_codex::subscribe_call_voice_policy())
+    }
+
+    fn call_voice_decision(&self) -> remote_audio_codex::CallVoiceStatus {
+        let choice = self.call_voice_engine();
+        let consent = self.call_voice_consent();
+        if choice == remote_audio_codex::CALL_VOICE_LOCAL {
+            return remote_audio_codex::decide_call_voice(
+                choice,
+                consent,
+                &remote_audio_codex::CodexProbe::default(),
+            );
+        }
+        let program = self.call_codex_program();
+        let account = resolve_codex_call_account();
+        let Some((account_id, env_vars)) = account else {
+            return remote_audio_codex::decide_call_voice(
+                choice,
+                consent,
+                &remote_audio_codex::CodexProbe {
+                    installed: program.is_some(),
+                    chatgpt_plan: false,
+                    ..Default::default()
+                },
+            );
+        };
+        if let Some(probe) =
+            remote_audio_codex::cached_codex_probe(program.as_deref(), &account_id)
+        {
+            return remote_audio_codex::decide_call_voice(choice, consent, &probe);
+        }
+        // Cold cache: run the bounded probe synchronously through Tauri's runtime so UI, WebRTC,
+        // and Codex STT always follow the exact same decision (never guessing optimistically).
+        let probe = tauri::async_runtime::block_on(remote_audio_codex::probe_codex_cached(
+            program,
+            account_id,
+            env_vars,
+            false,
+        ));
+        remote_audio_codex::decide_call_voice(choice, consent, &probe)
+    }
+
+    fn call_voice_should_use_codex(&self) -> bool {
+        self.call_voice_decision().effective == remote_audio_codex::CALL_VOICE_CODEX
+    }
+
+    fn call_voice_notify_consent_needed(&self) {
+        if self.call_codex_program().is_some() {
+            let _ = self.app.emit_to("main", "call-voice://consent-needed", ());
+        }
+    }
+
+    fn call_audio_local_ready(&self) -> bool {
         #[cfg(feature = "voice")]
         {
             let tts_ok = self
@@ -687,9 +813,64 @@ impl remote::Bridge for AppBridge {
                 .try_state::<voice::tts::Tts>()
                 .is_some_and(|tts| tts.reverb_available());
             let stt_ok = voice::stt::Stt::has_local_model(&self.app);
-            if tts_ok && stt_ok {
-                return Some("reverb");
-            }
+            return tts_ok && stt_ok;
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    fn call_codex_program(&self) -> Option<PathBuf> {
+        agents::which("codex")
+    }
+
+    fn call_codex_env(&self) -> Vec<(String, String)> {
+        resolve_codex_call_account()
+            .map(|(_, env)| env)
+            .unwrap_or_default()
+    }
+
+    fn call_codex_context(&self, call_id: &str) -> Option<String> {
+        if bot_calls::is_call(call_id) {
+            Some("Rozmowa z botem Deska.".into())
+        } else if agent_calls::is_call(&self.app, call_id) {
+            Some("Rozmowa z działającą sesją agenta w Desku.".into())
+        } else {
+            Some("Rozmowa z głównym agentem Deska.".into())
+        }
+    }
+
+    fn call_audio_codex_stt_ready(&self) -> bool {
+        #[cfg(feature = "voice")]
+        {
+            return self.call_voice_decision().effective
+                == remote_audio_codex::CALL_VOICE_CODEX_STT
+                && self.call_codex_program().is_some()
+                && self
+                    .app
+                    .try_state::<voice::tts::Tts>()
+                    .is_some_and(|tts| tts.reverb_available());
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    fn call_audio_ready(&self) -> Option<&'static str> {
+        let decision = self.call_voice_decision();
+        if decision.effective == remote_audio_codex::CALL_VOICE_CODEX {
+            return Some(remote_audio_codex::CALL_VOICE_CODEX);
+        }
+        if self.call_audio_local_ready() {
+            return Some("reverb");
+        }
+        #[cfg(feature = "voice")]
+        if decision.effective == remote_audio_codex::CALL_VOICE_CODEX_STT
+            && self.call_codex_program().is_some()
+            && self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .is_some_and(|tts| tts.reverb_available())
+        {
+            return Some("reverb");
         }
         None
     }
@@ -698,16 +879,35 @@ impl remote::Bridge for AppBridge {
         self.call_greetings.lock().unwrap().remove(call_id)
     }
 
+    fn call_audio_transcribe_codex(
+        &self,
+        samples: &[f32],
+        allow_send: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Option<Result<String, String>> {
+        #[cfg(feature = "voice")]
+        {
+            if !allow_send() || !self.call_voice_allows_openai() {
+                return None;
+            }
+            if resolve_codex_call_account().is_none() {
+                return None;
+            }
+            return Some(voice::native_dictate::transcribe_with_codex(
+                &self.app,
+                samples,
+                allow_send,
+            ));
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = (samples, allow_send);
+            None
+        }
+    }
+
     fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
         #[cfg(feature = "voice")]
         {
-            if voice::native_dictate::codex_hears_calls() {
-                match voice::native_dictate::transcribe_with_codex(&self.app, &samples) {
-                    Ok(text) => return Ok(text),
-                    // The call goes on with the model on this computer.
-                    Err(e) => eprintln!("call: Codex did not hear: {e}"),
-                }
-            }
             let stt = self
                 .app
                 .try_state::<voice::stt::Stt>()
@@ -723,6 +923,7 @@ impl remote::Bridge for AppBridge {
 
     fn call_audio_synthesize(
         &self,
+        call_id: &str,
         text: &str,
         alive: &(dyn Fn() -> bool + Sync),
         on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -733,19 +934,31 @@ impl remote::Bridge for AppBridge {
                 .app
                 .try_state::<voice::tts::Tts>()
                 .ok_or_else(|| "Silnik głosu nie jest gotowy".to_string())?;
-            return tts.synthesize_reverb_16k(text, alive, on_pcm);
+            return tts.synthesize_reverb_16k(call_id, text, alive, on_pcm);
         }
         #[cfg(not(feature = "voice"))]
         {
-            let _ = (text, alive, on_pcm);
+            let _ = (call_id, text, alive, on_pcm);
             Err("Reverb-TTS nie jest dostępny".into())
         }
     }
 
-    fn call_audio_cancel_tts(&self) {
+    fn call_audio_cancel_tts(&self, call_id: &str) {
         #[cfg(feature = "voice")]
         if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
-            tts.cancel_remote_reverb();
+            tts.cancel_remote_reverb_for(call_id);
+        }
+        #[cfg(not(feature = "voice"))]
+        let _ = call_id;
+    }
+
+    fn call_cancel_turn(&self, call_id: &str) {
+        if agent_calls::is_call(&self.app, call_id) || bot_calls::is_call(call_id) {
+            return;
+        }
+        let _ = self.app.state::<chat::Chats>().interrupt(call_id);
+        if let Ok(waiter) = self.call_waiter(call_id) {
+            waiter.cancel();
         }
     }
 
@@ -764,7 +977,7 @@ impl remote::Bridge for AppBridge {
 
     fn call_end(&self, call_id: &str) {
         self.call_greetings.lock().unwrap().remove(call_id);
-        self.call_audio_cancel_tts();
+        self.call_audio_cancel_tts(call_id);
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
@@ -2570,6 +2783,59 @@ fn pty_close(app: State<App>, id: u32) {
     app.sessions.close(id);
 }
 
+/// Resolves the non-API-key default Codex account for phone calls WITHOUT reading any API key secret.
+/// Returns `None` if the default Codex account is an API-key account (ineligible for ChatGPT voice).
+fn resolve_codex_call_account() -> Option<(String, Vec<(String, String)>)> {
+    match accounts::codex_subscription_account(&env::support_dir(), &env::home()) {
+        Ok(Some((account_id, Some(codex_home)))) => {
+            Some((account_id, vec![("CODEX_HOME".into(), codex_home)]))
+        }
+        Ok(Some((account_id, None))) => Some((account_id, Vec::new())),
+        Ok(None) => None,
+        Err(_) => Some(("default".into(), Vec::new())),
+    }
+}
+
+#[tauri::command]
+async fn call_voice_status(
+    app: AppHandle,
+    refresh: Option<bool>,
+) -> remote_audio_codex::CallVoiceStatus {
+    let layout = app
+        .try_state::<App>()
+        .map(|s| layout::load(&s.layout_path))
+        .unwrap_or_default();
+    let choice = remote_audio_codex::normalize_call_voice(&layout.call_voice);
+    let consent = remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent);
+    if choice == remote_audio_codex::CALL_VOICE_LOCAL && !refresh.unwrap_or(false) {
+        return remote_audio_codex::decide_call_voice(
+            choice,
+            consent,
+            &remote_audio_codex::CodexProbe::default(),
+        );
+    }
+    let program = agents::which("codex");
+    let Some((account_id, env_vars)) = resolve_codex_call_account() else {
+        return remote_audio_codex::decide_call_voice(
+            choice,
+            consent,
+            &remote_audio_codex::CodexProbe {
+                installed: program.is_some(),
+                chatgpt_plan: false,
+                ..Default::default()
+            },
+        );
+    };
+    let probe = remote_audio_codex::probe_codex_cached(
+        program,
+        account_id,
+        env_vars,
+        refresh.unwrap_or(false),
+    )
+    .await;
+    remote_audio_codex::decide_call_voice(choice, consent, &probe)
+}
+
 #[tauri::command]
 fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Result<(), String> {
     if app.tmux_menu.swap(layout.tmux_menu, Ordering::Relaxed) != layout.tmux_menu {
@@ -2581,9 +2847,15 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         *app.mac_keys_map.lock().unwrap_or_else(|e| e.into_inner()) = layout.keys.clone();
     }
     i18n::set(&layout.language);
+    let prev = layout::load(&app.layout_path);
     let mut normalized = layout.clone().normalized();
     normalized.mcp_daily_limit = normalized.mcp_daily_limit.min(mcp::MAX_DAILY_LIMIT);
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
+    if prev.call_voice != normalized.call_voice
+        || prev.call_voice_consent != normalized.call_voice_consent
+    {
+        remote_audio_codex::notify_call_voice_policy_changed();
+    }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
         mcp.0.set_manager_yolo(normalized.manager_yolo);
@@ -4744,6 +5016,7 @@ pub fn run() {
             pty_close,
             pty_capture_restore,
             save_layout,
+            call_voice_status,
             tile_info,
             git_branches,
             lens_try,
@@ -5307,6 +5580,75 @@ mod remote_bridge_tests {
             }
         ));
         chats.close("call-1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_hears_that_it_is_a_call_and_a_written_chat_does_not() {
+        use chat::{Agent, Chats, Config, Permission};
+        use std::os::unix::fs::PermissionsExt;
+
+        let chats = Chats::default();
+        let heard = |id: &str, send: &dyn Fn()| {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("agent");
+            std::fs::write(&program, "#!/bin/sh\nread -r line\nprintf '%s' \"$line\" > heard.tmp\nmv heard.tmp heard\nexec cat > /dev/null\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let config = Config {
+                computer: None, agent: Agent::Claude, program, cwd: dir.path().into(),
+                model: None, effort: None, permission: Permission::Read, env: Vec::new(), disabled_mcp: vec![], mcp: Default::default(), acp: None,
+            };
+            chats.open(id.into(), config, |_| {}).unwrap();
+            send();
+            let file = dir.path().join("heard");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !file.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let line: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            chats.close(id);
+            line["message"]["content"].as_str().unwrap().to_string()
+        };
+        let call = heard("call-hint", &|| say_in_call(&chats, "call-hint", 1, "Co z testami?").unwrap());
+        assert!(call.contains(remote::CALL_HINT), "{call}");
+        assert_eq!(conversations::without_note(&call), "Co z testami?", "the history shows only what was said");
+        assert_eq!(heard("written", &|| chats.send_text("written", "Co z testami?".into()).unwrap()), "Co z testami?");
+        for asked in ["rozpoznawania mowy", "po polsku", "zmień język tylko na wyraźną prośbę", "bez list, kodu i linków", "powtórzenie"] {
+            assert!(remote::CALL_HINT.contains(asked), "{asked}");
+        }
+    }
+
+    #[test]
+    fn added_words_interrupt_an_agent_only_before_it_did_anything() {
+        use chat::{Agent, ChatEvent, Chats, Config, Permission};
+        use remote::Added;
+
+        let chats = Chats::default();
+        let waiter = Arc::new(remote::TurnWaiter::default());
+        let sink = waiter.clone();
+        let config = Config {
+            computer: None, agent: Agent::Codex, program: PathBuf::from("nonexistent-desk-call-test"), cwd: std::env::temp_dir(),
+            model: None, effort: None, permission: Permission::Ask, env: Vec::new(), disabled_mcp: vec![], mcp: Default::default(), acp: None,
+        };
+        chats.open("call-add".into(), config, move |event| collect_call_event(&sink, event)).unwrap();
+        let add = || add_to_call_turn(&waiter, &chats, "call-add", "na niebiesko");
+        assert_eq!(add(), Added::Later, "nothing runs");
+
+        let turn = waiter.begin().unwrap();
+        chats.start_fake_turn("call-add", turn).unwrap();
+        collect_call_event(&waiter, ChatEvent::TextDelta { text: "Zmieniam".into() });
+        assert_eq!(add(), Added::Restart);
+        assert_eq!(waiter.wait(std::time::Duration::ZERO), Err("interrupted".into()));
+
+        let turn = waiter.begin().unwrap();
+        chats.start_fake_turn("call-add", turn).unwrap();
+        let call = ChatEvent::ToolCall { id: "1".into(), name: "Edit".into(), input: "{}".into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![] };
+        collect_call_event(&waiter, call);
+        assert_eq!(add(), Added::Later);
+        assert!(chats.has_running_turn("call-add"), "the edit is not left half done");
+        collect_call_event(&waiter, ChatEvent::TextDelta { text: "Gotowe".into() });
+        assert_eq!(waiter.progress().text.as_deref(), Some("Gotowe"), "refused words hide nothing");
+        chats.close("call-add");
     }
 
     #[test]

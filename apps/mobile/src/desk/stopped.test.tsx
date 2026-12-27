@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react', async () => (await import('../testing/hookRuntime')).reactMock);
-vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, View: 'View', Text: 'Text', Pressable: 'Pressable' }));
+vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s }, View: 'View', Text: 'Text', Pressable: 'Pressable', Platform: { OS: 'android' } }));
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('../components/NtfySettings', () => ({ NtfySettings: 'NtfySettings' }));
 vi.mock('../components/UpdateRow', () => ({ UpdateRow: 'UpdateRow' }));
@@ -35,12 +35,22 @@ describe('stopped notifications', () => {
   });
   it('Options lead to the settings of the phone only when it blocks notifications', () => {
     const w = words('pl'), onAllowNotices = vi.fn(), nothing = () => {};
-    const screen = (more: object) => SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing, ...more });
+    const screen = (more: object) => SettingsScreen({ w, locale: 'pl', onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, phoneEars: true, onPhoneEars: nothing, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing, ...more });
     expect(all(screen({ noticesNote: w.noticesStopped }), 'SwitchRow')[0]).toMatchObject({ on: false, note: w.noticesStopped });
     expect(all(screen({}), 'Button')).toEqual([]);
     const [button] = all(screen({ onAllowNotices }), 'Button');
     expect(button.label).toBe('Otwórz ustawienia telefonu');
     button.onPress();
     expect(onAllowNotices).toHaveBeenCalledTimes(1);
+  });
+  it.each(['pl', 'en'] as const)('Options switch the recognition of the phone in calls and say where the sound goes (%s)', (locale) => {
+    const w = words(locale), nothing = () => {}, onPhoneEars = vi.fn();
+    const screen = (phoneEars: boolean) => SettingsScreen({ w, locale, onLocale: nothing, look: 'obsidian', onTheme: nothing, notices: false, onNotices: nothing, phoneEars, onPhoneEars, ntfy: null, computer: 'x', onRemote: nothing, onPolicy: nothing, onBack: nothing });
+    const row = (on: boolean) => all(screen(on), 'SwitchRow').find((p) => p.title === w.callEars);
+    expect(row(true)).toMatchObject({ on: true, note: w.callWordsNote('Google', true) });
+    expect(row(false)).toMatchObject({ on: false, note: w.callWordsNote('Google', false) });
+    expect(row(true).note).not.toBe(row(false).note);
+    row(true).onChange();
+    expect(onPhoneEars).toHaveBeenCalledOnce();
   });
 });

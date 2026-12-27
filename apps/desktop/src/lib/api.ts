@@ -239,6 +239,7 @@ import type {
   VoiceLevelEvent,
   VoiceOutputLevelEvent,
   VoiceModelStatus,
+  CallVoiceStatus,
   VoiceLiveEngineStatus,
   VoiceLiveEvent,
   VoicePartialEvent,
@@ -2700,6 +2701,17 @@ export const api = {
     isTauriRuntime() ? invoke<VoiceShortcut>("voice_set_shortcut", { shortcut }) : voiceFixtureSetShortcut(shortcut),
   voiceEngineStatus: async (): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_status") : voiceFixtureEngineStatus(),
+  callVoiceStatus: async (refresh = false): Promise<CallVoiceStatus> =>
+    isTauriRuntime()
+      ? invoke<CallVoiceStatus>("call_voice_status", { refresh })
+      : {
+          choice: "auto",
+          consent: "",
+          effective: "local",
+          reason: "codex_missing",
+          needsConsent: false,
+          codexReady: false,
+        },
   voiceEngineSet: async (choice: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set", { choice }) : voiceFixtureEngineSet(choice),
   voiceEngineSetKey: async (provider: string, key: string): Promise<VoiceLiveEngineStatus> =>

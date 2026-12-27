@@ -48,4 +48,38 @@ describe("native Agent dzwoni settings",()=>{
     const h=(c.renderVals() as Record<string,any>).callHistory;
     expect(h.map((x:any)=>x.status)).toEqual(["Telefon nie dostał","Nieodebrane"]);
   });
+  it("defaults call voice to Auto, omits Mac on Windows/Linux, and shows live status",()=>{
+    const setCallVoice=vi.fn();
+    const c=new Component({
+      callStatus:{rules:defaultCallRules(),agents:[],sessions:[],history:[],phoneReady:true},
+      saveCallRules:vi.fn(),call:vi.fn(),tr:(s:string)=>s,
+      callVoice:"auto",callVoiceConsent:"",isMac:true,
+      callVoiceStatus:{choice:"auto",consent:"",effective:"local",reason:"waiting_consent",needsConsent:true,codexReady:true},
+      setCallVoice,
+    });
+    const v1=c.renderVals() as Record<string,any>;
+    expect(v1.callVoices.map((x:any)=>[x.name,x.active])).toEqual([
+      ["Automatycznie",true],
+      ["ChatGPT przez Codexa",false],
+      ["Na tym Macu (Whisper i Reverb)",false],
+    ]);
+    expect(v1.callVoiceUsesOpenAi).toBe(true);
+    expect(v1.callVoiceStatusLine).toContain("czeka na zgodę");
+    v1.callVoices[1].pick();
+    expect(setCallVoice).toHaveBeenCalledWith("codex");
+    c.props={...c.props,callVoice:"local",isMac:false,callVoiceStatus:{choice:"local",consent:"deny",effective:"local",reason:"choice_local",needsConsent:false,codexReady:true}};
+    const v2=c.renderVals() as Record<string,any>;
+    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(v2.callVoices[2].name).not.toContain("Mac");
+    expect(v2.callVoiceUsesOpenAi).toBe(false);
+    expect(v2.callVoiceStatusLine).toContain("wybrano na stałe");
+    c.props={...c.props,callVoice:"auto",callVoiceConsent:"allow",callVoiceStatus:{choice:"auto",consent:"allow",effective:"codex_stt",reason:"codex_stt_fallback",needsConsent:false,codexReady:false}};
+    const v3=c.renderVals() as Record<string,any>;
+    expect(v3.callVoiceStatusLine).toContain("ChatGPT słucha przez Codexa");
+    expect(v3.callVoiceHasConsent).toBe(true);
+    c.props={...c.props,callVoice:"auto",callVoiceConsent:"",callVoiceStatus:{choice:"auto",consent:"",effective:"local",reason:"custom_endpoint",needsConsent:false,codexReady:false}};
+    const v4=c.renderVals() as Record<string,any>;
+    expect(v4.callVoiceHasConsent).toBe(false);
+    expect(v4.callVoiceStatusLine).toContain("spoza OpenAI");
+  });
 });

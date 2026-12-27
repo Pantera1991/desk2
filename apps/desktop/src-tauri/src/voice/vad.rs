@@ -147,6 +147,18 @@ impl Vad {
         (level, None)
     }
 
+    /// A sentence that something else than the gate has found, with its first blocks and how many of them were loud.
+    pub fn begin(&mut self, blocks: Vec<Block>, loud: usize) {
+        self.pre.clear();
+        self.hot = 0;
+        self.segment = Some(Segment { audio: blocks.into_iter().flatten().collect(), speech: loud * N, quiet: 0 });
+    }
+
+    /// Someone is making a sound now: a sentence has begun and has not ended.
+    pub fn hearing(&self) -> bool {
+        self.segment.is_some()
+    }
+
     /// Parakeet is offline. Decode a fresh prefix about once per second.
     pub fn partial(&self) -> Option<&[f32]> {
         let segment = self.segment.as_ref()?;
@@ -166,6 +178,11 @@ impl Vad {
     /// How much of the sentence so far was loud. The same number later: only silence has come since.
     pub fn spoken(&self) -> usize {
         self.segment.as_ref().map_or(0, |segment| segment.speech)
+    }
+
+    /// How long the sentence is that is being said now, with the sound kept from before it.
+    pub fn sentence(&self) -> Option<usize> {
+        self.segment.as_ref().map(|segment| segment.audio.len())
     }
 
     /// The sentence when its words seem to be over (`PAUSE_MS` of silence), once for every such pause.

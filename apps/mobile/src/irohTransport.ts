@@ -37,7 +37,7 @@ export interface IrohNative {
   keepAliveRunning?(): boolean;
   packageName?(): string | null;
   clearStop?(): void;
-  startCallAudio?(handle: number, callId: string, speaker: boolean): Promise<boolean>;
+  startCallAudio?(handle: number, callId: string, speaker: boolean, phoneEars: boolean): Promise<boolean>;
   setCallAudioSpeaker?(speaker: boolean): void;
   setCallAudioMuted?(muted: boolean): void;
   bargeInCallAudio?(): void;
@@ -294,7 +294,7 @@ export class IrohTransport implements DeskTransport {
 
   async openCallAudio(
     callId: string,
-    opts: { speaker: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
   ): Promise<CallAudioHandle> {
     if (typeof this.native.startCallAudio !== 'function') {
       throw new DeskRemoteError('unsupported', 'native call audio is not available');
@@ -321,7 +321,7 @@ export class IrohTransport implements DeskTransport {
       );
     }
     try {
-      await this.native.startCallAudio(handle, callId, opts.speaker);
+      await this.native.startCallAudio(handle, callId, opts.speaker, opts.phoneEars);
     } catch (e) {
       subs.forEach((s) => s.remove());
       throw mapNativeError(e);

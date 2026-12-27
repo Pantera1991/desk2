@@ -257,6 +257,10 @@ export interface Layout {
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
   dictationProvider?: string;
+  /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
+  callVoice?: "auto" | "codex" | "local";
+  /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
+  callVoiceConsent?: "" | "allow" | "deny";
   /** Automatically try the next eligible account when a usage limit is reached. */
   autoSwitchAccounts?: boolean;
   computerUse?: boolean;
@@ -2491,6 +2495,26 @@ export type VoiceEngineChoice = "auto" | "local" | "openai" | "gemini" | "claude
 export type VoiceEngineId = "local" | "openai" | "gemini" | "claude";
 
 /** Cloud/local live voice engine choice (Głos → silnik). Not the TTS engine status. */
+export interface CallVoiceStatus {
+  choice: "auto" | "codex" | "local";
+  consent: "" | "allow" | "deny";
+  effective: "codex" | "codex_stt" | "local";
+  reason:
+    | "codex_active"
+    | "codex_stt_fallback"
+    | "choice_local"
+    | "waiting_consent"
+    | "consent_denied"
+    | "codex_missing"
+    | "custom_endpoint"
+    | "not_chatgpt_plan"
+    | "rate_limited"
+    | "realtime_unsupported"
+    | "probe_failed";
+  needsConsent: boolean;
+  codexReady: boolean;
+}
+
 export interface VoiceLiveEngineStatus {
   choice: VoiceEngineChoice;
   active: VoiceEngineId;

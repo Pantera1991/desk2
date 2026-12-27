@@ -1254,6 +1254,10 @@ describe('the call the user starts', () => {
     onEvent!({ kind: 'listening' });
     view();
     expect(view().state.phase).toBe('listening');
+    // What a newer Desk says to the recognition of the phone is nothing to an app that does not know it.
+    const before = view().state;
+    for (const kind of ['ears_offer', 'ears_open', 'ears_close']) onEvent!({ kind, id: 1 });
+    expect(view().state).toEqual(before);
     onEvent!({ kind: 'final', text: 'Sprawdź logi' });
     view();
     expect(view().state.phase).toBe('thinking');
@@ -1300,6 +1304,119 @@ describe('the call the user starts', () => {
       expect(oldDesk.view().state.voiceNotice).toBe('old_desk');
       rt.unmount();
     }
+  });
+
+  describe('with the recognition of the phone switched off', () => {
+    const off = 'Speech recognition on the phone is off.';
+    const streams = () => {
+      const opened: { id: string; opts: any; stop: ReturnType<typeof vi.fn> }[] = [];
+      const openCallAudio = vi.fn(async (id: string, opts: any) => {
+        const stop = vi.fn(async () => {});
+        opened.push({ id, opts, stop });
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop };
+      });
+      return { opened, openCallAudio };
+    };
+    const call = (cfg: Record<string, unknown>, may = async () => false) => {
+      const voice = Object.assign(fakeVoice(), { requestPermissions: vi.fn(async () => true) });
+      const mounted = mount(client(cfg), voice);
+      mounted.opts.phoneEars = may;
+      mounted.opts.texts = { phoneEarsOff: off, fallbackNoReverb: 'phone voice', fallbackWeakLink: 'phone voice' };
+      return { ...mounted, voice };
+    };
+    const audio = async () => ({ callId: 'c', greeting: null, can: ['progress', 'audio', 'reverb'] });
+
+    it('only the computer listens, also again after writing', async () => {
+      const { opened, openCallAudio } = streams();
+      const { view, voice } = call({ callStart: audio, openCallAudio });
+      view().open();
+      await connecting(view);
+      expect(opened.map((s) => s.opts.phoneEars)).toEqual([false]);
+      expect(voice.requestPermissions).toHaveBeenLastCalledWith(false);
+      view().setTyping(true);
+      view();
+      expect(opened[0].stop).toHaveBeenCalledOnce();
+      view().setTyping(false);
+      await connecting(view);
+      expect(opened.map((s) => [s.id, s.opts.phoneEars])).toEqual([['c', false], ['c', false]]);
+      expect(view().state).toMatchObject({ typing: false, error: null, phase: 'listening' });
+      // The first stream is over: what it still says is nothing to the call.
+      opened[0].opts.onEvent({ kind: 'final', text: 'old words' });
+      expect(view().state.phase).toBe('listening');
+      opened[1].opts.onEvent({ kind: 'final', text: 'new words' });
+      expect(view().state.lines.map((l) => l.text)).toEqual(['new words']);
+      expect(voice.listens).toBe(0);
+    });
+
+    it('after a written question the computer listens again only when the answer has come', async () => {
+      const { opened, openCallAudio } = streams();
+      const answer = deferred<string>();
+      const { view, voice } = call({ callStart: audio, openCallAudio, callSay: () => answer.promise });
+      voice.speak = (_: string[], done: () => void) => done();
+      view().open(true);
+      await connecting(view);
+      view().submitText('question');
+      view().setTyping(false);
+      await connecting(view);
+      expect(view().state.phase).toBe('thinking');
+      expect(opened).toHaveLength(0);
+      answer.resolve('answer');
+      await connecting(view);
+      await connecting(view);
+      expect(view().state.phase).toBe('listening');
+      expect(opened).toHaveLength(1);
+      expect(voice.listens).toBe(0);
+    });
+
+    it.each([
+      ['an old Desk', ['progress']], ['a computer without Reverb', ['progress', 'reverb_missing']],
+    ])('%s cannot listen, so the call goes on in writing', async (_, can) => {
+      const { view, voice } = call({ callStart: async () => ({ callId: 'c', greeting: null, can }) });
+      view().open();
+      await connecting(view);
+      expect(view().state).toMatchObject({ typing: true, error: off, phase: 'listening' });
+      view().dismissProblem();
+      view().setTyping(false);
+      await connecting(view);
+      expect(view().state).toMatchObject({ typing: true, error: off });
+      expect(voice.listens).toBe(0);
+    });
+
+    it('a weak link and a stream that does not open lead to writing too', async () => {
+      const { opened, openCallAudio } = streams();
+      const { view, voice } = call({ callStart: audio, openCallAudio });
+      view().open();
+      await connecting(view);
+      opened[0].opts.onEvent({ kind: 'fallback', reason: 'weak_link' });
+      await connecting(view);
+      expect(view().state).toMatchObject({ typing: true, error: off });
+      expect(opened[0].stop).toHaveBeenCalledOnce();
+      openCallAudio.mockRejectedValue(new Error('busy'));
+      view().dismissProblem();
+      view().setTyping(false);
+      await connecting(view);
+      expect(view().state).toMatchObject({ typing: true, error: off });
+      expect(openCallAudio).toHaveBeenCalledTimes(2);
+      expect(voice.listens).toBe(0);
+    });
+
+    it('a change waits for the next call', async () => {
+      const { opened, openCallAudio } = streams();
+      let may = true;
+      const { view, voice } = call({ callStart: audio, openCallAudio }, async () => may);
+      view().open();
+      await connecting(view);
+      may = false;
+      opened[0].opts.onEvent({ kind: 'fallback', reason: 'weak_link' });
+      await connecting(view);
+      expect(voice.listens).toBe(1);
+      view().end();
+      view();
+      view().open();
+      await connecting(view);
+      expect(opened.map((s) => s.opts.phoneEars)).toEqual([true, false]);
+      expect(voice.listens).toBe(1);
+    });
   });
 
   it('on Android keeps mic open only when native confirms earpiece/headset, falls back to loudspeaker rules if route fails or changes, and never drops audio mode mid-call', async () => {

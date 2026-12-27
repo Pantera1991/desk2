@@ -253,6 +253,22 @@ describe('"Stop" in the notification of Android', () => {
     expect(service.stopped).toBe(false);
     expect(get('SettingsScreen')).toMatchObject({ notices: true, noticesNote: undefined });
   });
+  it('the recognition of the phone in calls is saved, and stays as it was when it cannot be', async () => {
+    const { settle, more, get } = await phone();
+    await more('settings');
+    expect(get('SettingsScreen').phoneEars).toBe(true);
+    get('SettingsScreen').onPhoneEars();
+    await settle();
+    expect([get('SettingsScreen').phoneEars, env.store.get('desk2.call.phoneEars')]).toEqual([false, '0']);
+    env.failSubstr = 'phoneEars';
+    get('SettingsScreen').onPhoneEars();
+    await settle();
+    env.failSubstr = null;
+    expect([get('SettingsScreen').phoneEars, env.store.get('desk2.call.phoneEars')]).toEqual([false, '0']);
+    get('SettingsScreen').onPhoneEars();
+    await settle();
+    expect(get('SettingsScreen').phoneEars).toBe(true);
+  });
   it('a final refusal shows in Options at once, without leaving the app', async () => {
     env.store.set('desk2.notices', 'off');
     env.permission = 'ask';

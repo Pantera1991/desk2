@@ -148,6 +148,7 @@
     "allow-pty-close",
     "allow-pty-capture-restore",
     "allow-save-layout",
+    "allow-call-voice-status",
     "allow-tile-info",
     "allow-git-branches",
     "allow-lens-try",

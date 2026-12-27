@@ -173,4 +173,74 @@ describe("Options", () => {
     expect(row("Dropdown")).toBeDefined();
     expect(row("Pasek Desk")).toBeUndefined();
   });
+
+  it("offers Auto (default), ChatGPT via Codex, and platform-aware local voice with status and consent", async () => {
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "",
+      effective: "local",
+      reason: "waiting_consent",
+      needsConsent: true,
+      codexReady: true,
+    });
+    await open("/settings?tab=chat");
+    const group = host.querySelector('[aria-label="Kto słucha i mówi"]');
+    expect(group).not.toBeNull();
+    const buttons = [...group!.querySelectorAll("button")];
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Automatycznie", "true"],
+      ["ChatGPT przez Codexa", "false"],
+      ["Na tym Macu (Whisper i Reverb)", "false"],
+    ]);
+    expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
+    expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("czeka na zgodę");
+
+    // Manual pick of ChatGPT via Codex with visible OpenAI notice counts as consent.
+    await act(async () => buttons[1].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "codex", callVoiceConsent: "allow" });
+
+    // When consent is granted, settings show an explicit "Cofnij zgodę" button and picking local revokes consent.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    desk.updateLayout.mockClear();
+    desk.layout = { ...desk.layout, callVoice: "auto", callVoiceConsent: "allow" };
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "allow",
+      effective: "codex",
+      reason: "codex_active",
+      needsConsent: false,
+      codexReady: true,
+    });
+    await open("/settings?tab=chat");
+    const revokeBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę");
+    expect(revokeBtn).toBeDefined();
+    await act(async () => revokeBtn!.click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "auto", callVoiceConsent: "" });
+
+    desk.updateLayout.mockClear();
+    const autoButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
+    await act(async () => autoButtons[2].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "local", callVoiceConsent: "" });
+
+    // On Windows/Linux, local label omits "Mac" and non-OpenAI endpoint explains fallback in one sentence.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    platform("Win32");
+    desk.layout = { ...desk.layout, callVoice: "auto", callVoiceConsent: "" };
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "",
+      effective: "local",
+      reason: "custom_endpoint",
+      needsConsent: false,
+      codexReady: false,
+    });
+    await open("/settings?tab=chat");
+    const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
+    expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(winButtons[2].textContent).not.toContain("Mac");
+    expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
+  });
 });

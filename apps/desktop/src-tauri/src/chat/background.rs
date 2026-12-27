@@ -6,7 +6,6 @@
 
 use super::control::{command_name, line};
 use super::{Agent, Chat, Chats};
-use crate::conversations::{NOTE_END, NOTE_START};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -732,11 +731,7 @@ fn noted(text: &str, names: &[String]) -> String {
     let note = format!("{} {names}. {}",
         tr!("Właściciel zatrzymał w Desku to, co działało w tle:", "The owner stopped in Desk what worked in the background:"),
         tr!("Nie uruchamiaj tego ponownie bez pytania.", "Do not start it again without asking."));
-    match text.strip_prefix(NOTE_START) {
-        // The history leaves out one note, so there is one.
-        Some(rest) => format!("{NOTE_START}\n{note}\n{rest}"),
-        None => format!("{NOTE_START}\n{note}\n{NOTE_END}\n\n{text}"),
-    }
+    crate::conversations::noted(&note, text)
 }
 
 /// The last lines of what a command has printed.
@@ -894,6 +889,7 @@ pub fn background_forget(chats: State<Chats>, lock: State<crate::lock::Lock>, ch
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversations::{NOTE_END, NOTE_START};
 
     fn tile(slug: &str) -> String {
         format!("{}{slug}", crate::chat::TILE_CHAT)

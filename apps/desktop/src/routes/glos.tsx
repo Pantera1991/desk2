@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { usePrefs, useT } from "@/state/prefs";
+import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { useCall } from "@/state/call";
 import { useDeskLocked } from "@/components/lockContext";
@@ -25,6 +26,14 @@ import { useWake, WakeControls } from "@/state/wake";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
+import {
+  CALL_VOICE_STATUS_KEY,
+  normalizeCallVoiceChoice,
+  normalizeCallVoiceConsent,
+  patchForCallVoiceChoice,
+  patchForRevokeCallVoiceConsent,
+  type CallVoiceChoice,
+} from "@/lib/callVoice";
 
 const GLOS_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
@@ -46,6 +55,7 @@ export function GlosView() {
   const toast = useToast();
   const t = useT();
   const { lang } = usePrefs();
+  const { layout, updateLayout } = useDesk();
   const screenLive = useScreenLive();
   const seqRef = useRef(0);
   const [voicePartial, setVoicePartial] = useState<{ seq: number; text: string } | null>(null);
@@ -90,7 +100,6 @@ export function GlosView() {
     });
   }, [qc,toast,t]);
 
-
   const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
@@ -109,6 +118,14 @@ export function GlosView() {
   const { data: engineStatus = null } = useQuery<VoiceLiveEngineStatus>({
     queryKey: ["voice-engine"],
     queryFn: () => api.voiceEngineStatus(),
+  });
+  const callVoiceChoice = normalizeCallVoiceChoice(layout?.callVoice);
+  const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
+  const { data: callVoiceStatus } = useQuery({
+    queryKey: [...CALL_VOICE_STATUS_KEY, callVoiceChoice, callVoiceConsent],
+    queryFn: () => api.callVoiceStatus(false),
+    staleTime: 60_000,
+    retry: false,
   });
   const { data: grounderStatus = null } = useQuery({
     queryKey: ["local-grounder"],
@@ -469,6 +486,19 @@ export function GlosView() {
         callBargeIn: callState.bargeInEnabled,
         callStatus,
         saveCallRules,
+        callVoice: callVoiceChoice,
+        callVoiceConsent,
+        callVoiceStatus,
+        setCallVoice: (next: CallVoiceChoice) => {
+          void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
+            .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))
+            .catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
+        revokeCallVoiceConsent: () => {
+          void updateLayout(patchForRevokeCallVoiceConsent(callVoiceChoice))
+            .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))
+            .catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
         call: (slug: string) => {
           if (callStatus?.rules.destination && callStatus.rules.destination !== "mac") {
             toast(t("agentCalls.testWaiting"));

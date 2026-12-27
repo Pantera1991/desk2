@@ -120,7 +120,8 @@ export function listenOptionsForPlatform(
 }
 
 export interface CallVoice {
-  requestPermissions(): Promise<boolean>;
+  /** `recognition` false: only the microphone, for a call in which the computer listens. */
+  requestPermissions(recognition?: boolean): Promise<boolean>;
   listen(handlers: ListenHandlers, opts: { speaker: boolean; lang?: string }): void;
   /** Ends the current utterance early so the recognizer emits `onFinal` without waiting for a long silence timer. */
   finishListening?(): void;
@@ -146,7 +147,7 @@ export interface CallVoiceTimings {
 export function createCallVoice(
   Recognition: Pick<
     typeof import('expo-speech-recognition').ExpoSpeechRecognitionModule,
-    'requestPermissionsAsync' | 'addListener' | 'start' | 'stop' | 'abort'
+    'requestPermissionsAsync' | 'requestMicrophonePermissionsAsync' | 'addListener' | 'start' | 'stop' | 'abort'
   > & {
     setCategoryIOS?: (opts: ReturnType<typeof iosAudioCategoryOptions>) => void;
     setAudioSessionActiveIOS?: (active: boolean) => void;
@@ -198,9 +199,9 @@ export function createCallVoice(
     });
 
   return {
-    async requestPermissions() {
+    async requestPermissions(recognition = true) {
       try {
-        const res = await Recognition.requestPermissionsAsync();
+        const res = await (recognition ? Recognition.requestPermissionsAsync() : Recognition.requestMicrophonePermissionsAsync());
         return res.granted === true;
       } catch {
         return false;

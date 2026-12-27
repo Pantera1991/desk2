@@ -69,6 +69,35 @@ Komendy: otwarcie ekranów Desk, nowy projekt (otwarcie formularza, nie samodzie
 
 VAD i STT są lokalne. Niezwrócone do Desk wypowiedzi nie trafiają do webview, historii ani sieci. Hasło musi być na początku wypowiedzi, nie w środku rozmowy. Dla domyślnego hasła akceptujemy też dokładny token `hejdesk`, ponieważ taki wynik zwrócił lokalny model dla sprawdzonego WAV; nie ma dopasowania przybliżonego. Można powiedzieć samo hasło, a polecenie w kolejnym segmencie do 5 s; okno jest jednorazowe. Wyniki starego przechwytywania są odrzucane. Ustawienie z onboardingu ma ten sam klucz; zdarzenie `desk2:voice-wake-settings` jest walidowane i nie omija uprawnień mikrofonu.
 
+## Rozmowa telefoniczna: kto słucha i dokąd idzie dźwięk
+
+Kolejność jest zapisana w jednym miejscu — w `CALL_SOURCE_ORDER` / `select_call_source()` w `remote_audio/ears.rs`:
+1. rozmowa na żywo przez Codexa (`CodexLive`, WebRTC v3, gdy konto subskrypcyjne ChatGPT jest gotowe i właściciel raz się zgodził),
+2. rozpoznawanie mowy przez Codexa (`CodexStt`, odpowiada agent rozmowy, mówi Reverb),
+3. rozpoznawanie słów na telefonie (`PhoneEars`, odpowiada agent rozmowy, mówi Reverb),
+4. lokalny Whisper na komputerze (`LocalWhisper`, odpowiada agent rozmowy, mówi Reverb).
+
+Awaria jednego źródła przechodzi automatycznie do kolejnego bez zerwania rozmowy. Bez jednorazowej zgody na OpenAI (albo przy wyborze głosu lokalnego) dźwięk nie trafia do Codexa ani w trybie na żywo, ani w transkrypcji — rozmowa od razu idzie ścieżką `PhoneEars -> LocalWhisper`.
+
+| Kto słucha | Kiedy | Dokąd idzie dźwięk |
+| --- | --- | --- |
+| Codex na żywo (ChatGPT WebRTC) | konto subskrypcyjne ChatGPT, oficjalny adres OpenAI, wolny limit, obsługa rozmowy na żywo i zgoda właściciela | przez komputer do OpenAI |
+| Codex transkrypcja (ChatGPT STT) | zgoda właściciela i gotowe konto Codexa, gdy rozmowa na żywo nie jest dostępna albo zawiedzie | przez komputer do OpenAI |
+| Android, na urządzeniu | Android 13+ z pobranym językiem polskim (bez Codexa lub po awarii Codexa) | zostaje na telefonie |
+| Android, usługa mowy telefonu | Android 13+ bez pobranego polskiego | do dostawcy usługi, zwykle Google |
+| iPhone, na urządzeniu | gdy `supportsOnDeviceRecognition` dla polskiego | zostaje na telefonie |
+| iPhone, serwer | w pozostałych przypadkach | do Apple |
+| Whisper na komputerze | telefon nie umie, ma to wyłączone, zgłosił błąd albo milczy 2,5 s | zostaje na komputerze |
+
+Dźwięk zawsze idzie też zaszyfrowany do Deska, bo to Desk wyznacza początek i koniec zdania i musi mieć go w zapasie.
+
+- Przełącznik „Telefon rozpoznaje mowę w rozmowach” w ustawieniach aplikacji (`phoneEarsPref.ts`, domyślnie włączony) jest czytany na początku każdej rozmowy. Po wyłączeniu `PhoneEars` w ogóle nie powstaje, więc Desk nie dostaje zgłoszenia, a rozpoznawanie systemu nie rusza też w rozmowie zastępczej. Gdy komputer nie może słuchać (brak Reverb, słabe łącze, stary Desk), rozmowa przechodzi na pisanie.
+- Rozmowa zastępcza z włączonym przełącznikiem używa zwykłej usługi mowy telefonu, także gdy język polski jest pobrany.
+- Desk pyta zdarzeniem `ears_offer`. Telefon, który umie słuchać, odpowiada ramką `TAG_WORDS`. Starsza aplikacja pomija to zdarzenie, a starszy Desk go nie wysyła.
+- `ears_open` podaje numer zdania i ramkę, od której się zaczyna, `ears_close` jego koniec. Telefon odsyła słowa z tym numerem. Liczy się tylko pierwsza odpowiedź, a po przejęciu zdania przez komputer żadna.
+- Na telefonie robi to `PhoneEars` (Kotlin i Swift), z ramek, które `CallAudioEngine` i tak nagrywa.
+- Android dostaje dźwięk przez `EXTRA_AUDIO_SOURCE` w sesji odcinkowej (`EXTRA_SEGMENTED_SESSION`), żeby pauza w zdaniu go nie kończyła.
+
 ## Poza tym zakresem
 
 Whisper Tiny / Turbo i mały model rozmowy MLX zostały anulowane decyzją właściciela. Nie ma ich w katalogu Głos, również jako niedostępnych pozycji ani w podglądzie przeglądarkowym. Pozostają Parakeet i Reverb; gotowość na ekranie pochodzi wyłącznie z backendu. Natywny ekran nie pokazuje fikcyjnego przełącznika automatycznych pobrań, a etykieta TTS w schemacie odpowiada prawdziwemu silnikowi. Reguły „agent dzwoni” zostały wyłączone z tej paczki.

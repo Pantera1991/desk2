@@ -673,6 +673,37 @@ pub fn describe_tool_activity(name: &str, input: &str) -> String {
     tr!("Korzystam z narzędzia", "Using a tool").into()
 }
 
+/// What became of words said while the agent works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    /// The agent takes them into its running turn. From now on `call_progress` and the reply hold only
+    /// what it writes after it has read them.
+    Taken,
+    /// The turn was ended for them before it did anything: ask again, with both together.
+    Restart,
+    /// The turn goes on without them: they are sent once it has ended.
+    Later,
+}
+
+/// Words that come after the request they belong to. The agent must know that its last answer was not heard,
+/// or it answers only the addition.
+pub fn added_words(text: &str) -> String {
+    let note = tr!(
+        "Dopowiedziane w rozmowie do poprzedniej prośby. Twoja ostatnia odpowiedź nie została odczytana do końca, więc odpowiedz teraz raz, na całość.",
+        "Added in the call to the last request. Your last answer was not read out to its end, so answer everything now, once."
+    );
+    crate::conversations::noted(note, text)
+}
+
+/// What an agent is told with everything said to it in a voice call. The window reads the same file (`callHint.ts`).
+/// Calls are recognized and read out in Polish, whatever the language of Desk is.
+pub const CALL_HINT: &str = include_str!("../../src/lib/callHint.txt").trim_ascii_end();
+
+/// Words said in a call, for an agent that otherwise answers in writing.
+pub fn spoken_words(text: &str) -> String {
+    crate::conversations::noted(CALL_HINT, text)
+}
+
 #[derive(Default)]
 struct TurnState {
     running: bool,
@@ -685,6 +716,10 @@ struct TurnState {
     error: Option<String>,
     /// A request thread is already waiting for this turn's result.
     waiting: bool,
+    /// Words given to the agent in this turn which it has not read yet.
+    unread: usize,
+    /// The agent used a tool in this turn: ending it now could leave something half done.
+    acted: bool,
 }
 
 /// Collects one agent turn from the chat's event sink and lets the request
@@ -736,6 +771,49 @@ impl TurnWaiter {
         self.state.lock().unwrap().turn
     }
 
+    /// The agent used a tool.
+    pub fn act(&self) {
+        self.state.lock().unwrap().acted = true;
+    }
+
+    /// Whether `turn` still runs and the agent has only been thinking or writing in it.
+    pub fn untouched(&self, turn: u64) -> bool {
+        let s = self.state.lock().unwrap();
+        s.turn == turn && s.running && !s.done && !s.acted
+    }
+
+    /// Before words go to the agent in the middle of `turn`; false once that turn has ended.
+    pub fn give(&self, turn: u64) -> bool {
+        let mut s = self.state.lock().unwrap();
+        let open = s.turn == turn && s.running && !s.done;
+        if open {
+            s.unread += 1;
+        }
+        open
+    }
+
+    /// The agent did not accept the words after all.
+    pub fn take_back(&self, turn: u64) {
+        let mut s = self.state.lock().unwrap();
+        if s.turn == turn {
+            s.unread = s.unread.saturating_sub(1);
+        }
+    }
+
+    /// The agent has read words given in its turn. What it wrote before does not count as the answer.
+    pub fn taken(&self) {
+        let mut s = self.state.lock().unwrap();
+        if s.unread > 0 {
+            s.unread -= 1;
+            s.text.clear();
+        }
+    }
+
+    /// Whether the agent still has given words to read.
+    pub fn unread(&self) -> bool {
+        self.state.lock().unwrap().unread > 0
+    }
+
     /// Gives up a turn that never started (the chat refused the text).
     pub fn cancel(&self) {
         let mut s = self.state.lock().unwrap();
@@ -778,7 +856,7 @@ impl TurnWaiter {
         }
         CallProgress {
             activity: s.activity.clone(),
-            text: (!s.text.is_empty()).then(|| s.text.clone()),
+            text: (!s.text.is_empty() && s.unread == 0).then(|| s.text.clone()),
         }
     }
 
@@ -901,9 +979,91 @@ pub trait Bridge: Send + Sync {
     fn call_progress(&self, _call_id: &str) -> Result<CallProgress, String> {
         Err("call progress is not available".into())
     }
+    /// Words said while the turn of this call runs; they are given to it once. Without a running turn: `Later`.
+    fn call_add(&self, _call_id: &str, _text: &str) -> Result<Added, String> {
+        Ok(Added::Later)
+    }
+    /// Ends the running turn because the person said so; `call_say` then returns.
+    fn call_stop(&self, _call_id: &str) -> Result<(), String> {
+        Err("this work cannot be stopped by voice".into())
+    }
+    /// Interrupts an in-flight delegated agent turn without ending the call itself.
+    fn call_cancel_turn(&self, call_id: &str) {
+        let _ = self.call_stop(call_id);
+    }
     fn call_end(&self, _call_id: &str) {}
-    /// Returns the desktop TTS voice name (e.g. `"reverb"`) when live binary audio streaming is ready.
+    /// Returns the desktop TTS voice name (e.g. `"reverb"` or `"codex"`) when live binary audio streaming is ready.
     fn call_audio_ready(&self) -> Option<&'static str> {
+        None
+    }
+    /// Selected phone call voice engine: `"auto"` (default), `"codex"`, or `"local"`.
+    fn call_voice_engine(&self) -> &'static str {
+        crate::remote_audio_codex::CALL_VOICE_LOCAL
+    }
+    /// Remembered OpenAI call audio consent: `""` (unset), `"allow"`, or `"deny"`.
+    fn call_voice_consent(&self) -> &'static str {
+        crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET
+    }
+    /// Live change signal fired whenever call voice engine or OpenAI consent changes in settings.
+    fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
+    /// Hard gate for ANY OpenAI call audio path (live WebRTC voice OR Codex STT fallback).
+    fn call_voice_allows_openai(&self) -> bool {
+        crate::remote_audio_codex::call_voice_allows_openai(
+            self.call_voice_engine(),
+            self.call_voice_consent(),
+        )
+    }
+    /// Single unified call-voice decision shared by UI, WebRTC, and Codex STT fallback.
+    fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+        let probe = crate::remote_audio_codex::CodexProbe {
+            installed: true,
+            chatgpt_plan: true,
+            has_free_limit: true,
+            realtime_supported: true,
+            non_openai_endpoint: false,
+            probe_error: false,
+        };
+        crate::remote_audio_codex::decide_call_voice(
+            self.call_voice_engine(),
+            self.call_voice_consent(),
+            &probe,
+        )
+    }
+    /// Hard gate: true ONLY when the unified decision selects live Codex WebRTC voice.
+    fn call_voice_should_use_codex(&self) -> bool {
+        self.call_voice_decision().effective == crate::remote_audio_codex::CALL_VOICE_CODEX
+    }
+    /// Signals the desktop UI to show the one-time OpenAI consent notice while the call proceeds locally.
+    fn call_voice_notify_consent_needed(&self) {}
+    /// Optional intermediate STT fallback via Codex transcription (ChatGPT listens, Desk agent answers, Reverb speaks).
+    /// Only invoked when `allow_send()` is true and the unified decision permits Codex STT.
+    fn call_audio_transcribe_codex(
+        &self,
+        _samples: &[f32],
+        _allow_send: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Option<Result<String, String>> {
+        None
+    }
+    /// Whether the intermediate fallback (Codex STT + Reverb TTS, even without local Whisper) is available.
+    fn call_audio_codex_stt_ready(&self) -> bool {
+        false
+    }
+    /// Whether local desktop Whisper + Reverb voice is ready (used both by default and for Codex fallback).
+    fn call_audio_local_ready(&self) -> bool {
+        self.call_audio_ready() == Some("reverb")
+    }
+    /// Path to the `codex` binary when ChatGPT realtime voice is selected.
+    fn call_codex_program(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// Non-secret account environment overrides for `codex` (at most `CODEX_HOME`, never API keys).
+    fn call_codex_env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// Short non-sensitive role context for the ChatGPT realtime voice prompt.
+    fn call_codex_context(&self, _call_id: &str) -> Option<String> {
         None
     }
     /// Takes the initial greeting to speak via desktop Reverb-TTS when the phone opens `CallAudio`.
@@ -914,17 +1074,18 @@ pub trait Bridge: Send + Sync {
     fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
         Err("local speech recognition is not available".into())
     }
-    /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS.
+    /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS for `call_id`.
     fn call_audio_synthesize(
         &self,
+        _call_id: &str,
         _text: &str,
         _alive: &(dyn Fn() -> bool + Sync),
         _on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         Err("desktop voice synthesis is not available".into())
     }
-    /// Cancels in-flight remote Reverb-TTS synthesis (barge-in or hang-up).
-    fn call_audio_cancel_tts(&self) {}
+    /// Cancels in-flight remote Reverb-TTS synthesis ONLY for `call_id` (barge-in or hang-up).
+    fn call_audio_cancel_tts(&self, _call_id: &str) {}
     /// Desk is locked: nothing may be typed or approved from outside until it is unlocked.
     fn locked(&self) -> bool {
         false
@@ -1327,8 +1488,9 @@ pub struct Core {
     bot_replies: Mutex<HashMap<String, Vec<BotReply>>>,
     /// Open voice calls: id -> (owning device, last activity).
     calls: Mutex<HashMap<String, (String, u64)>>,
-    /// Active binary audio stream call ids (at most one audio stream per open call).
-    audio_streams: Mutex<std::collections::HashSet<String>>,
+    /// Active binary audio streams: call_id -> monotonic stream_id (at most one active stream per open call).
+    audio_streams: Mutex<HashMap<String, u64>>,
+    next_audio_stream_id: AtomicU64,
     /// Call slots promised to a start that is still opening its thread. Only changed
     /// while `calls` is locked, so capacity is checked and reserved in one step.
     starting: AtomicUsize,
@@ -1364,7 +1526,8 @@ impl Core {
             replies_path,
             bot_replies: Mutex::new(bot_replies),
             calls: Mutex::new(HashMap::new()),
-            audio_streams: Mutex::new(std::collections::HashSet::new()),
+            audio_streams: Mutex::new(HashMap::new()),
+            next_audio_stream_id: AtomicU64::new(1),
             starting: AtomicUsize::new(0),
             generations: Mutex::new(HashMap::new()),
             stopped: AtomicBool::new(false),
@@ -1386,6 +1549,24 @@ impl Core {
             && !self.bridge.locked()
             && self.still_authorized(peer, epoch)
             && self.owns_call(peer, call_id)
+    }
+
+    /// True while `peer` still owns `call_id` under `epoch` AND this specific audio `stream_id`
+    /// has not been disconnected/replaced.
+    pub(crate) fn audio_stream_allowed_for(
+        &self,
+        peer: &str,
+        call_id: &str,
+        epoch: u64,
+        stream_id: u64,
+    ) -> bool {
+        self.audio_stream_allowed(peer, call_id, epoch)
+            && (stream_id == 0
+                || self.audio_streams.lock().unwrap().get(call_id).copied() == Some(stream_id))
+    }
+
+    pub(crate) fn audio_stream_id(&self, call_id: &str) -> Option<u64> {
+        self.audio_streams.lock().unwrap().get(call_id).copied()
     }
 
     /// Authorizes upgrading a bidirectional iroh stream to full-duplex binary call audio.
@@ -1424,9 +1605,11 @@ impl Core {
             return Err(error("unavailable", "reverb voice is not ready on this computer"));
         };
         let mut active = self.audio_streams.lock().unwrap();
-        if !active.insert(call_id.to_string()) {
+        if active.contains_key(call_id) {
             return Err(error("busy", "audio stream is already open for this call"));
         }
+        let stream_id = self.next_audio_stream_id.fetch_add(1, Ordering::Relaxed);
+        active.insert(call_id.to_string(), stream_id);
         drop(active);
         let greeting = self.bridge.call_audio_greeting(call_id);
         Ok((epoch, voice.to_string(), greeting))
@@ -1434,6 +1617,13 @@ impl Core {
 
     pub(crate) fn release_call_audio(&self, call_id: &str) {
         self.audio_streams.lock().unwrap().remove(call_id);
+    }
+
+    pub(crate) fn release_call_audio_stream(&self, call_id: &str, stream_id: u64) {
+        let mut active = self.audio_streams.lock().unwrap();
+        if stream_id == 0 || active.get(call_id).copied() == Some(stream_id) {
+            active.remove(call_id);
+        }
     }
 
     /// How many seconds the phone may hang up and rest: an open connection costs battery,
@@ -4679,6 +4869,31 @@ mod tests {
         w.cancel(); // the send was refused: the watchdog is released at once
         assert!(!watchdog.join().unwrap());
         assert_eq!(w.running_turn(), None);
+    }
+
+    #[test]
+    fn words_given_to_a_running_turn_leave_only_the_answer_written_after_them() {
+        let w = TurnWaiter::default();
+        assert!(!w.give(w.turn()), "nothing runs");
+        let turn = w.begin().unwrap();
+        assert!(w.untouched(turn));
+        w.push("Zmieniam na zielony.");
+        assert!(w.give(turn));
+        assert_eq!(w.progress().text, None, "an answer without the added words is not read out");
+        w.push(" Gotowe.");
+        assert!(w.give(turn));
+        w.take_back(turn); // the second words were refused
+        w.taken();
+        assert!(!w.unread());
+        w.push("Jest niebieski.");
+        assert_eq!(w.progress().text.as_deref(), Some("Jest niebieski."));
+        w.act();
+        assert!(!w.untouched(turn), "a tool was used");
+        w.finish(false);
+        assert!(!w.give(turn), "the turn has ended");
+        assert_eq!(w.wait_turn(turn, Duration::ZERO), Ok("Jest niebieski.".into()));
+        let next = w.begin().unwrap();
+        assert!(w.untouched(next) && !w.untouched(turn) && !w.give(turn));
     }
 
     #[test]

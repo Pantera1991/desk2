@@ -61,6 +61,7 @@ vi.mock("@/state/notices", () => ({
 vi.mock("@/components/notices/NoticeStack", () => ({ NoticeCards: () => null, TopRightStack: ({ children }: any) => children }));
 vi.mock("@/components/notices/NoticeBox", () => ({ NoticeBox: () => null }));
 vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
+vi.mock("@/components/CallVoiceConsentNotice", () => ({ CallVoiceConsentNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));
 vi.mock("@/components/StatusBar", () => ({ StatusBar: () => null }));

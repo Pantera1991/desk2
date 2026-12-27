@@ -7,7 +7,17 @@ import type { Layout } from "@desk2/protocol";
 import { THEMES as TERMINAL_THEMES, themeById } from "@/lib/themes";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { displayCombo } from "@/lib/keys";
-import { fmtHint } from "@/lib/platform";
+import { fmtHint, isMac } from "@/lib/platform";
+import {
+  CALL_VOICE_STATUS_KEY,
+  callVoiceOptions,
+  callVoiceStatusLine,
+  normalizeCallVoiceChoice,
+  normalizeCallVoiceConsent,
+  patchForCallVoiceChoice,
+  patchForRevokeCallVoiceConsent,
+  type CallVoiceChoice,
+} from "@/lib/callVoice";
 import type { Lang, MessageKey } from "@/i18n";
 import { useDesk } from "@/state/deskContext";
 import { unhideProject } from "@/state/hiddenProjects";
@@ -91,7 +101,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
@@ -181,6 +191,25 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const qc = useQueryClient();
+  const { layout, updateLayout } = useDesk();
+  const mac = isMac();
+  const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
+  const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
+  const { data: callVoiceStatus } = useQuery({
+    queryKey: [...CALL_VOICE_STATUS_KEY, callVoice, callVoiceConsent],
+    queryFn: () => api.callVoiceStatus(false),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const pickCallVoice = (next: CallVoiceChoice) => {
+    void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
+      .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
+  };
+  const revokeCallVoiceConsent = () => {
+    void updateLayout(patchForRevokeCallVoiceConsent(callVoice))
+      .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
+  };
   const {
     preset,
     applyPreset,
@@ -337,6 +366,37 @@ function VoiceAndDictationSettings() {
             onChange={(v) => setTtsMode(v as TtsOutputMode)}
             options={TTS_MODE_OPTIONS.map(marked)}
           />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("Rozmowy z telefonu: kto słucha i mówi")}</span>
+            <span className="opt-hint">
+              {callVoice === "local"
+                ? tr(mac ? "Dźwięk zostaje na tym Macu i nie trafia do OpenAI." : "Dźwięk zostaje na tym komputerze i nie trafia do OpenAI.")
+                : tr("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.")}
+            </span>
+            <span className="opt-hint" data-call-voice-status="">
+              {callVoiceStatusLine(callVoiceStatus, callVoice, callVoiceConsent, tr, mac)}
+            </span>
+          </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Seg
+              label={tr("Kto słucha i mówi")}
+              value={callVoice}
+              onChange={(v) => pickCallVoice(v as CallVoiceChoice)}
+              options={callVoiceOptions(tr, mac)}
+            />
+            {callVoiceConsent === "allow" && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={revokeCallVoiceConsent}
+              >
+                {tr("Cofnij zgodę")}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="stack" style={{ gap: 8 }}>
