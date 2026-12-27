@@ -1405,7 +1405,10 @@ impl FrontEngine {
                         g.active_runs.remove(ws_key);
                         g.workspaces.get_mut(ws_key).map(|ws| {
                             let run = FrontRun {
-                                id: run_id.to_string(),
+                                // The runner publishes its own id after the engine's initial Starting.
+                                // Returning to the superseded id makes live clients discard the failure.
+                                id: ws.map.last_run.as_ref().map(|r| r.id.clone())
+                                    .unwrap_or_else(|| run_id.to_string()),
                                 scope,
                                 changed_files: Vec::new(),
                                 phase: if cancel.is_cancelled() {
