@@ -748,7 +748,8 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 .dock .orb { --o: 34px; }
 .panel { border-radius: 0; border: 0; box-shadow: none; background: var(--canvas); }
 .rail-more { position: absolute; left: 52px; bottom: -6px; width: 290px; z-index: 60; padding: 6px; }
-.more-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: var(--space-2) var(--space-2\.5); border-radius: 10px; color: var(--fg); text-align: left; font-size: 13px; }
+.more-item { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; padding: var(--space-2) var(--space-2\.5); border-radius: 10px; color: var(--fg); text-align: left; font-size: 13px; }
+.menu .more-item { justify-content: flex-start; }
 .more-item svg { width: 18px; height: 18px; color: var(--fg-muted); flex: none; }
 .more-item:hover, .more-item[aria-current="true"] { background: var(--elevated-2); }
 .more-usage { padding: 8px 10px 6px; }
