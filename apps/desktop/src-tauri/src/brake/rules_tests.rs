@@ -1389,3 +1389,126 @@ fn workspace_recursive_and_filtered_scripts_pass_and_catch_member_dangers() {
         assert!(matches!(of(danger), Some(Stop::Refuse(_))), "{danger}");
     }
 }
+
+#[test]
+fn multiple_and_unintelligible_workspace_filters_check_all_targeted_packages() {
+    let (_dir, place) = test_place();
+    let pkg_a = place.root.join("packages/a");
+    let pkg_b = place.root.join("packages/b");
+    std::fs::create_dir_all(&pkg_a).unwrap();
+    std::fs::create_dir_all(&pkg_b).unwrap();
+    std::fs::write(
+        place.root.join("package.json"),
+        r#"{"name": "acme-root", "version": "1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_a.join("package.json"),
+        r#"{
+            "name": "@acme/a",
+            "version": "1.0.0",
+            "scripts": {
+                "task": "echo safe",
+                "ship": "echo safe"
+            }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_b.join("package.json"),
+        r#"{
+            "name": "@acme/b",
+            "version": "1.0.0",
+            "scripts": {
+                "task": "rm -rf ~/Documents",
+                "ship": "npm publish"
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let of = |c: &str| super::command(c, Dialect::Posix, &place);
+
+    // Filtering only the safe first package passes.
+    assert_eq!(of("pnpm --filter @acme/a run task"), None);
+    assert_eq!(of("pnpm --filter=@acme/a task"), None);
+
+    // Dangerous script in the second filtered package is caught across all filter forms.
+    for cmd in [
+        "pnpm --filter @acme/a --filter @acme/b run task",
+        "pnpm --filter=@acme/a --filter=@acme/b run task",
+        "pnpm --filter @acme/a --filter=packages/b task",
+        "pnpm -F @acme/a -F @acme/b run task",
+        "pnpm -F@acme/a -F@acme/b task",
+        "pnpm run task --filter @acme/a --filter @acme/b",
+        "bun --filter @acme/a --filter=@acme/b run task",
+        "npm -w @acme/a -w @acme/b run task",
+        "npm --workspace=@acme/a --workspace @acme/b run task",
+        "npm run task -w @acme/a -w=packages/b",
+        // Unintelligible filters (globs, exclusions, dependency ranges, git ranges, unknown selectors) check all packages.
+        "pnpm --filter '!@acme/a' run task",
+        "pnpm --filter '@acme/*' run task",
+        "pnpm --filter '@acme/a...' run task",
+        "pnpm --filter '[main]' run task",
+        "pnpm --filter @acme/a --filter unknown-selector run task",
+    ] {
+        assert!(matches!(of(cmd), Some(Stop::Refuse(_))), "{cmd} must refuse dangerous script in second package");
+    }
+
+    let Some(Stop::Ask(hits)) = of("pnpm --filter @acme/a --filter=@acme/b run ship") else {
+        panic!("expected publish ask for second filtered package");
+    };
+    assert_eq!(hits[0].kind, Kind::Publish);
+}
+
+#[test]
+fn truncated_workspace_package_scan_refuses_instead_of_passing_unchecked_scripts() {
+    // 1. Beyond MAX_WORKSPACE_PACKAGES (256): destructive script placed in the 257th package.
+    {
+        let (_dir, place) = test_place();
+        std::fs::write(place.root.join("package.json"), r#"{"name":"big-monorepo"}"#).unwrap();
+        for i in 0..=super::MAX_WORKSPACE_PACKAGES {
+            let pkg = place.root.join(format!("packages/pkg-{i:03}"));
+            std::fs::create_dir_all(&pkg).unwrap();
+            let script = if i == super::MAX_WORKSPACE_PACKAGES {
+                "rm -rf ~/Documents"
+            } else {
+                "echo ok"
+            };
+            std::fs::write(
+                pkg.join("package.json"),
+                format!(r#"{{"name":"pkg-{i:03}","scripts":{{"check":"{script}"}}}}"#),
+            )
+            .unwrap();
+        }
+        let of = |c: &str| super::command(c, Dialect::Posix, &place);
+        for cmd in [
+            "pnpm -r check",
+            "pnpm --filter pkg-000 check",
+            "pnpm --filter pkg-256 check",
+            "npm --workspaces run check",
+        ] {
+            assert!(matches!(of(cmd), Some(Stop::Refuse(_))), "{cmd} must refuse when package list is truncated");
+        }
+    }
+
+    // 2. Beyond MAX_WORKSPACE_DEPTH (16): destructive script placed one level deeper than the depth limit.
+    {
+        let (_dir, place) = test_place();
+        std::fs::write(place.root.join("package.json"), r#"{"name":"deep-monorepo"}"#).unwrap();
+        let mut deep = place.root.clone();
+        for i in 0..=super::MAX_WORKSPACE_DEPTH {
+            deep = deep.join(format!("d{i}"));
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(
+            deep.join("package.json"),
+            r#"{"name":"deep-pkg","scripts":{"check":"rm -rf ~/Documents"}}"#,
+        )
+        .unwrap();
+        let of = |c: &str| super::command(c, Dialect::Posix, &place);
+        for cmd in ["pnpm -r check", "pnpm --filter '*' check", "npm --workspaces run check"] {
+            assert!(matches!(of(cmd), Some(Stop::Refuse(_))), "{cmd} must refuse when directory depth is truncated");
+        }
+    }
+}
