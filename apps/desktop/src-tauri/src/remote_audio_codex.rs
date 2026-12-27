@@ -1939,9 +1939,7 @@ where
     rpc.send_notification("initialized", json!({}));
 
     // 2. Check ChatGPT plan auth and quota before opening audio.
-    if let Ok(account) = rpc.call("account/read", json!({})).await
-        && !parse_account_is_chatgpt(&account)
-    {
+    if !rpc.call("account/read", json!({})).await.as_ref().is_ok_and(parse_account_is_chatgpt) {
         let kind = CodexFailureKind::NotLoggedIn;
         rpc.shutdown().await;
         return CodexOutcome::Fallback {
@@ -3720,6 +3718,8 @@ for raw in sys.stdin:
     params = msg.get("params") or {{}}
     if method == "initialize":
         emit({{"id": mid, "result": {{"ok": True}}}})
+    elif method == "account/read" and os.path.exists(os.path.join(os.environ["CODEX_HOME"], "signed-out")):
+        emit({{"id": mid, "error": {{"code": -1, "message": "unauthorized"}}}})
     elif method == "account/read":
         emit({{"id": mid, "result": {{"account": {{"type": "chatgpt", "planType": "plus"}}}}}})
     elif method == "account/rateLimits/read":
@@ -4119,6 +4119,20 @@ stop_evt.set()
     #[cfg(all(unix, feature = "voice"))]
     #[tokio::test]
     async fn fake_codex_fallback_to_local_disables_external_stt_for_rest_of_call() {
+        check_local_fallback(FailureAt::Start).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    #[tokio::test]
+    async fn account_read_error_never_starts_realtime() {
+        check_local_fallback(FailureAt::Account).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    enum FailureAt { Start, Account }
+
+    #[cfg(all(unix, feature = "voice"))]
+    async fn check_local_fallback(at: FailureAt) {
         use crate::remote::{Bridge, StartedCall};
 
         struct FallbackSttBridge {
@@ -4172,7 +4186,10 @@ stop_evt.set()
         }
 
         // Fake Codex fails `thread/realtime/start` with network error -> Desk announces local voice.
-        let harness = FakeCodexHarness::start(true).await;
+        let harness = FakeCodexHarness::start(matches!(at, FailureAt::Start)).await;
+        if matches!(at, FailureAt::Account) {
+            std::fs::write(harness.codex_home.join("signed-out"), "").unwrap();
+        }
         let bridge = Arc::new(FallbackSttBridge {
             bin: harness.bin.clone(),
             codex_home: harness.codex_home.clone(),
@@ -4216,6 +4233,9 @@ stop_evt.set()
                     break;
                 }
             }
+        }
+        if matches!(at, FailureAt::Account) {
+            assert!(!harness.rpc_messages().iter().any(|m| m["method"] == "thread/realtime/start"));
         }
         assert!(saw_local);
 
