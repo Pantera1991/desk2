@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { FrontProblem, FrontSnapshot, ProofView } from "@desk2/protocol";
+import type { FrontProblem, FrontReason, FrontSnapshot, ProofView } from "@desk2/protocol";
 import { ProofCard } from "@/components/ProofCard";
 import { buildFrontProofModel, FrontAutoFixSummary } from "./FrontProofParts";
 import {
@@ -341,5 +341,14 @@ describe("ProofCard & Front appearance proof (items 8-12)", () => {
     expect(busy.dataset.stan).toBe("sprawdza");
     // Nobody agreed to look, or the check was interrupted: the commands have still passed.
     expect((await draw(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "stopped", reason: "person" } }))).dataset.stan).toBe("ok");
+  });
+
+  it("M-26: only a check the person stopped says so", () => {
+    const why = (reason: FrontReason, views = 12) =>
+      buildFrontProofModel(hydrateFrontSnapshot(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "stopped", reason, checked: 0, views } })), null, [], (s) => s, "pl")!.subtitle;
+    expect(why("person")).toContain("zatrzymane przez Ciebie");
+    expect(why("turn")).toContain("nowa wiadomość do agenta");
+    expect(why("closed")).toContain("Desk albo sesja");
+    expect(why("turn", 0)).not.toContain("0 / 0");
   });
 });

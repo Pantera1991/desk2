@@ -119,7 +119,7 @@ export function buildFrontProofModel(
     return {
       section: "aborted",
       title: tr("Wygląd: przerwane"),
-      subtitle: `${why} (${run.checked} / ${run.views})`,
+      subtitle: run.views > 0 ? `${why} (${run.checked} / ${run.views})` : why,
       shortLine: tr("Wygląd: przerwane"),
       pair,
       canOpenWall: true,

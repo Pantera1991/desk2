@@ -83,7 +83,7 @@ export const FRONT_KIND_WHY: Record<FrontKind, FrontText> = {
   },
 };
 
-/** All 8 run stop/failure reasons in plain language. */
+/** All run stop/failure reasons in plain language. */
 export const FRONT_REASON_TEXT: Record<FrontReason, FrontText> = {
   packages: {
     pl: "Pakiety projektu nie są jeszcze zainstalowane.",
@@ -116,6 +116,14 @@ export const FRONT_REASON_TEXT: Record<FrontReason, FrontText> = {
   person: {
     pl: "Sprawdzanie zostało zatrzymane przez Ciebie.",
     en: "You stopped the check.",
+  },
+  turn: {
+    pl: "Przerwała je nowa wiadomość do agenta. Uruchom sprawdzanie ponownie, aby je dokończyć.",
+    en: "A new message to the agent interrupted it. Run the check again to finish it.",
+  },
+  closed: {
+    pl: "Desk albo sesja zamknęły się w trakcie. Uruchom sprawdzanie ponownie, aby je dokończyć.",
+    en: "Desk or the session closed during the check. Run it again to finish it.",
   },
 };
 

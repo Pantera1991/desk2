@@ -1,6 +1,7 @@
 //! Resource politeness: yield to the human user via low process priority,
 //! adaptive page concurrency from system load, and cooperative cancellation.
 
+use crate::types::FrontReason;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +64,7 @@ pub(crate) fn temp_base_override() -> Option<PathBuf> {
 pub struct CancelToken {
     flag: Arc<AtomicBool>,
     notify: Arc<Notify>,
+    reason: Arc<OnceLock<FrontReason>>,
 }
 
 impl CancelToken {
@@ -70,13 +72,25 @@ impl CancelToken {
         Self::default()
     }
 
+    /// The person stopped it.
     pub fn cancel(&self) {
+        self.cancel_for(FrontReason::Person);
+    }
+
+    /// The first reason stays: what comes later finds the run stopped already.
+    pub fn cancel_for(&self, reason: FrontReason) {
+        let _ = self.reason.set(reason);
         self.flag.store(true, Ordering::SeqCst);
         self.notify.notify_waiters();
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.flag.load(Ordering::SeqCst)
+    }
+
+    /// Why it was cancelled.
+    pub fn reason(&self) -> FrontReason {
+        self.reason.get().copied().unwrap_or(FrontReason::Person)
     }
 
     pub async fn cancelled(&self) {
