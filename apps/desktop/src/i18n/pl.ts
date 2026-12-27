@@ -183,6 +183,7 @@ export const pl = {
   "platform.onDevice": "Na tym komputerze",
   "platform.folder": "Folder",
   "platform.reveal": "Pokaż w folderze",
+  "platform.profileStart": "Desk kopiuje same logowania i tylko na tym komputerze. Hasła zostają w Chrome.",
   "platform.open": "Otwórz folder",
   "platform.showing": "Pokazuję w folderze · {path}",
   "platform.folderError": "Nie udało się otworzyć folderu. {e}",

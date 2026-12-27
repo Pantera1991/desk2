@@ -23,6 +23,8 @@ import { Component } from "./dc/glos.logic";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { useTr } from "@/dc/useTr";
+import { isPortable } from "@/i18n/platform";
+import { isMac } from "@/lib/platform";
 import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { useWake, WakeControls } from "@/state/wake";
@@ -107,7 +109,7 @@ export function GlosView() {
   const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
-      if (lang === "pl" || ["Zwykły Mac", "Mac", "Na tym Macu"].includes(text)) return sharedTr(text);
+      if (lang === "pl" || ["Zwykły Mac", "Mac", "Na tym Macu"].includes(text) || (!isMac() && isPortable(text))) return sharedTr(text);
       const key = GLOS_KEY_OF.get(text);
       return key ? translate(lang, key) : sharedTr(text);
     },

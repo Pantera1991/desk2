@@ -93,7 +93,7 @@ describe("native Agent dzwoni settings",()=>{
     expect(setCallVoice).toHaveBeenCalledWith("codex");
     c.props={...c.props,callVoice:"local",isMac:false,callVoiceStatus:{choice:"local",consent:"deny",effective:"local",reason:"choice_local",needsConsent:false,codexReady:true}};
     const v2=c.renderVals() as Record<string,any>;
-    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Piper)");
     expect(v2.callVoices[2].name).not.toContain("Mac");
     expect(v2.callVoiceUsesOpenAi).toBe(false);
     expect(v2.callVoiceStatusLine).toContain("wybrano na stałe");

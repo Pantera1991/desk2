@@ -183,6 +183,7 @@ export const en: Record<MessageKey, string> = {
   "platform.onDevice": "On this computer",
   "platform.folder": "Folder",
   "platform.reveal": "Show in folder",
+  "platform.profileStart": "Desk copies only the sign-ins, and only on this computer. Passwords stay in Chrome.",
   "platform.open": "Open folder",
   "platform.showing": "Showing in folder · {path}",
   "platform.folderError": "Could not open the folder. {e}",
