@@ -2430,6 +2430,7 @@ impl Automations {
             validate(&next)?;
             bot.spec = next;
             let updated = bot.clone();
+            webhook::update_secret(s, id, &updated.spec);
             wakes::forget_paused(s);
             Ok(updated)
         })

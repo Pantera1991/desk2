@@ -39,6 +39,15 @@ pub(super) fn of(trigger: &Trigger, project: &str) -> Option<Folder> {
     (!folder.is_empty()).then(|| Folder { folder: folder.into(), glob: glob.clone(), added: *added })
 }
 
+/// Does this file trigger match a file happening?
+pub(super) fn matches_happening(trigger: &Trigger, project: &str, h: &Happening) -> bool {
+    let Some(f) = of(trigger, project) else { return false };
+    if Path::new(&h.folder) != f.folder || (f.added && h.what != What::Added) {
+        return false;
+    }
+    Rule::new(&f.glob).is_ok_and(|rule| rule.wants(&h.name))
+}
+
 /// How troubles name this source.
 pub(super) fn place(folder: &Path) -> String {
     format!("folder|{}", folder.display())
@@ -493,5 +502,67 @@ mod tests {
         assert_eq!(f.week(now_ms() + 1_000).unwrap(), 1);
         assert_eq!(f.week(now_ms() + 2 * WEEK_MS).unwrap(), 0);
         assert!(f.newest().unwrap().unwrap().ends_with(".pdf"));
+    }
+
+    #[test]
+    fn full_queue_folder_keeps_refused_and_does_not_repeat_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = dir.path().join("inbox");
+        fs::create_dir(&inbox).unwrap();
+        let told = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = told.clone();
+        let engine = Automations::new(
+            &dir.path().join("desk"),
+            Arc::new(Idle),
+            Arc::new(move |run, bot| {
+                if bot.is_some() && run.id.starts_with("wake-") {
+                    sink.lock().unwrap().push(run.summary.clone());
+                }
+            }),
+        );
+        let bot = engine
+            .create(crate::automations::BotSpec {
+                name: "test".into(),
+                triggers: vec![Trigger::FileChange {
+                    glob: "*.pdf".into(),
+                    folder: inbox.to_str().unwrap().into(),
+                    added: true,
+                    task: "Read PDF".into(),
+                }],
+                ..crate::automations::BotSpec::default()
+            })
+            .unwrap();
+        let f = folder(&inbox, "*.pdf", true);
+        let seen_at = dir.path().join("seen.json");
+        // Baseline look.
+        look(&engine, &bot.id, &f, &seen_at).unwrap();
+
+        // Leave room for exactly 1 file.
+        let fill: Vec<_> = (0..1_999)
+            .map(|i| Happening::new(format!("pre-{i}.pdf|1"), What::Added, format!("pre-{i}.pdf")).in_folder(&inbox))
+            .collect();
+        assert!(engine.happened(&bot.id, fill, now_ms()).unwrap().is_empty());
+
+        fs::write(inbox.join("a.pdf"), "1").unwrap();
+        fs::write(inbox.join("b.pdf"), "2").unwrap();
+        look(&engine, &bot.id, &f, &seen_at).unwrap();
+
+        let pic = load(&seen_at).unwrap();
+        assert!(pic.seen.0.contains_key("a.pdf"), "accepted file must stay in seen");
+        assert!(!pic.seen.0.contains_key("b.pdf"), "refused file must be rolled back from seen");
+        assert_eq!(engine.wake_view(&bot).unwrap().waiting, 2_000);
+        assert_eq!(told.lock().unwrap().len(), 1);
+
+        // Second look while full does not lose b.pdf and does not repeat the notice.
+        look(&engine, &bot.id, &f, &seen_at).unwrap();
+        assert!(!load(&seen_at).unwrap().seen.0.contains_key("b.pdf"));
+        assert_eq!(told.lock().unwrap().len(), 1);
+
+        // Drain one batch: next look queues only b.pdf, never a.pdf again.
+        engine.wake_now(&bot.id, None).unwrap();
+        let waiting_before = engine.wake_view(&bot).unwrap().waiting;
+        look(&engine, &bot.id, &f, &seen_at).unwrap();
+        assert!(load(&seen_at).unwrap().seen.0.contains_key("b.pdf"));
+        assert_eq!(engine.wake_view(&bot).unwrap().waiting, waiting_before + 1);
     }
 }
