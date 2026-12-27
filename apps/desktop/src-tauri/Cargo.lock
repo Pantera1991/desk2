@@ -1346,6 +1346,7 @@ dependencies = [
  "cpal",
  "dirs 7.0.0",
  "flate2",
+ "front-check",
  "futures-util",
  "glob",
  "hound",
@@ -1883,6 +1884,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "front-check"
+version = "0.1.0"
+dependencies = [
+ "base64 0.21.7",
+ "futures-util",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shell-words",
+ "tempfile",
+ "tokio",
+ "tokio-websockets",
+ "url",
 ]
 
 [[package]]
