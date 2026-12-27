@@ -21,7 +21,7 @@
   <div class="row acct-search-bar">
     <div class="acct-search-wrap grow">
       <svg class="acct-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-      <input class="field acct-search" type="search" aria-label="Szukaj dostawców i kont" placeholder="Szukaj dostawców i kont…" value="{{search}}" onChange="{{typeSearch}}">
+      <input class="field acct-search" type="search" aria-label="Szukaj dostawców i kont" placeholder="Szukaj dostawców i kont…" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{search}}" onChange="{{typeSearch}}">
     </div>
     <sc-if value="{{hasReadAt}}"><span class="muted mono-caption" role="status">{{readAt}}</span></sc-if>
     <button class="icon-btn acct-refresh" aria-label="Odśwież konta i limity" title="Odśwież konta i limity" onClick="{{refreshAccounts}}">
@@ -191,11 +191,11 @@
       </sc-if>
       <sc-if value="{{apiLogin}}" hint-placeholder-val="{{false}}">
         <div class="stack" style="gap:6px">
-          <label class="lbl">Klucz API<input class="field mono" type="password" autoComplete="off" value="{{secret}}" onChange="{{typeKey}}" placeholder="Wpisz klucz API"></label>
+          <label class="lbl">Klucz API<input class="field mono" type="password" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{secret}}" onChange="{{typeKey}}" placeholder="Wpisz klucz API"></label>
           <span class="caption muted">Klucz zostanie zapisany wyłącznie w pęku kluczy macOS i przekazany wybranej sesji.</span>
         </div>
       </sc-if>
-      <sc-if value="{{needsModel}}"><label class="lbl">Model Grok<input class="field mono" value="{{model}}" onChange="{{typeModel}}" placeholder="xai/nazwa-modelu" autoComplete="off"></label></sc-if>
+      <sc-if value="{{needsModel}}"><label class="lbl">Model Grok<input class="field mono" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{model}}" onChange="{{typeModel}}" placeholder="xai/nazwa-modelu"></label></sc-if>
       <sc-if value="{{hasError}}" hint-placeholder-val="{{false}}"><span role="alert" class="t-rose">{{error}}</span></sc-if>
       <div class="hr"></div>
       <div class="row" style="justify-content:flex-end">

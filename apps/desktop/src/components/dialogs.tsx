@@ -86,6 +86,10 @@ export function NewProjectDialog({
         <input
           className="field"
           autoFocus
+          autoCorrect="off"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
           value={name}
           onChange={(e) => { setName(e.target.value); setError(null); }}
           onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}

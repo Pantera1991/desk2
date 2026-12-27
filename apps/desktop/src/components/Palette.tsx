@@ -135,6 +135,10 @@ export function Palette(props: PaletteProps) {
         <div style={{ padding: 12, borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
           <input
             ref={inputRef}
+            autoCorrect="off"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

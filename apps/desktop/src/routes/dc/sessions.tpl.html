@@ -253,7 +253,7 @@
   <div class="se-split-card">
     <label class="se-split-search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
-      <input type="search" value="{{pane.splitQuery}}" onChange="{{pane.typeSplitQuery}}" placeholder="Szukaj agentów i plików…" aria-label="Szukaj agentów i plików" />
+      <input type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{pane.splitQuery}}" onChange="{{pane.typeSplitQuery}}" placeholder="Szukaj agentów i plików…" aria-label="Szukaj agentów i plików" />
     </label>
     <div class="se-split-list">
       <sc-for list="{{pane.splitItems}}" as="si" hint-placeholder-count="4">
@@ -359,7 +359,7 @@
 <div class="addr">
 <button class="icon-btn" onClick="{{addrBack}}" disabled="{{noAddrBack}}" aria-label="Wstecz" title="Wstecz">←</button>
 <button class="icon-btn" onClick="{{addrReload}}" aria-label="Odśwież" title="Odśwież">↻</button>
-<input class="field grow" type="text" value="{{previewUrl}}" onChange="{{typePreviewUrl}}" onKeyDown="{{previewUrlKey}}" aria-label="Adres podglądu">
+<input class="field grow" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{previewUrl}}" onChange="{{typePreviewUrl}}" onKeyDown="{{previewUrlKey}}" aria-label="Adres podglądu">
 <button class="icon-btn" onClick="{{togglePreviewWide}}" aria-pressed="{{previewWide}}" aria-label="{{previewWideText}}" title="{{previewWideText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{previewWideIcon}}"/></svg></button>
 </div>
 <div class="se-kinds row" role="group" aria-label="Typ podglądu">
@@ -529,7 +529,7 @@
 <button type="button" aria-pressed="{{ws.on}}" onClick="{{ws.pick}}">{{ws.label}}</button>
 </sc-for>
 </div>
-<input class="field" type="text" autoFocus="{{true}}" value="{{wtQuery}}" onChange="{{typeWtQuery}}" onKeyDown="{{wtInputKey}}" placeholder="{{wtPlaceholder}}" aria-label="{{wtPlaceholder}}">
+<input class="field" type="text" autoFocus="{{true}}" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{wtQuery}}" onChange="{{typeWtQuery}}" onKeyDown="{{wtInputKey}}" placeholder="{{wtPlaceholder}}" aria-label="{{wtPlaceholder}}">
 </div>
 <label class="lbl">Agent (opcjonalnie)
 <span class="se-select">
@@ -549,7 +549,7 @@
 </button>
 <sc-if value="{{wtAdv}}" hint-placeholder-val="{{false}}">
 <div class="surface tile stack" style="gap: 8px">
-<label class="lbl">Gałąź bazowa<input class="field mono" type="text" value="{{wtBase}}" onChange="{{typeWtBase}}" placeholder="HEAD (np. main)"></label>
+<label class="lbl">Gałąź bazowa<input class="field mono" type="text" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{wtBase}}" onChange="{{typeWtBase}}" placeholder="HEAD (np. main)"></label>
 <div class="mono subtle se-small">{{wtBranchPreview}}</div>
 <div class="mono subtle se-small">{{wtPathPreview}}</div>
 </div>

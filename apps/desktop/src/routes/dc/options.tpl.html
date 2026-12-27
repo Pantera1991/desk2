@@ -413,7 +413,7 @@
 <h1 class="hero-title">Projekty</h1>
 <div class="stack">
 <div class="between"><div class="row"><h2 class="section">Start z aplikacją</h2><span class="badge mono">{{projectCount}}</span></div>
-<input class="field" type="search" aria-label="Filtruj projekty" style="width: min(250px,100%)" placeholder="Filtruj projekty…" value="{{s.query}}" onChange="{{filterProjects}}"></div>
+<input class="field" type="search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" aria-label="Filtruj projekty" style="width: min(250px,100%)" placeholder="Filtruj projekty…" value="{{s.query}}" onChange="{{filterProjects}}"></div>
 <div class="surface list opt-list stagger">
 <sc-for list="{{projects}}" as="project" hint-placeholder-count="6">
 <label class="check between" style="gap: 12px; padding: 12px 0"><input type="checkbox" checked="{{project.on}}" onChange="{{project.toggle}}"><span class="ui-strong grow">{{project.name}}</span><span class="mono muted caption" style="overflow-wrap: anywhere">{{project.path}}</span></label>

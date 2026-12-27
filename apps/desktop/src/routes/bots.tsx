@@ -1166,6 +1166,10 @@ export function BotsView() {
             <Search size={12} className="muted" aria-hidden="true" />
             <input
               className="bots-search-input"
+              autoCorrect="off"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
               value={botFilter}
               onChange={(e) => setBotFilter(e.target.value)}
               placeholder={tr("Szukaj bota…")}
