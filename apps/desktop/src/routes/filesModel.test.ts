@@ -130,8 +130,8 @@ describe("files model", () => {
   });
 
   it("refuses sleeping sessions, surfaces send failures, and pastes without pressing Enter (M-8, L-11)", async () => {
-    const pasteIntoSession = vi.fn(async () => {});
-    const copyToClipboard = vi.fn(async () => {});
+    const pasteIntoSession = vi.fn(async (_slug: string, _text: string) => {});
+    const copyToClipboard = vi.fn(async (_text: string) => {});
 
     // Only sleeping session for project -> reports asleep, never pastes or copies.
     const asleep = await sendFileMentionToSession({
