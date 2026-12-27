@@ -15,6 +15,7 @@ import {
   normalizeCallVoiceChoice,
   normalizeCallVoiceConsent,
   patchForCallVoiceChoice,
+  patchForRevokeCallVoiceConsent,
   type CallVoiceChoice,
 } from "@/lib/callVoice";
 import type { Lang, MessageKey } from "@/i18n";
@@ -205,6 +206,10 @@ function VoiceAndDictationSettings() {
     void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
       .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
   };
+  const revokeCallVoiceConsent = () => {
+    void updateLayout(patchForRevokeCallVoiceConsent(callVoice))
+      .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
+  };
   const {
     preset,
     applyPreset,
@@ -375,12 +380,23 @@ function VoiceAndDictationSettings() {
               {callVoiceStatusLine(callVoiceStatus, callVoice, callVoiceConsent, tr, mac)}
             </span>
           </div>
-          <Seg
-            label={tr("Kto słucha i mówi")}
-            value={callVoice}
-            onChange={(v) => pickCallVoice(v as CallVoiceChoice)}
-            options={callVoiceOptions(tr, mac)}
-          />
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Seg
+              label={tr("Kto słucha i mówi")}
+              value={callVoice}
+              onChange={(v) => pickCallVoice(v as CallVoiceChoice)}
+              options={callVoiceOptions(tr, mac)}
+            />
+            {callVoiceConsent === "allow" && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={revokeCallVoiceConsent}
+              >
+                {tr("Cofnij zgodę")}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="stack" style={{ gap: 8 }}>

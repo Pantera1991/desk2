@@ -156,7 +156,7 @@ Zadzwoń teraz (test)
 <div class="row"><b>Cisza nocna</b><input class="field mono" type="time" aria-label="Cisza nocna od" value="{{quietStart}}" onChange="{{editQuietStart}}"><span>-</span><input class="field mono" type="time" aria-label="Cisza nocna do" value="{{quietEnd}}" onChange="{{editQuietEnd}}"><button class="switch" role="switch" aria-label="Cisza nocna" aria-checked="{{quiet}}" data-color="cyan" onClick="{{toggleQuiet}}"></button></div>
 </div>
 <div class="between wrap">
-<div class="row wrap"><b>Kto słucha i mówi</b><div class="seg" role="group" aria-label="Kto słucha i mówi"><sc-for list="{{callVoices}}" as="v" hint-placeholder-count="3"><button aria-pressed="{{v.active}}" onClick="{{v.pick}}">{{v.name}}</button></sc-for></div></div>
+<div class="row wrap"><b>Kto słucha i mówi</b><div class="seg" role="group" aria-label="Kto słucha i mówi"><sc-for list="{{callVoices}}" as="v" hint-placeholder-count="3"><button aria-pressed="{{v.active}}" onClick="{{v.pick}}">{{v.name}}</button></sc-for></div><sc-if value="{{callVoiceHasConsent}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" onClick="{{revokeCallVoiceConsent}}">Cofnij zgodę</button></sc-if></div>
 </div>
 <sc-if value="{{callVoiceUsesOpenAi}}" hint-placeholder-val="{{false}}"><p class="muted">Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.</p></sc-if>
 <sc-if value="{{callVoiceStatusLine}}" hint-placeholder-val="{{false}}"><p class="muted">{{callVoiceStatusLine}}</p></sc-if>

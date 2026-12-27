@@ -76,5 +76,10 @@ describe("native Agent dzwoni settings",()=>{
     c.props={...c.props,callVoice:"auto",callVoiceConsent:"allow",callVoiceStatus:{choice:"auto",consent:"allow",effective:"codex_stt",reason:"codex_stt_fallback",needsConsent:false,codexReady:false}};
     const v3=c.renderVals() as Record<string,any>;
     expect(v3.callVoiceStatusLine).toContain("ChatGPT słucha przez Codexa");
+    expect(v3.callVoiceHasConsent).toBe(true);
+    c.props={...c.props,callVoice:"auto",callVoiceConsent:"",callVoiceStatus:{choice:"auto",consent:"",effective:"local",reason:"custom_endpoint",needsConsent:false,codexReady:false}};
+    const v4=c.renderVals() as Record<string,any>;
+    expect(v4.callVoiceHasConsent).toBe(false);
+    expect(v4.callVoiceStatusLine).toContain("spoza OpenAI");
   });
 });

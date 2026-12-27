@@ -35,8 +35,9 @@ export function callVoiceOptions(
 
 /**
  * Layout patch when the owner picks a call voice choice in settings.
- * Manually choosing "ChatGPT przez Codexa" (where the OpenAI notice is shown) counts as consent.
- * Switching from denied local back to "Automatycznie" clears the denial so the owner can answer again.
+ * - Manually choosing "ChatGPT przez Codexa" (where the OpenAI notice is shown) counts as consent.
+ * - Choosing local voice ALSO revokes prior OpenAI consent so returning to "Automatycznie" asks again.
+ * - Switching from denied local back to "Automatycznie" clears the denial so the owner can answer again.
  */
 export function patchForCallVoiceChoice(
   next: CallVoiceChoice,
@@ -45,10 +46,23 @@ export function patchForCallVoiceChoice(
   if (next === "codex") {
     return { callVoice: "codex", callVoiceConsent: "allow" };
   }
+  if (next === "local") {
+    return { callVoice: "local", callVoiceConsent: "" };
+  }
   if (next === "auto" && currentConsent === "deny") {
     return { callVoice: "auto", callVoiceConsent: "" };
   }
   return { callVoice: next };
+}
+
+/** Layout patch for the explicit "Cofnij zgodę" action in settings. */
+export function patchForRevokeCallVoiceConsent(
+  currentChoice: CallVoiceChoice,
+): Partial<Layout> {
+  return {
+    callVoice: currentChoice === "codex" ? "local" : currentChoice,
+    callVoiceConsent: "",
+  };
 }
 
 /** Short explanation shown under the selector: what is used right now and why. */
@@ -82,6 +96,8 @@ export function callVoiceStatusLine(
       return tr("Teraz używany: {voice} (wybrano pozostanie przy głosie na komputerze).").replace("{voice}", localPlace);
     case "codex_missing":
       return tr("Teraz używany: {voice} (Codex nie jest zainstalowany).").replace("{voice}", localPlace);
+    case "custom_endpoint":
+      return tr("Teraz używany: {voice} (konfiguracja Codexa wskazuje adres spoza OpenAI).").replace("{voice}", localPlace);
     case "not_chatgpt_plan":
       return tr("Teraz używany: {voice} (Codex nie jest zalogowany planem ChatGPT).").replace("{voice}", localPlace);
     case "rate_limited":

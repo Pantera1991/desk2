@@ -886,6 +886,8 @@ export class Component extends DCLogic {
         }));
       })(),
       callVoiceUsesOpenAi: normalizeCallVoiceChoice(this.props.callVoice) !== "local",
+      callVoiceHasConsent: normalizeCallVoiceConsent(this.props.callVoiceConsent) === "allow",
+      revokeCallVoiceConsent: () => this.props.revokeCallVoiceConsent?.(),
       callVoiceStatusLine: callVoiceStatusLine(
         this.props.callVoiceStatus,
         normalizeCallVoiceChoice(this.props.callVoice),

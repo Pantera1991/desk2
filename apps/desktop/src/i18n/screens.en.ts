@@ -2043,6 +2043,8 @@ export const screensEn: Record<string, string> = {
   "Teraz używany: {voice} (czeka na zgodę na wysyłanie dźwięku do OpenAI).": "Currently used: {voice} (waiting for consent to send audio to OpenAI).",
   "Teraz używany: {voice} (wybrano pozostanie przy głosie na komputerze).": "Currently used: {voice} (chose to stay with the voice on this computer).",
   "Teraz używany: {voice} (Codex nie jest zainstalowany).": "Currently used: {voice} (Codex is not installed).",
+  "Teraz używany: {voice} (konfiguracja Codexa wskazuje adres spoza OpenAI).": "Currently used: {voice} (Codex configuration points outside OpenAI).",
+  "Cofnij zgodę": "Revoke consent",
   "Teraz używany: {voice} (Codex nie jest zalogowany planem ChatGPT).": "Currently used: {voice} (Codex is not signed in with a ChatGPT plan).",
   "Teraz używany: {voice} (limit Codexa jest zużyty).": "Currently used: {voice} (Codex limit is used up).",
   "Teraz używany: {voice} (ta wersja Codexa nie obsługuje rozmowy na żywo).": "Currently used: {voice} (this Codex version does not support live calls).",

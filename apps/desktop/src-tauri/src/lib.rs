@@ -692,25 +692,51 @@ impl remote::Bridge for AppBridge {
         remote_audio_codex::normalize_call_voice_consent(&layout.call_voice_consent)
     }
 
+    fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(remote_audio_codex::subscribe_call_voice_policy())
+    }
+
+    fn call_voice_decision(&self) -> remote_audio_codex::CallVoiceStatus {
+        let choice = self.call_voice_engine();
+        let consent = self.call_voice_consent();
+        if choice == remote_audio_codex::CALL_VOICE_LOCAL {
+            return remote_audio_codex::decide_call_voice(
+                choice,
+                consent,
+                &remote_audio_codex::CodexProbe::default(),
+            );
+        }
+        let program = self.call_codex_program();
+        let account = resolve_codex_call_account();
+        let Some((account_id, env_vars)) = account else {
+            return remote_audio_codex::decide_call_voice(
+                choice,
+                consent,
+                &remote_audio_codex::CodexProbe {
+                    installed: program.is_some(),
+                    chatgpt_plan: false,
+                    ..Default::default()
+                },
+            );
+        };
+        if let Some(probe) =
+            remote_audio_codex::cached_codex_probe(program.as_deref(), &account_id)
+        {
+            return remote_audio_codex::decide_call_voice(choice, consent, &probe);
+        }
+        // Cold cache: run the bounded probe synchronously through Tauri's runtime so UI, WebRTC,
+        // and Codex STT always follow the exact same decision (never guessing optimistically).
+        let probe = tauri::async_runtime::block_on(remote_audio_codex::probe_codex_cached(
+            program,
+            account_id,
+            env_vars,
+            false,
+        ));
+        remote_audio_codex::decide_call_voice(choice, consent, &probe)
+    }
+
     fn call_voice_should_use_codex(&self) -> bool {
-        if self.call_voice_consent() != remote_audio_codex::CALL_VOICE_CONSENT_ALLOW {
-            return false;
-        }
-        match self.call_voice_engine() {
-            remote_audio_codex::CALL_VOICE_LOCAL => false,
-            remote_audio_codex::CALL_VOICE_CODEX => true,
-            _ => {
-                // Auto mode: use Codex when installed and not known to be unready from the fresh probe cache.
-                let Some(prog) = self.call_codex_program() else {
-                    return false;
-                };
-                let env_vars = self.call_codex_env();
-                if let Some(probe) = remote_audio_codex::cached_codex_probe(Some(&prog), &env_vars) {
-                    return probe.ready();
-                }
-                true
-            }
-        }
+        self.call_voice_decision().effective == remote_audio_codex::CALL_VOICE_CODEX
     }
 
     fn call_voice_notify_consent_needed(&self) {
@@ -738,7 +764,8 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_codex_env(&self) -> Vec<(String, String)> {
-        accounts::env_for(&env::support_dir(), &env::home(), "codex", None)
+        resolve_codex_call_account()
+            .map(|(_, env)| env)
             .unwrap_or_default()
     }
 
@@ -755,7 +782,8 @@ impl remote::Bridge for AppBridge {
     fn call_audio_codex_stt_ready(&self) -> bool {
         #[cfg(feature = "voice")]
         {
-            return self.call_voice_allows_openai()
+            return self.call_voice_decision().effective
+                == remote_audio_codex::CALL_VOICE_CODEX_STT
                 && self.call_codex_program().is_some()
                 && self
                     .app
@@ -767,10 +795,21 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_audio_ready(&self) -> Option<&'static str> {
-        if self.call_voice_should_use_codex() {
+        let decision = self.call_voice_decision();
+        if decision.effective == remote_audio_codex::CALL_VOICE_CODEX {
             return Some(remote_audio_codex::CALL_VOICE_CODEX);
         }
-        if self.call_audio_local_ready() || self.call_audio_codex_stt_ready() {
+        if self.call_audio_local_ready() {
+            return Some("reverb");
+        }
+        #[cfg(feature = "voice")]
+        if decision.effective == remote_audio_codex::CALL_VOICE_CODEX_STT
+            && self.call_codex_program().is_some()
+            && self
+                .app
+                .try_state::<voice::tts::Tts>()
+                .is_some_and(|tts| tts.reverb_available())
+        {
             return Some("reverb");
         }
         None
@@ -780,17 +819,28 @@ impl remote::Bridge for AppBridge {
         self.call_greetings.lock().unwrap().remove(call_id)
     }
 
-    fn call_audio_transcribe_codex(&self, samples: &[f32]) -> Option<Result<String, String>> {
+    fn call_audio_transcribe_codex(
+        &self,
+        samples: &[f32],
+        allow_send: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Option<Result<String, String>> {
         #[cfg(feature = "voice")]
         {
-            if !self.call_voice_allows_openai() {
+            if !allow_send() || !self.call_voice_allows_openai() {
                 return None;
             }
-            return Some(voice::native_dictate::transcribe_with_codex(&self.app, samples));
+            if resolve_codex_call_account().is_none() {
+                return None;
+            }
+            return Some(voice::native_dictate::transcribe_with_codex(
+                &self.app,
+                samples,
+                allow_send,
+            ));
         }
         #[cfg(not(feature = "voice"))]
         {
-            let _ = samples;
+            let _ = (samples, allow_send);
             None
         }
     }
@@ -813,6 +863,7 @@ impl remote::Bridge for AppBridge {
 
     fn call_audio_synthesize(
         &self,
+        call_id: &str,
         text: &str,
         alive: &(dyn Fn() -> bool + Sync),
         on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -823,19 +874,31 @@ impl remote::Bridge for AppBridge {
                 .app
                 .try_state::<voice::tts::Tts>()
                 .ok_or_else(|| "Silnik głosu nie jest gotowy".to_string())?;
-            return tts.synthesize_reverb_16k(text, alive, on_pcm);
+            return tts.synthesize_reverb_16k(call_id, text, alive, on_pcm);
         }
         #[cfg(not(feature = "voice"))]
         {
-            let _ = (text, alive, on_pcm);
+            let _ = (call_id, text, alive, on_pcm);
             Err("Reverb-TTS nie jest dostępny".into())
         }
     }
 
-    fn call_audio_cancel_tts(&self) {
+    fn call_audio_cancel_tts(&self, call_id: &str) {
         #[cfg(feature = "voice")]
         if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
-            tts.cancel_remote_reverb();
+            tts.cancel_remote_reverb_for(call_id);
+        }
+        #[cfg(not(feature = "voice"))]
+        let _ = call_id;
+    }
+
+    fn call_cancel_turn(&self, call_id: &str) {
+        if agent_calls::is_call(&self.app, call_id) || bot_calls::is_call(call_id) {
+            return;
+        }
+        let _ = self.app.state::<chat::Chats>().interrupt(call_id);
+        if let Ok(waiter) = self.call_waiter(call_id) {
+            waiter.cancel();
         }
     }
 
@@ -854,7 +917,7 @@ impl remote::Bridge for AppBridge {
 
     fn call_end(&self, call_id: &str) {
         self.call_greetings.lock().unwrap().remove(call_id);
-        self.call_audio_cancel_tts();
+        self.call_audio_cancel_tts(call_id);
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
@@ -2642,6 +2705,19 @@ fn pty_close(app: State<App>, id: u32) {
     app.sessions.close(id);
 }
 
+/// Resolves the non-API-key default Codex account for phone calls WITHOUT reading any API key secret.
+/// Returns `None` if the default Codex account is an API-key account (ineligible for ChatGPT voice).
+fn resolve_codex_call_account() -> Option<(String, Vec<(String, String)>)> {
+    match accounts::codex_subscription_account(&env::support_dir(), &env::home()) {
+        Ok(Some((account_id, Some(codex_home)))) => {
+            Some((account_id, vec![("CODEX_HOME".into(), codex_home)]))
+        }
+        Ok(Some((account_id, None))) => Some((account_id, Vec::new())),
+        Ok(None) => None,
+        Err(_) => Some(("default".into(), Vec::new())),
+    }
+}
+
 #[tauri::command]
 async fn call_voice_status(
     app: AppHandle,
@@ -2661,10 +2737,24 @@ async fn call_voice_status(
         );
     }
     let program = agents::which("codex");
-    let env_vars =
-        accounts::env_for(&env::support_dir(), &env::home(), "codex", None).unwrap_or_default();
-    let probe =
-        remote_audio_codex::probe_codex_cached(program, env_vars, refresh.unwrap_or(false)).await;
+    let Some((account_id, env_vars)) = resolve_codex_call_account() else {
+        return remote_audio_codex::decide_call_voice(
+            choice,
+            consent,
+            &remote_audio_codex::CodexProbe {
+                installed: program.is_some(),
+                chatgpt_plan: false,
+                ..Default::default()
+            },
+        );
+    };
+    let probe = remote_audio_codex::probe_codex_cached(
+        program,
+        account_id,
+        env_vars,
+        refresh.unwrap_or(false),
+    )
+    .await;
     remote_audio_codex::decide_call_voice(choice, consent, &probe)
 }
 
@@ -2679,9 +2769,15 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         *app.mac_keys_map.lock().unwrap_or_else(|e| e.into_inner()) = layout.keys.clone();
     }
     i18n::set(&layout.language);
+    let prev = layout::load(&app.layout_path);
     let mut normalized = layout.clone().normalized();
     normalized.mcp_daily_limit = normalized.mcp_daily_limit.min(mcp::MAX_DAILY_LIMIT);
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
+    if prev.call_voice != normalized.call_voice
+        || prev.call_voice_consent != normalized.call_voice_consent
+    {
+        remote_audio_codex::notify_call_voice_policy_changed();
+    }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
         mcp.0.set_manager_yolo(normalized.manager_yolo);

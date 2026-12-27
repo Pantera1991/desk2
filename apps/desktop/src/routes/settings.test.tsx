@@ -199,23 +199,48 @@ describe("Options", () => {
     await act(async () => buttons[1].click());
     expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "codex", callVoiceConsent: "allow" });
 
-    // On Windows/Linux, local label omits "Mac".
+    // When consent is granted, settings show an explicit "Cofnij zgodę" button and picking local revokes consent.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    desk.updateLayout.mockClear();
+    desk.layout = { ...desk.layout, callVoice: "auto", callVoiceConsent: "allow" };
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "allow",
+      effective: "codex",
+      reason: "codex_active",
+      needsConsent: false,
+      codexReady: true,
+    });
+    await open("/settings?tab=chat");
+    const revokeBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę");
+    expect(revokeBtn).toBeDefined();
+    await act(async () => revokeBtn!.click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "auto", callVoiceConsent: "" });
+
+    desk.updateLayout.mockClear();
+    const autoButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
+    await act(async () => autoButtons[2].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ callVoice: "local", callVoiceConsent: "" });
+
+    // On Windows/Linux, local label omits "Mac" and non-OpenAI endpoint explains fallback in one sentence.
     await act(async () => root.unmount());
     root = createRoot(host);
     platform("Win32");
-    desk.layout = { ...desk.layout, callVoice: "local", callVoiceConsent: "deny" };
+    desk.layout = { ...desk.layout, callVoice: "auto", callVoiceConsent: "" };
     vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
-      choice: "local",
-      consent: "deny",
+      choice: "auto",
+      consent: "",
       effective: "local",
-      reason: "choice_local",
+      reason: "custom_endpoint",
       needsConsent: false,
-      codexReady: true,
+      codexReady: false,
     });
     await open("/settings?tab=chat");
     const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
     expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Reverb)");
     expect(winButtons[2].textContent).not.toContain("Mac");
-    expect(host.textContent).toContain("Dźwięk zostaje na tym komputerze i nie trafia do OpenAI.");
+    expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
   });
 });

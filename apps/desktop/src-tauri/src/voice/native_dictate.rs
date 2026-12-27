@@ -2276,6 +2276,23 @@ fn refresh_codex_auth_via_app_server(
     work_dir: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    refresh_codex_auth_via_app_server_checked(
+        codex_bin,
+        codex_env,
+        work_dir,
+        &|| !cancelled.load(Ordering::Acquire),
+    )
+}
+
+fn refresh_codex_auth_via_app_server_checked(
+    codex_bin: &Path,
+    codex_env: &[(String, String)],
+    work_dir: &Path,
+    allow_continue: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<(), String> {
+    if !allow_continue() {
+        return Err("Anulowano odświeżanie sesji Codex.".into());
+    }
     let mut cmd = Command::new(codex_bin);
     cmd.args([
         "app-server",
@@ -2341,12 +2358,12 @@ fn refresh_codex_auth_via_app_server(
 
     let wait_id = |expected: u64, timeout: Duration| -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
-        while !cancelled.load(Ordering::Acquire) {
+        while allow_continue() {
             let rem = deadline.saturating_duration_since(Instant::now());
             if rem.is_zero() {
                 return Err("Przekroczono czas odświeżania sesji Codex.".into());
             }
-            match msg_rx.recv_timeout(rem.min(Duration::from_millis(80))) {
+            match msg_rx.recv_timeout(rem.min(Duration::from_millis(40))) {
                 Ok(msg) => {
                     if msg.get("id").and_then(Value::as_u64) == Some(expected) {
                         return Ok(msg);
@@ -2400,13 +2417,38 @@ fn post_codex_transcribe(
     wav_bytes: &[u8],
     cancelled: &AtomicBool,
 ) -> Result<Result<String, (u16, String)>, String> {
+    post_codex_transcribe_checked(
+        url,
+        auth,
+        wav_bytes,
+        &|| !cancelled.load(Ordering::Acquire),
+        false,
+    )
+}
+
+fn post_codex_transcribe_checked(
+    url: &str,
+    auth: &CodexTranscribeAuth,
+    wav_bytes: &[u8],
+    allow_continue: &(dyn Fn() -> bool + Send + Sync),
+    require_openai_host: bool,
+) -> Result<Result<String, (u16, String)>, String> {
     use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
 
+    if !allow_continue() {
+        return Err("Anulowano dyktowanie Codex.".to_string());
+    }
     let parsed = url::Url::parse(url)
         .map_err(|_| "Nieprawidłowy adres usługi transkrypcji Codex.".to_string())?;
-    let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
-    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
-        return Err("Adres usługi transkrypcji Codex musi używać HTTPS.".into());
+    if require_openai_host {
+        if !crate::remote_audio_codex::is_approved_openai_call_url(url) {
+            return Err("Konfiguracja Codexa wskazuje adres spoza OpenAI — używam głosu lokalnego.".into());
+        }
+    } else {
+        let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+        if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+            return Err("Adres usługi transkrypcji Codex musi używać HTTPS.".into());
+        }
     }
     if auth.access_token.is_empty() || auth.access_token.bytes().any(|b| b.is_ascii_control()) {
         return Err("Nieprawidłowy token sesji Codex — uruchom `codex login`.".into());
@@ -2441,7 +2483,7 @@ fn post_codex_transcribe(
         .map_err(|_| "Nie można uruchomić klienta sieciowego Codex.".to_string())?;
 
     let result = rt.block_on(async {
-        if cancelled.load(Ordering::Acquire) {
+        if !allow_continue() {
             return Err("Anulowano dyktowanie Codex.".to_string());
         }
         let client = reqwest::Client::builder()
@@ -2468,19 +2510,36 @@ fn post_codex_transcribe(
             req = req.header("chatgpt-account-id", account_id);
         }
 
-        let mut response = req.send().await.map_err(|_| {
-            "Brak połączenia z usługą transkrypcji Codex (ChatGPT) — sprawdź internet.".to_string()
-        })?;
+        let wait_cancel = async {
+            while allow_continue() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        };
+        let send_fut = req.send();
+        tokio::pin!(wait_cancel);
+        tokio::pin!(send_fut);
+
+        let mut response = tokio::select! {
+            biased;
+            _ = &mut wait_cancel => return Err("Anulowano dyktowanie Codex.".to_string()),
+            res = &mut send_fut => res.map_err(|_| {
+                "Brak połączenia z usługą transkrypcji Codex (ChatGPT) — sprawdź internet.".to_string()
+            })?,
+        };
         let status = response.status().as_u16();
         let mut resp_bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Nie można odczytać odpowiedzi usługi transkrypcji Codex.".to_string())?
-        {
-            if cancelled.load(Ordering::Acquire) {
+        loop {
+            if !allow_continue() {
                 return Err("Anulowano dyktowanie Codex.".to_string());
             }
+            let next_chunk = tokio::select! {
+                biased;
+                _ = &mut wait_cancel => return Err("Anulowano dyktowanie Codex.".to_string()),
+                chunk = response.chunk() => chunk.map_err(|_| {
+                    "Nie można odczytać odpowiedzi usługi transkrypcji Codex.".to_string()
+                })?,
+            };
+            let Some(chunk) = next_chunk else { break };
             let remaining = CODEX_TRANSCRIBE_MAX_RESPONSE_BYTES.saturating_sub(resp_bytes.len());
             if chunk.len() > remaining {
                 resp_bytes.extend_from_slice(&chunk[..remaining]);
@@ -2579,40 +2638,88 @@ fn record(
 
 /// The words of 16 kHz mono sound that did not come from the microphone of this computer, by the same service as the
 /// dictation of Codex. Empty when it heard none.
-pub(crate) fn transcribe_with_codex(app: &AppHandle, samples: &[f32]) -> Result<String, String> {
+///
+/// Checks `allow_send()` right before loading auth, refreshing tokens, posting audio, and retrying after 401,
+/// and restricts the destination strictly to approved OpenAI HTTPS hosts.
+pub(crate) fn transcribe_with_codex(
+    app: &AppHandle,
+    samples: &[f32],
+    allow_send: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<String, String> {
+    if !allow_send() {
+        return Err("Anulowano dyktowanie Codex.".into());
+    }
     let audio = super::mic::prepare_stt_audio(samples, super::stt::RATE);
     if audio.is_empty() {
         return Ok(String::new());
     }
     let hub = app.state::<NativeDictateHub>();
     let env = hub.cached_codex_env();
-    let words = codex_words(&env, &encode_wav_pcm16_mono(&audio, super::stt::RATE));
-    if words.is_err() {
+    let bin = find_provider_bin(NativeDictateProvider::Codex).ok_or("Codex is not installed")?;
+    let home = crate::env::home();
+    let words = codex_words_checked(
+        &bin,
+        &home,
+        &env,
+        &encode_wav_pcm16_mono(&audio, super::stt::RATE),
+        allow_send,
+        true,
+    );
+    if words.is_err() && allow_send() {
         hub.invalidate_codex_env_cache();
     }
     words
 }
 
-fn codex_words(env: &[(String, String)], wav: &[u8]) -> Result<String, String> {
-    let bin = find_provider_bin(NativeDictateProvider::Codex).ok_or("Codex is not installed")?;
-    let home = crate::env::home();
-    let codex_home = codex_home_dir(&home, env);
+pub(crate) fn codex_words_checked(
+    bin: &Path,
+    home: &Path,
+    env: &[(String, String)],
+    wav: &[u8],
+    allow_send: &(dyn Fn() -> bool + Send + Sync),
+    require_openai_host: bool,
+) -> Result<String, String> {
+    if !allow_send() {
+        return Err("Anulowano dyktowanie Codex.".into());
+    }
+    let codex_home = codex_home_dir(home, env);
     let is_default_home = codex_home == home.join(".codex");
-    let work_dir = resolve_work_dir(NativeDictateProvider::Codex, &home, env);
-    let never = AtomicBool::new(false);
+    if require_openai_host && !crate::remote_audio_codex::codex_config_endpoint_allowed(&codex_home, env) {
+        return Err("Konfiguracja Codexa wskazuje adres spoza OpenAI — używam głosu lokalnego.".into());
+    }
+    let work_dir = resolve_work_dir(NativeDictateProvider::Codex, home, env);
     let renewed = || {
-        refresh_codex_auth_via_app_server(&bin, env, &work_dir, &never)?;
+        if !allow_send() {
+            return Err("Anulowano dyktowanie Codex.".into());
+        }
+        refresh_codex_auth_via_app_server_checked(bin, env, &work_dir, allow_send)?;
+        if !allow_send() {
+            return Err("Anulowano dyktowanie Codex.".into());
+        }
         load_codex_auth(&codex_home, is_default_home)
     };
     let mut auth = load_codex_auth(&codex_home, is_default_home)?;
+    let config = fs::read_to_string(codex_home.join("config.toml")).ok();
+    let url = resolve_codex_transcribe_url(config.as_deref(), auth.is_fedramp);
+    if require_openai_host && !crate::remote_audio_codex::is_approved_openai_call_url(&url) {
+        return Err("Konfiguracja Codexa wskazuje adres spoza OpenAI — używam głosu lokalnego.".into());
+    }
     if auth.exp_secs.is_some_and(|exp| exp <= unix_now_secs().saturating_add(60)) {
         auth = renewed()?;
     }
-    let config = fs::read_to_string(codex_home.join("config.toml")).ok();
-    let url = resolve_codex_transcribe_url(config.as_deref(), auth.is_fedramp);
-    let mut answer = post_codex_transcribe(&url, &auth, wav, &never)?;
+    if !allow_send() {
+        return Err("Anulowano dyktowanie Codex.".into());
+    }
+    let mut answer = post_codex_transcribe_checked(&url, &auth, wav, allow_send, require_openai_host)?;
     if matches!(answer, Err((401, _))) {
-        answer = post_codex_transcribe(&url, &renewed()?, wav, &never)?;
+        if !allow_send() {
+            return Err("Anulowano dyktowanie Codex.".into());
+        }
+        let fresh = renewed()?;
+        if !allow_send() {
+            return Err("Anulowano dyktowanie Codex.".into());
+        }
+        answer = post_codex_transcribe_checked(&url, &fresh, wav, allow_send, require_openai_host)?;
     }
     match answer {
         Ok(body) => parse_codex_transcribe_response(&body),
@@ -3820,5 +3927,121 @@ Welcome to Codex v0.177.1\n\
             ),
             PathBuf::from("/Users/test/.codex-work")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_words_checked_blocks_non_openai_urls_and_respects_cancel_before_post_and_401_retry() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let codex_home = home.join(".codex");
+        std::fs::create_dir_all(&codex_home).unwrap();
+
+        // Build a synthetic JWT expiring far in the future so pre-POST refresh isn't triggered,
+        // only 401 refresh would be triggered if cancellation didn't stop it.
+        let future_exp = unix_now_secs() + 3600;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(format!(r#"{{"exp":{future_exp}}}"#));
+        let fake_jwt = format!("eyJhbGciOiJub25lIn0.{payload}.sig");
+        std::fs::write(
+            codex_home.join("auth.json"),
+            serde_json::json!({
+                "tokens": { "access_token": fake_jwt, "account_id": "acct-test" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Fake `codex` binary that records if refresh was ever invoked.
+        let refresh_marker = tmp.path().join("refresh-invoked");
+        let fake_bin = tmp.path().join("fake-codex");
+        std::fs::write(
+            &fake_bin,
+            format!(
+                "#!/bin/sh\necho invoked > '{}'\nexit 0\n",
+                refresh_marker.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake_bin, perms).unwrap();
+
+        // Start a local mock HTTP server that returns 401 and flips `allow_flag` to false on hit #1.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+
+        std::fs::write(
+            codex_home.join("config.toml"),
+            format!("chatgpt_base_url = \"http://127.0.0.1:{port}/backend-api\"\n"),
+        )
+        .unwrap();
+
+        let wav = encode_wav_pcm16_mono(&vec![0.1f32; 1600], 16_000);
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let allow_flag = Arc::new(AtomicBool::new(true));
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let srv_hits = hits.clone();
+        let srv_allow = allow_flag.clone();
+        let srv_stop = stop_server.clone();
+        let srv = std::thread::spawn(move || {
+            while !srv_stop.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                        let mut buf = [0u8; 4096];
+                        let _ = stream.read(&mut buf);
+                        srv_hits.fetch_add(1, Ordering::SeqCst);
+                        // Revoke consent / end call right as 401 arrives!
+                        srv_allow.store(false, Ordering::Release);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        );
+                        let _ = stream.flush();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        // 1. Point 4: with `require_openai_host = true`, non-OpenAI URL (even localhost!) is rejected
+        // with zero HTTP requests and zero Codex spawns.
+        let err = codex_words_checked(&fake_bin, &home, &[], &wav, &|| true, true).unwrap_err();
+        assert!(err.contains("spoza OpenAI"), "unexpected error: {err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(!refresh_marker.exists());
+
+        // 2. Point 2: cancelled BEFORE first POST -> zero HTTP requests!
+        let err = codex_words_checked(&fake_bin, &home, &[], &wav, &|| false, false).unwrap_err();
+        assert!(err.contains("Anulowano"), "unexpected error: {err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(!refresh_marker.exists());
+
+        // 3. Point 2: cancelled right after HTTP 401 -> NO auth refresh and NO retry POST!
+        allow_flag.store(true, Ordering::Release);
+        let flag_ref = allow_flag.clone();
+        let err = codex_words_checked(
+            &fake_bin,
+            &home,
+            &[],
+            &wav,
+            &move || flag_ref.load(Ordering::Acquire),
+            false,
+        )
+        .unwrap_err();
+        assert!(err.contains("Anulowano"), "unexpected error: {err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "must not retry after 401 when cancelled");
+        assert!(!refresh_marker.exists(), "must not refresh auth after 401 when cancelled");
+
+        stop_server.store(true, Ordering::Release);
+        let _ = srv.join();
     }
 }

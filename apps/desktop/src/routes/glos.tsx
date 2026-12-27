@@ -31,6 +31,7 @@ import {
   normalizeCallVoiceChoice,
   normalizeCallVoiceConsent,
   patchForCallVoiceChoice,
+  patchForRevokeCallVoiceConsent,
   type CallVoiceChoice,
 } from "@/lib/callVoice";
 
@@ -490,6 +491,11 @@ export function GlosView() {
         callVoiceStatus,
         setCallVoice: (next: CallVoiceChoice) => {
           void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
+            .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))
+            .catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
+        revokeCallVoiceConsent: () => {
+          void updateLayout(patchForRevokeCallVoiceConsent(callVoiceChoice))
             .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))
             .catch((e) => toast(t("toast.failed", { e: String(e) })));
         },

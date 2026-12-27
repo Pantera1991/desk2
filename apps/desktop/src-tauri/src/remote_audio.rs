@@ -326,11 +326,14 @@ impl Speech {
 }
 
 /// Streams a text reply via the bridge's Reverb-TTS into 20 ms IMA ADPCM frames on `out_tx`.
+#[allow(clippy::too_many_arguments)]
 fn stream_tts_blocking(
     core: &Arc<Core>,
     peer: &str,
     call_id: &str,
     epoch: u64,
+    stream_id: u64,
+    stream_cancelled: &Arc<AtomicBool>,
     text: &str,
     speech_gen: u32,
     active_gen: &Arc<AtomicU32>,
@@ -341,7 +344,8 @@ fn stream_tts_blocking(
     let alive = || {
         active_gen.load(Ordering::Acquire) == speech_gen
             && !out_tx.is_closed()
-            && core.audio_stream_allowed(peer, call_id, epoch)
+            && !stream_cancelled.load(Ordering::Acquire)
+            && core.audio_stream_allowed_for(peer, call_id, epoch, stream_id)
     };
     if !alive() {
         return Ok(());
@@ -384,7 +388,7 @@ fn stream_tts_blocking(
         }
         Ok(())
     };
-    let result = core.bridge().call_audio_synthesize(text, &alive, &mut on_pcm);
+    let result = core.bridge().call_audio_synthesize(call_id, text, &alive, &mut on_pcm);
     if result.is_ok() && !pcm_tail.is_empty() && alive() {
         let adpcm = encode_adpcm(&pcm_tail, &mut step);
         let frame_seq = seq.fetch_add(1, Ordering::Relaxed);
@@ -455,25 +459,40 @@ pub async fn serve_stream<R, W>(
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let stream_id = core.audio_stream_id(&call_id).unwrap_or(0);
+    let stream_cancelled = Arc::new(AtomicBool::new(false));
     let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut initial_muted = false;
     let mut fallback_notice: Option<String> = None;
-    let mut allow_codex_stt_fallback = true;
 
-    let voice_choice = core.bridge().call_voice_engine();
-    let voice_consent = core.bridge().call_voice_consent();
-    if voice_choice != crate::remote_audio_codex::CALL_VOICE_LOCAL
-        && voice_consent == crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET
-    {
+    // Single unified voice decision for UI, WebRTC, and Codex STT fallback.
+    let decision = core.bridge().call_voice_decision();
+    if decision.needs_consent {
         core.bridge().call_voice_notify_consent_needed();
     }
 
-    if core.bridge().call_voice_should_use_codex() {
+    // Once Desk decides or announces local voice, NOTHING goes to external STT in this call.
+    let external_stt_disabled = Arc::new(AtomicBool::new(
+        decision.effective != crate::remote_audio_codex::CALL_VOICE_CODEX_STT,
+    ));
+
+    if decision.reason == "custom_endpoint"
+        && decision.choice != crate::remote_audio_codex::CALL_VOICE_LOCAL
+    {
+        fallback_notice = Some(
+            crate::remote_audio_codex::CodexFailureKind::CustomEndpoint
+                .notice_pl()
+                .into(),
+        );
+        external_stt_disabled.store(true, Ordering::Release);
+    } else if decision.effective == crate::remote_audio_codex::CALL_VOICE_CODEX {
         match crate::remote_audio_codex::serve_codex_stream(
             core.clone(),
             &peer,
             &call_id,
             epoch,
+            stream_id,
+            stream_cancelled.clone(),
             greeting.as_deref(),
             &mut recv,
             &mut send,
@@ -481,30 +500,24 @@ pub async fn serve_stream<R, W>(
         .await
         {
             crate::remote_audio_codex::CodexOutcome::Ended => {
+                stream_cancelled.store(true, Ordering::Release);
+                core.release_call_audio_stream(&call_id, stream_id);
                 let _ = send.shutdown().await;
                 return;
             }
             crate::remote_audio_codex::CodexOutcome::Fallback {
-                kind,
                 reason,
                 greeting_spoken,
                 rx_buf,
                 muted,
+                ..
             } => {
+                // Desk is announcing local voice: unconditionally disable all external STT in this call.
+                external_stt_disabled.store(true, Ordering::Release);
                 if greeting_spoken {
                     greeting = None;
                 }
-                if matches!(
-                    kind,
-                    crate::remote_audio_codex::CodexFailureKind::MissingBinary
-                        | crate::remote_audio_codex::CodexFailureKind::NotLoggedIn
-                        | crate::remote_audio_codex::CodexFailureKind::RateLimited
-                ) {
-                    allow_codex_stt_fallback = false;
-                }
-                let reverb_can_take_over = core.bridge().call_audio_local_ready()
-                    || (allow_codex_stt_fallback && core.bridge().call_audio_codex_stt_ready());
-                if !reverb_can_take_over {
+                if !core.bridge().call_audio_local_ready() {
                     let _ = write_binary_frame(
                         &mut send,
                         TAG_EVENT,
@@ -521,6 +534,8 @@ pub async fn serve_stream<R, W>(
                             .as_bytes(),
                     )
                     .await;
+                    stream_cancelled.store(true, Ordering::Release);
+                    core.release_call_audio_stream(&call_id, stream_id);
                     let _ = send.shutdown().await;
                     return;
                 }
@@ -535,6 +550,8 @@ pub async fn serve_stream<R, W>(
     let active_gen = Arc::new(AtomicU32::new(1));
     let speaking_since: Speaking = Arc::new(Mutex::new(None));
     let turn_busy = Arc::new(AtomicBool::new(false));
+    let mut stt_cancel = Arc::new(AtomicBool::new(false));
+    let mut policy_rx = core.bridge().call_voice_changed_rx();
     let started_at = Instant::now();
 
     let opening = match (fallback_notice, greeting.filter(|g| !g.trim().is_empty())) {
@@ -552,18 +569,32 @@ pub async fn serve_stream<R, W>(
 
     // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
     if let Some(greet) = opening {
-        let (c, p, cid, out, ag, ss) = (
+        let (c, p, cid, out, ag, ss, sc) = (
             core.clone(),
             peer.clone(),
             call_id.clone(),
             out_tx.clone(),
             active_gen.clone(),
             speaking_since.clone(),
+            stream_cancelled.clone(),
         );
         let speech_gen = ag.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         tokio::task::spawn_blocking(move || {
             let seq = Arc::new(AtomicU32::new(0));
-            match stream_tts_blocking(&c, &p, &cid, epoch, &greet, speech_gen, &ag, &ss, &seq, &out) {
+            match stream_tts_blocking(
+                &c,
+                &p,
+                &cid,
+                epoch,
+                stream_id,
+                &sc,
+                &greet,
+                speech_gen,
+                &ag,
+                &ss,
+                &seq,
+                &out,
+            ) {
                 Ok(()) => finish_speech(speech_gen, &ag, &ss, &out),
                 Err(_) => {
                     *ss.lock().unwrap() = None;
@@ -591,21 +622,39 @@ pub async fn serve_stream<R, W>(
     'outer: loop {
         if started_at.elapsed() >= MAX_STREAM_DURATION
             || last_rx.elapsed() >= IDLE_TIMEOUT
-            || !core.audio_stream_allowed(&peer, &call_id, epoch)
+            || stream_cancelled.load(Ordering::Acquire)
+            || !core.audio_stream_allowed_for(&peer, &call_id, epoch, stream_id)
         {
             break;
         }
         tokio::select! {
             biased;
+            _ = crate::remote_audio_codex::wait_policy_changed(&mut policy_rx) => {
+                // Any consent/choice change aborts in-flight Codex STT and clears any half-spoken utterance.
+                stt_cancel.store(true, Ordering::Release);
+                stt_cancel = Arc::new(AtomicBool::new(false));
+                pcm_accum.fill(0.0);
+                pcm_accum.clear();
+                barge_hot = 0;
+                #[cfg(feature = "voice")]
+                {
+                    vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+                    before_barge_in.clear();
+                }
+                if !core.bridge().call_voice_allows_openai() {
+                    external_stt_disabled.store(true, Ordering::Release);
+                }
+            }
             maybe_out = out_rx.recv() => {
                 let Some(frame) = maybe_out else { break };
-                if tokio::time::timeout(
-                    Duration::from_secs(10),
-                    write_binary_frame(&mut send, frame.tag, &frame.payload),
-                )
-                .await
-                .is_err_and(|_| true)
-                {
+                if !matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(10),
+                        write_binary_frame(&mut send, frame.tag, &frame.payload),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
                     break;
                 }
             }
@@ -657,7 +706,7 @@ pub async fn serve_stream<R, W>(
                             active_gen.fetch_add(1, Ordering::AcqRel);
                             *speaking_since.lock().unwrap() = None;
                             barge_hot = 0;
-                            core.bridge().call_audio_cancel_tts();
+                            core.bridge().call_audio_cancel_tts(&call_id);
                             send_event(&out_tx, json!({ "kind": "barge_in" }));
                         }
                         TAG_MUTE => {
@@ -695,7 +744,7 @@ pub async fn serve_stream<R, W>(
                                     if should_remote_barge_in(dur, rms, &mut barge_hot) {
                                         active_gen.fetch_add(1, Ordering::AcqRel);
                                         *speaking_since.lock().unwrap() = None;
-                                        core.bridge().call_audio_cancel_tts();
+                                        core.bridge().call_audio_cancel_tts(&call_id);
                                         send_event(&out_tx, json!({ "kind": "barge_in" }));
                                         for block in before_barge_in.drain(..) {
                                             let _ = vad.push(block);
@@ -717,7 +766,7 @@ pub async fn serve_stream<R, W>(
                                     if turn_busy.swap(true, Ordering::AcqRel) {
                                         continue;
                                     }
-                                    let (c, p, cid, out, ag, ss, busy) = (
+                                    let (c, p, cid, out, ag, ss, busy, sc, sttc, ext_off) = (
                                         core.clone(),
                                         peer.clone(),
                                         call_id.clone(),
@@ -725,6 +774,9 @@ pub async fn serve_stream<R, W>(
                                         active_gen.clone(),
                                         speaking_since.clone(),
                                         turn_busy.clone(),
+                                        stream_cancelled.clone(),
+                                        stt_cancel.clone(),
+                                        external_stt_disabled.clone(),
                                     );
                                     tokio::task::spawn_blocking(move || {
                                         run_utterance_turn(
@@ -732,8 +784,11 @@ pub async fn serve_stream<R, W>(
                                             &p,
                                             &cid,
                                             epoch,
+                                            stream_id,
                                             utterance,
-                                            allow_codex_stt_fallback,
+                                            &sc,
+                                            &sttc,
+                                            &ext_off,
                                             &out,
                                             &ag,
                                             &ss,
@@ -754,33 +809,50 @@ pub async fn serve_stream<R, W>(
         }
     }
 
-    // Immediate cleanup: cancel Reverb and drop all audio buffers from RAM.
+    // Immediate cleanup: cancel in-flight STT/TTS for THIS call only, mark stream ended, zero buffers.
+    stream_cancelled.store(true, Ordering::Release);
+    stt_cancel.store(true, Ordering::Release);
     active_gen.fetch_add(1, Ordering::AcqRel);
     *speaking_since.lock().unwrap() = None;
-    core.bridge().call_audio_cancel_tts();
+    core.bridge().call_audio_cancel_tts(&call_id);
+    core.release_call_audio_stream(&call_id, stream_id);
+    pcm_accum.fill(0.0);
     pcm_accum.clear();
     let _ = send.shutdown().await;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_utterance_turn(
     core: &Arc<Core>,
     peer: &str,
     call_id: &str,
     epoch: u64,
+    stream_id: u64,
     utterance: Vec<f32>,
-    allow_codex_stt_fallback: bool,
+    stream_cancelled: &Arc<AtomicBool>,
+    stt_cancel: &Arc<AtomicBool>,
+    external_stt_disabled: &Arc<AtomicBool>,
     out_tx: &mpsc::Sender<OutFrame>,
     active_gen: &Arc<AtomicU32>,
     speaking_since: &Speaking,
 ) {
-    if !core.audio_stream_allowed(peer, call_id, epoch) {
+    let stream_alive = || {
+        !stream_cancelled.load(Ordering::Acquire)
+            && core.audio_stream_allowed_for(peer, call_id, epoch, stream_id)
+    };
+    if !stream_alive() {
         return;
     }
-    // Cascade: 1) Codex live voice ran earlier in serve_stream; 2) fallback: ChatGPT listens via
-    // Codex transcription (only with OpenAI consent and non-local choice), Desk agent answers, Reverb speaks;
-    // 3) local Whisper on this computer.
-    let codex_stt = if allow_codex_stt_fallback && core.bridge().call_voice_allows_openai() {
-        match core.bridge().call_audio_transcribe_codex(&utterance) {
+    let allow_openai_send = || {
+        stream_alive()
+            && !stt_cancel.load(Ordering::Acquire)
+            && !external_stt_disabled.load(Ordering::Acquire)
+            && core.bridge().call_voice_allows_openai()
+    };
+    // Cascade: 1) Codex live voice ran earlier in serve_stream; 2) Codex STT (ONLY when unified
+    // decision chose codex_stt and consent/stream remain live); 3) local Whisper on this computer.
+    let codex_stt = if allow_openai_send() {
+        match core.bridge().call_audio_transcribe_codex(&utterance, &allow_openai_send) {
             Some(Ok(t)) => {
                 let trimmed = t.trim().to_string();
                 if trimmed.is_empty() {
@@ -788,11 +860,22 @@ fn run_utterance_turn(
                 }
                 Some(trimmed)
             }
-            Some(Err(_)) | None => None,
+            Some(Err(_)) => {
+                if !stream_alive() || stt_cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                // Once Codex STT fails and Desk falls back to local Whisper, keep it local for this call.
+                external_stt_disabled.store(true, Ordering::Release);
+                None
+            }
+            None => None,
         }
     } else {
         None
     };
+    if !stream_alive() || stt_cancel.load(Ordering::Acquire) {
+        return;
+    }
     let text = match codex_stt {
         Some(t) => t,
         None => match core.bridge().call_audio_transcribe(utterance) {
@@ -803,7 +886,7 @@ fn run_utterance_turn(
             }
         },
     };
-    if text.is_empty() || !core.audio_stream_allowed(peer, call_id, epoch) {
+    if text.is_empty() || !stream_alive() || stt_cancel.load(Ordering::Acquire) {
         return;
     }
     send_event(out_tx, json!({ "kind": "final", "text": text }));
@@ -813,7 +896,7 @@ fn run_utterance_turn(
     let done = Arc::new(AtomicBool::new(false));
 
     // Poll progress in parallel so the first completed sentence starts Reverb synthesis early.
-    let (p_core, p_peer, p_cid, p_out, p_ag, p_ss, p_seq, p_done) = (
+    let (p_core, p_peer, p_cid, p_out, p_ag, p_ss, p_seq, p_done, p_sc) = (
         core.clone(),
         peer.to_string(),
         call_id.to_string(),
@@ -822,15 +905,22 @@ fn run_utterance_turn(
         speaking_since.clone(),
         seq.clone(),
         done.clone(),
+        stream_cancelled.clone(),
     );
     let spoken_count = Arc::new(AtomicU64::new(0));
     let p_spoken = spoken_count.clone();
     let poller = std::thread::spawn(move || {
         let mut last_activity: Option<String> = None;
         let mut last_text = String::new();
-        while !p_done.load(Ordering::Acquire) && p_ag.load(Ordering::Acquire) == speech_gen {
+        while !p_done.load(Ordering::Acquire)
+            && !p_sc.load(Ordering::Acquire)
+            && p_ag.load(Ordering::Acquire) == speech_gen
+        {
             std::thread::sleep(Duration::from_millis(250));
-            if p_done.load(Ordering::Acquire) || p_ag.load(Ordering::Acquire) != speech_gen {
+            if p_done.load(Ordering::Acquire)
+                || p_sc.load(Ordering::Acquire)
+                || p_ag.load(Ordering::Acquire) != speech_gen
+            {
                 break;
             }
             if let Ok(progress) = p_core.bridge().call_progress(&p_cid) {
@@ -848,7 +938,22 @@ fn run_utterance_turn(
                     if ready.len() > already {
                         let chunk = ready[already..].join(" ");
                         p_spoken.store(ready.len() as u64, Ordering::Release);
-                        if stream_tts_blocking(&p_core, &p_peer, &p_cid, epoch, &chunk, speech_gen, &p_ag, &p_ss, &p_seq, &p_out).is_err() {
+                        if stream_tts_blocking(
+                            &p_core,
+                            &p_peer,
+                            &p_cid,
+                            epoch,
+                            stream_id,
+                            &p_sc,
+                            &chunk,
+                            speech_gen,
+                            &p_ag,
+                            &p_ss,
+                            &p_seq,
+                            &p_out,
+                        )
+                        .is_err()
+                        {
                             send_event(&p_out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
                             break;
                         }
@@ -861,9 +966,12 @@ fn run_utterance_turn(
     // Run the turn through the exact existing bridge (`call_say` supports Desk, bots, and agent calls).
     let mut ask = text;
     let reply = loop {
+        if !stream_alive() {
+            break Err("cancelled".into());
+        }
         match core.bridge().call_say(call_id, &ask) {
             Ok(r) => break Ok(r),
-            Err(e) if (e == "timeout" || e == "collecting") && core.audio_stream_allowed(peer, call_id, epoch) => {
+            Err(e) if (e == "timeout" || e == "collecting") && stream_alive() => {
                 ask = String::new();
             }
             Err(e) => break Err(e),
@@ -872,7 +980,7 @@ fn run_utterance_turn(
     done.store(true, Ordering::Release);
     let _ = poller.join();
 
-    if !core.audio_stream_allowed(peer, call_id, epoch) {
+    if !stream_alive() {
         return;
     }
     match reply {
@@ -894,7 +1002,21 @@ fn run_utterance_turn(
             };
             if !tail.is_empty()
                 && active_gen.load(Ordering::Acquire) == speech_gen
-                && stream_tts_blocking(core, peer, call_id, epoch, &tail, speech_gen, active_gen, speaking_since, &seq, out_tx).is_err()
+                && stream_tts_blocking(
+                    core,
+                    peer,
+                    call_id,
+                    epoch,
+                    stream_id,
+                    stream_cancelled,
+                    &tail,
+                    speech_gen,
+                    active_gen,
+                    speaking_since,
+                    &seq,
+                    out_tx,
+                )
+                .is_err()
             {
                 *speaking_since.lock().unwrap() = None;
                 send_event(out_tx, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
@@ -1077,6 +1199,7 @@ mod tests {
         }
         fn call_audio_synthesize(
             &self,
+            _call_id: &str,
             _text: &str,
             alive: &(dyn Fn() -> bool + Sync),
             on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1090,7 +1213,7 @@ mod tests {
                 .collect();
             on_pcm(&tone)
         }
-        fn call_audio_cancel_tts(&self) {
+        fn call_audio_cancel_tts(&self, _call_id: &str) {
             self.cancelled.store(true, Ordering::Release);
         }
     }
@@ -1270,6 +1393,7 @@ mod tests {
             }
             fn call_audio_synthesize(
                 &self,
+                _call_id: &str,
                 _text: &str,
                 alive: &(dyn Fn() -> bool + Sync),
                 on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1423,6 +1547,7 @@ mod tests {
             }
             fn call_audio_synthesize(
                 &self,
+                _call_id: &str,
                 text: &str,
                 alive: &(dyn Fn() -> bool + Sync),
                 on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1436,7 +1561,7 @@ mod tests {
                 })?;
                 on_pcm(&resampler.finish())
             }
-            fn call_audio_cancel_tts(&self) {
+            fn call_audio_cancel_tts(&self, _call_id: &str) {
                 self.reverb_control.cancel();
             }
         }
@@ -1522,6 +1647,7 @@ mod tests {
             }
             fn call_audio_synthesize(
                 &self,
+                _call_id: &str,
                 text: &str,
                 _alive: &(dyn Fn() -> bool + Sync),
                 on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1703,8 +1829,18 @@ mod tests {
             fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
             fn call_voice_engine(&self) -> &'static str { self.engine }
             fn call_voice_consent(&self) -> &'static str { self.consent }
-            // Simulate live WebRTC unavailable so serve_stream enters the Reverb fallback path directly.
-            fn call_voice_should_use_codex(&self) -> bool { false }
+            // Simulate live WebRTC unavailable (realtime_supported: false) so unified decision selects codex_stt when allowed.
+            fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+                let probe = crate::remote_audio_codex::CodexProbe {
+                    installed: true,
+                    chatgpt_plan: true,
+                    has_free_limit: true,
+                    realtime_supported: false,
+                    non_openai_endpoint: false,
+                    probe_error: false,
+                };
+                crate::remote_audio_codex::decide_call_voice(self.engine, self.consent, &probe)
+            }
             fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
                 Ok(crate::remote::StartedCall { call_id: "call-cascade".into(), project: None, greeting: None })
@@ -1716,7 +1852,14 @@ mod tests {
             fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
                 Ok(crate::remote::CallProgress::default())
             }
-            fn call_audio_transcribe_codex(&self, _samples: &[f32]) -> Option<Result<String, String>> {
+            fn call_audio_transcribe_codex(
+                &self,
+                _samples: &[f32],
+                allow_send: &(dyn Fn() -> bool + Send + Sync),
+            ) -> Option<Result<String, String>> {
+                if !allow_send() {
+                    return Some(Err("cancelled".into()));
+                }
                 self.codex_stt_calls.fetch_add(1, Ordering::SeqCst);
                 self.codex_stt_result.map(|r| r.map(str::to_string).map_err(str::to_string))
             }
@@ -1726,6 +1869,7 @@ mod tests {
             }
             fn call_audio_synthesize(
                 &self,
+                _call_id: &str,
                 text: &str,
                 _alive: &(dyn Fn() -> bool + Sync),
                 on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
@@ -1828,5 +1972,250 @@ mod tests {
         assert_eq!(b_fallback.codex_stt_calls.load(Ordering::SeqCst), 1);
         assert_eq!(b_fallback.local_stt_calls.load(Ordering::SeqCst), 1);
         assert_eq!(*b_fallback.say_calls.lock().unwrap(), vec!["z lokalnego Whispera".to_string()]);
+    }
+
+    /// Point 2: Changing consent mid-utterance clears the half-spoken VAD buffer so pre-change speech
+    /// is never sent to Codex STT or local Whisper after the change.
+    #[cfg(feature = "voice")]
+    #[tokio::test]
+    async fn consent_change_mid_utterance_clears_vad_and_aborts_external_stt() {
+        struct PolicyBridge {
+            consent: Mutex<&'static str>,
+            policy_tx: tokio::sync::watch::Sender<u64>,
+            codex_stt_calls: AtomicU32,
+            local_stt_calls: AtomicU32,
+        }
+        impl crate::remote::Bridge for PolicyBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_voice_engine(&self) -> &'static str { crate::remote_audio_codex::CALL_VOICE_AUTO }
+            fn call_voice_consent(&self) -> &'static str { *self.consent.lock().unwrap() }
+            fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+                Some(self.policy_tx.subscribe())
+            }
+            fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+                let probe = crate::remote_audio_codex::CodexProbe {
+                    installed: true,
+                    chatgpt_plan: true,
+                    has_free_limit: true,
+                    realtime_supported: false,
+                    non_openai_endpoint: false,
+                    probe_error: false,
+                };
+                crate::remote_audio_codex::decide_call_voice(
+                    self.call_voice_engine(),
+                    self.call_voice_consent(),
+                    &probe,
+                )
+            }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
+                Ok(crate::remote::StartedCall { call_id: "call-vad-clr".into(), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> { Ok(text.into()) }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_transcribe_codex(
+                &self,
+                _samples: &[f32],
+                _allow_send: &(dyn Fn() -> bool + Send + Sync),
+            ) -> Option<Result<String, String>> {
+                self.codex_stt_calls.fetch_add(1, Ordering::SeqCst);
+                Some(Ok("nie powinno wyjść".into()))
+            }
+            fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
+                self.local_stt_calls.fetch_add(1, Ordering::SeqCst);
+                Ok("z lokalnego".into())
+            }
+            fn call_audio_synthesize(
+                &self,
+                _call_id: &str,
+                _text: &str,
+                _alive: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+        }
+
+        let (policy_tx, _) = tokio::sync::watch::channel(0u64);
+        let bridge = Arc::new(PolicyBridge {
+            consent: Mutex::new(crate::remote_audio_codex::CALL_VOICE_CONSENT_ALLOW),
+            policy_tx: policy_tx.clone(),
+            codex_stt_calls: AtomicU32::new(0),
+            local_stt_calls: AtomicU32::new(0),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-vad-clr", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+        let (mut client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let (sr, sw) = tokio::io::split(server_io);
+        let srv = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-vad-clr".into(), epoch, None, sr, sw));
+        let _ = read_binary_frame(&mut client_io).await.unwrap().unwrap();
+
+        let speech_pcm: Vec<i16> = (0..FRAME_SAMPLES)
+            .map(|i| ((i as f32 * 2.0 * std::f32::consts::PI * 440.0 / SAMPLE_RATE as f32).sin() * 14000.0) as i16)
+            .collect();
+        let speech_adpcm = encode_adpcm(&speech_pcm, &mut 0);
+        let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
+        let mut seq = 0u32;
+        for _ in 0..20 {
+            let mut p = Vec::with_capacity(4 + speech_adpcm.len());
+            p.extend_from_slice(&seq.to_be_bytes());
+            p.extend_from_slice(&speech_adpcm);
+            write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+            seq += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        *bridge.consent.lock().unwrap() = crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET;
+        policy_tx.send_modify(|v| *v += 1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        for _ in 0..55 {
+            let mut p = Vec::with_capacity(4 + silence_adpcm.len());
+            p.extend_from_slice(&seq.to_be_bytes());
+            p.extend_from_slice(&silence_adpcm);
+            write_binary_frame(&mut client_io, TAG_AUDIO_UP, &p).await.unwrap();
+            seq += 1;
+        }
+        write_binary_frame(&mut client_io, TAG_PING, &42u64.to_be_bytes()).await.unwrap();
+        let pong = read_binary_frame(&mut client_io).await.unwrap().unwrap();
+        assert_eq!(pong[0], TAG_PONG);
+
+        drop(client_io);
+        srv.await.unwrap();
+        assert_eq!(bridge.codex_stt_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(bridge.local_stt_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Point 8: Ending call-1 only cancels Reverb for call-1 and never interrupts call-2.
+    #[tokio::test]
+    async fn ending_one_call_only_cancels_its_own_reverb_not_other_call() {
+        struct TwoCallBridge {
+            next: AtomicU32,
+            cancelled_ids: Mutex<Vec<String>>,
+        }
+        impl crate::remote::Bridge for TwoCallBridge {
+            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
+            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
+            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
+            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
+            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
+            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
+                let n = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(crate::remote::StartedCall { call_id: format!("call-{n}"), project: None, greeting: None })
+            }
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> { Ok(text.into()) }
+            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
+                Ok(crate::remote::CallProgress::default())
+            }
+            fn call_audio_synthesize(
+                &self,
+                _call_id: &str,
+                _text: &str,
+                alive: &(dyn Fn() -> bool + Sync),
+                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+            ) -> Result<(), String> {
+                if !alive() { return Ok(()); }
+                on_pcm(&vec![0.1f32; FRAME_SAMPLES])
+            }
+            fn call_audio_cancel_tts(&self, call_id: &str) {
+                self.cancelled_ids.lock().unwrap().push(call_id.to_string());
+            }
+        }
+
+        let bridge = Arc::new(TwoCallBridge {
+            next: AtomicU32::new(0),
+            cancelled_ids: Mutex::new(Vec::new()),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 102);
+        let (ep1, _, _) = core.authorize_call_audio("phone-1", "call-1", CODEC_ADPCM, SAMPLE_RATE, 103).unwrap();
+        let (ep2, _, _) = core.authorize_call_audio("phone-1", "call-2", CODEC_ADPCM, SAMPLE_RATE, 104).unwrap();
+
+        let (mut c1, s1) = tokio::io::duplex(16 * 1024);
+        let (mut c2, s2) = tokio::io::duplex(16 * 1024);
+        let (s1r, s1w) = tokio::io::split(s1);
+        let (s2r, s2w) = tokio::io::split(s2);
+        let t1 = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-1".into(), ep1, None, s1r, s1w));
+        let t2 = tokio::spawn(serve_stream(core.clone(), "phone-1".into(), "call-2".into(), ep2, Some("Cześć z drugiej rozmowy.".into()), s2r, s2w));
+
+        let _ = read_binary_frame(&mut c1).await.unwrap().unwrap();
+        drop(c1);
+        t1.await.unwrap();
+        assert_eq!(*bridge.cancelled_ids.lock().unwrap(), vec!["call-1".to_string()]);
+
+        let mut saw_audio_2 = false;
+        loop {
+            let f = tokio::time::timeout(Duration::from_secs(3), read_binary_frame(&mut c2))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            if f[0] == TAG_AUDIO_DOWN { saw_audio_2 = true; }
+            if f[0] == TAG_SPEECH_END { break; }
+        }
+        assert!(saw_audio_2);
+        drop(c2);
+        t2.await.unwrap();
+    }
+
+    /// Point 10: A broken pipe write error (`Ok(Err(_))`) terminates `serve_stream` immediately and cleans up.
+    #[tokio::test]
+    async fn write_error_ends_local_audio_stream_immediately_and_cleans_up() {
+        use std::pin::Pin;
+        use std::task::{Context, Poll};
+
+        struct FailingWriter;
+        impl AsyncWrite for FailingWriter {
+            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<std::io::Result<usize>> {
+                Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "broken pipe")))
+            }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let bridge = Arc::new(FakeAudioBridge {
+            locked: AtomicBool::new(false),
+            reverb_ready: AtomicBool::new(true),
+            cancelled: AtomicBool::new(false),
+            greeting: Mutex::new(None),
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
+        store.add("p", "phone-1", 100).unwrap();
+        store.set_terminal_access("phone-1", true).unwrap();
+        let core = Core::new(store, bridge.clone(), Box::new(|_| {}));
+        let _ = core.handle("phone-1", crate::remote::Request::CallStart { project: None, incoming_id: None }, 101);
+        let (epoch, _, _) = core.authorize_call_audio("phone-1", "call-audio-1", CODEC_ADPCM, SAMPLE_RATE, 102).unwrap();
+
+        let (_keep_tx, server_rx) = tokio::io::duplex(1024);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            serve_stream(core, "phone-1".into(), "call-audio-1".into(), epoch, None, server_rx, FailingWriter),
+        )
+        .await
+        .expect("serve_stream must exit immediately on write error");
+        assert!(bridge.cancelled.load(Ordering::Acquire));
     }
 }

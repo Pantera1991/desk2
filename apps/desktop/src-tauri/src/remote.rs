@@ -901,6 +901,8 @@ pub trait Bridge: Send + Sync {
     fn call_progress(&self, _call_id: &str) -> Result<CallProgress, String> {
         Err("call progress is not available".into())
     }
+    /// Interrupts an in-flight delegated agent turn without ending the call itself.
+    fn call_cancel_turn(&self, _call_id: &str) {}
     fn call_end(&self, _call_id: &str) {}
     /// Returns the desktop TTS voice name (e.g. `"reverb"` or `"codex"`) when live binary audio streaming is ready.
     fn call_audio_ready(&self) -> Option<&'static str> {
@@ -914,6 +916,10 @@ pub trait Bridge: Send + Sync {
     fn call_voice_consent(&self) -> &'static str {
         crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET
     }
+    /// Live change signal fired whenever call voice engine or OpenAI consent changes in settings.
+    fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
     /// Hard gate for ANY OpenAI call audio path (live WebRTC voice OR Codex STT fallback).
     fn call_voice_allows_openai(&self) -> bool {
         crate::remote_audio_codex::call_voice_allows_openai(
@@ -921,15 +927,35 @@ pub trait Bridge: Send + Sync {
             self.call_voice_consent(),
         )
     }
-    /// Hard gate: true ONLY when consent is `"allow"` AND engine is not `"local"` (and live Codex voice is eligible).
+    /// Single unified call-voice decision shared by UI, WebRTC, and Codex STT fallback.
+    fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+        let probe = crate::remote_audio_codex::CodexProbe {
+            installed: true,
+            chatgpt_plan: true,
+            has_free_limit: true,
+            realtime_supported: true,
+            non_openai_endpoint: false,
+            probe_error: false,
+        };
+        crate::remote_audio_codex::decide_call_voice(
+            self.call_voice_engine(),
+            self.call_voice_consent(),
+            &probe,
+        )
+    }
+    /// Hard gate: true ONLY when the unified decision selects live Codex WebRTC voice.
     fn call_voice_should_use_codex(&self) -> bool {
-        self.call_voice_allows_openai()
+        self.call_voice_decision().effective == crate::remote_audio_codex::CALL_VOICE_CODEX
     }
     /// Signals the desktop UI to show the one-time OpenAI consent notice while the call proceeds locally.
     fn call_voice_notify_consent_needed(&self) {}
     /// Optional intermediate STT fallback via Codex transcription (ChatGPT listens, Desk agent answers, Reverb speaks).
-    /// Only invoked when `call_voice_allows_openai()` is true and live WebRTC voice is not active.
-    fn call_audio_transcribe_codex(&self, _samples: &[f32]) -> Option<Result<String, String>> {
+    /// Only invoked when `allow_send()` is true and the unified decision permits Codex STT.
+    fn call_audio_transcribe_codex(
+        &self,
+        _samples: &[f32],
+        _allow_send: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Option<Result<String, String>> {
         None
     }
     /// Whether the intermediate fallback (Codex STT + Reverb TTS, even without local Whisper) is available.
@@ -944,7 +970,7 @@ pub trait Bridge: Send + Sync {
     fn call_codex_program(&self) -> Option<std::path::PathBuf> {
         None
     }
-    /// Account environment overrides for `codex` (never touches `~/.codex`).
+    /// Non-secret account environment overrides for `codex` (at most `CODEX_HOME`, never API keys).
     fn call_codex_env(&self) -> Vec<(String, String)> {
         Vec::new()
     }
@@ -960,17 +986,18 @@ pub trait Bridge: Send + Sync {
     fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
         Err("local speech recognition is not available".into())
     }
-    /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS.
+    /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS for `call_id`.
     fn call_audio_synthesize(
         &self,
+        _call_id: &str,
         _text: &str,
         _alive: &(dyn Fn() -> bool + Sync),
         _on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
     ) -> Result<(), String> {
         Err("desktop voice synthesis is not available".into())
     }
-    /// Cancels in-flight remote Reverb-TTS synthesis (barge-in or hang-up).
-    fn call_audio_cancel_tts(&self) {}
+    /// Cancels in-flight remote Reverb-TTS synthesis ONLY for `call_id` (barge-in or hang-up).
+    fn call_audio_cancel_tts(&self, _call_id: &str) {}
     /// Desk is locked: nothing may be typed or approved from outside until it is unlocked.
     fn locked(&self) -> bool {
         false
@@ -1373,8 +1400,9 @@ pub struct Core {
     bot_replies: Mutex<HashMap<String, Vec<BotReply>>>,
     /// Open voice calls: id -> (owning device, last activity).
     calls: Mutex<HashMap<String, (String, u64)>>,
-    /// Active binary audio stream call ids (at most one audio stream per open call).
-    audio_streams: Mutex<std::collections::HashSet<String>>,
+    /// Active binary audio streams: call_id -> monotonic stream_id (at most one active stream per open call).
+    audio_streams: Mutex<HashMap<String, u64>>,
+    next_audio_stream_id: AtomicU64,
     /// Call slots promised to a start that is still opening its thread. Only changed
     /// while `calls` is locked, so capacity is checked and reserved in one step.
     starting: AtomicUsize,
@@ -1410,7 +1438,8 @@ impl Core {
             replies_path,
             bot_replies: Mutex::new(bot_replies),
             calls: Mutex::new(HashMap::new()),
-            audio_streams: Mutex::new(std::collections::HashSet::new()),
+            audio_streams: Mutex::new(HashMap::new()),
+            next_audio_stream_id: AtomicU64::new(1),
             starting: AtomicUsize::new(0),
             generations: Mutex::new(HashMap::new()),
             stopped: AtomicBool::new(false),
@@ -1432,6 +1461,24 @@ impl Core {
             && !self.bridge.locked()
             && self.still_authorized(peer, epoch)
             && self.owns_call(peer, call_id)
+    }
+
+    /// True while `peer` still owns `call_id` under `epoch` AND this specific audio `stream_id`
+    /// has not been disconnected/replaced.
+    pub(crate) fn audio_stream_allowed_for(
+        &self,
+        peer: &str,
+        call_id: &str,
+        epoch: u64,
+        stream_id: u64,
+    ) -> bool {
+        self.audio_stream_allowed(peer, call_id, epoch)
+            && (stream_id == 0
+                || self.audio_streams.lock().unwrap().get(call_id).copied() == Some(stream_id))
+    }
+
+    pub(crate) fn audio_stream_id(&self, call_id: &str) -> Option<u64> {
+        self.audio_streams.lock().unwrap().get(call_id).copied()
     }
 
     /// Authorizes upgrading a bidirectional iroh stream to full-duplex binary call audio.
@@ -1470,9 +1517,11 @@ impl Core {
             return Err(error("unavailable", "reverb voice is not ready on this computer"));
         };
         let mut active = self.audio_streams.lock().unwrap();
-        if !active.insert(call_id.to_string()) {
+        if active.contains_key(call_id) {
             return Err(error("busy", "audio stream is already open for this call"));
         }
+        let stream_id = self.next_audio_stream_id.fetch_add(1, Ordering::Relaxed);
+        active.insert(call_id.to_string(), stream_id);
         drop(active);
         let greeting = self.bridge.call_audio_greeting(call_id);
         Ok((epoch, voice.to_string(), greeting))
@@ -1480,6 +1529,13 @@ impl Core {
 
     pub(crate) fn release_call_audio(&self, call_id: &str) {
         self.audio_streams.lock().unwrap().remove(call_id);
+    }
+
+    pub(crate) fn release_call_audio_stream(&self, call_id: &str, stream_id: u64) {
+        let mut active = self.audio_streams.lock().unwrap();
+        if stream_id == 0 || active.get(call_id).copied() == Some(stream_id) {
+            active.remove(call_id);
+        }
     }
 
     /// How many seconds the phone may hang up and rest: an open connection costs battery,

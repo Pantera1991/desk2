@@ -683,6 +683,27 @@ pub fn env_for(
     } else { Ok(vars) }
 }
 
+/// Resolves the default subscription (non-API-key) Codex account for phone calls
+/// WITHOUT ever reading API keys or keychain secrets.
+///
+/// Returns `Ok(None)` when the default Codex account is an API-key account (ineligible for
+/// ChatGPT Realtime / subscription calls). Returns `Ok(Some((account_id, codex_home_override)))`
+/// for the built-in or subscription Codex account.
+pub fn codex_subscription_account(
+    support: &Path,
+    home: &Path,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let all = list(support, home);
+    let Some(selected) = all.iter().find(|a| a.agent == "codex" && a.is_default) else {
+        return Err("no default account for codex".into());
+    };
+    if selected.api_provider.is_some() {
+        return Ok(None);
+    }
+    let home_override = (!selected.builtin).then(|| selected.dir.clone());
+    Ok(Some((selected.id.clone(), home_override)))
+}
+
 /// 5 h / 7 d limits of the accounts that have a reading. `agents` filters (like `usage::usage`).
 pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -> Vec<AccountUsage> {
     report(support, home, state_dir, agents).into_iter().map(|r| r.usage).filter(|u| !u.windows.is_empty()).collect()
@@ -1986,5 +2007,36 @@ mod tests {
         assert!(!new_json.exists());
         assert!(!failing_json.exists());
         assert!(manifest.mcp_targets.is_empty());
+    }
+
+    #[test]
+    fn codex_subscription_account_rejects_api_key_account_without_reading_secret() {
+        let t = tempdir().unwrap();
+        let support = t.path().join("support");
+        let home = t.path().join("home");
+        std::fs::create_dir_all(&support).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+
+        // Default built-in Codex account (subscription) -> allowed, returns id + None override.
+        let sub = codex_subscription_account(&support, &home).unwrap();
+        assert_eq!(sub, Some(("codex-default".into(), None)));
+
+        // Configure a default Codex API-key account WITHOUT any stored keychain/secret file.
+        // `codex_subscription_account` MUST reject it (`Ok(None)`) before ever touching `api_keys`.
+        let store = Store {
+            accounts: vec![Stored {
+                id: "codex-api-1".into(),
+                agent: "codex".into(),
+                name: "API Key Account".into(),
+                dir: None,
+                api_provider: Some(api_keys::Provider::Openai),
+                api_model: None,
+            }],
+            defaults: [("codex".into(), "codex-api-1".into())].into(),
+            ..Default::default()
+        };
+        save(&support, &store).unwrap();
+
+        assert_eq!(codex_subscription_account(&support, &home).unwrap(), None);
     }
 }

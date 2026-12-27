@@ -2422,6 +2422,7 @@ export interface CallVoiceStatus {
     | "waiting_consent"
     | "consent_denied"
     | "codex_missing"
+    | "custom_endpoint"
     | "not_chatgpt_plan"
     | "rate_limited"
     | "realtime_unsupported"
