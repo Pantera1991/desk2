@@ -81,8 +81,10 @@ mod gtk_impl {
         {
             parent.remove(child);
         }
-        child.set_halign(gtk::Align::Start);
-        child.set_valign(gtk::Align::Start);
+        // Fill the exact allocation returned by `get-child-position`; Align::Start
+        // would shrink the child down to its minimum/natural size (1x1).
+        child.set_halign(gtk::Align::Fill);
+        child.set_valign(gtk::Align::Fill);
         child.set_hexpand(false);
         child.set_vexpand(false);
         overlay.add_overlay(child);
@@ -220,6 +222,7 @@ mod tests {
         assert_eq!(child_view.parent().and_then(|p| p.downcast::<gtk::Overlay>().ok()), Some(overlay.clone()));
         assert_eq!(child_view.allocated_width(), 700);
         assert_eq!(child_view.allocated_height(), 500);
+        assert_eq!(child_view.translate_coordinates(&overlay, 0, 0), Some((300, 90)));
 
         // Repositioning updates the child without shrinking the main view.
         gtk_impl::place_widget(
@@ -235,6 +238,7 @@ mod tests {
         assert_eq!(main_view.allocated_height(), 800);
         assert_eq!(child_view.allocated_width(), 550);
         assert_eq!(child_view.allocated_height(), 700);
+        assert_eq!(child_view.translate_coordinates(&overlay, 0, 0), Some((600, 50)));
 
         // Parked off-screen bounds do not expand the main window or shrink the main view.
         gtk_impl::place_widget(
