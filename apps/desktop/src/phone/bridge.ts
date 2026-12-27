@@ -542,14 +542,25 @@ export class PhoneBridge {
 
   // ---- accounts ----------------------------------------------------------------------------------------------
 
-  private claudeAccount(id: string): string {
+  private accountFor(agent: string, id: string): string {
     const { accounts, tr } = this.p.desk();
-    if (!accounts.some((a) => a.agent === "claude" && a.id === id)) throw new Error(tr("Tego konta nie ma w Desku."));
+    if (!accounts.some((a) => a.agent === agent && a.id === id)) throw new Error(tr("Tego konta nie ma w Desku."));
     return id;
   }
 
+  private claudeAccount(id: string): string {
+    return this.accountFor("claude", id);
+  }
+
+  /** Agents whose account can be chosen on the phone: Claude always, any other account-bearing agent when it has >1 account. */
+  private hasMultiAccounts(agent: string): boolean {
+    if (agent === "claude") return true;
+    if (agent !== "codex" && agent !== "gemini") return false;
+    return this.p.desk().accounts.filter((a) => a.agent === agent).length > 1;
+  }
+
   /** Where the account of a conversation is: a terminal Claude session restarts on the account, chat threads switch in place. */
-  private async accountOf(slug: string): Promise<{ session: SessionInfo; thread?: undefined } | { session?: undefined; thread: Thread } | null> {
+  private async accountOf(slug: string): Promise<{ session: SessionInfo; agent: string; thread?: undefined; fromAuto?: false } | { session?: undefined; thread: Thread; agent: string; fromAuto?: boolean } | null> {
     if (slug === "team:" || slug.startsWith("dot:")) return null;
     if (!slug.includes(":")) {
       const { sessions, hiddenSessions } = this.p.desk();
@@ -558,23 +569,40 @@ export class PhoneBridge {
       const tileId = this.tile(slug);
       const thread = tileId ? this.p.store.get(tileId) : undefined;
       if (thread && !thread.meta.mirror) {
-        return !thread.meta.autoModel && threadAgent(thread) === "claude" ? { thread } : null;
+        if (thread.meta.autoModel) {
+          const resolved = thread.meta.autoDecision ? threadModel(thread.meta).agent : "";
+          const agy = thread.meta.selectedModel?.program === "agy";
+          if (resolved && !agy && this.hasMultiAccounts(resolved)) return { thread, agent: resolved, fromAuto: true };
+          return null;
+        }
+        const ag = threadAgent(thread);
+        if (this.hasMultiAccounts(ag)) return { thread, agent: ag };
+        return null;
       }
-      return session.agent === "claude" ? { session } : null;
+      return session.agent === "claude" ? { session, agent: "claude" } : null;
     }
     const id = await this.thread(slug);
     const thread = id ? this.p.store.get(id) : undefined;
-    return thread && !thread.meta.autoModel && threadAgent(thread) === "claude" ? { thread } : null;
+    if (!thread) return null;
+    if (thread.meta.autoModel) {
+      const resolved = thread.meta.autoDecision ? threadModel(thread.meta).agent : "";
+      const agy = thread.meta.selectedModel?.program === "agy";
+      return resolved && !agy && this.hasMultiAccounts(resolved) ? { thread, agent: resolved, fromAuto: true } : null;
+    }
+    const ag = threadAgent(thread);
+    return this.hasMultiAccounts(ag) ? { thread, agent: ag } : null;
   }
 
   private async chatAccount(slug: string): Promise<PhoneAccount | null> {
-    const own = this.p.desk().accounts.find((a) => a.agent === "claude" && a.isDefault)?.id ?? "claude-default";
+    const defaultFor = (agent: string) =>
+      this.p.desk().accounts.find((a) => a.agent === agent && a.isDefault)?.id ?? `${agent}-default`;
     // A conversation that is not there yet starts on the default account.
-    if (slug === "talk:") return { id: own };
+    if (slug === "talk:") return { id: defaultFor("claude") };
     const at = await this.accountOf(slug);
     if (!at) return null;
-    if (at.session) return { id: at.session.account || "claude-default", restarts: true };
-    return { id: at.thread.meta.account ?? own };
+    const agentField = at.agent !== "claude" ? { agent: at.agent } : {};
+    if (at.session) return { id: at.session.account || `${at.agent}-default`, restarts: true, ...agentField };
+    return { id: at.thread.meta.account ?? defaultFor(at.agent), ...agentField };
   }
 
   private async setChatAccount(slug: string, account: string) {
@@ -582,7 +610,7 @@ export class PhoneBridge {
     const { tr, switchAccount } = desk();
     const at = await this.accountOf(slug);
     if (!at) throw new Error(tr("Ta rozmowa nie ma konta do wyboru."));
-    this.claudeAccount(account);
+    this.accountFor(at.agent, account);
     if (at.session) {
       // Starting it again would end what the agent is doing.
       const chat = store.get(tileChatId(slug))?.chat;
@@ -594,7 +622,7 @@ export class PhoneBridge {
       return { slug: await switchAccount(at.session, account).catch((e) => { throw new Error(tr(e instanceof Error ? e.message : String(e))); }) };
     }
     const { id } = at.thread.meta;
-    if (!await store.configure(id, { account })) throw new Error(tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    if (!await store.configure(id, { account, ...(at.fromAuto ? { autoModel: false } : {}) })) throw new Error(tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     // Release the old process before returning so the next message never collides with it.
     await store.waitForClose(id);
     return { slug, waits: store.waits(id) };

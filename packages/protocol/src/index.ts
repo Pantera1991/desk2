@@ -1825,9 +1825,11 @@ export interface PhoneOverview {
   accounts?: true;
 }
 
-/** The account that a Claude conversation works on. */
+/** The account that a conversation works on. */
 export interface PhoneAccount {
   id: string;
+  /** Agent this account belongs to (defaults to "claude" when omitted by older Desk versions). */
+  agent?: string;
   /** A change ends the program of the session and starts it again on the new account. */
   restarts?: boolean;
 }

@@ -1105,6 +1105,18 @@ describe("the account of a conversation", () => {
     expect(backend.close).not.toHaveBeenCalled();
   });
 
+  it("changes only the account in-place for Codex when multiple Codex accounts exist", async () => {
+    const { bridge, now, store } = prepared();
+    now.accounts = [
+      ...now.accounts,
+      { id: "codex-firma2", agent: "codex", name: "Codex Firma", dir: "/codex2", builtin: false, isDefault: false },
+    ];
+    expect(await bridge.answer({ kind: "chatAccount", slug: "w" })).toEqual({ id: "codex-default", agent: "codex" });
+    expect(await bridge.answer({ kind: "setChatAccount", slug: "w", account: "codex-firma2" })).toEqual({ slug: "w", waits: false });
+    expect(store.get("seschat:w")!.meta.account).toBe("codex-firma2");
+    expect(now.switchAccount).not.toHaveBeenCalled();
+  });
+
   it("tells under which slug a session was before, so that a phone with it open can follow", async () => {
     const { bridge, now } = prepared();
     moveTileChat("a-old", "a-older", "claude-biuro");

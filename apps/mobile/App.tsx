@@ -802,8 +802,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   };
 
   const loadAccount = async (id: string): Promise<{ accounts: PhoneUsage[]; current: PhoneAccount | null }> => {
-    const [usage, current] = await Promise.all([act<{ accounts: PhoneUsage[] }>({ kind: 'usage' }), act<PhoneAccount | null>({ kind: 'chatAccount', slug: id })]);
-    return { accounts: usage.accounts.filter((a) => a.agent === 'claude'), current: current?.id && id === NEW_TALK && talkAccount ? { ...current, id: talkAccount } : current?.id ? current : null };
+    const [usageRes, current] = await Promise.all([act<{ accounts: PhoneUsage[] }>({ kind: 'usage' }), act<PhoneAccount | null>({ kind: 'chatAccount', slug: id })]);
+    const agent = current?.agent ?? 'claude';
+    return { accounts: usageRes.accounts.filter((a) => a.agent === agent), current: current?.id && id === NEW_TALK && talkAccount ? { ...current, id: talkAccount } : current?.id ? current : null };
   };
   const changeAccount = async (id: string, account: PhoneUsage) => {
     const done = () => setSheet((s) => (s?.k === 'account' && s.slug === id ? null : s));
@@ -821,18 +822,21 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       throw e;
     }
   };
-  /** Claude is the only agent with more than one account, and an older Desk does not change it for a phone. */
+  /** Claude always has account switching when supported; other account-bearing agents when >1 account exists. */
   const hasAccount = (id: string): boolean => {
     if (!overview?.accounts) return false;
     const what = kindOf(id);
     const of = what === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === id)?.agent
       : what === 'talk' ? chats[id]?.agent ?? talks?.find((x) => x.id === id)?.agent
         : what === 'session' ? sessions?.find((s) => s.slug === id)?.agent ?? chats[id]?.agent : undefined;
-    return of === 'claude';
+    if (of === 'claude') return true;
+    if (of === 'codex' || of === 'gemini') return (usage ?? []).filter((a) => a.agent === of).length > 1;
+    return false;
   };
   /** Beside the model, where the computer has it too. */
   const accountBesideModel = () => {
-    if (!slug || !(slug === NEW_TALK ? overview?.accounts && (!talkWith || talkWith.agent === 'claude') : hasAccount(slug))) return undefined;
+    const canNewTalk = overview?.accounts && (!talkWith || talkWith.agent === 'claude' || ((talkWith.agent === 'codex' || talkWith.agent === 'gemini') && (usage ?? []).filter((a) => a.agent === talkWith.agent).length > 1));
+    if (!slug || !(slug === NEW_TALK ? canNewTalk : hasAccount(slug))) return undefined;
     const id = slug;
     return {
       read: async () => {
