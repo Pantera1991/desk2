@@ -299,6 +299,23 @@ describe("automation dialog and cards", () => {
     expect(status([{ kind: "manual" }], true)).toBe("Wstrzymano");
   });
 
+  it("says until when a webhook called at night waits, also when it has already run", () => {
+    const { view, logic, html } = screen();
+    const untilMs = new Date(2026, 11, 28, 7, 0).getTime();
+    const wakes = { hold: "night" as const, untilMs, waiting: 1, sinceMs: 1, woken: 0, checks: 0, checkedMs: 0, trouble: null };
+    const run = { id: "r", botId: "j", startedMs: 1, endedMs: 2, status: "ok" as const, trigger: "webhook", summary: "Gotowe." };
+    const job = (over: object, runs = [run]) => jobView({ id: "j", createdMs: 1, ...repair.spec, triggers: [{ kind: "webhook", path: "/a" }], webhookUrl: "http://127.0.0.1:1/a", wakes: { ...wakes, ...over } }, runs, 0);
+    Object.assign(logic.props, { page: "jobs", jobs: [job({})] });
+    expect(view().jobs[0].status).toBe("Czeka do rana, do 07:00");
+    view().jobs[0].toggleHistory();
+    expect(html()).toContain("praca ruszy o 07:00");
+    logic.props.jobs = [job({ waiting: 0 }, [])];
+    expect(view().jobs[0].status).toBe("Nasłuchuje");
+    expect(html()).toContain("praca ruszy o 07:00");
+    logic.props.jobs = [job({ hold: "nothing", untilMs: null, waiting: 0 })];
+    expect(html()).not.toContain("praca ruszy o");
+  });
+
   it("shows what a run said, without the raw header of Desk", () => {
     const { view, html, logic } = screen();
     const run = { id: "r", botId: "j", startedMs: 1, endedMs: 2, status: "ok" as const, trigger: "manual", summary: "claude /  / : wybrany w ustawieniach\nTokeny: 12\nWszystko działa." };

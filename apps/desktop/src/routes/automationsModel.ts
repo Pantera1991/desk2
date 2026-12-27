@@ -149,6 +149,9 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
   const [access, accessClass] = ACCESS[bot.permissions.mode];
   const webhook = bot.triggers.some((t) => t.kind === "webhook");
   const webhookUrl = (webhook && bot.webhookUrl) || "";
+  // At night Desk collects what wakes this one and starts it in the morning.
+  const until = !bot.paused && bot.wakes?.hold === "night" && bot.wakes.untilMs
+    ? new Date(bot.wakes.untilMs).toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }) : "";
   return {
     id: bot.id,
     spec: specOf(bot),
@@ -167,6 +170,8 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
     webhook,
     webhookUrl,
     webhookOffline: webhook && !webhookUrl,
+    nightStatus: until && bot.wakes?.waiting ? tr("Czeka do rana, do {time}").replace("{time}", until) : "",
+    nightNote: until ? tr("Jest nocna cisza: wywołania czekają, a praca ruszy o {time}. „Uruchom” zaczyna od razu.").replace("{time}", until) : "",
     history,
   };
 }

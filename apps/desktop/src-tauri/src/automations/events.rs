@@ -2,7 +2,7 @@
 //! compares and hands over names and numbers (`wakes.rs` decides when the bot runs), and keeps on the disk what it has
 //! seen, so a restart loses nothing. It never blocks the UI or the schedules.
 use super::folder::{self, Folder};
-use super::wakes::{Happening, What};
+use super::wakes::{Happening, Hold, What};
 use super::{Automations, Bot, CommandOutput, Trigger, now_ms, resolve_executable, run_command_with_timeout, save_private, webhook};
 use glob::{MatchOptions, Pattern};
 use sha2::{Digest, Sha256};
@@ -174,6 +174,8 @@ impl Event {
 pub(super) struct Fired {
     pub matched: bool,
     pub refused: BTreeSet<String>,
+    /// The night holds it until then.
+    pub night_until: Option<i64>,
 }
 
 impl Automations {
@@ -188,6 +190,7 @@ impl Automations {
                 Ok(refused) => {
                     fired.matched = true;
                     fired.refused.extend(refused);
+                    fired.night_until = self.wake_view(&bot).filter(|v| v.hold == Hold::Night).and_then(|v| v.until_ms);
                 }
                 // Deleted just now.
                 Err(e) if e == "no such bot" => {}
@@ -482,6 +485,10 @@ mod tests {
     }
 
     fn engine(dir: &Path) -> (Arc<Automations>, mpsc::UnboundedReceiver<Run>) {
+        engine_with(dir, Arc::new(|| None))
+    }
+
+    fn engine_with(dir: &Path, night: wakes::Night) -> (Arc<Automations>, mpsc::UnboundedReceiver<Run>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut engine = Automations::new(
             dir,
@@ -494,7 +501,7 @@ mod tests {
         );
         engine.merge_ms = 0;
         let engine = Arc::new(engine);
-        wakes::start(&engine, Arc::new(|| None), report());
+        wakes::start(&engine, night, report());
         (engine, rx)
     }
 
@@ -817,7 +824,9 @@ mod tests {
         let occupied_port = occupied.local_addr().unwrap().port();
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().to_str().unwrap();
-        let (e, mut rx) = engine(tmp.path());
+        let night = Arc::new(std::sync::Mutex::new(None));
+        let clock = night.clone();
+        let (e, mut rx) = engine_with(tmp.path(), Arc::new(move || *clock.lock().unwrap()));
         let a = e
             .create(bot(
                 project,
@@ -878,9 +887,27 @@ mod tests {
             .unwrap();
         let mut reply = String::new();
         socket.read_to_string(&mut reply).await.unwrap();
-        assert!(reply.contains("202"));
+        assert!(reply.contains("202") && reply.ends_with("Content-Length: 0\r\n\r\n"), "{reply}");
         let run = result(&mut rx).await;
         assert_eq!(run.bot_id, a.id);
+
+        // At night the call is taken, waits, and the caller hears until when.
+        let morning = now_ms() + 3_600_000;
+        *night.lock().unwrap() = Some(morning);
+        *e.night.lock().unwrap() = Some(morning);
+        let port = url::Url::parse(&info.url).unwrap().port().unwrap();
+        let mut socket = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let call = format!("POST /fallback/run HTTP/1.1\r\nAuthorization: Bearer {}\r\n\r\n", info.secret);
+        socket.write_all(call.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).await.unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 202 ") && head.contains(&format!("Content-Length: {}", body.len())), "{reply}");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        let until = chrono::DateTime::parse_from_rfc3339(body["until"].as_str().unwrap()).unwrap();
+        assert_eq!((body["status"].as_str(), until.timestamp()), (Some("waiting"), morning / 1000));
+        assert!(body["message"].as_str().unwrap().contains(&until.format("%H:%M").to_string()));
+        assert_eq!((e.runs(&a.id).len(), e.wake_view(&a).unwrap().waiting), (1, 1));
         task.abort();
         let _ = task.await;
         drop(occupied);

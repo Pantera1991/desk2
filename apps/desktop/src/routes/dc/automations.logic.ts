@@ -195,7 +195,7 @@ export class Component extends DCLogic<Props, State> {
       const last = job.history[0];
       const historyError = this.props.runErrors?.[job.id] || "";
       const status = !job.supported ? this.tr("Nieobsługiwane") : live ? this.tr("W toku")
-        : last ? statusOf(last) : this.tr(!job.enabled ? "Wstrzymano" : job.spec.triggers.some((t) => t.kind === "schedule") ? "W kolejce"
+        : job.nightStatus ? job.nightStatus : last ? statusOf(last) : this.tr(!job.enabled ? "Wstrzymano" : job.spec.triggers.some((t) => t.kind === "schedule") ? "W kolejce"
           : isJob(job.spec) ? "Gotowa" : "Nasłuchuje");
       return {
         ...job, ...controls, live, ready: !live, status,
@@ -204,7 +204,7 @@ export class Component extends DCLogic<Props, State> {
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
         triggerInfo: job.webhookUrl || job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
         classes: live ? "live-border sweep" : "",
-        statusClass: live ? "badge--accent" : !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
+        statusClass: live ? "badge--accent" : job.nightStatus || !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
         dot: live ? "dot--accent live-dot" : !last || last.skipped ? "" : last.failed ? "dot--rose" : "dot--emerald",
         history: job.history.map((record) => ({
           ...record, status: statusOf(record), tone: record.skipped ? "muted" : record.failed ? "t-rose" : "t-emerald",
@@ -223,7 +223,7 @@ export class Component extends DCLogic<Props, State> {
         ...bot, ...controls,
         avatarState: mapAvatarState({ error: !controls.running && !!last?.failed, working: controls.running }),
         historyError, last: historyError ? this.tr("Nie udało się odczytać historii.") : bot.last,
-        status: this.tr(!bot.supported ? "Nieobsługiwane" : controls.running ? "W toku" : bot.enabled ? idle : "Wstrzymano"),
+        status: this.tr(!bot.supported ? "Nieobsługiwane" : controls.running ? "W toku" : bot.nightStatus ? bot.nightStatus : bot.enabled ? idle : "Wstrzymano"),
         classes: bot.enabled ? "live-border" : "",
         dot: bot.enabled ? "dot--emerald live-dot" : "",
         channels: bot.channels.map((name) => ({ name })),

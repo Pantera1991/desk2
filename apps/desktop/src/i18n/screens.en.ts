@@ -1785,6 +1785,8 @@ export const screensEn: Record<string, string> = {
   "Obudził się {times}": "Woke up {times}",
   "Jutro bot zajmie się tym w jednej pracy.": "Tomorrow the bot takes them in one run.",
   "Zbiera do rana": "Collects until the morning",
+  "Czeka do rana, do {time}": "Waits for the morning, until {time}",
+  "Jest nocna cisza: wywołania czekają, a praca ruszy o {time}. „Uruchom” zaczyna od razu.": "It is quiet at night: calls wait and the work starts at {time}. “Run” starts it now.",
   "W nocy bot śpi": "The bot sleeps at night",
   "Bot zajmie się tym o {time} w jednej pracy.": "The bot takes them at {time} in one run.",
   "Bot zajmie się tym rano w jednej pracy.": "The bot takes them in the morning in one run.",

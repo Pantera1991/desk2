@@ -68,6 +68,7 @@
                   <button class="btn-ghost btn-sm" disabled="{{job.busy}}" aria-expanded="{{job.open}}" onClick="{{job.toggleMemory}}">{{job.memoryLabel}}</button>
                 </div></div>
                 <p class="muted">{{job.prompt}}</p>
+                <sc-if value="{{job.nightNote}}" hint-placeholder-val="{{false}}"><p class="muted" role="status">{{job.nightNote}}</p></sc-if>
                 <sc-if value="{{job.webhook}}">
                   <div class="row wrap">
                     <sc-if value="{{job.webhookUrl}}"><span class="muted">Adres</span><code class="mono">{{job.webhookUrl}}</code></sc-if>
@@ -145,6 +146,7 @@
               <sc-if value="{{bot.webhookOffline}}">
                 <span class="caption muted">Webhook nie nasłuchuje.</span>
               </sc-if>
+              <sc-if value="{{bot.nightNote}}" hint-placeholder-val="{{false}}"><span class="caption muted" role="status">{{bot.nightNote}}</span></sc-if>
               <button class="btn-ghost btn-sm" onClick="{{bot.copyWebhook}}" title="Kopiuje adres i poufny token. Nie udostępniaj polecenia.">Kopiuj curl z tokenem webhooka</button>
             </sc-if>
             <div class="row wrap">
