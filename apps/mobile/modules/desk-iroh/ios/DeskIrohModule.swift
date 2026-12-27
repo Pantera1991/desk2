@@ -67,7 +67,7 @@ public class DeskIrohModule: Module {
       }
     }.runOnQueue(requestQueue)
 
-    AsyncFunction("startCallAudio") { (handle: Int, callId: String, speaker: Bool) -> Bool in
+    AsyncFunction("startCallAudio") { (handle: Int, callId: String, speaker: Bool, phoneEars: Bool) -> Bool in
       self.stopActiveAudio()
       let entry = self.registry.acquire(handle)
       guard let entry else { throw DeskIrohError("not connected") }
@@ -79,6 +79,7 @@ public class DeskIrohModule: Module {
       let engine = CallAudioEngine(
         stream: stream,
         speaker: speaker,
+        phoneEars: phoneEars,
         onEvent: { [weak self] json in self?.sendEvent("onCallAudioEvent", ["json": json]) },
         onLevel: { [weak self] level in self?.sendEvent("onCallAudioLevel", ["level": level]) }
       )

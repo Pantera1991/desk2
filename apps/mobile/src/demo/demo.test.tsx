@@ -171,6 +171,7 @@ describe('the demo', () => {
     get('MoreScreen').onOpen('settings');
     expect(get('SettingsScreen')).toMatchObject({ notices: false, noticesNote: 'Off in the demo', ntfy: null });
     no(() => get('SettingsScreen').onNotices());
+    no(() => get('SettingsScreen').onPhoneEars());
     no(() => get('SettingsScreen').onUpdate());
     get('SettingsScreen').onBack();
     get('MoreScreen').onOpen('computer');

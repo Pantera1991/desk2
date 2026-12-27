@@ -63,7 +63,7 @@ class DeskIrohModule : Module() {
     AsyncFunction("stopKeepAlive") {
       appContext.reactContext?.let { DeskKeepAliveService.stop(it) }
     }
-    AsyncFunction("startCallAudio") { handle: Int, callId: String, speaker: Boolean, promise: Promise ->
+    AsyncFunction("startCallAudio") { handle: Int, callId: String, speaker: Boolean, phoneEars: Boolean, promise: Promise ->
       io(promise, handle) {
         val context = appContext.reactContext ?: throw IllegalStateException("closed")
         activeAudio?.stop()
@@ -75,6 +75,7 @@ class DeskIrohModule : Module() {
           context = context,
           streamPtr = streamPtr,
           initialSpeaker = speaker,
+          phoneEars = phoneEars,
           onEvent = { json -> sendEvent("onCallAudioEvent", mapOf("json" to json)) },
           onLevel = { level -> sendEvent("onCallAudioLevel", mapOf("level" to level)) },
         )

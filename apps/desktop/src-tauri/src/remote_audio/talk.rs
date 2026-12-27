@@ -23,6 +23,9 @@ pub(super) struct Sentence {
     pub over_desk: Option<f32>,
     /// Set to `true` when call voice consent/choice changes mid-flight so stale audio is not sent to OpenAI.
     pub stt_cancel: Arc<AtomicBool>,
+    /// Phone-side speech recognition sentence id when `ears` tracked this sentence.
+    #[cfg(feature = "voice")]
+    pub heard: Option<u32>,
 }
 
 /// So many of the last texts are compared with what the phone sends back.
@@ -36,6 +39,8 @@ pub(super) struct Talk {
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     external_stt_disabled: Arc<AtomicBool>,
+    #[cfg(feature = "voice")]
+    ears: Arc<super::ears::Ears>,
     out: mpsc::Sender<OutFrame>,
     pub voice: Voice,
     work: Mutex<Work>,
@@ -119,6 +124,7 @@ impl Talk {
         stream_id: u64,
         stream_cancelled: Arc<AtomicBool>,
         external_stt_disabled: Arc<AtomicBool>,
+        #[cfg(feature = "voice")] ears: Arc<super::ears::Ears>,
         out: mpsc::Sender<OutFrame>,
     ) -> Arc<Self> {
         let voice = Voice::new(out.clone());
@@ -130,6 +136,8 @@ impl Talk {
             stream_id,
             stream_cancelled,
             external_stt_disabled,
+            #[cfg(feature = "voice")]
+            ears,
             out,
             voice,
             work: Mutex::default(),
@@ -242,11 +250,15 @@ impl Talk {
         }
         let heard = match codex_text {
             Some(text) => Ok(text),
-            None => self
-                .core
-                .bridge()
-                .call_audio_transcribe(sentence.audio)
-                .or_else(|why| other_script.ok_or(why)),
+            None => {
+                #[cfg(feature = "voice")]
+                let fallback = self.ears.words(sentence.heard, || {
+                    self.core.bridge().call_audio_transcribe(sentence.audio)
+                });
+                #[cfg(not(feature = "voice"))]
+                let fallback = self.core.bridge().call_audio_transcribe(sentence.audio);
+                fallback.or_else(|why| other_script.ok_or(why))
+            }
         };
         if !self.allowed() || stt_cancel.load(Ordering::Acquire) {
             return;

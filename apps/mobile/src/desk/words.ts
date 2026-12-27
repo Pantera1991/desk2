@@ -203,6 +203,10 @@ const pl = {
     copyOutput: 'Kopiuj wynik', output: 'Wynik', noOutput: 'Tego wyniku nie ma już na komputerze.', outputCut: 'Pokazujemy tylko koniec wyniku.',
   },
 
+  callWords: 'Rozmowa na żywo', callEars: 'Telefon rozpoznaje mowę w rozmowach', callEarsFailed: 'Nie udało się zapisać tego ustawienia.',
+  callWordsNote: (maker: string, on: boolean) => (on
+    ? `Telefon może wysyłać dźwięk do swojej usługi mowy, zwykle do ${maker}. Nie wysyła go, gdy ma pobrany język polski, a rozmowę prowadzi głos komputera. Gdy telefon sobie nie poradzi, słucha komputer.`
+    : `Słucha tylko komputer, a telefon nie wysyła dźwięku do ${maker}. Gdy komputer nie może słuchać, w rozmowie zostaje pisanie.`) + ' Zmiana działa od następnej rozmowy.',
   privacy: 'Prywatność', policy: 'Polityka prywatności', policyNote: 'Otwiera się w przeglądarce', policyFailed: 'Nie udało się otworzyć przeglądarki.',
   demo: {
     open: 'Zobacz przykład bez komputera', name: 'Przykład', made: 'zmyślone dane', exit: 'Zakończ',
@@ -442,6 +446,10 @@ const en: Words = {
     copyOutput: 'Copy output', output: 'Output', noOutput: 'This output is no longer on the computer.', outputCut: 'Only the end of the output is shown.',
   },
 
+  callWords: 'Live call', callEars: 'The phone recognizes speech in calls', callEarsFailed: 'This setting could not be saved.',
+  callWordsNote: (maker: string, on: boolean) => (on
+    ? `The phone may send the sound to its speech service, usually to ${maker}. It does not when Polish is downloaded on it and the call uses the voice of the computer. If the phone cannot manage, the computer listens.`
+    : `Only the computer listens, and the phone sends no sound to ${maker}. When the computer cannot listen, you can still type in the call.`) + ' A change works from the next call.',
   privacy: 'Privacy', policy: 'Privacy policy', policyNote: 'Opens in the browser', policyFailed: 'The browser could not be opened.',
   demo: {
     open: 'Try the demo without a computer', name: 'Demo', made: 'made-up data', exit: 'Exit',

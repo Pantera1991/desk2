@@ -180,6 +180,11 @@ impl Vad {
         self.segment.as_ref().map_or(0, |segment| segment.speech)
     }
 
+    /// How long the sentence is that is being said now, with the sound kept from before it.
+    pub fn sentence(&self) -> Option<usize> {
+        self.segment.as_ref().map(|segment| segment.audio.len())
+    }
+
     /// The sentence when its words seem to be over (`PAUSE_MS` of silence), once for every such pause.
     pub fn paused(&self) -> Option<&[f32]> {
         let segment = self.segment.as_ref()?;

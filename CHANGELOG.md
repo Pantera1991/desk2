@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Phone calls with continuous audio: the phone recognizes your words, which works much better in Polish than the model on the computer. The agent of the call still answers and the computer still speaks with Reverb-TTS. It needs a new app and a new Desk; with an older one of them calls work as before.
+  - The sound comes from the microphone that the call already uses, so there is no beep and the earpiece does not change. Desk still decides when a sentence ends and when you interrupt it.
+  - The iPhone and phones with Android 13 or later can do it. When the phone cannot, reports an error or does not answer within 2.5 seconds, the computer recognizes the same sentence. A sentence never reaches the agent twice. After two failures in a row the computer listens until the end of the call.
+  - The sound stays on the phone when it has Polish for recognition without a network. Otherwise the phone sends it to its speech service, usually Google or Apple. The settings of the app say so.
+  - "The phone recognizes speech in calls" in the settings switches it off, from the next call on. Then only the computer listens and the phone sends no sound to Google or Apple. When the computer cannot listen, the call goes on in writing.
 - Phone calls with continuous audio: you can add something while Desk recognizes, thinks or works, and it changes the work that goes on. Before, those words were lost. Several additions keep their order, none is sent twice, and you hear one answer to everything. It needs only a new Desk on the computer, not a new app.
   - Claude takes the words into its running work, in a call with Desk, with a bot and with a session in a terminal. In calls with Desk and with bots another agent is interrupted and asked again with both together, but only while it has not used a tool. After that, and in a terminal with another agent, the words go out right after its work ends.
   - A cough or a knock no longer ends an answer. Desk goes quiet, and when there were no words it goes on from where it stopped. Real words interrupt it as before.

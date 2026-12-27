@@ -193,7 +193,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
       case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={data.usage} banner={null} message={null} onBack={back} />;
       case 'settings': return (
         <SettingsScreen
-          w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setThemes(true)} notices={false} noticesNote={w.demo.noNotices} onNotices={notHere} ntfy={null} computer={data.computer.name} onRemote={notHere}
+          w={w} locale={locale} onLocale={setLocale} look={look} onTheme={() => setThemes(true)} notices={false} noticesNote={w.demo.noNotices} onNotices={notHere} phoneEars onPhoneEars={notHere} ntfy={null} computer={data.computer.name} onRemote={notHere}
           onUpdate={notHere} onPolicy={() => { void Linking.openURL(policyUrl(locale)).catch(() => say(w.policyFailed)); }} onBack={back}
         />
       );

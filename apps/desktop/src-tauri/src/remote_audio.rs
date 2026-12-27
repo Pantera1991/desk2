@@ -9,6 +9,8 @@
 
 #[cfg_attr(not(feature = "voice"), allow(dead_code))]
 mod cut_in;
+#[cfg(feature = "voice")]
+mod ears;
 mod speech;
 mod talk;
 #[cfg(all(test, feature = "voice"))]
@@ -45,6 +47,8 @@ pub const TAG_AUDIO_UP: u8 = 0x01;
 pub const TAG_BARGE_IN: u8 = 0x02;
 pub const TAG_MUTE: u8 = 0x03;
 pub const TAG_PING: u8 = 0x04;
+/// What the speech recognition of the phone says about a sentence, see `ears`.
+pub const TAG_WORDS: u8 = 0x05;
 
 // Server -> Client frame tags
 pub const TAG_AUDIO_DOWN: u8 = 0x11;
@@ -243,6 +247,12 @@ pub fn validate_inbound_frame(raw: &[u8]) -> Result<(u8, &[u8]), &'static str> {
                 return Err("invalid ping payload");
             }
         }
+        #[cfg(feature = "voice")]
+        TAG_WORDS => {
+            if !ears::valid(payload) {
+                return Err("invalid words payload");
+            }
+        }
         _ => return Err("unknown audio frame tag"),
     }
     Ok((tag, payload))
@@ -426,22 +436,6 @@ pub async fn serve_stream<R, W>(
     }
 
     let (out_tx, mut out_rx) = mpsc::channel::<OutFrame>(256);
-    let talk = talk::Talk::new(
-        core.clone(),
-        peer.clone(),
-        call_id.clone(),
-        epoch,
-        stream_id,
-        stream_cancelled.clone(),
-        external_stt_disabled.clone(),
-        out_tx.clone(),
-    );
-    #[cfg(feature = "voice")]
-    let sentences = talk.listen();
-    let mut stt_cancel = Arc::new(AtomicBool::new(false));
-    let mut policy_rx = core.bridge().call_voice_changed_rx();
-    let started_at = Instant::now();
-
     let opening = match (fallback_notice, greeting.filter(|g| !g.trim().is_empty())) {
         (Some(notice), Some(greet)) => {
             send_event(&out_tx, json!({ "kind": "reply", "text": notice, "final": true }));
@@ -454,13 +448,36 @@ pub async fn serve_stream<R, W>(
         (None, Some(greet)) => Some(greet),
         (None, None) => None,
     };
+    if opening.is_none() {
+        send_event(&out_tx, json!({ "kind": "listening" }));
+    }
+
+    #[cfg(feature = "voice")]
+    let codex_stt_active = !external_stt_disabled.load(Ordering::Acquire);
+    #[cfg(feature = "voice")]
+    let ears = Arc::new(ears::Ears::new(out_tx.clone(), codex_stt_active));
+    let talk = talk::Talk::new(
+        core.clone(),
+        peer.clone(),
+        call_id.clone(),
+        epoch,
+        stream_id,
+        stream_cancelled.clone(),
+        external_stt_disabled.clone(),
+        #[cfg(feature = "voice")]
+        ears.clone(),
+        out_tx.clone(),
+    );
+    #[cfg(feature = "voice")]
+    let sentences = talk.listen();
+    let mut stt_cancel = Arc::new(AtomicBool::new(false));
+    let mut policy_rx = core.bridge().call_voice_changed_rx();
+    let started_at = Instant::now();
 
     // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
     if let Some(greet) = opening {
         let talk = talk.clone();
         tokio::task::spawn_blocking(move || talk.greet(&greet));
-    } else {
-        send_event(&out_tx, json!({ "kind": "listening" }));
     }
 
     let mut limiter = RateLimiter::new();
@@ -497,6 +514,7 @@ pub async fn serve_stream<R, W>(
                 #[cfg(feature = "voice")]
                 {
                     ear.pause();
+                    ears.forget();
                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                     over_desk = None;
                     talk.voice.hear(false);
@@ -574,14 +592,19 @@ pub async fn serve_stream<R, W>(
                                 {
                                     ear.pause();
                                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+                                    ears.forget();
                                     talk.voice.hear(false);
                                 }
                             }
                         }
+                        #[cfg(feature = "voice")]
+                        TAG_WORDS => ears.told(payload),
                         TAG_AUDIO_UP => {
                             if muted {
                                 continue;
                             }
+                            #[cfg(feature = "voice")]
+                            let frame_seq = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
                             let Ok(samples) = decode_adpcm_f32(&payload[4..]) else {
                                 break 'outer;
                             };
@@ -600,21 +623,32 @@ pub async fn serve_stream<R, W>(
                                         // A noise that lasted too long for Desk to wait: it listens for a new one.
                                         vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                                         ear.stays();
+                                        ears.forget();
                                         talk.voice.hear(false);
                                     } else if let Some(found) = found {
                                         eprintln!("call: someone talks while Desk does ({found})");
-                                        vad.begin(ear.take(), cut_in::LOUD);
+                                        let kept = ear.take();
+                                        ears.gap(kept.len());
+                                        vad.begin(kept, cut_in::LOUD);
+                                        let _ = ears.follow(vad.sentence(), false, pcm_accum.len(), frame_seq);
                                         over_desk = Some(found.alike);
                                         // Quiet at once. Whether the answer ends here, its words decide.
                                         talk.voice.hear(true);
+                                    } else {
+                                        ears.gap(0);
                                     }
                                     continue;
                                 }
                                 ear.quiet(&block);
-                                for block in ear.rest() {
-                                    let _ = vad.push(block);
+                                let rest = ear.rest();
+                                if !rest.is_empty() {
+                                    ears.gap(rest.len());
+                                    for block in rest {
+                                        let _ = vad.push(block);
+                                    }
                                 }
                                 let (_lvl, finished) = vad.push(block);
+                                let heard = ears.follow(vad.sentence(), finished.is_some(), pcm_accum.len(), frame_seq);
                                 if let Some(audio) = finished {
                                     talk.voice.recognizing();
                                     if sentences
@@ -622,6 +656,7 @@ pub async fn serve_stream<R, W>(
                                             audio,
                                             over_desk,
                                             stt_cancel: stt_cancel.clone(),
+                                            heard,
                                         })
                                         .is_err()
                                     {

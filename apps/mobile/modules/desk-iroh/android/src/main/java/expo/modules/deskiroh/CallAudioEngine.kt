@@ -32,6 +32,8 @@ internal class CallAudioEngine(
   private val context: Context,
   private val streamPtr: Long,
   initialSpeaker: Boolean,
+  /** False: the person switched it off, so Desk gets no offer and the computer listens. */
+  phoneEars: Boolean,
   private val onEvent: (String) -> Unit,
   private val onLevel: (Double) -> Unit,
 ) {
@@ -160,6 +162,7 @@ internal class CallAudioEngine(
   @Volatile private var audioFocusRequest: Any? = null
   @Volatile private var highRttCount = 0
   private val closed = AtomicBoolean(false)
+  private val ears = if (phoneEars) PhoneEars(context) { sendFrame(PhoneEars.TAG_WORDS, it) } else null
 
   private var captureThread: Thread? = null
   private var recvThread: Thread? = null
@@ -189,6 +192,7 @@ internal class CallAudioEngine(
     sendFrame(TAG_MUTE, byteArrayOf(if (on) 1 else 0))
     if (on) {
       closeRecorder()
+      ears?.muted()
       onLevel(0.0)
     } else {
       openRecorder()
@@ -205,6 +209,7 @@ internal class CallAudioEngine(
   fun stop() {
     if (!running.getAndSet(false)) return
     closeStreamOnce()
+    ears?.close()
     closeRecorder()
     closeTrack()
     applyRoute(false, false)
@@ -358,6 +363,7 @@ internal class CallAudioEngine(
         val rms = sqrt(sumSq / read)
         onLevel(min(1.0, rms / 0.08))
       }
+      ears?.hear(seq, pcm, read)
       val adpcm = encodeAdpcm(pcm, read, step)
       val payload = ByteArray(4 + adpcm.size)
       ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).putInt(seq++)
@@ -405,6 +411,7 @@ internal class CallAudioEngine(
           val jsonStr = String(frame, 1, frame.size - 1, Charsets.UTF_8)
           try {
             val obj = JSONObject(jsonStr)
+            if (ears?.takes(obj) == true) continue
             if (obj.optString("kind") == "barge_in") {
               activeGen.incrementAndGet()
               flushTrack()
