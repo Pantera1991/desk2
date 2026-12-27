@@ -528,7 +528,9 @@ pub(crate) fn format_login_command(
             if args.is_empty() { exe } else { format!("{exe} {args}") }
         }
         None => {
-            if args.is_empty() { prog.to_string() } else { format!("{prog} {args}") }
+            // Run right after the install, when the program is there.
+            let prog = if shell == LoginShell::PowerShell { crate::agents::fresh_in_powershell(prog) } else { prog.to_string() };
+            if args.is_empty() { prog } else { format!("{prog} {args}") }
         }
     };
     if account.builtin || var.is_none() {
@@ -1617,6 +1619,12 @@ mod tests {
             format_login_command(&builtin, LoginShell::Posix, mac_bin),
             "'/Users/tester/.local/bin/claude' auth login"
         );
+        // Not installed yet: it runs right after the install, where `codex` alone would be the blocked codex.ps1 (W-20).
+        let codex = Account { id: "codex-default".into(), agent: "codex".into(), ..builtin.clone() };
+        assert_eq!(format_login_command(&codex, LoginShell::PowerShell, |_| None), "codex.cmd login");
+        assert_eq!(format_login_command(&codex, LoginShell::Cmd, |_| None), "codex login");
+        assert_eq!(format_login_command(&codex, LoginShell::Posix, |_| None), "codex login");
+        assert_eq!(format_login_command(&builtin, LoginShell::PowerShell, |_| None), "claude auth login");
         let mac_custom = Account { dir: "/Users/tester/desk/claude-work".into(), ..custom.clone() };
         assert_eq!(
             format_login_command(&mac_custom, LoginShell::Posix, mac_bin),
