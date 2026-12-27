@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Core backend for automatic frontend screen checking (`src/front/` + `front-check` crate):
+  - Path-dependency integration of `front-check` across macOS, Linux, and Windows, with an explicit plain-language warning before first run on systems without an OS process sandbox (`sandbox-exec` or `bwrap`).
+  - Cached non-spawning frontend detection, owner-only consent with SHA-256 tamper detection on the start command, `package.json` scripts, and server configs (expiring consent on edits), plus Safety brake enforcement on start commands.
+  - Private `0700`/`0600` storage in Desk's support directory (same-volume APFS copy placement via `worktree_disk`, strict screenshot name traversal validation, 2 GB LRU disk budget, 5 GB minimum free space guard for mapping, and automatic map inheritance & cleanup across git worktrees).
+  - Crash- and `SIGKILL`-safe child-process cleanup (`process_guard` + pipe-EOF watchdog + startup orphan sweep), Smooth work heavy-slot queuing (`Guard::try_take_desk_test`, one run per computer), and ordered ~200 ms `front://event` batches with monotonic sequence numbers.
+  - Post-turn incremental checks for both chat and terminal sessions (cancelling active runs on new turns), optional auto-fix before "gotowe" (max 2 rounds per human turn, skipped when AI limits are exhausted), sanitized untrusted-data blocks in agent prompts, one-time synthetic mock preparation, read-only + consent-gated MCP tools (`front_problems`, `front_check_changed`), and phone remote endpoints (`FrontState`, `FrontShot`, `FrontFix`, `FrontKeep`).
 - Inline graphic cards (`desk-karta`) in chat replies on desktop and mobile, sharing schema, strict validation, limits, and deterministic math in `packages/protocol/src/chatCards/` (reusing `liveBoard` plurals and number formatting).
   - Seven card kinds matching the approved mockup: decisions (`sprawy`), work status (`prace`), line chart (`wykres`), timeline (`os`), before/after comparison (`porownanie`), diagram (`schemat`), and line drawing (`rysunek`).
   - Five states: ready, streaming (delayed ~300 ms skeleton to prevent flicker), empty, invalid data (safe plain-text fallback), and older/stale (read-only).

@@ -3426,6 +3426,32 @@ impl mcp::McpHost for DesktopMcpHost {
         review::pr_checks(Path::new(project_path), pr).map_err(|e| e.to_string())
     }
 
+    fn front_problems(
+        &self,
+        project_path: &str,
+        dir: Option<&str>,
+        problem_id: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let Some(front) = self.app.try_state::<front::AppFront>() else {
+            return Ok(serde_json::json!({ "detected": false, "problems": [] }));
+        };
+        front
+            .0
+            .mcp_problems(Path::new(project_path), dir, problem_id)
+    }
+
+    fn front_check_changed(
+        &self,
+        project_path: &str,
+        dir: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let front = self
+            .app
+            .try_state::<front::AppFront>()
+            .ok_or("Front check engine is unavailable")?;
+        front.0.mcp_run_changed(Path::new(project_path), dir)
+    }
+
     fn is_locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
     }

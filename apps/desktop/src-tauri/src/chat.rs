@@ -2082,6 +2082,9 @@ fn open_chat<R: tauri::Runtime>(
             {
                 let _ = crate::conversations::history::remember(support, id, &chat_id);
             }
+            if matches!(event, ChatEvent::TurnStart) {
+                crate::front::on_chat_turn_start(&app, &chat_id);
+            }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2094,6 +2097,7 @@ fn open_chat<R: tauri::Runtime>(
             if let Some(interrupted) = ended {
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
+                crate::front::on_chat_turn_end(&app, &chat_id, interrupted, errored);
             }
         })?;
     chats.on_session(&key, named)
@@ -2286,6 +2290,7 @@ fn send_message<R: tauri::Runtime>(
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
+    crate::front::on_human_chat_message(handle, chat_id);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
     Chat::send(&shared, text, attachments)
@@ -2304,6 +2309,7 @@ pub fn chat_steer(
     unlocked(&lock)?;
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
+    crate::front::on_human_chat_message(&handle, &chat_id);
     Chat::steer(&shared, id, text, attachments)
 }
 

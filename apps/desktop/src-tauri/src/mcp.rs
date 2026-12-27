@@ -105,6 +105,8 @@ pub const READ_TOOLS: &[&str] = &[
     "desk_state",
     "focus_session",
     "open_screen",
+    "front_problems",
+    "front_check_changed",
 ];
 /// Desk's screens, as src/lib/nav.ts names them.
 const SCREENS: &[&str] = &[
@@ -546,6 +548,19 @@ pub trait McpHost: Send + Sync + 'static {
     }
     fn account_limits(&self, agents: &[String]) -> Vec<AccountUsage>;
     fn ci_status(&self, project_path: &str, pr: Option<u64>) -> Result<Vec<PrCheck>, String>;
+    fn front_problems(
+        &self,
+        project_path: &str,
+        dir: Option<&str>,
+        problem_id: Option<&str>,
+    ) -> Result<Value, String> {
+        let _ = (project_path, dir, problem_id);
+        Ok(json!({ "detected": false, "problems": [] }))
+    }
+    fn front_check_changed(&self, project_path: &str, dir: Option<&str>) -> Result<Value, String> {
+        let _ = (project_path, dir);
+        Err("front_check_changed is not available".into())
+    }
     fn is_locked(&self) -> bool;
     fn is_known_project(&self, project_path: &str) -> bool;
     /// Returns whether `agent` is installed and safe to launch without running an installer.
@@ -1616,6 +1631,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
     list.extend(dot_tools());
     list.extend(conversation_tools());
     list.extend(delegation_tools());
+    list.extend(front_tools());
     if include_chat {
         list.push(crate::browser_tool::tool_definition());
     } else {
@@ -1623,6 +1639,34 @@ pub fn tool_definitions(include_chat: bool) -> Value {
     }
     list.push(crate::computer::tool_definition());
     tools
+}
+
+fn front_tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "front_problems",
+            "description": "List UI screen problems for this session's folder, or inspect one problem with its cropped screenshot (read-only, own folder only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "problemId": { "type": "string", "maxLength": 200, "description": "Optional problem ID to inspect with a cropped screenshot." },
+                    "dir": { "type": "string", "maxLength": 200, "description": "Optional front subfolder inside this project." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "front_check_changed",
+            "description": "Run a fast incremental frontend check (changed views) for this session's folder, only if the owner has already allowed this project.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dir": { "type": "string", "maxLength": 200, "description": "Optional front subfolder inside this project." }
+                },
+                "additionalProperties": false
+            }
+        }),
+    ]
 }
 
 fn dot_tools() -> Vec<Value> {
@@ -3250,6 +3294,29 @@ impl McpEngine {
                 self.host.open_screen(screen)?;
                 Ok(json!({ "opened": true, "screen": screen }))
             }
+            "front_problems" => {
+                if session.project_path.trim().is_empty() {
+                    return Err("This session has no project folder.".into());
+                }
+                let obj = args.as_object().ok_or("Arguments must be an object")?;
+                reject_unknown_keys(obj, &["problemId", "dir"])?;
+                let problem_id = obj.get("problemId").and_then(Value::as_str);
+                let dir = obj.get("dir").and_then(Value::as_str);
+                self.host
+                    .front_problems(&session.project_path, dir, problem_id)
+            }
+            "front_check_changed" => {
+                if self.host.is_locked() {
+                    return Err("Desk is locked; action aborted.".into());
+                }
+                if session.project_path.trim().is_empty() {
+                    return Err("This session has no project folder.".into());
+                }
+                let obj = args.as_object().ok_or("Arguments must be an object")?;
+                reject_unknown_keys(obj, &["dir"])?;
+                let dir = obj.get("dir").and_then(Value::as_str);
+                self.host.front_check_changed(&session.project_path, dir)
+            }
             _ => Err(format!("unknown read tool: {tool}")),
         }
     }
@@ -4755,7 +4822,11 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
             let browser = tool == crate::browser_tool::NAME;
-            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL || tool == crate::artifacts::tools::READ;
+            let pictures = browser
+                || tool == "computer_control"
+                || tool == LOOK_TOOL
+                || tool == crate::artifacts::tools::READ
+                || tool == "front_problems";
             let left = Arc::new(AtomicBool::new(false));
             let caller = left.clone();
             let mut call = tokio::task::spawn_blocking(move || {
@@ -8013,6 +8084,57 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn front_mcp_tools_are_listed_scoped_to_own_folder_and_never_grant_consent() {
+        let defs = tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names.contains(&"front_problems"), "front_problems must be listed");
+        assert!(
+            names.contains(&"front_check_changed"),
+            "front_check_changed must be listed"
+        );
+        assert!(
+            !names.contains(&"front_allow"),
+            "agents must NEVER have a tool to grant front consent"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _ = engine.bind_loopback().unwrap();
+        let (session, _lease) = chat_session(&engine, &home, "s-front", crate::chat::Permission::Ask);
+
+        // Read-only listing works without approval for own folder.
+        let res = engine
+            .call_tool_blocking(&session, "front_problems", &json!({}))
+            .unwrap();
+        assert_eq!(res["detected"], false);
+        assert!(host.approvals.lock().unwrap().is_empty());
+
+        // Passing an arbitrary `path` or `projectPath` is strictly rejected (own folder only).
+        assert!(
+            engine
+                .call_tool_blocking(&session, "front_problems", &json!({ "projectPath": "/etc" }))
+                .is_err()
+        );
+        assert!(
+            engine
+                .call_tool_blocking(&session, "front_check_changed", &json!({ "path": "/etc" }))
+                .is_err()
+        );
+
+        // Locked Desk blocks `front_check_changed`.
+        host.locked.store(true, Ordering::SeqCst);
+        let err = engine
+            .call_tool_blocking(&session, "front_check_changed", &json!({}))
+            .unwrap_err();
+        assert!(err.contains("locked"), "{err}");
     }
 }
 
