@@ -352,6 +352,34 @@ describe("the rest of Start", () => {
     await click("Nowy projekt");
     expect(onNewProject).toHaveBeenCalled();
   });
+  it("keeps First steps visible while onboarding is unfinished even when projects or sessions exist (M-5)", async () => {
+    set(noticeFixture("#/?notices=none"));
+    const withProjectAndSession = data({
+      sessions: [{ slug: "s1", path: "/p", agent: "shell", instance: 0 }],
+    });
+    await show({
+      snapshot: withProjectAndSession,
+      steps: [
+        { id: "owner", done: true },
+        { id: "agents", done: false },
+        { id: "theme", done: false },
+      ],
+    });
+    expect(host.querySelector('[aria-label="Pierwsze kroki"]')).not.toBeNull();
+    expect(host.textContent).toContain("Pierwsze kroki: 1 z 3");
+
+    // Once onboarding is complete, Start shows discovered projects instead of an empty main column.
+    await show({
+      snapshot: withProjectAndSession,
+      steps: [
+        { id: "owner", done: true },
+        { id: "agents", done: true },
+        { id: "theme", done: true },
+      ],
+    });
+    expect(host.querySelector('[aria-label="Pierwsze kroki"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Projekty"]')?.textContent).toContain("sklep");
+  });
   it("says in place what could not be read, and tries again", async () => {
     set(noticeFixture("#/?notices=none"));
     const refresh = vi.fn();
