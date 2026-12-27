@@ -2911,6 +2911,9 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         disabled.enabled = false;
         guardian.0.apply_settings(disabled);
     }
+    if let Some(proof) = handle.try_state::<proof::AppProof>() {
+        proof.0.set_mode(proof::ProofMode::parse(&normalized.proof_mode));
+    }
     if let Some(guard) = handle.try_state::<thermal::Guard>() {
         guard.configure(
             thermal::Mode::parse(&normalized.thermal_mode),
@@ -4802,7 +4805,7 @@ pub fn run() {
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             pictures::host::setup(app.handle(), &support);
-            proof::setup(app.handle(), &support);
+            proof::setup(app.handle(), &support, &saved.proof_mode);
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();

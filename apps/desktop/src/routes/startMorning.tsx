@@ -239,13 +239,16 @@ function Field({ title, says, children }: { title: ReactNode; says?: string; chi
 /** Nothing waits: the newest result, large. */
 function Result({ n, m, onChat }: { n: Result; m: Morning; onChat: () => void }) {
   const tr = useTr();
+  const { view: proofView } = useProof(n.project || null);
   const place = placeText(n, tr);
   const who = n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place;
+  const proofLine = proofView ? proofSummaryText(proofView, tr) : "";
   return (
     <section className="st-hero" aria-label={nameOf(n, tr)}>
       <div className="st-who">
         <span className="st-big"><Face n={n} size={40} /></span>
-        <div className="st-grow"><h2>{nameOf(n, tr)}</h2><span className="st-dim">{[who, fill(tr("skończone o {time}"), { time: at(n.at) })].filter(Boolean).join(", ")}</span></div>
+        <div className="st-grow"><h2>{nameOf(n, tr)}</h2><span className="st-dim">{[who, proofLine, fill(tr("skończone o {time}"), { time: at(n.at) })].filter(Boolean).join(", ")}</span></div>
+        {proofView && <span className="st-state"><Mark is={proofMark(proofView.overall)} /></span>}
       </div>
       <p className="st-ask">{n.text}</p>
       <div className="st-acts">

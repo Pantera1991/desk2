@@ -1296,3 +1296,96 @@ fn scripts_named_by_a_variable_run() {
     ]);
     refuses(&[r#"bash "$HOW" 'echo ok'"#, r#"bash -c "$WHAT""#, r#"bash -$X 'echo ok'"#]);
 }
+
+#[test]
+fn workspace_recursive_and_filtered_scripts_pass_and_catch_member_dangers() {
+    let (_dir, place) = test_place();
+    let web = place.root.join("apps/web");
+    let api = place.root.join("packages/api");
+    std::fs::create_dir_all(&web).unwrap();
+    std::fs::create_dir_all(&api).unwrap();
+    std::fs::create_dir_all(place.root.join("scripts")).unwrap();
+    std::fs::write(place.root.join("scripts/check.mjs"), "console.log('ok');\n").unwrap();
+    std::fs::write(
+        place.root.join("package.json"),
+        r#"{
+            "name": "acme-workspace",
+            "version": "1.0.0",
+            "scripts": {
+                "typecheck": "pnpm -r typecheck",
+                "test": "pnpm -r test",
+                "build:web": "pnpm --filter @acme/web build",
+                "check": "node scripts/check.mjs",
+                "check:all": "pnpm typecheck && pnpm test && pnpm build:web",
+                "loop": "pnpm loop"
+            }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        web.join("package.json"),
+        r#"{
+            "name": "@acme/web",
+            "version": "1.2.0",
+            "scripts": {
+                "typecheck": "tsc --noEmit",
+                "test": "vitest run",
+                "build": "tsc --noEmit && vite build",
+                "ship": "npm publish",
+                "wipe": "rm -rf ~/Documents"
+            }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        api.join("package.json"),
+        r#"{
+            "name": "@acme/api",
+            "version": "1.2.0",
+            "scripts": {
+                "typecheck": "tsc --noEmit",
+                "test": "vitest run"
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let of = |c: &str| super::command(c, Dialect::Posix, &place);
+    for safe in [
+        "pnpm check",
+        "pnpm check --full",
+        "pnpm typecheck",
+        "pnpm test",
+        "pnpm build:web",
+        "pnpm check:all",
+        "pnpm -r typecheck",
+        "pnpm --recursive test",
+        "npm --workspaces run test",
+        "yarn workspaces run test",
+        "yarn workspace @acme/web build",
+    ] {
+        assert_eq!(of(safe), None, "{safe} must not trigger a false brake block");
+    }
+
+    // Direct self-recursion without workspace delegation still terminates with a refusal.
+    assert!(matches!(of("pnpm loop"), Some(Stop::Refuse(_))));
+
+    // Dangerous commands inside workspace members are still caught through -r, --filter, -w, and yarn workspace.
+    for publish in [
+        "pnpm --filter @acme/web ship",
+        "pnpm -F apps/web ship",
+        "pnpm -r ship",
+        "npm -w @acme/web run ship",
+        "npm --workspaces run ship",
+        "yarn workspace @acme/web ship",
+        "yarn workspace @acme/web npm publish",
+    ] {
+        let Some(Stop::Ask(hits)) = of(publish) else {
+            panic!("expected publish ask for {publish}, got {:?}", of(publish));
+        };
+        assert_eq!(hits[0].kind, Kind::Publish, "{publish}");
+    }
+    for danger in ["pnpm --filter @acme/web wipe", "pnpm -r wipe", "npm --workspaces run wipe"] {
+        assert!(matches!(of(danger), Some(Stop::Refuse(_))), "{danger}");
+    }
+}

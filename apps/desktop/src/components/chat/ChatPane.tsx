@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { configureChat } from "@/lib/botThread";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -43,8 +43,6 @@ import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 const artifactCard = (id: string) => createElement(ArtifactCard, { id });
-const proofCard = (cwd: string, baseRef?: string | null) =>
-  createElement(ProofCard, { cwd, baseRef, inChat: true, showHeader: true, autoRun: true });
 const frontAutoFix = (cwd: string) =>
   createElement(FrontAutoFixSummary, { cwd });
 
@@ -181,6 +179,19 @@ export function ChatPane({
   const persistentBar = useMemo(
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
+  );
+  const proofMode = layout?.proofMode ?? "auto";
+  const proofCard = useCallback(
+    (cardCwd: string, baseRef?: string | null) =>
+      createElement(ProofCard, {
+        cwd: cardCwd,
+        baseRef,
+        inChat: true,
+        showHeader: true,
+        autoRun: false,
+        proofMode,
+      }),
+    [proofMode],
   );
   const branch = info[0]?.branch ?? null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
@@ -458,7 +469,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

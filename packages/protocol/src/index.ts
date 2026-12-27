@@ -253,6 +253,8 @@ export interface Layout {
   agentPerms?: Record<string, "ask" | "edits" | "auto" | "yolo">;
   /** Agent CLI update behavior: "off" | "remind" | "auto". */
   agentCliUpdates?: "off" | "remind" | "auto";
+  /** Automatic code verification after agent work: "auto" (default) | "ask" | "manual". */
+  proofMode?: ProofMode;
   /** Show a 5-minute prompt cache countdown in the sidebar when Claude goes idle. */
   promptCacheTimer?: boolean;
   /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
@@ -501,9 +503,17 @@ export interface EveningMorning {
 
 export const PROOF_CHANGED_EVENT = "proof://changed";
 
+export type ProofMode = "auto" | "ask" | "manual";
 export type ProofCheckStatus = "passed" | "failed" | "notRun" | "aborted" | "queued" | "running";
 export type ProofNotRunReason = "noChecks" | "needsConfirmation" | "scriptChanged" | "brakeBlocked" | "missingDir";
-export type ProofOverall = "passed" | "failed" | "running" | "aborted" | "stale" | "notRun";
+export type ProofOverall =
+  | "passed"
+  | "passedWithWarning"
+  | "failed"
+  | "running"
+  | "aborted"
+  | "stale"
+  | "notRun";
 
 export interface ProofCodeState {
   head: string | null;
@@ -544,6 +554,7 @@ export interface ProofCheckRun {
   notRunReason?: ProofNotRunReason;
   waitingReason?: string;
   scriptChange?: ProofScriptChange;
+  coveredBy?: string;
   finishedAtMs: number | null;
 }
 
@@ -576,6 +587,7 @@ export interface ProofView {
   codeState: ProofCodeState;
   discovered: ProofDiscoveredCheck[];
   confirmed: ProofConfirmedCheck[];
+  proposed?: ProofDiscoveredCheck[];
   needsConfirmation: boolean;
   scriptChanges: Record<string, ProofScriptChange>;
   run: ProofRun | null;

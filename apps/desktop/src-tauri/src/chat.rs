@@ -2107,6 +2107,9 @@ fn open_chat<R: tauri::Runtime>(
     };
     let chats = handle.state::<Chats>();
     let key = chat_id.clone();
+    let proof_cwd = (!config.cwd.as_os_str().is_empty()
+        && !support.as_ref().is_some_and(|s| crate::temp_chat::is_temp(s, &chat_id)))
+    .then(|| config.cwd.clone());
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if let Some(limits) = &limits {
@@ -2119,6 +2122,7 @@ fn open_chat<R: tauri::Runtime>(
             }
             if matches!(event, ChatEvent::TurnStart) {
                 crate::front::on_chat_turn_start(&app, &chat_id);
+                crate::proof::on_chat_turn_start(&app, &chat_id, proof_cwd.as_deref());
             }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
@@ -2133,6 +2137,7 @@ fn open_chat<R: tauri::Runtime>(
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
                 crate::front::on_chat_turn_end(&app, &chat_id, interrupted, errored);
+                crate::proof::on_chat_turn_end(&app, &chat_id, proof_cwd.as_deref(), interrupted, errored);
             }
         })?;
     chats.on_session(&key, named)

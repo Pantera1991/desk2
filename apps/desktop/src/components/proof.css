@@ -51,6 +51,11 @@
   background: var(--elevated-2);
   color: var(--emerald);
 }
+.dw-z[data-stan="uwaga"] {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--amber);
+  box-shadow: inset 0 0 0 1.5px var(--amber);
+}
 .dw-z[data-stan="brak"],
 .dw-z[data-stan="nieaktualny"],
 .dw-z[data-stan="przerwane"] {
@@ -136,6 +141,9 @@
 }
 .dw .is-tak .dw-item-row svg {
   color: var(--emerald);
+}
+.dw .is-tak .dw-item-row svg.dw-icon-warn {
+  color: var(--amber);
 }
 .dw .is-blad .dw-item-row svg {
   color: var(--rose);
@@ -224,6 +232,15 @@
   line-height: 16px;
   color: var(--fg-muted);
   cursor: pointer;
+}
+.dw-brake-note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--amber) 10%, var(--elevated-2));
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 4px 0 0;
 }
 .dw-err {
   font-size: 12px;
