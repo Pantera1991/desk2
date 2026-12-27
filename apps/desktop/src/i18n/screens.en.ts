@@ -506,6 +506,7 @@ export const screensEn: Record<string, string> = {
   "Klucz zostanie zapisany wyłącznie w pęku kluczy macOS i przekazany wybranej sesji.": "The key is saved only in the macOS keychain and passed to the chosen session.",
   "Model Grok": "Grok model",
   "Zaloguj": "Sign in",
+  "Zainstaluj i zaloguj": "Install and sign in",
   "brak odczytu": "no reading",
   "Konto nie jest zalogowane.": "The account is not signed in.",
   "Logowanie wygasło, Desk nie odczyta limitu.": "The sign-in has expired, so Desk cannot read the limit.",

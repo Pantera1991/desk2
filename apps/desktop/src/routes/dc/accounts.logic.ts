@@ -153,13 +153,19 @@ export class Component extends DCLogic {
         hasForecast: false, forecastText: '', forecastClass: '', hasBudget: false, budgetText: '',
       }];
       const note = [why(a), readNote(a)].filter(Boolean).join(' ');
+      const needsInstall = !a.apiProvider && a.cliInstalled === false;
+      const canLogin = Boolean(a.loginCommand || (needsInstall && a.installable));
       return {
         ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
-        windows, note, hasNote: !!note, canLogin: !!a.loginCommand,
+        windows, note, hasNote: !!note, canLogin,
+        loginLabel: needsInstall ? this.tr('Zainstaluj i zaloguj') : this.tr('Zaloguj'),
         login: async () => {
-          try { await actions.login(a.loginCommand); }
+          try {
+            if (actions.loginAccount) await actions.loginAccount(a);
+            else await actions.login(a.loginCommand);
+          }
           catch (e) { toast(String(e)); }
         },
         toggleMenu: e => { e.stopPropagation(); this.setState({ menu: s.menu === a.id ? null : a.id }); },
@@ -251,7 +257,8 @@ export class Component extends DCLogic {
         if (inUse(name)) return this.setState({ error: this.tr('Wybierz inną nazwę. Takie konto już istnieje.') });
         this.setState({ busy: true, error: '' });
         try {
-          await actions.startLogin(source.agent, name);
+          const started = await actions.startLogin(source.agent, name);
+          if (started === false) { this.setState({ busy: false }); return; }
           this.setState({ connected: true, busy: false, name });
         } catch (e) { this.setState({ busy: false, error: String(e) }); }
       },

@@ -9,10 +9,31 @@ use std::path::{Path, PathBuf};
 /// The plain shell tile: no command, the pane is just a login shell.
 const SHELL: &str = "shell";
 
+/// Target shell syntax for login and install-then-login terminal commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginShell {
+    Posix,
+    PowerShell,
+    Cmd,
+}
+
+pub(crate) fn current_shell() -> LoginShell {
+    if !cfg!(windows) {
+        return LoginShell::Posix;
+    }
+    let sh = crate::env::user_shell().to_ascii_lowercase();
+    if sh.ends_with("cmd.exe") || sh.ends_with("\\cmd") || sh == "cmd" {
+        LoginShell::Cmd
+    } else {
+        LoginShell::PowerShell
+    }
+}
+
 /// Official install commands of a catalog agent, (POSIX sh, PowerShell).
 /// A tile that opens an agent which is not installed runs it first, in view.
 /// None when this platform has no command (the UI shows where to read how).
 fn installer(id: &str) -> Option<(&'static str, &'static str)> {
+    let id = if id == "agy" { "antigravity" } else { id };
     let entry = catalog::get(id)?;
     entry.installer(cfg!(windows))?;
     Some((entry.install_sh, entry.install_ps))
@@ -20,7 +41,7 @@ fn installer(id: &str) -> Option<(&'static str, &'static str)> {
 
 /// Where the installers above put programs that may not be in PATH yet
 /// (desk adds them to its own PATH too, see env.rs).
-const INSTALL_DIRS: &str = "$HOME/.local/bin:$HOME/.opencode/bin";
+const INSTALL_DIRS: &str = "$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -566,6 +587,15 @@ fn extra_search_dirs() -> Vec<PathBuf> {
         h.join(".volta").join("bin"),
         h.join(".npm-global").join("bin"),
     ];
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Antigravity").join("bin"));
+        }
+    }
     #[cfg(not(windows))]
     {
         dirs.push(PathBuf::from("/opt/homebrew/bin"));
@@ -917,19 +947,138 @@ printf 'started\n'
 
 }
 
+/// Shell command typed into a visible terminal tile that installs `agent` with
+/// visible output, updates PATH for newly installed CLIs, and then runs `run_after`
+/// (such as login) only when installation succeeds.
+pub(crate) fn install_and_run_command(
+    agent: &str,
+    install_cmd: &str,
+    run_after: &str,
+    shell: LoginShell,
+) -> String {
+    let intro = tr!(
+        format!("desk: {agent} nie jest zainstalowany. Instaluję: {install_cmd}"),
+        format!("desk: {agent} is not installed. Installing: {install_cmd}")
+    );
+    let fail = tr!(
+        "desk: instalacja się nie udała",
+        "desk: installation failed"
+    );
+    let after = run_after.trim();
+    match shell {
+        LoginShell::Posix => {
+            let need = first_word(install_cmd).unwrap_or("sh");
+            let hint = if need == "npm" { " (Node.js: https://nodejs.org)" } else { "" };
+            let missing_need = tr!(
+                format!("desk: do instalacji potrzebny jest {need}{hint}"),
+                format!("desk: installing needs {need}{hint}")
+            );
+            let mut lines = vec![
+                format!("echo {}", shell_quote(&intro)),
+                format!(
+                    "command -v {need} >/dev/null 2>&1 || {{ echo {}; exit 1; }}",
+                    shell_quote(&missing_need)
+                ),
+                format!("{install_cmd} || {{ echo {}; exit 1; }}", shell_quote(fail)),
+                format!("PATH=\"{INSTALL_DIRS}:$PATH\"; export PATH"),
+            ];
+            if !after.is_empty() {
+                let next_msg = tr!("desk: uruchamiam logowanie…", "desk: starting sign-in…");
+                lines.push(format!("echo {}", shell_quote(next_msg)));
+                lines.push(after.to_string());
+            }
+            format!("/bin/sh -c {}", shell_quote(&lines.join("\n")))
+        }
+        LoginShell::PowerShell => {
+            let path_refresh = "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin;$HOME\\.opencode\\bin;$env:APPDATA\\npm\"";
+            if after.is_empty() {
+                format!(
+                    "Write-Host {}; {install_cmd}; if ($?) {{ {path_refresh} }} else {{ Write-Host {} }}",
+                    ps_quote(&intro),
+                    ps_quote(fail),
+                )
+            } else {
+                let next_msg = tr!("desk: uruchamiam logowanie…", "desk: starting sign-in…");
+                format!(
+                    "Write-Host {}; {install_cmd}; if ($?) {{ {path_refresh}; Write-Host {}; {after} }} else {{ Write-Host {} }}",
+                    ps_quote(&intro),
+                    ps_quote(next_msg),
+                    ps_quote(fail),
+                )
+            }
+        }
+        LoginShell::Cmd => {
+            let path_refresh = r#"set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.opencode\bin;%APPDATA%\npm;%PATH%""#;
+            if after.is_empty() {
+                format!("echo {intro} && ({install_cmd}) && {path_refresh}")
+            } else {
+                format!("echo {intro} && ({install_cmd}) && {path_refresh} && {after}")
+            }
+        }
+    }
+}
+
 /// Only builtin install/update commands are offered to the human, never executed by this query.
+/// When `run_login` is true, returns either a freshly resolved full-path login command (if installed)
+/// or an install-with-progress-then-login command (if missing).
 #[tauri::command]
-pub fn agent_cli_command(lock:tauri::State<crate::lock::Lock>,agent:String)->Result<String,String>{
- crate::chat::unlocked(&lock)?;
- if agent=="gemini" {
-  if which("agy").is_some(){return Ok("agy update".into());}
-  if which("gemini").is_none(){return Ok(if cfg!(windows){"irm https://antigravity.google/cli/install.ps1 | iex"}else{"curl -fsSL https://antigravity.google/cli/install.sh | bash"}.into());}
- }
- let Some((sh,ps))=installer(&agent) else{
-  let home=catalog::get(&agent).map(|e|e.home).ok_or("Ten agent nie ma oficjalnego instalatora.")?;
-  return Err(format!("Brak gotowego polecenia instalacji. Instrukcja: https://{home}"));
- };
- Ok(if cfg!(windows){ps}else{sh}.to_string())
+pub fn agent_cli_command(
+    lock: tauri::State<crate::lock::Lock>,
+    agent: String,
+    account: Option<String>,
+    run_login: Option<bool>,
+) -> Result<String, String> {
+    crate::chat::unlocked(&lock)?;
+    let catalog_id = if agent == "agy" { "antigravity" } else { agent.as_str() };
+    let account_agent = if agent == "antigravity" { "agy" } else { agent.as_str() };
+    if run_login == Some(true) {
+        let support = crate::env::support_dir();
+        let home = crate::env::home();
+        let all = crate::accounts::list(&support, &home);
+        let acct = account
+            .as_deref()
+            .and_then(|id| all.iter().find(|a| a.id == id))
+            .or_else(|| all.iter().find(|a| a.agent == account_agent && a.is_default))
+            .cloned();
+        let login_cmd = acct
+            .as_ref()
+            .map(crate::accounts::login_command)
+            .unwrap_or_default();
+        let cmd = command_for(catalog_id, &[]).unwrap_or_default();
+        if is_installed(catalog_id, &cmd) {
+            if !login_cmd.is_empty() {
+                return Ok(login_cmd);
+            }
+        } else {
+            let install_cmd = install_command_only(&agent)?;
+            return Ok(install_and_run_command(catalog_id, &install_cmd, &login_cmd, current_shell()));
+        }
+    }
+    install_command_only(&agent)
+}
+
+fn install_command_only(agent: &str) -> Result<String, String> {
+    let catalog_id = if agent == "agy" { "antigravity" } else { agent };
+    if catalog_id == "gemini" {
+        if which("agy").is_some() {
+            return Ok("agy update".into());
+        }
+        if which("gemini").is_none() {
+            return Ok(if cfg!(windows) {
+                "irm https://antigravity.google/cli/install.ps1 | iex"
+            } else {
+                "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+            }
+            .into());
+        }
+    }
+    let Some((sh, ps)) = installer(catalog_id) else {
+        let home = catalog::get(catalog_id)
+            .map(|e| e.home)
+            .ok_or("Ten agent nie ma oficjalnego instalatora.")?;
+        return Err(format!("Brak gotowego polecenia instalacji. Instrukcja: https://{home}"));
+    };
+    Ok(if cfg!(windows) { ps } else { sh }.to_string())
 }
 
 /// The header also keeps a task that starts with a dash or a slash from being read as a flag or a command.
@@ -985,5 +1134,27 @@ mod selected_tests{
   assert_eq!(selected_command("antigravity","agy",Some("pool/high"),None).unwrap(),"agy '--model=pool/high'");
   assert!(selected_command("antigravity","agy",None,Some("high")).is_err());
   assert!(selected_command("claude","claude",Some("model[1]"),None).unwrap().contains("'--model=model[1]'"));
+ }
+
+ #[test]
+ fn install_and_run_formats_for_zsh_powershell_and_cmd() {
+  let posix = install_and_run_command("claude", "curl -fsSL https://claude.ai/install.sh | bash", "claude auth login", LoginShell::Posix);
+  assert!(posix.contains("curl -fsSL https://claude.ai/install.sh | bash"));
+  assert!(posix.contains("$HOME/.local/bin"));
+  assert!(posix.contains("claude auth login"));
+
+  let ps = install_and_run_command("claude", "irm https://claude.ai/install.ps1 | iex", "claude auth login", LoginShell::PowerShell);
+  assert!(ps.contains("irm https://claude.ai/install.ps1 | iex"));
+  assert!(ps.contains("$HOME\\.local\\bin"));
+  assert!(ps.contains("if ($?)"));
+  assert!(ps.contains("claude auth login"));
+
+  let cmd = install_and_run_command("codex", "npm install -g @openai/codex", "codex login", LoginShell::Cmd);
+  assert!(cmd.contains("npm install -g @openai/codex"));
+  assert!(cmd.contains("%USERPROFILE%\\.local\\bin"));
+  assert!(cmd.contains("&& codex login"));
+
+  // Antigravity account agent id ("agy") resolves its catalog installer.
+  assert!(install_command_only("agy").unwrap().contains("antigravity.google"));
  }
 }

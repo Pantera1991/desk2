@@ -1,4 +1,4 @@
-import type { Account, AccountUsage, AccountUsageProblem } from "@desk2/protocol";
+import type { Account, AccountUsage, AccountUsageProblem, AgentInfo } from "@desk2/protocol";
 import { deciding } from "../lib/limits";
 import type { UsageSample, ApiProvider } from "@/lib/accountDataApi";
 
@@ -22,6 +22,11 @@ export interface AccountRow {
   checkedAt?: number;
   problem?: AccountUsageProblem;
   loginCommand?: string;
+  /** False when the agent CLI is known not to be installed on this computer. */
+  cliInstalled?: boolean;
+  /** True when Desk knows an official installer for this missing CLI. */
+  installable?: boolean;
+  installHint?: string;
 }
 
 /** "1 h 42 min", "3 d 4 h", "12 min": time left until a unix-seconds reset. */
@@ -109,13 +114,23 @@ export function windowForecast(usedPercent: number, resetsAt: number, label: Quo
 /** Formats pace per hour as Desk 1 (`src/usage-view.ts` `pace`). */
 export const fmtPace = (n: number): string => (n >= 10 ? String(Math.round(n)) : n.toFixed(1));
 
-export function buildAccountRows(accounts: Account[], usage: AccountUsage[]): AccountRow[] {
+const catalogAgentId = (agent: string): string => (agent === "agy" ? "antigravity" : agent);
+
+export function buildAccountRows(accounts: Account[], usage: AccountUsage[], agents?: AgentInfo[]): AccountRow[] {
   const byId = new Map(usage.map((u) => [u.accountId, u]));
+  const agentById = new Map((agents ?? []).map((a) => [a.id, a]));
   // Gemini CLI gives no limit outside a conversation, so its empty card is omitted from Connected Accounts while Antigravity stays.
   return accounts
     .filter((a) => !(a.agent === "gemini" && !a.apiProvider))
     .map((a) => {
     const read = byId.get(a.id);
+    const cli = a.apiProvider ? undefined : agentById.get(catalogAgentId(a.agent));
+    const cliInstalled = cli ? cli.installed : read?.problem !== "noCli";
+    const windows = (read?.windows ?? []).map((w) => ({ label: w.label, percent: Math.round(w.usedPercent), resetsAt: w.resetsAt, ...(w.group && { group: w.group }) }));
+    let problem = read?.problem;
+    if (!a.apiProvider && cli && !cli.installed && windows.length === 0 && (!problem || problem === "signedOut" || problem === "noReading")) {
+      problem = "noCli";
+    }
     return {
     id: a.id,
     agent: a.agent,
@@ -125,10 +140,13 @@ export function buildAccountRows(accounts: Account[], usage: AccountUsage[]): Ac
     isDefault: a.isDefault,
     apiProvider: a.apiProvider,
     apiModel: a.apiModel,
-    windows: (read?.windows ?? []).map((w) => ({ label: w.label, percent: Math.round(w.usedPercent), resetsAt: w.resetsAt, ...(w.group && { group: w.group }) })),
+    windows,
     ...(read?.checkedAt && { checkedAt: read.checkedAt }),
-    ...(read?.problem && { problem: read.problem }),
+    ...(problem && { problem }),
     ...(read?.loginCommand && { loginCommand: read.loginCommand }),
+    cliInstalled,
+    ...(cli?.installable && { installable: cli.installable }),
+    ...(cli?.installHint && { installHint: cli.installHint }),
   };
   });
 }

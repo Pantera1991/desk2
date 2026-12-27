@@ -141,7 +141,7 @@
           <sc-if value="{{acct.hasNote}}">
             <div class="between wrap">
               <span class="muted caption grow">{{acct.note}}</span>
-              <sc-if value="{{acct.canLogin}}"><button class="btn-ghost btn-sm" onClick="{{acct.login}}">Zaloguj</button></sc-if>
+              <sc-if value="{{acct.canLogin}}"><button class="btn-ghost btn-sm" onClick="{{acct.login}}">{{acct.loginLabel}}</button></sc-if>
             </div>
           </sc-if>
           <div class="account-foot">

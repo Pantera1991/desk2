@@ -46,6 +46,8 @@ import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { readNewSessionView, storeNewSessionView, type NewSessionView } from "@/lib/newSessionView";
 import { NewSessionMenu } from "@/components/NewSessionMenu";
+import { InstallAgentDialog, type PendingAgentInstall } from "@/components/InstallAgentDialog";
+import { agentName } from "@/lib/projectView";
 import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
@@ -115,6 +117,8 @@ export function SessionsView() {
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
   /** "+" of a project that waits for the answer: a chat or a terminal. */
   const [newSession, setNewSession] = useState<{ path: string; agent: string; button: HTMLElement } | null>(null);
+  const [pendingInstall, setPendingInstall] = useState<(PendingAgentInstall & { path: string }) | null>(null);
+  const [installBusy, setInstallBusy] = useState(false);
   const [helper, setHelper] = useState<{ slug: string; id: string } | null>(null);
   const [dialog, setDialog] = useState<"edit" | "group" | null>(null);
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
@@ -431,6 +435,27 @@ export function SessionsView() {
   };
   const openUnifiedSession = async (path: string, preferredAgent?: string, view: TileView = "chat") => {
     const startAgent = pickUnifiedStartAgent(preferredAgent);
+    // Never silently run a background installer behind a broken "not found" chat (W-04):
+    // if the chosen agent CLI is missing, ask first and run installation with visible progress in a terminal.
+    if (startAgent !== "shell") {
+      let latestAgents = agents;
+      if (tauri && !latestAgents.some((a) => a.id === startAgent && a.installed)) {
+        const refreshed = await api.listAgents().catch(() => null);
+        if (refreshed) {
+          latestAgents = refreshed;
+          qc.setQueryData(["agents"], refreshed);
+        }
+      }
+      const info = latestAgents.find((a) => a.id === startAgent);
+      if (info && !info.installed) {
+        const command = tauri
+          ? await api.agentCliCommand(startAgent)
+          : (info.installHint || "");
+        if (!command) throw new Error(tr("Nie znaleziono programu tego agenta na komputerze."));
+        setPendingInstall({ path, agent: startAgent, agentName: agentName(startAgent), command, mode: "chat" });
+        return;
+      }
+    }
     // One click asks nothing: it takes what the person picked last, else the project's or the default account.
     const start = startChoice(readLastChoice(), startAgent, path, layout, accounts, agents);
     const slug = await openProjectSession(path, startAgent, { view, account: start.account });
@@ -438,6 +463,24 @@ export function SessionsView() {
     // The new tile may have made its chat already, without knowing about Auto.
     if (!store.get(tileChatId(slug))?.chat.turns.length) {
       store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: start.account }, layout, agents), ...start.chat });
+    }
+  };
+  const confirmPendingInstall = async () => {
+    if (!pendingInstall || installBusy) return;
+    setInstallBusy(true);
+    try {
+      const script = tauri
+        ? await api.agentCliCommand(pendingInstall.agent, { runLogin: true })
+        : pendingInstall.command;
+      const targetPath = pendingInstall.path;
+      setPendingInstall(null);
+      await openProjectSession(targetPath, "shell", { view: "term", input: script });
+      void qc.invalidateQueries({ queryKey: ["agents"] });
+    } catch (e) {
+      setPendingInstall(null);
+      toast(String(e));
+    } finally {
+      setInstallBusy(false);
     }
   };
   const openPicked = (path: string, agent: string, view: NewSessionView) =>
@@ -816,6 +859,14 @@ export function SessionsView() {
             setNewSession(null);
             openPicked(newSession.path, newSession.agent, view);
           }}
+        />
+      )}
+      {pendingInstall && (
+        <InstallAgentDialog
+          pending={pendingInstall}
+          busy={installBusy}
+          onConfirm={() => void confirmPendingInstall()}
+          onCancel={() => setPendingInstall(null)}
         />
       )}
       <SessionContextMenu
