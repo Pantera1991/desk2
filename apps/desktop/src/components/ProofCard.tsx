@@ -5,6 +5,7 @@ import {
   buildFrontProofModel,
   FrontProofBeforeAfter,
   FrontProofRowItem,
+  type FrontProofModel,
 } from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
@@ -14,6 +15,15 @@ import { form } from "@/lib/notices";
 import { clock, fill, type Tr } from "@/routes/startText";
 import { usePrefs } from "@/state/prefs";
 import "./proof.css";
+
+/**
+ * The verdict of the commands and of the look together: passing tests are not "checked" while the look has a problem or
+ * is still being looked at (M-27). A look that was not checked at all takes nothing away from the tests.
+ */
+export function overallWithFront(overall: ProofOverall, front: FrontProofModel | null | undefined): ProofOverall {
+  if (overall !== "passed" && overall !== "passedWithWarning" && overall !== "noTests") return overall;
+  return front?.section === "failed" ? "failed" : front?.section === "active" ? "running" : overall;
+}
 
 /** State mark for Start/Morning "Gotowe" rows. Only clean Desk-verified passing checks get "done". */
 export function proofMark(overall: ProofOverall | undefined): "done" | "wait" | "bad" | "bez" | "work" {
@@ -242,9 +252,17 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason)
   return parts.join(", ");
 }
 
-function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; subtitle: string } {
+function headerStatus(view: ProofView, front: FrontProofModel | null, tr: Tr): { stan: string; title: string; subtitle: string } {
   const code = view.codeState.label;
   const place = view.placeLabel;
+  const overall = overallWithFront(view.overall, front);
+  if (front && overall !== view.overall) {
+    return {
+      stan: overall === "failed" ? "blad" : "sprawdza",
+      title: overall === "failed" ? tr("Sprawdzenie nie przeszło") : tr("Desk sprawdza wygląd"),
+      subtitle: [proofSummaryText(view, tr), front.shortLine, code].join(" · "),
+    };
+  }
   switch (view.overall) {
     case "passed":
       return {
@@ -391,7 +409,6 @@ export function ProofCard({
 
   if (!view) return null;
 
-  const head = headerStatus(view, tr);
   const checks = view.run?.checks ?? [];
   const combinedScriptChanges = new Map<string, ProofScriptChange>();
   for (const [id, change] of Object.entries(view.scriptChanges)) {
@@ -417,6 +434,7 @@ export function ProofCard({
     tr,
     lang,
   );
+  const head = headerStatus(view, frontModel, tr);
   const passedChecks = checks.filter((c) => c.status === "passed");
   const failedChecks = checks.filter((c) => c.status === "failed");
   const activeChecks = checks.filter((c) => c.status === "running" || c.status === "queued");

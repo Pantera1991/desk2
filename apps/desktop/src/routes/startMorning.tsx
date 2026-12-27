@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, Lock, Undo2 } from "lucide-react";
 import type { EveningMorning, Notice } from "@desk2/protocol";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
-import { ProofCard, proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
-import { buildFrontProofModel } from "@/components/front/FrontProofParts";
+import { overallWithFront, ProofCard, proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
+import { useFrontProof } from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
-import { useFrontProject } from "@/lib/frontSource";
-import { usePrefs } from "@/state/prefs";
 import { roomiest } from "@/lib/limitForecast";
 import { nameOf, openNotice, placeOf } from "@/lib/notices";
 import { agentName } from "@/lib/projectView";
@@ -240,15 +238,16 @@ function Field({ title, says, children }: { title: ReactNode; says?: string; chi
 function Result({ n, m, onChat }: { n: Result; m: Morning; onChat: () => void }) {
   const tr = useTr();
   const { view: proofView } = useProof(n.project || null, null, n.chat || null);
+  const front = useFrontProof(proofView?.cwd || n.project || null);
   const place = placeText(n, tr);
   const who = n.agent && n.project && !n.chat.includes(":") ? fill(tr("{agent} w projekcie {name}"), { agent: agentName(n.agent), name: place }) : place;
-  const proofLine = proofView ? proofSummaryText(proofView, tr) : "";
+  const proofLine = [proofView && proofSummaryText(proofView, tr), front?.section === "failed" && front.shortLine].filter(Boolean).join(", ");
   return (
     <section className="st-hero" aria-label={nameOf(n, tr)}>
       <div className="st-who">
         <span className="st-big"><Face n={n} size={40} /></span>
         <div className="st-grow"><h2>{nameOf(n, tr)}</h2><span className="st-dim">{[who, proofLine, fill(tr("skończone o {time}"), { time: at(n.at) })].filter(Boolean).join(", ")}</span></div>
-        {proofView && <span className="st-state"><Mark is={proofMark(proofView.overall)} /></span>}
+        {proofView && <span className="st-state"><Mark is={proofMark(overallWithFront(proofView.overall, front))} /></span>}
       </div>
       <p className="st-ask">{n.text}</p>
       <div className="st-acts">
@@ -408,24 +407,22 @@ function GoneOn({ w, m }: { w: WentOn; m: Morning }) {
   );
 }
 
-function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
+function MorningDoneRow({ n, m, onBad }: { n: Result; m: Morning; onBad: (id: string, bad: boolean) => void }) {
   const tr = useTr();
-  const { lang } = usePrefs();
   const { view } = useProof(n.project || null, null, n.chat || null);
-  const frontEntry = useFrontProject(view?.cwd || n.project || null);
+  const frontModel = useFrontProof(view?.cwd || n.project || null);
+  const mark = frontModel?.section === "failed" && !view ? "bad" : proofMark(view ? overallWithFront(view.overall, frontModel) : undefined);
+  const bad = mark === "bad";
+  useEffect(() => {
+    onBad(n.id, bad);
+    return () => onBad(n.id, false);
+  }, [n.id, bad, onBad]);
   const place = placeText(n, tr);
   const proofText = proofSummaryText(view, tr);
-  const frontModel = buildFrontProofModel(
-    frontEntry.status === "ready" ? frontEntry.state : null,
-    frontEntry.queue,
-    frontEntry.autoFixed,
-    tr,
-    lang,
-  );
   return (
     <details className="kd-result">
       <summary>
-        <Mark is={proofMark(view?.overall)} />
+        <Mark is={mark} />
         <span className="st-grow">
           <span className="st-name">{nameOf(n, tr)}</span>
           <span className="st-s">{[place, proofText, frontModel?.shortLine, at(n.at)].filter(Boolean).join(", ")}</span>
@@ -451,14 +448,16 @@ function MorningDoneRow({ n, m }: { n: Result; m: Morning }) {
 export function MorningDone({ m }: { m: Morning }) {
   const tr = useTr();
   const [all, setAll] = useState(false);
+  const [bad, setBad] = useState<readonly string[]>([]);
+  const onBad = useCallback((id: string, is: boolean) => setBad((old) => (old.includes(id) === is ? old : is ? [...old, id] : old.filter((x) => x !== id))), []);
   if (!m.done.length) return null;
   const shown = all ? m.done : m.done.slice(0, DONE);
   return (
     <section aria-label={tr("Gotowe")} id="kd-done" tabIndex={-1}>
-      <Head><Mark is="done" />{tr("Gotowe")}: {m.done.length}</Head>
+      <Head><Mark is={bad.length ? "wait" : "done"} />{tr("Gotowe")}: {m.done.length}</Head>
       <div className="kd-results">
         {shown.map((n) => (
-          <MorningDoneRow key={n.id} n={n} m={m} />
+          <MorningDoneRow key={n.id} n={n} m={m} onBad={onBad} />
         ))}
         {shown.length < m.done.length && <button type="button" className="st-b is-text st-more" onClick={() => setAll(true)}>{fill(tr("Pokaż pozostałe {n}"), { n: m.done.length - shown.length })}</button>}
       </div>

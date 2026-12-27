@@ -319,4 +319,27 @@ describe("ProofCard & Front appearance proof (items 8-12)", () => {
     expect(host.textContent).toContain("19 s");
     expect(host.textContent).toContain("15");
   });
+
+  const problem: FrontProblem = {
+    id: "p-new", kind: "contrast", severity: "low", title: { pl: "Słaby kontrast", en: "Low contrast" },
+    places: [{ view: "v-cart", rects: [] }], status: "new",
+  };
+
+  it("M-27: passing commands are not a green card while the look has a problem or is still being checked", async () => {
+    const draw = async (snap: FrontSnapshot) => {
+      resetFrontStores();
+      setFrontDataSource(makeSource(snap));
+      await act(async () => { root.render(<ProofCard key={Math.random()} cwd="/proj/shop" inChat initialView={makeProofView()} />); });
+      return host.querySelector<HTMLElement>("article.dw")!;
+    };
+    expect((await draw(makeFrontSnapshot())).dataset.stan).toBe("ok");
+    const bad = await draw(makeFrontSnapshot({ problems: [problem] }));
+    expect(bad.dataset.stan).toBe("blad");
+    expect(bad.querySelector("h3")?.textContent).toBe("Check failed");
+    expect(bad.querySelector("header")?.textContent).toContain("1 problem");
+    const busy = await draw(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "checking" } }));
+    expect(busy.dataset.stan).toBe("sprawdza");
+    // Nobody agreed to look, or the check was interrupted: the commands have still passed.
+    expect((await draw(makeFrontSnapshot({ run: { ...makeFrontSnapshot().run!, phase: "stopped", reason: "person" } }))).dataset.stan).toBe("ok");
+  });
 });

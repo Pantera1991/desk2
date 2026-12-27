@@ -2089,6 +2089,7 @@ export const screensEn: Record<string, string> = {
   "Sprawdzone przez Desk": "Verified by Desk",
   "Sprawdzenie nie przeszło": "Check failed",
   "Desk sprawdza kod": "Desk is checking the code",
+  "Desk sprawdza wygląd": "Desk is checking the look",
   "Wynik nieaktualny": "Result is stale",
   "Sprawdzenie przerwane": "Check aborted",
   "Wstrzymane przez nową wiadomość": "Paused by a new message",
