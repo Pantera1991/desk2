@@ -56,8 +56,100 @@ fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
     })
 }
 
+/// User-facing error when `git` is missing or macOS only has the Apple CLT shim.
+fn missing_git_message() -> String {
+    if cfg!(target_os = "macos") {
+        tr!(
+            "Brak programu git. Zainstaluj narzędzia programisty Apple (xcode-select --install) albo odznacz „git init”.",
+            "Git is not installed. Install Apple Command Line Tools (xcode-select --install) or uncheck “git init”."
+        )
+        .into()
+    } else if cfg!(windows) {
+        tr!(
+            "Brak programu git. Zainstaluj Git dla Windows (git-scm.com) albo odznacz „git init”.",
+            "Git is not installed. Install Git for Windows (git-scm.com) or uncheck “git init”."
+        )
+        .into()
+    } else {
+        tr!(
+            "Brak programu git. Zainstaluj pakiet git albo odznacz „git init”.",
+            "Git is not installed. Install the git package or uncheck “git init”."
+        )
+        .into()
+    }
+}
+
+fn is_missing_git_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("xcode-select")
+        || lower.contains("no developer tools were found")
+        || lower.contains("invalid active developer path")
+}
+
+#[cfg(target_os = "macos")]
+fn macos_clt_installed() -> bool {
+    Command::new("xcode-select")
+        .arg("-p")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn resolve_git_binary() -> Result<PathBuf, String> {
+    let bin = crate::agents::which("git").ok_or_else(missing_git_message)?;
+    #[cfg(target_os = "macos")]
+    if bin == Path::new("/usr/bin/git") && !macos_clt_installed() {
+        // Check common real-git locations in case a portable/Homebrew git is installed
+        // without Apple Command Line Tools.
+        for alt in ["/opt/homebrew/bin/git", "/usr/local/bin/git"] {
+            let p = Path::new(alt);
+            if p.is_file() {
+                return Ok(p.to_path_buf());
+            }
+        }
+        return Err(missing_git_message());
+    }
+    Ok(bin)
+}
+
+fn run_git_init(git_bin: &Path, dir: &Path) -> Result<(), String> {
+    let out = Command::new(git_bin)
+        .args(["init", "-q", "-b", "main"])
+        .current_dir(dir)
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                missing_git_message()
+            } else {
+                format!("git: {e}")
+            }
+        })?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if is_missing_git_stderr(&stderr) {
+            return Err(missing_git_message());
+        }
+        return Err(if stderr.is_empty() {
+            tr!("Nie udało się uruchomić git init.", "Failed to run git init.").into()
+        } else {
+            stderr
+        });
+    }
+    Ok(())
+}
+
 /// `parent/name`, created empty, optionally as a git repo on `main`.
 pub fn create(parent: &Path, name: &str, git: bool) -> Result<PathBuf, String> {
+    create_with(parent, name, git, || {
+        let bin = resolve_git_binary()?;
+        Ok(move |dir: &Path| run_git_init(&bin, dir))
+    })
+}
+
+fn create_with<F, G>(parent: &Path, name: &str, git: bool, prepare_git: F) -> Result<PathBuf, String>
+where
+    F: FnOnce() -> Result<G, String>,
+    G: FnOnce(&Path) -> Result<(), String>,
+{
     let name = validate_name(name)?;
     if !parent.is_dir() {
         return Err(tr!(
@@ -72,24 +164,29 @@ pub fn create(parent: &Path, name: &str, git: bool) -> Result<PathBuf, String> {
             format!("{} already exists", dir.display())
         ));
     }
+    let init_git = if git { Some(prepare_git()?) } else { None };
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
-    if git {
-        let out = Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&dir)
-            .output()
-            .map_err(|e| format!("git: {e}"))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    if let Some(run) = init_git
+        && let Err(err) = run(&dir)
+    {
+        // Only clean up the folder we just created, and only when it is still empty.
+        let _ = std::fs::remove_dir(&dir);
+        return Err(err);
+    }
+    match dir.canonicalize().map(crate::discovery::strip_verbatim_on_windows) {
+        Ok(canon) => Ok(canon),
+        Err(e) => {
+            let _ = std::fs::remove_dir(&dir);
+            Err(e.to_string())
         }
     }
-    dir.canonicalize().map_err(|e| e.to_string())
 }
 
 /// `parent/name` when that folder is already there.
 pub fn existing(parent: &Path, name: &str) -> Option<PathBuf> {
     let dir = parent.join(validate_name(name).ok()?);
-    dir.is_dir().then(|| dir.canonicalize().ok())?
+    dir.is_dir()
+        .then(|| dir.canonicalize().ok().map(crate::discovery::strip_verbatim_on_windows))?
 }
 
 #[cfg(test)]
@@ -143,5 +240,54 @@ mod tests {
         let plain = create(tmp.path(), "plain", false).unwrap();
         assert!(!plain.join(".git").exists());
         assert!(create(&tmp.path().join("missing"), "x", false).is_err());
+    }
+
+    #[test]
+    fn missing_git_leaves_no_empty_folder_and_explains_what_to_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = create_with(tmp.path(), "no-git-app", true, || -> Result<fn(&Path) -> Result<(), String>, String> {
+            Err(missing_git_message())
+        })
+        .unwrap_err();
+        assert!(!tmp.path().join("no-git-app").exists());
+        assert!(err.to_lowercase().contains("git"), "expected git hint, got: {err}");
+    }
+
+    #[test]
+    fn failed_git_init_removes_empty_created_folder_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Empty folder created by us is cleaned up on error.
+        let err = create_with(tmp.path(), "broken", true, || {
+            Ok(|_dir: &Path| Err("git init failed".to_string()))
+        })
+        .unwrap_err();
+        assert_eq!(err, "git init failed");
+        assert!(!tmp.path().join("broken").exists());
+
+        // Non-empty folder is never deleted even on error.
+        let err2 = create_with(tmp.path(), "nonempty", true, || {
+            Ok(|dir: &Path| {
+                std::fs::write(dir.join("keep.txt"), "data").unwrap();
+                Err("git init failed".to_string())
+            })
+        })
+        .unwrap_err();
+        assert_eq!(err2, "git init failed");
+        assert!(tmp.path().join("nonempty").join("keep.txt").is_file());
+
+        // Pre-existing empty folder is never removed.
+        std::fs::create_dir(tmp.path().join("already")).unwrap();
+        assert!(create_with(tmp.path(), "already", true, || {
+            Ok(|_dir: &Path| Ok(()))
+        })
+        .is_err());
+        assert!(tmp.path().join("already").is_dir());
+    }
+
+    #[test]
+    fn detects_xcode_select_shim_stderr() {
+        assert!(is_missing_git_stderr("xcode-select: note: No developer tools were found, requesting install."));
+        assert!(is_missing_git_stderr("xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools)"));
+        assert!(!is_missing_git_stderr("fatal: permission denied"));
     }
 }

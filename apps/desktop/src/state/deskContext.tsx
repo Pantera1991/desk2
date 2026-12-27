@@ -70,8 +70,11 @@ interface DeskContextValue {
   supportDir: string;
   /** Where new projects go. */
   projectsDir: string;
+  /** True when sessions run in tmux and survive closing Desk. */
+  persistent: boolean;
+  /** True on macOS/Linux when tmux is not installed (native fallback). */
+  tmuxMissing: boolean;
   tmuxSocket: string;
-  persistentSessions: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -753,7 +756,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const isDev = bootstrap?.isDev ?? false;
   const supportDir = bootstrap?.supportDir ?? "";
   const projectsDir = projectsFolder(bootstrap);
-  const persistentSessions = bootstrap?.persistent === true;
+  const persistent = bootstrap?.persistent ?? false;
+  const tmuxMissing = bootstrap?.tmuxMissing ?? false;
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
   const layout = bootstrap?.layout ?? null;
 
@@ -765,7 +769,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       isDev,
       supportDir,
       projectsDir,
-      tmuxSocket, persistentSessions,
+      persistent,
+      tmuxMissing,
+      tmuxSocket,
       layout,
       projects,
       sessions,
@@ -809,7 +815,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, persistentSessions, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, persistent, tmuxMissing, tmuxSocket, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

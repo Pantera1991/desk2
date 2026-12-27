@@ -32,7 +32,7 @@
     <sc-if value="{{showSearch}}" hint-placeholder-val="{{true}}">
       <label class="row surface sk-search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-        <input type="search" aria-label="Szukaj skilla lub ścieżki" placeholder="Szukaj skilla lub ścieżki…" value="{{query}}" onChange="{{search}}">
+        <input type="search" aria-label="Szukaj skilla lub ścieżki" placeholder="Szukaj skilla lub ścieżki…" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{query}}" onChange="{{search}}">
         <sc-if value="{{filtering}}" hint-placeholder-val="{{false}}"><span class="mono caption muted" role="status">{{found}}</span></sc-if>
       </label>
     </sc-if>
@@ -162,14 +162,14 @@
     <button class="sk-back" aria-label="Anuluj dodawanie serwera" onClick="{{close}}"></button>
     <section class="dialog glass" role="dialog" aria-modal="true" aria-label="Dodaj serwer MCP">
       <div class="between"><div class="heading">Dodaj serwer MCP</div><button class="icon-btn" aria-label="Zamknij" onClick="{{close}}">✕</button></div>
-      <label class="lbl">Nazwa<input class="field" autoFocus="{{true}}" placeholder="CRM lokalny" value="{{form.name}}" onChange="{{typeName}}"></label>
-      <label class="lbl">Polecenie lub URL<input class="field mono" placeholder="npx serwer-mcp" value="{{form.command}}" onChange="{{typeCommand}}"></label>
+      <label class="lbl">Nazwa<input class="field" autoFocus="{{true}}" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" placeholder="CRM lokalny" value="{{form.name}}" onChange="{{typeName}}"></label>
+      <label class="lbl">Polecenie lub URL<input class="field mono" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" placeholder="npx serwer-mcp" value="{{form.command}}" onChange="{{typeCommand}}"></label>
       <label class="lbl">Agent<select class="field" value="{{form.agent}}" onChange="{{typeAgent}}"><sc-for list="{{targetAgents}}" as="a"><option value="{{a.id}}">{{a.name}}</option></sc-for></select></label>
       <div class="between"><span class="ui-strong">Zmienne środowiskowe</span><button class="btn-ghost btn-sm" onClick="{{addKey}}">+ Dodaj klucz</button></div>
       <div class="stack" style="gap:8px">
         <sc-for list="{{keys}}" as="k" hint-placeholder-count="1">
           <div class="sk-env" key="{{k.id}}">
-            <input class="field mono" aria-label="{{k.label}}" placeholder="API_KEY" value="{{k.name}}" onChange="{{k.change}}" autoComplete="off">
+            <input class="field mono" aria-label="{{k.label}}" placeholder="API_KEY" value="{{k.name}}" onChange="{{k.change}}" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}">
             <button class="icon-btn" aria-label="{{k.removeLabel}}" onClick="{{k.remove}}">✕</button>
           </div>
         </sc-for>

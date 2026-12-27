@@ -1997,6 +1997,15 @@ export const api = {
   },
 
   // --- accounts (accounts.rs) ---
+  agentCliCommand: async (
+    agent: string,
+    opts?: { account?: string; runLogin?: boolean },
+  ): Promise<string> =>
+    invoke<string>("agent_cli_command", {
+      agent,
+      ...(opts?.account ? { account: opts.account } : {}),
+      ...(opts?.runLogin ? { runLogin: true } : {}),
+    }),
   accountsList: async (): Promise<Account[]> =>
     isTauriRuntime() ? invoke<Account[]>("accounts_list") : FALLBACK_ACCOUNTS,
   prepareAccountSwitch: async (path: string, fromAccount: string, toAccount: string, resume?: string): Promise<string | null> =>

@@ -105,12 +105,21 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
   }
 
   const installedAgents = snapshot.agents.filter(a => a.installed);
+  const hasCodingAgent = installedAgents.some(a => a.id !== "shell");
+  const suggestedInstallAgents = !hasCodingAgent
+    ? ["claude", "codex", "antigravity"]
+        .map(id => snapshot.agents.find(a => a.id === id && !a.installed && a.installHint))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+    : [];
   const { primary: coreAgents, extraCount } = onboardingCoreAgents(installedAgents, draft.agent);
   const visibleAgents = showAllAgents ? installedAgents : coreAgents;
   const accounts = snapshot.accounts.filter(a => a.agent === draft.agent);
   const ready = step === "owner" ? Boolean(draft.ownerName.trim())
     : step === "agents" ? snapshot.agents.some(a => a.id === draft.agent && a.installed)
     : step === "phone" ? snapshot.paired : true;
+  const missingHint = !ready
+    ? t(step === "owner" ? "onboard.needOwner" : step === "agents" ? "onboard.needAgent" : "onboard.needPhone")
+    : "";
   const qr = pairing && pairing.expiresAt > now ? qrFor(pairing.payload) : null;
   const permissionList = Object.keys(snapshot.permissions) as PermissionName[];
   // Full disk access is the owner's own choice, never part of "ask for all".
@@ -176,6 +185,22 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                 {showAllAgents ? t("onboard.fewerAgents") : t("onboard.moreAgents", { count: extraCount })}
               </button>
             </div>}
+            {!hasCodingAgent && (
+              <div className="onboard-install-guide stack" role="note">
+                <strong>{t("onboard.noCodingAgentTitle")}</strong>
+                <p className="muted">{t("onboard.noCodingAgentHint")}</p>
+                {suggestedInstallAgents.length > 0 && (
+                  <div className="stack" style={{ gap: 8 }}>
+                    {suggestedInstallAgents.map(a => (
+                      <div key={a.id} className="onboard-account">
+                        <strong>{a.name || a.id}</strong>
+                        <code>{a.installHint}</code>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <p className="muted">{t("onboard.accountHint")}</p>
             {accounts.length ? accounts.map(account => <div className="onboard-account" key={account.id}>
               <div className="onboard-account-head">
@@ -248,7 +273,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
         </fieldset>
         <footer className="onboard-footer">
           <button type="button" className="btn-ghost" disabled={busy || index === 0} onClick={() => setIndex(index - 1)}>{t("onboard.back")}</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          <div className="onboard-footer-next">
+            {missingHint && <span className="onboard-footer-hint" role="status">{missingHint}</span>}
+            <button type="button" className="btn btn-primary" disabled={busy || !ready} title={missingHint || undefined} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          </div>
         </footer>
       </div>
     </div>

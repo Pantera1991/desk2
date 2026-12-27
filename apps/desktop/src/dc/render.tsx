@@ -49,6 +49,10 @@ function attrName(name: string, inSvg: boolean): string {
   if (l === "rowspan") return "rowSpan";
   if (l === "readonly") return "readOnly";
   if (l === "maxlength") return "maxLength";
+  if (l === "autocorrect") return "autoCorrect";
+  if (l === "autocapitalize") return "autoCapitalize";
+  if (l === "autocomplete") return "autoComplete";
+  if (l === "spellcheck") return "spellCheck";
   if (name.startsWith("aria-") || name.startsWith("data-")) return name;
   if (inSvg && name.includes("-")) return camel(name);
   if (name.includes("-")) return camel(name);
@@ -217,6 +221,10 @@ function renderElement(n: Extract<DcNode, { t: "el" }>, key: number, vals: Vals,
       if (pn === "disabled" || pn === "checked" || pn === "autoFocus" || pn === "spellCheck" || pn === "autoComplete") {
         props[pn] = pn === "spellCheck" ? false : pn === "autoComplete" ? "off" : false;
       }
+      continue;
+    }
+    if (pn === "spellCheck" && value === "false") {
+      props.spellCheck = false;
       continue;
     }
     if (typeof value === "function" || (typeof value === "object" && pn !== "style")) continue;

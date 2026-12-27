@@ -308,8 +308,8 @@ function ShellInner() {
   );
 
   const createProject = useCallback(
-    async (o: { name: string; agent: string; git: boolean; auto: boolean }) => {
-      if (locked) return;
+    async (o: { name: string; agent: string; git: boolean; auto: boolean }): Promise<string | null> => {
+      if (locked) return null;
       try {
         const created = await api.createProject(desk.projectsDir, o.name, o.git);
         if (o.auto) {
@@ -319,23 +319,29 @@ function ShellInner() {
         await desk.openProjectSession(created, o.agent);
         toast(t("toast.created", { p: o.name, a: agentName(o.agent) }));
         go("sesje");
+        return null;
       } catch (e) {
-        toast(t("toast.failed", { e: String(e) }));
+        const msg = String(e);
+        toast(t("toast.failed", { e: msg }));
+        return msg;
       }
     },
     [desk, go, layout, locked, setNewProjectOpen, t, toast],
   );
 
   const cloneProject = useCallback(
-    async (repo: string, name: string, agent: string) => {
-      if (locked) return;
+    async (repo: string, name: string, agent: string): Promise<string | null> => {
+      if (locked) return null;
       try {
         const cloned = await api.cloneProject(desk.projectsDir, name, repo);
         setNewProjectOpen(false);
         await desk.openProjectSession(cloned, agent);
         go("sesje");
+        return null;
       } catch (e) {
-        toast(t("toast.failed", { e: String(e) }));
+        const msg = String(e);
+        toast(t("toast.failed", { e: msg }));
+        return msg;
       }
     },
     [desk, go, locked, setNewProjectOpen, t, toast],
@@ -345,6 +351,11 @@ function ShellInner() {
     async (path: string, agent: string) => {
       if (locked) return;
       try {
+        if (!desk.projects.some((p) => p.path === path)) {
+          await desk.updateLayout((l) => ({
+            extraFolders: [...new Set([...(l.extraFolders ?? []), path])],
+          }));
+        }
         setNewProjectOpen(false);
         await desk.openProjectSession(path, agent);
         go("sesje");
@@ -725,13 +736,15 @@ function ShellInner() {
           agents={onboardingAgentOptions(desk.agents, onboarding.data?.state.agent)}
           projectsDir={desk.projectsDir}
           onClose={closeAll}
-          onCreate={(o) => void createProject(o)}
-          onClone={(repo, name, agent) => void cloneProject(repo, name, agent)}
+          onCreate={createProject}
+          onClone={cloneProject}
           onOpen={(path, agent) => void openExisting(path, agent)}
         />
       )}
       {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
-      {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
+      {dlg?.kind === "quit" && !locked && (
+        <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
+      )}
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay

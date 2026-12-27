@@ -42,6 +42,10 @@ function absolute(path: string): boolean {
   return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\\\");
 }
 
+function stripVerbatim(path: string): string {
+  return /^\\\\\?\\[a-zA-Z]:/.test(path) ? path.slice(4) : path;
+}
+
 export function parseStoredSession(key: string): StoredSession | null {
   if (key.startsWith("account:")) {
     try {
@@ -52,17 +56,17 @@ export function parseStoredSession(key: string): StoredSession | null {
         Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= 0xffffffff &&
         typeof row[3] === "string" && row[3] !== ""
       ) {
-        return { path: row[0], agent: row[1], instance: row[2], account: row[3] };
+        return { path: stripVerbatim(row[0]), agent: row[1], instance: row[2], account: row[3] };
       }
     } catch { /* malformed preference */ }
     return null;
   }
-  if (absolute(key)) return { path: key, agent: "claude", instance: 0 };
+  if (absolute(key)) return { path: stripVerbatim(key), agent: "claude", instance: 0 };
   const old = /^([a-z0-9][a-z0-9_-]*)#(\d+):(.+)$/i.exec(key);
   if (!old || !absolute(old[3])) return null;
   const instance = Number(old[2]);
   return Number.isSafeInteger(instance) && instance <= 0xffffffff
-    ? { agent: old[1], instance, path: old[3] }
+    ? { agent: old[1], instance, path: stripVerbatim(old[3]) }
     : null;
 }
 

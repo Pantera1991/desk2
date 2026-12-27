@@ -55,7 +55,7 @@ export function GlosView() {
   const toast = useToast();
   const t = useT();
   const { lang } = usePrefs();
-  const { layout, updateLayout, persistentSessions } = useDesk();
+  const { layout, updateLayout, persistent: persistentSessions } = useDesk();
   const screenLive = useScreenLive();
   const seqRef = useRef(0);
   const [voicePartial, setVoicePartial] = useState<{ seq: number; text: string } | null>(null);

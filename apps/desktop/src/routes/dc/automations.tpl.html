@@ -334,7 +334,7 @@
               </div>
             </sc-if>
             <sc-if value="{{remoteSelected}}" hint-placeholder-val="{{false}}">
-              <input class="field" value="{{draft.project}}" onChange="{{pickProject}}" placeholder="/srv/projekt" maxlength="1024" aria-label="Folder repozytorium na serwerze">
+              <input class="field" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.project}}" onChange="{{pickProject}}" placeholder="/srv/projekt" maxlength="1024" aria-label="Folder repozytorium na serwerze">
               <label class="check"><input type="checkbox" checked="{{draft.remoteReport}}" onChange="{{toggleRemote}}">Zezwalam na odczyt zmian w repozytorium (indeks i drzewo robocze) i ostatnich 10 commitów przez SSH</label>
               <span class="caption muted">Tylko stały raport repozytorium: zmiany w indeksie i w drzewie roboczym (także nowe pliki) oraz ostatnie commity. Bez zmian plików i bez uruchamiania agenta na serwerze. Claude opisuje wynik lokalnie, bez narzędzi.</span>
             </sc-if>
@@ -355,7 +355,7 @@
                 </sc-for>
               </div>
               <sc-if value="{{custom}}" hint-placeholder-val="{{false}}">
-                <input class="field mono" style="margin-top:6px" value="{{draft.cron}}" onChange="{{typeCron}}" placeholder="*/15 * * * *" maxlength="80" aria-label="Własny cron">
+                <input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.cron}}" onChange="{{typeCron}}" placeholder="*/15 * * * *" maxlength="80" aria-label="Własny cron">
               </sc-if>
               <sc-if value="{{showCron}}" hint-placeholder-val="{{true}}">
                 <span class="caption muted mono" style="margin-top:4px">Cron: <code>{{presetCron}}</code></span>
@@ -369,9 +369,9 @@
                 </sc-for>
               </div>
               <sc-if value="{{gitPr}}"><span class="caption muted">Sprawdza otwarte PR co 2 minuty (wymaga gh).</span></sc-if>
-              <sc-if value="{{gitPush}}"><input class="field mono" style="margin-top:6px" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
-              <sc-if value="{{webhook}}"><input class="field mono" style="margin-top:6px" value="{{draft.path}}" onChange="{{typePath}}" placeholder="/webhook" aria-label="Ścieżka webhooka"></sc-if>
-              <sc-if value="{{fileChange}}"><input class="field mono" style="margin-top:6px" value="{{draft.glob}}" onChange="{{typeGlob}}" placeholder="src/**/*.ts" aria-label="Wzorzec plików"></sc-if>
+              <sc-if value="{{gitPush}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.branch}}" onChange="{{typeBranch}}" placeholder="Gałąź (puste = wszystkie)" aria-label="Gałąź"></sc-if>
+              <sc-if value="{{webhook}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.path}}" onChange="{{typePath}}" placeholder="/webhook" aria-label="Ścieżka webhooka"></sc-if>
+              <sc-if value="{{fileChange}}"><input class="field mono" style="margin-top:6px" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.glob}}" onChange="{{typeGlob}}" placeholder="src/**/*.ts" aria-label="Wzorzec plików"></sc-if>
             </sc-if>
 
             <sc-if value="{{hasAdditional}}" hint-placeholder-val="{{false}}">
@@ -402,8 +402,8 @@
                 </select>
               </label>
               <div class="pair">
-                <label class="lbl">Model<input class="field" value="{{draft.model}}" onChange="{{typeModel}}" placeholder="Domyślny"></label>
-                <label class="lbl">Wysiłek<input class="field" value="{{draft.effort}}" onChange="{{typeEffort}}" placeholder="high / max"></label>
+                <label class="lbl">Model<input class="field" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.model}}" onChange="{{typeModel}}" placeholder="Domyślny"></label>
+                <label class="lbl">Wysiłek<input class="field" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" value="{{draft.effort}}" onChange="{{typeEffort}}" placeholder="high / max"></label>
               </div>
               <div class="pair">
                 <label class="lbl">Uruchomienia dziennie<input class="field" inputMode="numeric" value="{{draft.dailyLimit}}" onChange="{{typeLimit}}" placeholder="Bez limitu" maxlength="10"></label>

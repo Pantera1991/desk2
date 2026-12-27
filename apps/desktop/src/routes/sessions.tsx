@@ -46,6 +46,8 @@ import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { readNewSessionView, storeNewSessionView, type NewSessionView } from "@/lib/newSessionView";
 import { NewSessionMenu } from "@/components/NewSessionMenu";
+import { InstallAgentDialog, type PendingAgentInstall } from "@/components/InstallAgentDialog";
+import { agentName } from "@/lib/projectView";
 import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
@@ -115,6 +117,8 @@ export function SessionsView() {
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
   /** "+" of a project that waits for the answer: a chat or a terminal. */
   const [newSession, setNewSession] = useState<{ path: string; agent: string; button: HTMLElement } | null>(null);
+  const [pendingInstall, setPendingInstall] = useState<(PendingAgentInstall & { path: string }) | null>(null);
+  const [installBusy, setInstallBusy] = useState(false);
   const [helper, setHelper] = useState<{ slug: string; id: string } | null>(null);
   const [dialog, setDialog] = useState<"edit" | "group" | null>(null);
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
@@ -431,6 +435,27 @@ export function SessionsView() {
   };
   const openUnifiedSession = async (path: string, preferredAgent?: string, view: TileView = "chat") => {
     const startAgent = pickUnifiedStartAgent(preferredAgent);
+    // Never silently run a background installer behind a broken "not found" chat (W-04):
+    // if the chosen agent CLI is missing, ask first and run installation with visible progress in a terminal.
+    if (startAgent !== "shell") {
+      let latestAgents = agents;
+      if (tauri && !latestAgents.some((a) => a.id === startAgent && a.installed)) {
+        const refreshed = await api.listAgents().catch(() => null);
+        if (refreshed) {
+          latestAgents = refreshed;
+          qc.setQueryData(["agents"], refreshed);
+        }
+      }
+      const info = latestAgents.find((a) => a.id === startAgent);
+      if (info && !info.installed) {
+        const command = tauri
+          ? await api.agentCliCommand(startAgent)
+          : (info.installHint || "");
+        if (!command) throw new Error(tr("Nie znaleziono programu tego agenta na komputerze."));
+        setPendingInstall({ path, agent: startAgent, agentName: agentName(startAgent), command, mode: "chat" });
+        return;
+      }
+    }
     // One click asks nothing: it takes what the person picked last, else the project's or the default account.
     const start = startChoice(readLastChoice(), startAgent, path, layout, accounts, agents);
     const slug = await openProjectSession(path, startAgent, { view, account: start.account });
@@ -438,6 +463,24 @@ export function SessionsView() {
     // The new tile may have made its chat already, without knowing about Auto.
     if (!store.get(tileChatId(slug))?.chat.turns.length) {
       store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: start.account }, layout, agents), ...start.chat });
+    }
+  };
+  const confirmPendingInstall = async () => {
+    if (!pendingInstall || installBusy) return;
+    setInstallBusy(true);
+    try {
+      const script = tauri
+        ? await api.agentCliCommand(pendingInstall.agent, { runLogin: true })
+        : pendingInstall.command;
+      const targetPath = pendingInstall.path;
+      setPendingInstall(null);
+      await openProjectSession(targetPath, "shell", { view: "term", input: script });
+      void qc.invalidateQueries({ queryKey: ["agents"] });
+    } catch (e) {
+      setPendingInstall(null);
+      toast(String(e));
+    } finally {
+      setInstallBusy(false);
     }
   };
   const openPicked = (path: string, agent: string, view: NewSessionView) =>
@@ -469,6 +512,18 @@ export function SessionsView() {
     openCloudConsent: () => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "smooth" } as never }),
     reopen: async (path: string) => {
       await openUnifiedSession(path);
+    },
+    wakeProject: async (path: string) => {
+      const target: ContextTarget = {
+        kind: "project",
+        id: path,
+        path,
+        projectPath: path,
+        name: projects.find((p) => p.path === path)?.name ?? path,
+        live: false,
+        slept: true,
+      };
+      await wakeTarget(target);
     },
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
@@ -560,6 +615,26 @@ export function SessionsView() {
 
   const fail = (error: unknown) => toast(t("ctx.failed", { e: String(error) }));
 
+  const wakeTarget = async (target: ContextTarget) => {
+    const awake = (slugs: string[]) => updateLayout((now) => withoutSlept(now, slugs));
+    // It may get another slug. Its terminal and its chat are two conversations: both go on.
+    const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
+      live: api.listSessions,
+      open: (item) => openProjectSession(item.path, item.agent, {
+        account: item.account || undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
+      }),
+      carry: (slug) => kept.carry(slug),
+      show: (slug) => { kept.revive(slug); setActiveSlug(slug); },
+      awake: (slug) => awake([slug]),
+    });
+    const names = (items: { slug: string }[]) => items.map(({ slug }) => model.sessions.find((s) => s.slug === slug)?.title ?? slug).join(", ");
+    if (woken.length) toast(cancelled.length + noCommand.length + failed.length ? t("ctx.wokeSome", { n: woken.length }) : t("ctx.woke"));
+    if (failed.length) toast(t("ctx.notWoke", { list: names(failed.map((f) => f.item)), e: failed[0].error }));
+    if (noCommand.length) {
+      toast(t("ctx.wakeNoCommand", { list: names(noCommand) }), t("ctx.wakeForget"), () => void awake(noCommand.map((s) => s.slug)).catch(fail));
+    }
+  };
+
   const runCtxAction = async (id: string, target: ContextTarget) => {
     setMenu(null);
     try {
@@ -601,23 +676,7 @@ export function SessionsView() {
         return;
       }
       if (id === "wake") {
-        const awake = (slugs: string[]) => updateLayout((now) => withoutSlept(now, slugs));
-        // It may get another slug. Its terminal and its chat are two conversations: both go on.
-        const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
-          live: api.listSessions,
-          open: (item) => openProjectSession(item.path, item.agent, {
-            account: item.account ?? undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
-          }),
-          carry: (slug) => kept.carry(slug),
-          show: (slug) => { kept.revive(slug); setActiveSlug(slug); },
-          awake: (slug) => awake([slug]),
-        });
-        const names = (items: { slug: string }[]) => items.map(({ slug }) => model.sessions.find((s) => s.slug === slug)?.title ?? slug).join(", ");
-        if (woken.length) toast(cancelled.length + noCommand.length + failed.length ? t("ctx.wokeSome", { n: woken.length }) : t("ctx.woke"));
-        if (failed.length) toast(t("ctx.notWoke", { list: names(failed.map((f) => f.item)), e: failed[0].error }));
-        if (noCommand.length) {
-          toast(t("ctx.wakeNoCommand", { list: names(noCommand) }), t("ctx.wakeForget"), () => void awake(noCommand.map((s) => s.slug)).catch(fail));
-        }
+        await wakeTarget(target);
         return;
       }
       if (id === "unread" || id === "read") {
@@ -816,6 +875,14 @@ export function SessionsView() {
             setNewSession(null);
             openPicked(newSession.path, newSession.agent, view);
           }}
+        />
+      )}
+      {pendingInstall && (
+        <InstallAgentDialog
+          pending={pendingInstall}
+          busy={installBusy}
+          onConfirm={() => void confirmPendingInstall()}
+          onCancel={() => setPendingInstall(null)}
         />
       )}
       <SessionContextMenu

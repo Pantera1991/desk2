@@ -208,12 +208,23 @@ export function UpdateDialog({
 }
 
 /** "Zamknąć Desk?" dialog (dlg.isQuit), reachable from the Więcej menu while the dropdown is on. */
-export function QuitDialog({ onClose }: { onClose: () => void }) {
+export function QuitDialog({
+  onClose,
+  persistent = false,
+  tmuxMissing = false,
+}: {
+  onClose: () => void;
+  persistent?: boolean;
+  tmuxMissing?: boolean;
+}) {
   const t = useT();
   return (
     <Dialog onClose={onClose} label={t("quit.title")} style={{ width: 420 }}>
       <div className="subheading">{t("quit.title")}</div>
-      <div className="muted">{t("quit.sub")}</div>
+      <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
+      {!persistent && tmuxMissing && (
+        <div className="muted caption">{t("quit.tmuxHint")}</div>
+      )}
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>

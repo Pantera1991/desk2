@@ -107,6 +107,35 @@ describe("first-run view and real rail progress", () => {
     expect(legacy).toContain(onboardingEn["onboard.legacyMissing"]);
     expect(legacy).not.toContain(`>${onboardingEn["onboard.import"]}</button>`);
   });
+
+  it("explains what is missing when Save and continue is disabled (M-3)", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia";
+    // On agents step with no agent chosen yet: Save and continue is disabled and shows a clear hint.
+    const agentsStep = render(data);
+    expect(agentsStep).toContain(onboardingEn["onboard.needAgent"]);
+    expect(agentsStep).toMatch(/<button[^>]*class="btn btn-primary"[^>]*disabled=""/);
+
+    // On phone step before pairing: shows phone skip hint.
+    data.state = { ...data.state, agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
+    const phoneStep = render(data);
+    expect(phoneStep).toContain(onboardingEn["onboard.needPhone"]);
+  });
+
+  it("shows how to install an agent when only the plain terminal is available (L-15)", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia";
+    data.agents = [
+      { id: "shell", name: "shell", command: "", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
+      { id: "claude", name: "Claude Code", command: "claude", installed: false, installable: true, builtin: true, acp: false, installHint: "curl -fsSL https://claude.ai/install.sh | bash" },
+      { id: "codex", name: "Codex", command: "codex", installed: false, installable: true, builtin: true, acp: false, installHint: "npm install -g @openai/codex" },
+    ];
+    const html = render(data);
+    expect(html).toContain(onboardingEn["onboard.noCodingAgentTitle"]);
+    expect(html).toContain("curl -fsSL https://claude.ai/install.sh | bash");
+    expect(html).toContain("npm install -g @openai/codex");
+    expect(html).not.toContain('data-installed="false"');
+  });
 });
 
 it.each(["windows", "linux"])("skips macOS permissions in the wizard and progress on %s", platform => {

@@ -354,7 +354,8 @@ export function Rail(p: RailProps) {
             </div>
             {!preview && <>
               {realProgress?.steps.map(item => <button key={item.id} type="button" className="more-item" onClick={() => { setMenu(null); p.onOnboarding?.(); }}>
-                <span aria-hidden="true">{item.done ? "✓" : "○"}</span><span>{t(`onboard.${item.id}`)}</span>
+                <span aria-hidden="true" style={{ width: 16, textAlign: "center", flex: "none" }}>{item.done ? "✓" : "○"}</span>
+                <span className="grow">{t(`onboard.${item.id}`)}</span>
               </button>)}
               <button type="button" className="btn" onClick={() => { setMenu(null); p.onOnboarding?.(); }}>{t("onboard.reopen")}</button>
             </>}

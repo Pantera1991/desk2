@@ -637,7 +637,7 @@ function OtherSections({ tab }: { tab: Tab }) {
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, persistentSessions, updateLayout } = useDesk();
+  const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, persistent: persistentSessions, updateLayout } = useDesk();
   const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
   const version = deskVersion;
   if (!layout) return null;

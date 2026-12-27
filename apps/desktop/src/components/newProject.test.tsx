@@ -66,3 +66,33 @@ it("offers the existing folder or another name when the folder of a repository i
   await click("Sklonuj i otwórz sesję");
   expect(on.onClone).toHaveBeenCalledWith("a/desk2", "desk2-kopia", "claude");
 });
+
+it("shows a persistent error in the dialog when creation fails (M-1, W-03)", async () => {
+  on.onCreate.mockResolvedValueOnce("Brak programu git. Zainstaluj Git dla Windows (git-scm.com) albo odznacz „git init”.");
+  await type("nowy-bez-gita");
+  await click("Utwórz i otwórz sesję");
+  const alert = document.querySelector("[role='alert']");
+  expect(alert?.textContent).toContain("Brak programu git");
+  // Unchecking git init clears the error so the user can retry.
+  const checkbox = document.querySelector<HTMLInputElement>("input[type='checkbox']")!;
+  await act(async () => { checkbox.click(); });
+  expect(document.querySelector("[role='alert']")).toBeNull();
+});
+
+it("flags slashes immediately and lets the user pick an existing folder (L-14)", async () => {
+  await type("Projekty/proba");
+  expect(document.querySelector("[role='alert']")?.textContent).toContain("ukośników");
+  expect(button("Utwórz i otwórz sesję").disabled).toBe(true);
+  expect(on.onCreate).not.toHaveBeenCalled();
+
+  const pickFolder = vi.fn(async () => "/home/tester/Projekty/proba");
+  await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NewProjectDialog initialName="" agents={[]} projectsDir="/p" {...on} onPickFolder={pickFolder} />
+    </QueryClientProvider>,
+  ));
+  await settle();
+  await click("Wybierz istniejący folder…");
+  expect(pickFolder).toHaveBeenCalledOnce();
+  expect(on.onOpen).toHaveBeenCalledWith("/home/tester/Projekty/proba", "claude");
+});

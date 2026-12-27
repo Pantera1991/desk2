@@ -165,34 +165,43 @@ function Recent({ list, now, resume, onChat, onAll }: { list: HistorySession[]; 
   );
 }
 
-function First({ steps, onNew, onChat, onSteps }: { steps?: { id: OnboardingStep; done: boolean }[]; onNew: () => void; onChat: () => void; onSteps: () => void }) {
+function First({ onNew, onChat }: { onNew: () => void; onChat: () => void }) {
   const tr = useTr();
   const t = useT();
   return (
-    <>
-      <section className="st-hero" aria-label={tr("Zacznij od pierwszego projektu")}>
-        <h2>{tr("Zacznij od pierwszego projektu")}</h2>
-        <p className="st-ask">{tr("Wskaż folder, w którym agent ma pracować.")}</p>
-        <div className="st-acts">
-          <button type="button" className="st-b is-big is-main" onClick={onNew}>{t("start.newProject")}</button>
-          <button type="button" className="st-b is-big" onClick={onChat}>{tr("Porozmawiaj bez projektu")}</button>
-        </div>
-      </section>
-      {steps && steps.some((s) => !s.done) && (
-        <section aria-label={tr("Pierwsze kroki")}>
-          <Head link={tr("Pokaż wszystkie")} onLink={onSteps}>{fill(tr("Pierwsze kroki: {n} z {all}"), { n: steps.filter((s) => s.done).length, all: steps.length })}</Head>
-          <div className="st-list">
-            {steps.slice(0, 4).map((s) => (
-              <button key={s.id} type="button" onClick={onSteps}>
-                <Mark is={s.done ? "done" : "idle"} />
-                <span className="st-name st-grow">{t(`onboard.${s.id}`)}</span>
-                <span className="st-dim">{s.done ? tr("zrobione") : tr("do zrobienia")}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-    </>
+    <section className="st-hero" aria-label={tr("Zacznij od pierwszego projektu")}>
+      <h2>{tr("Zacznij od pierwszego projektu")}</h2>
+      <p className="st-ask">{tr("Wskaż folder, w którym agent ma pracować.")}</p>
+      <div className="st-acts">
+        <button type="button" className="st-b is-big is-main" onClick={onNew}>{t("start.newProject")}</button>
+        <button type="button" className="st-b is-big" onClick={onChat}>{tr("Porozmawiaj bez projektu")}</button>
+      </div>
+    </section>
+  );
+}
+
+/** Onboarding checklist: stays visible on Start until every step of the wizard is done (M-5). */
+function FirstSteps({ steps, onSteps }: { steps: { id: OnboardingStep; done: boolean }[]; onSteps: () => void }) {
+  const tr = useTr();
+  const t = useT();
+  const undone = steps.filter((s) => !s.done);
+  if (!undone.length) return null;
+  const shown = [...undone, ...steps.filter((s) => s.done)].slice(0, 4);
+  return (
+    <section aria-label={tr("Pierwsze kroki")}>
+      <Head link={tr("Pokaż wszystkie")} onLink={onSteps}>
+        {fill(tr("Pierwsze kroki: {n} z {all}"), { n: steps.length - undone.length, all: steps.length })}
+      </Head>
+      <div className="st-list">
+        {shown.map((s) => (
+          <button key={s.id} type="button" onClick={onSteps}>
+            <Mark is={s.done ? "done" : "idle"} />
+            <span className="st-name st-grow">{t(`onboard.${s.id}`)}</span>
+            <span className="st-dim">{s.done ? tr("zrobione") : tr("do zrobienia")}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -346,12 +355,15 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
   const morning = night ? undefined : evening?.view.morning;
   // Before the projects are read there are none, and who has had a night in Desk is not new here.
   const first = !morning && !snapshot.projects.length && !snapshot.totalSessions && !queue.length && !recent.length;
+  const hasPendingSteps = Boolean(steps && steps.some((s) => !s.done));
   const line = headline(waits.length, stopped.length, tr);
   const quiet = !queue.length && !work.length;
   const tasks = allTasks ? snapshot.tasks : snapshot.tasks.slice(0, TASKS);
   const hint = (text: string, combo: string) => (combo ? `${text} (${combo})` : text);
   const silent = evening?.view.phone ? tr("Telefon i Mac milczą.") : tr("Mac milczy.");
   const page = useMorning(morning, snapshot, morningActs);
+  const emptyMainAfterSetup =
+    !night && !page && !loading && !first && !hasPendingSteps && !queue.length && !spent.length && !recent.length && !work.length && !tasks.length && !failed.tasks;
   const title = () => {
     if (night) return fill(tr("Cisza do {time}"), { time: clock(night.until * 1000) });
     if (page) return morningHeadline(page, ownerName, tr);
@@ -385,7 +397,24 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
           {evening && night && <EveningHero evening={evening} waits={waits.length} stopped={stopped.length} finished={parts.finished.length} works={work.length > 0} onHour={() => setEnding(true)} onFailed={onError} />}
           {page && <MorningColumn m={page} onChat={() => go("rozmowa")} recent={last} />}
           {!night && !page && (queue.length > 0 || spent.length > 0) && <Queue list={queue} empty={spent} now={now} onAccounts={() => go("konta")} />}
-          {first && !night && !loading && <First steps={steps} onNew={onNewProject} onChat={() => go("rozmowa")} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />}
+          {first && !night && !loading && <First onNew={onNewProject} onChat={() => go("rozmowa")} />}
+          {!night && !page && !loading && hasPendingSteps && steps && (
+            <FirstSteps steps={steps} onSteps={() => void navigate({ to: ONBOARDING_ROUTE })} />
+          )}
+          {emptyMainAfterSetup && snapshot.projects.length > 0 && (
+            <section aria-label={tr("Projekty")}>
+              <Head link={tr("Wszystkie sesje")} onLink={() => go("sesje")}>{tr("Projekty")}</Head>
+              <div className="st-list">
+                {snapshot.projects.slice(0, 4).map((p) => (
+                  <button key={p.path} type="button" title={p.path} onClick={() => (openProject ? openProject(p.path) : go("sesje"))}>
+                    <Mark is={p.state === "working" ? "work" : p.state === "waiting" ? "wait" : "idle"} />
+                    <span className="st-name st-cut st-grow">{p.name}</span>
+                    <span className="st-dim">{p.detail || tr("Otwórz")}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {!night && !page && last}
           {work.length > 0 && <Work rows={work} now={now} open={open} onAll={() => go("sesje")} />}
           {(tasks.length > 0 || failed.tasks) && (

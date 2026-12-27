@@ -492,25 +492,60 @@ pub fn add(support: &Path, home: &Path, agent: &str, name: &str) -> Result<Added
     })
 }
 
-/// The command that logs `account` in, for a terminal tile. Quoted for the
-/// shell the tile runs (PowerShell on Windows).
-pub fn login_command(account: &Account) -> String {
-    let (var, cmd) = match account.agent.as_str() {
-        "claude" => ("CLAUDE_CONFIG_DIR", "claude auth login"),
-        "codex" => ("CODEX_HOME", "codex login"),
+fn resolve_agent_binary(prog: &str) -> Option<PathBuf> {
+    if prog == "claude" {
+        let preferred = crate::env::claude_bin();
+        return crate::agents::which(preferred)
+            .or_else(|| if preferred == "claude" { None } else { crate::agents::which("claude") });
+    }
+    crate::agents::which(prog)
+}
+
+/// Formats the login command for `account` using the full executable path whenever
+/// the CLI is installed (even outside PATH), quoted for PowerShell, cmd, or POSIX shells.
+pub(crate) fn format_login_command(
+    account: &Account,
+    shell: crate::agents::LoginShell,
+    which: impl Fn(&str) -> Option<PathBuf>,
+) -> String {
+    use crate::agents::LoginShell;
+    let (var, prog, args): (Option<&str>, &str, &str) = match account.agent.as_str() {
+        "claude" => (Some("CLAUDE_CONFIG_DIR"), "claude", "auth login"),
+        "codex" => (Some("CODEX_HOME"), "codex", "login"),
         // Antigravity keeps one login per machine: only the built-in account exists.
-        "agy" => return "agy login".to_string(),
+        "agy" => (None, "agy", "login"),
         // Gemini asks for the login on its first start.
-        _ => ("GEMINI_CLI_HOME", "gemini"),
+        _ => (Some("GEMINI_CLI_HOME"), "gemini", ""),
     };
-    if account.builtin {
-        return cmd.to_string();
+    let invoke = match which(prog) {
+        Some(path) => {
+            let full = path.display().to_string();
+            let exe = match shell {
+                LoginShell::PowerShell => format!("& {}", crate::agents::ps_quote(&full)),
+                LoginShell::Cmd => format!("\"{}\"", full.replace('"', "\"\"")),
+                LoginShell::Posix => crate::tmux::shell_quote(&full),
+            };
+            if args.is_empty() { exe } else { format!("{exe} {args}") }
+        }
+        None => {
+            if args.is_empty() { prog.to_string() } else { format!("{prog} {args}") }
+        }
+    };
+    if account.builtin || var.is_none() {
+        return invoke;
     }
-    if cfg!(windows) {
-        format!("$env:{var}='{}'; {cmd}", account.dir.replace('\'', "''"))
-    } else {
-        format!("{var}={} {cmd}", crate::tmux::shell_quote(&account.dir))
+    let var = var.unwrap();
+    match shell {
+        LoginShell::PowerShell => format!("$env:{var}='{}'; {invoke}", account.dir.replace('\'', "''")),
+        LoginShell::Cmd => format!("set \"{var}={}\" && {invoke}", account.dir.replace('"', "\"\"")),
+        LoginShell::Posix => format!("{var}={} {invoke}", crate::tmux::shell_quote(&account.dir)),
     }
+}
+
+/// The command that logs `account` in, for a terminal tile. Quoted for the
+/// shell the tile runs (PowerShell/cmd on Windows, zsh/POSIX on macOS & Linux).
+pub fn login_command(account: &Account) -> String {
+    format_login_command(account, crate::agents::current_shell(), resolve_agent_binary)
 }
 
 pub fn rename(support: &Path, id: &str, name: &str) -> Result<(), String> {
@@ -611,6 +646,7 @@ pub fn resolve_env(
     agent: &str,
     account: Option<&str>,
 ) -> Result<(Option<String>, Vec<(String, String)>), String> {
+    let account = account.filter(|id| !id.trim().is_empty());
     let all = list(support, home);
     let selected = match account {
         Some(id) => all.iter().find(|a| a.id == id && a.agent == agent),
@@ -728,7 +764,7 @@ pub fn report(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) 
                 crate::spent::measured(support, &a.agent, &a.id, at, |s| answer.has_room(&s.label, s.model.as_deref()));
                 if answer.has_any_room() { crate::routing_runtime::has_room(&a.agent, &a.id, a.is_default, at); }
             }
-            let signs_in = matches!(read.problem, Some(Problem::SignedOut | Problem::Expired | Problem::Unavailable | Problem::NoReading));
+            let signs_in = matches!(read.problem, Some(Problem::SignedOut | Problem::Expired | Problem::Unavailable | Problem::NoReading | Problem::NoCli));
             about.insert((a.agent.clone(), a.id.clone()), (read.checked_at, read.problem, signs_in.then(|| login_command(&a))));
             AccountUsage { account_id: a.id, agent: a.agent, windows: read.windows }
         })
@@ -1495,7 +1531,13 @@ mod tests {
         let added = add(&support, &home, "claude", "Praca").unwrap();
         assert_eq!(added.account.id, "claude-praca");
         assert!(Path::new(&added.account.dir).is_dir());
-        assert!(added.login_command.contains("CLAUDE_CONFIG_DIR") && added.login_command.ends_with("claude auth login"));
+        assert!(
+            added.login_command.contains("CLAUDE_CONFIG_DIR")
+                && added.login_command.contains("claude")
+                && added.login_command.ends_with("auth login"),
+            "unexpected login_command: {}",
+            added.login_command
+        );
         assert_eq!(add(&support, &home, "claude", "Praca").unwrap().account.id, "claude-praca-2");
         assert!(add(&support, &home, "grok", "x").is_err());
         assert!(add(&support, &home, "claude", "  ").is_err());
@@ -1527,6 +1569,79 @@ mod tests {
         assert!(list(&support, &home).iter().find(|a| a.id == "codex-default").unwrap().is_default);
         set_default(&support, "codex-default").unwrap();
         assert!(set_default(&support, "nope").is_err());
+    }
+
+    #[test]
+    fn login_command_uses_full_path_for_powershell_cmd_and_zsh() {
+        use crate::agents::LoginShell;
+        let builtin = Account {
+            id: "claude-default".into(),
+            agent: "claude".into(),
+            name: "Claude".into(),
+            dir: r"C:\Users\tester\.claude".into(),
+            builtin: true,
+            is_default: true,
+            api_provider: None,
+            api_model: None,
+        };
+        let custom = Account {
+            id: "claude-work".into(),
+            agent: "claude".into(),
+            name: "Praca".into(),
+            dir: r"C:\Users\Jan Kowalski\desk\claude-work".into(),
+            builtin: false,
+            is_default: false,
+            api_provider: None,
+            api_model: None,
+        };
+        let win_bin = |_: &str| Some(PathBuf::from(r"C:\Users\Jan Kowalski\.local\bin\claude.exe"));
+        let mac_bin = |_: &str| Some(PathBuf::from("/Users/tester/.local/bin/claude"));
+
+        assert_eq!(
+            format_login_command(&builtin, LoginShell::PowerShell, win_bin),
+            r"& 'C:\Users\Jan Kowalski\.local\bin\claude.exe' auth login"
+        );
+        assert_eq!(
+            format_login_command(&custom, LoginShell::PowerShell, win_bin),
+            r"$env:CLAUDE_CONFIG_DIR='C:\Users\Jan Kowalski\desk\claude-work'; & 'C:\Users\Jan Kowalski\.local\bin\claude.exe' auth login"
+        );
+        assert_eq!(
+            format_login_command(&builtin, LoginShell::Cmd, win_bin),
+            r#""C:\Users\Jan Kowalski\.local\bin\claude.exe" auth login"#
+        );
+        assert_eq!(
+            format_login_command(&custom, LoginShell::Cmd, win_bin),
+            r#"set "CLAUDE_CONFIG_DIR=C:\Users\Jan Kowalski\desk\claude-work" && "C:\Users\Jan Kowalski\.local\bin\claude.exe" auth login"#
+        );
+        assert_eq!(
+            format_login_command(&builtin, LoginShell::Posix, mac_bin),
+            "'/Users/tester/.local/bin/claude' auth login"
+        );
+        let mac_custom = Account { dir: "/Users/tester/desk/claude-work".into(), ..custom.clone() };
+        assert_eq!(
+            format_login_command(&mac_custom, LoginShell::Posix, mac_bin),
+            "CLAUDE_CONFIG_DIR='/Users/tester/desk/claude-work' '/Users/tester/.local/bin/claude' auth login"
+        );
+        // Missing CLI falls back to bare command name.
+        assert_eq!(
+            format_login_command(&builtin, LoginShell::PowerShell, |_| None),
+            "claude auth login"
+        );
+    }
+
+    #[test]
+    fn resolve_env_treats_empty_account_as_none_for_shell() {
+        let t = tempdir().unwrap();
+        let (support, home) = (t.path().join("s"), t.path().join("h"));
+        // Waking a sleeping shell session can pass Some("") from older layouts (M-7).
+        assert_eq!(resolve_env(&support, &home, "shell", Some("")).unwrap(), (None, vec![]));
+        assert_eq!(resolve_env(&support, &home, "shell", Some("   ")).unwrap(), (None, vec![]));
+        assert_eq!(resolve_env(&support, &home, "run", Some("")).unwrap(), (None, vec![]));
+        assert!(resolve_env(&support, &home, "shell", Some("bogus")).is_err());
+        assert_eq!(
+            session_choice(&crate::layout::Layout::default(), "/p", "shell", 0, Some("".into())),
+            None
+        );
     }
 
     #[test]

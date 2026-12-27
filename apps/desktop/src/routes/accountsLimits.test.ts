@@ -166,4 +166,30 @@ describe("accounts screen", () => {
     expect(accountWeek([earlier], "a", new Date(NOW * 1000), 7)[2].value).toBe(80);
     expect(accountWeek([earlier], "a", new Date(NOW * 1000), 7)[1].value).toBeNull();
   });
+
+  it("does not show the active badge on signed-out, expired, or uninstalled accounts (M-14)", () => {
+    const screen = cards(
+      [
+        account("claude-default", "claude", true),
+        account("codex-default", "codex", true),
+        account("agy-default", "agy", true),
+        account("claude-ready", "claude", true),
+      ],
+      [
+        { accountId: "claude-default", agent: "claude", windows: [], problem: "signedOut", loginCommand: "claude auth login" },
+        { accountId: "codex-default", agent: "codex", windows: [], problem: "noCli", loginCommand: "codex login" },
+        { accountId: "agy-default", agent: "agy", windows: [], problem: "expired", loginCommand: "agy login" },
+        { accountId: "claude-ready", agent: "claude", windows: [window_("5h", 10)] },
+      ],
+    ) as unknown as { accounts: Array<{ id: string; active: boolean; inactive: boolean; classes: string }> };
+
+    const byId = Object.fromEntries(screen.accounts.map((a) => [a.id, a]));
+    expect(byId["claude-default"].active).toBe(false);
+    expect(byId["claude-default"].inactive).toBe(false);
+    expect(byId["claude-default"].classes).not.toContain("cyan-glow");
+    expect(byId["codex-default"].active).toBe(false);
+    expect(byId["agy-default"].active).toBe(false);
+    expect(byId["claude-ready"].active).toBe(true);
+    expect(byId["claude-ready"].classes).toContain("cyan-glow");
+  });
 });
