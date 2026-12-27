@@ -1,6 +1,6 @@
 import { reopened, keptTurns, type KeptChats } from "./keptChats";
 import type { ChatUsage, Turn } from "./chatModel";
-import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
+import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { chatNow, isSpent, taskWaits } from "./childReports";
 import type { MessageQueue, QueuedMessage } from "./messageQueue";
 import type { TeamChannel } from "./teamChannel";
@@ -24,6 +24,10 @@ export interface ResumeItem {
   persistent?: boolean;
   /** The message in the channel of the team that this bot was answering. */
   reply?: string | null;
+  /** Whose agent session `sessionId` belonged to before restart. */
+  owner?: SessionOwner;
+  /** True when the user switched agent/account/folder and the next message should carry over silently. */
+  carryOver?: boolean;
 }
 /** `crashed`: Desk ended again while it was going through the plan (the core writes this one). */
 type Why = "limit" | "stopped" | "temporary" | "closed" | "unknown" | "crashed";
@@ -99,6 +103,8 @@ export function planOf({ store, queue, team, waitsForDisk = () => false, now = D
         asked: chat.pending ? chat.pending.summary || chat.pending.tool : null,
         persistent: chat.persistent?.status === "active",
         reply: team?.replyOf(meta.id) ?? null,
+        owner: store.sessionOwner(meta.id),
+        carryOver: store.needsCarryOver(meta.id) || undefined,
       });
     } else {
       if (meta.managerMode) leads.push(meta.id);
@@ -219,7 +225,12 @@ export class UpdateResume {
     const now = store.get(chatId);
     if (now?.meta.started || now?.chat.busy) return null;
     if (meta) {
-      store.seed({ ...meta, id: chatId, started: false, mirror: false, mcpChanging: false }, { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId });
+      store.seed(
+        { ...meta, id: chatId, started: false, mirror: false, mcpChanging: false },
+        { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId },
+        item.owner,
+        item.carryOver ? { carryOver: true } : undefined,
+      );
     } else if (!kept.open(chatId)) return REASON.unknown;
     if (item.reply) team.goOn(chatId, item.reply);
     const children = told.filter((t) => slug && parent(slugOf(t.chatId) ?? "") === slug)

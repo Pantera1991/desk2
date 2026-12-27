@@ -40,17 +40,43 @@ export function botThreadSettings(bot: BotSpec, workspace: string, { catalog, ge
   };
 }
 
-function savedChat(botId: string): { sessionId: string | null; turns: Turn[]; owner?: SessionOwner } {
+function savedChat(botId: string): { sessionId: string | null; turns: Turn[]; owner?: SessionOwner; cwd?: string; carryOver?: boolean; moveFrom?: { from: string | undefined } } {
   try {
-    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as { sessionId?: unknown; turns?: unknown; owner?: SessionOwner } | null;
+    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as {
+      sessionId?: unknown; turns?: unknown; owner?: SessionOwner; cwd?: unknown; carryOver?: unknown; moveFrom?: { from?: string };
+    } | null;
     return {
       sessionId: typeof raw?.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
       turns: Array.isArray(raw?.turns) ? raw.turns as Turn[] : [],
       owner: typeof raw?.owner?.agent === "string" ? raw.owner : undefined,
+      cwd: typeof raw?.cwd === "string" && raw.cwd ? raw.cwd : undefined,
+      carryOver: raw?.carryOver === true,
+      moveFrom: raw?.moveFrom && typeof raw.moveFrom === "object" ? { from: typeof raw.moveFrom.from === "string" ? raw.moveFrom.from : undefined } : undefined,
     };
   } catch {
     return { sessionId: null, turns: [] };
   }
+}
+
+/** When a bot's settings change while its chat is not open yet, mark its saved record for silent carryover if needed. */
+export function markSavedBotSwitched(botId: string, next: { cwd?: string; owner?: SessionOwner }): void {
+  try {
+    const saved = savedChat(botId);
+    if (!saved.turns.length) return;
+    const sameFolder = !saved.cwd || !next.cwd || saved.cwd === next.cwd;
+    const sameAgent = !saved.owner || !next.owner || (
+      saved.owner.agent === next.owner.agent
+      && (saved.owner.program || saved.owner.agent) === (next.owner.program || next.owner.agent)
+      && (saved.owner.account || `${saved.owner.agent}-default`) === (next.owner.account || `${next.owner.agent}-default`)
+    );
+    if (sameFolder && sameAgent) return;
+    keepRoom(localStorage, storageKey(botId), JSON.stringify({
+      sessionId: null,
+      cwd: next.cwd ?? saved.cwd,
+      carryOver: true,
+      turns: saved.turns,
+    }));
+  } catch { /* ignore storage errors */ }
 }
 
 /** Puts the bot's chat in the store, where it was left. False while no folder for it is known. */
@@ -59,10 +85,19 @@ export function openBotThread(store: ChatStore, bot: Bot, botContext: string, wo
   if (store.get(id)) return true;
   const settings = { ...botThreadSettings(bot, workspace, world), id, title: bot.name, botContext };
   if (!settings.cwd) return false;
-  const { sessionId, turns, owner } = savedChat(bot.id);
+  const { sessionId, turns, owner, cwd: savedCwd, carryOver, moveFrom } = savedChat(bot.id);
   if (turns.length) {
+    const folderChanged = Boolean(savedCwd && settings.cwd && savedCwd !== settings.cwd);
+    const seedOpts = carryOver || folderChanged || moveFrom
+      ? { ...(carryOver || folderChanged ? { carryOver: true } : {}), ...(!folderChanged && moveFrom ? { moveFrom } : {}) }
+      : undefined;
     // A limit may have moved the chat to another agent: the bot's own one cannot resume that session.
-    store.seed({ ...settings, started: false, createdAt: Date.now(), tile: null, mirror: false, disabledMcp: [] }, { ...reopened(id, turns), sessionId }, owner);
+    store.seed(
+      { ...settings, started: false, createdAt: Date.now(), tile: null, mirror: false, disabledMcp: [] },
+      { ...reopened(id, turns), sessionId: folderChanged ? null : sessionId },
+      folderChanged ? undefined : owner,
+      seedOpts,
+    );
   } else {
     store.create({ ...settings, sessionId: sessionId ?? undefined, mirror: false });
   }
@@ -75,12 +110,21 @@ export function keepBotThreads(store: ChatStore): () => void {
   const save = () => {
     for (const { meta, chat } of store.getSnapshot()) {
       if (!meta.id.startsWith("bot:")) continue;
+      const carryOver = store.needsCarryOver(meta.id);
+      const pendingMove = store.pendingMove(meta.id);
       // Streamed text changes the turns many times a second: written when a message is added or an answer ends.
-      const mark = `${chat.sessionId}:${chat.turns.length}:${chat.turns[0]?.id}:${chat.busy}`;
+      const mark = `${chat.sessionId}:${chat.turns.length}:${chat.turns[0]?.id}:${chat.busy}:${carryOver ? 1 : 0}:${pendingMove ? `1:${pendingMove.from ?? ""}` : "0"}:${meta.cwd}`;
       if (written.get(meta.id) === mark) continue;
       written.set(meta.id, mark);
       try {
-        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({ sessionId: chat.sessionId, owner: store.sessionOwner(meta.id), turns: keptTurns(chat.turns) }));
+        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({
+          sessionId: chat.sessionId,
+          owner: store.sessionOwner(meta.id),
+          cwd: meta.cwd,
+          ...(carryOver && { carryOver: true }),
+          ...(pendingMove && { moveFrom: pendingMove }),
+          turns: keptTurns(chat.turns),
+        }));
       } catch { /* no storage: the agent still has its own transcript */ }
     }
   };

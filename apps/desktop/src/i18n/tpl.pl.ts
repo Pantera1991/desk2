@@ -357,7 +357,7 @@ export const tplPl = {
   "rz.082": "Pracował {t}",
   "rz.083": "Zezwolić: {tool}?",
   "rz.084": "Dziś, {t}",
-  "rz.085": "Ustawienia zmienione. Kolejna wiadomość zaczyna nową sesję agenta.",
+  "rz.085": "Ustawienia zmienione. Kolejna wiadomość pójdzie dalej z tą rozmową.",
   "rz.086": "{who} myśli…",
   "rz.087": "Ułóż plan pracy na dziś.",
   "rz.088": "Zaproponuj testy dla",

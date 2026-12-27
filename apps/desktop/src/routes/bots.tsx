@@ -54,7 +54,8 @@ import { buildBotSystemContext, parseBotMemory } from "@/lib/botMemory";
 import { botsWorkingInChat, buildHandoffMessage } from "@/lib/botTeam";
 import { addRoutine, removeRoutine as withoutRoutine } from "@/lib/botRoutines";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS, type QuickBotPreset } from "@/lib/botPresets";
-import { botThreadId, botThreadSettings, manageByMessage, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, manageByMessage, markSavedBotSwitched, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
+import { threadModel } from "@/lib/tileChat";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { botSession } from "@/lib/nativeBrowser";
 import { SideListToggle, useSideList } from "@/components/SideListToggle";
@@ -1049,7 +1050,16 @@ export function BotsView() {
     try {
       if (editing) {
         await api.automationsUpdate(editing.id, baseSpec);
-        void store.configure(botThreadId(editing.id), botThreadSettings(baseSpec, activeWorkspace, world));
+        const nextSettings = botThreadSettings(baseSpec, activeWorkspace, world);
+        if (store.get(botThreadId(editing.id))) {
+          void store.configure(botThreadId(editing.id), nextSettings);
+        } else {
+          const m = threadModel(nextSettings);
+          markSavedBotSwitched(editing.id, {
+            cwd: nextSettings.cwd,
+            owner: { agent: m.agent, program: nextSettings.selectedModel?.program, account: nextSettings.account },
+          });
+        }
         toast(tr("Zapisano bota · {name}").replace("{name}", baseSpec.name));
       } else {
         const created = await api.automationsCreate(baseSpec);

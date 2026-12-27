@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { botThreadId, botThreadSettings, configureChat, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, configureChat, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
@@ -244,7 +244,10 @@ export class PhoneBridge {
       (cur.selectedModel?.program ?? "") === (wanted.selectedModel?.program ?? "") &&
       (cur.autoModel || curModel.id === wantModel.id) &&
       (cur.autoModel || (threadEffort(cur) ?? "") === (threadEffort(wanted) ?? "")) &&
-      (cur.account ?? "") === (wanted.account ?? "");
+      (cur.account ?? "") === (wanted.account ?? "") &&
+      (cur.cwd ?? "") === (wanted.cwd ?? "") &&
+      (cur.projectPath ?? null) === (wanted.projectPath ?? null) &&
+      cur.perm === wanted.perm;
     if (!sameChoice) {
       await store.configure(thread, wanted);
     }
@@ -983,10 +986,17 @@ export class PhoneBridge {
     const spec = specFromForm(form, before, catalog, detectGeminiProgram(agents, catalog));
     const saved = before ? await api.automationsUpdate(before.id, spec) : await api.automationsCreate(spec);
     await this.botsChanged();
+    const workspace = await api.automationsWorkspace(saved.id).catch(() => "");
+    const nextSettings = botThreadSettings(spec, workspace, await this.world());
     if (store.get(botThreadId(saved.id))) {
-      const workspace = await api.automationsWorkspace(saved.id).catch(() => "");
-      await store.configure(botThreadId(saved.id), botThreadSettings(spec, workspace, await this.world()));
+      await store.configure(botThreadId(saved.id), nextSettings);
       store.rename(botThreadId(saved.id), spec.name);
+    } else if (before) {
+      const m = threadModel(nextSettings);
+      markSavedBotSwitched(saved.id, {
+        cwd: nextSettings.cwd,
+        owner: { agent: m.agent, program: nextSettings.selectedModel?.program, account: nextSettings.account },
+      });
     }
     return { id: saved.id, form: formOf(spec, catalog) };
   }
