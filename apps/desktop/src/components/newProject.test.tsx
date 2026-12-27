@@ -66,3 +66,15 @@ it("offers the existing folder or another name when the folder of a repository i
   await click("Sklonuj i otwórz sesję");
   expect(on.onClone).toHaveBeenCalledWith("a/desk2", "desk2-kopia", "claude");
 });
+
+it("shows a persistent error in the dialog when creation fails (M-1, W-03)", async () => {
+  on.onCreate.mockResolvedValueOnce("Brak programu git. Zainstaluj Git dla Windows (git-scm.com) albo odznacz „git init”.");
+  await type("nowy-bez-gita");
+  await click("Utwórz i otwórz sesję");
+  const alert = document.querySelector("[role='alert']");
+  expect(alert?.textContent).toContain("Brak programu git");
+  // Unchecking git init clears the error so the user can retry.
+  const checkbox = document.querySelector<HTMLInputElement>("input[type='checkbox']")!;
+  await act(async () => { checkbox.click(); });
+  expect(document.querySelector("[role='alert']")).toBeNull();
+});

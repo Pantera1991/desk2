@@ -24,8 +24,8 @@ export function NewProjectDialog({
   agents: AgentInfo[];
   projectsDir: string;
   onClose: () => void;
-  onCreate: (o: { name: string; agent: string; git: boolean; auto: boolean }) => void;
-  onClone: (repo: string, name: string, agent: string) => void;
+  onCreate: (o: { name: string; agent: string; git: boolean; auto: boolean }) => void | string | null | Promise<void | string | null>;
+  onClone: (repo: string, name: string, agent: string) => void | string | null | Promise<void | string | null>;
   /** The folder is already there: a session in it. */
   onOpen: (path: string, agent: string) => void;
 }) {
@@ -35,6 +35,8 @@ export function NewProjectDialog({
   const [agent, setAgent] = useState(options[0].id);
   const [git, setGit] = useState(true);
   const [auto, setAuto] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const { data: repos = [] } = useQuery({ queryKey: ["github-repos"], queryFn: () => api.githubRepos(), staleTime: 60_000 });
   const shown = name.trim() || "nowy-projekt";
   const dir = projectsDir.replace(/\/$/, "");
@@ -44,12 +46,26 @@ export function NewProjectDialog({
   const folder = (of: string) => ({ queryKey: ["existing-project", projectsDir, of], queryFn: () => api.existingProject(projectsDir, of), staleTime: 0 });
   const { data: existing = null } = useQuery({ ...folder(name.trim()), enabled: !!name.trim() });
   const submit = async () => {
+    if (busy) return;
+    setError(null);
     // Enter may come before the answer about the last letter: then the window says it first.
     const found = await qc.fetchQuery(folder(shown)).catch(() => null);
     if (found && found !== existing) return setName(shown);
-    if (found) onOpen(found, agent);
-    else if (repo) onClone(repo, shown, agent);
-    else onCreate({ name: shown, agent, git, auto });
+    if (found) {
+      onOpen(found, agent);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = repo
+        ? await onClone(repo, shown, agent)
+        : await onCreate({ name: shown, agent, git, auto });
+      if (typeof res === "string" && res) setError(res);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
   };
   const pickRepo = async (fullName: string) => {
     if (repo === fullName) return setRepo(null);
@@ -71,7 +87,7 @@ export function NewProjectDialog({
           className="field"
           autoFocus
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); setError(null); }}
           onKeyDown={(e) => { if (e.key === "Enter") void submit(); }}
           placeholder="sklep-landing"
         />
@@ -98,13 +114,18 @@ export function NewProjectDialog({
       </div>
       {!existing && !repo && (
         <>
-          <label className="check"><input type="checkbox" checked={git} onChange={() => setGit(!git)} />git init</label>
+          <label className="check"><input type="checkbox" checked={git} onChange={() => { setGit(!git); setError(null); }} />git init</label>
           <label className="check"><input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} />{t("np.autostart")}</label>
         </>
       )}
+      {error && (
+        <div role="alert" className="t-rose" style={{ fontSize: 12 }}>
+          {error}
+        </div>
+      )}
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="btn-primary" onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
       </div>
     </Dialog>
   );
