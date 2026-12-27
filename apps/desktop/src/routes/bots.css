@@ -1153,3 +1153,12 @@
 .bots-mention-opt:hover {
   background: var(--elevated-2);
 }
+
+/* Leave the bottom edge free for the chat composer and its send button. */
+body:has(.bots-workspace) .toast-stack {
+  bottom: auto;
+  top: var(--space-8);
+  right: 50%;
+  transform: translateX(50%);
+  max-width: 50%;
+}

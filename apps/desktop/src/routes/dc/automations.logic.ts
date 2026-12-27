@@ -7,6 +7,7 @@ import {
 import { mcpLogRows } from "../mcpModel";
 
 interface Props {
+  channelsPanel?: React.ReactNode;
   page?: "jobs" | "bots";
   loading?: boolean;
   loadError?: string;
@@ -251,6 +252,7 @@ export class Component extends DCLogic<Props, State> {
     const mcpReadTotal = Number(this.props.mcpReadTotal || 0);
     return {
       jobs, bots, showJobs, showBots: !showJobs, jobCount: jobs.length, botCount: bots.length,
+      channelsPanel: this.props.channelsPanel,
       pageTitle: this.tr(this.props.page ? (showJobs ? "Automatyzacje" : "Boty") : "Automatyzacje i boty"),
       addLabel: this.tr(showJobs ? "Nowa automatyzacja" : "Nowy bot"),
       legacyTabs: !this.props.page,

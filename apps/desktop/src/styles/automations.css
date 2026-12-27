@@ -111,9 +111,7 @@
 .desk-auto .progress i{width:100%;animation:desk-auto-running 1.4s ease-in-out infinite alternate}
 @keyframes desk-auto-running{from{opacity:.25}to{opacity:1}}
 
-.automation-page { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
-.automation-page > .scr { flex:1; min-height:0; height:auto; }
-.automation-channels-box { flex:none; margin:0; padding:6px 24px; border:0; border-bottom:1px solid var(--hairline); border-radius:0; background:var(--rail); box-shadow:none; }
+.automation-channels-box { flex:none; padding:var(--space-2) var(--space-3); }
 .automation-channels-box > summary { cursor:pointer; font-size:12px; font-weight:500; color:var(--fg-muted); list-style-position:inside; padding:2px 0; }
 .automation-channels-box[open] > summary,
 .automation-channels-box > summary:hover { color:var(--fg); }
