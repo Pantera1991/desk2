@@ -151,6 +151,18 @@ export function buildAccountRows(accounts: Account[], usage: AccountUsage[], age
   });
 }
 
+/** True only when the account can actually start new sessions (API key or installed, signed-in CLI). */
+export const isAccountUsable = (
+  a: Pick<AccountRow, "apiProvider" | "cliInstalled" | "problem">,
+): boolean =>
+  Boolean(
+    a.apiProvider ||
+      (a.cliInstalled !== false &&
+        a.problem !== "noCli" &&
+        a.problem !== "signedOut" &&
+        a.problem !== "expired"),
+  );
+
 /** The windows that decide whether the account can work, excluding expired windows when `nowSec` is given. */
 export const decidingOf = (a: Pick<AccountRow, "windows">, nowSec = 0): QuotaWindow[] =>
   deciding(nowSec > 0 ? a.windows.filter((w) => !isWindowExpired(w, nowSec)) : a.windows, (w) => w.percent);

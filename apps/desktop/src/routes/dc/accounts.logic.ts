@@ -10,6 +10,7 @@ import {
   decidingOf,
   fmtPace,
   hasKnownReset,
+  isAccountUsable,
   isWindowExpired,
   quotaColor,
   resetsIn,
@@ -60,7 +61,7 @@ export class Component extends DCLogic {
       : allRows;
     const autoSwitch = s.autoSwitchLocal !== undefined ? s.autoSwitchLocal : !!this.props.autoSwitch;
     const nowSec = Math.floor(Date.now() / 1000);
-    const active = allRows.find(a => a.isDefault && a.agent === 'claude') || allRows.find(a => a.isDefault);
+    const active = allRows.find(a => a.isDefault && isAccountUsable(a) && a.agent === 'claude') || allRows.find(a => a.isDefault && isAccountUsable(a));
     const advice = switchAdvice(allRows, nowSec);
     const showAdvice = s.suggest && !s.dismissed && !!advice;
     const shortDays = [this.tr('nd.'), this.tr('pn.'), this.tr('wt.'), this.tr('śr.'), this.tr('czw.'), this.tr('pt.'), this.tr('sob.')];
@@ -92,7 +93,9 @@ export class Component extends DCLogic {
     const readNote = (a) => a.windows.length && a.checkedAt && nowSec - a.checkedAt > OLD_SECONDS ? this.tr('Stan z {when}.', { when: when(a.checkedAt, nowSec) }) : '';
     const accounts = rows.map((a,i) => {
       const source = sources[sourceIndex(a.agent, a.apiProvider)];
-      const current = a.isDefault;
+      const usable = isAccountUsable(a);
+      const current = a.isDefault && usable;
+      const canActivate = !a.isDefault && usable;
       const wide = i < wideCount;
       const windows = a.windows.length ? a.windows.map((w) => {
         const period = w.label === '5h' ? this.tr(source.period) : this.tr('7 dni');
@@ -156,7 +159,7 @@ export class Component extends DCLogic {
       const needsInstall = !a.apiProvider && a.cliInstalled === false;
       const canLogin = Boolean(a.loginCommand || (needsInstall && a.installable));
       return {
-        ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan,
+        ...a, hasFolder: !a.apiProvider, active: current, inactive: canActivate, avatar: source.avatar, plan: source.plan,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
         windows, note, hasNote: !!note, canLogin,
