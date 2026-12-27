@@ -3928,7 +3928,10 @@ impl mcp::McpHost for DesktopMcpHost {
                 }
             }
         }
-        if begun {
+        let auto_switch = layout::load(&self.app.state::<App>().layout_path).auto_switch_accounts;
+        // When automatic account switching is enabled for chat sub-sessions, ChatStore switches the thread in-place
+        // on an immediate limit error rather than killing the newly opened tile underneath it.
+        if begun && (in_terminal || !auto_switch) {
             let stopped = if in_terminal { self.stopped_in_terminal(&slug, account.as_deref(), opened_at) } else { start.stopped(FIRST_MOMENTS) };
             if let Some(said) = stopped {
                 let app = self.app.state::<App>();

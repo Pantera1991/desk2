@@ -267,3 +267,109 @@ describe("manual account switch in place", () => {
     expect(store.get(gemId)!.meta.account).toBe("gemini-firma2");
   });
 });
+
+describe("automatic same-agent account switch when autoSwitchAccounts is enabled", () => {
+  const LIMIT_5H = "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)";
+  const OPUS = { agent: "claude" as const, id: "opus", name: "Opus 5.6", efforts: ["low", "high"], effort: "high" };
+
+  function makeAutoSwitchDesk(opts: { sameAccounts?: string[]; nextPlaces?: Place[]; carryResult?: boolean } = {}) {
+    let now = 2_000_000;
+    const starts: { id: string; agent: string; model: string | null; effort: string | null; resume: string | null; account?: string; provider?: string }[] = [];
+    const sends: { id: string; text: string }[] = [];
+    const nextAccount = vi.fn(async (agent: string, _model: string, excluded: string[]) => {
+      if (agent !== "claude") return null;
+      return (opts.sameAccounts ?? []).find((acc) => !excluded.includes(`account:${acc}`)) ?? null;
+    });
+    const resolveAuto = vi.fn(async (_prompt: string, { excluded = [] }: ChatRouteOptions): Promise<RouteDecision> => {
+      const free = (opts.nextPlaces ?? []).find((p) => !excluded.includes(`account:${p.accountId}`) && !excluded.includes(p.agent));
+      if (!free) throw new Error("Auto: Brak dostępnego agenta: claude: limit 5h wyczerpany do 27.12 16:10");
+      return { ...free, effort: "", reason: "reguła zapasowa", skipped: [] };
+    });
+    const carry = vi.fn(async () => opts.carryResult ?? true);
+    const backend: ChatBackend = {
+      start: vi.fn(async (id, agent, _cwd, model, effort, _perm, resume, extra) => {
+        starts.push({ id, agent, model, effort, resume, account: extra?.account, provider: extra?.provider });
+        return undefined;
+      }),
+      send: vi.fn(async (id, text) => { sends.push({ id, text }); }),
+      interrupt: vi.fn(async () => {}),
+      answer: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+      nextAccount,
+      resolveAuto,
+      carry,
+    };
+    const store = new ChatStore(backend, () => now);
+    store.setAutoSwitch(true);
+    const say = (id: string, ...events: Record<string, unknown>[]) => {
+      for (const e of events) store.handleEvent({ chatId: id, ...e } as ChatEvent);
+      store.flush();
+    };
+    return { store, backend, starts, sends, nextAccount, resolveAuto, carry, say };
+  }
+
+  it("switches to another free account of the same agent on immediate 5-hour limit, keeping model & effort and never double-sending", async () => {
+    const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY] });
+    const id = d.store.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+    await d.store.send(id, "Napraw wybór profilu");
+    d.say(id, { type: "turn_start" }, { type: "text_delta", text: LIMIT_5H }, { type: "error", message: LIMIT_5H }, { type: "turn_end", sessionId: "s1", interrupted: false });
+    await vi.waitFor(() => expect(d.sends).toHaveLength(2));
+    d.say(id, { type: "turn_start" }, { type: "text_delta", text: "Gotowe na Firma 2." }, { type: "turn_end", sessionId: "s2", interrupted: false });
+
+    expect(d.starts[0]).toMatchObject({ agent: "claude", model: "opus", effort: "high", account: "claude-default" });
+    expect(d.starts[1]).toMatchObject({ agent: "claude", model: "opus", effort: "high", account: "claude-firma2" });
+    expect(d.resolveAuto).not.toHaveBeenCalled();
+    expect(d.store.get(id)!.chat.turns.filter((t) => t.role === "user")).toHaveLength(1);
+    expect(d.sends.map((s) => s.text)).toEqual(["Napraw wybór profilu", "Napraw wybór profilu"]);
+    expect(d.store.get(id)!.meta).toMatchObject({ account: "claude-firma2", selectedModel: { id: "opus", effort: "high" } });
+    expect(d.store.get(id)!.chat.error).toBeNull();
+  });
+
+  it("continues interrupted mid-work Kierownik sub-session (open_session tile chat) on another free account via carry without re-sending the original task", async () => {
+    const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY], carryResult: true });
+    const id = "seschat:biuro-3d-opus";
+    d.store.create({ id, tile: "biuro-3d-opus", mirror: false, cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+
+    const switchingSeen: boolean[] = [];
+    d.store.subscribe(() => {
+      if (d.store.isAutoSwitching(id)) switchingSeen.push(true);
+    });
+
+    await d.store.send(id, "Zbuduj biuro 3D i zatwierdź commitem");
+    d.say(
+      id,
+      { type: "turn_start" },
+      { type: "tool_call", id: "t1", name: "Bash", summary: "pnpm test" },
+      { type: "tool_result", id: "t1", ok: true, output: "ok" },
+      { type: "text_delta", text: LIMIT_5H },
+      { type: "error", message: LIMIT_5H },
+      { type: "turn_end", sessionId: "sess-biuro", interrupted: false },
+    );
+    await vi.waitFor(() => expect(d.sends).toHaveLength(2));
+    d.say(id, { type: "turn_start" }, { type: "text_delta", text: "Dokończono na Firma 2." }, { type: "turn_end", sessionId: "sess-biuro", interrupted: false });
+
+    expect(switchingSeen.length).toBeGreaterThan(0);
+    expect(d.store.isAutoSwitching(id)).toBe(false);
+    expect(d.carry).toHaveBeenCalledWith("/p", "claude-default", "claude-firma2", "sess-biuro");
+    expect(d.starts[1]).toMatchObject({ agent: "claude", model: "opus", effort: "high", resume: "sess-biuro", account: "claude-firma2" });
+    expect(d.sends[0].text).toBe("Zbuduj biuro 3D i zatwierdź commitem");
+    expect(d.sends[1].text).toContain("Limit poprzedniego konta się skończył");
+    expect(d.sends[1].text).not.toContain("Zbuduj biuro 3D i zatwierdź commitem");
+    expect(d.store.get(id)!.chat.error).toBeNull();
+  });
+
+  it("refuses to auto-continue when a permission request is pending", async () => {
+    const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY] });
+    const id = d.store.create({ id: "c-ask", cwd: "/p", projectPath: "/p", projectName: "p", perm: "ask", account: "claude-default", selectedModel: OPUS });
+    await d.store.send(id, "Usuń stare pliki");
+    d.say(
+      id,
+      { type: "turn_start" },
+      { type: "permission_request", id: "p1", tool: "Bash", summary: "rm -rf old" },
+      { type: "error", message: LIMIT_5H },
+      { type: "turn_end", sessionId: "s2", interrupted: false },
+    );
+    expect(d.starts).toHaveLength(1);
+    expect(d.store.get(id)!.chat.error).toContain("oczekiwania na Twoją decyzję");
+  });
+});

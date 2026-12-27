@@ -9,6 +9,7 @@ import { ChatStore, IDLE_HIBERNATE_CHECK_MS, IDLE_HIBERNATE_MS, type ChatBackend
 import { visibleChats } from "@/lib/visibleChats";
 import { backgroundApi, openTasks } from "@/lib/background";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
+import { decidingWindows } from "@/lib/limits";
 import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
 import { DISK_KEY, useWorktreeDisk, worktreeDisk } from "@/lib/worktreeDisk";
@@ -41,6 +42,38 @@ const agentChats: ChatBackend = {
   start: api.chatStart,
   warm: api.chatWarm,
   resolveAuto: (prompt, options) => chooseAuto(invoke, prompt, options),
+  nextAccount: async (agent, model, excluded) => {
+    if (!isTauriRuntime() || agent === "agy") return null;
+    const [accounts, usage] = await Promise.all([
+      api.accountsList().catch(() => []),
+      api.accountsUsage([agent]).catch(() => []),
+    ]);
+    const usageById = new Map(usage.filter((u) => u.agent === agent).map((u) => [u.accountId, u]));
+    const peakOf = (id: string): number | null => {
+      const entry = usageById.get(id);
+      if (!entry?.windows.length) return null;
+      const wins = decidingWindows(entry.windows);
+      return wins.length ? Math.max(...wins.map((w) => w.usedPercent)) : null;
+    };
+    // Only subscription accounts (never silently switch to paid API-key accounts).
+    const candidates = accounts
+      .filter((a) => a.agent === agent && !a.apiProvider && !excluded.includes(`account:${a.id}`))
+      .sort((a, b) => {
+        const pa = peakOf(a.id);
+        const pb = peakOf(b.id);
+        if (pa !== null && pb !== null) return pa - pb;
+        if (pa !== null) return -1;
+        if (pb !== null) return 1;
+        return Number(b.isDefault) - Number(a.isDefault) || Number(b.builtin) - Number(a.builtin);
+      });
+    for (const acc of candidates) {
+      const peak = peakOf(acc.id);
+      if (peak !== null && peak >= 99.5) continue;
+      const why = await api.routingLimited(agent, acc.id, model).catch(() => "unknown");
+      if (!why) return acc.id;
+    }
+    return null;
+  },
   limited: api.routingLimited,
   send: api.chatSend,
   known: api.chatKnownSession,
@@ -106,7 +139,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
     const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
     return lastSaid(past.turns);
-  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account), nights.holds, {
+  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account), (slug) => nights.holds(slug) || store.isAutoSwitching(tileChatId(slug)), {
     background: openTasks(), commits: api.childCommits, storage: storage(),
     // Auto looks for another account itself.
     full: async ({ meta }) => (meta.autoModel ? null : api.routingLimited(meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent, meta.account ?? "", threadModel(meta).id)),
@@ -114,6 +147,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [main] = useState(() => isTauriRuntime() && getCurrentWebview().label === "main");
   const night = useNight(main);
   // Before the reports: they ask it whether a session has really ended.
+  useEffect(() => {
+    store.setAutoSwitch(!!layout?.autoSwitchAccounts);
+  }, [store, layout?.autoSwitchAccounts]);
   useEffect(() => {
     nights.desk({
       sessions: [...sessions, ...hiddenSessions], states, locked, auto: !!layout?.autoSwitchAccounts,
