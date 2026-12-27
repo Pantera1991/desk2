@@ -56,3 +56,29 @@ it("says where to set up the mail when there is nothing to send it with, and ask
   await click("E-mail");
   expect(update).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ emailTo: "raporty@example.test" }));
 });
+
+it("keeps an unsaved MEMORY.md through another bot and another screen, until it is saved or undone", async () => {
+  await show({ tab: "memory" });
+  await click("Markdown");
+  await write(raw()!, "- nowy fakt");
+  // Another bot has its own file.
+  await show({ tab: "memory", bot: bot("bot-2"), memory: "- drugi" });
+  expect(raw()).toBeNull();
+  // Another screen and back.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await show({ tab: "memory" });
+  expect(raw()!.value).toBe("- nowy fakt");
+  expect(host.textContent).toContain("Niezapisane zmiany");
+  // The bot has written to the file meanwhile.
+  await show({ tab: "memory", memory: "- stary fakt\n- od bota" });
+  expect(raw()!.value).toBe("- nowy fakt");
+  expect(host.textContent).toContain("Plik zmienił się w międzyczasie.");
+  await click("Cofnij");
+  expect(raw()!.value).toBe("- stary fakt\n- od bota");
+  await write(raw()!, "- wersja do zapisu");
+  await click("Zapisz");
+  expect(saveMemory).toHaveBeenCalledWith(expect.anything(), "- wersja do zapisu");
+  await show({ tab: "memory", memory: "- wersja do zapisu" });
+  expect(host.textContent).not.toContain("Niezapisane zmiany");
+});
