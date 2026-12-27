@@ -50,8 +50,18 @@ pub fn detect_sandbox_status() -> SandboxStatus {
 }
 
 /// Base directory for temporary copies, Chrome profiles, and sandbox profiles.
-/// `FRONT_CHECK_TMPDIR` when set, for example on another disk, otherwise the one of the system.
+/// Uses Desk's explicit volume-matched override when set, otherwise `FRONT_CHECK_TMPDIR`,
+/// otherwise the system temp directory.
 pub fn temp_base_dir() -> PathBuf {
+    if let Some(p) = crate::resources::temp_base_override() {
+        let _ = fs::create_dir_all(&p);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o700));
+        }
+        return p;
+    }
     if let Ok(explicit) = std::env::var("FRONT_CHECK_TMPDIR")
         && !explicit.trim().is_empty()
     {

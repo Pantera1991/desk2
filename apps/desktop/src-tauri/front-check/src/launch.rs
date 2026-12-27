@@ -11,7 +11,10 @@
 //! - Accepts only our reserved loopback port or a port verified to be owned by our child's
 //!   process group (never attaching to a foreign server printed in proxy logs).
 
-use crate::resources::{configure_low_priority_group, kill_process_group};
+use crate::resources::{
+    configure_low_priority_group, kill_process_group, notify_process_exited,
+    notify_process_spawned,
+};
 use crate::sandbox::{
     SandboxKind, SandboxSpec, SandboxStatus, create_temp_dir, wrap_command_in_sandbox,
 };
@@ -495,6 +498,7 @@ impl RunningServer {
             )
         })?;
         let child_pid = child.id();
+        notify_process_spawned(child_pid, "front-server", &copy_root);
 
         let logs = Arc::new(Mutex::new(VecDeque::<String>::with_capacity(64)));
         let detected_port = Arc::new(Mutex::new(None::<u16>));
@@ -628,6 +632,7 @@ impl RunningServer {
             kill_process_group(pid);
             let _ = ch.kill();
             let _ = ch.wait();
+            notify_process_exited(pid);
         }
     }
 }

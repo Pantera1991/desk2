@@ -1,9 +1,63 @@
 //! Resource politeness: yield to the human user via low process priority,
 //! adaptive page concurrency from system load, and cooperative cancellation.
 
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
+
+/// Lifecycle hook invoked whenever `front-check` spawns or stops a child process (dev server or Chrome).
+/// Desk uses this to attach crash/SIGKILL process guards and persist active PIDs for startup cleanup.
+pub trait ProcessObserver: Send + Sync {
+    fn on_spawn(&self, pid: u32, kind: &'static str, work_dir: &Path);
+    fn on_exit(&self, pid: u32);
+}
+
+static PROCESS_OBSERVER: OnceLock<Mutex<Option<Arc<dyn ProcessObserver>>>> = OnceLock::new();
+
+pub fn set_process_observer(observer: Option<Arc<dyn ProcessObserver>>) {
+    let slot = PROCESS_OBSERVER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = observer;
+    }
+}
+
+pub(crate) fn notify_process_spawned(pid: u32, kind: &'static str, work_dir: &Path) {
+    if let Some(obs) = PROCESS_OBSERVER
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.clone())
+    {
+        obs.on_spawn(pid, kind, work_dir);
+    }
+}
+
+pub(crate) fn notify_process_exited(pid: u32) {
+    if let Some(obs) = PROCESS_OBSERVER
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.clone())
+    {
+        obs.on_exit(pid);
+    }
+}
+
+/// Optional process-wide temporary base directory override (e.g. same volume as worktree).
+static TEMP_BASE_OVERRIDE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+pub fn set_temp_base_override(dir: Option<PathBuf>) {
+    let slot = TEMP_BASE_OVERRIDE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut g) = slot.lock() {
+        *g = dir;
+    }
+}
+
+pub(crate) fn temp_base_override() -> Option<PathBuf> {
+    TEMP_BASE_OVERRIDE
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.clone())
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
@@ -81,17 +135,28 @@ pub fn adaptive_page_concurrency(requested: Option<usize>) -> usize {
 #[cfg(unix)]
 pub fn configure_low_priority_group(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: `setpgid` and `setpriority` are async-signal-safe syscalls.
+    // SAFETY: `setpgid`, `setpriority`, and `prctl` are async-signal-safe syscalls.
     unsafe {
         cmd.pre_exec(|| {
             let _ = libc::setpgid(0, 0);
             let _ = libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            #[cfg(target_os = "linux")]
+            {
+                let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            }
             Ok(())
         });
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub fn configure_low_priority_group(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn configure_low_priority_group(_cmd: &mut std::process::Command) {}
 
 /// Terminate an entire process group gracefully (`SIGTERM`) and then forcefully (`SIGKILL`).

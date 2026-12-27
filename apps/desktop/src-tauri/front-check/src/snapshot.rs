@@ -423,8 +423,21 @@ pub fn write_shot_and_prune(
     let shot_name = format!("{safe}-{}.webp", &captured.hash[..12]);
     let thumb_name = thumb_name_for(&shot_name);
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(dir.join(&shot_name), &captured.full_webp);
-    let _ = std::fs::write(dir.join(&thumb_name), &captured.thumb_webp);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let shot_path = dir.join(&shot_name);
+    let thumb_path = dir.join(&thumb_name);
+    let _ = std::fs::write(&shot_path, &captured.full_webp);
+    let _ = std::fs::write(&thumb_path, &captured.thumb_webp);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&shot_path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&thumb_path, std::fs::Permissions::from_mode(0o600));
+    }
 
     // Retention cleanup: keep newest + previous (and their thumbnails), delete older files for this view.
     let prefix = format!("{safe}-");
