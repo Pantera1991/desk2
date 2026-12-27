@@ -25,6 +25,9 @@ export function FrontFailedCard({
   hasPreviousResults,
   onAskAgentStart,
   onStartCheck,
+  busyAskAgent = false,
+  busyStart = false,
+  error = null,
   tr,
   lang,
 }: {
@@ -32,6 +35,9 @@ export function FrontFailedCard({
   hasPreviousResults: boolean;
   onAskAgentStart?: () => void;
   onStartCheck?: () => void;
+  busyAskAgent?: boolean;
+  busyStart?: boolean;
+  error?: string | null;
   tr: (text: string) => string;
   lang: FrontLang;
 }) {
@@ -66,16 +72,21 @@ export function FrontFailedCard({
 
       <div className="fr-actions">
         {onAskAgentStart && (
-          <button type="button" className="fr-btn is-primary" onClick={onAskAgentStart}>
+          <button type="button" className="fr-btn is-primary" disabled={busyAskAgent} onClick={onAskAgentStart}>
             <Wrench size={14} aria-hidden="true" />
             {tr("Niech agent to naprawi")}
           </button>
         )}
         {onStartCheck && (
-          <button type="button" className="fr-btn is-ghost" onClick={onStartCheck}>
+          <button type="button" className="fr-btn is-ghost" disabled={busyStart} onClick={onStartCheck}>
             <RotateCcw size={13} aria-hidden="true" />
             {tr("Spróbuj ponownie")}
           </button>
+        )}
+        {error && (
+          <span className="fr-action-err" role="alert">
+            {error}
+          </span>
         )}
       </div>
     </section>
@@ -174,11 +185,15 @@ export function FrontIncompleteViewsBanner({
 export function FrontStoppedBanner({
   run,
   onStartCheck,
+  busy = false,
+  error = null,
   tr,
   lang,
 }: {
   run: FrontRun;
   onStartCheck?: () => void;
+  busy?: boolean;
+  error?: string | null;
   tr: (text: string) => string;
   lang: FrontLang;
 }) {
@@ -206,10 +221,15 @@ export function FrontStoppedBanner({
       )}
       {onStartCheck && (
         <div className="fr-actions">
-          <button type="button" className="fr-btn is-ghost" onClick={onStartCheck}>
+          <button type="button" className="fr-btn is-ghost" disabled={busy} onClick={onStartCheck}>
             <RotateCcw size={13} aria-hidden="true" />
             {tr("Dokończ od nowa")}
           </button>
+          {error && (
+            <span className="fr-action-err" role="alert">
+              {error}
+            </span>
+          )}
         </div>
       )}
     </section>
@@ -219,10 +239,14 @@ export function FrontStoppedBanner({
 export function FrontAiLimitBanner({
   aiLimit,
   onSwitchAccount,
+  busy = false,
+  error = null,
   tr,
 }: {
   aiLimit: FrontAiLimitInfo;
   onSwitchAccount?: () => void;
+  busy?: boolean;
+  error?: string | null;
   tr: (text: string) => string;
 }) {
   return (
@@ -243,11 +267,16 @@ export function FrontAiLimitBanner({
       </p>
       {onSwitchAccount && (
         <div className="fr-actions">
-          <button type="button" className="fr-btn is-ghost" onClick={onSwitchAccount}>
+          <button type="button" className="fr-btn is-ghost" disabled={busy} onClick={onSwitchAccount}>
             {aiLimit.fallbackAccount
               ? `${tr("Przełącz konto")}: ${aiLimit.fallbackAccount}`
               : tr("Przełącz konto")}
           </button>
+          {error && (
+            <span className="fr-action-err" role="alert">
+              {error}
+            </span>
+          )}
         </div>
       )}
     </section>
@@ -257,11 +286,15 @@ export function FrontAiLimitBanner({
 export function FrontSkippedNotice({
   skipped,
   onPrepareSampleData,
+  busy = false,
+  error = null,
   tr,
   lang,
 }: {
   skipped: FrontSkipped[];
   onPrepareSampleData?: () => void;
+  busy?: boolean;
+  error?: string | null;
   tr: (text: string) => string;
   lang: FrontLang;
 }) {
@@ -283,9 +316,14 @@ export function FrontSkippedNotice({
       </ul>
       {onPrepareSampleData && (
         <div className="fr-actions">
-          <button type="button" className="fr-btn is-ghost" onClick={onPrepareSampleData}>
+          <button type="button" className="fr-btn is-ghost" disabled={busy} onClick={onPrepareSampleData}>
             {tr("Przygotuj dane pokazowe z agentem")}
           </button>
+          {error && (
+            <span className="fr-action-err" role="alert">
+              {error}
+            </span>
+          )}
         </div>
       )}
     </section>

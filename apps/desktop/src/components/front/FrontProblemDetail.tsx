@@ -21,6 +21,9 @@ export interface FrontProblemDetailProps {
   getShotImage: (shotName: string) => string;
   showDataMode?: boolean;
   aiDisabled?: boolean;
+  busyFix?: boolean;
+  busyKeep?: boolean;
+  actionError?: string | null;
   onBack: () => void;
   onFix: (problemId: string) => void;
   onKeep: (problemId: string) => void;
@@ -96,6 +99,9 @@ export function FrontProblemDetail({
   getShotImage,
   showDataMode = false,
   aiDisabled = false,
+  busyFix = false,
+  busyKeep = false,
+  actionError = null,
   onBack,
   onFix,
   onKeep,
@@ -106,6 +112,17 @@ export function FrontProblemDetail({
   const [placeIdx, setPlaceIdx] = useState(() => Math.max(0, problem.places.findIndex((pl) => pl.view === viewId)));
   const [sliderPos, setSliderPos] = useState(50);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onBack();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onBack]);
 
   const safeIdx = Math.min(placeIdx, Math.max(0, problem.places.length - 1));
   const activePlace = problem.places[safeIdx];
@@ -378,24 +395,30 @@ export function FrontProblemDetail({
           {isKept && (
             <div className="fr-inline-status is-quiet" role="status">
               <span>{tr("Zapamiętane jako celowe — Desk nie będzie tego zgłaszał.")}</span>
-              <button type="button" className="fr-btn is-subtle" onClick={() => onUndoKeep(problem.id)}>
+              <button type="button" className="fr-btn is-subtle" disabled={busyKeep} onClick={() => onUndoKeep(problem.id)}>
                 {tr("Cofnij")}
               </button>
             </div>
+          )}
+
+          {actionError && (
+            <p className="fr-action-err" role="alert">
+              {actionError}
+            </p>
           )}
 
           <div className="fr-info-acts">
             <button
               type="button"
               className="fr-btn is-primary is-lg"
-              disabled={isFixed || isFixing || aiDisabled}
+              disabled={isFixed || isFixing || busyFix || aiDisabled}
               title={aiDisabled ? tr("Czeka na limit AI") : undefined}
               onClick={() => onFix(problem.id)}
             >
               <Wrench size={14} aria-hidden="true" />
               {isFixed
                 ? tr("Naprawione")
-                : problem.status === "fixing"
+                : busyFix || problem.status === "fixing"
                   ? tr("Naprawia…")
                   : problem.status === "checking"
                     ? tr("Sprawdza ponownie…")
@@ -407,7 +430,7 @@ export function FrontProblemDetail({
               <button
                 type="button"
                 className="fr-btn is-ghost is-lg"
-                disabled={isFixing}
+                disabled={isFixing || busyKeep}
                 onClick={() => onKeep(problem.id)}
               >
                 {tr("To celowe")}

@@ -1,3 +1,5 @@
+export { FrontConnectedView } from "./FrontConnectedView";
+export type { FrontConnectedViewProps } from "./FrontConnectedView";
 export { FrontScreensView } from "./FrontView";
 export type { FrontActions, FrontScreensViewProps } from "./FrontView";
 export { FrontWall } from "./FrontWall";
@@ -6,6 +8,8 @@ export { FrontDetect } from "./FrontDetect";
 export type { FrontDetectProps } from "./FrontDetect";
 export { FrontProblemDetail } from "./FrontProblemDetail";
 export type { FrontProblemDetailProps } from "./FrontProblemDetail";
+export { FrontViewDetail } from "./FrontViewDetail";
+export type { FrontViewDetailProps } from "./FrontViewDetail";
 export {
   FrontAiLimitBanner,
   FrontChangedCleanWithOpenBanner,

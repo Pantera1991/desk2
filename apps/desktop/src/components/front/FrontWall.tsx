@@ -14,8 +14,13 @@ export interface FrontWallProps {
   states: Record<string, FrontState>;
   openProblemsByView: Map<string, FrontProblem[]>;
   selectedViewId: string | null;
+  /** View id that should receive keyboard focus when returning from a detail view. */
+  returnFocusViewId?: string | null;
+  onReturnFocusHandled?: () => void;
   /** Resolves an image URL strictly by shot.name (never view.id) so new shots never show stale cache. */
   getShotImage: (shotName: string) => string;
+  /** Called when a tile's image leaves the visible window so blob/object URLs can be released. */
+  onReleaseShotImage?: (shotName: string) => void;
   onSelectView: (view: FrontView) => void;
   tr: (text: string) => string;
   lang: FrontLang;
@@ -31,6 +36,45 @@ const ROW_STEP = TILE_H + TILE_GAP;
 const OVERSCAN_ROWS = 2;
 
 /**
+ * Tile image that loads only while mounted in the virtualized viewport and releases its decoded
+ * bitmap + notifies the cache on unmount so scrolling 3,000 views does not grow memory.
+ */
+function FrontTileImage({
+  shotName,
+  getShotImage,
+  onReleaseShotImage,
+}: {
+  shotName: string;
+  getShotImage: (name: string) => string;
+  onReleaseShotImage?: (name: string) => void;
+}) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const src = useMemo(() => getShotImage(shotName), [getShotImage, shotName]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    return () => {
+      if (img) {
+        img.removeAttribute("src");
+      }
+      onReleaseShotImage?.(shotName);
+    };
+  }, [shotName, onReleaseShotImage]);
+
+  return (
+    <img
+      ref={imgRef}
+      className="fr-tile-img"
+      src={src}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+    />
+  );
+}
+
+/**
  * Virtualized screen wall: renders only visible rows + small overscan buffer so 3,000 views
  * stay fluid with ~100-150 DOM nodes, lazy images keyed by shot.name, zero idle timers,
  * and full arrow/Home/End keyboard navigation.
@@ -40,7 +84,10 @@ export function FrontWall({
   states,
   openProblemsByView,
   selectedViewId,
+  returnFocusViewId = null,
+  onReturnFocusHandled,
   getShotImage,
+  onReleaseShotImage,
   onSelectView,
   tr,
   lang,
@@ -53,6 +100,7 @@ export function FrontWall({
   const [boxHeight, setBoxHeight] = useState(392);
   const [scrollTop, setScrollTop] = useState(0);
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const focusedViewIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -83,12 +131,49 @@ export function FrontWall({
     return { startIdx, items: views.slice(startIdx, endIdx) };
   }, [views, startRow, endRow, cols]);
 
-  const clampedFocus = views.length === 0 ? 0 : Math.min(focusedIndex, views.length - 1);
+  const clampedFocus = useMemo(() => {
+    if (views.length === 0) return 0;
+    const pinnedId = focusedViewIdRef.current;
+    if (pinnedId) {
+      const idx = views.findIndex((v) => v.id === pinnedId);
+      if (idx >= 0) return idx;
+    }
+    return Math.min(focusedIndex, views.length - 1);
+  }, [views, focusedIndex]);
+
+  // Restore focus to the exact tile when returning from detail view (e.g. Esc).
+  useEffect(() => {
+    if (!returnFocusViewId) return;
+    const idx = views.findIndex((v) => v.id === returnFocusViewId);
+    if (idx < 0) {
+      onReturnFocusHandled?.();
+      return;
+    }
+    focusedViewIdRef.current = returnFocusViewId;
+    setFocusedIndex(idx);
+    const el = scrollRef.current;
+    if (el) {
+      const row = Math.floor(idx / cols);
+      const top = row * ROW_STEP;
+      if (top < el.scrollTop || top + TILE_H > el.scrollTop + el.clientHeight) {
+        el.scrollTop = Math.max(0, top - TILE_H);
+        setScrollTop(el.scrollTop);
+      }
+      requestAnimationFrame(() => {
+        const btn = el.querySelector<HTMLButtonElement>(`button[data-view-id="${CSS.escape(returnFocusViewId)}"]`);
+        btn?.focus({ preventScroll: true });
+        onReturnFocusHandled?.();
+      });
+    } else {
+      onReturnFocusHandled?.();
+    }
+  }, [returnFocusViewId, views, cols, onReturnFocusHandled]);
 
   const moveFocus = useCallback(
     (nextIdx: number) => {
       if (views.length === 0) return;
       const clamped = Math.max(0, Math.min(views.length - 1, nextIdx));
+      focusedViewIdRef.current = views[clamped]?.id ?? null;
       setFocusedIndex(clamped);
       const row = Math.floor(clamped / cols);
       const top = row * ROW_STEP;
@@ -219,20 +304,21 @@ export function FrontWall({
                 aria-label={ariaLabel}
                 aria-pressed={isSelected}
                 title={ariaLabel}
-                onFocus={() => setFocusedIndex(idx)}
+                onFocus={() => {
+                  focusedViewIdRef.current = view.id;
+                  setFocusedIndex(idx);
+                }}
                 onClick={() => {
+                  focusedViewIdRef.current = view.id;
                   setFocusedIndex(idx);
                   onSelectView(view);
                 }}
               >
                 {view.shot ? (
-                  <img
-                    className="fr-tile-img"
-                    src={getShotImage(view.shot.name)}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
+                  <FrontTileImage
+                    shotName={view.shot.name}
+                    getShotImage={getShotImage}
+                    onReleaseShotImage={onReleaseShotImage}
                   />
                 ) : (
                   <span className="fr-tile-slot" aria-hidden="true" />
