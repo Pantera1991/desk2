@@ -42,17 +42,13 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: node scripts/release-meta.mjs
-      - name: Faster optimisation for prereleases (stable keeps full LTO)
-        if: steps.meta.outputs.prerelease == 'true'
-        shell: bash
-        run: |
-          echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
-          echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri
-          prefix-key: v2-rust-${{ steps.meta.outputs.prerelease == 'true' && 'pre' || 'stable' }}
-          cache-on-failure: true
+          # A tag cannot read the cache of another tag, only that of main: release-cache.yml fills it there.
+          prefix-key: v3-rust-release
+          shared-key: ${{ matrix.os }}
+          save-if: false
           # sherpa-rs-sys keeps its downloaded libraries outside target/ (see ci.yml).
           cache-directories: |
             ~/.cache/sherpa-rs
