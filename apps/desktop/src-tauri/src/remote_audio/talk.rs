@@ -33,6 +33,7 @@ const TEXTS_READ: usize = 3;
 
 pub(super) struct Talk {
     core: Arc<Core>,
+    policy: Option<tokio::sync::watch::Receiver<u64>>,
     peer: String,
     call_id: String,
     epoch: u64,
@@ -129,6 +130,7 @@ impl Talk {
     ) -> Arc<Self> {
         let voice = Voice::new(out.clone());
         Arc::new(Self {
+            policy: core.bridge().call_voice_changed_rx(),
             core,
             peer,
             call_id,
@@ -211,6 +213,7 @@ impl Talk {
             self.allowed()
                 && !stt_cancel.load(Ordering::Acquire)
                 && !self.external_stt_disabled.load(Ordering::Acquire)
+                && self.policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true))
                 && self.core.bridge().call_voice_allows_openai()
         };
         let mut other_script: Option<String> = None;

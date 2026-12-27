@@ -580,11 +580,10 @@ pub async fn serve_stream<R, W>(
                     over_desk = None;
                     talk.voice.hear(false);
                 }
-                if !core.bridge().call_voice_allows_openai() {
-                    external_stt_disabled.store(true, Ordering::Release);
-                    #[cfg(feature = "voice")]
-                    ears.hand_over_from_codex();
-                }
+                // Never re-enable a previous stream on a coalesced revoke/allow.
+                external_stt_disabled.store(true, Ordering::Release);
+                #[cfg(feature = "voice")]
+                ears.hand_over_from_codex();
             }
             maybe_out = out_rx.recv() => {
                 let Some(frame) = maybe_out else { break };

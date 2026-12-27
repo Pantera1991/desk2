@@ -1617,11 +1617,15 @@ async fn drain_rtc(
     rtc: &mut Rtc,
     udp: &UdpSocket,
     events: &mut Vec<Event>,
+    authorized: &(impl Fn() -> bool + Sync),
 ) -> Result<Instant, String> {
     loop {
         match rtc.poll_output().map_err(|e| format!("rtc poll: {e}"))? {
             Output::Timeout(t) => return Ok(t),
             Output::Transmit(tx) => {
+                if !authorized() {
+                    return Ok(Instant::now());
+                }
                 let _ = udp.send_to(&tx.contents, tx.destination).await;
             }
             Output::Event(ev) => events.push(ev),
@@ -1785,7 +1789,13 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    if !core.bridge().call_voice_allows_openai() {
+    // A watch receiver coalesces rapid changes. Keep an unread subscription so even
+    // revoke followed by allow invalidates this stream and its buffered audio.
+    let mut policy_rx = core.bridge().call_voice_changed_rx();
+    let original_policy = policy_rx.clone();
+    let unchanged = || original_policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true));
+    let allows_live = || unchanged() && core.bridge().call_voice_allows_openai();
+    if !allows_live() {
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
             kind,
@@ -1828,7 +1838,6 @@ where
         };
     }
     let context = core.bridge().call_codex_context(call_id);
-    let mut policy_rx = core.bridge().call_voice_changed_rx();
     let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
 
@@ -1846,7 +1855,7 @@ where
     };
 
     // 1. Initialize JSON-RPC session with Codex app-server.
-    if !core.bridge().call_voice_allows_openai() {
+    if !allows_live() {
         rpc.shutdown().await;
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
@@ -1922,7 +1931,7 @@ where
         Ok(_) => {}
     }
 
-    if !core.bridge().call_voice_allows_openai() {
+    if !allows_live() {
         rpc.shutdown().await;
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
@@ -2017,7 +2026,7 @@ where
     // 6. Wait for `thread/realtime/sdp` answer from Codex, watching consent & phone disconnect.
     let sdp_deadline = Instant::now() + SDP_TIMEOUT;
     let answer_sdp = loop {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             rpc.shutdown().await;
             let kind = CodexFailureKind::RevokedOrLocal;
             return CodexOutcome::Fallback {
@@ -2050,7 +2059,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     rpc.shutdown().await;
                     let kind = CodexFailureKind::RevokedOrLocal;
                     return CodexOutcome::Fallback {
@@ -2168,7 +2177,7 @@ where
     let connect_deadline = Instant::now() + WEBRTC_CONNECT_TIMEOUT;
     let mut rtc_connected = false;
     while !rtc_connected {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             rpc.shutdown().await;
             let kind = CodexFailureKind::RevokedOrLocal;
             return CodexOutcome::Fallback {
@@ -2186,7 +2195,7 @@ where
             rpc.shutdown().await;
             return CodexOutcome::Ended;
         }
-        let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events).await {
+        let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events, &unchanged).await {
             Ok(t) => t,
             Err(_) => {
                 let kind = CodexFailureKind::ConnectionFailed;
@@ -2239,7 +2248,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     rpc.shutdown().await;
                     let kind = CodexFailureKind::RevokedOrLocal;
                     return CodexOutcome::Fallback {
@@ -2501,7 +2510,7 @@ where
     }
 
     'outer: loop {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
             break;
         }
@@ -2514,7 +2523,7 @@ where
         }
 
         // Drain str0m outputs & handle incoming WebRTC audio + oai-events.
-        let rtc_timeout = match drain_rtc(&mut rtc, &udp, &mut events).await {
+        let rtc_timeout = match drain_rtc(&mut rtc, &udp, &mut events, &unchanged).await {
             Ok(t) => t,
             Err(_) => {
                 fallback_kind = Some(CodexFailureKind::Disconnected);
@@ -2522,6 +2531,10 @@ where
             }
         };
         for ev in events.drain(..) {
+            if !unchanged() {
+                fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
+                break 'outer;
+            }
             match ev {
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                     fallback_kind = Some(CodexFailureKind::Disconnected);
@@ -2662,7 +2675,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                     break;
                 }
@@ -2689,7 +2702,7 @@ where
                         continue;
                     }
                     active_handoff = None;
-                    if !core.bridge().call_voice_allows_openai() {
+                    if !allows_live() {
                         fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                         break;
                     }
@@ -2856,7 +2869,7 @@ where
                             if muted {
                                 continue;
                             }
-                            if !core.bridge().call_voice_allows_openai() {
+                            if !allows_live() {
                                 fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                                 break 'outer;
                             }
@@ -2865,7 +2878,7 @@ where
                             };
                             up_pcm_f32.extend_from_slice(&samples);
                             while up_pcm_f32.len() >= FRAME_SAMPLES {
-                                if !core.bridge().call_voice_allows_openai() {
+                                if !allows_live() {
                                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                                     break 'outer;
                                 }
@@ -2910,7 +2923,7 @@ where
                 }
             }
             _ = keepalive_tick.tick() => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                     break;
                 }
@@ -3751,7 +3764,7 @@ stop_evt.set()
                 let mut pending_oai: Vec<String> = Vec::new();
 
                 while !stop_flag.load(Ordering::Acquire) {
-                    let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events).await {
+                    let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events, &|| true).await {
                         Ok(t) => t,
                         Err(_) => break,
                     };
@@ -3875,6 +3888,17 @@ stop_evt.set()
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_mid_call_consent_revocation_closes_webrtc_and_switches_local() {
+        check_revocation(false).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restoring_consent_does_not_resurrect_a_revoked_live_stream() {
+        check_revocation(true).await;
+    }
+
+    #[cfg(unix)]
+    async fn check_revocation(restore_immediately: bool) {
         use crate::remote::{Bridge, StartedCall};
 
         struct RevokeBridge {
@@ -3990,6 +4014,11 @@ stop_evt.set()
         // Mid-call revoke consent -> must immediately close WebRTC and switch to local Reverb!
         *bridge.consent.lock().unwrap() = CALL_VOICE_CONSENT_UNSET;
         policy_tx.send_modify(|v| *v += 1);
+
+        if restore_immediately {
+            *bridge.consent.lock().unwrap() = CALL_VOICE_CONSENT_ALLOW;
+            policy_tx.send_modify(|v| *v += 1);
+        }
 
         // Wait until local Reverb announces switch to local voice.
         let mut saw_local_notice = false;
