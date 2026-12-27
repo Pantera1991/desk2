@@ -458,7 +458,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   /** Escape closes the open list and nothing else: the persistent mode and a mirrored terminal listen for it too. */
   private escape = (e: KeyboardEvent) => {
     const at = document.activeElement;
-    const mine = !at || at === document.body || !!this.field?.closest(".chat-appearance")?.contains(at);
+    const pane = this.field?.closest(".chat-appearance");
+    // WebKit gives a clicked button no focus: it stays on the session around this chat, which would leave full screen.
+    const mine = !at || at === document.body || (!!pane && (pane.contains(at) || at.contains(pane)));
     if (e.key !== "Escape" || !this.state.menu || !mine || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
