@@ -1349,6 +1349,12 @@ fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections
         .filter_map(|t| Some((git::last_commit(Path::new(&t.info.path))?, t.info.slug))).map(|(at, slug)| (slug, at)).collect()
 }
 
+/// Closing the main window or choosing Quit from the app menu must ask first
+/// whenever sessions will end with Desk (no tmux) and at least one session is open (L-3, M-10).
+pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize) -> bool {
+    !persistent && live_sessions > 0
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
 /// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
@@ -4555,6 +4561,19 @@ pub fn run() {
     let builder = if cfg!(target_os = "macos") {
         builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
             if event.id() == "quit" {
+                if app.state::<lock::Lock>().is_locked() {
+                    return;
+                }
+                let state = app.state::<App>();
+                let chats = app.state::<chat::Chats>();
+                if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len())
+                    && let Some(w) = crate::main_window(app)
+                {
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                    let _ = w.emit("shortcut", "quit");
+                    return;
+                }
                 artifacts::host::quit(app);
             }
         })
@@ -5397,6 +5416,16 @@ pub fn run() {
                 dropdown::moved(window.app_handle());
             }
             if !locked {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let state = window.state::<App>();
+                    let chats = window.state::<chat::Chats>();
+                    if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len()) {
+                        api.prevent_close();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                        let _ = window.emit("shortcut", "quit");
+                    }
+                }
                 return;
             }
             match event {
@@ -6450,5 +6479,14 @@ mod automations_lock_tests {
             (Agent::Opencode, "opencode".into(), "opencode")
         );
         assert!(super::resolve_phone_call_agent(Some("unknown-agent"), false).is_err());
+    }
+
+    #[test]
+    fn confirms_quit_without_tmux_when_sessions_are_open() {
+        assert!(super::should_confirm_quit(false, 1));
+        assert!(super::should_confirm_quit(false, 3));
+        assert!(!super::should_confirm_quit(false, 0));
+        assert!(!super::should_confirm_quit(true, 1));
+        assert!(!super::should_confirm_quit(true, 0));
     }
 }
