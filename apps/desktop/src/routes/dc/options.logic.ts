@@ -5,7 +5,7 @@ import { DCLogic } from "@/dc/logic";
 import { effortLabel } from "@/lib/chatChoices";
 import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/lib/chatUi";
 import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/keys";
-import { fmtKey, isMac } from "@/lib/platform";
+import { fmtKey, isAltGrChord, isMac } from "@/lib/platform";
 import { formatMcpTodayUsage } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 import { updateProgressView } from "@/lib/updateProgress";
@@ -60,14 +60,16 @@ function splitNotesLines(notes) {
 
 function optionCombo(e) {
   const special = { ' ': 'Spacja', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: '↵', Backspace: '⌫', Escape: '⎋' };
+  const altGr = isAltGrChord(e);
+  const ctrl = e.ctrlKey || altGr, alt = e.altKey || altGr;
   let key = special[e.key] || e.key;
   // Option can produce a composed symbol instead of the letter on the key.
-  if ((e.altKey || key === 'Dead') && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  if ((alt || key === 'Dead') && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   if (e.code === 'Backquote') key = '`';
   if (e.code === 'Space') key = 'Spacja';
   if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
   if (key.length === 1) key = key.toUpperCase();
-  return (e.metaKey ? '⌘' : '') + (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + key;
+  return (e.metaKey ? '⌘' : '') + (ctrl ? 'Ctrl+' : '') + (alt ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + key;
 }
 
 const worksEverywhere = id => id === 'freefall' || id === 'dropdown';

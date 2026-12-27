@@ -200,6 +200,8 @@ export function SessionsView() {
     [agents],
   );
   const threadOverrides = useMemo(() => sessionOverrides(threads, agents), [threads, agents]);
+  // Read again when a chat opens or a session comes: a kept name changes only in an open chat.
+  const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: flowRuns } = useFlowRuns();
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
@@ -210,8 +212,8 @@ export function SessionsView() {
   // Marked by hand, or something came that was not opened yet, here or on a phone.
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
   const model = useMemo(
-    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
-    [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, cloudRuns, tr],
+    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, chatNames, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
+    [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, chatNames, flows, chatDir, disk, cloudRuns, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -524,6 +526,10 @@ export function SessionsView() {
         slept: true,
       };
       await wakeTarget(target);
+    },
+    wakeSession: async (slug: string) => {
+      const asleep = layout.slept?.find((s) => s.slug === slug);
+      if (asleep) await wakeTarget({ kind: "session", id: slug, slug, path: asleep.path, projectPath: asleep.path, name: slug, live: false, slept: true });
     },
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),

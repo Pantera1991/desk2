@@ -18,8 +18,13 @@ import { useScreenLive } from "@/state/live";
 import { useGestures } from "@/state/gestures";
 import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOptions } from "@desk2/protocol";
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
+import { choiceName, showsChat } from "@/lib/sessionPrompt";
 import { Component } from "./dc/glos.logic";
+import { useFlowRuns } from "./flow/flowData";
+import { flowSessions } from "./flow/flowModel";
 import { useTr } from "@/dc/useTr";
+import { isPortable } from "@/i18n/platform";
+import { isMac } from "@/lib/platform";
 import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { useWake, WakeControls } from "@/state/wake";
@@ -55,7 +60,8 @@ export function GlosView() {
   const toast = useToast();
   const t = useT();
   const { lang } = usePrefs();
-  const { layout, wayland, updateLayout, persistent: persistentSessions, tmuxMissing } = useDesk();
+  const { layout, wayland, updateLayout, persistent: persistentSessions, tmuxMissing, sessions, hiddenSessions } = useDesk();
+  const { data: flowRuns } = useFlowRuns();
   const screenLive = useScreenLive();
   const seqRef = useRef(0);
   const [voicePartial, setVoicePartial] = useState<{ seq: number; text: string } | null>(null);
@@ -103,12 +109,24 @@ export function GlosView() {
   const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
-      if (lang === "pl" || ["Zwykły Mac", "Mac", "Na tym Macu"].includes(text)) return sharedTr(text);
+      if (lang === "pl" || ["Zwykły Mac", "Mac", "Na tym Macu"].includes(text) || (!isMac() && isPortable(text))) return sharedTr(text);
       const key = GLOS_KEY_OF.get(text);
       return key ? translate(lang, key) : sharedTr(text);
     },
     [lang, sharedTr],
   );
+
+  // The window knows what each tile shows: its chat or its terminal. That one calls, and the list says which.
+  const callView = useMemo(() => {
+    if (!callStatus?.sessions) return callStatus;
+    const flows = flowSessions(flowRuns ?? []);
+    const known = new Map([...sessions, ...hiddenSessions].map((s) => [s.slug, s]));
+    return { ...callStatus, sessions: callStatus.sessions.map((s) => {
+      const session = known.get(s.slug) ?? s;
+      const chat = showsChat(session, layout ?? {}, flows.has(s.slug));
+      return { ...s, chat, name: choiceName(session, chat, sharedTr) };
+    }) };
+  }, [callStatus, flowRuns, sessions, hiddenSessions, layout, sharedTr]);
 
   const { data: voiceStatus = null } = useQuery<VoiceModelStatus>({
     queryKey: ["voice-models"],
@@ -484,7 +502,7 @@ export function GlosView() {
         engineStatus,
         grounderStatus,
         callBargeIn: callState.bargeInEnabled,
-        callStatus, persistentSessions, tmuxMissing,
+        callStatus: callView, persistentSessions, tmuxMissing,
         saveCallRules,
         callVoice: callVoiceChoice,
         callVoiceConsent,
@@ -504,7 +522,7 @@ export function GlosView() {
             toast(t("agentCalls.testWaiting"));
           }
           void agentCalls
-            .test(slug)
+            .test(slug, callView?.sessions.find((s) => s.slug === slug)?.chat)
             .then((res) => {
               if (res?.message) toast(tr(res.message));
               void qc.invalidateQueries({ queryKey: ["agent-calls"] });

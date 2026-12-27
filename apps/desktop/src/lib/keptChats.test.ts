@@ -43,6 +43,17 @@ const mk = (storage = memory()) => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("KeptChats", () => {
+  it("knows after a restart the name of a tile's chat that nobody opened yet, until the tile is forgotten", async () => {
+    const first = mk();
+    first.createTile("p1");
+    await first.talk("seschat:p1", "Napraw koszyk", "Dobrze.", "s1", 2000);
+    const again = mk(first.storage);
+    expect(again.store.get("seschat:p1")).toBeUndefined();
+    expect([...again.kept.tileNames()]).toEqual([["p1", "Napraw koszyk"]]);
+    again.storage.removeItem("desk2.loose.seschat:p1");
+    expect(again.kept.tileNames().size).toBe(0);
+  });
+
   it("brings back open tabs after a restart and continues the same agent session", async () => {
     const first = mk();
     first.create("c1");

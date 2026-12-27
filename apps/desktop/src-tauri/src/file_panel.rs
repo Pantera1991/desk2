@@ -197,12 +197,12 @@ pub fn read(path: &Path, rel: &str) -> Result<Content, String> {
         _ => "text",
     };
     if kind == "preview" { return Ok(Content { kind, text: String::new() }); }
-    if data.len() as u64 > MAX_TEXT || data.contains(&0) {
+    if data.len() as u64 > MAX_TEXT || !crate::text_file::is_text(&data) {
         return Ok(Content { kind: "binary", text: tr!("Brak podglądu tekstowego tego pliku. Otwórz go w edytorze lub pokaż w folderze.", "No text preview for this file. Open it in an editor or reveal it in its folder.").into() });
     }
-    match String::from_utf8(data) {
-        Ok(text) => Ok(Content { kind, text }),
-        Err(_) => Ok(Content { kind: "binary", text: tr!("Plik binarny lub nieobsługiwane kodowanie.", "Binary file or unsupported encoding.").into() }),
+    match crate::text_file::decode(&data) {
+        Some(text) => Ok(Content { kind, text }),
+        None => Ok(Content { kind: "binary", text: tr!("Plik binarny lub nieobsługiwane kodowanie.", "Binary file or unsupported encoding.").into() }),
     }
 }
 pub fn snapshot(path: &Path, base: Option<&str>, edits: &[Edit]) -> Result<Snapshot, String> {

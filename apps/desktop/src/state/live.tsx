@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { isMac } from "@/lib/platform";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { computerPolicy, syncComputerPolicy } from "@/lib/computerPolicy";
 import { useNavigate } from "@tanstack/react-router";
@@ -408,7 +409,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
               .voiceStart({ language: "pl-PL", owner: "hold", provider: getDictationProvider() })
               .then(() => {
                 if (alive && globalToggleActiveRef.current) {
-                  toast("Dyktuję globalnie (⌥⇧D aby zatrzymać)…");
+                  toast(`Dyktuję globalnie (${isMac() ? "⌥⇧D" : "Alt+Shift+D"} aby zatrzymać)…`);
                 }
               })
               .catch((e) => {

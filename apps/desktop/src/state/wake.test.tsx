@@ -92,7 +92,7 @@ describe("wake controls", () => {
     runtime.lang = "en";
     const html = renderToStaticMarkup(<WakeProvider><WakeControls /></WakeProvider>);
     expect(html).toContain("Listening off");
-    expect(html).toContain("Until you say the phrase, nothing leaves this Mac.");
+    expect(html).toMatch(/Until you say the phrase, nothing leaves this (Mac|computer)\./);
     expect(html).toContain("Polish command");
   });
 });

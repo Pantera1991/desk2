@@ -1,3 +1,4 @@
+import { isAltGrChord } from "@/lib/platform";
 import { describeTool, editedPaths, type Block, type Turn } from "@/lib/chatModel";
 export interface FileEntry { path: string; status: string; size: number; modified: string }
 export interface FileSnapshot {
@@ -18,13 +19,13 @@ export const OPEN_FILE_EVENT = "desk-open-project-file";
  * `⌘⇧E` on macOS, `Ctrl+Shift+Alt+E` on Windows and Linux (matching `WIN_LINUX_DEFAULTS` in `keys.ts`).
  */
 export function isFilePanelToggleShortcut(
-  e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "code">,
+  e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "code"> & Partial<Pick<KeyboardEvent, "target" | "getModifierState">>,
   mac: boolean,
 ): boolean {
   if (e.code !== "KeyE" || !e.shiftKey) return false;
   return mac
     ? e.metaKey && !e.ctrlKey && !e.altKey
-    : e.ctrlKey && !e.metaKey && e.altKey;
+    : !e.metaKey && ((e.ctrlKey && e.altKey) || isAltGrChord(e));
 }
 
 export function filePanelToggleHint(mac: boolean): string {

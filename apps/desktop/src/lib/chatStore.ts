@@ -752,6 +752,13 @@ export class ChatStore {
     return [...this.globalAutoExcluded.keys()];
   }
 
+  /** Can the next message reach Codex: by choice, by Auto, or by itself after a limit. Not known counts as yes. */
+  mayReachCodex(id: string): boolean {
+    const meta = this.threads.get(id)?.meta;
+    return !meta || threadModel(meta).agent === "codex" || this.mayAutoSwitch(meta)
+      || !!this.leftPlaces.get(id)?.some((place) => place.agent === "codex");
+  }
+
   /** The limit stopped this conversation: its account is left out for now, and remembered to come back to. */
   private leave(id: string, key: string, meta: ThreadMeta) {
     this.globalAutoExcluded.set(key, this.now() + AUTO_EXCLUDE_TTL_MS);
@@ -1089,6 +1096,8 @@ export class ChatStore {
   private rejectedInjected = new Map<string, string>();
   private injectedBotContext = new Map<string, string>();
   private notes = new Map<string, string>();
+  /** What was said beside the stopped work (`messageQueue.ts`). Taken once: the next message carries it as a note. */
+  beside?: (id: string) => string | null;
 
   /** Something the agent must know with the next message. The owner does not see it in the conversation. */
   note(id: string, text: string) {
@@ -1649,6 +1658,8 @@ export class ChatStore {
       this.patch(id, { apiFallback: null });
       return this.send(id, text, attachments, false, hint);
     }
+    const beside = this.beside?.(id);
+    if (beside) this.note(id, [this.notes.get(id), beside].filter(Boolean).join("\n\n"));
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);

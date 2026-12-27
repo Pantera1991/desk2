@@ -37,7 +37,7 @@ export function LinkMenu({ locked }: { locked: boolean }) {
       nativeBrowser.onDownload(({ path, ok }) => {
         if (ok === null) return;
         const name = path.split("/").pop() || path;
-        if (ok) toast(t("link.downloaded", { name }), t("files.revealFinder"), () => void api.revealPath(path).catch((e) => toast(String(e))));
+        if (ok) toast(t("link.downloaded", { name }), t(isMac() ? "files.revealFinder" : "platform.reveal"), () => void api.revealPath(path).catch((e) => toast(String(e))));
         else toast(t("link.downloadFailed", { name }));
       }),
     ];

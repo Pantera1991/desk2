@@ -39,6 +39,13 @@ fn installer(id: &str) -> Option<(&'static str, &'static str)> {
     Some((entry.install_sh, entry.install_ps))
 }
 
+/// How PowerShell calls `program` that an installer has just put in PATH. For a package of npm its plain name would be
+/// a `.ps1`, which Windows refuses to run by default (W-20).
+pub(crate) fn fresh_in_powershell(program: &str) -> String {
+    let of_npm = catalog::get(program).is_some_and(|e| e.cmd == program && e.install_ps.starts_with("npm.cmd "));
+    if of_npm { format!("{program}.cmd") } else { program.to_string() }
+}
+
 /// Where the installers above put programs that may not be in PATH yet
 /// (desk adds them to its own PATH too, see env.rs).
 const INSTALL_DIRS: &str = "$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin";
@@ -481,13 +488,13 @@ fn argv(
     } else {
         let trimmed = command.trim();
         let first = first_word(trimmed).unwrap_or(trimmed);
-        let program = which(first).map_or(first.to_string(), |p| p.display().to_string());
+        let program = which(first).map_or_else(|| fresh_in_powershell(first), |p| p.display().to_string());
         format!("& {}{}", ps_quote(&program), &trimmed[first.len()..])
     };
     let run = match install {
         // Installers add their folder to the user's PATH in the registry.
         Some((_, ps)) => format!(
-            "Write-Host {}; {ps}; $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin\"; {run}",
+            "Write-Host {}; {ps}; $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + \";$HOME\\.local\\bin;$env:APPDATA\\npm\"; {run}",
             ps_quote(&tr!(
                 format!("desk: {id} nie jest zainstalowany. Instaluję: {ps}"),
                 format!("desk: {id} is not installed. Installing: {ps}")
@@ -811,6 +818,8 @@ printf 'started\n'
         assert!(install[4].starts_with("Write-Host "), "{install:?}");
         assert!(install[4].contains("irm https://claude.ai/install.ps1 | iex"), "{install:?}");
         assert!(install[4].ends_with(r"--settings 'C:\desk\claude-hooks.json'"), "{install:?}");
+        let install = super::argv("codex", "codex", hooks, None, installer("codex"));
+        assert!(install[4].contains("; npm.cmd install -g @openai/codex; "), "{install:?}");
     }
 
     #[test]
@@ -1148,6 +1157,14 @@ mod selected_tests{
   assert!(ps.contains("$HOME\\.local\\bin"));
   assert!(ps.contains("if ($?)"));
   assert!(ps.contains("claude auth login"));
+
+  // Never the `.ps1` of npm or of its package: Windows does not run them by default (W-20).
+  for entry in catalog::CATALOG {
+   assert!(!entry.install_ps.contains("npm ") , "{}", entry.id);
+  }
+  assert_eq!(fresh_in_powershell("codex"), "codex.cmd");
+  assert_eq!(fresh_in_powershell("claude"), "claude");
+  assert_eq!(fresh_in_powershell("nonexistent-tool-xyz"), "nonexistent-tool-xyz");
 
   let cmd = install_and_run_command("codex", "npm install -g @openai/codex", "codex login", LoginShell::Cmd);
   assert!(cmd.contains("npm install -g @openai/codex"));

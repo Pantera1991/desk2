@@ -191,6 +191,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                 <p className="muted">{t("onboard.noCodingAgentHint")}</p>
                 {suggestedInstallAgents.length > 0 && (
                   <div className="stack" style={{ gap: 8 }}>
+                    <p className="muted">{t("onboard.installCommand")}</p>
                     {suggestedInstallAgents.map(a => (
                       <div key={a.id} className="onboard-account">
                         <strong>{a.name || a.id}</strong>

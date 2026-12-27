@@ -528,7 +528,7 @@ export function ModelPicker({
         <input
           autoFocus
           type="search"
-          className="model-browser-search"
+          className="model-browser-search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Szukaj modeli i agentów…"

@@ -87,6 +87,9 @@ describe("glosModel", () => {
       models: status.models.map((m) => (m.id === "reverb" ? { ...m, recommended: true, state: "missing", progress: 0 } : m)),
     });
     expect(linuxRows.find((r) => r.id === "reverb")).toMatchObject({ rec: false, idle: false, unavailable: true });
+    // Piper downloaded meanwhile speaks, and has no reason of its own (L-12).
+    const withPiper = speechModelRows({ ...status, tts: { engine: "piper-pl", reason: null, reverb: false }, models: status.models.map((m) => (m.id === "reverb" ? { ...m, state: "missing", progress: 0 } : m)) });
+    expect(withPiper.find((r) => r.id === "reverb")).toMatchObject({ rec: false, idle: false, unavailable: true });
   });
 
   it("excludes demo names from voice reactions", () => {

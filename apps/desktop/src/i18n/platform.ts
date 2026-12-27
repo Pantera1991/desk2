@@ -35,11 +35,61 @@ const portable = new Map<string, MessageKey>([
   ["Desk odezwał się o {time}: kończyła się bateria i Mac miał zaraz zasnąć.", "platform.lowBattery"],
 ]);
 
+// Off macOS, by the Polish text. The English one is made from the translation, unless it is given here.
+const elsewhere = new Map<string, string | { pl: string; en: string }>([
+  ["Dzwoni na Macu.", { pl: "Dzwoni na komputerze.", en: "Ringing on this computer." }],
+  ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Alt+Shift+D)", en: "Global dictation everywhere (Alt+Shift+D)" }],
+  ["Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”", "Wbudowany Whisper Large-v3-Turbo PL offline na tym komputerze. Szybki, ale gubi krótkie słowa, na przykład „tak”"],
+  // Reverb runs only in the macOS package (L-12).
+  ["Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).", "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Piper (brak głosu na żywo w tej wersji Codexa)."],
+  ["Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS", "Wbudowany serwer Desk · Qwen3-VL-2B · głos Piper"],
+  ["{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", "{model} · Parakeet + Piper · {steps} kroków · {actions} akcji"],
+  ["Parakeet v3 + Reverb-TTS", { pl: "Parakeet v3 + Piper", en: "Parakeet v3 + Piper" }],
+  ["Parakeet + Reverb", { pl: "Parakeet + Piper", en: "Parakeet + Piper" }],
+  // The cloud and the work of this computer.
+  ["Wysyłaj, gdy Mac jest zajęty", "Wysyłaj, gdy komputer jest zajęty"],
+  ["Bez tego wszystko zostaje na Macu. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji.", "Bez tego wszystko zostaje na komputerze. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji."],
+  ["Gdy po zadaniu zostałoby mniej, Desk nie wysyła go do chmury. Praca zostaje na Macu albo czeka w kolejce.", "Gdy po zadaniu zostałoby mniej, Desk nie wysyła go do chmury. Praca zostaje na komputerze albo czeka w kolejce."],
+  ["Każde zużywa limit tego samego konta co praca na Macu.", "Każde zużywa limit tego samego konta co praca na komputerze."],
+  ["Chmura zastępuje pracę na Macu, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz.", "Chmura zastępuje pracę na komputerze, nie dokłada jej. Jedno zadanie to jeden agent w jednym miejscu, a po błędzie Desk próbuje najwyżej raz."],
+  ["Kod nie wychodzi z tego Maca.", "Kod nie wychodzi z tego komputera."],
+  ["Wychodzi z Maca", "Wychodzi z komputera"],
+  ["Zostaje na Macu", "Zostaje na komputerze"],
+  ["To zadanie wymaga tego Maca.", "To zadanie wymaga tego komputera."],
+  ["Kod tego projektu nie wychodzi z tego Maca. Zgodę możesz dać tylko Ty, osobno dla projektu.", "Kod tego projektu nie wychodzi z tego komputera. Zgodę możesz dać tylko Ty, osobno dla projektu."],
+  ["Wybierz innego agenta albo tego Maca.", "Wybierz innego agenta albo ten komputer."],
+  ["Twój wybór: ten Mac", "Twój wybór: ten komputer"],
+  ["Desk wybrał: ten Mac", "Desk wybrał: ten komputer"],
+  ["Desk wybrał: ten Mac, w kolejce", "Desk wybrał: ten komputer, w kolejce"],
+  ["Mac jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce.", "Komputer jest zajęty, więc zadanie ruszy, gdy zwolni się miejsce."],
+  ["Kod nie wychodzi z Maca.", "Kod nie wychodzi z komputera."],
+  ["Mac ma wolne miejsce, więc chmura nie jest potrzebna.", "Komputer ma wolne miejsce, więc chmura nie jest potrzebna."],
+  ["Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z Maca.", "Ten projekt nie ma zgody na chmurę, więc kod nie wychodzi z komputera."],
+  ["{service} w chmurze zużywa wyraźnie więcej limitu niż na Macu.", "{service} w chmurze zużywa wyraźnie więcej limitu niż na komputerze."],
+  ["Mac jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu.", "Komputer jest zajęty, zadanie nadaje się do chmury, a {service} ma zapas limitu."],
+  ["Mac był zajęty, a {service} miał zapas limitu.", "Komputer był zajęty, a {service} miał zapas limitu."],
+  ["Przeniesienie zatrzyma agenta w chmurze i zacznie zadanie od nowa na Macu.", "Przeniesienie zatrzyma agenta w chmurze i zacznie zadanie od nowa na komputerze."],
+  ["Przenieś na tego Maca", "Przenieś na ten komputer"],
+  ["Zrób na tym Macu", "Zrób na tym komputerze"],
+  ["Mac i chmura mają wspólny limit, więc przeniesienie na Maca nie pomoże.", "Komputer i chmura mają wspólny limit, więc przeniesienie na komputer nie pomoże."],
+  ["Sesja przeniesiona na tego Maca.", "Sesja przeniesiona na ten komputer."],
+  ["Miejsca na Macu są zajęte. Zadania, które mogą, idą do chmury.", { pl: "Miejsca na komputerze są zajęte. Zadania, które mogą, idą do chmury.", en: "The places on the computer are taken. Tasks that can, go to the cloud." }],
+]);
+
+const computerIn = (english: string) => english
+  .replace(/\b([Tt])h(is|e) Mac\b/g, "$1h$2 computer").replace(/\bReverb(-TTS)?\b/g, "Piper");
+
+/** Has other words on Windows and Linux. */
+export const isPortable = (literal: string) => portable.has(literal) || elsewhere.has(literal);
+
 export function screenTranslator(lang: Lang, mac = isMac()) {
   const tr = makeTr(lang);
   if (mac) return tr;
   return (literal: string) => {
     const key = portable.get(literal);
-    return key ? translate(lang, key) : fmtHint(tr(literal), false);
+    if (key) return translate(lang, key);
+    const other = elsewhere.get(literal);
+    if (typeof other === "string") return lang === "pl" ? other : computerIn(tr(literal));
+    return other ? other[lang] : fmtHint(tr(literal), false);
   };
 }

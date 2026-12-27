@@ -1174,8 +1174,11 @@ export class Component extends DCLogic {
       accountTitle: this.tr('Zmień konto Claude'),
       switchAccount: () => this.props.actions.switchAccount?.(sess.slug),
       canChat: canChat && !sess.cloud,
-      chat: isChat && !sess.cloud,
-      terminal: !isChat && !sess.cloud,
+      // Nothing runs in a tile that sleeps: it says so instead of staying empty.
+      asleep: !!sess.slept,
+      wake: () => this.props.actions.wakeSession?.(sess.slug).catch((e) => this.notify(String(e))),
+      chat: isChat && !sess.cloud && !sess.slept,
+      terminal: !isChat && !sess.cloud && !sess.slept,
       isCloud: !!sess.cloud,
       cloudLogs: sess.cloud ? (sess.cloud.logs || []).map((text) => ({
         ink: text.startsWith('✓') ? 'good' : text.startsWith('✗') ? 'warn' : text.startsWith('Desk:') ? 'note' : text.startsWith('$ ') ? 'cmd' : '',

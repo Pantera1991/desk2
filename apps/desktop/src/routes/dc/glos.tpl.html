@@ -38,7 +38,7 @@
 <span class="row wrap"><b>Wyłącz</b> „pa pa” · „śpij” · <span class="kbd">Esc</span> · odejście od komputera na 8 s</span>
 </div>
 <sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
-<div class="muted" role="note" data-wayland-notice="voice">Na Waylandzie globalne skróty dyktowania spoza Deska są blokowane przez system. Skróty działają w oknie Deska; poza nim ustaw skrót w Ustawieniach systemu → Klawiatura lub użyj sesji X11.</div>
+<div class="dv-shortcuts muted" role="note" data-wayland-notice="voice">Na Waylandzie globalne skróty dyktowania spoza Deska są blokowane przez system. Skróty działają w oknie Deska; poza nim ustaw skrót w Ustawieniach systemu → Klawiatura lub użyj sesji X11.</div>
 </sc-if>
 </section>
 <div class="row wrap surface dv-shield">
@@ -294,9 +294,11 @@ Zadzwoń teraz (test)
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>
 <div class="surface card stack">
+<sc-if value="{{showMacKeys}}">
 <h2 class="subheading">Przytrzymaj <span class="kbd">Fn</span></h2>
 <span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem.</span>
 <div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
+</sc-if>
 <h2 class="subheading" style="margin-top: 6px">Historia sesji</h2>
 <sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
 <div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>

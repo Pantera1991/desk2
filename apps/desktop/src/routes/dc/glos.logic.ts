@@ -915,7 +915,7 @@ export class Component extends DCLogic {
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),
       editQuietStart:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietStart:n});},
       editQuietEnd:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietEnd:n});},
-      callSessions:(this.props.callStatus?.sessions || []).map(s=>({id:s.slug,name:s.agent+" · "+s.path.split("/").pop()})),
+      callSessions:(this.props.callStatus?.sessions || []).map(s=>({id:s.slug,name:s.name ?? s.agent+" · "+s.path.split("/").pop()})),
       callSession:s.callSession || this.props.callStatus?.sessions?.[0]?.slug || "",
       chooseCallSession:(e)=>this.setState({callSession:e.target.value}),
       callHistory:(this.props.callStatus?.history || []).map(h=>({id:h.id,title:h.session.agent+" · "+h.session.path.split("/").pop(),

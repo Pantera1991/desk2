@@ -2,6 +2,7 @@ import { KeyRound, Loader2, LogOut, UserRound } from "lucide-react";
 import { canLogin, startLogin, useBrowserLogin } from "@/lib/browserLogin";
 import { signOut, takeProfile, useBrowserProfiles, type BrowserProfile } from "@/lib/browserProfile";
 import type { NativeTab } from "@/lib/nativeBrowser";
+import { isMac } from "@/lib/platform";
 import { whenSaved } from "@/routes/artifacts/mockupList";
 import { useTr } from "@/dc/useTr";
 import { usePrefs, useT } from "@/state/prefs";
@@ -62,7 +63,7 @@ export function ProfileStart({ session }: { session: string }) {
   const t = useT();
   return (
     <>
-      <div className="profile-head"><h3>{t("link.profileStart")}</h3><p>{t("link.profileStartHint")}</p></div>
+      <div className="profile-head"><h3>{t("link.profileStart")}</h3><p>{t(isMac() ? "link.profileStartHint" : "platform.profileStart")}</p></div>
       <Rows session={session} />
     </>
   );

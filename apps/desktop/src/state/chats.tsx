@@ -178,7 +178,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
     let off: (() => void) | undefined;
     let dead = false;
-    const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked });
+    const snapshot = () => planOf({ store, queue, team, waitsForDisk: pauses.worked, since: performance.timeOrigin });
     void api.onUpdateLeaving(() => void api.updateResumeSave(snapshot()).catch(() => {}))
       .then((fn) => (dead ? fn() : (off = fn)));
 

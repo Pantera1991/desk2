@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
+mod chat;
 mod runtime;
 pub mod talk;
 mod terminal;
+pub(crate) use chat::{chat_answered, chat_event, is_live, progress_in_chat};
 pub use runtime::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -163,6 +165,9 @@ pub struct Session {
     pub slug: String,
     pub agent: String,
     pub path: String,
+    /// The chat of the session calls, not its terminal.
+    #[serde(default)]
+    pub chat: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -561,7 +566,15 @@ pub fn tool_event(record: &serde_json::Value) -> Option<Event> {
     } else {
         return None;
     };
-    let command = p["tool_input"]["command"].as_str()?.trim();
+    command_event(&id, &p["tool_input"], ok)
+}
+/// Whether a command that has ended was tests or a deployment.
+fn command_event(id: &str, input: &serde_json::Value, ok: bool) -> Option<Event> {
+    if input["run_in_background"] == true || id.is_empty() || id.len() > 200 {
+        return None;
+    }
+    let id = id.to_owned();
+    let command = input["command"].as_str()?.trim();
     // Only the leading invoked command (optionally cd && command). Ignore pipelines,
     // shell substitutions and wrappers rather than call on "echo npm deploy".
     if command.contains([';', '|', '\n', char::from(96), '$']) {
@@ -603,6 +616,7 @@ mod tests {
             slug: "unit".into(),
             agent: "claude".into(),
             path: "/projects/unit".into(),
+            chat: false,
         }
     }
     fn engine() -> Engine {
@@ -760,6 +774,7 @@ mod tests {
             slug: "unit".into(),
             agent: agent.into(),
             path: path.into(),
+            chat: false,
         };
         let now = Situation {
             topic: Some("Koszyk w sklepie".into()),

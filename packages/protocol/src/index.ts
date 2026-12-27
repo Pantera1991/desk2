@@ -2508,6 +2508,8 @@ export interface VoiceModelStatus {
 export interface VoiceEngineStatus {
   engine: "reverb" | "piper-pl" | "system" | "unavailable";
   reason: "helper_missing" | "weights_missing" | "start_failed" | "unsupported_platform" | null;
+  /** This build can run Reverb, whichever engine speaks now. */
+  reverb?: boolean;
 }
 
 export type VoiceEngineChoice = "auto" | "local" | "openai" | "gemini" | "claude";

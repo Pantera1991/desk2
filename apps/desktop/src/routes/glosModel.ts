@@ -49,7 +49,7 @@ export interface SpeechCatalogEntry {
 export const SPEECH: readonly SpeechCatalogEntry[] = [
   { id: "whisper-pl", name: "Whisper Large-v3-Turbo PL", kind: "rozpoznawanie mowy · PL (809M)", note: "3× dokładniejszy po polsku niż Small (rozumie slang i krótkie słowa, language=\"pl\"), 4-warstwowy szybki dekoder. Licencja MIT.", size: "988 MB", rec: true },
   { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich (auto-wykrywanie języka).", size: "740 MB", rec: false },
-  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na CPU Mac i Windows).", size: "64 MB", rec: true },
+  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: true },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
 
@@ -332,7 +332,8 @@ export interface SpeechModelRow {
 
 export function speechModelRows(status: VoiceModelStatus | null | undefined): SpeechModelRow[] {
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
-  const reverbUnsupported = status?.tts?.reason === "unsupported_platform";
+  // The reason is about the engine that speaks now: with Piper there is none, and Reverb still cannot run (L-12).
+  const reverbUnsupported = status?.tts?.reverb === false || status?.tts?.reason === "unsupported_platform";
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
     const unsupported = entry.id === "reverb" && reverbUnsupported;

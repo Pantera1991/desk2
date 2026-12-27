@@ -82,6 +82,8 @@ pub const REVERB_FILES: [ReverbPart; 2] = [
 pub struct EngineStatus {
     pub engine: &'static str,
     pub reason: Option<&'static str>,
+    /// This build can run Reverb at all, whichever engine speaks now.
+    pub reverb: bool,
 }
 
 fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, system: bool) -> EngineStatus {
@@ -90,7 +92,15 @@ fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, sys
         else if !weights { Some("weights_missing") }
         else if failed { Some("start_failed") }
         else { None };
-    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason }
+    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason, reverb: supported && helper }
+}
+
+/// Piper speaks where Reverb does not, but the list of models still has to know whether Reverb can run here.
+fn with_piper(reverb: EngineStatus, piper: bool) -> EngineStatus {
+    if reverb.engine == "reverb" || !piper {
+        return reverb;
+    }
+    EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: reverb.reverb }
 }
 
 /// Payload emitted on `voice://speaking`.
@@ -1291,16 +1301,7 @@ impl Inner {
             self.reverb_failed.load(Ordering::Acquire),
             self.system.available(),
         );
-        if reverb.engine == "reverb" {
-            return reverb;
-        }
-        if self.piper_available() {
-            return EngineStatus {
-                engine: PIPER_MODEL_ID,
-                reason: None,
-            };
-        }
-        reverb
+        with_piper(reverb, self.piper_available())
     }
 
     fn playback(&self, active: bool) {
@@ -1948,7 +1949,7 @@ mod tests {
     #[test]
     fn ready_weights_without_a_helper_do_not_claim_reverb() {
         assert_eq!(engine_status(true, false, true, false, true), EngineStatus {
-            engine: "system", reason: Some("helper_missing"),
+            engine: "system", reason: Some("helper_missing"), reverb: false,
         });
     }
 
@@ -1958,7 +1959,10 @@ mod tests {
         assert_eq!(engine_status(true, true, true, true, true).reason, Some("start_failed"));
         assert_eq!(engine_status(false, true, true, false, true).reason, Some("unsupported_platform"));
         assert_eq!(engine_status(true, false, false, false, false).engine, "unavailable");
-        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None });
+        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None, reverb: true });
+        // Piper, once downloaded, does not make Reverb look available (L-12).
+        assert_eq!(with_piper(engine_status(false, false, false, false, true), true), EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: false });
+        assert!(with_piper(engine_status(true, true, false, false, true), true).reverb);
     }
 
     #[test]

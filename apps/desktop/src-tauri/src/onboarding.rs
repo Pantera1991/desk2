@@ -214,7 +214,8 @@ pub fn snapshot(support: &Path, home: &Path, layout: &crate::layout::Layout, pai
     }).collect();
     Ok(Snapshot {
         system_name: system_name(), project_exists: !state.project_path.is_empty() && Path::new(&state.project_path).is_dir(),
-        agents: crate::agents::list_available(&layout.agents), accounts,
+        // Also those that are not here: the wizard shows how to install one (L-15).
+        agents: crate::agents::list(&layout.agents), accounts,
         permissions: permissions::statuses(),
         legacy: if support.join("layout.json").is_file() { "available" } else { "missing" },
         paired, platform: std::env::consts::OS, state,
@@ -257,6 +258,15 @@ mod tests {
         assert_eq!(state.owner_name, "Zofia");
         assert_eq!(state.voice_enabled, Some(false));
         assert_eq!(state.gestures_enabled, Some(false));
+    }
+
+    #[test]
+    fn the_wizard_gets_also_agents_that_are_not_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let agents = snapshot(root.path(), root.path(), &Default::default(), false).unwrap().agents;
+        for id in ["claude", "codex"] {
+            assert!(agents.iter().any(|a| a.id == id), "{id}");
+        }
     }
 
     #[test]

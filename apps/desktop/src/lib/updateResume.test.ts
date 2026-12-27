@@ -117,6 +117,17 @@ describe("an update of Desk", () => {
     expect(d.b.start.mock.calls[0]).toEqual([...first].with(6, "s-seschat:a"));
   });
 
+  it("does not say again after each launch what the owner stopped before it", async () => {
+    const old = desk();
+    old.tile("sleep");
+    await old.works("seschat:sleep");
+    await old.store.interrupt("seschat:sleep");
+    old.ends("seschat:sleep", { interrupted: true });
+    const { endedAt } = old.store.get("seschat:sleep")!.chat.turns.at(-1) as { endedAt: number };
+    expect(planned(old, { since: endedAt }).left).toHaveLength(1);
+    expect(planned(old, { since: endedAt + 1 }).left).toEqual([]);
+  });
+
   it("leaves alone what stood, what the owner stopped and what is out of its limit, and says why", async () => {
     const old = desk();
     for (const slug of ["idle", "stopped", "stopping", "limit"]) old.tile(slug);

@@ -20,7 +20,7 @@ fn active(app: &AppHandle, id: &str) -> Result<Active, String> {
 }
 
 fn press(app: &AppHandle, a: &Active, keys: [&str; 2]) -> Result<(), String> {
-    app.state::<crate::App>().sessions.call_tmux()?.call_keys(&a.target.pane, &keys)
+    app.state::<crate::App>().sessions.call_tmux()?.call_keys(a.target.pane()?, &keys)
 }
 
 fn phase(app: &AppHandle, a: &Active) -> Result<(Option<Phase>, String), String> {
@@ -66,7 +66,7 @@ fn start(app: &AppHandle, id: &str) -> Result<(), String> {
     let path = hook.transcript.filter(|p| p.is_file()).ok_or("Brak transkryptu tej sesji.")?;
     let words = call::Tail::from_end(&path);
     if phase(app, &a)?.0.is_none() {
-        app.state::<crate::App>().sessions.call_tmux()?.type_call_command(&a.target.pane, call::START, |frame, typed| {
+        app.state::<crate::App>().sessions.call_tmux()?.type_call_command(a.target.pane()?, call::START, |frame, typed| {
             check_call_active(app, id)?;
             a.target.agent.check_command(&frame.command)?;
             if crate::mirror::shows_permission_dialog(&frame.text) {

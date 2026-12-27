@@ -689,6 +689,10 @@ export function TranscriptionPanel() {
           <input
             className="field"
             type="search"
+            autoCorrect="off"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Szukaj w tytułach, tekście, decyzjach…"

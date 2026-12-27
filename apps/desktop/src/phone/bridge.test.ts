@@ -709,6 +709,36 @@ describe("bots", () => {
     await expect(next).rejects.toThrow("Brak sieci");
   });
 
+  it("answers a call of a session in the chat that its tile shows (L-23)", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const { bridge, backend, store } = setup();
+    const say = (text: string, written = false) => bridge.answer({ kind: "botCallSay", call: "agent-call-1", id: "", chat: "a", text, greeting: null, written });
+    const said = say("Co robisz?");
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:a", expect.stringMatching(/desk-note[\s\S]*Co robisz\?$/), []));
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Czytam testy." });
+    store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    expect(await said).toEqual({ text: "Czytam testy." });
+    const next = say("Usuń dist", true);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenLastCalledWith("seschat:a", "Usuń dist", []));
+    store.handleEvent({ chatId: "seschat:a", type: "permission_request", id: "p", tool: "Bash", summary: "{}", cwd: "/b" } as never);
+    await expect(next).rejects.toThrow("Agent czeka na zgodę");
+    await expect(say("Halo?")).rejects.toThrow("Agent czeka na zgodę");
+    expect(invoke).toHaveBeenCalledWith("bot_call_live", { id: "agent-call-1", openai: false });
+    const live = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "bot_call_live").at(-1)?.[1];
+    vi.mocked(invoke).mockImplementation(async (cmd) => { if (cmd === "bot_call_live") throw new Error("zgody na OpenAI"); });
+    await expect(bridge.answer({ kind: "botCallSay", call: "agent-call-2", id: "", chat: "w", text: "Hej", greeting: null })).rejects.toThrow("zgody na OpenAI");
+    expect(live()).toEqual({ id: "agent-call-2", openai: true });
+    // After a limit Desk could move the chat of Claude to Codex by itself.
+    expect(store.mayReachCodex("seschat:a")).toBe(false);
+    store.setAutoSwitch(true);
+    expect(store.mayReachCodex("seschat:a")).toBe(true);
+    expect(store.mayReachCodex("nie ma")).toBe(true);
+    store.setAutoSwitch(false);
+    expect(backend.send).toHaveBeenCalledTimes(2);
+    sessionTileViews.set("a", "term");
+    await expect(say("Halo?")).rejects.toThrow("nie pokazuje już czatu");
+  });
+
   it("reports live bot activity and streaming text during a bot voice call", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd) => (cmd === "bot_call_live" ? true : undefined));
     const { bridge, backend, store } = setup();

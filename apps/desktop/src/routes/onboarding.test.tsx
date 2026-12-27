@@ -138,6 +138,11 @@ describe("first-run view and real rail progress", () => {
     expect(html).toContain("curl -fsSL https://claude.ai/install.sh | bash");
     expect(html).toContain("npm install -g @openai/codex");
     expect(html).not.toContain('data-installed="false"');
+    expect(html).toContain(onboardingEn["onboard.installCommand"]);
+    // No sentence about a command without one.
+    data.agents = data.agents.slice(0, 1);
+    expect(render(data)).toContain(onboardingEn["onboard.noCodingAgentTitle"]);
+    expect(render(data)).not.toContain(onboardingEn["onboard.installCommand"]);
   });
 });
 

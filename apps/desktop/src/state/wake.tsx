@@ -11,7 +11,7 @@ import type { CallEngine } from "@/lib/callEngine";
 import { guideTo } from "@/lib/liveStage";
 import { SCREEN_ROUTE, SCREENS } from "@/lib/nav";
 import { loadWakeSettings, parseWakeSettingsEvent, WAKE_SETTINGS_KEY, WakeController, type WakeSettings, type WakeSnapshot } from "@/lib/wakeController";
-import { WAKE_TEXT } from "@/lib/wakeText";
+import { WAKE_TEXT, wakeText } from "@/lib/wakeText";
 import { getDefaultVoiceAgent, getMicTriggerMode } from "@/lib/voiceDefaults";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { useToast } from "@/components/ui/toast";
@@ -263,7 +263,7 @@ export function WakeChip() {
 export function WakeControls() {
   const wake = useWake();
   const { lang } = usePrefs();
-  const copy = WAKE_TEXT[lang];
+  const copy = wakeText(lang);
   const [phrase, setPhrase] = useState(wake?.state.phrase ?? "hej desk");
   useEffect(() => setPhrase(wake?.state.phrase ?? "hej desk"), [wake?.state.phrase]);
   if (!wake) return null;

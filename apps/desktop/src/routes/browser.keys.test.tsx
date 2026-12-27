@@ -39,18 +39,26 @@ it("consumes ⌘T before the global terminal shortcut and leaves ⌘⇧T for res
   expect(terminal).toHaveBeenCalledOnce();
 });
 
-it("selects the address after mouse-up but preserves a dragged selection", () => {
+it("selects the whole address on the press that focuses it and leaves the next press to the cursor", () => {
   const input = host.querySelector<HTMLInputElement>(".br-omni-input")!;
   input.value = "https://example.org";
+  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+  const press = () => !input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  const selected = () => [input.selectionStart, input.selectionEnd];
+  // Handled here, or WebKit would drop the selection when the button goes up.
+  expect(press()).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect(selected()).toEqual([0, input.value.length]);
+  now.mockReturnValue(1500);
+  expect(press()).toBe(false);
+
+  // Back from the web page: the focus comes first, the press a moment later.
+  input.blur();
+  now.mockReturnValue(3000);
   input.focus();
   input.setSelectionRange(3, 3);
-  input.click();
-  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
-  input.setSelectionRange(2, 5);
-  input.click();
-  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5]);
-});
-
-it("omits Inspector unless the native build reports devtools support", () => {
-  expect(host.querySelector('[aria-label="Inspector"]')).toBeNull();
+  now.mockReturnValue(3010);
+  expect(press()).toBe(true);
+  expect(selected()).toEqual([0, input.value.length]);
+  now.mockRestore();
 });

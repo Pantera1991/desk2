@@ -45,7 +45,7 @@ export interface ResumeBackend {
   persist(chatId: string): Promise<unknown>;
 }
 
-/** Older ends are no news of this update. */
+/** Older ends are no news of this update; one from before this launch was told after it. */
 const RECENT_MS = 24 * 3600_000;
 /** Between two agents: many of them at once would slow the computer down and fall under one limit. */
 export const GAP_MS = 2_500;
@@ -76,11 +76,13 @@ function unreadOf(turns: readonly Turn[]) {
 }
 
 /** What the page knows a moment before an update restarts Desk. */
-export function planOf({ store, queue, team, waitsForDisk = () => false, now = Date.now }: {
+export function planOf({ store, queue, team, waitsForDisk = () => false, now = Date.now, since = 0 }: {
   store: ChatStore; queue: MessageQueue; team?: Pick<TeamChannel, "replyOf">;
   /** It worked until its disk went away, and goes on when the disk is back. */
   waitsForDisk?: (chatId: string) => boolean;
   now?: () => number;
+  /** When this launch of Desk began. */
+  since?: number;
 }): Pick<ResumePlan, "items" | "left" | "leads"> {
   store.flush();
   const items: ResumeItem[] = [];
@@ -110,10 +112,11 @@ export function planOf({ store, queue, team, waitsForDisk = () => false, now = D
     } else {
       if (meta.managerMode) leads.push(meta.id);
       const last = lastAgent(chat.turns);
-      if (last?.role !== "agent" || now() - (last.endedAt ?? last.at) > RECENT_MS || meta.temporary) continue;
+      const at = last?.role === "agent" ? last.endedAt ?? last.at : 0;
+      if (at < since || now() - at > RECENT_MS || meta.temporary) continue;
       const state = chatNow(thread, false);
       if (state.kind === "failed" && isSpent(state.text ?? "")) leave(thread, "limit");
-      else if (state.kind === "none" && last.interrupted) leave(thread, "stopped");
+      else if (state.kind === "none" && last?.role === "agent" && last.interrupted) leave(thread, "stopped");
     }
   }
   return { items, left, leads };

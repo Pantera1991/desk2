@@ -258,6 +258,11 @@ export class KeptChats {
   /** Everything Desk keeps or kept since it started, also of tiles closed meanwhile. */
   all = (): KeptRecord[] => [...this.records.values()];
 
+  /** Names of the chats in tiles, by slug, also of those that nobody opened since Desk started. */
+  tileNames = (): Map<string, string> =>
+    // The record of a forgotten chat stays: its slug may belong to a new session now.
+    new Map(this.all().flatMap((r) => (r.tile && r.title && this.storage?.getItem(PREFIX + r.id) ? [[r.tile, r.title] as const] : [])));
+
   /** The conversation that continues this agent session, in Rozmowy or in a tile. */
   find(sessionId: string): KeptRecord | undefined {
     return [...this.records.values()].find((r) => r.sessionId === sessionId && this.read(r.id));

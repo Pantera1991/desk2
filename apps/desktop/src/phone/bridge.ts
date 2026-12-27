@@ -77,7 +77,11 @@ export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "decision"; slug: string; text: string; key: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
   /** Said to a bot that called (`call`: which call). `note`: what the bot must know about the words. `greeting`: what the bot said first, only with the first words. */
-  | { kind: "botCallSay"; call: string; id: string; text: string; note?: string | null; greeting: string | null }
+  | { kind: "botCallSay"; call: string; id: string; text: string; note?: string | null; greeting: string | null
+      /** The chat of this session called, not a bot. */
+      chat?: string;
+      /** The answer is read on the screen, not aloud. */
+      written?: boolean }
   /** Said while the bot still works on `botCallSay`. `note`: the same words with an explanation, for a bot that has the
    *  request already. After `until` (ms) nobody waits for the answer, and the words go out in another way. */
   | { kind: "botCallAdd"; call: string; text: string; note: string; until: number }
@@ -261,7 +265,7 @@ export class PhoneBridge {
 
   /** Waits for the whole answer, because the phone reads it aloud. */
   private async botCallSay(ask: Extract<PhoneAskAction, { kind: "botCallSay" }>): Promise<string> {
-    const turn: BotTurn = { thread: botThreadId(ask.id), sent: false, extra: [], given: [], interrupted: false };
+    const turn: BotTurn = { thread: ask.chat ? tileChatId(ask.chat) : botThreadId(ask.id), sent: false, extra: [], given: [], interrupted: false };
     this.botTurns.set(ask.call, turn);
     try {
       return await this.botTurn(ask, turn);
@@ -270,35 +274,44 @@ export class PhoneBridge {
     }
   }
 
-  private async botTurn({ call, id, text, note, greeting }: Extract<PhoneAskAction, { kind: "botCallSay" }>, mine: BotTurn): Promise<string> {
+  private async botTurn({ call, id, text, note, greeting, chat: slug, written }: Extract<PhoneAskAction, { kind: "botCallSay" }>, mine: BotTurn): Promise<string> {
     const { store } = this.p;
     const tr = this.p.desk().tr;
-    const thread = await this.bot(id);
+    const thread = slug ? this.tile(slug) : await this.bot(id);
+    if (!thread) throw new Error(tr("Ta sesja nie pokazuje już czatu. Otwórz ją na komputerze."));
+    // The person decides on the screen: nobody can answer it in the call.
+    const checkConsent = () => {
+      if (slug && store.get(thread)?.chat.pending) throw new Error(tr("Agent czeka na zgodę. Otwórz okno zatwierdzenia."));
+    };
     const checkStop = () => {
       if (mine.interrupted) throw new Error("interrupted");
     };
     do {
       while (store.get(thread) && !store.accepts(thread)) {
         checkStop();
+        checkConsent();
         await later(250, null);
         store.flush();
       }
       // The bot may have been busy for long: the call can be over by now.
-      if (!await invoke<boolean>("bot_call_live", { id: call })) throw new Error(tr("Rozmowa skończyła się, zanim bot zaczął. Powiedz mu to jeszcze raz."));
+      if (!await invoke<boolean>("bot_call_live", { id: call, ...(slug && { openai: store.mayReachCodex(thread) }) })) {
+        throw new Error(slug ? tr("Rozmowa skończyła się, zanim agent zaczął.") : tr("Rozmowa skończyła się, zanim bot zaczął. Powiedz mu to jeszcze raz."));
+      }
     } while (store.get(thread) && !store.accepts(thread));
-    await this.syncBotCallThread(id);
+    if (!slug) await this.syncBotCallThread(id);
     checkStop();
     if (greeting) this.noteCall(thread, greeting);
     const before = store.get(thread)?.chat.turns.length ?? 0;
     mine.sent = true;
-    const hint = note ? `${CALL_HINT}\n\n${note}` : CALL_HINT;
+    const hint = [written ? "" : CALL_HINT, note].filter(Boolean).join("\n\n") || undefined;
     const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint).then(() => true);
     let lastActivity: string | null = null;
     let lastSaid = "";
     for (let idle = 0, unread = 0; ; await later(250, null)) {
       store.flush();
       const chat = store.get(thread)?.chat;
-      if (!chat) throw new Error(tr("Tego bota już nie ma."));
+      if (!chat) throw new Error(slug ? tr("Tej sesji już nie ma.") : tr("Tego bota już nie ma."));
+      checkConsent();
       if (mine.interrupted) {
         if (chat.busy) continue;
         checkStop();
@@ -319,7 +332,9 @@ export class PhoneBridge {
       else if (said) return said;
       else if (error) throw new Error(error);
       else if (waits) {
-        if (++unread > UNREAD_CHECKS) throw new Error(tr("Bot nie przeczytał tego, co było dopowiedziane. Powiedz to jeszcze raz."));
+        if (++unread > UNREAD_CHECKS) {
+          throw new Error(slug ? tr("Agent nie przeczytał tego, co było dopowiedziane. Powiedz to jeszcze raz.") : tr("Bot nie przeczytał tego, co było dopowiedziane. Powiedz to jeszcze raz."));
+        }
       } else if (await Promise.race([sent, false]) && ++idle > 8) return "";
     }
   }

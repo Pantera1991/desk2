@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Layout, SessionInfo } from "@desk2/protocol";
-import { buildSesModel } from "@/routes/sessionsModel";
+import { buildSesModel, sessionTitle } from "@/routes/sessionsModel";
 import { chatReducer, emptyChat, type ChatState } from "./chatModel";
 import type { Thread } from "./chatStore";
 import { sessionOverrides } from "./sessionOverrides";
@@ -27,4 +27,12 @@ it("a chat works, waits for a permission, and after a failure is not shown as do
 it("a session knows which model its price mark is about", () => {
   const thread = { meta: { id: "seschat:s", tile: "s", modelIdx: 0, selectedModel: { agent: "claude", id: "claude-fable-5-2", name: "Fable 5.2", efforts: [], effort: null } }, chat: emptyChat() } as unknown as Thread;
   expect(sessionOverrides([thread], []).get("s")?.priced).toMatchObject({ agent: "claude", id: "claude-fable-5-2" });
+});
+
+it("a chat that nobody opened since the start has its kept name, after a name of the terminal and before its number", () => {
+  const s = { slug: "p-2", path: "/p", agent: "claude", instance: 1 } as SessionInfo;
+  const tr = (key: string) => key;
+  expect(sessionTitle(s, {}, undefined, undefined, tr)).toMatch(/ #2$/);
+  expect(sessionTitle(s, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Napraw koszyk");
+  expect(sessionTitle({ ...s, title: "Z terminala" }, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Z terminala");
 });

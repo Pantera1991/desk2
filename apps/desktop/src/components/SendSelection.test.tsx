@@ -10,7 +10,7 @@ import { SendSelection } from "./SendSelection";
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), paste: vi.fn(async (_slug: string, _text: string) => {}) }));
 vi.mock("@/lib/api", () => ({ api: { pasteIntoSession: mocks.paste } }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ sessions: [{ slug: "s", agent: "claude", path: "/p/desk" }], activeSlug: "s", layout: {} }) }));
-vi.mock("@/state/prefs", () => ({ useT: () => (key: string, v?: Record<string, string>) => `${key} ${v?.ref ?? ""}` }));
+vi.mock("@/state/prefs", () => ({ usePrefs: () => ({ lang: "pl" }), useT: () => (key: string, v?: Record<string, string>) => `${key} ${v?.ref ?? ""}` }));
 vi.mock("./ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/lib/keys", () => ({ matchesKeyEvent: () => true }));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

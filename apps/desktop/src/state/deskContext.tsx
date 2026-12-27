@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useNewProject } from "./newProject";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -171,8 +172,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [accountAsk, setAccountAsk] = useState<AccountAsk | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
-  const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
+  const { newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName } = useNewProject();
   const [sessionPreviewRequested, setSessionPreviewRequested] = useState(false);
   const [workflowFocus, setWorkflowFocus] = useState<WorkflowRoleFocus>(null);
   const [autostartNotice, setAutostartNotice] = useState<AutostartNotice>(null);
