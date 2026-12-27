@@ -910,18 +910,18 @@ mod tests {
     #[test]
     fn spawn_confirmed_checks_os_refusal_and_reaps_exited_child() {
         // Refused by system (exits non-zero with stderr, never prints "ok").
-        let mut refused = Command::new("/bin/sh");
+        let mut refused = crate::background::command("/bin/sh");
         refused.args(["-c", "echo 'Failed to inhibit: Access denied' >&2; exit 1"]);
         let err = spawn_confirmed(refused).unwrap_err();
         assert!(err.contains("Access denied"), "unexpected error: {err}");
 
         // Silent failure without "ok" is also rejected.
-        let mut silent = Command::new("/bin/sh");
+        let mut silent = crate::background::command("/bin/sh");
         silent.args(["-c", "exit 1"]);
         assert!(spawn_confirmed(silent).is_err());
 
         // Granted: prints "ok" and keeps running until stopped.
-        let mut ok_cmd = Command::new("/bin/sh");
+        let mut ok_cmd = crate::background::command("/bin/sh");
         ok_cmd.args(["-c", "printf 'ok\\n'; exec sleep 30"]);
         let child = spawn_confirmed(ok_cmd).expect("ready child should succeed");
         stop(Some(child));
@@ -929,7 +929,7 @@ mod tests {
         // If a running inhibitor later dies, Coffee::status resets level to Off.
         let tmp = tempfile::tempdir().unwrap();
         let c = Coffee::new(tmp.path());
-        let mut short_cmd = Command::new("/bin/sh");
+        let mut short_cmd = crate::background::command("/bin/sh");
         short_cmd.args(["-c", "exit 0"]);
         let mut short = short_cmd.spawn().unwrap();
         let _ = short.wait();
@@ -940,7 +940,7 @@ mod tests {
         // The lid setting stays on until `set` has restored normal sleep.
         #[cfg(target_os = "macos")]
         {
-            let mut short = Command::new("/usr/bin/true").spawn().unwrap();
+            let mut short = crate::background::command("/usr/bin/true").spawn().unwrap();
             let _ = short.wait();
             *c.keepawake.lock().unwrap() = Some(short);
             *c.level.lock().unwrap() = Level::Lid;
