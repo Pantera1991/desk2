@@ -565,6 +565,8 @@ export const en: Record<MessageKey, string> = {
   "opt.vpn": "VPN (WireGuard)",
   "opt.vpnPlaceholder": "Paste the contents of the .conf file",
   "opt.vpnError": "Paste the tunnel configuration (.conf) first.",
+  "opt.vpnBad": "The VPN was not saved: {why}. Paste the whole content of the .conf file.",
+  "opt.vpnStays": "The VPN configuration was not removed: {why}",
   "opt.vpnSaved": "saved:",
   "opt.vpnRemoved": "VPN configuration removed.",
   "opt.vpnClear": "Remove VPN configuration",

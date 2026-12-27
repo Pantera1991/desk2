@@ -153,7 +153,7 @@ pub fn save_vpn(layout_path: &Path, text: &str) -> Result<Option<String>, String
     use std::io::Write;
     opts.open(&path)
         .and_then(|mut f| f.write_all(text.trim().as_bytes()))
-        .map_err(|e| format!("nie mogę zapisać konfiguracji VPN: {e}"))?;
+        .map_err(|e| tr!(format!("nie można zapisać pliku: {e}"), format!("the file cannot be written: {e}")))?;
     Ok(Some(conf.endpoint))
 }
 
