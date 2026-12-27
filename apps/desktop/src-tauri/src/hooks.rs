@@ -795,6 +795,34 @@ pub fn last_conversation(state_dir: &Path, slug: &str) -> Option<String> {
     (crate::conversations::is_session_id(id) && Path::new(transcript).is_file()).then(|| id.to_string())
 }
 
+/// Latest real model recorded in a Claude terminal session's transcript (so `/model` changes survive restart).
+pub fn last_model(state_dir: &Path, slug: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let text = std::fs::read_to_string(state_dir.join(format!("{slug}.json"))).ok()?;
+    let r: Record = serde_json::from_str(text.trim()).ok()?;
+    let transcript = Path::new(r.payload.get("transcript_path")?.as_str()?);
+    let mut file = std::fs::File::open(transcript).ok()?;
+    let len = file.metadata().ok()?.len();
+    const TAIL: u64 = 256 * 1024;
+    if len > TAIL {
+        file.seek(SeekFrom::Start(len - TAIL)).ok()?;
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    for line in text.lines().rev() {
+        if !line.contains("\"model\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let model = v["message"]["model"].as_str();
+        if let Some(m) = model.filter(|m| !m.starts_with('<') && crate::chat::valid_model(m)) {
+            return Some(m.to_string());
+        }
+    }
+    None
+}
+
 /// `state/<slug>.json` -> slug; temp files (leading dot) are ignored.
 pub fn state_slug(path: &Path) -> Option<String> {
     if path.extension()? != "json" {

@@ -1497,13 +1497,20 @@ fn open_session_selected(
         }
         (instance, slug)
     };
-    // Restore a saved tile's exact conversation if the hook retained its id.
+    // Restore a saved tile's exact conversation, model and effort if retained.
     // With no id, start the ordinary command, not another conversation.
+    let saved_snap = restore
+        .then(|| handle.try_state::<restore::Saver>().and_then(|s| s.store().load(&slug)))
+        .flatten();
     let resume = resume.or_else(|| {
         (restore && agent == "claude")
             .then(|| hooks::last_conversation(&app.hooks.state_dir, &slug))
             .flatten()
-    });
+    }).or_else(|| saved_snap.as_ref().and_then(|s| s.resume.clone()));
+    let model = model
+        .or_else(|| saved_snap.as_ref().and_then(|s| s.model.clone()))
+        .or_else(|| (restore && agent == "claude").then(|| hooks::last_model(&app.hooks.state_dir, &slug)).flatten());
+    let effort = effort.or_else(|| saved_snap.as_ref().and_then(|s| s.effort.clone()));
     let command = if agent == RUN_AGENT {
         // Only a command the project itself defines (see project::run_targets).
         let command = command.unwrap_or_default();
@@ -1574,6 +1581,9 @@ fn open_session_selected(
         start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     drop(owners);
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        saver.remember_selection(&slug, model, effort);
+    }
     // Persist the session snapshot immediately so even a crash before the 20s tick restores it (also without tmux).
     save_restore_snapshots(handle, false);
     // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
@@ -2036,12 +2046,21 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
 /// Save the screen and exact conversation of every live session (tmux and native without tmux).
 fn save_restore_snapshots_for(app: &App, saver: &restore::Saver, prune: bool) {
     let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+    let selection = |s: &tmux::SessionInfo| {
+        let (mut model, effort) = saver.selection(&s.slug);
+        if s.agent == "claude"
+            && let Some(live_model) = hooks::last_model(&app.hooks.state_dir, &s.slug)
+        {
+            model = Some(live_model);
+        }
+        (model, effort)
+    };
     match &app.sessions {
         backend::Backend::Tmux { tmux, .. } => {
             // Single tmux query for pane activity so idle sessions skip per-pane capture-pane & SSD writes.
             let activities: std::collections::HashMap<String, i64> =
                 tmux.shown().into_iter().map(|p| (p.slug, p.active)).collect();
-            saver.tick_with_activity(
+            saver.tick_with_metadata(
                 &live,
                 restore::now(),
                 prune,
@@ -2052,11 +2071,12 @@ fn save_restore_snapshots_for(app: &App, saver: &restore::Saver, prune: bool) {
                     "codex" => restore::codex_thread(&restore::open_files(tmux.pane_pid(&s.slug)?)),
                     _ => None,
                 },
+                selection,
             );
         }
         backend::Backend::Native(native) => {
             let pids: std::collections::HashMap<String, u32> = native.pids().into_iter().collect();
-            saver.tick_with_activity(
+            saver.tick_with_metadata(
                 &live,
                 restore::now(),
                 prune,
@@ -2067,6 +2087,7 @@ fn save_restore_snapshots_for(app: &App, saver: &restore::Saver, prune: bool) {
                     "codex" => restore::codex_thread(&restore::open_files(*pids.get(&s.slug)?)),
                     _ => None,
                 },
+                selection,
             );
         }
     }
@@ -2100,8 +2121,23 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
     let saver = handle.state::<restore::Saver>();
     let snap = saver.store().load(&slug).ok_or_else(|| format!("no saved session {slug}"))?;
     let account = (!snap.account.is_empty()).then(|| snap.account.clone());
-    // The same session goes on, so it keeps its place in the tree and the sessions it opened.
-    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, true, account, 0, tiles::View::Term)?;
+    // The same session goes on, so it keeps its place in the tree, model, effort and conversation.
+    let opened = open_session_selected(
+        &handle,
+        snap.path,
+        snap.agent,
+        snap.instance,
+        None,
+        snap.resume,
+        true,
+        account,
+        0,
+        tiles::View::Term,
+        snap.model,
+        snap.effort,
+        &[],
+        lock::Permit::Unlocked,
+    )?;
     if opened != slug {
         saver.forget(&slug);
     }
@@ -6437,6 +6473,71 @@ mod session_lock_tests {
         assert_eq!(pending[0].slug, slug);
         assert_eq!(pending[0].agent, "claude");
         assert_eq!(pending[0].resume.as_deref(), Some(conv));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_cli_chat_preserves_conversation_model_and_effort_without_tmux() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("sklep");
+        let state_dir = dir.path().join("state");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&state_dir).unwrap();
+
+        let native = native::Native::new(Arc::new(|_, _| {}));
+        let slug = "sklep-claude-cli";
+        native
+            .start(
+                slug,
+                &project,
+                &["/bin/sh".into(), "-c".into(), "sleep 30".into()],
+                &[],
+                "claude",
+                0,
+                "claude-default",
+            )
+            .unwrap();
+        let conv = "22222222-3333-4444-8555-666666666666";
+        let transcript = dir.path().join(format!("{conv}.jsonl"));
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-4-5-20251001\",\"content\":[]}}\n",
+        )
+        .unwrap();
+        let payload = serde_json::json!({ "session_id": conv, "transcript_path": transcript }).to_string();
+        hooks::record(&state_dir, slug, "Stop", &payload, 1).unwrap();
+
+        let app_state = App {
+            sessions: backend::Backend::Native(native),
+            hooks: hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir,
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: AtomicBool::new(false),
+            win_place: AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        let saver = restore::Saver::new(dir.path());
+        saver.remember_selection(slug, Some("claude-sonnet-4-6".into()), Some("low".into()));
+        save_restore_snapshots_for(&app_state, &saver, false);
+        app_state.sessions.shutdown();
+
+        let snap = saver.store().load(slug).unwrap();
+        assert_eq!(snap.resume.as_deref(), Some(conv));
+        // Transcript recorded a /model switch to Haiku, while effort stays "low".
+        assert_eq!(snap.model.as_deref(), Some("claude-haiku-4-5-20251001"));
+        assert_eq!(snap.effort.as_deref(), Some("low"));
+        let base = agents::restore_command("claude", snap.resume.as_deref()).unwrap().unwrap();
+        let cmd = agents::selected_command("claude", &base, snap.model.as_deref(), snap.effort.as_deref()).unwrap();
+        assert!(cmd.contains(&format!("--resume {conv}")), "{cmd}");
+        assert!(cmd.contains("--model=claude-haiku-4-5-20251001"), "{cmd}");
+        assert!(cmd.contains("--effort=low"), "{cmd}");
     }
 }
 
