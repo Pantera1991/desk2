@@ -135,15 +135,34 @@ export function forgetTileChat(slug: string) {
   } catch { /* no storage, or a full one: nothing is kept */ }
 }
 
-const movers = new Set<(from: string, to: string, account: string) => void>();
+export interface MoveTileChatOptions {
+  /** Session id resumed by the newly opened terminal tile; never duplicated into the tile's chat thread. */
+  terminalResume?: string;
+}
+
+const movers = new Set<(from: string, to: string, account: string, opts?: MoveTileChatOptions) => void>();
+const tileInspectors = new Set<(slug: string) => string | undefined>();
+const tileReleasers = new Set<(slug: string) => Promise<void>>();
 const earlier = new Map<string, string[]>();
 /** The slugs a session had before its account was changed, oldest first, while this window runs. */
 export const earlierSlugs = (slug: string): string[] => earlier.get(slug) ?? [];
+/** Conversation id currently held by a tile's own chat thread, if any. */
+export function tileChatSessionId(slug: string): string | undefined {
+  for (const inspect of tileInspectors) {
+    const id = inspect(slug);
+    if (id) return id;
+  }
+  return undefined;
+}
+/** Releases the backend process of a tile's chat thread before the tile is restarted on another account. */
+export async function releaseTileChat(slug: string): Promise<void> {
+  await Promise.all([...tileReleasers].map((release) => release(slug)));
+}
 /** A tile's session goes on under another slug, at another account: what its chat showed goes with it. */
-export function moveTileChat(from: string, to: string, account: string) {
+export function moveTileChat(from: string, to: string, account: string, opts?: MoveTileChatOptions) {
   earlier.set(to, [...earlierSlugs(from), from].filter((s) => s !== to));
   earlier.delete(from);
-  movers.forEach((move) => move(from, to, account));
+  movers.forEach((move) => move(from, to, account, opts));
 }
 
 /**
@@ -179,21 +198,42 @@ export class KeptChats {
     }
     this.onStore();
     movers.add(this.move);
+    tileInspectors.add(this.inspectTile);
+    tileReleasers.add(this.releaseTile);
     const off = this.store.subscribe(this.onStore);
     const offTabs = this.tabs.connect(this.latest);
     return () => {
       movers.delete(this.move);
+      tileInspectors.delete(this.inspectTile);
+      tileReleasers.delete(this.releaseTile);
       off();
       offTabs();
     };
   }
 
-  private move = (from: string, to: string, account: string) => {
+  private inspectTile = (slug: string): string | undefined => {
+    const id = tileChatId(slug);
+    const thread = this.store.get(id);
+    if (thread && isTileChat(thread)) return thread.chat.sessionId ?? undefined;
+    return this.read(id)?.sessionId ?? undefined;
+  };
+
+  private releaseTile = async (slug: string): Promise<void> => {
+    await this.store.release(tileChatId(slug));
+  };
+
+  private move = (from: string, to: string, account: string, opts?: MoveTileChatOptions) => {
     const raw = this.pack(from);
     if (!raw) return;
     if (from !== to) this.remove(tileChatId(from));
     const stored = JSON.parse(raw) as Stored;
-    this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to, account }, ...(stored.owner ? { owner: { ...stored.owner, account } } : {}) });
+    const sameAsTerminal = !!opts?.terminalResume && stored.sessionId === opts.terminalResume;
+    this.seed(tileChatId(to), {
+      ...stored,
+      sessionId: sameAsTerminal ? null : stored.sessionId,
+      meta: { ...stored.meta, tile: to, account },
+      ...(stored.owner && !sameAsTerminal ? { owner: { ...stored.owner, account } } : { owner: undefined }),
+    });
   };
 
   /** The conversation of Rozmowy with the latest message, of those in memory. */

@@ -444,4 +444,81 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
 
     await act(async () => root.unmount());
   });
+
+  it("switches profile directly without picking a model for Codex with >1 account and for resolved Auto threads", async () => {
+    vi.spyOn(api, "accountsList").mockResolvedValue([
+      { id: "claude-default", agent: "claude", name: "Domyślne", dir: "/Users/test/.claude", builtin: true, isDefault: true },
+      { id: "claude-firma2", agent: "claude", name: "Firma 2", dir: "/Users/test/.claude-firma2", builtin: false, isDefault: false },
+      { id: "codex-default", agent: "codex", name: "Codex Prywatny", dir: "/Users/test/.codex", builtin: true, isDefault: true },
+      { id: "codex-firma2", agent: "codex", name: "Codex Firma", dir: "/Users/test/.codex-firma2", builtin: false, isDefault: false },
+    ]);
+    vi.spyOn(api, "accountsUsage").mockResolvedValue([
+      { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 100, resetsAt: 1_900_000_000 }] },
+      { accountId: "claude-firma2", agent: "claude", windows: [{ label: "5h", usedPercent: 0, resetsAt: 1_900_000_000 }] },
+      { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 100, resetsAt: 1_900_000_000 }] },
+      { accountId: "codex-firma2", agent: "codex", windows: [{ label: "5h", usedPercent: 5, resetsAt: 1_900_000_000 }] },
+    ]);
+
+    // 1. Codex thread with 2 Codex accounts: clicking "Codex Firma" calls onAccountChange directly without picking a model.
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onPick1 = vi.fn();
+    const onAccountChange1 = vi.fn();
+    const root1 = createRoot(host);
+    await act(async () => {
+      root1.render(
+        <QueryClientProvider client={qc1}>
+          <ModelPicker
+            cwd="/project"
+            account="codex-default"
+            selected={{ agent: "codex", id: "gpt-5.4", name: "GPT-5.4", efforts: ["low", "medium", "high"], effort: "medium" }}
+            onPick={onPick1}
+            onAccountChange={onAccountChange1}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".model-profile-pill").length).toBe(2);
+    });
+    const codexPills = [...host.querySelectorAll<HTMLButtonElement>(".model-profile-pill")];
+    expect(codexPills.map((p) => p.textContent)).toEqual(expect.arrayContaining([expect.stringContaining("Codex Prywatny"), expect.stringContaining("Codex Firma")]));
+    await act(async () => {
+      codexPills[1].click();
+    });
+    expect(onAccountChange1).toHaveBeenCalledWith("codex-firma2");
+    expect(onPick1).not.toHaveBeenCalled();
+    await act(async () => root1.unmount());
+
+    // 2. Auto thread that already resolved to Claude on exhausted claude-default: clicking Firma 2 switches account directly.
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onPick2 = vi.fn();
+    const onAccountChange2 = vi.fn();
+    const root2 = createRoot(host);
+    await act(async () => {
+      root2.render(
+        <QueryClientProvider client={qc2}>
+          <ModelPicker
+            cwd="/project"
+            account="claude-default"
+            autoActive
+            selected={{ agent: "claude", id: "sonnet", name: "Sonnet", efforts: ["high"], effort: "high" }}
+            onPick={onPick2}
+            onAccountChange={onAccountChange2}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".model-profile-pill").length).toBe(2);
+    });
+    const claudePills = [...host.querySelectorAll<HTMLButtonElement>(".model-profile-pill")];
+    await act(async () => {
+      claudePills[1].click();
+    });
+    expect(onAccountChange2).toHaveBeenCalledWith("claude-firma2");
+    expect(onPick2).not.toHaveBeenCalled();
+    await act(async () => root2.unmount());
+  });
 });

@@ -1398,6 +1398,32 @@ describe('the account of a conversation', () => {
     }
   });
 
+  it('allows switching only the account on mobile for Codex when >1 Codex account exists', async () => {
+    const multiCodex = [
+      ...accounts,
+      { agent: 'codex', account: 'codex-firma2', name: 'Codex Firma', windows: [] },
+    ];
+    const s = await shell({
+      on: desk(() => [session(slug, { agent: 'codex' })], {
+        usage: () => ({ type: 'done', data: { accounts: multiCodex } }),
+        chatAccount: () => ({ type: 'done', data: { id: 'c', agent: 'codex' } }),
+        setChatAccount: () => ({ type: 'done', data: { slug } }),
+      }),
+    });
+    await s.settle();
+    await openFirst(s);
+    item(s.get, 'Account').run();
+    await s.settle();
+    const sheet = s.get('AccountSheet');
+    expect(await sheet.load()).toEqual({
+      accounts: multiCodex.filter((a) => a.agent === 'codex'),
+      current: { id: 'c', agent: 'codex' },
+    });
+    await sheet.change(multiCodex[3]);
+    await s.settle();
+    expect(s.actions('setChatAccount')).toEqual([{ kind: 'setChatAccount', slug, account: 'codex-firma2' }]);
+  });
+
   it('starts a new conversation on the account chosen beside the model', async () => {
     const s = await shell({ on: desk(() => [], { newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }), chatAccount: () => ({ type: 'done', data: { id: 'work' } }) }) });
     await s.settle();

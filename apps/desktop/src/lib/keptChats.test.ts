@@ -130,6 +130,53 @@ describe("KeptChats", () => {
     expect(storage.getItem("desk2.loose.seschat:p-1-b")).toContain("Popraw koszyk");
   });
 
+  it("waits for the old tile's chat to finish closing before the moved tile resumes the same session id", async () => {
+    const open = new Map<string, string | null>();
+    let releaseClose!: () => void;
+    const b: ChatBackend = {
+      start: vi.fn(async (id, _a, _cwd, _m, _e, _p, resume) => {
+        if (resume && [...open.values()].includes(resume)) throw new Error("Ta rozmowa jest już otwarta.");
+        open.set(id, resume);
+      }),
+      send: vi.fn(async () => {}),
+      interrupt: vi.fn(async () => {}),
+      answer: vi.fn(async () => {}),
+      close: vi.fn((id) => new Promise<void>((resolve) => {
+        releaseClose = () => { open.delete(id); resolve(); };
+      })),
+    };
+    const store = new ChatStore(b);
+    const kept = new KeptChats(store, memory());
+    const stop = kept.connect();
+    try {
+      store.create({ id: "seschat:p-1", tile: "p-1", cwd: "/p", projectPath: "/p", projectName: "p", account: "claude-work", mirror: false });
+      await store.send("seschat:p-1", "Start");
+      store.handleEvent({ chatId: "seschat:p-1", type: "turn_end", sessionId: "sess-move-1", interrupted: false });
+      store.flush();
+      open.set("seschat:p-1", "sess-move-1");
+
+      moveTileChat("p-1", "p-1-b", "claude-biuro");
+      const nextSend = store.send("seschat:p-1-b", "Kontynuuj");
+      // The new tile must NOT start while the old tile still holds sess-move-1.
+      await Promise.resolve();
+      expect(b.start).toHaveBeenCalledTimes(1);
+      releaseClose();
+      await nextSend;
+      expect(b.start).toHaveBeenCalledTimes(2);
+      expect(store.get("seschat:p-1-b")!.chat.error).toBeNull();
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not duplicate a terminal-resumed session id into the moved tile chat", async () => {
+    const { store, createTile, talk } = mk();
+    createTile("p-1");
+    await talk("seschat:p-1", "Popraw koszyk", "Gotowe.", "sess-term-1", 2000);
+    moveTileChat("p-1", "p-1-b", "claude-biuro", { terminalResume: "sess-term-1" });
+    expect(store.get("seschat:p-1-b")!.chat.sessionId).toBeNull();
+  });
+
   it("gives a closed chat back whole, under another slug too, and never over a conversation that is there", async () => {
     const first = mk();
     first.createTile("p-1");

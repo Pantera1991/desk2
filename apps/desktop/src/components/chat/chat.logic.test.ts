@@ -610,4 +610,90 @@ describe("Claude terminal model picker", () => {
     expect(agentTurns[0]).toMatchObject({ agent: "claude", model: "Opus 5.6", hasText: false, showMetaActions: true });
     expect(agentTurns[1]).toMatchObject({ agent: "codex", model: "GPT-6.3-Astra", hasText: true, showMetaActions: true });
   });
+
+  it("changes account in-place on headless tile chats (without restarting session) and for multi-account Codex, and explains when auto-switch is off", async () => {
+    const tr = makeTr("pl");
+    const configure = vi.fn(() => true);
+    const switchSessionAccount = vi.fn();
+    const actions: ChatPaneProps["actions"] = {
+      send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), configure, switchSessionAccount,
+      setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn(),
+    };
+    const chat = emptyChat();
+    chat.error = "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)";
+    chat.turns = [
+      { id: "u1", role: "user", text: "Zbuduj scenę 3D", attachments: [], at: 1000 },
+      {
+        id: "a1", role: "agent",
+        blocks: [{ kind: "text", text: "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)" }],
+        running: false, interrupted: false, at: 1001, endedAt: 1002,
+        error: "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)",
+        agent: "claude", model: "Opus 5.6",
+      },
+    ];
+    const logic = new Component({
+      thread: {
+        meta: {
+          id: "seschat:biuro-3d-opus", title: "biuro-3d-opus", modelIdx: 0, effort: 2, perm: "yolo",
+          cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0,
+          tile: "biuro-3d-opus", mirror: false, account: "claude-default",
+          selectedModel: { agent: "claude", id: "opus", name: "Opus 5.6", efforts: ["low", "high"], effort: "high" },
+        },
+        chat,
+      },
+      accounts: [
+        { id: "claude-default", agent: "claude", name: "Domyślne", dir: "/.claude", builtin: true, isDefault: true },
+        { id: "claude-firma2", agent: "claude", name: "Firma 2", dir: "/.claude-firma2", builtin: false, isDefault: false },
+      ],
+      autoSwitchAccounts: false,
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: true,
+      actions, tr, lang: "pl", toast: vi.fn(),
+    });
+    // Open model menu so picker element is created.
+    logic.state.menu = "model";
+    const vals = logic.renderVals() as {
+      picker: { props: { onAccountChange?: (id: string) => void } };
+      turns: { agentTurn?: boolean; errorText?: string }[];
+    };
+    const agentTurn = vals.turns.find((t) => t.agentTurn)!;
+    expect(agentTurn.errorText).toContain("Automatyczne przełączanie jest wyłączone");
+    expect(agentTurn.errorText).toContain("Konta i limity");
+
+    // Clicking a Claude profile pill in a headless tile chat calls configure({ account }) directly without switchSessionAccount.
+    vals.picker.props.onAccountChange!("claude-firma2");
+    await Promise.resolve();
+    expect(configure).toHaveBeenCalledWith({ account: "claude-firma2" });
+    expect(switchSessionAccount).not.toHaveBeenCalled();
+
+    // Codex with 2 accounts: shows profile badge and calls configure({ account }) directly.
+    configure.mockClear();
+    const codexLogic = new Component({
+      thread: {
+        meta: {
+          id: "c-codex", title: "Codex", modelIdx: 2, effort: 2, perm: "yolo",
+          cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0,
+          tile: null, mirror: false, account: "codex-firma2",
+          selectedModel: { agent: "codex", id: "gpt-5.4", name: "GPT-5.4", efforts: ["medium"], effort: "medium" },
+        },
+        chat: emptyChat(),
+      },
+      accounts: [
+        { id: "codex-default", agent: "codex", name: "Prywatne", dir: "/.codex", builtin: true, isDefault: true },
+        { id: "codex-firma2", agent: "codex", name: "Codex Firma", dir: "/.codex-firma2", builtin: false, isDefault: false },
+      ],
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false,
+      actions, tr, lang: "pl", toast: vi.fn(),
+    });
+    codexLogic.state.menu = "model";
+    const codexVals = codexLogic.renderVals() as {
+      hasProfileBadge: boolean;
+      profileBadge: string;
+      picker: { props: { onAccountChange?: (id: string) => void } };
+    };
+    expect(codexVals.hasProfileBadge).toBe(true);
+    expect(codexVals.profileBadge).toBe("Codex Firma");
+    codexVals.picker.props.onAccountChange!("codex-default");
+    await Promise.resolve();
+    expect(configure).toHaveBeenCalledWith({ account: "codex-default" });
+  });
 });

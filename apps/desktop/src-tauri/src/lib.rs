@@ -2201,7 +2201,7 @@ async fn routing_resolve(
 ) -> Result<router::Decision, String> {
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let av = if agent != router::AUTO {
+        let mut av = if agent != router::AUTO {
             router::Availability::default()
         } else if permission.is_none() && unscoped.is_none() && candidates.is_none() {
             routing_runtime::current_availability(&[])
@@ -2219,6 +2219,10 @@ async fn routing_resolve(
             if allowed.is_empty() { router::Availability::default() }
             else { routing_runtime::current_availability(&allowed) }
         };
+        // Never silently pick paid API-key accounts when Auto routes without an explicit account.
+        if agent == router::AUTO && account_id.is_empty() {
+            routing_runtime::strip_paid_accounts(&mut av, &accounts::list(&env::support_dir(), &env::home()));
+        }
         let mut profile = profile.unwrap_or_else(|| router::profile_from_prompt(&prompt));
         profile.needs_vision |= has_images.unwrap_or(false);
         routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
@@ -3931,7 +3935,10 @@ impl mcp::McpHost for DesktopMcpHost {
                 }
             }
         }
-        if begun {
+        let auto_switch = layout::load(&self.app.state::<App>().layout_path).auto_switch_accounts;
+        // When automatic account switching is enabled for chat sub-sessions, ChatStore switches the thread in-place
+        // on an immediate limit error rather than killing the newly opened tile underneath it.
+        if begun && (in_terminal || !auto_switch) {
             let stopped = if in_terminal { self.stopped_in_terminal(&slug, account.as_deref(), opened_at) } else { start.stopped(FIRST_MOMENTS) };
             if let Some(said) = stopped {
                 let app = self.app.state::<App>();

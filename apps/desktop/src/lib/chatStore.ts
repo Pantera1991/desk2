@@ -2,7 +2,7 @@ import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission, Passes } from
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { isQuestionTool, letsThrough, parseQuestions } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
-import { isAccountNote } from "./accountNote";
+import { accountNote, isAccountNote } from "./accountNote";
 import { isCiNote } from "./ciNote";
 import { isDiskNote } from "./diskPauses";
 import { isUpdateNote } from "./updateNote";
@@ -78,6 +78,8 @@ export interface ChatBackend {
   /** Starts the agent of a started chat before its first message. */
   warm?: (chatId: string) => Promise<void>;
   resolveAuto?: (prompt: string, options: ChatRouteOptions) => Promise<RouteDecision>;
+  /** Another free subscription account of the same agent (never a paid API key). Null: none available. */
+  nextAccount?: (agent: string, model: string, excluded: string[]) => Promise<string | null>;
   /** Why this account cannot take work now (its limit). Null: it can. An empty account is the default one. */
   limited?: (agent: string, account: string, model: string) => Promise<string | null>;
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
@@ -137,15 +139,25 @@ const AUTO_NOBODY = "Auto nie ma teraz wolnego modelu.";
 const AUTO_NOBODY_HELP = "Wybierz model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";
 const AUTO_TRIED = "Auto próbowało kolejnych kont i każde trafiło na limit. Wybierz model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";
 const AUTO_HALFWAY = "Auto nie przełączyło w połowie pracy, żeby nie powtórzyć wykonanych już kroków. Napisz „dalej”, a przejmie ją następne wolne konto lub agent.";
+const SWITCH_NOBODY = "Nie udało się automatycznie przełączyć konta ani modelu.";
+const SWITCH_NOBODY_HELP = "Wybierz konto lub model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";
+const SWITCH_TRIED = "Desk próbował kolejnych kont i modeli, ale każde trafiło na limit. Wybierz konto lub model ręcznie albo wyślij wiadomość jeszcze raz, gdy limit wróci.";
+const SWITCH_PENDING_ASK = "Limit konta przerwał pracę w momencie oczekiwania na Twoją decyzję. Desk nie przełączył automatycznie, żeby niczego nie zatwierdzić ani nie powtórzyć. Zmień konto lub model i odpowiedz.";
 
 /** Auto has nobody to give the message to. Its words speak of limits, but they are not a limit to retry after. */
 class AutoStuck extends Error {
-  constructor(why: string) {
+  constructor(why: string, forAutoModel = true) {
     const said = why.replace(/^(?:Error: )?(?:Auto: )?/, "").trim().replace(/\.$/, "");
     const limits = said.replace(/^Brak dostępnego agenta: /, "");
-    super(said && limits === said
-      ? `Auto nie wybrało modelu: ${said}. Wybierz model ręcznie.`
-      : [AUTO_NOBODY, limits && `${limits}.`, AUTO_NOBODY_HELP].filter(Boolean).join(" "));
+    if (forAutoModel) {
+      super(said && limits === said
+        ? `Auto nie wybrało modelu: ${said}. Wybierz model ręcznie.`
+        : [AUTO_NOBODY, limits && `${limits}.`, AUTO_NOBODY_HELP].filter(Boolean).join(" "));
+    } else {
+      super(said && limits === said
+        ? `${SWITCH_NOBODY} ${said}. ${SWITCH_NOBODY_HELP}`
+        : [SWITCH_NOBODY, limits && `${limits}.`, SWITCH_NOBODY_HELP].filter(Boolean).join(" "));
+    }
   }
 }
 
@@ -179,7 +191,9 @@ const LIMIT_ERROR_PATTERNS = [
 export function isLimitErrorMessage(msg: string | null | undefined): boolean {
   if (!msg) return false;
   const lower = msg.toLowerCase();
-  return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p));
+  if (lower.includes("not your usage limit")) return false;
+  if (lower.includes("hit your") && lower.includes("limit")) return true;
+  return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p)) || lower.includes("session limit");
 }
 
 /** What a person can change in a conversation. */
@@ -193,11 +207,13 @@ interface AutoAttempt {
   gen: number;
   userTurnId: string;
   text: string;
+  /** Original user task prompt used for Auto routing classification even when sending a continuation note. */
+  routePrompt: string;
   attachments: ChatAttachment[];
   retries: number;
   limitError: string | null;
   retrying: boolean;
-  /** True after a manual-agent bot hit a limit and switched to resolveAuto failover. */
+  /** True after a manual-agent thread hit a limit and fell through to resolveAuto failover. */
   failoverRoute?: boolean;
 }
 
@@ -345,6 +361,8 @@ export class ChatStore {
   private n = 0;
   /** Chats whose old process is still being closed. */
   private closing = new Map<string, Promise<void>>();
+  /** In-flight `backend.close` promises indexed by agent sessionId, so another thread resuming it waits too. */
+  private closingSession = new Map<string, Promise<void>>();
   /** Monotonic per-thread generation, bumped on create/configure/close to fence late async completions. */
   private gen = new Map<string, number>();
   private nextGen = 0;
@@ -364,8 +382,27 @@ export class ChatStore {
   private globalAutoExcluded = new Map<string, number>();
   /** The first is what the conversation had before any limit: for a bot, the choice of the person. */
   private leftPlaces = new Map<string, LeftPlace[]>();
+  /** Owner setting (`layout.autoSwitchAccounts`): automatically switch account/model when a limit is hit. */
+  private autoSwitch = false;
+  /** Threads currently undergoing automatic account/model failover after a limit error. */
+  private switching = new Set<string>();
 
   constructor(private backend: ChatBackend, private now: () => number = Date.now, private mirror: MirrorBackend | null = null, private api: ApiFallbackBackend | null = null) {}
+
+  setAutoSwitch(enabled: boolean) {
+    this.autoSwitch = enabled;
+  }
+
+  /** True while this thread is automatically switching accounts or models after a limit error. */
+  isAutoSwitching = (id: string): boolean => this.switching.has(id);
+
+  private mayAutoSwitch(meta: ThreadMeta): boolean {
+    return !meta.mirror && (!!meta.autoModel || !!meta.autoFailover || this.autoSwitch);
+  }
+
+  private hasFailoverBackend(): boolean {
+    return Boolean(this.backend.resolveAuto || this.backend.nextAccount);
+  }
 
   private isMirror(id: string): boolean {
     return !!this.threads.get(id)?.meta.mirror;
@@ -392,16 +429,34 @@ export class ChatStore {
   }
 
   /** Ends the agent of a chat. The next message waits for that (`dispatchTurn`). */
-  private closeProcess(id: string): Promise<void> {
+  private closeProcess(id: string, sessionId?: string | null): Promise<void> {
     this.enqueue(id, { type: "closed" });
-    const closing: Promise<void> = this.backend
-      .close(id)
+    const sid = sessionId ?? this.threads.get(id)?.chat.sessionId ?? null;
+    const prev = this.closing.get(id);
+    const run = prev ? prev.then(() => this.backend.close(id)) : this.backend.close(id);
+    const closing: Promise<void> = run
       .catch(() => {})
       .then(() => {
         if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
       });
     this.closing.set(id, closing);
+    if (sid) this.closingSession.set(sid, closing);
     return closing;
+  }
+
+  /** Waits until any pending backend close for this chat (or its resumed session) finishes. */
+  async waitForClose(id: string): Promise<void> {
+    const sid = this.threads.get(id)?.chat.sessionId;
+    await Promise.all([this.closing.get(id), sid ? this.closingSession.get(sid) : undefined]);
+  }
+
+  /** Releases the backend process of a chat while keeping its thread and turns in memory. */
+  async release(id: string): Promise<void> {
+    this.flush();
+    if (!this.get(id)) return;
+    await this.stop(id, true);
+    await this.waitForClose(id);
   }
 
   /** What the agent was to be told belongs to the conversation that was here. */
@@ -594,21 +649,36 @@ export class ChatStore {
       else if (goneReason === "acp_no_resume") this.carryOver.set(id, "switch");
       else this.unknown.add(id);
     }
+    const toRetry: [string, AutoAttempt, string, boolean][] = [];
+    for (const id of touched) {
+      const t = this.threads.get(id);
+      const attempt = this.autoAttempt.get(id);
+      if (!t || !attempt || !this.isCurrent(id, attempt.gen) || attempt.retrying || t.chat.busy) continue;
+      if (attempt.limitError && this.mayAutoSwitch(t.meta) && this.hasFailoverBackend()) {
+        const { hasRealAnswer, asksPending } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
+        const canContinue = !hasRealAnswer || (this.autoSwitch && !asksPending);
+        if (canContinue && attempt.retries < MAX_AUTO_RETRIES) {
+          this.switching.add(id);
+          toRetry.push([id, attempt, attempt.limitError, hasRealAnswer]);
+        }
+      }
+    }
     this.publish();
     for (const [id, sent, announce] of again) void this.sendAgain(id, sent, announce);
+    const retryingIds = new Set(toRetry.map(([id]) => id));
+    for (const [id, attempt, limitError, hasRealAnswer] of toRetry) {
+      void this.retryAutoFallback(id, attempt, limitError, hasRealAnswer);
+    }
     for (const id of touched) {
       this.releaseHeld(id);
+      if (retryingIds.has(id)) continue;
       const t = this.threads.get(id);
       const attempt = this.autoAttempt.get(id);
       if (!t || !attempt || !this.isCurrent(id, attempt.gen) || attempt.retrying) continue;
       if (t.chat.busy) continue;
-      if (attempt.limitError && (t.meta.autoModel || t.meta.autoFailover) && !t.meta.mirror) {
-        const { hasRealAnswer } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
-        if (!hasRealAnswer && attempt.retries < MAX_AUTO_RETRIES && this.backend.resolveAuto) {
-          void this.retryAutoFallback(id, attempt, attempt.limitError);
-          continue;
-        }
-        if (this.backend.resolveAuto) this.explainLimit(id, hasRealAnswer);
+      if (attempt.limitError && this.mayAutoSwitch(t.meta) && this.hasFailoverBackend()) {
+        const { hasRealAnswer, asksPending } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
+        this.explainLimit(id, hasRealAnswer, asksPending);
       }
       this.autoAttempt.delete(id);
     }
@@ -670,7 +740,7 @@ export class ChatStore {
       this.memoryInjected.delete(e.chatId);
     }
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
-    if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
+    if (e.type === "claude_quota" && e.status === "credits_required" && !(t && this.mayAutoSwitch(t.meta) && this.hasFailoverBackend())) {
       void this.activateFallback(e.chatId, e.resetsAt);
     }
   };
@@ -709,14 +779,19 @@ export class ChatStore {
     return null;
   }
 
-  /** The limit ended an answer that Auto does not send again: the conversation says why, and what helps. */
-  private explainLimit(id: string, halfway: boolean) {
+  /** The limit ended an answer that Desk does not send again: the conversation says why, and what helps. */
+  private explainLimit(id: string, halfway: boolean, asksPending = false) {
     const t = this.threads.get(id)!;
     const last = t.chat.turns.at(-1);
     if (last?.role !== "agent") return;
     const key = this.exclusionKey(t.meta);
     if (key) this.leave(id, key, t.meta);
-    const error = [last.error ?? t.chat.error, halfway ? AUTO_HALFWAY : AUTO_TRIED].filter(Boolean).join("\n\n");
+    const reason = asksPending
+      ? SWITCH_PENDING_ASK
+      : halfway
+        ? AUTO_HALFWAY
+        : t.meta.autoModel ? AUTO_TRIED : SWITCH_TRIED;
+    const error = [last.error ?? t.chat.error, reason].filter(Boolean).join("\n\n");
     this.threads.set(id, { ...t, chat: { ...t.chat, error, turns: [...t.chat.turns.slice(0, -1), { ...last, error }] } });
     this.publish();
   }
@@ -728,51 +803,59 @@ export class ChatStore {
     if (d?.agent) return d.agent;
     const m = threadModel(meta);
     if (m.agent === "gemini" && meta.selectedModel?.program === "agy") return "agy";
-    // A manual-agent bot without an account runs on the default one. Only that one is used up, also when another
-    // conversation has said so already: a second profile (e.g. Claude · Firma2) can still take over.
-    if (!meta.autoModel && meta.autoFailover && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini")) return `account:${m.agent}-default`;
+    // A manual-agent conversation without an explicit account runs on the default one. Only that one is used up,
+    // also when another conversation has said so already: a second profile (e.g. Claude · Firma2) can still take over.
+    if (!meta.autoModel && (meta.autoFailover || this.autoSwitch) && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini")) return `account:${m.agent}-default`;
     return m.agent || null;
   }
 
-  private failedAgentTurnAfter(chat: ChatState, userTurnId: string): { turnIndex: number; hasRealAnswer: boolean } {
+  private failedAgentTurnAfter(chat: ChatState, userTurnId: string): { turnIndex: number; hasRealAnswer: boolean; asksPending: boolean } {
     const userIdx = chat.turns.findIndex((t) => t.id === userTurnId);
-    if (userIdx < 0) return { turnIndex: -1, hasRealAnswer: false };
+    if (userIdx < 0) return { turnIndex: -1, hasRealAnswer: false, asksPending: Boolean(chat.pending) };
     const nextIdx = userIdx + 1;
     const next = chat.turns[nextIdx];
-    if (!next || next.role !== "agent") return { turnIndex: -1, hasRealAnswer: false };
-    if (chat.turns.length > nextIdx + 1) return { turnIndex: nextIdx, hasRealAnswer: true };
+    if (!next || next.role !== "agent") return { turnIndex: -1, hasRealAnswer: false, asksPending: Boolean(chat.pending) };
+    const asksPending = Boolean(chat.pending) || next.blocks.some((b) => b.kind === "permission" && (b.state === "pending" || b.state === "cancelled"));
+    if (chat.turns.length > nextIdx + 1) return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
     const hasNonText = next.blocks.some((b) => b.kind === "tool" || b.kind === "subagent" || b.kind === "permission");
-    if (hasNonText) return { turnIndex: nextIdx, hasRealAnswer: true };
+    if (hasNonText) return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
     const text = next.blocks
       .filter((b): b is { kind: "text"; text: string } => b.kind === "text")
       .map((b) => b.text)
       .join("")
       .trim();
-    if (!text) return { turnIndex: nextIdx, hasRealAnswer: false };
+    if (!text) return { turnIndex: nextIdx, hasRealAnswer: false, asksPending };
     const err = (next.error ?? chat.error ?? "").trim();
-    if (err && text.toLowerCase() === err.toLowerCase()) return { turnIndex: nextIdx, hasRealAnswer: false };
-    if (isLimitErrorMessage(text) && text.length <= 300) return { turnIndex: nextIdx, hasRealAnswer: false };
-    return { turnIndex: nextIdx, hasRealAnswer: true };
+    if (err && text.toLowerCase() === err.toLowerCase()) return { turnIndex: nextIdx, hasRealAnswer: false, asksPending };
+    if (isLimitErrorMessage(text) && text.length <= 300) return { turnIndex: nextIdx, hasRealAnswer: false, asksPending };
+    return { turnIndex: nextIdx, hasRealAnswer: true, asksPending };
   }
 
-  private async retryAutoFallback(id: string, attempt: AutoAttempt, _reason: string): Promise<void> {
+  private async retryAutoFallback(id: string, attempt: AutoAttempt, _reason: string, continueInterrupted = false): Promise<void> {
     const t = this.threads.get(id);
-    if (!t || (!t.meta.autoModel && !t.meta.autoFailover) || t.meta.mirror || !this.isCurrent(id, attempt.gen) || attempt.retrying) return;
-    if (attempt.retries >= MAX_AUTO_RETRIES || !this.backend.resolveAuto) {
+    if (!t || !this.mayAutoSwitch(t.meta) || !this.isCurrent(id, attempt.gen) || attempt.retrying) {
+      this.switching.delete(id);
+      return;
+    }
+    if (attempt.retries >= MAX_AUTO_RETRIES || !this.hasFailoverBackend()) {
+      this.switching.delete(id);
       this.autoAttempt.delete(id);
       return;
     }
-    const { turnIndex, hasRealAnswer } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
-    if (hasRealAnswer) {
+    const { turnIndex, hasRealAnswer, asksPending } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
+    if (asksPending || (hasRealAnswer && !this.autoSwitch)) {
+      this.switching.delete(id);
       this.autoAttempt.delete(id);
       return;
     }
     const failedKey = this.exclusionKey(t.meta);
     if (!failedKey) {
+      this.switching.delete(id);
       this.autoAttempt.delete(id);
       return;
     }
     attempt.retrying = true;
+    this.switching.add(id);
     this.later.delete(id);
     this.leave(id, failedKey, t.meta);
 
@@ -780,31 +863,120 @@ export class ChatStore {
     this.gen.set(id, g);
     if (t.meta.started) void this.closeProcess(id);
 
-    const turns = turnIndex >= 0 ? t.chat.turns.slice(0, turnIndex) : t.chat.turns;
-    if (this.priorTurnsOf(turns, attempt.userTurnId).length > 0 && !this.carryOver.has(id)) this.carryOver.set(id, "switch");
-    this.unknown.delete(id);
-
-    const nextAttempt: AutoAttempt = {
-      gen: g,
-      userTurnId: attempt.userTurnId,
-      text: attempt.text,
-      attachments: attempt.attachments,
-      retries: attempt.retries + 1,
-      limitError: null,
-      retrying: false,
-      failoverRoute: true,
-    };
-    this.memoryInjected.delete(id);
-    this.rejectedInjected.delete(id);
-    this.injectedBotContext.delete(id);
-    this.autoAttempt.set(id, nextAttempt);
+    // Keep the thread visibly busy across async account/route lookups so queued messages
+    // do not slip in before the failover attempt is dispatched.
     this.threads.set(id, {
-      meta: { ...t.meta, started: false, autoDecision: undefined },
-      chat: { ...t.chat, turns, busy: true, error: null, claudeQuota: null, pending: null },
+      meta: { ...t.meta, started: false },
+      chat: { ...t.chat, busy: true, error: null, claudeQuota: null, pending: null },
     });
     this.publish();
 
-    await this.dispatchTurn(id, attempt.text, attempt.attachments, g, false, nextAttempt);
+    const resuming = continueInterrupted || hasRealAnswer;
+    let turns: Turn[];
+    let sendText: string;
+    let sendAttachments: ChatAttachment[];
+    let nextUserTurnId: string;
+    if (resuming) {
+      const kept = t.chat.turns.map((turn, idx) =>
+        idx === turnIndex && turn.role === "agent" ? { ...turn, error: null } : turn,
+      );
+      const at = this.now();
+      nextUserTurnId = `u${at}-${++this.n}`;
+      sendText = accountNote;
+      sendAttachments = [];
+      turns = [...kept, { id: nextUserTurnId, role: "user", text: sendText, attachments: [], at }];
+    } else {
+      turns = turnIndex >= 0 ? t.chat.turns.slice(0, turnIndex) : t.chat.turns;
+      nextUserTurnId = attempt.userTurnId;
+      sendText = attempt.text;
+      sendAttachments = attempt.attachments;
+    }
+
+    // Stage 1: For a non-Auto conversation, try another free subscription account of the SAME agent first,
+    // preserving model, effort, and (for Claude) the exact session transcript.
+    const m = threadModel(t.meta);
+    const curAgent = t.meta.selectedModel?.program === "agy" ? "agy" : m.agent;
+    let nextSameAccount: string | null = null;
+    if (!t.meta.autoModel && curAgent !== "agy" && this.backend.nextAccount) {
+      nextSameAccount = await this.backend.nextAccount(curAgent, m.id, this.activeExcluded()).catch(() => null);
+      if (!this.isCurrent(id, g)) {
+        this.switching.delete(id);
+        return;
+      }
+    }
+
+    const prevAccount = t.meta.account ?? t.meta.autoDecision?.accountId;
+    let nextMeta: ThreadMeta;
+    let nextSessionId: string | null = t.chat.sessionId;
+    let failoverRoute = true;
+
+    if (nextSameAccount) {
+      failoverRoute = false;
+      const canCarryClaude = curAgent === "claude" && !ChatStore.fresh(t.meta) && !!t.chat.sessionId;
+      if (canCarryClaude) {
+        const from = this.moves.has(id) ? this.moves.get(id) : prevAccount;
+        if (from === nextSameAccount) this.moves.delete(id);
+        else this.moves.set(id, from);
+      } else {
+        nextSessionId = null;
+        this.moves.delete(id);
+        this.owners.delete(id);
+        if (this.priorTurnsOf(turns, nextUserTurnId).length > 0 && !this.carryOver.has(id)) {
+          this.carryOver.set(id, "switch");
+        }
+      }
+      nextMeta = { ...t.meta, started: false, account: nextSameAccount, autoDecision: undefined };
+    } else {
+      if (!this.backend.resolveAuto) {
+        this.switching.delete(id);
+        this.autoAttempt.delete(id);
+        const msg = new AutoStuck("", !!t.meta.autoModel).message;
+        const lastIdx = t.chat.turns.length - 1;
+        const nextTurns = lastIdx >= 0 && t.chat.turns[lastIdx]?.role === "agent"
+          ? [...t.chat.turns.slice(0, lastIdx), { ...t.chat.turns[lastIdx], error: msg }]
+          : t.chat.turns;
+        this.threads.set(id, { ...t, meta: { ...t.meta, started: false }, chat: { ...t.chat, turns: nextTurns, busy: false, error: msg } });
+        this.publish();
+        return;
+      }
+      nextSessionId = null;
+      this.moves.delete(id);
+      this.owners.delete(id);
+      if (this.priorTurnsOf(turns, nextUserTurnId).length > 0 && !this.carryOver.has(id)) {
+        this.carryOver.set(id, "switch");
+      }
+      nextMeta = { ...t.meta, started: false, autoDecision: undefined };
+    }
+
+    this.unknown.delete(id);
+    this.memoryInjected.delete(id);
+    this.rejectedInjected.delete(id);
+    this.injectedBotContext.delete(id);
+
+    const nextAttempt: AutoAttempt = {
+      gen: g,
+      userTurnId: nextUserTurnId,
+      text: sendText,
+      routePrompt: attempt.routePrompt,
+      attachments: sendAttachments,
+      retries: attempt.retries + 1,
+      limitError: null,
+      retrying: false,
+      failoverRoute,
+    };
+    this.autoAttempt.set(id, nextAttempt);
+    this.lastSent.set(id, { gen: g, userTurnId: nextUserTurnId, text: sendText, attachments: sendAttachments, again: false });
+    this.threads.set(id, {
+      meta: nextMeta,
+      chat: { ...t.chat, sessionId: nextSessionId, turns, busy: true, error: null, claudeQuota: null, pending: null },
+    });
+    this.publish();
+
+    try {
+      await this.dispatchTurn(id, sendText, sendAttachments, g, false, nextAttempt);
+    } finally {
+      if (this.gen.get(id) === g) this.switching.delete(id);
+    }
   }
 
   /** Subscription limit confirmed by the CLI: later messages of this chat use the configured API fallback. */
@@ -936,11 +1108,12 @@ export class ChatStore {
   private async takeAlong(id: string, g: number): Promise<void> {
     const from = this.moves.get(id)!;
     const { meta, chat } = this.threads.get(id)!;
-    const taken = !!chat.sessionId && !!await this.backend.carry?.(meta.cwd, from, meta.account, chat.sessionId).catch(() => false);
+    const to = meta.account;
+    const taken = !!chat.sessionId && !!await this.backend.carry?.(meta.cwd, from, to, chat.sessionId).catch(() => false);
     const t = this.threads.get(id);
     if (!t || !this.isCurrent(id, g)) return;
     this.moves.delete(id);
-    if (taken) return void this.owners.set(id, ownerOf(t.meta));
+    if (taken) return void this.owners.set(id, ownerOf({ ...t.meta, account: to }));
     this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null } });
     this.publish();
     this.handOver(id);
@@ -998,7 +1171,7 @@ export class ChatStore {
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner, options?: { carryOver?: boolean; moveFrom?: { from: string | undefined } }) {
     if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
-    const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.tile && !meta.autoModel
+    const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.autoModel
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
     if (!moved && owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
@@ -1083,7 +1256,7 @@ export class ChatStore {
     if (["selectedModel", "modelIdx", "acpModel", "account", "autoModel"].some((k) => k in p)) this.leftPlaces.delete(id);
     const acp = isAcp(t.meta.tileAgent);
     const agy = t.meta.selectedModel?.program === "agy" || p.selectedModel?.program === "agy";
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && key !== "fastMode" && key !== "ultracode" && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && key !== "fastMode" && key !== "ultracode" && !(key === "account" && !agy) && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
@@ -1198,7 +1371,21 @@ export class ChatStore {
     if (!(Object.keys(p) as (keyof ChatChange)[]).some((k) => t.meta[k] !== p[k])) return true;
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
-      void this.closeProcess(id);
+      void this.closeProcess(id, t.chat.sessionId);
+    } else if (this.starting.has(id)) {
+      const prevGen = this.gen.get(id) ?? 0;
+      const sid = t.chat.sessionId;
+      this.gen.set(id, ++this.nextGen);
+      const prev = this.lateCloseResolve.get(id);
+      if (prev) prev.resolve();
+      const closing: Promise<void> = new Promise<void>((resolve) => {
+        this.lateCloseResolve.set(id, { gen: prevGen, resolve });
+      }).then(() => {
+        if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
+      });
+      this.closing.set(id, closing);
+      if (sid) this.closingSession.set(sid, closing);
     }
     const meta = { ...t.meta, ...p, started: false };
     const prevM = threadModel(t.meta);
@@ -1217,9 +1404,8 @@ export class ChatStore {
     const sameAgent = nextM.agent === prevM.agent && sameProgram && meta.cwd === t.meta.cwd;
     const sameIdentity = sameAgent && meta.account === t.meta.account;
     const freshProcess = ChatStore.fresh(t.meta) || ChatStore.fresh(meta);
-    // Only Claude keeps a conversation in a file that another account of it can continue. A tile has the account of its
-    // session, which is changed there.
-    const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && nextM.agent === "claude"
+    // Only Claude keeps a conversation in a file that another account of it can continue.
+    const moves = sameAgent && !sameIdentity && !meta.mirror && !meta.autoModel && nextM.agent === "claude"
       && !freshProcess && !!t.chat.sessionId;
     const canResume = (sameIdentity || moves) && !freshProcess && !!t.chat.sessionId;
     if (moves) {
@@ -1245,7 +1431,15 @@ export class ChatStore {
         this.carryOver.delete(id);
       }
     }
-    const chat = { ...t.chat, sessionId: canResume ? t.chat.sessionId : null };
+    const accountChanged = p.account !== undefined && meta.account !== t.meta.account;
+    if (accountChanged) meta.apiFallback = null;
+    const clearLimitErr = accountChanged && isLimitErrorMessage(t.chat.error);
+    const chat = {
+      ...t.chat,
+      sessionId: canResume ? t.chat.sessionId : null,
+      ...(accountChanged ? { claudeQuota: null } : {}),
+      ...(clearLimitErr ? { error: null } : {}),
+    };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
       if (!sameIdentity) chat.models = [];
@@ -1458,8 +1652,8 @@ export class ChatStore {
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
-    const autoAttempt: AutoAttempt | null = (t.meta.autoModel || t.meta.autoFailover)
-      ? { gen: g, userTurnId, text, attachments, retries: 0, limitError: null, retrying: false }
+    const autoAttempt: AutoAttempt | null = !t.meta.mirror
+      ? { gen: g, userTurnId, text, routePrompt: text, attachments, retries: 0, limitError: null, retrying: false }
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
@@ -1577,12 +1771,13 @@ export class ChatStore {
           hasImages: attachments.some((a) => typeof a !== "string" && !!a.image),
           ...(excluded.length ? { excluded } : {}),
         };
-        const d = await this.backend.resolveAuto(text, routeOpts).catch((e) => { throw new AutoStuck(String(e)); });
+        const forAuto = !!cur.meta.autoModel;
+        const d = await this.backend.resolveAuto(autoAttempt?.routePrompt ?? text, routeOpts).catch((e) => { throw new AutoStuck(String(e), forAuto); });
         if (!this.isCurrent(id, g)) return;
         if (mySend.interrupted) { finishInterrupted(); return; }
         const chosenKey = d.accountId ? `account:${d.accountId}` : d.agent;
         if (excluded.length && chosenKey && excluded.includes(chosenKey)) {
-          throw new AutoStuck("");
+          throw new AutoStuck("", forAuto);
         }
         // Chosen by the person while Auto was choosing: that counts.
         const changed = this.later.has(id);
@@ -1605,7 +1800,7 @@ export class ChatStore {
             if (this.priorTurnsOf(cur.chat.turns, currentUserId).length > 0 && !this.carryOver.has(id)) this.carryOver.set(id, "switch");
           }
           cur = {
-            meta: { ...cur.meta, selectedModel: selected, account, autoDecision: d, fileBase: sameIdentity ? cur.meta.fileBase : undefined },
+            meta: { ...cur.meta, selectedModel: selected, account, autoDecision: d, ...(autoAttempt?.failoverRoute && !cur.meta.autoModel ? { routeReason: d.reason } : {}), fileBase: sameIdentity ? cur.meta.fileBase : undefined },
             chat: sameIdentity ? cur.chat : { ...cur.chat, sessionId: null, currentModel: null, models: [] },
           };
           this.threads.set(id, cur);
@@ -1613,19 +1808,42 @@ export class ChatStore {
         }
         m = threadModel(cur.meta);
       }
-      if (!cur.meta.started && this.moves.has(id)) {
-        await this.takeAlong(id, g);
-        if (!this.isCurrent(id, g)) return;
-        if (mySend.interrupted) { finishInterrupted(); return; }
-        cur = this.threads.get(id)!;
-      }
-      if (!cur.meta.started && this.unknown.has(id)) {
-        await this.findSession(id, g);
-        if (!this.isCurrent(id, g)) return;
-        if (mySend.interrupted) { finishInterrupted(); return; }
-        cur = this.threads.get(id)!;
+      while (!cur.meta.started && (this.later.has(id) || this.moves.has(id) || this.unknown.has(id))) {
+        if (this.later.has(id)) {
+          this.settle(id, true);
+          cur = this.threads.get(id)!;
+          m = threadModel(cur.meta);
+          continue;
+        }
+        if (this.moves.has(id)) {
+          await this.takeAlong(id, g);
+          if (!this.isCurrent(id, g)) return;
+          if (mySend.interrupted) { finishInterrupted(); return; }
+          cur = this.threads.get(id)!;
+          continue;
+        }
+        if (this.unknown.has(id)) {
+          await this.findSession(id, g);
+          if (!this.isCurrent(id, g)) return;
+          if (mySend.interrupted) { finishInterrupted(); return; }
+          cur = this.threads.get(id)!;
+        }
       }
       if (!cur.meta.started) {
+        const resumeSid = cur.chat.sessionId;
+        if (this.closing.has(id) || (resumeSid && this.closingSession.has(resumeSid))) {
+          await Promise.all([this.closing.get(id), resumeSid ? this.closingSession.get(resumeSid) : undefined]);
+          if (!this.isCurrent(id, g)) {
+            if (requireDelivery) throw new Error("review_chat_unavailable");
+            return;
+          }
+          if (mySend.interrupted) {
+            finishInterrupted();
+            if (requireDelivery) throw new Error("review_chat_unavailable");
+            return;
+          }
+          cur = this.threads.get(id)!;
+        }
         this.starting.add(id);
         let fileBase;
         try {
@@ -1704,13 +1922,13 @@ export class ChatStore {
         if (
           autoAttempt
           && !stuck
-          && (latest?.meta.autoModel || latest?.meta.autoFailover)
-          && !latest.meta.mirror
-          && (latest.meta.autoDecision || latest.meta.autoFailover)
+          && latest
+          && this.mayAutoSwitch(latest.meta)
+          && (latest.meta.autoDecision || latest.meta.autoFailover || this.autoSwitch)
           && isLimitErrorMessage(msg)
           && autoAttempt.retries < MAX_AUTO_RETRIES
           && !mySend.interrupted
-          && this.backend.resolveAuto
+          && this.hasFailoverBackend()
         ) {
           if (this.activeSend.get(id) === mySend) this.activeSend.delete(id);
           await this.retryAutoFallback(id, autoAttempt, msg);
@@ -1718,6 +1936,21 @@ export class ChatStore {
         }
         if (latest?.meta.autoModel && !latest.meta.started && latest.meta.autoDecision) {
           this.patch(id, { autoDecision: undefined });
+        }
+        // If Stage 2 failover couldn't find any free model after we appended a continuation note, drop the unsent note
+        // so the conversation shows only the concise failure reason.
+        if (stuck && autoAttempt && isAccountNote(autoAttempt.text)) {
+          const curThread = this.threads.get(id);
+          const lastTurn = curThread?.chat.turns.at(-1);
+          if (curThread && lastTurn?.role === "user" && lastTurn.id === autoAttempt.userTurnId) {
+            const rest = curThread.chat.turns.slice(0, -1);
+            const prev = rest.at(-1);
+            const nextTurns = prev?.role === "agent" ? [...rest.slice(0, -1), { ...prev, error: msg }] : rest;
+            this.autoAttempt.delete(id);
+            this.threads.set(id, { ...curThread, chat: { ...curThread.chat, turns: nextTurns, busy: false, error: msg } });
+            this.publish();
+            return;
+          }
         }
         this.autoAttempt.delete(id);
         this.enqueue(id, { type: "failed", message: msg, at: this.now() });
@@ -1955,7 +2188,9 @@ export class ChatStore {
       this.injectedBotContext.delete(id);
     }
     const prevGen = this.gen.get(id) ?? 0;
-    const started = this.threads.get(id)!.meta.started;
+    const prevThread = this.threads.get(id)!;
+    const started = prevThread.meta.started;
+    const sid = prevThread.chat.sessionId;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {
       this.gen.set(id, ++this.nextGen);
       if (keep) this.patch(id, { started: false, mcpChanging: false });
@@ -1985,7 +2220,7 @@ export class ChatStore {
     }
     this.publish();
     if (started) {
-      await this.closeProcess(id);
+      await this.closeProcess(id, sid);
     } else if (wasStarting) {
       // Do not block close() on a pending start: send() closes the late process
       // once start resolves, and any new thread reusing this id waits for it.
@@ -1995,8 +2230,10 @@ export class ChatStore {
         this.lateCloseResolve.set(id, { gen: prevGen, resolve });
       }).then(() => {
         if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
       });
       this.closing.set(id, closing);
+      if (sid) this.closingSession.set(sid, closing);
     }
   }
 }

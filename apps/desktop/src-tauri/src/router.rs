@@ -410,6 +410,12 @@ pub fn spent_from_usage(usage: &[crate::usage::Usage]) -> BTreeMap<String, Strin
 /// Text of a failed run that means "the plan limit is spent".
 pub fn is_limit_error(msg: &str) -> bool {
     let m = msg.to_lowercase();
+    if m.contains("not your usage limit") {
+        return false;
+    }
+    if m.contains("hit your") && m.contains("limit") {
+        return true;
+    }
     [
         "rate limit",
         "rate_limit",
@@ -423,6 +429,7 @@ pub fn is_limit_error(msg: &str) -> bool {
         "credits_required",
         "weekly limit",
         "5-hour limit",
+        "session limit",
         "hit your weekly limit",
         "hit your limit",
         "resets",
@@ -1059,5 +1066,12 @@ mod tests {
         let all = av(&["claude", "codex", "agy", "mistral-vibe"], &[]);
         let d = route(&Profile { kind: Kind::Code, size: Size::Medium, needs_tools: true, needs_vision: false }, &rules, &all, &[]).unwrap();
         assert_eq!((d.agent.as_str(), d.model.as_str()), ("claude", "sonnet"));
+    }
+
+    #[test]
+    fn recognizes_five_hour_and_session_limit_and_ignores_non_usage_limit() {
+        assert!(is_limit_error("You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)"));
+        assert!(is_limit_error("You've hit your session limit"));
+        assert!(!is_limit_error("Server is temporarily limiting requests (not your usage limit)"));
     }
 }

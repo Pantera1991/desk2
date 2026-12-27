@@ -72,13 +72,48 @@ describe("confirmed account switching", () => {
     expect(h.kill).not.toHaveBeenCalled();
     expect(h.open).not.toHaveBeenCalled();
   });
-  it("rejects non-Claude, unknown accounts and an occupied target before killing", async () => {
+  it("rejects non-Claude and unknown accounts before killing", async () => {
     const h = host();
     await expect(switchClaudeAccount({ ...session, agent: "codex" }, "studio", accounts, true, resume, h)).rejects.toThrow();
     await expect(switchClaudeAccount(session, "missing", accounts, true, resume, h)).rejects.toThrow();
-    h.list.mockResolvedValue([session, { ...session, slug: "already", account: "studio" }]);
-    await expect(switchClaudeAccount(session, "studio", accounts, true, resume, h)).rejects.toThrow();
     expect(h.kill).not.toHaveBeenCalled();
+  });
+  it("picks the first free instance when the same path and instance are already open on the target account, keeping layout keys consistent", async () => {
+    const first = { ...session, slug: "p-2-default", instance: 2, account: "claude-default" };
+    const sibling = { ...session, slug: "p-2-studio", instance: 2, account: "studio" };
+    const zero = { ...session, slug: "p-0", instance: 0, account: "claude-default" };
+    const one = { ...session, slug: "p-1", instance: 1, account: "claude-default" };
+    const h = host();
+    h.list.mockResolvedValue([zero, one, first, sibling]);
+    h.open.mockResolvedValue("p-3-studio");
+
+    expect(await switchClaudeAccount(first, "studio", accounts, true, resume, h)).toBe("p-3-studio");
+    expect(h.open).toHaveBeenCalledExactlyOnceWith({ ...first, account: "studio", instance: 3 }, resume);
+    expect(h.save).toHaveBeenCalledExactlyOnceWith(first, { ...first, account: "studio", instance: 3, slug: "p-3-studio" });
+
+    // Switching the sibling back (studio -> claude-default) with instance 2 occupied by `first`
+    // must NOT rewrite `first`'s classic key ("claude#2:/fixture/project") or its tileAccounts entry.
+    const sibKey = `account:${JSON.stringify([sibling.path, "claude", 2, "studio"])}`;
+    const firstKey = "claude#2:/fixture/project";
+    const nextDefault = { ...sibling, account: "claude-default", instance: 3, slug: "p-3-default" };
+    const layout = {
+      lanes: [[firstKey, sibKey]],
+      autostart: [firstKey, sibKey],
+      sizes: { [firstKey]: 2, [sibKey]: 3 },
+      titles: { [first.slug]: "Domowa", [sibling.slug]: "Studyjna" },
+      cards: {},
+      tabs: { [sibling.path]: sibKey },
+      minimized: [firstKey, sibKey],
+      hiddenSessionSlugs: [],
+      tileAccounts: { [firstKey]: "claude-default" },
+    } as unknown as Layout;
+    const patch = switchedTileLayout(layout, sibling, nextDefault);
+    expect(patch.lanes).toEqual([[firstKey, "claude#3:/fixture/project"]]);
+    expect(patch.sizes).toEqual({ [firstKey]: 2, "claude#3:/fixture/project": 3 });
+    expect(patch.titles).toEqual({ [first.slug]: "Domowa", "p-3-default": "Studyjna" });
+    expect(patch.tabs).toEqual({ [sibling.path]: "claude#3:/fixture/project" });
+    expect(patch.minimized).toEqual([firstKey, "claude#3:/fixture/project"]);
+    expect(patch.tileAccounts).toEqual({ [firstKey]: "claude-default", "claude#3:/fixture/project": "claude-default" });
   });
   it("rejects an invalid conversation identifier before ending the current session", async () => {
     const h = host();

@@ -127,7 +127,7 @@ export function humanError(raw: string): { kind: RunErrorKind; minutes: number }
   const silent = /no output within (\d+) seconds/.exec(text);
   if (silent) return of("silent", Math.round(Number(silent[1]) / 60));
   if (text.startsWith("interrupted: the app closed")) return of("closed");
-  if (/usage limit|rate.?limit|hit your (?:weekly )?limit|limit reached|quota|too many requests|\b429\b|resource_exhausted|out of credits|weekly limit|5-hour limit/.test(text)) {
+  if (!text.includes("not your usage limit") && (/usage limit|rate.?limit|hit your .*limit|session limit|limit reached|quota|too many requests|\b429\b|resource_exhausted|out of credits|weekly limit|5-hour limit/.test(text))) {
     return of("limit");
   }
   if (/not logged in|run \/login|please log ?in|\b401\b|unauthorized|invalid api key|authentication_error|not authenticated/.test(text)) {

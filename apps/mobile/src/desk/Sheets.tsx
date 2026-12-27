@@ -235,7 +235,7 @@ export function ModelSheet({ w, hint, context, load, apply, setManager, account,
       })}
       {data.agents.length ? null : <Option title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
       {/* No agent chosen yet: a new conversation that the computer starts with Claude. */}
-      {account && who && (data.agent === 'claude' || !data.agent) ? <Option d={ICON.user} title={w.accountOne} note={who} onPress={account.open} right={<Icon d={ICON.right} size={16} color={C.subtle} />} /> : null}
+      {account && who && data.agent !== 'auto' && data.agent !== 'agy' ? <Option d={ICON.user} title={w.accountOne} note={who} onPress={account.open} right={<Icon d={ICON.right} size={16} color={C.subtle} />} /> : null}
       {data.manager === undefined ? null : (
         <SwitchRow left={<View style={{ width: 28, alignItems: 'center' }}><Crown size={18} /></View>} title={w.manager} note={w.managerNote} on={data.manager} onChange={() => lead(!data.manager)} />
       )}

@@ -226,7 +226,9 @@ export function ChatPane({
       dirtyCount,
       agyInstalled,
       availableAgents, brakedAgents,
+      accounts,
       claudeAccounts,
+      autoSwitchAccounts: Boolean(layout?.autoSwitchAccounts),
       persistentOpen,
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
@@ -469,7 +471,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

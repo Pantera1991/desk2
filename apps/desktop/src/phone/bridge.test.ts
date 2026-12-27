@@ -22,6 +22,7 @@ import { KeptChats, moveTileChat } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
 import { setAcpAgents } from "@/lib/tileChat";
+import { switchClaudeAccount } from "@/state/accountSwitch";
 import { buildSesModel } from "@/routes/sessionsModel";
 import { PhoneBridge, type PhoneDesk } from "./bridge";
 
@@ -1026,26 +1027,28 @@ describe("the account of a conversation", () => {
     return all;
   };
 
-  it("is the session's for a tile, and only Claude has one to choose", async () => {
+  it("is the chat's for a chat tile, the session's for a terminal tile, and only Claude has one when single-account", async () => {
     const { bridge, now } = prepared();
     now.sessions[0] = { ...now.sessions[0], account: "claude-biuro" };
-    expect(await bridge.answer({ kind: "chatAccount", slug: "a" })).toEqual({ id: "claude-biuro", restarts: true });
+    sessionTileViews.set("t", "term");
+    expect(await bridge.answer({ kind: "chatAccount", slug: "a" })).toEqual({ id: "claude-biuro" });
     expect(await bridge.answer({ kind: "chatAccount", slug: "t" })).toEqual({ id: "claude-default", restarts: true });
     expect(await bridge.answer({ kind: "chatAccount", slug: "w" })).toBeNull();
     expect(await bridge.answer({ kind: "chatAccount", slug: "team:" })).toBeNull();
   });
 
-  it("changes a session the way the computer does and tells its new slug", async () => {
+  it("changes a terminal session the way the computer does and tells its new slug", async () => {
     const { bridge, now } = prepared();
+    sessionTileViews.set("a", "term");
     expect(await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).toEqual({ slug: "a-biuro" });
     expect(now.switchAccount).toHaveBeenCalledExactlyOnceWith(now.sessions[0], "claude-biuro");
   });
 
-  it("does not restart a session that works or waits for an answer", async () => {
-    const { bridge, now, store } = prepared();
-    await bridge.answer({ kind: "say", slug: "a", text: "Popraw" });
-    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Robię" });
-    store.flush();
+  it("does not restart a terminal session that works or waits for an answer", async () => {
+    const { bridge, now } = prepared();
+    sessionTileViews.set("a", "term");
+    const model = now.model()!;
+    now.model = () => ({ ...model, sessions: model.sessions.map((s) => (s.slug === "a" ? { ...s, status: "working" as const } : s)) });
     await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).rejects.toThrow("Agent jeszcze pracuje");
     expect(now.switchAccount).not.toHaveBeenCalled();
   });
@@ -1058,8 +1061,9 @@ describe("the account of a conversation", () => {
     expect(now.switchAccount).not.toHaveBeenCalled();
   });
 
-  it("tells why the computer could not change it", async () => {
+  it("tells why the computer could not change a terminal session", async () => {
     const { bridge, now } = prepared();
+    sessionTileViews.set("a", "term");
     vi.mocked(now.switchAccount).mockRejectedValueOnce(new Error("Nie udało się przygotować rozmowy"));
     await expect(bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" })).rejects.toThrow("Nie udało się przygotować rozmowy");
   });
@@ -1101,6 +1105,18 @@ describe("the account of a conversation", () => {
     expect(backend.close).not.toHaveBeenCalled();
   });
 
+  it("changes only the account in-place for Codex when multiple Codex accounts exist", async () => {
+    const { bridge, now, store } = prepared();
+    now.accounts = [
+      ...now.accounts,
+      { id: "codex-firma2", agent: "codex", name: "Codex Firma", dir: "/codex2", builtin: false, isDefault: false },
+    ];
+    expect(await bridge.answer({ kind: "chatAccount", slug: "w" })).toEqual({ id: "codex-default", agent: "codex" });
+    expect(await bridge.answer({ kind: "setChatAccount", slug: "w", account: "codex-firma2" })).toEqual({ slug: "w", waits: false });
+    expect(store.get("seschat:w")!.meta.account).toBe("codex-firma2");
+    expect(now.switchAccount).not.toHaveBeenCalled();
+  });
+
   it("tells under which slug a session was before, so that a phone with it open can follow", async () => {
     const { bridge, now } = prepared();
     moveTileChat("a-old", "a-older", "claude-biuro");
@@ -1118,6 +1134,272 @@ describe("the account of a conversation", () => {
     const { bridge, now } = prepared();
     await bridge.answer({ kind: "keepAccount", path: "/b", account: "claude-biuro" });
     expect(now.keepAccount).toHaveBeenCalledExactlyOnceWith("/b", "claude-biuro");
+  });
+
+  describe("phone account switching without duplicate-open errors", () => {
+    // Mirrors the exact Rust guard in chat.rs:1777 ("Chat already open") and chat.rs:2262 ("Ta rozmowa jest już otwarta.")
+    // plus lib.rs:1525 (open_session refusing a session already held by a chat or terminal).
+    function guardedSetup() {
+      const openChats = new Map<string, string | null>();
+      const openTerminals = new Map<string, string | null>([["a", null], ["t", null]]);
+      let maxConcurrent = 0;
+      const events: string[] = [];
+      const carry = vi.fn(async () => true);
+      const backend = {
+        start: vi.fn(async (id: string, _agent: string, _cwd: string, _m: unknown, _e: unknown, _p: unknown, resume: string | null, opts?: { account?: string }) => {
+          events.push(`start:${id}:${opts?.account ?? "default"}:${resume ?? "new"}`);
+          if (resume && ([...openChats.values()].includes(resume) || [...openTerminals.values()].includes(resume))) {
+            throw new Error("Ta rozmowa jest już otwarta.");
+          }
+          if (openChats.has(id)) throw new Error("Chat already open");
+          openChats.set(id, resume);
+          maxConcurrent = Math.max(maxConcurrent, openChats.size);
+          return null;
+        }),
+        send: vi.fn(async (id: string, text: string) => {
+          events.push(`send:${id}:${text}`);
+        }),
+        carry,
+        interrupt: vi.fn(async () => {}),
+        answer: vi.fn(async () => {}),
+        answerQuestion: vi.fn(async () => {}),
+        close: vi.fn(async (id: string) => {
+          await new Promise((r) => setTimeout(r, 10));
+          openChats.delete(id);
+          events.push(`close:${id}`);
+        }),
+      };
+      const store = new ChatStore(backend);
+      const saved = new Map<string, string>();
+      const storage = {
+        getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k),
+        key: (i: number) => [...saved.keys()][i] ?? null, get length() { return saved.size; },
+      };
+      const kept = new KeptChats(store, storage);
+      const queue = new MessageQueue(store, backend, null);
+      const team = new TeamChannel(store);
+      kept.connect(); queue.connect(); team.connect();
+      const sessions = [
+        { ...session("a", "/b"), account: "claude-default" },
+        { ...session("t", "/a"), account: "claude-default" },
+      ];
+      const projects = [project("/a"), project("/b")];
+      // Simulates the real desktop switchAccount (deskContext.changeAccount):
+      // kills old terminal + old seschat, opens new terminal with --resume <session>, moves tile chat.
+      const switchAccount = vi.fn(async (s: SessionInfo, targetAccount: string) => {
+        const nextSlug = `${s.slug}-${targetAccount.replace(/^claude-/, "")}`;
+        const resumeId = openTerminals.get(s.slug) ?? store.get(`seschat:${s.slug}`)?.chat.sessionId ?? null;
+        openChats.delete(`seschat:${s.slug}`);
+        openTerminals.delete(s.slug);
+        if (resumeId && ([...openChats.values()].includes(resumeId) || [...openTerminals.values()].includes(resumeId))) {
+          throw new Error("Ta rozmowa jest już otwarta.");
+        }
+        openTerminals.set(nextSlug, resumeId);
+        moveTileChat(s.slug, nextSlug, targetAccount);
+        now.sessions = now.sessions.map((item) => (item.slug === s.slug ? { ...item, slug: nextSlug, account: targetAccount } : item));
+        return nextSlug;
+      });
+      const now: PhoneDesk = {
+        sessions, hiddenSessions: [], layout, accounts, projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
+        switchAccount, keepAccount: vi.fn(async () => {}),
+        agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
+        model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"]]), layout, now: 0 }),
+      };
+      const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now });
+      return { bridge, store, backend, now, openChats, openTerminals, events, carry, getMaxConcurrent: () => maxConcurrent };
+    }
+
+    it("switches an idle Claude chat tile from phone without hitting 'Ta rozmowa jest już otwarta.'", async () => {
+      const { bridge, store, backend, openChats, carry } = guardedSetup();
+      await bridge.answer({ kind: "say", slug: "a", text: "Zacznij zadanie" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+      store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+      store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Zrobione." });
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "11111111-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      openChats.set("seschat:a", "11111111-2222-4333-8444-555555555555");
+
+      const switched = await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" }) as { slug: string; waits?: boolean };
+      expect(switched).toEqual({ slug: "a", waits: false });
+      // Old process is released BEFORE setChatAccount finishes.
+      expect(openChats.has("seschat:a")).toBe(false);
+
+      await bridge.answer({ kind: "say", slug: switched.slug, text: "Kontynuuj" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      const thread = store.get(`seschat:${switched.slug}`)!;
+      expect(thread.chat.error).toBeNull();
+      expect(thread.meta.account).toBe("claude-biuro");
+      expect(thread.chat.turns.map((t) => (t.role === "user" ? t.text : "agent"))).toEqual(["Zacznij zadanie", "agent", "Kontynuuj"]);
+      expect(carry).toHaveBeenCalledWith("/b", "claude-default", "claude-biuro", "11111111-2222-4333-8444-555555555555");
+    });
+
+    it("switches a Claude chat tile standing on a limit error from phone and continues cleanly", async () => {
+      const { bridge, store, backend, openChats } = guardedSetup();
+      await bridge.answer({ kind: "say", slug: "a", text: "Napraw moduł" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+      store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+      store.handleEvent({ chatId: "seschat:a", type: "error", message: "You've hit your 5-hour limit · resets 4:10pm (Europe/Warsaw)" });
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "11111111-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      openChats.set("seschat:a", "11111111-2222-4333-8444-555555555555");
+
+      const switched = await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" }) as { slug: string; waits?: boolean };
+      expect(switched).toEqual({ slug: "a", waits: false });
+      expect(store.get("seschat:a")!.chat.error).toBeNull();
+
+      await bridge.answer({ kind: "say", slug: switched.slug, text: "Kontynuuj" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      expect(store.get("seschat:a")!.chat.error).toBeNull();
+      expect(store.get("seschat:a")!.meta.account).toBe("claude-biuro");
+    });
+
+    it("keeps a conversation open simultaneously on computer and phone in sync with no duplicate process", async () => {
+      const { bridge, store, backend, openChats, getMaxConcurrent } = guardedSetup();
+      // Computer already started and ran a turn in seschat:a, then switched account on computer once.
+      store.create({ id: "seschat:a", tile: "a", mirror: false, cwd: "/b", projectPath: "/b", projectName: "b", account: "claude-default" });
+      await store.send("seschat:a", "Pytanie z komputera");
+      store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+      store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Odpowiedź." });
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "22222222-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      openChats.set("seschat:a", "22222222-2222-4333-8444-555555555555");
+
+      expect(await bridge.answer({ kind: "chatAccount", slug: "a" })).toEqual({ id: "claude-default" });
+      await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" });
+      // Computer immediately sees the updated account and no running old process.
+      expect(store.get("seschat:a")!.meta.account).toBe("claude-biuro");
+      expect(openChats.size).toBe(0);
+      // Computer sends next message — succeeds with zero "Ta rozmowa jest już otwarta." error.
+      await store.send("seschat:a", "Dalej z komputera");
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      expect(store.get("seschat:a")!.chat.error).toBeNull();
+      expect(getMaxConcurrent()).toBe(1);
+    });
+
+    it("switches a terminal tile from phone by releasing the old terminal before opening the new one", async () => {
+      const { bridge, now, openTerminals } = guardedSetup();
+      sessionTileViews.set("t", "term");
+      openTerminals.set("t", "33333333-2222-4333-8444-555555555555");
+
+      expect(await bridge.answer({ kind: "chatAccount", slug: "t" })).toEqual({ id: "claude-default", restarts: true });
+      const switched = await bridge.answer({ kind: "setChatAccount", slug: "t", account: "claude-biuro" }) as { slug: string };
+      expect(switched).toEqual({ slug: "t-biuro" });
+      expect(now.switchAccount).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ slug: "t" }), "claude-biuro");
+      expect(openTerminals.has("t")).toBe(false);
+      expect(openTerminals.get("t-biuro")).toBe("33333333-2222-4333-8444-555555555555");
+    });
+
+    it("does not spawn two processes or double-send when switching account mid-turn from phone", async () => {
+      const { bridge, store, backend, openChats, events, getMaxConcurrent } = guardedSetup();
+      await bridge.answer({ kind: "say", slug: "a", text: "Pierwsze zadanie" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+      store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+      store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Pracuję..." });
+      store.flush();
+      openChats.set("seschat:a", "44444444-2222-4333-8444-555555555555");
+
+      // Mid-turn account switch from phone: waits for turn to finish, never starts a second process or double-sends.
+      const res = await bridge.answer({ kind: "setChatAccount", slug: "a", account: "claude-biuro" });
+      expect(res).toEqual({ slug: "a", waits: true });
+      expect(backend.start).toHaveBeenCalledTimes(1);
+      expect(backend.send).toHaveBeenCalledTimes(1);
+      expect(backend.close).not.toHaveBeenCalled();
+      expect(openChats.size).toBe(1);
+
+      // Finish the running turn, then send a follow-up message.
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "44444444-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      await bridge.answer({ kind: "say", slug: "a", text: "Drugie zadanie" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+
+      expect(getMaxConcurrent()).toBe(1);
+      expect(store.get("seschat:a")!.chat.error).toBeNull();
+      expect(store.get("seschat:a")!.meta.account).toBe("claude-biuro");
+      // Close completed strictly before the new account started.
+      const closeIdx = events.indexOf("close:seschat:a");
+      const restartIdx = events.findIndex((e) => e.startsWith("start:seschat:a:claude-biuro:"));
+      expect(closeIdx).toBeGreaterThan(-1);
+      expect(restartIdx).toBeGreaterThan(closeIdx);
+    });
+
+    it("switches a Rozmowy (talk:) conversation from phone (idle and mid-turn) without 'Ta rozmowa jest już otwarta.'", async () => {
+      const { bridge, store, backend, openChats, events, getMaxConcurrent } = guardedSetup();
+      const { id } = await bridge.answer({ kind: "newTalk", text: "Rozmowa 1", account: "claude-default" }) as { id: string };
+      const threadId = id.slice("talk:".length);
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+      store.handleEvent({ chatId: threadId, type: "turn_start" });
+      store.handleEvent({ chatId: threadId, type: "text_delta", text: "Odpowiedź 1" });
+      store.handleEvent({ chatId: threadId, type: "turn_end", sessionId: "55555555-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      openChats.set(threadId, "55555555-2222-4333-8444-555555555555");
+
+      // Idle switch from phone: old process closes before returning.
+      expect(await bridge.answer({ kind: "setChatAccount", slug: id, account: "claude-biuro" })).toEqual({ slug: id, waits: false });
+      expect(openChats.has(threadId)).toBe(false);
+
+      await bridge.answer({ kind: "say", slug: id, text: "Rozmowa 2" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      expect(store.get(threadId)!.chat.error).toBeNull();
+      expect(getMaxConcurrent()).toBe(1);
+      const closeIdx = events.indexOf(`close:${threadId}`);
+      const nextStartIdx = events.findIndex((e) => e.startsWith(`start:${threadId}:claude-biuro:`));
+      expect(closeIdx).toBeGreaterThan(-1);
+      expect(nextStartIdx).toBeGreaterThan(closeIdx);
+    });
+
+    it("switches profile from phone with two Claude sessions sharing the same path and instance on different accounts (chat tile in-place, terminal tile on first free instance)", async () => {
+      const { bridge, store, backend, now, openChats, openTerminals } = guardedSetup();
+      const sDefault: SessionInfo = { slug: "b-2-default", path: "/b", agent: "claude", instance: 2, account: "claude-default" };
+      const sBiuro: SessionInfo = { slug: "b-2-biuro", path: "/b", agent: "claude", instance: 2, account: "claude-biuro" };
+      now.sessions = [sDefault, sBiuro];
+      openTerminals.set(sDefault.slug, null);
+      openTerminals.set(sBiuro.slug, null);
+
+      // Wire real switchClaudeAccount so any accidental switchAccount call hits the exact checkLive logic.
+      const realSwitch = vi.fn(async (s: SessionInfo, targetAccount: string) => {
+        const res = await switchClaudeAccount(s, targetAccount, accounts, true, openTerminals.get(s.slug) ?? undefined, {
+          list: async () => now.sessions,
+          prepare: async (_p, _f, _t, r) => r ?? null,
+          kill: async (old) => { openTerminals.delete(old); },
+          open: async (next, r) => {
+            const nextSlug = `b-${next.instance}-${next.account!.replace(/^claude-/, "")}`;
+            openTerminals.set(nextSlug, r ?? null);
+            return nextSlug;
+          },
+          save: async (prev, next) => {
+            now.sessions = now.sessions.map((item) => (item.slug === prev.slug ? next : item));
+          },
+        });
+        return res ?? s.slug;
+      });
+      now.switchAccount = realSwitch;
+
+      // 1) Chat-view tile (non-mirror thread in ChatStore): chatAccount returns thread account without restarts,
+      //    and setChatAccount switches in-place via store.configure without calling switchAccount.
+      await bridge.answer({ kind: "say", slug: sDefault.slug, text: "Hej z czatu" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+      store.handleEvent({ chatId: `seschat:${sDefault.slug}`, type: "turn_end", sessionId: "66666666-2222-4333-8444-555555555555", interrupted: false });
+      store.flush();
+      openChats.set(`seschat:${sDefault.slug}`, "66666666-2222-4333-8444-555555555555");
+
+      expect(await bridge.answer({ kind: "chatAccount", slug: sDefault.slug })).toEqual({ id: "claude-default" });
+      expect(await bridge.answer({ kind: "setChatAccount", slug: sDefault.slug, account: "claude-biuro" })).toEqual({ slug: sDefault.slug, waits: false });
+      expect(realSwitch).not.toHaveBeenCalled();
+      expect(store.get(`seschat:${sDefault.slug}`)!.meta.account).toBe("claude-biuro");
+
+      // 2) Terminal tile on the same path and same instance (2), with target account already occupying instance 2:
+      //    moves cleanly onto the first free instance (0) without throwing "Ta sesja działa już na wybranym koncie."
+      const termDefault: SessionInfo = { slug: "b-2-term-default", path: "/b", agent: "claude", instance: 2, account: "claude-default" };
+      now.sessions = [termDefault, sBiuro];
+      sessionTileViews.set(termDefault.slug, "term");
+      openTerminals.set(termDefault.slug, "77777777-2222-4333-8444-555555555555");
+
+      expect(await bridge.answer({ kind: "chatAccount", slug: termDefault.slug })).toEqual({ id: "claude-default", restarts: true });
+      expect(await bridge.answer({ kind: "setChatAccount", slug: termDefault.slug, account: "claude-biuro" })).toEqual({ slug: "b-0-biuro" });
+      expect(realSwitch).toHaveBeenCalledTimes(1);
+      expect(openTerminals.has(termDefault.slug)).toBe(false);
+      expect(openTerminals.get("b-0-biuro")).toBe("77777777-2222-4333-8444-555555555555");
+    });
   });
 
   it("carries the prior conversation when the phone switches agent or moves a talk to another project", async () => {
