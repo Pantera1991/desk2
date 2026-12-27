@@ -1,5 +1,5 @@
 import type { ChangeApplies, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
-import { hydrateFrontSnapshot, setProblemKept } from '@desk2/protocol';
+import { setProblemKept } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,7 +17,7 @@ import { OptionsSheet, WhenSheet } from './src/desk/ChatSheets';
 import { Composer, QueueRow } from './src/desk/Composer';
 import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
 import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
-import { fetchFrontShotThumb, fetchFrontSnapshot, runFrontFix, runFrontKeep } from './src/desk/frontClient';
+import { fetchFrontShotChunked, fetchFrontSnapshot, pollFrontUpdates, runFrontFix, runFrontKeep, type MobileFrontProjectState } from './src/desk/frontClient';
 import { FrontMobileFlow, FrontSummaryEntry } from './src/desk/FrontScreens';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
@@ -161,7 +161,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [usageError, setUsageError] = useState<string | null>(null);
   const [mockups, setMockups] = useState<PhoneMockup[] | null>(null);
   const [mockupError, setMockupError] = useState<string | null>(null);
-  const [frontByProject, setFrontByProject] = useState<Record<string, FrontStoreState>>({});
+  const [frontByProject, setFrontByProject] = useState<Record<string, MobileFrontProjectState>>({});
+  const frontByProjectRef = useRef(frontByProject);
+  frontByProjectRef.current = frontByProject;
   const frontFetchedRef = useRef<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [rights, setRights] = useState<PhoneRights>(ALL_RIGHTS);
@@ -1022,10 +1024,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const r = approvals.requests.find((x) => x.id === wait.request);
     if (r) void approvals.answer(r, allow);
   };
+  const frontStatesByProject = useMemo(() => {
+    const out: Record<string, FrontStoreState> = {};
+    for (const [k, v] of Object.entries(frontByProject)) out[k] = v.state;
+    return out;
+  }, [frontByProject]);
   const shared: TreeProps = {
     w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
-    frontByProject,
+    frontByProject: frontStatesByProject,
     onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },
   };
   useEffect(() => {
@@ -1034,13 +1041,37 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     for (const place of placed) {
       if (!place.path || frontFetchedRef.current.has(place.path)) continue;
       frontFetchedRef.current.add(place.path);
-      void fetchFrontSnapshot(transport, place.path).then((snap) => {
-        if (!alive || !snap) return;
-        setFrontByProject((cur) => ({ ...cur, [place.path]: hydrateFrontSnapshot(snap) }));
+      void fetchFrontSnapshot(transport, place.path).then((entry) => {
+        if (!alive || !entry) return;
+        setFrontByProject((cur) => ({ ...cur, [place.path]: entry }));
       });
     }
     return () => { alive = false; };
   }, [on, transport, placed]);
+
+  // Poll incremental Front events (`afterSeq`) ONLY while the Front screen is open.
+  const openFrontPath = top?.k === 'front' ? top.path : null;
+  useEffect(() => {
+    if (!on || !transport || !openFrontPath) return;
+    let alive = true;
+    const tick = async () => {
+      const cur = frontByProjectRef.current[openFrontPath];
+      if (!cur) return;
+      try {
+        const next = await pollFrontUpdates(transport, openFrontPath, cur);
+        if (alive && next !== cur) {
+          setFrontByProject((all) => ({ ...all, [openFrontPath]: next }));
+        }
+      } catch {
+        // Ignore transient poll errors; owner-initiated commands surface errors directly.
+      }
+    };
+    const timer = setInterval(() => { void tick(); }, 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [on, transport, openFrontPath]);
   const newTalk = () => { setTalkPermission(null); setTalkAccount(null); openSession(NEW_TALK); };
   const go = (place: MorePlace) => {
     if (place === 'files') setTrail([]);
@@ -1105,7 +1136,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const run = bot && botRun?.bot === bot.id ? botRun.run : null;
     const activeSession = sessions?.find((s) => s.slug === at1.slug);
     const projPath = activeSession?.project?.path ?? activeSession?.path ?? '';
-    const projFront = projPath ? frontByProject[projPath] : undefined;
+    const projFront = projPath ? frontByProject[projPath]?.state : undefined;
     return (
       <ChatScreen
         run={bot && run ? {
@@ -1164,33 +1195,50 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     switch (top?.k) {
       case 'session': return sessionView(top);
       case 'front': {
-        const st = frontByProject[top.path];
-        if (!st) return null;
+        const entry = frontByProject[top.path];
+        if (!entry) return null;
+        const dir = entry.dir || undefined;
         return (
           <FrontMobileFlow
             projectName={top.name}
-            state={st}
+            state={entry.state}
             loader={{
-              loadShot: (shotName, opts) => fetchFrontShotThumb(transport, top.path, shotName, opts.rect),
+              loadShot: (opts) =>
+                fetchFrontShotChunked(transport, {
+                  path: top.path,
+                  dir,
+                  problemId: opts.problemId,
+                  name: opts.problemId ? undefined : opts.name,
+                }),
             }}
             actions={{
-              onFixAll: (ids) => runFrontFix(transport, top.path, ids),
-              onFixOne: (id) => runFrontFix(transport, top.path, [id]),
+              onFixAll: (ids) => runFrontFix(transport, top.path, ids, dir),
+              onFixOne: (id) => runFrontFix(transport, top.path, [id], dir),
               onKeep: async (id) => {
-                setFrontByProject((cur) => (cur[top.path] ? { ...cur, [top.path]: setProblemKept(cur[top.path], id, true) } : cur));
+                setFrontByProject((cur) =>
+                  cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, true) } } : cur,
+                );
                 try {
-                  await runFrontKeep(transport, top.path, id, true);
+                  const updated = await runFrontKeep(transport, top.path, id, true, dir);
+                  if (updated) setFrontByProject((cur) => ({ ...cur, [top.path]: updated }));
                 } catch (err) {
-                  setFrontByProject((cur) => (cur[top.path] ? { ...cur, [top.path]: setProblemKept(cur[top.path], id, false) } : cur));
+                  setFrontByProject((cur) =>
+                    cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, false) } } : cur,
+                  );
                   throw err;
                 }
               },
               onUndoKeep: async (id) => {
-                setFrontByProject((cur) => (cur[top.path] ? { ...cur, [top.path]: setProblemKept(cur[top.path], id, false) } : cur));
+                setFrontByProject((cur) =>
+                  cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, false) } } : cur,
+                );
                 try {
-                  await runFrontKeep(transport, top.path, id, false);
+                  const updated = await runFrontKeep(transport, top.path, id, false, dir);
+                  if (updated) setFrontByProject((cur) => ({ ...cur, [top.path]: updated }));
                 } catch (err) {
-                  setFrontByProject((cur) => (cur[top.path] ? { ...cur, [top.path]: setProblemKept(cur[top.path], id, true) } : cur));
+                  setFrontByProject((cur) =>
+                    cur[top.path] ? { ...cur, [top.path]: { ...cur[top.path], state: setProblemKept(cur[top.path].state, id, true) } } : cur,
+                  );
                   throw err;
                 }
               },

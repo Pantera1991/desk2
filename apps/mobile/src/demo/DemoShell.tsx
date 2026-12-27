@@ -82,7 +82,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
   const [frontState, setFrontState] = useState<FrontStoreState>(() => hydrateFrontSnapshot(demoFrontSnapshot(locale)));
   const frontByProject = useMemo(() => ({ [frontState.project.root]: frontState }), [frontState]);
   const demoFrontLoader = useMemo(
-    () => ({ loadShot: async (name: string) => getDemoMobileShot(name) }),
+    () => ({ loadShot: async (opts: { name?: string }) => getDemoMobileShot(opts.name ?? '') }),
     [],
   );
   const demoFrontActions = useMemo(

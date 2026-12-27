@@ -1,5 +1,9 @@
 import type {
   PhoneAction,
+  PhoneFrontEventBatch,
+  PhoneFrontFixResult,
+  PhoneFrontShotChunk,
+  PhoneFrontState,
   PhoneRights,
   RemoteBotReply,
   RemotePushSubscription,
@@ -354,6 +358,68 @@ export class IrohTransport implements DeskTransport {
   async act<T = Record<string, never>>(action: PhoneAction): Promise<T> {
     const res = await this.send({ type: 'do', action });
     return res.type === 'done' ? (res.data as T) : this.unexpected(res);
+  }
+
+  /** Frontend screen check state for a known project (`Action::FrontState` without `afterSeq`). */
+  async frontState(path: string, dir?: string): Promise<PhoneFrontState | null> {
+    return this.act<PhoneFrontState | null>({
+      kind: 'frontState',
+      path,
+      ...(dir ? { dir } : {}),
+    });
+  }
+
+  /** Ordered phone-safe event batches since `afterSeq` (`Action::FrontState` with `afterSeq`). */
+  async frontEventsSince(path: string, afterSeq: number, dir?: string): Promise<PhoneFrontEventBatch[]> {
+    const res = await this.act<{ events?: PhoneFrontEventBatch[] }>({
+      kind: 'frontState',
+      path,
+      afterSeq,
+      ...(dir ? { dir } : {}),
+    });
+    return res?.events ?? [];
+  }
+
+  /** One base64 chunk of a view screenshot (`name`) or cropped problem (`problemId`), width clamped to `picture::WIDTHS` (100..=2000). */
+  async frontShot(opts: {
+    path: string;
+    dir?: string;
+    name?: string;
+    problemId?: string;
+    width: number;
+    offset?: number;
+  }): Promise<PhoneFrontShotChunk> {
+    const width = Math.max(100, Math.min(2000, Math.round(opts.width)));
+    return this.act<PhoneFrontShotChunk>({
+      kind: 'frontShot',
+      path: opts.path,
+      ...(opts.dir ? { dir: opts.dir } : {}),
+      ...(opts.name ? { name: opts.name } : {}),
+      ...(opts.problemId ? { problemId: opts.problemId } : {}),
+      width,
+      offset: opts.offset ?? 0,
+    });
+  }
+
+  /** Dispatch a fix task for one or more frontend problems (`Action::FrontFix`). */
+  async frontFix(path: string, problemIds: string[], dir?: string): Promise<PhoneFrontFixResult> {
+    return this.act<PhoneFrontFixResult>({
+      kind: 'frontFix',
+      path,
+      ...(dir ? { dir } : {}),
+      problemIds,
+    });
+  }
+
+  /** Mark a frontend problem as intentional ("to celowe") or undo it (`Action::FrontKeep`). */
+  async frontKeep(path: string, problemId: string, kept: boolean, dir?: string): Promise<PhoneFrontState | null> {
+    return this.act<PhoneFrontState | null>({
+      kind: 'frontKeep',
+      path,
+      ...(dir ? { dir } : {}),
+      problemId,
+      kept,
+    });
   }
 
   async keepRights(rights: PhoneRights): Promise<void> {

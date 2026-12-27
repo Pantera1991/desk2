@@ -13,8 +13,8 @@ import { C, themed } from './colors';
 import { Button, Icon, ICON, MEDIUM, Page, Scroll, Segment, STRONG, T, Top } from './ui';
 
 export interface MobileFrontShotLoader {
-  /** Loads a small/thumbnail image URI on demand (only when the problem/compare screen opens). */
-  loadShot: (shotName: string, opts: { thumb: true; rect?: FrontRect }) => Promise<string | null>;
+  /** Loads a small/thumbnail image URI on demand (cropped by `problemId` or full view by `name`). */
+  loadShot: (opts: { name?: string; problemId?: string; rect?: FrontRect }) => Promise<string | null>;
 }
 
 export interface MobileFrontActions {
@@ -135,23 +135,26 @@ function durationShort(ms: number): string {
  */
 function FrontLazyShot({
   shotName,
+  problemId,
   rect,
   loader,
   locale,
   caption,
 }: {
   shotName?: string;
+  problemId?: string;
   rect?: FrontRect;
   loader: MobileFrontShotLoader;
   locale: string;
   caption?: string;
 }) {
+  const hasTarget = Boolean(shotName || problemId);
   const [uri, setUri] = useState<string | null>(null);
-  const [loading, setLoading] = useState(Boolean(shotName));
+  const [loading, setLoading] = useState(hasTarget);
 
   useEffect(() => {
     let alive = true;
-    if (!shotName) {
+    if (!hasTarget) {
       setUri(null);
       setLoading(false);
       return;
@@ -159,7 +162,7 @@ function FrontLazyShot({
     setUri(null);
     setLoading(true);
     void loader
-      .loadShot(shotName, { thumb: true, rect })
+      .loadShot({ name: shotName, problemId, rect })
       .then((res) => {
         if (!alive) return;
         setUri(res);
@@ -173,7 +176,7 @@ function FrontLazyShot({
     return () => {
       alive = false;
     };
-  }, [shotName, loader, rect]);
+  }, [hasTarget, shotName, problemId, loader, rect]);
 
   return (
     <View style={s.shotBox} testID="front-shot-slot">
@@ -355,6 +358,7 @@ export function FrontMobileFlow({
           <View style={s.body}>
             <FrontLazyShot
               shotName={activeView?.shot?.name}
+              problemId={activeProblem.id}
               rect={firstPlace?.rects[0]}
               loader={loader}
               locale={locale}
