@@ -1,5 +1,5 @@
 //! OS-level sandboxing for child dev servers (macOS `sandbox-exec`, Linux `bwrap`)
-//! plus shared `/Volumes/agents` temp directory helper to avoid filling the system drive.
+//! plus the shared helper for temporary folders.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -22,9 +22,7 @@ pub struct SandboxStatus {
 }
 
 /// Base directory for temporary copies, Chrome profiles, and sandbox profiles.
-/// Prefers `FRONT_CHECK_TMPDIR`, then `TMPDIR` when set to an external volume (e.g. `/Volumes/...`),
-/// then `/Volumes/agents/tmp-front-silnik` (outside any folder named `build`) when `/Volumes/agents`
-/// is mounted, falling back to `std::env::temp_dir()`.
+/// `FRONT_CHECK_TMPDIR` when set, for example on another disk, otherwise the one of the system.
 pub fn temp_base_dir() -> PathBuf {
     if let Ok(explicit) = std::env::var("FRONT_CHECK_TMPDIR")
         && !explicit.trim().is_empty()
@@ -32,21 +30,6 @@ pub fn temp_base_dir() -> PathBuf {
         let p = PathBuf::from(explicit);
         let _ = fs::create_dir_all(&p);
         return p;
-    }
-    if let Ok(tmpdir) = std::env::var("TMPDIR")
-        && tmpdir.starts_with("/Volumes/")
-    {
-        let p = PathBuf::from(tmpdir);
-        if fs::create_dir_all(&p).is_ok() {
-            return p;
-        }
-    }
-    let agents_vol = Path::new("/Volumes/agents");
-    if agents_vol.is_dir() {
-        let p = agents_vol.join("tmp-front-silnik");
-        if fs::create_dir_all(&p).is_ok() {
-            return p;
-        }
     }
     std::env::temp_dir()
 }

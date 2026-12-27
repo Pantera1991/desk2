@@ -1,5 +1,5 @@
 //! End-to-end integration tests for Part A items 7–18 (result truth & protocol contract).
-//! All temporary project copies and screenshots live under `/Volumes/agents/build/front-silnik/tmp`
+//! All temporary project copies and screenshots are made
 //! via `create_temp_dir` and are cleaned up automatically on drop.
 
 use front_check::cdp::CdpBrowser;

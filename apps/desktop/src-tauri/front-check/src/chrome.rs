@@ -141,7 +141,7 @@ pub struct HeadlessChrome {
 }
 
 impl HeadlessChrome {
-    /// Launch an isolated headless Chrome with an empty temporary profile (on `/Volumes/agents`),
+    /// Launch an isolated headless Chrome with an empty temporary profile,
     /// software rendering for pixel-identical screenshots, and full network lockdown via
     /// dead proxy + bypass list restricted strictly to `allowed_port` on loopback.
     pub async fn launch(allowed_port: u16) -> Result<(Self, u64), String> {

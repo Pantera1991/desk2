@@ -129,7 +129,7 @@ pub fn free_port() -> Result<u16, String> {
     Ok(port)
 }
 
-/// Create an isolated copy of the project in a temp directory on `/Volumes/agents` (when present):
+/// Create an isolated copy of the project in a temp directory:
 /// - Uses `fs::copy` ONLY (never `hard_link`), so in-place writes in the copy never mutate
 ///   the original project files (on APFS `fs::copy` is a zero-cost copy-on-write clone).
 /// - Excludes real `.env*` and secret files, then seeds `.env` from `.env.agent.example`
