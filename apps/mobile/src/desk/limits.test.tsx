@@ -43,20 +43,46 @@ const screen = (accounts: PhoneUsage[] | null, message: string | null = null, ba
   lines(() => <UsageScreen w={w} locale="en" now={now} accounts={accounts} banner={banner as never} message={message} onBack={() => {}} />);
 
 describe('the limits of the accounts on the phone', () => {
-  it('shows both windows, the limit of one model and both groups of Antigravity, with when they are back', () => {
+  it('shows both windows, the limit of one model and both groups of Antigravity, each with its own reset time and countdown', () => {
     const texts = full([claude, agy]);
     expect(texts).toEqual(expect.arrayContaining([
-      'Week · resets 28 Dec, 16:00', 'Fable · Week · resets 28 Dec, 16:00',
-      'Gemini · Week · resets 28 Dec, 16:00', 'Claude and GPT · 5 hours · resets in 2 h', '95%', '60%', '70%',
+      '5 hours', 'resets 14:00 · in 2 h 0 min',
+      'Week', 'resets Mon 16:00 · in 4 d 4 h',
+      'Fable · Week', 'Gemini · 5 hours', 'Gemini · Week', 'Claude and GPT · 5 hours', 'Claude and GPT · Week',
+      '95%', '60%', '70%',
     ]));
     expect(texts.filter((t) => t.endsWith('%'))).toHaveLength(7);
   });
 
-  it('says why an account has no reading, and that an API key has no limit', () => {
-    expect(full([claude, out, key])).toEqual(expect.arrayContaining([
-      'Claude · Work', 'Claude · Home', 'The account is not signed in.', 'Codex', 'The provider gives no limit for an API key.',
+  it('hides the empty Gemini CLI card while keeping Antigravity and explains other accounts without a reading', () => {
+    const gem = account({ agent: 'gemini', account: 'gemini-default', name: 'Gemini', problem: 'notShared', all: [] });
+    const texts = full([claude, out, key, gem, agy]);
+    expect(texts).toEqual(expect.arrayContaining([
+      'Claude · Work', 'Claude · Home', 'The account is not signed in.', 'Codex', 'The provider gives no limit for an API key.', 'Antigravity',
     ]));
-    expect(full([account({ agent: 'gemini', account: 'g', name: 'Gemini', all: [] })])).toContain('No reading');
+    expect(texts).not.toContain('Gemini');
+    expect(texts).not.toContain(w.usageProblems.notShared);
+    expect(full([gem])).toEqual([]);
+  });
+
+  it('shows unknown reset time without borrowing and hides stale percentage when a window has ended', () => {
+    const mixed = account({
+      account: 'mix',
+      windows: [
+        { label: '5h', usedPercent: 0, resetsAt: 0 },
+        { label: '7d', usedPercent: 84, resetsAt: at(-1) },
+      ],
+      all: [
+        { label: '5h', usedPercent: 0, resetsAt: 0 },
+        { label: '7d', usedPercent: 84, resetsAt: at(-1) },
+      ],
+    });
+    const texts = full([mixed]);
+    expect(texts).toContain('0%');
+    expect(texts).toContain('Reset time unknown');
+    expect(texts).toContain('—');
+    expect(texts).toContain('Window ended · no new reading');
+    expect(texts).not.toContain('84%');
   });
 
   it('says from when old numbers are, and also fresh ones when the computer does not answer', () => {
@@ -74,14 +100,14 @@ describe('the limits of the accounts on the phone', () => {
 
   it('shows what an older Desk sends, and names its groups', () => {
     const old = account({ windows: [...general, win('7d', 95, 100, 'Fable')] });
-    expect(full([old])).toEqual(expect.arrayContaining(['Fable · Week · resets 28 Dec, 16:00', '95%']));
+    expect(full([old])).toEqual(expect.arrayContaining(['Fable · Week', 'resets Mon 16:00 · in 4 d 4 h', '95%']));
     expect(limitOf({ error: 'usage limit' }, 'claude', [account({ windows: [win('5h', 10, 2), win('7d', 100, 100, 'Fable')] })], now)).toEqual({ agent: 'claude', windows: [win('5h', 10, 2)] });
   });
 
-  it('keeps one line for each account on the first screen', () => {
+  it('keeps one line for each account on the first screen with its own reset time', () => {
     const texts = lines(() => <Limits short w={w} now={now} locale="en" accounts={[claude, agy, out]} />);
     expect(texts.filter((t) => t.endsWith('%'))).toEqual(['3%', '0%']);
-    expect(texts).toContain('Claude and GPT · 5 hours · resets in 2 h');
+    expect(texts).toContain('Claude and GPT · 5 hours · resets 14:00 · in 2 h 0 min');
     expect(texts).not.toContain('Claude · Home');
   });
 });

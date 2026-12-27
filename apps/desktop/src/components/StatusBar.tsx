@@ -53,7 +53,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     queryFn: () => {
       const fresh = freshRef.current;
       freshRef.current = false;
-      return api.usage(["claude", "codex", "gemini", "agy", "cursor", "opencode"], fresh);
+      return api.usage(["claude", "codex", "agy", "cursor", "opencode"], fresh);
     },
     enabled,
     refetchInterval: 60_000,

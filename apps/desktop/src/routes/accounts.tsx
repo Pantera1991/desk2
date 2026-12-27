@@ -14,7 +14,7 @@ import { buildAccountRows } from "./accountsModel";
 import { Component } from "./dc/accounts.logic";
 import template from "./dc/accounts.tpl.html?raw";
 
-const AGENTS = ["claude", "codex", "gemini", "agy"];
+const AGENTS = ["claude", "codex", "agy"];
 
 /** Konta i limity (Konta.dc.html) on accounts_list / accounts_usage / account_*. */
 export function AccountsView() {

@@ -518,6 +518,15 @@ export const screensEn: Record<string, string> = {
   "Stan z {when}.": "As of {when}.",
   "Odczyt {when}": "Read {when}",
   "Najbliższy reset za {reset}": "Next reset in {reset}",
+  "Okno minęło · brak nowego odczytu": "Window ended · no new reading",
+  "Nieznany czas odnowienia": "Reset time unknown",
+  "reset {when} · za {left}": "resets {when} · in {left}",
+  "▲ minęło {n}% okna": "▲ {n}% of the window gone",
+  "dziś ok. {time}": "today around {time}",
+  "{day} ok. {time}": "{day} around {time}",
+  "tempo {pace}%/h → 100% {when}, {left} przed resetem": "pace {pace}%/h → 100% {when}, {left} before the reset",
+  "tempo {pace}%/h → na koniec okna ok. {end}%": "pace {pace}%/h → about {end}% at the reset",
+  "żeby dociągnąć do resetu: najwyżej {n}% dziennie": "to last until the reset: at most {n}% a day",
   "xai/nazwa-modelu": "xai/model-name",
 
   // Docker

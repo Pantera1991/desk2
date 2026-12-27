@@ -64,7 +64,9 @@ const pl = {
   noBotsTitle: 'Nie masz jeszcze botów', noBots: 'Bot pracuje sam: o wybranej godzinie albo gdy go zawołasz.', botRunning: 'Pracuje', botFailed: 'Nie udało się', botSkipped: 'Pominięte uruchomienie', botNever: 'Jeszcze nie działał',
   runNow: 'Uruchom teraz', botStarted: 'Bot zaczyna pracę',
 
-  hours5: '5 godzin', week: 'Tydzień', resets: (when: string) => `odnowi się ${when}`, resetsIn: (when: string) => `odnowi się za ${when}`, noUsage: 'Nie ma jeszcze danych o zużyciu. Pojawią się, gdy agent popracuje.',
+  hours5: '5 godzin', week: 'Tydzień', resets: (when: string) => `odnowi się ${when}`, resetsIn: (when: string) => `odnowi się za ${when}`,
+  resetAt: (when: string, left: string) => `reset ${when} · za ${left}`, resetUnknown: 'Nieznany czas odnowienia', windowEnded: 'Okno minęło · brak nowego odczytu',
+  noUsage: 'Nie ma jeszcze danych o zużyciu. Pojawią się, gdy agent popracuje.',
   accountOne: 'Konto', accountTitle: 'Konto Claude', accountHint: 'Na którym koncie Claude pracuje', usedUp: 'Limit wyczerpany', noAccount: 'Ta rozmowa nie ma konta do wyboru.',
   accountRestart: (name: string) => `Sesja uruchomi się od nowa na koncie „${name}”. Rozmowa zostaje.`, accountSwitch: 'Przełącz', accountSwitching: 'Przełączam…', accountChanged: (name: string) => `Konto: ${name}.`,
   account: 'Konto główne', noReading: 'brak odczytu', apiNoLimit: 'Dostawca nie podaje limitu dla klucza API.', asOf: (when: string) => `Stan z ${when}.`, claudeGpt: 'Claude i GPT',
@@ -308,7 +310,9 @@ const en: Words = {
   noBotsTitle: 'You have no bots yet', noBots: 'A bot works on its own: at a set time or when you call it.', botRunning: 'Working', botFailed: 'Failed', botSkipped: 'Run skipped', botNever: 'Has not run yet',
   runNow: 'Run now', botStarted: 'The bot is starting',
 
-  hours5: '5 hours', week: 'Week', resets: (when) => `resets ${when}`, resetsIn: (when) => `resets in ${when}`, noUsage: 'No usage data yet. It appears once an agent has worked.',
+  hours5: '5 hours', week: 'Week', resets: (when) => `resets ${when}`, resetsIn: (when) => `resets in ${when}`,
+  resetAt: (when, left) => `resets ${when} · in ${left}`, resetUnknown: 'Reset time unknown', windowEnded: 'Window ended · no new reading',
+  noUsage: 'No usage data yet. It appears once an agent has worked.',
   accountOne: 'Account', accountTitle: 'Claude account', accountHint: 'Which Claude account it works on', usedUp: 'Limit used up', noAccount: 'This conversation has no account to choose.',
   accountRestart: (name) => `The session starts again on the account “${name}”. The conversation stays.`, accountSwitch: 'Switch', accountSwitching: 'Switching…', accountChanged: (name) => `Account: ${name}.`,
   account: 'Main account', noReading: 'No reading', apiNoLimit: 'The provider gives no limit for an API key.', asOf: (when) => `As of ${when}.`, claudeGpt: 'Claude and GPT',

@@ -569,6 +569,7 @@ const FALLBACK_ACCOUNTS: Account[] = [
   { id: "claude-2", agent: "claude", name: "Claude #2", dir: "~/Library/Application Support/desk/accounts/claude-2", builtin: false, isDefault: false },
   { id: "codex-default", agent: "codex", name: "Codex", dir: "~/.codex", builtin: true, isDefault: true },
   { id: "gemini-default", agent: "gemini", name: "Gemini", dir: "~/.gemini", builtin: true, isDefault: true },
+  { id: "agy-default", agent: "agy" as Account["agent"], name: "Antigravity (agy)", dir: "~/.antigravity", builtin: true, isDefault: true },
 ];
 
 const fixtureBot = (id: string, name: string, project: string, agent: string, trigger: Bot["triggers"][number], over: Partial<Bot> = {}): Bot => ({
@@ -1929,8 +1930,13 @@ export const api = {
       return [
         { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }, { label: "7d", usedPercent: 72, resetsAt: reset + 259200, group: "Fable" }] },
         { accountId: "claude-2", agent: "claude", windows: [{ label: "5h", usedPercent: 12, resetsAt: reset + 11880 }, { label: "7d", usedPercent: 7, resetsAt: reset + 259200 }] },
-        { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 31, resetsAt: reset + 8100 }] },
-        { accountId: "gemini-default", agent: "gemini", windows: [] },
+        { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 31, resetsAt: reset + 8100 }, { label: "7d", usedPercent: 14, resetsAt: reset + 432000 }] },
+        { accountId: "agy-default", agent: "agy", windows: [
+          { label: "7d", usedPercent: 55, resetsAt: reset + 345600, group: "Gemini" },
+          { label: "5h", usedPercent: 9, resetsAt: reset + 14400, group: "Gemini" },
+          { label: "7d", usedPercent: 0, resetsAt: 0, group: "Claude and GPT" },
+          { label: "5h", usedPercent: 0, resetsAt: 0, group: "Claude and GPT" },
+        ] },
       ];
     }
     return invoke<AccountUsage[]>("accounts_usage", fresh ? { agents, fresh } : { agents });

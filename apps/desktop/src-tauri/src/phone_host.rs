@@ -736,11 +736,13 @@ fn usage(app: &AppHandle) -> Value {
 }
 
 /// The accounts and readings of the screen "Accounts and limits", also of an account without a reading.
+/// Gemini CLI gives no limit outside a conversation, so its empty card is omitted while Antigravity stays.
 fn usage_in(support: &Path, home: &Path, state_dir: &Path) -> Value {
-    let agents: Vec<String> = accounts::AGENTS.map(String::from).into();
+    let agents: Vec<String> = accounts::AGENTS.into_iter().filter(|a| *a != "gemini").map(String::from).collect();
     let mut reports = accounts::report(support, home, state_dir, &agents);
     let rows: Vec<Value> = accounts::list(support, home)
         .into_iter()
+        .filter(|a| !(a.agent == "gemini" && a.api_provider.is_none()))
         .map(|a| {
             let read = reports.iter().position(|r| r.usage.account_id == a.id && r.usage.agent == a.agent).map(|i| reports.swap_remove(i));
             let all = read.as_ref().map_or(&[][..], |r| &r.usage.windows);
@@ -790,7 +792,13 @@ mod tests {
             .collect::<Vec<_>>();
 
         let ids: Vec<&str> = got["accounts"].as_array().unwrap().iter().map(|r| r["account"].as_str().unwrap()).collect();
-        assert_eq!(ids, accounts::list(&support, &home).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), "the accounts and the order of the screen");
+        let expected_ids: Vec<String> = accounts::list(&support, &home)
+            .into_iter()
+            .filter(|a| !(a.agent == "gemini" && a.api_provider.is_none()))
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, expected_ids.iter().map(String::as_str).collect::<Vec<_>>(), "the accounts and the order of the screen without Gemini CLI");
+        assert!(!ids.contains(&"gemini-default"));
 
         let claude = row("claude-default");
         assert_eq!(windows(&claude, "all"), ["- 5h 3", "- 7d 54", "Fable 7d 95"]);
