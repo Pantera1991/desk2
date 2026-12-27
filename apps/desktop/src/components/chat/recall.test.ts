@@ -125,6 +125,20 @@ describe("the arrow up with messages that wait", () => {
     expect(c.draft()).toBe("q2");
   });
 
+  it("changed with the pencil puts the cursor in the field, at its end", async () => {
+    const c = composer([], [waiting("popraw koszyk")]);
+    const field = document.body.appendChild(document.createElement("textarea"));
+    (c.logic as unknown as { field: HTMLTextAreaElement }).field = field;
+    c.type("już napisane");
+    (c.vals() as unknown as { queueBar: { props: { onEdit: (m: QueuedMessage) => void } } }).queueBar.props.onEdit(waiting("popraw koszyk"));
+    field.value = c.draft();
+    expect(field.value).toBe("popraw koszyk\njuż napisane");
+    expect(document.activeElement).toBe(field);
+    field.setSelectionRange(0, 0);
+    await vi.waitFor(() => expect([field.selectionStart, field.selectionEnd]).toEqual([13, 13]));
+    field.remove();
+  });
+
   it("does not take one the agent has just read", async () => {
     const c = composer(["wysłana"], [waiting("q1", { state: "sent" })]);
     c.queue.release.mockResolvedValue(false);

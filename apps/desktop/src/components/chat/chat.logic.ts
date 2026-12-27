@@ -820,6 +820,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       drafts: { ...s.drafts, [this.id]: [m.text, own].filter(Boolean).join("\n") },
       attachments: { ...s.attachments, [this.id]: [...m.attachments, ...this.atts()] },
     }));
+    this.field?.focus();
+    // At its end, before what was written there already.
+    requestAnimationFrame(() => {
+      if (this.field?.value.startsWith(m.text)) this.field.setSelectionRange(m.text.length, m.text.length);
+    });
   }
 
   /**
