@@ -10,6 +10,7 @@ import {
   frontThemeLabel,
   type FrontLang,
 } from "./frontText";
+import { useFrontShot, type FrontShotLoadFn } from "./frontShots";
 
 export interface FrontProblemDetailProps {
   problem: FrontProblem;
@@ -18,7 +19,10 @@ export interface FrontProblemDetailProps {
   views: Record<string, FrontView>;
   states: Record<string, FrontState>;
   /** Resolves an image URL strictly by shot.name / before.name. */
-  getShotImage: (shotName: string) => string;
+  getShotImage?: (shotName: string) => string;
+  /** Async full-size shot loader backed by `api.frontShot`. */
+  loadShotImage?: FrontShotLoadFn;
+  shotCacheScope?: string;
   showDataMode?: boolean;
   aiDisabled?: boolean;
   busyFix?: boolean;
@@ -97,6 +101,8 @@ export function FrontProblemDetail({
   views,
   states,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   showDataMode = false,
   aiDisabled = false,
   busyFix = false,
@@ -138,6 +144,18 @@ export function FrontProblemDetail({
   const beforeShot = activeView?.before;
   const showCompare = Boolean(beforeShot && shot && (isFixed || activeView?.changed));
   const displayShot = showCompare ? beforeShot! : shot;
+  const loadedShot = useFrontShot(shot?.name, {
+    thumb: false,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
+  const loadedBefore = useFrontShot(showCompare ? beforeShot?.name : undefined, {
+    thumb: false,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
   const rects = activePlace?.rects ?? [];
   const firstRectY = rects[0]?.y ?? null;
 
@@ -279,12 +297,18 @@ export function FrontProblemDetail({
                   style={{ aspectRatio: `${beforeShot.width} / ${beforeShot.height}`, maxWidth: beforeShot.width }}
                 >
                   <div className="fr-shot-layer is-before">
-                    <img
-                      className="fr-shot-img"
-                      src={getShotImage(beforeShot.name)}
-                      alt={`${tr("Przed")}: ${title}`}
-                      data-shot-name={beforeShot.name}
-                    />
+                    {loadedBefore.status === "loading" ? (
+                      <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                    ) : loadedBefore.status === "error" || !loadedBefore.src ? (
+                      <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                    ) : (
+                      <img
+                        className="fr-shot-img"
+                        src={loadedBefore.src}
+                        alt={`${tr("Przed")}: ${title}`}
+                        data-shot-name={beforeShot.name}
+                      />
+                    )}
                     {rects.map((r, i) => (
                       <div
                         key={i}
@@ -296,12 +320,18 @@ export function FrontProblemDetail({
                   </div>
 
                   <div className="fr-shot-layer is-after">
-                    <img
-                      className="fr-shot-img"
-                      src={getShotImage(shot.name)}
-                      alt={`${tr("Po poprawce")}: ${title}`}
-                      data-shot-name={shot.name}
-                    />
+                    {loadedShot.status === "loading" ? (
+                      <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                    ) : loadedShot.status === "error" || !loadedShot.src ? (
+                      <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                    ) : (
+                      <img
+                        className="fr-shot-img"
+                        src={loadedShot.src}
+                        alt={`${tr("Po poprawce")}: ${title}`}
+                        data-shot-name={shot.name}
+                      />
+                    )}
                   </div>
 
                   <div className="fr-ba-line" aria-hidden="true">
@@ -327,12 +357,18 @@ export function FrontProblemDetail({
                 className="fr-shot-canvas"
                 style={{ aspectRatio: `${shot.width} / ${shot.height}`, maxWidth: shot.width }}
               >
-                <img
-                  className="fr-shot-img"
-                  src={getShotImage(shot.name)}
-                  alt={title}
-                  data-shot-name={shot.name}
-                />
+                {loadedShot.status === "loading" ? (
+                  <div className="fr-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+                ) : loadedShot.status === "error" || !loadedShot.src ? (
+                  <div className="fr-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+                ) : (
+                  <img
+                    className="fr-shot-img"
+                    src={loadedShot.src}
+                    alt={title}
+                    data-shot-name={shot.name}
+                  />
+                )}
                 {!isFixed &&
                   rects.map((r, i) => (
                     <div

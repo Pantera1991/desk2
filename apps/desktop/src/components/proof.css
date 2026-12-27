@@ -380,3 +380,20 @@
   font-size: 11px;
   color: var(--accent);
 }
+
+.dw-shot-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100px;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-muted);
+  background: var(--elevated-2);
+}
+
+.dw-shot-placeholder.is-error {
+  color: var(--rose);
+}

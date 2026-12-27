@@ -19,6 +19,7 @@ import {
   frontWord,
   type FrontLang,
 } from "./frontText";
+import { useFrontShot } from "./frontShots";
 
 export type FrontProofSection = "passed" | "failed" | "active" | "aborted" | "notRun";
 
@@ -64,7 +65,9 @@ export function buildFrontProofModel(
   if (!state && !queue?.queued) return null;
 
   if (queue?.queued) {
-    const why = queue.reason || tr("czeka w kolejce…");
+    const why =
+      (typeof queue.reason === "string" ? queue.reason : frontText(queue.reason, lang)) ||
+      tr("czeka w kolejce…");
     return {
       section: "active",
       title: tr("Wygląd: czeka w kolejce"),
@@ -216,17 +219,45 @@ export function buildFrontProofModel(
 
 export function FrontProofBeforeAfter({
   cwd,
+  dir = "",
+  runKey = "",
   pair,
   tr,
 }: {
   cwd: string;
+  dir?: string;
+  runKey?: string;
   pair: { view: FrontView; before: FrontShot; after: FrontShot };
   tr: (s: string) => string;
 }) {
-  const [zoom, setZoom] = useState<{ label: string; src: string } | null>(null);
+  const [zoom, setZoom] = useState<{ label: string; shotName: string } | null>(null);
   const src = getFrontDataSource();
-  const beforeUrl = src.getShotUrl(cwd, pair.before.name);
-  const afterUrl = src.getShotUrl(cwd, pair.after.name);
+  const cacheScope = `${cwd}\0${dir}\0${runKey}`;
+  const syncGetter = src.getShotUrl
+    ? (name: string) => src.getShotUrl!(cwd, name, { thumb: true, dir }) ?? ""
+    : undefined;
+  const asyncLoader = src.loadShotUrl
+    ? (name: string, opts: { thumb: boolean }) => src.loadShotUrl!(cwd, name, { thumb: opts.thumb, dir })
+    : undefined;
+
+  const beforeThumb = useFrontShot(pair.before.name, {
+    thumb: true,
+    cacheScope,
+    getShotImage: syncGetter,
+    loadShotImage: asyncLoader,
+  });
+  const afterThumb = useFrontShot(pair.after.name, {
+    thumb: true,
+    cacheScope,
+    getShotImage: syncGetter,
+    loadShotImage: asyncLoader,
+  });
+  const zoomFull = useFrontShot(zoom?.shotName, {
+    thumb: false,
+    cacheScope,
+    getShotImage: src.getShotUrl ? (name: string) => src.getShotUrl!(cwd, name, { thumb: false, dir }) ?? "" : undefined,
+    loadShotImage: asyncLoader,
+  });
 
   return (
     <>
@@ -236,9 +267,15 @@ export function FrontProofBeforeAfter({
             type="button"
             className="dw-shot-btn"
             aria-label={tr("Powiększ podgląd przed zmianą")}
-            onClick={() => setZoom({ label: tr("Przed"), src: beforeUrl })}
+            onClick={() => setZoom({ label: tr("Przed"), shotName: pair.before.name })}
           >
-            <img src={beforeUrl} alt={tr("Przed")} data-shot-name={pair.before.name} />
+            {beforeThumb.status === "loading" ? (
+              <span className="dw-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</span>
+            ) : beforeThumb.status === "error" || !beforeThumb.src ? (
+              <span className="dw-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</span>
+            ) : (
+              <img src={beforeThumb.src} alt={tr("Przed")} data-shot-name={pair.before.name} />
+            )}
           </button>
           <figcaption>{tr("Przed (kliknij, aby powiększyć)")}</figcaption>
         </figure>
@@ -247,9 +284,15 @@ export function FrontProofBeforeAfter({
             type="button"
             className="dw-shot-btn"
             aria-label={tr("Powiększ podgląd po zmianie")}
-            onClick={() => setZoom({ label: tr("Po"), src: afterUrl })}
+            onClick={() => setZoom({ label: tr("Po"), shotName: pair.after.name })}
           >
-            <img src={afterUrl} alt={tr("Po")} data-shot-name={pair.after.name} />
+            {afterThumb.status === "loading" ? (
+              <span className="dw-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</span>
+            ) : afterThumb.status === "error" || !afterThumb.src ? (
+              <span className="dw-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</span>
+            ) : (
+              <img src={afterThumb.src} alt={tr("Po")} data-shot-name={pair.after.name} />
+            )}
           </button>
           <figcaption>{tr("Po (kliknij, aby powiększyć)")}</figcaption>
         </figure>
@@ -275,7 +318,13 @@ export function FrontProofBeforeAfter({
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
-            <img className="dw-zoom-img" src={zoom.src} alt={zoom.label} />
+            {zoomFull.status === "loading" ? (
+              <div className="dw-shot-placeholder" role="status">{tr("Wczytuję zdjęcie…")}</div>
+            ) : zoomFull.status === "error" || !zoomFull.src ? (
+              <div className="dw-shot-placeholder is-error" role="alert">{tr("Nie udało się wczytać zdjęcia tego widoku.")}</div>
+            ) : (
+              <img className="dw-zoom-img" src={zoomFull.src} alt={zoom.label} />
+            )}
           </div>
         </div>
       )}

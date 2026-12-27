@@ -53,6 +53,7 @@ import {
 import { FrontProblemDetail } from "./FrontProblemDetail";
 import { FrontViewDetail } from "./FrontViewDetail";
 import { FrontWall } from "./FrontWall";
+import type { FrontShotLoadFn } from "./frontShots";
 import "./front.css";
 
 export interface FrontActions {
@@ -70,8 +71,12 @@ export interface FrontActions {
 
 export interface FrontScreensViewProps {
   state: FrontStoreState;
-  /** Resolves an image URL strictly by shot.name / before.name (never view.id). */
-  getShotImage: (shotName: string) => string;
+  /** Resolves an image URL strictly by shot.name / before.name (sync fast-path for demo/preview). */
+  getShotImage?: (shotName: string) => string;
+  /** Async shot loader backed by `api.frontShot` (thumb on wall, full in details). */
+  loadShotImage?: FrontShotLoadFn;
+  /** Cache scope key so a new run with the same shot name never reuses an old cached image. */
+  shotCacheScope?: string;
   /** Called when a tile leaves the virtualized window so object URLs can be released. */
   onReleaseShotImage?: (shotName: string) => void;
   actions?: FrontActions;
@@ -119,6 +124,8 @@ function problemStatusBadge(
 export function FrontScreensView({
   state,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   onReleaseShotImage,
   actions = {},
   aiLimit,
@@ -287,6 +294,10 @@ export function FrontScreensView({
     setInspectingViewId(null);
     if (returnTo) setReturnFocusViewId(returnTo);
   };
+
+  const effectiveShotCacheScope =
+    shotCacheScope ??
+    `${state.project.root}\0${state.project.dir}\0${run?.id ?? ""}\0${run?.startedAt ?? 0}`;
 
   const heroActionError = actionErrors.fixAll ?? actionErrors.stop ?? actionErrors.start ?? null;
 
@@ -518,6 +529,8 @@ export function FrontScreensView({
           views={state.views}
           states={state.states}
           getShotImage={getShotImage}
+          loadShotImage={loadShotImage}
+          shotCacheScope={effectiveShotCacheScope}
           showDataMode={showDataMode}
           aiDisabled={aiExhausted}
           busyFix={Boolean(busyActions[`fix:${selectedProblem.id}`])}
@@ -540,6 +553,8 @@ export function FrontScreensView({
           view={inspectedView}
           state={state.states[inspectedView.state]}
           getShotImage={getShotImage}
+          loadShotImage={loadShotImage}
+          shotCacheScope={effectiveShotCacheScope}
           showDataMode={showDataMode}
           onBack={handleBackToWall}
           tr={tr}
@@ -737,6 +752,8 @@ export function FrontScreensView({
               returnFocusViewId={returnFocusViewId}
               onReturnFocusHandled={handleReturnFocusHandled}
               getShotImage={getShotImage}
+              loadShotImage={loadShotImage}
+              shotCacheScope={effectiveShotCacheScope}
               onReleaseShotImage={onReleaseShotImage}
               onSelectView={handleSelectView}
               tr={tr}

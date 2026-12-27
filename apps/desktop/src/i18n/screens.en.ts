@@ -2105,4 +2105,6 @@ export const screensEn: Record<string, string> = {
   "Przed (kliknij, aby powiększyć)": "Before (click to enlarge)",
   "Po (kliknij, aby powiększyć)": "After (click to enlarge)",
   "Desk sprawdził wygląd przed „gotowe” · poprawione: {n}": "Desk checked appearance before “done” · fixed: {n}",
+  "Wczytuję zdjęcie…": "Loading screenshot…",
+  "Nie udało się wczytać zdjęcia tego widoku.": "Could not load the screenshot for this view.",
 };

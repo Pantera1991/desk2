@@ -742,16 +742,20 @@ export function SessionsView() {
       />
       {/* React events of a portal go to its React parent, not to the screen it is drawn in: the shortcuts pass through here. */}
       <div style={{ display: "contents" }} onKeyDown={(e) => keysRef.current?.(e)}>
-        {Object.entries(frontHosts).map(([projPath, host]) =>
-          createPortal(
+        {Object.entries(frontHosts).map(([projPath, host]) => {
+          const projSess =
+            sessions.find((s) => s.path === projPath && s.slug === activeSlug) ??
+            sessions.find((s) => s.path === projPath);
+          return createPortal(
             <FrontConnectedView
               projectPath={projPath}
               initialProblemId={frontProblemByProj[projPath] ?? null}
+              onSwitchAccount={projSess ? () => setAccountSwitchSlug(projSess.slug) : undefined}
             />,
             host,
             `front-${projPath}`,
-          ),
-        )}
+          );
+        })}
         {Object.entries(chatHosts).map(([slug, host]) =>
           store.get(tileChatId(slug))
             ? createPortal(

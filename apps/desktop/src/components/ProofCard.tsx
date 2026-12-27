@@ -464,7 +464,13 @@ export function ProofCard({
       )}
 
       {frontModel?.pair && (
-        <FrontProofBeforeAfter cwd={cwd} pair={frontModel.pair} tr={tr} />
+        <FrontProofBeforeAfter
+          cwd={cwd}
+          dir={frontEntry.dir}
+          runKey={`${frontEntry.state?.run?.id ?? ""}:${frontEntry.state?.run?.startedAt ?? 0}:${frontEntry.seq}`}
+          pair={frontModel.pair}
+          tr={tr}
+        />
       )}
 
       {!view.needsConfirmation && !hasScriptChanges && view.overall === "notRun" && !hasAnyList && (

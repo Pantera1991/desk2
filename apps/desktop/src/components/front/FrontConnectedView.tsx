@@ -7,6 +7,8 @@ export interface FrontConnectedViewProps {
   projectPath: string;
   aiLimit?: FrontAiLimitInfo;
   initialProblemId?: string | null;
+  /** Opens Desk's real account-switcher dialog for a session in this project; omit to hide the button. */
+  onSwitchAccount?: () => void | Promise<void>;
 }
 
 /**
@@ -18,20 +20,32 @@ export function FrontConnectedView({
   projectPath,
   aiLimit,
   initialProblemId = null,
+  onSwitchAccount,
 }: FrontConnectedViewProps) {
   const entry = useFrontProject(projectPath);
+  const dir = entry.dir || null;
   const blobUrlsRef = useRef<Map<string, string>>(new Map());
 
-  const getShotImage = useCallback(
-    (shotName: string) => {
-      const url = getFrontDataSource().getShotUrl(projectPath, shotName);
+  const src = getFrontDataSource();
+  const hasSyncShot = typeof src.getShotUrl === "function";
+  const hasAsyncShot = typeof src.loadShotUrl === "function";
+
+  const getShotImage = useMemo(() => {
+    if (!hasSyncShot) return undefined;
+    return (shotName: string) => {
+      const url = getFrontDataSource().getShotUrl?.(projectPath, shotName, { dir }) ?? "";
       if (url.startsWith("blob:")) {
         blobUrlsRef.current.set(shotName, url);
       }
       return url;
-    },
-    [projectPath],
-  );
+    };
+  }, [hasSyncShot, projectPath, dir]);
+
+  const loadShotImage = useMemo(() => {
+    if (!hasAsyncShot) return undefined;
+    return (shotName: string, opts: { thumb: boolean }) =>
+      getFrontDataSource().loadShotUrl!(projectPath, shotName, { thumb: opts.thumb, dir });
+  }, [hasAsyncShot, projectPath, dir]);
 
   const onReleaseShotImage = useCallback((shotName: string) => {
     const url = blobUrlsRef.current.get(shotName);
@@ -42,18 +56,19 @@ export function FrontConnectedView({
   }, []);
 
   const actions = useMemo(() => {
-    const src = () => getFrontDataSource();
+    const getSrc = () => getFrontDataSource();
+    const switchFn = onSwitchAccount ?? (getSrc().switchAccount ? () => getSrc().switchAccount!(projectPath) : undefined);
     return {
-      onAllowAndStart: () => src().allowAndStart(projectPath),
-      onStartCheck: () => src().startCheck(projectPath),
-      onStopCheck: () => src().stopCheck(projectPath),
-      onFixProblem: (problemId: string) => src().fixProblem(projectPath, problemId),
-      onFixAll: (problemIds: string[]) => src().fixAll(projectPath, problemIds),
+      onAllowAndStart: () => getSrc().allowAndStart(projectPath, dir),
+      onStartCheck: () => getSrc().startCheck(projectPath, "all", dir),
+      onStopCheck: () => getSrc().stopCheck(projectPath, dir),
+      onFixProblem: (problemId: string) => getSrc().fixProblem(projectPath, problemId, dir),
+      onFixAll: (problemIds: string[]) => getSrc().fixAll(projectPath, problemIds, dir),
       onKeepProblem: async (problemId: string) => {
         const store = getFrontStore(projectPath);
         store.setKeptOptimistic(problemId, true);
         try {
-          await src().keepProblem(projectPath, problemId);
+          await getSrc().keepProblem(projectPath, problemId, dir);
         } catch (err) {
           store.setKeptOptimistic(problemId, false);
           throw err;
@@ -63,26 +78,30 @@ export function FrontConnectedView({
         const store = getFrontStore(projectPath);
         store.setKeptOptimistic(problemId, false);
         try {
-          await src().undoKeep(projectPath, problemId);
+          await getSrc().undoKeep(projectPath, problemId, dir);
         } catch (err) {
           store.setKeptOptimistic(problemId, true);
           throw err;
         }
       },
-      onAskAgentStart: () => src().askAgentStart(projectPath),
-      onPrepareSampleData: () => src().prepareSampleData(projectPath),
-      onSwitchAccount: () => src().switchAccount(projectPath),
+      onAskAgentStart: () => getSrc().askAgentStart(projectPath, dir),
+      onPrepareSampleData: () => getSrc().prepareSampleData(projectPath, dir),
+      ...(switchFn ? { onSwitchAccount: switchFn } : {}),
     };
-  }, [projectPath]);
+  }, [projectPath, dir, onSwitchAccount]);
 
   if (entry.status !== "ready" || !entry.state) {
     return null;
   }
 
+  const shotCacheScope = `${projectPath}\0${entry.dir}\0${entry.state.run?.id ?? ""}\0${entry.state.run?.startedAt ?? 0}`;
+
   return (
     <FrontScreensView
       state={entry.state}
       getShotImage={getShotImage}
+      loadShotImage={loadShotImage}
+      shotCacheScope={shotCacheScope}
       onReleaseShotImage={onReleaseShotImage}
       actions={actions}
       aiLimit={aiLimit}

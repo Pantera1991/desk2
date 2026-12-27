@@ -8,6 +8,7 @@ import {
   frontThemeLabel,
   type FrontLang,
 } from "./frontText";
+import { useFrontShot, type FrontShotLoadFn } from "./frontShots";
 
 export interface FrontWallProps {
   views: FrontView[];
@@ -18,7 +19,11 @@ export interface FrontWallProps {
   returnFocusViewId?: string | null;
   onReturnFocusHandled?: () => void;
   /** Resolves an image URL strictly by shot.name (never view.id) so new shots never show stale cache. */
-  getShotImage: (shotName: string) => string;
+  getShotImage?: (shotName: string) => string;
+  /** Async shot loader backed by `api.frontShot` (wall always requests `thumb: true`). */
+  loadShotImage?: FrontShotLoadFn;
+  /** Cache scope (project + dir + run id) so a new run never reuses stale cached images. */
+  shotCacheScope?: string;
   /** Called when a tile's image leaves the visible window so blob/object URLs can be released. */
   onReleaseShotImage?: (shotName: string) => void;
   onSelectView: (view: FrontView) => void;
@@ -36,20 +41,30 @@ const ROW_STEP = TILE_H + TILE_GAP;
 const OVERSCAN_ROWS = 2;
 
 /**
- * Tile image that loads only while mounted in the virtualized viewport and releases its decoded
- * bitmap + notifies the cache on unmount so scrolling 3,000 views does not grow memory.
+ * Tile image that loads lazily (thumbnail via `api.frontShot`) only while mounted in the
+ * virtualized viewport, shows a calm placeholder while loading, a clean error state on failure,
+ * and releases its decoded bitmap on unmount.
  */
 function FrontTileImage({
   shotName,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   onReleaseShotImage,
 }: {
   shotName: string;
-  getShotImage: (name: string) => string;
+  getShotImage?: (name: string) => string;
+  loadShotImage?: FrontShotLoadFn;
+  shotCacheScope?: string;
   onReleaseShotImage?: (name: string) => void;
 }) {
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const src = useMemo(() => getShotImage(shotName), [getShotImage, shotName]);
+  const shot = useFrontShot(shotName, {
+    thumb: true,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
 
   useEffect(() => {
     const img = imgRef.current;
@@ -61,11 +76,18 @@ function FrontTileImage({
     };
   }, [shotName, onReleaseShotImage]);
 
+  if (shot.status === "loading") {
+    return <span className="fr-tile-slot is-loading" aria-hidden="true" />;
+  }
+  if (shot.status === "error" || !shot.src) {
+    return <span className="fr-tile-slot is-error" aria-hidden="true" />;
+  }
+
   return (
     <img
       ref={imgRef}
       className="fr-tile-img"
-      src={src}
+      src={shot.src}
       alt=""
       loading="lazy"
       decoding="async"
@@ -87,6 +109,8 @@ export function FrontWall({
   returnFocusViewId = null,
   onReturnFocusHandled,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   onReleaseShotImage,
   onSelectView,
   tr,
@@ -318,6 +342,8 @@ export function FrontWall({
                   <FrontTileImage
                     shotName={view.shot.name}
                     getShotImage={getShotImage}
+                    loadShotImage={loadShotImage}
+                    shotCacheScope={shotCacheScope}
                     onReleaseShotImage={onReleaseShotImage}
                   />
                 ) : (

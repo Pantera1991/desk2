@@ -9,47 +9,61 @@ import {
   type FrontProblem,
   type FrontSnapshot,
   type FrontStoreState,
+  type FrontText,
 } from "@desk2/protocol";
-import { api, type FrontMeta } from "./api";
+import { api, type FrontEventBatch, type FrontMeta, type FrontStateEnvelope } from "./api";
 
 export interface FrontQueueInfo {
   queued: boolean;
-  reason: string;
+  reason: FrontText | string;
+}
+
+export interface FrontEventUpdate {
+  seq?: number;
+  root?: string;
+  dir?: string;
+  events: readonly FrontEvent[];
+  meta?: FrontMeta;
 }
 
 /**
  * Narrow data source interface for Front ("Ekrany").
- * Wired to `api.ts` once the Rust core commits land; tests and demos inject their own source.
+ * Wired directly to Tauri commands & `front://event` in `api.ts`; tests inject their own source.
  */
 export interface FrontDataSource {
-  /** Returns the project's FrontSnapshot if it has a recognized web front, or null otherwise. */
-  snapshot(projectPath: string): Promise<FrontSnapshot | null>;
+  /** Returns the project's FrontStateEnvelope (with seq + snapshot + meta) or null if no front. */
+  snapshot(projectPath: string, dir?: string | null): Promise<FrontStateEnvelope | FrontSnapshot | null>;
   /** Subscribes to ordered FrontEvent batches for a project. Returns an unsubscribe callback. */
-  subscribe(projectPath: string, onEvents: (events: readonly FrontEvent[]) => void): () => void;
-  /** Resolves an image URL strictly by shot.name (never view.id). */
-  getShotUrl(projectPath: string, shotName: string, opts?: { thumb?: boolean }): string;
-  /** Optional async image loader (for lazy loading + object URL release on eviction). */
-  loadShotUrl?(projectPath: string, shotName: string, opts?: { thumb?: boolean }): Promise<string>;
+  subscribe(
+    projectPath: string,
+    onUpdate: (update: FrontEventUpdate | readonly FrontEvent[]) => void,
+    getResolvedTarget?: () => { root: string | null; dir: string | null },
+  ): () => void;
+  /** Synchronous shot URL resolver (used by demo/preview; returns null when async loading is needed). */
+  getShotUrl?(projectPath: string, shotName: string, opts?: { thumb?: boolean; dir?: string | null }): string | null;
+  /** Async shot loader backed by `api.frontShot` (returns a `data:image/...` URL). */
+  loadShotUrl?(projectPath: string, shotName: string, opts?: { thumb?: boolean; dir?: string | null }): Promise<string>;
   /** Commands. Throw an Error with a user-readable message on failure. */
-  allowAndStart(projectPath: string): Promise<void>;
-  startCheck(projectPath: string, scope?: "map" | "all" | "changed"): Promise<void>;
-  stopCheck(projectPath: string): Promise<void>;
-  fixProblem(projectPath: string, problemId: string): Promise<void>;
-  fixAll(projectPath: string, problemIds: string[]): Promise<void>;
-  keepProblem(projectPath: string, problemId: string): Promise<void>;
-  undoKeep(projectPath: string, problemId: string): Promise<void>;
-  askAgentStart(projectPath: string): Promise<void>;
-  prepareSampleData(projectPath: string): Promise<void>;
-  switchAccount(projectPath: string): Promise<void>;
-  /** Optional queue status for the "Gotowe" card (honest queued state + why). */
+  allowAndStart(projectPath: string, dir?: string | null): Promise<void>;
+  startCheck(projectPath: string, scope?: "map" | "all" | "changed", dir?: string | null): Promise<void>;
+  stopCheck(projectPath: string, dir?: string | null): Promise<void>;
+  fixProblem(projectPath: string, problemId: string, dir?: string | null): Promise<void>;
+  fixAll(projectPath: string, problemIds: string[], dir?: string | null): Promise<void>;
+  keepProblem(projectPath: string, problemId: string, dir?: string | null): Promise<void>;
+  undoKeep(projectPath: string, problemId: string, dir?: string | null): Promise<void>;
+  askAgentStart(projectPath: string, dir?: string | null): Promise<void>;
+  prepareSampleData(projectPath: string, dir?: string | null): Promise<void>;
+  switchAccount?(projectPath: string): Promise<void>;
+  /** Optional metadata helpers for test sources that return raw FrontSnapshot instead of envelope. */
   getQueueInfo?(projectPath: string): FrontQueueInfo | null;
-  /** Optional list of problems fixed automatically before "Gotowe". */
   getAutoFixedBeforeDone?(projectPath: string): FrontProblem[];
 }
 
 export interface FrontProjectEntry {
   status: "idle" | "loading" | "none" | "ready";
   state: FrontStoreState | null;
+  seq: number;
+  dir: string;
   queue: FrontQueueInfo | null;
   autoFixed: FrontProblem[];
 }
@@ -66,6 +80,8 @@ export interface FrontHeaderSummary {
 const EMPTY_ENTRY: FrontProjectEntry = {
   status: "idle",
   state: null,
+  seq: 0,
+  dir: "",
   queue: null,
   autoFixed: [],
 };
@@ -78,6 +94,50 @@ const EMPTY_SUMMARY: FrontHeaderSummary = {
   isClean: false,
   hasFailed: false,
 };
+
+const MAX_BUFFERED_BATCHES = 256;
+
+export function normalizeFrontPath(p: string): string {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  // macOS canonical_path resolves /var -> /private/var, /tmp -> /private/tmp, /etc -> /private/etc
+  return trimmed.replace(/^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/, "");
+}
+
+export function matchesFrontBatch(
+  batch: Pick<FrontEventBatch, "root" | "dir">,
+  projectPath: string,
+  resolvedRoot: string | null,
+  resolvedDir: string | null,
+): boolean {
+  const bRoot = normalizeFrontPath(batch.root);
+  const pathMatch =
+    bRoot === normalizeFrontPath(projectPath) ||
+    (resolvedRoot !== null && bRoot === normalizeFrontPath(resolvedRoot));
+  if (!pathMatch) return false;
+  if (resolvedDir !== null && batch.dir !== resolvedDir) return false;
+  return true;
+}
+
+function isEnvelope(val: FrontStateEnvelope | FrontSnapshot): val is FrontStateEnvelope {
+  return "snapshot" in val && "seq" in val && "meta" in val;
+}
+
+function queueFromMeta(meta: FrontMeta | undefined): FrontQueueInfo | null {
+  if (!meta?.waitingReason) return null;
+  return { queued: true, reason: meta.waitingReason };
+}
+
+function autoFixedFromMeta(meta: FrontMeta | undefined): FrontProblem[] {
+  const fixed = meta?.lastAutoFix?.fixed ?? [];
+  return fixed.map((rec) => ({
+    id: rec.problemId,
+    kind: rec.kind,
+    severity: "medium",
+    title: rec.title,
+    places: [],
+    status: "fixed",
+  }));
+}
 
 function computeSummary(entry: FrontProjectEntry): FrontHeaderSummary {
   const s = entry.state;
@@ -106,26 +166,25 @@ function sameSummary(a: FrontHeaderSummary, b: FrontHeaderSummary): boolean {
  * Outside Tauri (or for projects without a recognized front), `frontState` returns `null`,
  * so Sessions renders completely unchanged.
  */
-const metaByProject = new Map<string, FrontMeta>();
-
 const API_FRONT_SOURCE: FrontDataSource = {
-  async snapshot(projectPath) {
-    const env = await api.frontState(projectPath);
-    if (!env) {
-      metaByProject.delete(projectPath);
-      return null;
-    }
-    metaByProject.set(projectPath, env.meta);
-    return env.snapshot;
+  async snapshot(projectPath, dir = null) {
+    return api.frontState(projectPath, dir);
   },
-  subscribe(projectPath, onEvents) {
+  subscribe(projectPath, onUpdate, getResolvedTarget) {
     let alive = true;
     let off: (() => void) | null = null;
     void api
       .onFrontEvent((batch) => {
-        if (!alive || batch.root !== projectPath) return;
-        if (batch.meta) metaByProject.set(projectPath, batch.meta);
-        if (batch.events.length > 0) onEvents(batch.events);
+        if (!alive) return;
+        const target = getResolvedTarget?.() ?? { root: null, dir: null };
+        if (!matchesFrontBatch(batch, projectPath, target.root, target.dir)) return;
+        onUpdate({
+          seq: batch.seq,
+          root: batch.root,
+          dir: batch.dir,
+          events: batch.events,
+          meta: batch.meta,
+        });
       })
       .then((unsub) => {
         if (alive) off = unsub;
@@ -137,77 +196,41 @@ const API_FRONT_SOURCE: FrontDataSource = {
       off?.();
     };
   },
-  getShotUrl(_projectPath, shotName) {
-    return shotName;
-  },
   async loadShotUrl(projectPath, shotName, opts) {
-    const url = await api.frontShot(projectPath, shotName, Boolean(opts?.thumb));
-    return url ?? "";
+    const url = await api.frontShot(projectPath, shotName, Boolean(opts?.thumb), opts?.dir ?? null);
+    if (!url) throw new Error("Nie udało się wczytać zdjęcia.");
+    return url;
   },
-  async allowAndStart(projectPath) {
-    const env = await api.frontAllow(projectPath, null, true);
-    if (env) {
-      metaByProject.set(projectPath, env.meta);
-      getFrontStore(projectPath).hydrate(env.snapshot);
-    }
+  async allowAndStart(projectPath, dir = null) {
+    const env = await api.frontAllow(projectPath, dir, true);
+    if (env) getFrontStore(projectPath).applyEnvelope(env);
   },
-  async startCheck(projectPath, scope = "all") {
-    const env = await api.frontRun(projectPath, scope);
-    if (env) {
-      metaByProject.set(projectPath, env.meta);
-      getFrontStore(projectPath).hydrate(env.snapshot);
-    }
+  async startCheck(projectPath, scope = "all", dir = null) {
+    const env = await api.frontRun(projectPath, scope, dir);
+    if (env) getFrontStore(projectPath).applyEnvelope(env);
   },
-  async stopCheck(projectPath) {
-    await api.frontStop(projectPath);
+  async stopCheck(projectPath, dir = null) {
+    await api.frontStop(projectPath, dir);
   },
-  async fixProblem(projectPath, problemId) {
-    await api.frontFix(projectPath, [problemId]);
+  async fixProblem(projectPath, problemId, dir = null) {
+    await api.frontFix(projectPath, [problemId], dir);
   },
-  async fixAll(projectPath, problemIds) {
-    await api.frontFix(projectPath, problemIds);
+  async fixAll(projectPath, problemIds, dir = null) {
+    await api.frontFix(projectPath, problemIds, dir);
   },
-  async keepProblem(projectPath, problemId) {
-    const env = await api.frontKeep(projectPath, problemId, true);
-    if (env) {
-      metaByProject.set(projectPath, env.meta);
-      getFrontStore(projectPath).hydrate(env.snapshot);
-    }
+  async keepProblem(projectPath, problemId, dir = null) {
+    const env = await api.frontKeep(projectPath, problemId, true, dir);
+    if (env) getFrontStore(projectPath).applyEnvelope(env);
   },
-  async undoKeep(projectPath, problemId) {
-    const env = await api.frontKeep(projectPath, problemId, false);
-    if (env) {
-      metaByProject.set(projectPath, env.meta);
-      getFrontStore(projectPath).hydrate(env.snapshot);
-    }
+  async undoKeep(projectPath, problemId, dir = null) {
+    const env = await api.frontKeep(projectPath, problemId, false, dir);
+    if (env) getFrontStore(projectPath).applyEnvelope(env);
   },
-  async askAgentStart(projectPath) {
-    await api.frontFixStart(projectPath);
+  async askAgentStart(projectPath, dir = null) {
+    await api.frontFixStart(projectPath, dir);
   },
-  async prepareSampleData(projectPath) {
-    await api.frontPrepareMocks(projectPath);
-  },
-  async switchAccount(projectPath) {
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("desk2:switch-account", { detail: { projectPath } }));
-    }
-  },
-  getQueueInfo(projectPath) {
-    const meta = metaByProject.get(projectPath);
-    if (!meta?.waitingReason) return null;
-    return { queued: true, reason: meta.waitingReason.pl || meta.waitingReason.en };
-  },
-  getAutoFixedBeforeDone(projectPath) {
-    const meta = metaByProject.get(projectPath);
-    const fixed = meta?.lastAutoFix?.fixed ?? [];
-    return fixed.map((rec) => ({
-      id: rec.problemId,
-      kind: rec.kind,
-      severity: "medium",
-      title: rec.title,
-      places: [],
-      status: "fixed",
-    }));
+  async prepareSampleData(projectPath, dir = null) {
+    await api.frontPrepareMocks(projectPath, dir);
   },
 };
 
@@ -224,44 +247,166 @@ export class FrontProjectStore {
   private listeners = new Set<() => void>();
   private summaryListeners = new Set<() => void>();
   private unsubEvents: (() => void) | null = null;
-  private started = false;
+  private subscribed = false;
+  private loading = false;
+  private hydrated = false;
   private disposed = false;
+  private lastSeq = 0;
+  private resolvedRoot: string | null = null;
+  private resolvedDir: string | null = null;
+  private buffered: FrontEventUpdate[] = [];
 
   constructor(projectPath: string) {
     this.projectPath = projectPath;
   }
 
-  private ensureStarted() {
-    if (this.started || this.disposed) return;
-    this.started = true;
-    this.setEntry({ ...this.entry, status: "loading" });
+  private ensureSubscribed() {
+    if (this.subscribed || this.disposed) return;
+    this.subscribed = true;
+    const src = activeSource;
+    this.unsubEvents = src.subscribe(
+      this.projectPath,
+      (raw) => {
+        if (this.disposed) return;
+        const update: FrontEventUpdate = Array.isArray(raw) ? { events: raw } : (raw as FrontEventUpdate);
+        this.handleUpdate(update);
+      },
+      () => ({ root: this.resolvedRoot, dir: this.resolvedDir }),
+    );
+  }
+
+  /** Fetches the latest snapshot from the engine. Safe to call on mount, on gap, or when recovering from "none". */
+  refresh() {
+    if (this.disposed || this.loading) return;
+    this.ensureSubscribed();
+    this.loading = true;
+    if (!this.hydrated) {
+      this.setEntry({ ...this.entry, status: "loading" });
+    }
 
     const src = activeSource;
-    this.unsubEvents = src.subscribe(this.projectPath, (events) => {
-      if (this.disposed || events.length === 0) return;
-      this.applyEvents(events);
-    });
-
     void src
-      .snapshot(this.projectPath)
-      .then((snap) => {
+      .snapshot(this.projectPath, this.resolvedDir)
+      .then((res) => {
         if (this.disposed) return;
-        if (!snap) {
-          this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+        this.loading = false;
+        if (!res) {
+          if (!this.hydrated) {
+            this.setEntry({ status: "none", state: null, seq: 0, dir: "", queue: null, autoFixed: [] });
+          }
           return;
         }
-        const hydrated = hydrateFrontSnapshot(snap);
-        this.setEntry({
-          status: "ready",
-          state: hydrated,
-          queue: src.getQueueInfo?.(this.projectPath) ?? null,
-          autoFixed: src.getAutoFixedBeforeDone?.(this.projectPath) ?? [],
-        });
+        if (isEnvelope(res)) {
+          this.applyEnvelope(res);
+        } else {
+          this.hydrated = true;
+          this.resolvedRoot = res.project.root;
+          this.resolvedDir = res.project.dir;
+          this.setEntry({
+            status: "ready",
+            state: hydrateFrontSnapshot(res),
+            seq: this.lastSeq,
+            dir: res.project.dir,
+            queue: src.getQueueInfo?.(this.projectPath) ?? null,
+            autoFixed: src.getAutoFixedBeforeDone?.(this.projectPath) ?? [],
+          });
+        }
+        this.drainBuffered();
       })
       .catch(() => {
         if (this.disposed) return;
-        this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+        this.loading = false;
+        if (!this.hydrated) {
+          // Stay subscribed so a later event or re-open can recover cleanly.
+          this.setEntry({ status: "none", state: null, seq: 0, dir: "", queue: null, autoFixed: [] });
+        }
       });
+  }
+
+  private ensureStarted() {
+    this.ensureSubscribed();
+    if (this.entry.status === "idle" || this.entry.status === "none") {
+      this.refresh();
+    }
+  }
+
+  private drainBuffered() {
+    if (this.buffered.length === 0) return;
+    const pending = this.buffered.slice().sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    this.buffered = [];
+    for (const item of pending) {
+      this.handleUpdate(item);
+    }
+  }
+
+  private handleUpdate(update: FrontEventUpdate) {
+    if (!this.hydrated) {
+      if (this.buffered.length < MAX_BUFFERED_BATCHES) {
+        this.buffered.push(update);
+      }
+      // If we previously resolved to "none" (e.g. project got a frontend later or first read failed), recover!
+      if (this.entry.status === "none" && !this.loading) {
+        this.refresh();
+      }
+      return;
+    }
+
+    if (typeof update.seq === "number") {
+      // Ignore stale / duplicate batch
+      if (update.seq <= this.lastSeq) return;
+      // Sequence gap -> resync from authoritative snapshot
+      if (this.lastSeq > 0 && update.seq > this.lastSeq + 1) {
+        this.refresh();
+        return;
+      }
+      this.lastSeq = update.seq;
+    }
+
+    const currentState = this.entry.state;
+    if (!currentState) {
+      this.refresh();
+      return;
+    }
+
+    const nextState =
+      update.events.length > 0 ? applyFrontEvents(currentState, update.events) : currentState;
+    const hasMeta = update.meta !== undefined;
+    const nextQueue = hasMeta
+      ? queueFromMeta(update.meta)
+      : activeSource.getQueueInfo?.(this.projectPath) ?? this.entry.queue;
+    const nextAutoFixed = hasMeta
+      ? autoFixedFromMeta(update.meta)
+      : activeSource.getAutoFixedBeforeDone?.(this.projectPath) ?? this.entry.autoFixed;
+
+    if (nextState === currentState && !hasMeta) return;
+
+    this.setEntry({
+      ...this.entry,
+      status: "ready",
+      state: nextState,
+      seq: this.lastSeq,
+      queue: nextQueue,
+      autoFixed: nextAutoFixed,
+    });
+  }
+
+  /** Applies an authoritative envelope (from initial load, resync, or command response). Never rolls back a newer seq. */
+  applyEnvelope(env: FrontStateEnvelope) {
+    if (this.hydrated && env.seq < this.lastSeq) {
+      return;
+    }
+    this.hydrated = true;
+    this.lastSeq = env.seq;
+    this.resolvedRoot = env.snapshot.project.root;
+    this.resolvedDir = env.snapshot.project.dir;
+    this.setEntry({
+      status: "ready",
+      state: hydrateFrontSnapshot(env.snapshot),
+      seq: env.seq,
+      dir: env.snapshot.project.dir,
+      queue: queueFromMeta(env.meta),
+      autoFixed: autoFixedFromMeta(env.meta),
+    });
   }
 
   private setEntry(next: FrontProjectEntry) {
@@ -276,15 +421,23 @@ export class FrontProjectStore {
   }
 
   /** Directly hydrate from a snapshot (useful for tests or manual refresh). */
-  hydrate(snapshot: FrontSnapshot | null, extra?: { queue?: FrontQueueInfo | null; autoFixed?: FrontProblem[] }) {
-    this.started = true;
+  hydrate(snapshot: FrontSnapshot | null, extra?: { queue?: FrontQueueInfo | null; autoFixed?: FrontProblem[]; seq?: number }) {
+    this.ensureSubscribed();
     if (!snapshot) {
-      this.setEntry({ status: "none", state: null, queue: null, autoFixed: [] });
+      this.hydrated = false;
+      this.lastSeq = 0;
+      this.setEntry({ status: "none", state: null, seq: 0, dir: "", queue: null, autoFixed: [] });
       return;
     }
+    this.hydrated = true;
+    if (typeof extra?.seq === "number") this.lastSeq = extra.seq;
+    this.resolvedRoot = snapshot.project.root;
+    this.resolvedDir = snapshot.project.dir;
     this.setEntry({
       status: "ready",
       state: hydrateFrontSnapshot(snapshot),
+      seq: this.lastSeq,
+      dir: snapshot.project.dir,
       queue: extra?.queue ?? activeSource.getQueueInfo?.(this.projectPath) ?? null,
       autoFixed: extra?.autoFixed ?? activeSource.getAutoFixedBeforeDone?.(this.projectPath) ?? [],
     });
@@ -292,15 +445,7 @@ export class FrontProjectStore {
 
   /** Applies incoming FrontEvent batch through the shared pure reducer. */
   applyEvents(events: readonly FrontEvent[]) {
-    if (!this.entry.state || events.length === 0) return;
-    const nextState = applyFrontEvents(this.entry.state, events);
-    if (nextState === this.entry.state) return;
-    this.setEntry({
-      ...this.entry,
-      state: nextState,
-      queue: activeSource.getQueueInfo?.(this.projectPath) ?? this.entry.queue,
-      autoFixed: activeSource.getAutoFixedBeforeDone?.(this.projectPath) ?? this.entry.autoFixed,
-    });
+    this.handleUpdate({ events });
   }
 
   /** Optimistic toggle for "To celowe" / Undo. */
@@ -342,6 +487,7 @@ export class FrontProjectStore {
     this.unsubEvents = null;
     this.listeners.clear();
     this.summaryListeners.clear();
+    this.buffered = [];
   }
 }
 
@@ -360,7 +506,6 @@ export function getFrontStore(projectPath: string): FrontProjectStore {
 export function setFrontDataSource(source: FrontDataSource | null) {
   for (const s of stores.values()) s.dispose();
   stores.clear();
-  metaByProject.clear();
   activeSource = source ?? API_FRONT_SOURCE;
 }
 

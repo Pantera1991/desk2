@@ -8,11 +8,14 @@ import {
   frontThemeLabel,
   type FrontLang,
 } from "./frontText";
+import { useFrontShot, type FrontShotLoadFn } from "./frontShots";
 
 export interface FrontViewDetailProps {
   view: FrontView;
   state?: FrontState;
-  getShotImage: (shotName: string) => string;
+  getShotImage?: (shotName: string) => string;
+  loadShotImage?: FrontShotLoadFn;
+  shotCacheScope?: string;
   showDataMode?: boolean;
   onBack: () => void;
   tr: (text: string) => string;
@@ -40,6 +43,8 @@ export function FrontViewDetail({
   view,
   state,
   getShotImage,
+  loadShotImage,
+  shotCacheScope,
   showDataMode = false,
   onBack,
   tr,
@@ -47,6 +52,17 @@ export function FrontViewDetail({
 }: FrontViewDetailProps) {
   const hasCompare = Boolean(view.changed && view.before && view.shot);
   const [compareSide, setCompareSide] = useState<"before" | "after">("after");
+  const activeShot = hasCompare
+    ? compareSide === "before"
+      ? view.before
+      : view.shot
+    : view.shot;
+  const loadedShot = useFrontShot(activeShot?.name, {
+    thumb: false,
+    cacheScope: shotCacheScope,
+    getShotImage,
+    loadShotImage,
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -73,12 +89,6 @@ export function FrontViewDetail({
   if (showDataMode || view.data !== "normal") {
     metaParts.push(frontDataModeLabel(view.data, lang));
   }
-
-  const activeShot = hasCompare
-    ? compareSide === "before"
-      ? view.before
-      : view.shot
-    : view.shot;
 
   const statusBadge =
     view.status === "ok"
@@ -138,16 +148,26 @@ export function FrontViewDetail({
                   maxWidth: activeShot.width,
                 }}
               >
-                <img
-                  className="fr-shot-img"
-                  src={getShotImage(activeShot.name)}
-                  alt={
-                    hasCompare
-                      ? `${compareSide === "before" ? tr("Przed") : tr("Po")}: ${title}`
-                      : title
-                  }
-                  data-shot-name={activeShot.name}
-                />
+                {loadedShot.status === "loading" ? (
+                  <div className="fr-shot-placeholder" role="status">
+                    {tr("Wczytuję zdjęcie…")}
+                  </div>
+                ) : loadedShot.status === "error" || !loadedShot.src ? (
+                  <div className="fr-shot-placeholder is-error" role="alert">
+                    {tr("Nie udało się wczytać zdjęcia tego widoku.")}
+                  </div>
+                ) : (
+                  <img
+                    className="fr-shot-img"
+                    src={loadedShot.src}
+                    alt={
+                      hasCompare
+                        ? `${compareSide === "before" ? tr("Przed") : tr("Po")}: ${title}`
+                        : title
+                    }
+                    data-shot-name={activeShot.name}
+                  />
+                )}
               </div>
             </div>
           ) : (
