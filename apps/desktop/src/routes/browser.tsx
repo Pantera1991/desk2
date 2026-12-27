@@ -153,6 +153,7 @@ export function BrowserView() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const urlFocusedRef = useRef(false);
+  const urlFocusedAtRef = useRef(0);
 
   const initialHash = useMemo(
     () => parseBrowserHashParams(typeof window !== "undefined" ? window.location.hash : ""),
@@ -841,12 +842,18 @@ export function BrowserView() {
             autoCapitalize="off"
             onFocus={(e) => {
               urlFocusedRef.current = true;
+              urlFocusedAtRef.current = performance.now();
               e.currentTarget.select();
             }}
-            onClick={(e) => {
-              // WebKit can collapse the focus selection on mouse-up. Keep an explicit drag selection.
-              const input = e.currentTarget;
-              if (input.selectionStart === input.selectionEnd) input.select();
+            onMouseDown={(e) => {
+              // WebKit drops a selection made on focus after the click event, too late to repair. So the press
+              // that brings the focus only selects. Coming back from the web page, the focus arrives just before
+              // the press. A press in the focused field is left to WebKit and puts the cursor there.
+              if (e.button !== 0) return;
+              if (urlFocusedRef.current && performance.now() - urlFocusedAtRef.current > 100) return;
+              e.preventDefault();
+              e.currentTarget.focus();
+              e.currentTarget.select();
             }}
             onBlur={() => {
               urlFocusedRef.current = false;
