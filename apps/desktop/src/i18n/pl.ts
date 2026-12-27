@@ -435,6 +435,8 @@ export const pl = {
   "np.create": "Utwórz i otwórz sesję",
   "np.clone": "Sklonuj i otwórz sesję",
   "np.openExisting": "Otwórz istniejący",
+  "np.pickFolder": "Wybierz istniejący folder…",
+  "np.noSlash": "Nazwa folderu nie może zawierać ukośników. Aby otworzyć istniejący folder, użyj „Wybierz istniejący folder…”.",
   "np.exists": "Ten folder już istnieje. Otwórz go albo zmień nazwę.",
   "np.existsClone": "Ten folder już istnieje. Otwórz go albo zmień nazwę, żeby sklonować {repo} obok.",
   "np.autostart": "Start z aplikacją",

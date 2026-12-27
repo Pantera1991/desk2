@@ -350,6 +350,11 @@ function ShellInner() {
     async (path: string, agent: string) => {
       if (locked) return;
       try {
+        if (!desk.projects.some((p) => p.path === path)) {
+          await desk.updateLayout((l) => ({
+            extraFolders: [...new Set([...(l.extraFolders ?? []), path])],
+          }));
+        }
         setNewProjectOpen(false);
         await desk.openProjectSession(path, agent);
         go("sesje");

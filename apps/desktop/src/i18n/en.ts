@@ -435,6 +435,8 @@ export const en: Record<MessageKey, string> = {
   "np.create": "Create and open a session",
   "np.clone": "Clone and open a session",
   "np.openExisting": "Open the existing one",
+  "np.pickFolder": "Choose existing folder…",
+  "np.noSlash": "Folder name cannot contain slashes. To open an existing folder, use “Choose existing folder…”.",
   "np.exists": "This folder already exists. Open it or change the name.",
   "np.existsClone": "This folder already exists. Open it, or change the name to clone {repo} beside it.",
   "np.autostart": "Start with the app",

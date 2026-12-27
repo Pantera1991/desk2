@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Project, RunTarget } from "@desk2/protocol";
-import { api } from "@/lib/api";
+import { api, isTauriRuntime } from "@/lib/api";
 import { agentName } from "@/lib/projectView";
 import { useT } from "@/state/prefs";
 import { Dialog } from "@/components/ui/dialog";
@@ -19,6 +19,7 @@ export function NewProjectDialog({
   onCreate,
   onClone,
   onOpen,
+  onPickFolder,
 }: {
   initialName: string;
   agents: AgentInfo[];
@@ -28,6 +29,8 @@ export function NewProjectDialog({
   onClone: (repo: string, name: string, agent: string) => void | string | null | Promise<void | string | null>;
   /** The folder is already there: a session in it. */
   onOpen: (path: string, agent: string) => void;
+  /** Optional override for choosing an existing folder (defaults to Tauri directory dialog). */
+  onPickFolder?: () => Promise<string | null>;
 }) {
   const t = useT();
   const [name, setName] = useState(initialName);
@@ -38,15 +41,16 @@ export function NewProjectDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { data: repos = [] } = useQuery({ queryKey: ["github-repos"], queryFn: () => api.githubRepos(), staleTime: 60_000 });
+  const hasSlash = /[/\\]/.test(name);
   const shown = name.trim() || "nowy-projekt";
-  const dir = projectsDir.replace(/\/$/, "");
+  const dir = projectsDir.replace(/[\\/]+$/, "");
   /** Chosen to clone, while its folder needs another name. */
   const [repo, setRepo] = useState<string | null>(null);
   const qc = useQueryClient();
   const folder = (of: string) => ({ queryKey: ["existing-project", projectsDir, of], queryFn: () => api.existingProject(projectsDir, of), staleTime: 0 });
-  const { data: existing = null } = useQuery({ ...folder(name.trim()), enabled: !!name.trim() });
+  const { data: existing = null } = useQuery({ ...folder(name.trim()), enabled: !!name.trim() && !hasSlash });
   const submit = async () => {
-    if (busy) return;
+    if (busy || hasSlash) return;
     setError(null);
     // Enter may come before the answer about the last letter: then the window says it first.
     const found = await qc.fetchQuery(folder(shown)).catch(() => null);
@@ -65,6 +69,24 @@ export function NewProjectDialog({
       setError(String(e));
     } finally {
       setBusy(false);
+    }
+  };
+  const chooseExistingFolder = async () => {
+    if (busy) return;
+    setError(null);
+    try {
+      const picked = onPickFolder
+        ? await onPickFolder()
+        : isTauriRuntime()
+          ? await import("@tauri-apps/plugin-dialog").then(({ open }) =>
+              open({ directory: true, multiple: false, defaultPath: projectsDir || undefined, title: t("np.pickFolder") }),
+            )
+          : null;
+      if (typeof picked === "string" && picked.trim()) {
+        onOpen(picked, agent);
+      }
+    } catch (e) {
+      setError(String(e));
     }
   };
   const pickRepo = async (fullName: string) => {
@@ -96,9 +118,21 @@ export function NewProjectDialog({
           placeholder="sklep-landing"
         />
       </label>
-      <div className="mono subtle" style={{ fontSize: 11 }}>{dir}/{shown}</div>
-      {existing && (
+      {!hasSlash && <div className="mono subtle" style={{ fontSize: 11 }}>{dir}/{shown}</div>}
+      {hasSlash && (
+        <div role="alert" className="t-rose" style={{ fontSize: 12 }}>
+          {t("np.noSlash")}
+        </div>
+      )}
+      {!hasSlash && existing && (
         <div role="status" style={{ fontSize: 12 }}>{repo ? t("np.existsClone", { repo: repo.split("/").pop() ?? repo }) : t("np.exists")}</div>
+      )}
+      {(onPickFolder || isTauriRuntime()) && (
+        <div>
+          <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void chooseExistingFolder()}>
+            {t("np.pickFolder")}
+          </button>
+        </div>
       )}
       <div className="stack" style={{ gap: 6 }}>
         <span className="muted" style={{ fontSize: 11 }}>{t("np.gh")}</span>
@@ -129,7 +163,7 @@ export function NewProjectDialog({
       )}
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="btn-primary" disabled={busy} onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
+        <button type="button" className="btn-primary" disabled={busy || hasSlash} onClick={() => void submit()}>{t(existing ? "np.openExisting" : repo ? "np.clone" : "np.create")}</button>
       </div>
     </Dialog>
   );

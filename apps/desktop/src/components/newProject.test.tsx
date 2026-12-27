@@ -78,3 +78,21 @@ it("shows a persistent error in the dialog when creation fails (M-1, W-03)", asy
   await act(async () => { checkbox.click(); });
   expect(document.querySelector("[role='alert']")).toBeNull();
 });
+
+it("flags slashes immediately and lets the user pick an existing folder (L-14)", async () => {
+  await type("Projekty/proba");
+  expect(document.querySelector("[role='alert']")?.textContent).toContain("ukośników");
+  expect(button("Utwórz i otwórz sesję").disabled).toBe(true);
+  expect(on.onCreate).not.toHaveBeenCalled();
+
+  const pickFolder = vi.fn(async () => "/home/tester/Projekty/proba");
+  await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NewProjectDialog initialName="" agents={[]} projectsDir="/p" {...on} onPickFolder={pickFolder} />
+    </QueryClientProvider>,
+  ));
+  await settle();
+  await click("Wybierz istniejący folder…");
+  expect(pickFolder).toHaveBeenCalledOnce();
+  expect(on.onOpen).toHaveBeenCalledWith("/home/tester/Projekty/proba", "claude");
+});
