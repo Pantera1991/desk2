@@ -1711,6 +1711,7 @@ export const screensEn: Record<string, string> = {
   "Rozmowa zachowana": "Conversation kept",
 
   "Nie ma już tego bota ani automatyzacji.": "This bot or automation no longer exists.",
+  "Najpierw ustaw wysyłanie poczty: Automatyzacje → Kanały automatyzacji. Potem włącz tu „E-mail”.": "Set up sending mail first: Automations → Automation channels. Then turn on “E-mail” here.",
 
   // What wakes a bot
   "Zapisano.": "Saved.",

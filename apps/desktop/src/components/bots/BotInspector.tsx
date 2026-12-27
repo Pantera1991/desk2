@@ -173,6 +173,10 @@ export function BotInspector({
 
   const toggleReplyChannel = async (channel: BotReply) => {
     const has = bot.replies.includes(channel);
+    if (channel === "email" && !has && !smtpReady) {
+      toast(tr("Najpierw ustaw wysyłanie poczty: Automatyzacje → Kanały automatyzacji. Potem włącz tu „E-mail”."));
+      return;
+    }
     if (channel === "email" && !has && !emailDraft.trim()) {
       toast(tr("Wpisz adres e-mail odbiorcy poniżej, a potem włącz kanał."));
       return;
