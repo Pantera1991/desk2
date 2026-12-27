@@ -38,3 +38,15 @@ it("consumes ⌘T before the global terminal shortcut and leaves ⌘⇧T for res
   expect(press(true)).toBe(true);
   expect(terminal).toHaveBeenCalledOnce();
 });
+
+it("selects the address after mouse-up but preserves a dragged selection", () => {
+  const input = host.querySelector<HTMLInputElement>(".br-omni-input")!;
+  input.value = "https://example.org";
+  input.focus();
+  input.setSelectionRange(3, 3);
+  input.click();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  input.setSelectionRange(2, 5);
+  input.click();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 5]);
+});

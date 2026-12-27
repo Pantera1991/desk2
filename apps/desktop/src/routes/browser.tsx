@@ -843,6 +843,11 @@ export function BrowserView() {
               urlFocusedRef.current = true;
               e.currentTarget.select();
             }}
+            onClick={(e) => {
+              // WebKit can collapse the focus selection on mouse-up. Keep an explicit drag selection.
+              const input = e.currentTarget;
+              if (input.selectionStart === input.selectionEnd) input.select();
+            }}
             onBlur={() => {
               urlFocusedRef.current = false;
               if (activeTab) setUrlInput(activeTab.url);
