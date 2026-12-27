@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 // The form of a bot: silence when there is nothing new, Mistral Vibe as its agent, and what a new bot may do.
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -101,6 +102,19 @@ it("gives a bot to Mistral Vibe", async () => {
   });
   await save();
   expect(update).toHaveBeenCalledWith("bot-1", expect.objectContaining({ agent: "mistral-vibe", model: "", effort: "" }));
+});
+
+it("keeps the button that saves in sight on a low window: only the fields scroll", async () => {
+  await openForm("Edytuj bota");
+  const fields = host.querySelector<HTMLElement>(".nb-dlg > .nb-body")!;
+  expect(fields.contains(host.querySelector(".nb-name"))).toBe(true);
+  expect(fields.contains(host.querySelector('select[aria-label="Uprawnienia"]'))).toBe(true);
+  const saves = [...host.querySelectorAll(".nb-dlg button.btn-primary")].find((b) => b.textContent?.startsWith("Zapisz"))!;
+  expect(fields.contains(saves)).toBe(false);
+  const styles = readFileSync("src/styles/rozmowa.css", "utf8");
+  expect(styles).toMatch(/\.nb-scrim \{[^}]*grid-template-rows:minmax\(0,1fr\)/);
+  expect(styles).toMatch(/\.nb-dlg \{ max-height:calc\(100%/);
+  expect(styles).toMatch(/\.nb-body \{[^}]*min-height:0; overflow-y:auto/);
 });
 
 describe("what a new bot may do", () => {

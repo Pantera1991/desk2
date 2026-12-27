@@ -1545,6 +1545,8 @@ export function BotsView() {
               </button>
             </div>
 
+            {/* Only this part scrolls: on a low window the button that saves stays in sight. */}
+            <div className="nb-body">
             <div className="row nb-id">
               <div style={{ position: "relative" }}>
                 <button type="button" className="nb-av" onClick={() => setShowAvatars((v) => !v)} title={tr("Zmień awatar")} aria-label={tr("Zmień awatar")}>
@@ -1779,6 +1781,8 @@ export function BotsView() {
                   </button>
                 </div>
               )}
+            </div>
+
             </div>
 
             {showTemplates && (

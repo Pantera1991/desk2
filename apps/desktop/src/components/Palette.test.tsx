@@ -55,6 +55,10 @@ describe("a project removed from the list in the palette", () => {
   });
 });
 
+it("keeps its list inside a low window", () => {
+  expect(document.querySelector<HTMLElement>("#pal-rows")!.style.maxHeight).toContain("100vh");
+});
+
 describe("a project with work beside an ended answer", () => {
   it("says so instead of idle", async () => {
     const session = { slug: "s1", path: "/p/crm", agent: "claude", instance: 1 };
