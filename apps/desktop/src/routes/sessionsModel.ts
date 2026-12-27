@@ -84,6 +84,11 @@ export function nestSessions<T extends { id: string; parent?: string }>(own: T[]
   return rows;
 }
 
+/** Whether the tree shows every session of this worktree under the one that gave it work, on another branch: its own row would be empty. */
+export function allNestedElsewhere<T extends { id: string; parent?: string }>(own: T[], all: T[]): boolean {
+  return own.length > 0 && !nestSessions(own, all).length;
+}
+
 /** What hangs under a session in the tree: the sessions it gave work to and the agents inside them all. */
 export interface Under { count: number; waiting: number; error: number; working: number }
 

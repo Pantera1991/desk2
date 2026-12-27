@@ -3,6 +3,7 @@ import { forgetTileChat } from "./keptChats";
 
 /** Sessions on their way to sleep or out of it: a second click, or the menu of their project, leaves them alone. */
 const moving = new Set<string>();
+export const isMoving = (slug: string) => moving.has(slug);
 
 export async function whileMoving<T>(slugs: string[], work: () => Promise<T>): Promise<T> {
   for (const slug of slugs) moving.add(slug);

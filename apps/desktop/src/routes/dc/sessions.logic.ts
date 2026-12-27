@@ -13,7 +13,7 @@ import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { projectIconPath } from "@/lib/projectIcons";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { allNestedElsewhere, answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 import { cloudBanner, cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
 
 const IC_CLOUD = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z';
@@ -1565,7 +1565,9 @@ export class Component extends DCLogic {
         toggle: (e) => this.fold(['host:' + h.id], !s.folds.has('host:' + h.id), e),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
-          const pWts = branchRows(p.worktrees).map(({ wt, ids }) => {
+          const branchOf = (x) => { const own = p.worktrees.find((w) => w.id === x.wtId); return own?.label ?? own?.branch; };
+          const pWts = branchRows(p.worktrees).filter(({ wt, ids }) =>
+            wt.main || wt.missing || !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess)).map(({ wt, ids }) => {
             const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
@@ -1643,7 +1645,7 @@ export class Component extends DCLogic {
                   key: this.sessionKey(en),
                   // Numbers of the other projects work after ⌘← / ⌘→.
                   keyOn: p.id === shownProj,
-                  tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
+                  tooltip: p.name + ' · ' + (branchOf(en) || wt.branch) + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
                   pick: () => {
                     this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(p.path, false);
                     this.focusSession(en.id);

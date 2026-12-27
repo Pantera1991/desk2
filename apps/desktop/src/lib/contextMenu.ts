@@ -57,7 +57,7 @@ export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bo
   items.push({ kind: "action", id: muted ? "unmute" : "mute" });
   // What a session offers is about the session: removing and grouping belong to the menu of its project.
   if (target.kind !== "session") items.push({ kind: "action", id: "remove" });
-  else if (target.live) items.push({ kind: "action", id: "close" });
+  else if (target.live || target.slept) items.push({ kind: "action", id: "close" });
   items.push({ kind: "separator" });
   items.push({ kind: "action", id: "edit" });
   items.push({ kind: "action", id: pinned ? "unpin" : "pin" });

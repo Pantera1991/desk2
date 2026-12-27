@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { SessionInfo } from "@desk2/protocol";
+import type { SessionInfo, SleptSession } from "@desk2/protocol";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { isReport } from "@/lib/childReports";
 import { clearClose, closeFacts, connectRestore, needsQuestion, useClosing, type CloseFacts, type CloseRequest, type CloseView } from "@/lib/closing";
-import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, withConversation, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
+import { closedRecords, conversationOf, layoutOf, refOf, reopenSessions, restoredLayout, sleptInfo, withConversation, type ClosedRecord, type ClosedSession, type ClosedSlept } from "@/lib/closedProjects";
 import { applyRemoveProject, belongsToProject, withoutSlept, withSlept } from "@/lib/contextMenu";
+import { forgetTileChat } from "@/lib/keptChats";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
 import { tileChatId } from "@/lib/tileChat";
-import { whileMoving } from "@/lib/wakeSlept";
+import { isMoving, whileMoving } from "@/lib/wakeSlept";
 import { rootPathOf, tabStatus } from "@/routes/sessionsModel";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
@@ -70,26 +71,31 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     req.kind === "session" ? s.slug === req.slug
       : req.worktree ? s.path === req.path
       : rootPathOf(s.path, projects) === req.path || (!!req.remove && belongsToProject(s.path, req.path)));
-  const sleptOf = (req: CloseRequest) =>
-    req.kind === "project" && req.remove ? (layout?.slept ?? []).filter((s) => belongsToProject(s.path, req.path)).length : 0;
-  /** Closing the only session of a project takes its tile away: that is the question about the project. */
+  const sleptOf = (req: CloseRequest): SleptSession[] => (layout?.slept ?? []).filter((s) =>
+    req.kind === "session" ? s.slug === req.slug
+      : req.worktree ? s.path === req.path
+      : rootPathOf(s.path, projects) === req.path || (!!req.remove && belongsToProject(s.path, req.path)));
+  /** Closing the only session of a project takes its tile away: that is the question about the project. One with sleeping sessions stays. */
   const whole = (req: CloseRequest): CloseRequest => {
     const session = req.kind === "session" && all.find((s) => s.slug === req.slug);
     if (!session) return req;
     const path = rootPathOf(session.path, projects);
-    if (all.some((s) => s !== session && rootPathOf(s.path, projects) === path)) return req;
+    if ([...all, ...(layout?.slept ?? [])].some((s) => s.slug !== session.slug && rootPathOf(s.path, projects) === path)) return req;
     const name = layout?.titles[projectTitleKey(path)] ?? projects.find((p) => p.path === path)?.name ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
     return { kind: "project", path, name };
   };
-  const factsOf = (req: CloseRequest) => closeFacts(ownOf(req).map((s) => s.slug), all.map(view));
-  const nameOf = (req: CloseRequest) => (req.kind === "project" ? req.name : view(ownOf(req)[0] ?? ({ slug: req.slug, path: "", agent: "", instance: 0 })).title);
+  const factsOf = (req: CloseRequest) => {
+    const facts = closeFacts(ownOf(req).map((s) => s.slug), all.map(view));
+    return { ...facts, queued: facts.queued + sleptOf(req).reduce((n, s) => n + view(sleptInfo(s)).queued, 0) };
+  };
+  const nameOf = (req: CloseRequest) => (req.kind === "project" ? req.name : view(ownOf(req)[0] ?? sleptOf(req).map(sleptInfo)[0] ?? ({ slug: req.slug, path: "", agent: "", instance: 0 })).title);
 
-  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean): ClosedRecord => ({
+  const record = (req: CloseRequest, own: SessionInfo[], hidden: boolean, asleep: SleptSession[] = []): ClosedRecord => ({
     id: crypto.randomUUID(),
     at: Date.now(),
     kind: req.kind,
     name: nameOf(req),
-    path: req.kind === "project" ? req.path : rootPathOf(own[0].path, projects),
+    path: req.kind === "project" ? req.path : rootPathOf((own[0] ?? asleep[0]).path, projects),
     ...(hidden && { hidden }),
     ...(!hidden && req.kind === "project" && req.remove && { removed: true }),
     active: own.find((s) => s.slug === desk.activeSlug)?.slug,
@@ -106,19 +112,39 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
         queue: hidden ? [] : waitingIn(s.slug),
       };
     }),
-    layout: layout && !hidden ? layoutOf(layout, own, req.kind === "project" && req.remove ? req.path : null) : {},
+    ...(!hidden && { slept: asleep.map((item): ClosedSlept => ({ item, title: view(sleptInfo(item)).title, chat: kept.pack(item.slug), queue: waitingIn(item.slug) })) }),
+    layout: layout && !hidden ? layoutOf(layout, [...own, ...asleep.map(sleptInfo)], req.kind === "project" && req.remove ? req.path : null) : {},
   });
   const undo = (id: string): [string, () => void] => [t("close.undo"), () => void latest.current.restore(id)];
 
   const end = async (req: CloseRequest) => {
     const own = ownOf(req);
-    if (!layout || (!own.length && !(req.kind === "project" && req.remove))) return;
+    const asleep = sleptOf(req);
+    if (!layout) return;
+    if (!own.length && !asleep.length && !(req.kind === "project" && req.remove)) return toast(t("close.gone", { name: nameOf(req) }));
+    // Half asleep, its agent may still run: it would come back by itself.
+    const between = asleep.find((s) => isMoving(s.slug));
+    if (between) return toast(t("close.moving", { name: view(sleptInfo(between)).title }));
     const held = await api.tileConversations().catch((): Record<string, string> => ({}));
     // Written first: a Desk that ends now still knows what was open.
-    const now = record(req, own, false);
+    const now = record(req, own, false, asleep);
     const closed = { ...now, sessions: now.sessions.map((s) => ({ ...s, chat: withConversation(s.chat, held[s.info.slug]) })) };
     closedRecords.put(closed);
     const failed: { session: ClosedSession; error: string }[] = [];
+    if (asleep.length) await whileMoving(asleep.map((s) => s.slug), async () => {
+      // No agent runs for them. Off the list first: a chat is forgotten only when its session is really gone.
+      try {
+        await desk.updateLayout((now) => withoutSlept(now, asleep.map((s) => s.slug)));
+      } catch (e) {
+        closedRecords.drop(closed.id);
+        throw e;
+      }
+      for (const { slug } of asleep) {
+        await store.close(tileChatId(slug));
+        forgetTileChat(slug);
+        queue.forget(tileChatId(slug));
+      }
+    });
     // Managers first, so that none of them is woken by the end of its sessions.
     const closeOne = async (session: ClosedSession) => {
       const { slug } = session.info;
@@ -135,10 +161,11 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     await Promise.all(closed.sessions.filter((s) => !s.manager).map(closeOne));
     if (failed.length) {
       const left = closed.sessions.filter((s) => !failed.some((f) => f.session === s));
-      if (left.length) closedRecords.put({ ...closed, sessions: left, removed: undefined });
+      const some = left.length > 0 || asleep.length > 0;
+      if (some) closedRecords.put({ ...closed, sessions: left, removed: undefined });
       else closedRecords.drop(closed.id);
       const text = t("close.notEnded", { list: failed.map((f) => f.session.title).join(", "), e: failed[0].error });
-      if (left.length) toast(text, ...undo(closed.id));
+      if (some) toast(text, ...undo(closed.id));
       else toast(text);
       return;
     }
@@ -147,7 +174,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       await qc.invalidateQueries({ queryKey: ["projects"] });
     }
     toast(closed.removed ? t("close.removed", { name: closed.name })
-      : closed.kind === "project" ? t("close.endedProject", { name: closed.name, n: own.length }) : t("close.endedSession", { name: closed.name }), ...undo(closed.id));
+      : closed.kind === "project" ? t("close.endedProject", { name: closed.name, n: own.length + asleep.length }) : t("close.endedSession", { name: closed.name }), ...undo(closed.id));
   };
 
   const hide = async (req: CloseRequest) => {
@@ -216,6 +243,18 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       return;
     }
     toast(t("close.restoring", { name: r.name }));
+    // Those that slept first: their numbers are then not given to the sessions that open. A slug taken meanwhile stays with its new session.
+    const now = await api.listSessions();
+    const taken = ({ item }: ClosedSlept) => now.some((s) => s.slug === item.slug) || !!layout?.slept?.some((s) => s.slug === item.slug);
+    const asleep = r.slept?.filter((s) => !taken(s));
+    const noPlace = r.slept?.filter(taken) ?? [];
+    if (asleep?.length) {
+      for (const { item, chat, queue: waiting } of asleep) {
+        if (chat) kept.unpack(item.slug, chat);
+        queue.putBack(tileChatId(item.slug), conversationOf(chat), waiting);
+      }
+      await desk.updateLayout((now) => restoredLayout(now, { ...r, sessions: [], slept: asleep }, new Map()));
+    }
     const { slugs, elsewhere, failed } = await reopenSessions(r.sessions, {
       live: api.listSessions,
       asleep: () => (layout?.slept ?? []).map((s) => s.slug),
@@ -230,7 +269,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       const now = live.find((s) => s.slug === slug);
       return now ? [[old, now] as const] : [];
     }));
-    await desk.updateLayout((now) => restoredLayout(now, r, opened));
+    await desk.updateLayout((now) => restoredLayout(now, { ...r, slept: asleep }, opened));
     const active = r.active && slugs.get(r.active);
     await show({ ...r, active: active || undefined }, [...slugs.values()].filter((slug) => live.some((s) => s.slug === slug)));
     // After the tiles are there: the choice of a tile that is not on the list is forgotten.
@@ -238,9 +277,9 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     if (r.removed) void qc.invalidateQueries({ queryKey: ["projects"] });
     // All chats, not only those on the screen: a Manager hears from its sessions, and gives them work, through them.
     for (const { slug } of opened.values()) kept.revive(slug);
-    if (failed.length) {
-      closedRecords.put({ ...r, removed: undefined, sessions: failed.map((f) => f.session) });
-      toast(t("close.notRestored", { list: failed.map((f) => f.session.title).join(", "), e: failed[0].error }));
+    if (failed.length || noPlace.length) {
+      closedRecords.put({ ...r, removed: undefined, sessions: failed.map((f) => f.session), slept: noPlace });
+      toast(t("close.notRestored", { list: [...failed.map((f) => f.session), ...noPlace].map((s) => s.title).join(", "), e: failed[0]?.error ?? t("close.placeTaken") }));
     } else {
       closedRecords.drop(r.id);
       toast(t(r.kind === "project" ? "close.restoredProject" : "close.restoredSession", { name: r.name }));
@@ -281,7 +320,7 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
       return run(sleepNow(request));
     }
     const req = whole(request);
-    if (needsQuestion(req, factsOf(req)) || sleptOf(req)) setAsked(req);
+    if (needsQuestion(req, factsOf(req)) || (req.kind === "project" && sleptOf(req).length)) setAsked(req);
     else {
       clearClose();
       run(end(req));
@@ -294,12 +333,12 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
     if (req.kind !== "project") return;
     const all = { ...req, remove: true };
     // Sessions that sleep or lie in a project inside this folder go too: the person has not been told about them yet.
-    if (sleptOf(all) || ownOf(all).length > ownOf(req).length) return setAsked(all);
+    if (sleptOf(all).length || ownOf(all).length > ownOf(req).length) return setAsked(all);
     clearClose();
     run(end(all));
   };
   return (
-    <CloseDialog key={String(asked.kind === "project" && !!asked.remove)} request={asked} name={nameOf(asked)} facts={factsOf(asked)} slept={sleptOf(asked)}
+    <CloseDialog key={String(asked.kind === "project" && !!asked.remove)} request={asked} name={nameOf(asked)} facts={factsOf(asked)} slept={sleptOf(asked).length}
       onHide={() => { clearClose(); run(hide(asked)); }}
       onSleep={() => { clearClose(); run(sleepNow(asked)); }}
       onEnd={() => { clearClose(); run(end(asked)); }}
@@ -336,16 +375,16 @@ export function CloseDialog({ request, name, facts, slept, onHide, onSleep, onEn
   }, [t]);
   const lines: ReactNode[] = project
     ? [
-        t("close.sessions", { n: facts.sessions }),
+        (facts.sessions > 0 || !slept) && t("close.sessions", { n: facts.sessions }),
         facts.sessions > 0 && (facts.working.length ? t("close.working", { list: names(facts.working) }) : t("close.idle")),
         ...facts.managers.map((m) => t("close.manager", { name: m.title, n: m.children })),
       ]
     : [
-        t(facts.working.length ? "close.oneWorks" : "close.oneIdle"),
+        t(slept ? "close.oneSleeps" : facts.working.length ? "close.oneWorks" : "close.oneIdle"),
         ...facts.managers.filter((m) => m.children).map((m) => t("close.oneManager", { n: m.children })),
       ];
   if (facts.queued) lines.push(t("close.queued", { n: facts.queued }));
-  if (slept) lines.push(t("close.slept", { n: slept }));
+  if (project && slept) lines.push(t("close.slept", { n: slept }));
 
   const onKeyDown = (e: KeyboardEvent) => {
     // Nothing under the question may take a key, also not ⌘Q once more.

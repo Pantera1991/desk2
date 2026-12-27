@@ -12,6 +12,7 @@ import { ClosedRecords, closedRecords } from "@/lib/closedProjects";
 import { forgetTileChat, KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { tileChatId } from "@/lib/tileChat";
+import { whileMoving } from "@/lib/wakeSlept";
 import { setPrefs } from "@/state/prefs";
 
 const fake = vi.hoisted(() => ({ desk: {} as Record<string, any>, chats: {} as Record<string, any>, toast: vi.fn() }));
@@ -188,7 +189,7 @@ describe("the question before closing", () => {
 
   it("asks once more when removing would also take what the question did not name", async () => {
     fake.desk.layout.slept = [{ slug: "old", path: "/p/shop", agent: "claude", instance: 3 }];
-    await ask({ kind: "session", slug: "shop" });
+    await ask({ kind: "project", path: "/p/shop", name: "shop" });
     await click("Zakończ i usuń z listy");
     expect(fake.desk.killSession).not.toHaveBeenCalled();
     expect(dialog()!.textContent).toContain("Usunąć projekt shop z Deska?");
@@ -235,6 +236,100 @@ describe("the question before closing", () => {
     await click("Zakończ sesje");
     expect(fake.toast.mock.calls.at(-1)![0]).toContain("Nie udało się zakończyć");
     expect(closedRecords.list()[0].sessions).toHaveLength(2);
+  });
+});
+
+describe("closing sessions that sleep", () => {
+  const item = { slug: "nap", path: "/p/crm", agent: "claude", instance: 7, sessionId: "33333333-3333-4333-8333-333333333333" };
+  const slept = () => fake.desk.layout.slept.map((s: SessionInfo) => s.slug);
+  const lastToast = () => fake.toast.mock.calls.at(-1)!;
+  beforeEach(async () => {
+    await act(async () => { chat("nap", { sessionId: "44444444-4444-4444-8444-444444444444" }); });
+    await act(async () => { await fake.chats.store.close(tileChatId("nap")); });
+    fake.desk.layout = { ...fake.desk.layout, slept: [item], titles: { nap: "Drzemka" }, sessionOrder: ["nap", "lead"], pinned: ["nap"] };
+    await draw();
+  });
+
+  it("closes one without waking it, and brings it back asleep with its chat and what waited", async () => {
+    fake.chats.queue.add(tileChatId("nap"), "Na potem", [], "after");
+    const chatBefore = fake.chats.kept.pack("nap");
+    expect(chatBefore).toContain("Temat nap");
+    await ask({ kind: "session", slug: "nap" });
+    await click("Zakończ sesję");
+    expect(slept()).toEqual([]);
+    expect(fake.desk.killSession).not.toHaveBeenCalled();
+    expect(fake.chats.kept.pack("nap")).toBeNull();
+    expect(lastToast()[0]).toBe("Zakończono sesję Drzemka.");
+    startDesk();
+    await draw();
+    await act(async () => restoreClosed());
+    await settle();
+    expect(fake.desk.layout.slept).toEqual([item]);
+    expect(fake.desk.layout.pinned).toEqual(["nap"]);
+    expect(JSON.parse(fake.chats.kept.pack("nap"))).toEqual(JSON.parse(chatBefore));
+    expect(JSON.stringify(fake.chats.queue.waiting(tileChatId("nap"), "44444444-4444-4444-8444-444444444444"))).toContain("Na potem");
+    expect(api.reopenSession).not.toHaveBeenCalled();
+    expect(closedRecords.list()).toEqual([]);
+  });
+
+  it("⌘⇧Q asks, says that it sleeps and offers neither to hide it nor to put it to sleep", async () => {
+    await ask({ kind: "session", slug: "nap", ask: true });
+    expect(dialog()!.textContent).toContain("Zakończyć sesję Drzemka?");
+    expect(dialog()!.textContent).toContain("Ta sesja jest uśpiona.");
+    expect([...dialog()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Anuluj", "Zakończ sesję"]);
+  });
+
+  it("closes a project and a worktree whose sessions all sleep, after saying so", async () => {
+    fake.desk.layout = { ...fake.desk.layout, slept: [{ ...item, path: "/p/shop" }, { ...item, slug: "wt", path: "/p/crm-wt" }] };
+    live = [];
+    await draw();
+    await ask({ kind: "project", path: "/p/shop", name: "shop" });
+    expect(dialog()!.textContent).toContain("Uśpione sesje: 1.");
+    await click("Zakończ sesje");
+    expect(slept()).toEqual(["wt"]);
+    await draw();
+    await ask({ kind: "project", worktree: true, path: "/p/crm-wt", name: "topic" });
+    await click("Zakończ sesje");
+    expect(slept()).toEqual([]);
+  });
+
+  it("closing the only session that is awake leaves the sleeping ones of the project alone", async () => {
+    fake.desk.layout = { ...fake.desk.layout, slept: [{ ...item, path: "/p/shop" }] };
+    await draw();
+    await ask({ kind: "session", slug: "shop", ask: true });
+    await click("Zakończ sesję");
+    expect(slept()).toEqual(["nap"]);
+    expect(live.map((s) => s.slug)).not.toContain("shop");
+  });
+
+  it("says why when it cannot close: the list was not saved, it is on its way, or it is gone", async () => {
+    fake.desk.updateLayout.mockImplementationOnce(async () => { throw new Error("dysk"); });
+    await ask({ kind: "session", slug: "nap", ask: true });
+    await click("Zakończ sesję");
+    expect(lastToast()[0]).toContain("dysk");
+    expect(slept()).toEqual(["nap"]);
+    expect(fake.chats.kept.pack("nap")).toContain("Temat nap");
+    expect(closedRecords.list()).toEqual([]);
+    await whileMoving(["nap"], async () => {
+      await ask({ kind: "session", slug: "nap", ask: true });
+      await click("Zakończ sesję");
+    });
+    expect(lastToast()[0]).toContain("właśnie zasypia albo się budzi");
+    expect(slept()).toEqual(["nap"]);
+    await ask({ kind: "session", slug: "gone" });
+    expect(lastToast()[0]).toContain("Nie ma już czego zamknąć");
+  });
+
+  it("does not take the place of a new session with its slug when it comes back", async () => {
+    await ask({ kind: "session", slug: "nap", ask: true });
+    await click("Zakończ sesję");
+    live.push(session("nap", { instance: 7 }));
+    await draw();
+    await act(async () => restoreClosed());
+    await settle();
+    expect(slept()).toEqual([]);
+    expect(lastToast()[0]).toContain("Jej miejsce zajęła nowa sesja.");
+    expect(closedRecords.list()[0].slept![0].chat).toContain("Temat nap");
   });
 });
 

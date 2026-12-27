@@ -151,7 +151,7 @@ describe("context menu visibility", () => {
     const items = ids(contextMenuItems(sessionTarget(), grouped, []));
     expect(items).toContain("close");
     for (const id of ["remove", "group", "groupNew", "g1"]) expect(items).not.toContain(id);
-    expect(ids(contextMenuItems(sessionTarget({ live: false, slept: true }), grouped, []))).not.toContain("close");
+    expect(ids(contextMenuItems(sessionTarget({ live: false, slept: true }), grouped, []))).toContain("close");
     expect(ids(contextMenuItems(projectTarget(), grouped, []))).not.toContain("close");
   });
 

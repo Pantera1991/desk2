@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Layout, SessionInfo } from "@desk2/protocol";
+import type { Layout, SessionInfo, SleptSession } from "@desk2/protocol";
 import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 import type { QueuedMessage } from "./messageQueue";
 import type { TileView } from "./tileChat";
@@ -25,6 +25,17 @@ export interface ClosedSession {
   queue: QueuedMessage[];
 }
 
+/** One closed session that was asleep: it comes back asleep. */
+export interface ClosedSlept {
+  item: SleptSession;
+  title: string;
+  chat: string | null;
+  queue: QueuedMessage[];
+}
+
+export const sleptInfo = ({ slug, path, agent, instance, account }: SleptSession): SessionInfo =>
+  ({ slug, path, agent, instance, account: account ?? undefined });
+
 /** What was closed, or put off the screen, together. */
 export interface ClosedRecord {
   id: string;
@@ -39,6 +50,8 @@ export interface ClosedRecord {
   /** The session the person was in. */
   active?: string;
   sessions: ClosedSession[];
+  /** Absent in records of Desk 2.0.16 and older. */
+  slept?: ClosedSlept[];
   layout: Partial<Layout>;
 }
 
@@ -49,12 +62,14 @@ const MAX_CHARS = 1_500_000;
 
 type ClosedStorage = Pick<Storage, "getItem" | "setItem">;
 
+const cutChat = <T extends { chat: string | null }>(s: T): T => {
+  if (!s.chat) return s;
+  try { return { ...s, chat: JSON.stringify({ ...JSON.parse(s.chat), turns: [] }) }; } catch { return { ...s, chat: null }; }
+};
 const withoutHistory = (record: ClosedRecord): ClosedRecord => ({
   ...record,
-  sessions: record.sessions.map((s) => {
-    if (!s.chat) return s;
-    try { return { ...s, chat: JSON.stringify({ ...JSON.parse(s.chat), turns: [] }) }; } catch { return { ...s, chat: null }; }
-  }),
+  sessions: record.sessions.map(cutChat),
+  ...(record.slept && { slept: record.slept.map(cutChat) }),
 });
 
 /** Closed projects and sessions, newest first. They outlive a restart of Desk. */
@@ -155,10 +170,11 @@ export function putBack(now: string[], before: string[], own: (key: string) => b
 
 /** The layout after a record opened again. `opened`: the sessions by the slug they had. */
 export function restoredLayout(layout: Layout, record: ClosedRecord, opened: Map<string, SessionInfo>): Partial<Layout> {
-  const sessions = record.sessions.map((s) => s.info).filter((s) => opened.has(s.slug));
+  const asleep = record.slept?.map((s) => s.item);
+  const sessions = [...record.sessions.map((s) => s.info).filter((s) => opened.has(s.slug)), ...(asleep ?? []).map(sleptInfo)];
   const project = record.removed ? record.path : null;
   const own = ownKey(sessions, project);
-  const names = new Map(sessions.flatMap((s) => keysOf(s).map((key, i) => [key, keysOf(opened.get(s.slug)!)[i]] as const)));
+  const names = new Map(sessions.flatMap((s) => keysOf(s).map((key, i) => [key, keysOf(opened.get(s.slug) ?? s)[i]] as const)));
   const rename = (key: string) => names.get(key) ?? key;
   const before = record.layout;
   const next: Record<string, unknown> = {};
@@ -178,8 +194,11 @@ export function restoredLayout(layout: Layout, record: ClosedRecord, opened: Map
   if (project) {
     for (const key of PROJECT_LISTS) next[key] = putBack(layout[key] ?? [], before[key] ?? [], own, rename);
     next.hiddenProjects = (layout.hiddenProjects ?? []).filter((path) => !inside(project, path));
+  }
+  const back = asleep ?? (project ? before.slept ?? [] : []);
+  if (back.length) {
     const slept = layout.slept ?? [];
-    next.slept = [...slept, ...(before.slept ?? []).filter((s) => !slept.some((x) => x.slug === s.slug))];
+    next.slept = [...slept, ...back.filter((s) => !slept.some((x) => x.slug === s.slug))];
   }
   return next as Partial<Layout>;
 }
@@ -208,7 +227,7 @@ export interface Restored {
   failed: { session: ClosedSession; error: string }[];
 }
 
-const conversationOf = (raw: string | null): string | null => {
+export const conversationOf = (raw: string | null): string | null => {
   try { return (JSON.parse(raw ?? "null") as { sessionId?: string | null } | null)?.sessionId ?? null; } catch { return null; }
 };
 /** A chat closed in its first answer: the window does not know its conversation yet, the core does. */

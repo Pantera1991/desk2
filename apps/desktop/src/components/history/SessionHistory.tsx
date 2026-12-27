@@ -179,7 +179,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
                 {r.sessions.some((s) => s.manager) && <Crown size={13} className="sh-crown" role="img" aria-label={t("hist.manager")} />}
                 <span className="sh-cut">{r.name}</span>
                 <span className="sh-closed-about">
-                  {[r.kind === "project" && t("closed.sessions", { n: r.sessions.length }), formatRelativeDate(new Date(r.at).toISOString(), lang, Date.now()), r.hidden && t("closed.hidden")].filter(Boolean).join(" · ")}
+                  {[r.kind === "project" && t("closed.sessions", { n: r.sessions.length + (r.slept?.length ?? 0) }), formatRelativeDate(new Date(r.at).toISOString(), lang, Date.now()), r.hidden && t("closed.hidden")].filter(Boolean).join(" · ")}
                 </span>
                 <button type="button" className="btn-ghost btn-sm" aria-label={`${t(r.kind === "project" ? "closed.restoreProject" : "closed.restoreSession")}: ${r.name}`}
                   onClick={() => { moved.current = true; closeHistory(); restoreClosed(r.id); }}>

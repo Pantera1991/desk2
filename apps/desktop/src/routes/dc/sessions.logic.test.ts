@@ -190,6 +190,23 @@ describe("sessions.logic controller regressions", () => {
     },
   );
 
+  it("leaves out a branch whose sessions all stand under the one that gave them work", () => {
+    const { c } = makeController();
+    const project = c.props.model.projects[0];
+    const lead = c.props.model.sessions[0];
+    const wt = (name: string, more = {}) => ({ id: `/w/${name}`, branch: `feat/${name}`, path: `/w/${name}`, main: false, open: true, ...more });
+    const sess = (id: string, folder: string, parent?: string) => ({ ...lead, id, slug: id, wtId: folder, parent });
+    c.props.model = {
+      projects: [{ ...project, worktrees: [...project.worktrees, wt("kid"), wt("own"), wt("gone", { missing: true }), wt("empty")] }],
+      sessions: [lead, sess("k", "/w/kid", "s1"), sess("o", "/w/own"), sess("o2", "/w/own", "s1"), sess("g", "/w/gone", "s1")],
+    };
+    const rows = c.renderVals().hosts[0].projects[0].nodes;
+    expect(rows.map((w: any) => w.branch)).toEqual(["main", "feat/own", "feat/gone", "feat/empty"]);
+    expect(rows[0].sessions.map((x: any) => x.id)).toEqual(["s1", "k", "o2", "g"]);
+    // Its branch is still told, by the session itself.
+    expect(rows[0].sessions[1].tooltip).toContain("feat/kid");
+  });
+
   it("crowns the avatar of a session in Manager mode instead of calling it the lead", () => {
     const helpers = [{ id: "h", name: "x", task: "t", status: "running" }];
     for (const [lang, manager, lead] of [["pl", "Kierownik", "główna"], ["en", "Manager", "lead"]] as const) {
