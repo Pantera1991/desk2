@@ -1403,6 +1403,7 @@ fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::
     let temporary = temp_chat::list(&support);
     found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
     conversations::history::add_leads(&mut found, &conversations::history::keep_leads(&support, &app.hooks.state_dir));
+    conversations::history::mark_gone(&mut found, &app.hooks.state_dir);
     for info in app.terminals() {
         if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
             && let Some(session) = found.iter_mut().find(|s| s.id == id)
@@ -1461,7 +1462,7 @@ fn open_session_selected(
     let dir = Path::new(&path);
     worktree_disk::present(dir)?;
     if !dir.is_dir() {
-        return Err(format!("folder does not exist: {path}"));
+        return Err(tr!(format!("nie ma już folderu {path}"), format!("folder does not exist: {path}")));
     }
     let saved_layout = layout::load(&app.layout_path);
     // Resolve the effective account (rejecting unknown explicit IDs) before

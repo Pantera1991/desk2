@@ -445,6 +445,8 @@ export const en: Record<MessageKey, string> = {
   "hist.goChat": "open in chat",
   "hist.goTerm": "open in terminal",
   "hist.goThere": "go to it",
+  "hist.read": "read",
+  "hist.gone": "folder removed",
   "hist.total": "Sessions: {n}",
 
   // --- toasts ---

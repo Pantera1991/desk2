@@ -9,7 +9,7 @@ use super::{HEAD_LINES, folder, is_session_id, message_text, typed};
 use crate::accounts::Account;
 use crate::chat::TILE_CHAT;
 use crate::mirror::{Past, past};
-use crate::tiles;
+use crate::tiles::{self, checkout};
 use memchr::memmem;
 use serde::Serialize;
 use serde_json::Value;
@@ -47,6 +47,10 @@ pub struct Session {
     pub lead: Option<String>,
     /// How many sessions it gave work to, as far as Desk knows.
     pub children: u32,
+    /// Its folder is no longer there: it can be read, but not continued in that place.
+    pub gone: bool,
+    /// The project of a worktree that is gone.
+    pub worktree_of: Option<String>,
 }
 
 /// The last thing said, on one line.
@@ -200,6 +204,20 @@ pub fn add_leads(found: &mut [Session], leads: &HashMap<String, String>) {
     }
 }
 
+/// Tells the list whose folders were removed, and which project they were a worktree of.
+pub fn mark_gone(found: &mut [Session], state: &Path) {
+    let mut folders: HashMap<String, (bool, Option<String>)> = HashMap::new();
+    for session in found {
+        let (gone, root) = folders.entry(session.path.clone()).or_insert_with(|| {
+            let dir = Path::new(&session.path);
+            let gone = checkout::missing(dir) == Ok(true);
+            (gone, gone.then(|| checkout::saved(state, dir)).flatten().map(|c| c.root.display().to_string()))
+        });
+        session.gone = *gone;
+        session.worktree_of = root.clone();
+    }
+}
+
 /// Whether an agent can go on with this conversation. Of agents without transcripts that Desk reads it is not known: yes.
 pub fn exists(accounts: &[Account], agent: &str, id: &str) -> bool {
     if !matches!(agent, "claude" | "codex") {
@@ -240,6 +258,8 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
             manager,
             lead: None,
             children: 0,
+            gone: false,
+            worktree_of: None,
             id: file.id.clone(),
             agent: file.agent.into(),
             account: file.account.clone(),
@@ -735,12 +755,12 @@ mod tests {
             Session {
                 id: B.into(), agent: "claude".into(), account: "claude-home".into(), path: crm.display().to_string(), title: "napraw logowanie".into(),
                 last: Some(Said { mine: true, text: "napraw logowanie".into() }), model: None, branch: Some("main".into()), messages: None, modified_ms: 20_000,
-                tile: None, manager: false, lead: None, children: 0,
+                tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None,
             },
             Session {
                 id: A.into(), agent: "claude".into(), account: "claude-work".into(), path: shop.display().to_string(), title: "Koszyk w sklepie".into(),
                 last: Some(Said { mine: false, text: "Koszyk **działa**.".into() }), model: Some("claude-opus-5-6".into()), branch: Some("feat/x".into()),
-                messages: None, modified_ms: 10_000, tile: None, manager: false, lead: None, children: 0,
+                messages: None, modified_ms: 10_000, tile: None, manager: false, lead: None, children: 0, gone: false, worktree_of: None,
             },
         ]);
     }
@@ -881,6 +901,30 @@ mod tests {
             assert!(found.iter().any(|s| s.id == id && s.messages == Some(2)));
             assert!(!read(std::slice::from_ref(&account), "claude", "claude-default", id).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn a_conversation_of_a_removed_worktree_says_so_and_names_its_project() {
+        use crate::orchestrator::git;
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let (state, app) = (desk.folder("state"), desk.folder("app"));
+        let tree = app.with_file_name("app-worktrees").join("mcp/task");
+        git(&app, &["init", "-q", "-b", "main"]).unwrap();
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "x"]).unwrap();
+        git(&app, &["worktree", "add", "-q", "-b", "wf/mcp/task", tree.to_str().unwrap()]).unwrap();
+        for (id, dir) in [(A, &tree), (B, &app)] {
+            write(&claude_file(&account, dir, id), 1, &[typed_line(1, dir, "cli", "test"), answer(2, dir, "done")]);
+        }
+        checkout::observe(&state, &tree);
+        let marked = || {
+            let mut found = desk.list(std::slice::from_ref(&account), &[(A, "seschat:kid")], false);
+            mark_gone(&mut found, &state);
+            found.into_iter().map(|s| (s.id, s.gone, s.worktree_of)).collect::<HashSet<_>>()
+        };
+        assert_eq!(marked(), HashSet::from([(A.into(), false, None), (B.into(), false, None)]));
+        git(&app, &["worktree", "remove", tree.to_str().unwrap()]).unwrap();
+        assert_eq!(marked(), HashSet::from([(A.into(), true, Some(app.display().to_string())), (B.into(), false, None)]));
     }
 
     #[test]

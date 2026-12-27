@@ -445,6 +445,8 @@ export const pl = {
   "hist.goChat": "otwórz w czacie",
   "hist.goTerm": "otwórz w terminalu",
   "hist.goThere": "przejdź do niej",
+  "hist.read": "czytaj",
+  "hist.gone": "bez folderu",
   "hist.total": "Sesje: {n}",
 
   // --- toasts ---
