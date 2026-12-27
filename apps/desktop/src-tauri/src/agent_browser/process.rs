@@ -38,6 +38,19 @@ pub(super) fn reserve(port: u16) -> Result<TcpListener, String> {
     ))
 }
 
+pub(super) fn check_headless(browser: &Browser) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if browser.name == "Chrome" && !front_check::chrome::testing_chrome().is_file() {
+        return Err(tr!(
+            "Umieść Google Chrome for Testing w folderze Aplikacje i spróbuj ponownie.",
+            "Put Google Chrome for Testing in Applications and try again."
+        ).into());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = browser;
+    Ok(())
+}
+
 fn command_with_mode(
     browser: &Browser,
     profile: &Path,
@@ -417,12 +430,8 @@ impl Running {
         headless: bool,
         cookie_reader_browser: Option<&'static str>,
     ) -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
-        if headless && browser.name == "Chrome" && !Path::new(cmd.get_program()).is_file() {
-            return Err(tr!(
-                "Umieść Google Chrome for Testing w folderze Aplikacje i spróbuj ponownie.",
-                "Put Google Chrome for Testing in Applications and try again."
-            ).into());
+        if headless {
+            check_headless(&browser)?;
         }
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
@@ -526,9 +535,11 @@ impl Running {
             .take()
             .map(|(_, ws)| ws)
             .ok_or_else(|| "missing debugger endpoint".to_string())?;
-        // Intentionally drop `Child` without killing so the browser stays alive
-        // for subsequent MCP tool calls.
-        drop(running.child);
+        // MCP can stay connected through many idle restarts. Reap each
+        // child on exit without blocking calls or killing a shared browser.
+        std::thread::spawn(move || {
+            let _ = running.child.wait();
+        });
         Ok(Detached {
             pid: Some(pid),
             ws,

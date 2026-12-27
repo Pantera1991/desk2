@@ -875,6 +875,23 @@ impl Session {
             return Err(tr!("Najpierw zamknij przeglądarkę Desk.", "Close the Desk browser first.").into());
         }
 
+        // Imported profiles can be launched by MCP on demand. A manual blank
+        // profile, in contrast, is only shareable while opened by the GUI.
+        if action == Action::Enable && target_id.is_some() {
+            process::check_headless(&browser)?;
+            with_settings_lock(support, |settings| {
+                if settings.default_profile != target_id {
+                    return Err(tr!(
+                        "Profil przeglądarki się zmienił. Spróbuj ponownie.",
+                        "Browser profile changed. Try again."
+                    ).into());
+                }
+                settings.enabled = true;
+                Ok(((), true))
+            })?;
+            self.issue = None;
+            return Ok(());
+        }
         if action == Action::SignIn {
             // Ensure no leftover CLI browser holds the same profile open.
             self.stop_profile_browsers(support, target_id.as_deref(), false)?;
@@ -1533,7 +1550,9 @@ impl Session {
                 None => Profile::Empty,
             }
         };
-        let browser_use = current.is_some_and(|r| !r.private())
+        // Keep the off switch available even while MCP has released the browser.
+        let browser_use = (settings.enabled && settings.default_profile.is_some())
+            || current.is_some_and(|r| !r.private())
             || settings
                 .launched
                 .iter()
@@ -2974,6 +2993,24 @@ mod tests {
         assert_ne!(st.profile, Profile::Shared);
         assert!(!st.cookies_ready);
         assert!(st.issue.is_some());
+    }
+
+    #[test]
+    fn idle_imported_profile_can_still_be_disabled() {
+        let root = tempdir().unwrap();
+        let support = root.path().join("support");
+        let home = root.path().join("home");
+        fs::create_dir_all(&support).unwrap();
+        let settings = Settings {
+            enabled: true,
+            default_profile: Some("imported".into()),
+            ..Settings::default()
+        };
+        settings.save(&support).unwrap();
+        let mut session = Session::default();
+        assert!(session.status(&support, &home, "system", false).unwrap().browser_use);
+        session.apply(&support, &home, "system", Action::Disable).unwrap();
+        assert!(!session.status(&support, &home, "system", false).unwrap().browser_use);
     }
 
     #[test]

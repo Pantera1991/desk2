@@ -42,6 +42,12 @@ impl Lease {
         Ok(Some(Self { entry, path, file }))
     }
 
+    fn expire(lease: &mut Option<Self>, idle: Duration) {
+        if idle >= IDLE {
+            *lease = None;
+        }
+    }
+
     fn last(&self) -> bool {
         self.file.unlock().is_ok() && self.file.try_lock().is_ok()
     }
@@ -105,9 +111,7 @@ pub(super) fn serve(
         if let Some(status) = server.try_wait().map_err(|e| e.to_string())? {
             return Ok(status.code().unwrap_or(1));
         }
-        if used.elapsed() >= IDLE {
-            lease = None;
-        }
+        Lease::expire(&mut lease, used.elapsed());
         let line = match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(line) => line,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -175,9 +179,12 @@ mod tests {
         };
         let join = |created| Lease::join(dir.path(), entry.clone(), created).unwrap();
         assert!(join(false).is_none());
-        let first = join(true).unwrap();
+        let mut first = join(true);
         let second = join(false).unwrap();
-        drop(first);
+        Lease::expire(&mut first, IDLE - Duration::from_secs(1));
+        assert!(first.is_some());
+        Lease::expire(&mut first, IDLE);
+        assert!(first.is_none());
         assert!(second.path.exists());
         drop(second);
         assert!(join(false).is_none());
