@@ -483,11 +483,12 @@ export function BrowserView() {
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!mod || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
       if (key === "t") {
         e.preventDefault();
-        void handleNewTab(DEFAULT_HOME_URL);
+        e.stopPropagation();
+        if (!e.repeat) void handleNewTab(DEFAULT_HOME_URL);
       } else if (key === "w" && activeTab) {
         e.preventDefault();
         void handleCloseTab(activeTab.id);
@@ -500,11 +501,14 @@ export function BrowserView() {
         void handleAction("reload");
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+    // Run before Shell's bubbling terminal shortcut regardless of mount order.
+    window.addEventListener("keydown", onKeyDown, true);
+    const newTab = isTauriRuntime() ? listen("native-page-new-tab", () => void handleNewTab(DEFAULT_HOME_URL)) : null;
     // ⌘W while the page has the keyboard.
     const inPage = isTauriRuntime() && activeTab ? nativeBrowser.onCloseKey(() => void handleCloseTab(activeTab.id)) : null;
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      void newTab?.then((off) => off());
       void inPage?.then((off) => off());
     };
   }, [activeTab, handleAction, handleCloseTab, handleNewTab]);
@@ -839,6 +843,11 @@ export function BrowserView() {
               urlFocusedRef.current = true;
               e.currentTarget.select();
             }}
+            onClick={(e) => {
+              // WebKit can collapse the focus selection on mouse-up. Keep an explicit drag selection.
+              const input = e.currentTarget;
+              if (input.selectionStart === input.selectionEnd) input.select();
+            }}
             onBlur={() => {
               urlFocusedRef.current = false;
               if (activeTab) setUrlInput(activeTab.url);
@@ -920,16 +929,18 @@ export function BrowserView() {
           >
             <ExternalLink size={14} />
           </button>
-          <button
-            type="button"
-            className="br-icon-btn"
-            disabled={!activeTab}
-            onClick={() => void handleAction("devtools")}
-            title={tr("Narzędzia deweloperskie (Inspector)")}
-            aria-label="Inspector"
-          >
-            <Code2 size={14} />
-          </button>
+          {snapshot.devtools && !importedProfileId && (
+            <button
+              type="button"
+              className="br-icon-btn"
+              disabled={!activeTab}
+              onClick={() => void handleAction("devtools")}
+              title={tr("Narzędzia deweloperskie (Inspector)")}
+              aria-label="Inspector"
+            >
+              <Code2 size={14} />
+            </button>
+          )}
         </div>
       </div>
 

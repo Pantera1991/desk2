@@ -62,6 +62,7 @@ pub struct NativeBrowserSnapshot {
     pub active_session: String,
     pub active_tab_id: Option<String>,
     pub visible: bool,
+    pub devtools: bool,
     pub tabs: Vec<NativeTab>,
     pub session_counts: HashMap<String, usize>,
 }
@@ -173,6 +174,11 @@ impl ManagerState {
 }
 
 static STATE: OnceLock<Mutex<ManagerState>> = OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn tab_on_screen() -> bool {
+    STATE.get().and_then(|state| state.try_lock().ok()).is_some_and(|s| s.on_screen().is_some())
+}
 
 fn lock() -> MutexGuard<'static, ManagerState> {
     STATE
@@ -399,6 +405,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
         active_session: st.active_session.clone(),
         active_tab_id,
         visible: st.place.is_some(),
+        devtools: cfg!(debug_assertions),
         tabs,
         session_counts,
     }

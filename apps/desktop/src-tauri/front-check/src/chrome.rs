@@ -21,6 +21,20 @@ pub struct FoundChrome {
     pub executable: PathBuf,
 }
 
+/// A hidden Google Chrome shares its Dock identity with the person's own one, so a
+/// click on their icon can land in it. Google's com.google.chrome.for.testing bundle
+/// does not: prefer it when it is there, but never require it.
+#[cfg(target_os = "macos")]
+pub fn testing_chrome() -> PathBuf {
+    let relative = "Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+    let system = Path::new("/").join(relative);
+    if system.is_file() {
+        return system;
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(relative))
+        .filter(|p| p.is_file()).unwrap_or(system)
+}
+
 /// Find any Chromium-based browser on this machine (preferring Google Chrome / Chromium / Brave).
 pub fn find_chrome() -> Option<FoundChrome> {
     if let Ok(explicit) = std::env::var("FRONT_CHECK_CHROME") {
@@ -36,6 +50,10 @@ pub fn find_chrome() -> Option<FoundChrome> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let executable = testing_chrome();
+        if executable.is_file() {
+            return Some(FoundChrome { name: "Chrome for Testing", executable });
+        }
         let candidates: &[(&str, &str)] = &[
             ("Chrome", "Google Chrome.app"),
             ("Chromium", "Chromium.app"),

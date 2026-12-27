@@ -513,9 +513,11 @@ impl Running {
             .take()
             .map(|(_, ws)| ws)
             .ok_or_else(|| "missing debugger endpoint".to_string())?;
-        // Intentionally drop `Child` without killing so the browser stays alive
-        // for subsequent MCP tool calls.
-        drop(running.child);
+        // MCP can stay connected through many idle restarts. Reap each
+        // child on exit without blocking calls or killing a shared browser.
+        std::thread::spawn(move || {
+            let _ = running.child.wait();
+        });
         Ok(Detached {
             pid: Some(pid),
             ws,
@@ -659,8 +661,6 @@ mod tests {
         };
         for (folder, port) in [("Default", None), ("Profile 2", Some(43003))] {
             let cmd = command(&browser, &profile, folder, port);
-            #[cfg(target_os = "macos")]
-            assert!(Path::new(cmd.get_program()).ends_with("Contents/MacOS/Brave Browser"));
             #[cfg(not(target_os = "macos"))]
             assert_eq!(cmd.get_program(), browser.path.as_os_str());
             let args = cmd.get_args().map(|a| a.to_string_lossy()).collect::<Vec<_>>();

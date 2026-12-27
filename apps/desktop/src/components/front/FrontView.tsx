@@ -267,6 +267,13 @@ export function FrontScreensView({
                   })
                 : `${run.checked} / ${run.views} ${checkedViewsLabel(run.checked, lang)}.`;
 
+  const omitted = run?.scope === "map" && run.phase === "done" && allViews.length ? [
+    ...state.project.sizes.filter((x) => !allViews.some((v) => v.size === x)).map((x) => frontSizeLabel(x, lang)),
+    ...state.project.themes.filter((x) => !allViews.some((v) => v.theme === x)).map((x) => frontThemeLabel(x, lang)),
+    ...state.project.languages.filter((x) => !allViews.some((v) => v.language === x)).map((x) => frontLanguageLabel(x, lang)),
+    ...state.project.dataModes.filter((x) => !allViews.some((v) => v.data === x)).map((x) => frontDataModeLabel(x, lang)),
+  ] : [];
+
   const hasFilters =
     filters.screen !== "all" ||
     filters.size !== "all" ||
@@ -418,6 +425,14 @@ export function FrontScreensView({
           )}
         </div>
       </header>
+
+      {omitted.length > 0 && (
+        <section className="fr-notice is-accent" role="status">
+          <p className="fr-notice-body">
+            {fill(tr("Mapowanie używa jednego widoku na stan. Pominięte warianty to {variants}. Wybierz „Sprawdź ponownie”, aby je uwzględnić."), { variants: omitted.join(", ") })}
+          </p>
+        </section>
+      )}
 
       {/* Mapping explanation (shown only during first-time mapping) */}
       {isMapping && (

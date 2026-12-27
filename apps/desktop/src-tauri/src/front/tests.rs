@@ -362,6 +362,44 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) {
 }
 
 #[test]
+fn manual_check_includes_phone_and_dark_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+    let mut project = front_check::discover_fronts(dir.path()).unwrap().remove(0);
+    project.sizes = vec![FrontSize::Desktop, FrontSize::Phone];
+    project.themes = vec!["light".into(), "dark".into()];
+    let variants = super::engine::check_variants(&project, FrontRunScope::All);
+    assert!(variants.iter().any(|v| v.size == FrontSize::Phone));
+    assert!(variants.iter().any(|v| v.theme == "dark"));
+    assert!(super::engine::check_variants(&project, FrontRunScope::Changed).is_empty());
+}
+
+#[test]
+fn startup_error_finishes_the_run_seen_by_live_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    make_vite_project(dir.path(), "vite");
+    let host = FakeHost::new();
+    let runner = ScriptedRunner::new(|req, emit| {
+        let mut run = make_map_outcome(req.project, vec![], vec![], vec![]).run;
+        run.id = "map-runner".into();
+        run.phase = FrontPhase::Starting;
+        emit(FrontEvent::Run { run });
+        Err("No Chrome, Chromium, Brave, or Edge browser found on this computer.".into())
+    });
+    let engine = Arc::new(FrontEngine::with_parts(
+        support.path().to_path_buf(), host.clone(), runner, fast_config(), false,
+    ));
+    engine.allow(dir.path(), None, true).unwrap();
+    wait_until(Duration::from_secs(3), || {
+        host.batches.lock().unwrap().iter().flat_map(|b| &b.events).any(|event| {
+            matches!(event, FrontEvent::Run { run } if run.phase == FrontPhase::Failed
+                && run.id == "map-runner" && run.reason == Some(FrontReason::Browser))
+        })
+    });
+}
+
+#[test]
 fn folder_without_front_returns_empty_and_caches_until_config_changes() {
     let dir = tempfile::tempdir().unwrap();
     let support = tempfile::tempdir().unwrap();

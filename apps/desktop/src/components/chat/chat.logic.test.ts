@@ -2,6 +2,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { routeNativeDrop } from "@/lib/dropPath";
 import { setPrefs } from "@/state/prefs";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
@@ -153,6 +154,24 @@ describe("attachments in the composer", () => {
     const vals = () => s.logic.renderVals() as unknown as Vals;
     return { ...s, attachFiles, paste, vals };
   }
+
+  it("attaches Finder paths to the chat under the pointer without a DOM FileList", async () => {
+    const c = composer("native-drop");
+    const talk = document.createElement("div");
+    talk.className = "cx-talk";
+    const field = talk.appendChild(document.createElement("textarea"));
+    const { fieldRef } = c.logic.renderVals() as unknown as { fieldRef: (el: HTMLTextAreaElement | null) => void };
+    const hit = vi.spyOn(document, "elementFromPoint").mockReturnValue(field);
+    try {
+      fieldRef(field);
+      routeNativeDrop({ x: 41, y: 82 }, ["/tmp/test file.txt"]);
+      expect(hit).toHaveBeenCalledWith(41, 82);
+      await vi.waitFor(() => expect(c.attachFiles).toHaveBeenCalledWith([], "drop", ["/tmp/test file.txt"]));
+    } finally {
+      fieldRef(null);
+      hit.mockRestore();
+    }
+  });
 
   it("takes a pasted image, marks it in the text and sends it", async () => {
     const c = composer("att-1");
@@ -309,6 +328,35 @@ describe("the \"/\" list", () => {
     expect(c.vals().draft).toBe("/clear ");
     expect(c.own.clear).not.toHaveBeenCalled();
     expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps Escape inside + when WebKit leaves focus on the fullscreen session", () => {
+    const c = composer();
+    const session = document.body.appendChild(document.createElement("div"));
+    session.tabIndex = 0;
+    const chat = session.appendChild(document.createElement("div"));
+    chat.className = "chat-appearance";
+    const field = chat.appendChild(document.createElement("textarea"));
+    const plus = chat.appendChild(document.createElement("button"));
+    const { fieldRef, plusMenu } = c.logic.renderVals() as unknown as {
+      fieldRef: (el: HTMLTextAreaElement | null) => void; plusMenu: (e: MouseEvent) => void;
+    };
+    fieldRef(field);
+    c.logic.componentDidMount();
+    const exitFull = vi.fn();
+    session.addEventListener("keydown", exitFull);
+    try {
+      session.focus();
+      plus.addEventListener("click", plusMenu);
+      plus.click();
+      expect(c.logic.state.menu).toBe("plus");
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(c.logic.state.menu).toBe("");
+      expect(exitFull).not.toHaveBeenCalled();
+    } finally {
+      c.logic.componentWillUnmount();
+      session.remove();
+    }
   });
 
   it("closes on Escape, which goes no further while a list is open", () => {

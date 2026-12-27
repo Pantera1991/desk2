@@ -441,6 +441,12 @@ describe("sessions.logic controller regressions", () => {
     expect(toast.mock.calls.at(-1)![0]).toContain("Czeka na dysk „agents”");
   });
 
+  it("pairs the lens toolbar foreground with a window surface even on a dark terminal", () => {
+    const bar = /\.lens-bar\{([^}]*)\}/.exec(styles)?.[1];
+    expect(bar).toContain("background:var(--elevated)");
+    expect(bar).toContain("color:var(--fg)");
+  });
+
   it("fires keyboard handlers once and closes only the topmost layer on Escape", () => {
     const { c, toast } = makeController();
     c.setState({ mode: "preview", pvEdit: true, pvDraft: "unsaved draft", wtModal: true, wtQuery: "" });
