@@ -31,7 +31,8 @@
 .skills .sk-search:focus-within{border-color:var(--accent)}
 .skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
 .skills .sk-table{border-radius:14px;overflow:auto}
-.skills .matrix{min-width:1160px;width:100%;table-layout:auto}
+.skills .sk-empty{align-items:center;padding:var(--space-8)}
+.skills .matrix{width:100%;table-layout:auto}
 .skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
 .skills .matrix th{color:var(--fg-muted);text-transform:none;letter-spacing:0;font-weight:600;background:var(--elevated-2);height:45px}
 .skills .matrix th:first-child,.skills .matrix td:first-child{padding-left:16px;max-width:260px}
@@ -65,3 +66,21 @@
 .skills .sk-add{margin-bottom:8px}
 .skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;align-items:center}
 @media (prefers-reduced-motion:reduce){.skills .sk-spin,.skills .sk-drawer{animation:none}}
+
+/* Put the source under the skill and the avatar above the agent name on small screens. */
+@media (max-width: 1220px) {
+  .skills .matrix{table-layout:fixed}
+  .skills .matrix th:nth-child(2),.skills .matrix td:nth-child(2){display:none}
+  .skills .matrix th:nth-child(n+3):not(:last-child){width:auto!important}
+  .skills .matrix th:first-child{width:21%!important}
+  .skills .matrix th:last-child{width:23%!important}
+  .skills .matrix th .row{flex-direction:column;gap:var(--space-1)}
+  .skills .matrix th,.skills .matrix td{padding-inline:var(--space-1)}
+  .skills .matrix td:first-child .row{flex-wrap:wrap}
+  .skills .sk-name{overflow-wrap:anywhere}
+  .skills .matrix .field{width:100%;min-width:0}
+  .skills .sk-inline-source{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media (min-width: 1221px) {
+  .skills .sk-inline-source{display:none}
+}

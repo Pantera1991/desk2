@@ -78,3 +78,46 @@ test("a hidden button is found, and so is the step that needs it", async () => {
   assert.equal(step?.change, "gone");
   assert.match(step.why, /there is no "Zatrzymaj odpowiedź"/);
 });
+
+test("English screens show translated controls, including labels supplied by view logic", async () => {
+  // Use states without Polish project descriptions, chat messages or other user content.
+  const views = new Map([
+    ["przegląd", ["actions"]], ["sesje", ["siatka"]], ["sesje: bez sesji", ["pusty"]],
+    ["zdalnie", ["główny", "tunel cloudflare", "tailscale", "podgląd: bus"]], ["konta", ["główny"]], ["konta: bez kont", ["pusty"]],
+    ["opcje", ["główny", "Skróty"]], ["skille", ["główny", "serwery MCP", "wtyczki"]],
+    ["skille: bez skilli", ["pusty"]], ["boty: bez botów", ["pusty"]], ["głos", ["na żywo"]],
+  ]);
+  const variants = ["narrow-en-dark", "normal-en-light"];
+  const chosen = SCENES.filter(s => views.has(s.id)).map(s => ({
+    ...s, states: s.states.filter(state => views.get(s.id).includes(state.name)),
+  }));
+  const seen = await pass(page, {
+    scenes: chosen, variants, inspect: {
+      script: "",
+      // Session names and helper tasks are free text. Inspect the sidebar controls separately.
+      call: `({
+        text: document.body.innerText,
+        sidebar: Array.from(document.querySelectorAll(".se-host, .se-helper .se-meta"), el => el.innerText),
+        matrixFits: Array.from(document.querySelectorAll(".sk-table"), el => el.scrollWidth <= el.clientWidth),
+      })`,
+    },
+  });
+  assert.deepEqual(seen.problems, []);
+  for (const [scene, names] of views) for (const name of names) {
+    const key = `${scene} / ${name}`;
+    const state = seen.states[key];
+    for (const variant of variants) {
+      const result = state?.found?.[variant];
+      assert.ok(result?.text, state?.failed ?? key);
+      const text = scene === "sesje" && variant === "normal-en-light" ? result.sidebar.join("\n") : result.text;
+      assert.ok(text, key);
+      if (key === "skille / główny") assert.deepEqual(result.matrixFits, [true], variant);
+      if (scene === "skille: bez skilli") {
+        assert.match(text, /No skills/);
+        assert.doesNotMatch(text, /Clear the search/);
+      }
+      if (scene === "sesje: bez sesji") assert.match(text, /Open a project/);
+      assert.doesNotMatch(text, /[ąćęłńóśźż]|\b(?:Paleta|Opcje|Skille|Wtyczki|Karty|Stos|Obsydian|Szef Sztabu|Okno 5 h|Kod ważny|Pracuje|Wklej|Ten Mac|Tunel Cloudflare|nie ustawiono)\b/i, key);
+    }
+  }
+});

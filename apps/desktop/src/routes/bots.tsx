@@ -930,8 +930,8 @@ export function BotsView() {
 
   const openCreate = (preset?: QuickBotPreset) => {
     setEditing(null);
-    setName(preset?.name ?? "");
-    setPrompt(preset?.prompt ?? "");
+    setName(preset ? tr(preset.name) : "");
+    setPrompt(preset ? tr(preset.prompt) : "");
     setAvatar(preset?.avatar ?? BOT_AVATARS[bots.length % BOT_AVATARS.length]);
     setHost("local");
     setAgent(defaultNewAgent);
@@ -1084,8 +1084,8 @@ export function BotsView() {
   const applyTemplate = (tplId: string) => {
     const quick = OPENBOT_QUICK_PRESETS.find((p) => p.id === tplId);
     if (quick) {
-      setName(quick.name);
-      setPrompt(quick.prompt);
+      setName(tr(quick.name));
+      setPrompt(tr(quick.prompt));
       setAvatar(quick.avatar);
       setQuietWhenNoAction(Boolean(quick.quiet));
       setPendingCron(quick.cron ?? "");
@@ -1094,8 +1094,8 @@ export function BotsView() {
     }
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
-    setName(tpl.spec.name);
-    setPrompt(tpl.spec.prompt);
+    setName(tr(tpl.spec.name));
+    setPrompt(tr(tpl.spec.prompt));
     if (tpl.spec.avatar) setAvatar(tpl.spec.avatar);
     setQuietWhenNoAction(Boolean(tpl.spec.quietWhenNoAction));
     const sched = tpl.spec.triggers.find((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule");
@@ -1491,8 +1491,8 @@ export function BotsView() {
                   >
                     <AgentAvatar id={preset.avatar} size="sm" />
                     <div className="stack" style={{ gap: 2, minWidth: 0, textAlign: "left" }}>
-                      <strong className="clip" style={{ fontSize: 13 }}>{preset.name}</strong>
-                      <span className="muted clip" style={{ fontSize: 11}}>{preset.role}</span>
+                      <strong className="clip" style={{ fontSize: 13 }}>{tr(preset.name)}</strong>
+                      <span className="muted clip" style={{ fontSize: 11}}>{tr(preset.role)}</span>
                     </div>
                   </button>
                 ))}
@@ -1644,7 +1644,7 @@ export function BotsView() {
                   </option>
                   {modalEfforts.map((lv) => (
                     <option key={lv} value={lv}>
-                      {effortLabel(lv)}
+                      {tr(effortLabel(lv))}
                     </option>
                   ))}
                 </select>
@@ -1768,14 +1768,14 @@ export function BotsView() {
               <div className="nb-tpls">
                 {OPENBOT_QUICK_PRESETS.map((p) => (
                   <button key={p.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(p.id)}>
-                    {p.name}
+                    {tr(p.name)}
                   </button>
                 ))}
                 {templates
                   .filter((t) => t.spec.host === "local" && !OPENBOT_QUICK_PRESETS.some((p) => p.id === t.id))
                   .map((t) => (
                     <button key={t.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(t.id)}>
-                      {t.spec.name}
+                      {tr(t.spec.name)}
                     </button>
                   ))}
               </div>

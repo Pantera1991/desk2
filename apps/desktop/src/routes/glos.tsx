@@ -18,6 +18,7 @@ import { useGestures } from "@/state/gestures";
 import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOptions } from "@desk2/protocol";
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
 import { Component } from "./dc/glos.logic";
+import { useTr } from "@/dc/useTr";
 import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { useWake, WakeControls } from "@/state/wake";
@@ -90,13 +91,14 @@ export function GlosView() {
   }, [qc,toast,t]);
 
 
+  const sharedTr = useTr();
   const tr = useCallback(
     (text: string): string => {
       if (lang === "pl") return text;
       const key = GLOS_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
+      return key ? translate(lang, key) : sharedTr(text);
     },
-    [lang],
+    [lang, sharedTr],
   );
 
   const { data: voiceStatus = null } = useQuery<VoiceModelStatus>({

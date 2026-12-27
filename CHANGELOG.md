@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Chat motion on the computer now covers the rest of the conversation: sending a message lifts the bubble out of the composer and settles the field back to one line, the active thinking/working line carries a single moving light and tabular rolling seconds, question and approval cards enter from below (with buttons active from the first frame) and fold to one line after you answer, queued messages slide smoothly into the conversation and reorder without jumping, the floating "To bottom" button slides in when you scroll up, and the time and action buttons settle in a reserved slot when an answer finishes or stops. Opening old threads, switching sessions, waking a sleeping session, reduced motion, hidden tiles and hidden windows play no animations.
 
 ### Fixed
+- Desktop views now fit the skills matrix and camera errors in narrow windows, guide users through empty skills and sessions, and keep automation channels, bot notices and proof checkboxes in place. Fixed missing English labels and Polish transcription counts.
 - Reading higher up in a conversation while an answer grows at the bottom no longer pulls the text away under your eyes, and expanding or collapsing steps keeps the clicked line in place.
 - Phone chat: tapping the iPhone status bar to jump to the top now turns off auto-follow, and a missed scroll-momentum end event no longer leaves auto-follow stuck off until the next gesture.
 

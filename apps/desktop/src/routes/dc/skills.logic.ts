@@ -138,7 +138,7 @@ export class Component extends DCLogic {
       const path = skill.path;
       const access = accessFor(skill,agents,(access,agent,enabled) => this.update('skills',skill.id,{access},skill.id,agent,enabled));
       const claude = accessFor({...skill,access:skill.claudeOn ? '1' : '0'},[AGENTS[0]],(_access,agent,enabled) => this.update('skills',skill.id,{claudeOn:enabled},skill.id,agent,enabled))[0];
-      return {...skill,path,access,claude,preview:'Pokaż '+skill.name+' · SKILL.md',modeLabel:'Tryb przekazania · '+skill.name,
+      return {...skill,path,access,claude,shortSource:skill.builtin ? this.tr("wbudowany w Desk") : skill.source,preview:this.tr('Pokaż {name} · SKILL.md',{name:skill.name}),modeTitle:this.tr(skill.mode),modeLabel:this.tr('Tryb przekazania')+' · '+skill.name,
         changeMode:e => this.update('skills',skill.id,{mode:e.target.value}),
         open:() => this.setState({preview:skill.id,sourceVisible:!!skill.builtin})};
     });
@@ -158,14 +158,14 @@ export class Component extends DCLogic {
       return {...server,icon:SERVER_ICON,access,accessLabel:this.tr('Dostęp do serwera {name}',{name:server.name}),
         detail:[server.projectSource?.projectPath,server.source,server.route,server.count ? toolCount(server.count) : ''].filter(Boolean).join(' · '),
         canEditSource:!!server.projectSource && !!this.props.onEditSource, editSource:() => editSource(server.projectSource),
-        status:server.testing ? 'Testuję' : server.connected ? 'Połączono' : server.tested ? 'Błąd połączenia' : this.tr(nativePl["native.configured"]),
+        status:this.tr(server.testing ? 'Testuję' : server.connected ? 'Połączono' : server.tested ? 'Błąd połączenia' : nativePl["native.configured"]),
         badge:server.testing ? 'badge--accent' : server.connected ? 'badge--emerald' : '',
         dot:server.testing ? 'dot--accent live-dot' : server.connected ? 'dot--emerald' : '',
         effect:server.testing ? 'sweep' : '', idle:!server.testing && !server.tested, testOk:!!server.tested && !!server.connected, testError:server.testError || '', test:() => this.test(server.name,server.id)};
     });
     const formPatch = patch => this.setState({form:{...s.form,...patch},error:''});
     const keys = s.form.keys.map((k,i) => ({
-      ...k,label:'Nazwa klucza '+(i+1),secret:'Wartość klucza '+(i+1),removeLabel:'Usuń klucz '+(i+1),
+      ...k,label:this.tr('Nazwa klucza')+' '+(i+1),secret:this.tr('Wartość klucza')+' '+(i+1),removeLabel:this.tr('Usuń klucz')+' '+(i+1),
       change:e => formPatch({keys:s.form.keys.map(x => x.id === k.id ? {...x,name:e.target.value} : x)}),
       remove:() => formPatch({keys:s.form.keys.filter(x => x.id !== k.id)})
     }));
@@ -191,16 +191,16 @@ export class Component extends DCLogic {
       this.setState({extraServers:[server,...base.extraServers],adding:false,error:'',form:blank()});
       notify(this.tr('Dodano serwer MCP · {name}',{name}));
     };
-    const plugins = s.plugins.map((p,i) => !isBrowserPreview() ? ({...p,readonly:true,kind:p.agent,summary:[p.version,p.path].filter(Boolean).join(' · '),color:'var(--fg-muted)',icon:ICONS[0],label:p.enabled ? 'Włączona w konfiguracji agenta' : 'Wyłączona w konfiguracji agenta'}) : ({...p,readonly:false,label:p.on ? 'Zainstalowano' : 'Zainstaluj',
-      action:(p.on ? 'Odinstaluj ' : 'Zainstaluj ')+p.name,
+    const plugins = s.plugins.map((p,i) => !isBrowserPreview() ? ({...p,readonly:true,kind:p.agent,summary:[p.version,p.path].filter(Boolean).join(' · '),color:'var(--fg-muted)',icon:ICONS[0],label:this.tr(p.enabled ? 'Włączona w konfiguracji agenta' : 'Wyłączona w konfiguracji agenta')}) : ({...p,readonly:false,name:this.tr(p.name),kind:this.tr(p.kind),summary:this.tr(p.summary),label:this.tr(p.on ? 'Zainstalowano' : 'Zainstaluj'),
+      action:this.tr(p.on ? 'Odinstaluj' : 'Zainstaluj')+' '+this.tr(p.name),
       toggle:() => { this.update('plugins',i,{on:!p.on}); notify(this.tr(p.on ? 'Odinstalowano · {name}' : 'Zainstalowano · {name}',{name:p.name})); }}));
     return {
-      previewOnly:isBrowserPreview(), nativePlugins:this.tr(nativePl["native.plugins"]), pluginsEmpty:!s.plugins.length, metrics, sync, syncing:s.syncing, syncLabel:s.syncing ? this.tr('Odświeżam…') : isBrowserPreview() ? this.tr('Synchronizuj z Claude') : this.tr('Odśwież'),
+      previewOnly:isBrowserPreview(), nativePlugins:this.tr(nativePl["native.plugins"]), pluginsEmpty:!s.plugins.length, metrics:metrics.map(m => ({...m,name:this.tr(m.name)})), sync, syncing:s.syncing, syncLabel:s.syncing ? this.tr('Odświeżam…') : isBrowserPreview() ? this.tr('Synchronizuj z Claude') : this.tr('Odśwież'),
       spin:s.syncing ? 'sk-spin' : '', lastSync:s.lastSync || this.tr('jeszcze nie w tej sesji'),
       lastSyncLabel:this.tr(isBrowserPreview() ? 'Ostatnia synchronizacja:' : 'Ostatni odczyt:'),
-      tabs:['Skille','Serwery MCP','Wtyczki'].map((name,i) => ({name,count:counts[i],selected:s.tab === i,show:() => this.setState({tab:i})})),
-      showSkills:s.tab === 0, showServers:s.tab === 1, showPlugins:s.tab === 2, agents, modes:MODES,
-      rows:filtered, query:s.query, filtering:!!query, found:filtered.length+' / '+rows.length, none:!filtered.length,
+      tabs:['Skille','Serwery MCP','Wtyczki'].map((name,i) => ({name:this.tr(name),count:counts[i],selected:s.tab === i,show:() => this.setState({tab:i})})),
+      showSkills:s.tab === 0, showSearch:s.tab === 0 && rows.length > 0, showServers:s.tab === 1, showPlugins:s.tab === 2, agents, modes:MODES.map(value => ({value,label:this.tr(value)})),
+      rows:filtered, query:s.query, filtering:!!query, found:filtered.length+' / '+rows.length, empty:!rows.length, none:!!rows.length && !filtered.length,
       search:e => this.setState({query:e.target.value}), clear:() => this.setState({query:''}),
       drawer:!!s.preview, active, sourceVisible:s.sourceVisible, close,
       openEditor:() => {

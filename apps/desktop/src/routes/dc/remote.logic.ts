@@ -205,15 +205,15 @@ export class Component extends DCLogic {
     const screen = {};
     const phoneTabs = REMOTE_TABS.map(([id,name,icon]) => {
       screen[id] = s.tab === id;
-      return {id,name,icon,selected: screen[id],pick: set({tab: id})};
+      return {id,name:this.tr(name),icon,selected: screen[id],pick: set({tab: id})};
     });
     const waiting = !s.decision, approved = s.decision === 'yes';
-    const result = approved ? 'Zatwierdzono z iPhone’a' : 'Odrzucono z iPhone’a';
+    const result = this.tr(approved ? 'Zatwierdzono z iPhone’a' : 'Odrzucono z iPhone’a');
     const decide = yes => {
       if (!isBrowserPreview()) { soon(); return; }
       if (this.state.decision) return;
       this.setState({decision: yes ? 'yes' : 'no'});
-      notify(yes ? 'Zatwierdzono z iPhone’a' : 'Odrzucono z iPhone’a');
+      notify(this.tr(yes ? 'Zatwierdzono z iPhone’a' : 'Odrzucono z iPhone’a'));
     };
     const keys = REMOTE_KEYS.map(([key,echo,label]) => ({
       key,label: label || key,
@@ -252,7 +252,7 @@ export class Component extends DCLogic {
       this.routeTimer = setInterval(() => {
         const n = this.state.testStep + 1;
         this.setState({testStep: n});
-        if (n >= 3) { clearInterval(this.routeTimer); notify(route.ms != null ? this.tr('Telefon połączy się spoza domu: {route}, {ms} ms',{route: route.name, ms: route.ms}) : this.tr('Telefon połączy się spoza domu: {route}',{route: route.name})); }
+        if (n >= 3) { clearInterval(this.routeTimer); notify(route.ms != null ? this.tr('Telefon połączy się spoza domu: {route}, {ms} ms',{route: this.tr(route.name), ms: route.ms}) : this.tr('Telefon połączy się spoza domu: {route}',{route: this.tr(route.name)})); }
       }, 700);
     };
     const anyPush = s.pushOn.ios || s.pushOn.android;
@@ -268,15 +268,15 @@ export class Component extends DCLogic {
     };
     return {
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeRemote:this.tr(nativePl["native.remote"]),
-      routeNow: fastest ? this.tr('W domu: {route}, {ms} ms',{route: fastest.route, ms: fastest.latencyMs}) : this.tr('Brak połączonych telefonów'), routes: NET_ROUTES.map(r => ({...r, rec: !!r.rec, addr: addrOf(r.id), on: s.route === r.id, pick: () => { clearInterval(this.routeTimer); this.setState({route: r.id, testStep: -1}); this.props.actions.pickRoute(r.id); notify(this.tr('Poza domem: {route}',{route: r.name})); }})),
+      routeNow: fastest ? this.tr('W domu: {route}, {ms} ms',{route: fastest.route, ms: fastest.latencyMs}) : this.tr('Brak połączonych telefonów'), routes: NET_ROUTES.map(r => ({...r, name:this.tr(r.name), note:this.tr(r.note), rec: !!r.rec, addr: addrOf(r.id), on: s.route === r.id, pick: () => { clearInterval(this.routeTimer); this.setState({route: r.id, testStep: -1}); }})),
       routeIroh: s.route === 'iroh', ownRelay: !!settings.relayUrl, toggleRelay: () => this.props.actions.toggleRelay(),
       testRoute, testing: s.testStep >= 0 && s.testStep < 3, showSteps: s.testStep >= 0, routeLatency: s.testStep >= 3 && route.ms != null ? this.tr('z internetu: {ms} ms',{ms: route.ms}) : '',
-      steps: NET_STEPS[s.route].map((label, i) => ({label, state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
+      steps: NET_STEPS[s.route].map((label, i) => ({label:this.tr(label), state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
       pushDevices: (isBrowserPreview() ? [
         {id: 'ios', name: 'iPhone 17 Pro', detail: unavailable},
         {id: 'android', name: 'Pixel 10', detail: unavailable}
       ] : realDevices.map(d => ({id:d.id,name:d.name,detail:unavailable}))).map(d => ({...d, on: false, disabled: true, title: unavailable, toggle: soon})),
-      pushEvents: s.pushEvents.map(([name]) => ({name, on: false, disabled: true, title: unavailable, toggle: soon})),
+      pushEvents: s.pushEvents.map(([name]) => ({name:this.tr(name), on: false, disabled: true, title: unavailable, toggle: soon})),
       quiet: false, quietDisabled: true, quietTitle: unavailable, toggleQuiet: soon,
       sendTest, banner: s.banner, closeBanner: () => this.setState({banner: false}),
       bannerApprove: () => { this.setState({banner: false}); notify('Zatwierdzono z powiadomienia. Claude uruchamia migrację.'); },
@@ -285,28 +285,28 @@ export class Component extends DCLogic {
       online,total: devices.length,devices,empty: !devices.length,
       networkDot: online ? 'dot dot--lg dot--emerald live-dot' : 'dot dot--lg',
       qrPath: qr.path, qrView: qr.view, valid,expired: !valid,
-      codeLabel: valid ? 'Kod ważny' : 'Wygeneruj nowy kod',
+      codeLabel: this.tr(valid ? 'Kod ważny' : 'Wygeneruj nowy kod'),
       countdown: valid ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0') : '',
       newCode: () => this.regenerate(),
       ios: phone('ios'), android: phone('android'), screen, phoneTabs,
       phoneTitle: screen.start ? 'Desk' : phoneTabs.find(tab => tab.selected).name,
-      waiting, decided: !waiting, result, desktopStatus: waiting ? 'Czeka na Twoją zgodę' : result,
+      waiting, decided: !waiting, result, desktopStatus: waiting ? this.tr('Czeka na Twoją zgodę') : result,
       resultClass: waiting ? 't-amber' : approved ? 't-emerald' : 't-rose',
-      outcome: approved ? 'Testy logowania uruchomione.' : 'Polecenie nie zostało uruchomione.',
+      outcome: this.tr(approved ? 'Testy logowania uruchomione.' : 'Polecenie nie zostało uruchomione.'),
       requestClass: waiting ? 'remote-box amber-glow live-border is-amber' : 'remote-box surface',
       requestDot: waiting ? 'dot dot--amber live-dot' : approved ? 'dot dot--emerald' : 'dot dot--rose',
       approve: () => decide(true), reject: () => decide(false), resetRequest: set({decision: '',tab: 'start',notice: ''}),
       chatSent: s.chat, chatReady: !s.chat, sendChat: isBrowserPreview() ? set({chat: true}) : soon,
-      gitStatus: s.gitStatus, gitAction: s.gitStatus ? 'Wyczyść terminal' : 'Uruchom git status',
+      gitStatus: s.gitStatus, gitAction: this.tr(s.gitStatus ? 'Wyczyść terminal' : 'Uruchom git status'),
       toggleGit: isBrowserPreview() ? set({gitStatus: !s.gitStatus}) : soon,
-      busMessage: s.strokes ? 'Ostatni klawisz z Pixela: ' + s.output[s.output.length-1].key : 'Testy OAuth przeszły. Sprawdzam diff.',
+      busMessage: s.strokes ? this.tr('Ostatni klawisz z Pixela: {key}', {key:s.output[s.output.length-1].key}) : this.tr('Testy OAuth przeszły. Sprawdzam diff.'),
       output: s.output, keys,
       machinesEmpty: !s.machines.length,
       machines: s.machines.map((m,i) => ({
         ...m, icon: REMOTE_ICONS[m.kind], toggle: toggleItem('machines',i,'connected'),
         style: m.connected ? 'row caption t-emerald' : 'row caption muted',
         dot: m.connected ? 'dot dot--emerald' : 'dot',
-        status: m.connected ? 'Połączono' : 'Rozłączono', action: m.connected ? 'Rozłącz' : 'Połącz'
+        status: this.tr(m.connected ? 'Połączono' : 'Rozłączono'), action: this.tr(m.connected ? 'Rozłącz' : 'Połącz')
       })),
       channels: s.channels.map(channel => ({
         ...channel, on: false, disabled: true, title: unavailable, icon: REMOTE_ICONS[channel.kind], toggle: soon

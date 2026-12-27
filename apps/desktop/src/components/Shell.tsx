@@ -1,3 +1,4 @@
+import { useTr } from "@/dc/useTr";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { listen as listenEvent } from "@tauri-apps/api/event";
@@ -86,6 +87,7 @@ function PaletteWithBackground(props: ComponentProps<typeof Palette>) {
 
 function ShellInner() {
   const t = useT();
+  const tr = useTr();
   const toast = useToast();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -234,8 +236,8 @@ function ShellInner() {
     const n = WINDOW_THEMES[(i + 1) % WINDOW_THEMES.length];
     setPrefs({ windowTheme: n.id });
     setPaletteOpen(false);
-    toast(t("toast.theme", { name: windowThemeById(n.id).name }));
-  }, [locked, setPaletteOpen, t, toast]);
+    toast(t("toast.theme", { name: tr(windowThemeById(n.id).name) }));
+  }, [locked, setPaletteOpen, t, toast, tr]);
 
   // --- voice orb (simulated like the mockup until the voice stage) ---
   useEffect(() => () => timers.current.forEach((x) => window.clearTimeout(x)), []);

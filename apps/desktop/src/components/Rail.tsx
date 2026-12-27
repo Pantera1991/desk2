@@ -1,3 +1,4 @@
+import { useTr } from "@/dc/useTr";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pin, PinOff } from "lucide-react";
 import { isTauriRuntime } from "@/lib/api";
@@ -92,6 +93,7 @@ const windowHeight = () => window.innerHeight;
 export function Rail(p: RailProps) {
   const t = useT();
   const { lang, windowTheme, railPins = RAIL_PINS } = usePrefs();
+  const tr = useTr();
   const { shown, tight } = railScreens(useSyncExternalStore(onResize, windowHeight, () => 800), p.active, railPins);
   const [menu, setMenu] = useState<Menu>(null);
   const notices = useNotices();
@@ -233,7 +235,7 @@ export function Rail(p: RailProps) {
                     >
                       <span style={{ width: 18, height: 6, borderRadius: 3, background: th.accent }} />
                     </span>
-                    <span style={{ fontSize: 11, fontWeight: 500, color: th.dark ? "#F4F5F7" : "#0D1117" }}>{th.name}</span>
+                    <span style={{ fontSize: 11, fontWeight: 500, color: th.dark ? "#F4F5F7" : "#0D1117" }}>{tr(th.name)}</span>
                   </button>
                 );
               })}
@@ -292,7 +294,7 @@ export function Rail(p: RailProps) {
             <button type="button" className="more-item" role="menuitem" onClick={() => setMenu("themes")}>
               <I.IconPalette width={16} height={16} />
               <span className="grow">{t("nav.themes")}</span>
-              <span className="muted">{windowThemeById(windowTheme).name}</span>
+              <span className="muted">{tr(windowThemeById(windowTheme).name)}</span>
             </button>
             <button type="button" className="more-item" role="menuitem" aria-pressed={p.kawaLevel > 0} onClick={p.onKawa}>
               <I.IconCoffee width={15} height={15} />

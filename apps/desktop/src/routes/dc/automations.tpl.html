@@ -6,6 +6,7 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>{{addLabel}}
     </button>
   </header>
+  <sc-slot value="{{channelsPanel}}"></sc-slot>
   <div class="tabs" role="group" aria-label="Widok">
     <sc-if value="{{legacyTabs}}">
       <button class="row" aria-pressed="{{showJobs}}" onClick="{{jobsTab}}">Automatyzacje <span class="badge mono">{{jobCount}}</span></button>

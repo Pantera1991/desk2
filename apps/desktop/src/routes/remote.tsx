@@ -58,11 +58,6 @@ function PreviewRemoteView() {
       await api.remoteRevoke(nodeId);
       await qc.invalidateQueries({ queryKey: ["remote-devices"] });
     },
-    /** Cloudflare route runs the user's tunnel; the other routes stop it. */
-    pickRoute: (id: string) => {
-      const run = id === "cloudflare" ? api.cloudflaredStart() : api.cloudflaredStop();
-      void run.then((st) => qc.setQueryData(["cloudflared"], st)).catch((e) => toast(String(e)));
-    },
     /** An own relay needs its address first; without one nothing changes. */
     toggleRelay: () => (settings?.relayUrl ? saveRelay(null) : setRelay("https://")),
   };

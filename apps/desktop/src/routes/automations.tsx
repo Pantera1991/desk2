@@ -109,12 +109,11 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
     },
   };
   return (
-    <div className="automation-page">
-    <AutomationChannelsPanel />
     <DcView
       template={template}
       logic={Component}
       props={{
+        channelsPanel: <AutomationChannelsPanel />,
         apiAgents: profileAgents(apiProfiles),
         page, loading, loadError: loadError ? String(loadError) : "", jobs, bots: botTab, running, runErrors, projects, actions, templates, templateError,
         paired: native && devices.length > 0, mcpLog, mcpReadTotal: totalMcpReads(mcpStatus),
@@ -122,6 +121,5 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
       }}
       tr={tr}
     />
-    </div>
   );
 }
