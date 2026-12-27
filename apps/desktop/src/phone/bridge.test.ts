@@ -1153,4 +1153,82 @@ describe("the account of a conversation", () => {
     expect(afterMove).toContain("Testy przeszły.");
     expect(JSON.stringify(store.get(thread)!.chat.turns)).not.toContain("nie mógł wznowić");
   });
+
+  it("keeps the full conversation on same-agent model, effort, and permission changes via phone, tile, bot, and set_session_model (including ACP no-resume fallback)", async () => {
+    const { bridge, store, backend, now } = prepared();
+
+    // 1. Tile session via set_session_model (tune): two turns, change model & effort, third turn resumes same session
+    await bridge.answer({ kind: "say", slug: "a", text: "Kafelek tura 1" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+    store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Kafelek odp 1." });
+    store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "tile-s1", interrupted: false });
+    store.flush();
+
+    await bridge.answer({ kind: "say", slug: "a", text: "Kafelek tura 2" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+    store.handleEvent({ chatId: "seschat:a", type: "turn_start" });
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Kafelek odp 2." });
+    store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "tile-s1", interrupted: false });
+    store.flush();
+
+    await bridge.answer({ kind: "tune", slug: "a", model: "claude-sonnet-5-6", effort: "low" });
+    await bridge.answer({ kind: "setPermission", slug: "a", permission: "ask" });
+    await bridge.answer({ kind: "say", slug: "a", text: "Kafelek tura 3" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
+    expect((backend.start.mock.calls.at(-1) as unknown[])[6]).toBe("tile-s1");
+    expect(JSON.stringify(store.get("seschat:a")!.chat.turns)).not.toContain("nie mógł wznowić");
+
+    // 2. Phone setModel + setPermission on a talk whose ACP agent cannot resume: falls back silently with full conversation
+    now.agents.push({ id: "mistral-vibe", name: "Mistral Vibe", command: "vibe", installed: true, acp: true, acpModes: true } as never);
+    const { id: acpTalk } = await bridge.answer({ kind: "newTalk", text: "Vibe tura 1", agent: "mistral-vibe" }) as { id: string };
+    const acpThread = acpTalk.slice("talk:".length);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(4));
+    store.handleEvent({ chatId: acpThread, type: "turn_start" });
+    store.handleEvent({ chatId: acpThread, type: "text_delta", text: "Vibe odp 1." });
+    store.handleEvent({ chatId: acpThread, type: "turn_end", sessionId: "vibe-s1", interrupted: false });
+    store.flush();
+
+    await bridge.answer({ kind: "say", slug: acpTalk, text: "Vibe tura 2" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(5));
+    store.handleEvent({ chatId: acpThread, type: "turn_start" });
+    store.handleEvent({ chatId: acpThread, type: "text_delta", text: "Vibe odp 2." });
+    store.handleEvent({ chatId: acpThread, type: "turn_end", sessionId: "vibe-s1", interrupted: false });
+    store.flush();
+
+    // Change model + permission via phone on same ACP agent
+    await bridge.answer({ kind: "setModel", slug: acpTalk, agent: "mistral-vibe", model: "devstral-2", effort: "" });
+    await bridge.answer({ kind: "setPermission", slug: acpTalk, permission: "ask" });
+    await bridge.answer({ kind: "say", slug: acpTalk, text: "Vibe tura 3" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(6));
+    expect((backend.start.mock.calls.at(-1) as unknown[])[6]).toBe("vibe-s1");
+
+    // Backend reports ACP cannot resume -> automatic silent carryover on fresh session
+    store.handleEvent({ chatId: acpThread, type: "turn_start" });
+    store.handleEvent({ chatId: acpThread, type: "error", message: "This agent cannot resume an ACP session" });
+    store.handleEvent({ chatId: acpThread, type: "turn_end", sessionId: "vibe-s1", interrupted: false });
+    store.flush();
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(7));
+    expect((backend.start.mock.calls.at(-1) as unknown[])[6]).toBeNull();
+    const retried = String((backend.send.mock.calls.at(-1) as unknown[])[1]);
+    expect(retried).toContain("Vibe tura 1");
+    expect(retried).toContain("Vibe odp 2.");
+    expect(retried).toContain("Vibe tura 3");
+    expect(JSON.stringify(store.get(acpThread)!.chat.turns)).not.toContain("nie mógł wznowić");
+
+    // 3. Bot chat via phone setModel (same agent, different model & effort)
+    const botSlug = "bot:b1";
+    await bridge.answer({ kind: "say", slug: botSlug, text: "Bot tura 1" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(8));
+    store.handleEvent({ chatId: botSlug, type: "turn_start" });
+    store.handleEvent({ chatId: botSlug, type: "text_delta", text: "Bot odp 1." });
+    store.handleEvent({ chatId: botSlug, type: "turn_end", sessionId: "bot-s1", interrupted: false });
+    store.flush();
+
+    await bridge.answer({ kind: "setModel", slug: botSlug, agent: "claude", model: "sonnet", effort: "low" });
+    await bridge.answer({ kind: "say", slug: botSlug, text: "Bot tura 2" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(9));
+    expect((backend.start.mock.calls.at(-1) as unknown[])[6]).toBe("bot-s1");
+    expect(JSON.stringify(store.get(botSlug)!.chat.turns)).not.toContain("nie mógł wznowić");
+  });
 });

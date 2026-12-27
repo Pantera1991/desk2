@@ -128,8 +128,8 @@ export const IDLE_HIBERNATE_CHECK_MS = 60 * 1000;
 const MAX_AUTO_RETRIES = 4;
 /** What Claude and Codex say when they cannot resume a session. Both say it before they read the message. */
 const NO_CONVERSATION = /No conversation found with session ID|no rollout found for thread id/i;
-/** What rpc.rs returns when an ACP agent lacks both session/resume and session/load. */
-const CANNOT_RESUME_ACP = /This agent cannot resume an ACP session/i;
+/** What rpc.rs or an ACP agent says when a session cannot be resumed or loaded on a fresh process. */
+const CANNOT_RESUME = /This agent cannot resume an ACP session|Invalid or mismatched session id|cannot resume\b|session\/(?:resume|load)\b.*(?:not supported|unsupported|not found|unimplemented|method not found)|(?:session|conversation|thread)(?:\s+id)?\s+(?:not found|does not exist|unknown|expired|unavailable)|unknown\s+(?:session|conversation|thread)/i;
 const NOT_RESUMED = "**Desk nie mógł wznowić tej rozmowy**, bo agent nie ma już jej zapisu na tym koncie. Od tego miejsca pracuje nowy agent. Dostał od Deska treść tego, co widać wyżej, ale nie zna swoich wcześniejszych kroków.";
 /** The core asks an account about its limit every 5 minutes. After that it knows better than the refusal. */
 const AUTO_EXCLUDE_TTL_MS = 5 * 60 * 1000;
@@ -406,7 +406,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves]) kept.delete(id);
+    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves, this.settingsRestart]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -573,8 +573,13 @@ export class ChatStore {
       const stopped = this.stopping.has(id);
       if (!t?.chat.busy) this.stopping.delete(id);
       const goneReason = this.gone.get(id);
-      if (!t || t.chat.busy || !goneReason) continue;
+      if (!t || t.chat.busy) continue;
+      if (!goneReason) {
+        if (t.meta.started && !t.chat.error) this.settingsRestart.delete(id);
+        continue;
+      }
       this.gone.delete(id);
+      this.settingsRestart.delete(id);
       // The next message must not run into the same wall.
       if (t.meta.started) void this.closeProcess(id);
       // The new agent knows neither who it is nor the project.
@@ -653,8 +658,11 @@ export class ChatStore {
       return;
     }
     if (e.type === "error") {
-      if (CANNOT_RESUME_ACP.test(e.message)) this.gone.set(e.chatId, "acp_no_resume");
-      else if (NO_CONVERSATION.test(e.message)) this.gone.set(e.chatId, "lost");
+      if (CANNOT_RESUME.test(e.message) || (this.settingsRestart.has(e.chatId) && (NO_CONVERSATION.test(e.message) || /-32601\b|method not found/i.test(e.message)))) {
+        this.gone.set(e.chatId, "acp_no_resume");
+      } else if (NO_CONVERSATION.test(e.message)) {
+        this.gone.set(e.chatId, "lost");
+      }
     }
     // After compaction completes, force re-injection of rejected ideas and project memory on the next turn.
     if (e.type === "compaction" && e.state === "done") {
@@ -919,6 +927,8 @@ export class ChatStore {
   private unknown = new Set<string>();
   /** The agent said that it has no such conversation (or cannot resume an ACP session). */
   private gone = new Map<string, "lost" | "acp_no_resume">();
+  /** Same-agent threads restarted to apply model/effort/permission/MCP changes: a resume failure falls back silently. */
+  private settingsRestart = new Set<string>();
   /** Conversations moved to another account: the one that still holds what their agent knows. */
   private moves = new Map<string, string | undefined>();
 
@@ -992,7 +1002,7 @@ export class ChatStore {
       && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
     if (!moved && owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
-    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.unknown, this.gone, this.lastSent, this.moves]) {
+    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.unknown, this.gone, this.lastSent, this.moves, this.settingsRestart]) {
       kept.delete(meta.id);
     }
     if (moved) this.moves.set(meta.id, options!.moveFrom!.from);
@@ -1073,7 +1083,7 @@ export class ChatStore {
     if (["selectedModel", "modelIdx", "acpModel", "account", "autoModel"].some((k) => k in p)) this.leftPlaces.delete(id);
     const acp = isAcp(t.meta.tileAgent);
     const agy = t.meta.selectedModel?.program === "agy" || p.selectedModel?.program === "agy";
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && key !== "fastMode" && key !== "ultracode" && !(key === "perm" && (agy || !asksOnly(t.meta.tileAgent))) && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
@@ -1206,20 +1216,26 @@ export class ChatStore {
     }
     const sameAgent = nextM.agent === prevM.agent && sameProgram && meta.cwd === t.meta.cwd;
     const sameIdentity = sameAgent && meta.account === t.meta.account;
+    const freshProcess = ChatStore.fresh(t.meta) || ChatStore.fresh(meta);
     // Only Claude keeps a conversation in a file that another account of it can continue. A tile has the account of its
     // session, which is changed there.
     const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && nextM.agent === "claude"
-      && !ChatStore.fresh(meta) && !!t.chat.sessionId;
+      && !freshProcess && !!t.chat.sessionId;
+    const canResume = (sameIdentity || moves) && !freshProcess && !!t.chat.sessionId;
     if (moves) {
       // After several changes without a message the record is still where the last one was written.
       const from = this.moves.has(id) ? this.moves.get(id) : t.meta.account;
       if (from === meta.account) this.moves.delete(id);
       else this.moves.set(id, from);
-    } else if (!sameIdentity) {
+      this.settingsRestart.delete(id);
+    } else if (canResume) {
+      if (t.chat.turns.length > 0) this.settingsRestart.add(id);
+    } else {
       this.moves.delete(id);
       this.owners.delete(id);
       this.unknown.delete(id);
-      meta.fileBase = undefined;
+      this.settingsRestart.delete(id);
+      if (!sameIdentity) meta.fileBase = undefined;
       this.injectedBotContext.delete(id);
       this.memoryInjected.delete(id);
       this.rejectedInjected.delete(id);
@@ -1229,7 +1245,7 @@ export class ChatStore {
         this.carryOver.delete(id);
       }
     }
-    const chat = { ...t.chat, sessionId: sameIdentity || moves ? t.chat.sessionId : null };
+    const chat = { ...t.chat, sessionId: canResume ? t.chat.sessionId : null };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
       if (!sameIdentity) chat.models = [];

@@ -8,6 +8,7 @@ import { TeamChannel } from "./teamChannel";
 import { addProjectMemoryItem } from "./projectMemory";
 import { addRejectedIdea, clearRejectedIdeasCache } from "./rejectedIdeas";
 import { api } from "./api";
+import { setAcpAgents } from "./tileChat";
 
 const GEMINI = { agent: "gemini" as const, program: "gemini", id: "gemini-3-pro", name: "Gemini", efforts: [], effort: null };
 const AGY = { agent: "gemini" as const, program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["high"], effort: "high" };
@@ -449,5 +450,204 @@ describe("chat keeps the full conversation across agent, account, and folder swi
     expect(starts.at(-1)![2]).toBe("");
     expect(sent.at(-1)!.text).not.toContain("Poufny projektowy kontekst");
     expect(sent.at(-1)!.text).not.toContain("Omówiliśmy projekt.");
+  });
+});
+
+describe("chat keeps the full conversation across model, effort, fast mode, and permission changes for every agent", () => {
+  const GENERIC_ACP_IDS = ["mistral-vibe", "cursor", "cline", "copilot", "goose", "kimi", "kiro", "qwen-code", "hermes", "dsh"] as const;
+
+  const AGENT_MATRIX = [
+    {
+      label: "claude",
+      model1: { agent: "claude" as const, id: "opus", name: "Opus 5.6", efforts: ["low", "medium", "high", "max"], effort: "high" },
+      model2: { agent: "claude" as const, id: "sonnet", name: "Sonnet 5.6", efforts: ["low", "medium", "high", "max"], effort: "high" },
+      effort2: "low",
+      perm1: "yolo" as const,
+      perm2: "ask" as const,
+      expectedAgent: "claude",
+    },
+    {
+      label: "codex",
+      model1: { agent: "codex" as const, id: "gpt-6.3-astra", name: "GPT-6.3-Astra", efforts: ["low", "medium", "high", "xhigh"], effort: "high" },
+      model2: { agent: "codex" as const, id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high", "xhigh"], effort: "high" },
+      effort2: "low",
+      perm1: "yolo" as const,
+      perm2: "read" as const,
+      expectedAgent: "codex",
+    },
+    {
+      label: "agy",
+      model1: { agent: "gemini" as const, program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "medium", "high"], effort: "high" },
+      model2: { agent: "gemini" as const, program: "agy", id: "gemini-4-carbon", name: "Gemini Carbon", efforts: ["low", "medium", "high"], effort: "high" },
+      effort2: "low",
+      perm1: "yolo" as const,
+      perm2: "ask" as const,
+      expectedAgent: "gemini",
+    },
+    {
+      label: "gemini",
+      model1: { agent: "gemini" as const, program: "gemini", id: "gemini-3-pro", name: "Gemini Pro", efforts: [], effort: null },
+      model2: { agent: "gemini" as const, program: "gemini", id: "gemini-3-flash", name: "Gemini Flash", efforts: [], effort: null },
+      effort2: null,
+      perm1: "ask" as const,
+      perm2: "yolo" as const,
+      expectedAgent: "gemini",
+    },
+    {
+      label: "opencode",
+      model1: { agent: "opencode" as const, id: "oc-model-a", name: "OpenCode A", efforts: ["low", "high"], effort: "high" },
+      model2: { agent: "opencode" as const, id: "oc-model-b", name: "OpenCode B", efforts: ["low", "high"], effort: "high" },
+      effort2: "low",
+      perm1: "ask" as const,
+      perm2: "yolo" as const,
+      expectedAgent: "opencode",
+    },
+    ...GENERIC_ACP_IDS.map((acpId) => ({
+      label: acpId,
+      model1: { agent: acpId, id: `${acpId}-m1`, name: `${acpId} M1`, efforts: ["low", "high"], effort: "high" as string | null },
+      model2: { agent: acpId, id: `${acpId}-m2`, name: `${acpId} M2`, efforts: ["low", "high"], effort: "high" as string | null },
+      effort2: "low" as string | null,
+      perm1: "ask" as const,
+      perm2: "yolo" as const,
+      expectedAgent: acpId,
+    })),
+  ];
+
+  const registerAcp = () => setAcpAgents([
+    { id: "opencode", acp: true, acpModes: true, installed: true },
+    ...GENERIC_ACP_IDS.map((id) => ({ id, acp: true, acpModes: id === "mistral-vibe", installed: true })),
+  ]);
+
+  it.each(AGENT_MATRIX)(
+    "$label: two turns, then model + effort + fastMode + permission changes resume the same session (also chained without messages and mid-response)",
+    async ({ label, model1, model2, effort2, perm1, perm2, expectedAgent }) => {
+      registerAcp();
+      const { b, starts, sent } = mkBackend();
+      const store = new ChatStore(b, () => 1000);
+      const id = store.create({ cwd: "/proj", projectPath: "/proj", projectName: "proj", selectedModel: model1, perm: perm1 });
+
+      // Turn 1 & Turn 2
+      await store.send(id, `Tura 1 (${label})`);
+      finishTurn(store, id, `Odpowiedź 1 (${label}).`, `${label}-sess-1`);
+      await store.send(id, `Tura 2 (${label})`);
+      finishTurn(store, id, `Odpowiedź 2 (${label}).`, `${label}-sess-1`);
+
+      // Several changes in a row without sending a message: model -> effort -> fastMode -> perm
+      expect(store.configure(id, { selectedModel: model2 })).toBe(true);
+      expect(store.configure(id, { selectedModel: { ...model2, effort: effort2 }, fastMode: true })).toBe(true);
+      expect(store.configure(id, { perm: perm2 })).toBe(true);
+      expect(store.get(id)!.meta.started).toBe(false);
+      expect(store.get(id)!.chat.sessionId).toBe(`${label}-sess-1`);
+
+      // Turn 3 resumes the same session with the updated model, effort, fastMode, and perm
+      await store.send(id, `Tura 3 (${label})`);
+      const thirdStart = starts.at(-1)!;
+      expect(thirdStart[1]).toBe(expectedAgent);
+      expect(thirdStart[3]).toBe(model2.id);
+      expect(thirdStart[5]).toBe(perm2);
+      expect(thirdStart[6]).toBe(`${label}-sess-1`);
+      expect(sent.at(-1)!.text).toContain("Tryb Fast");
+      expect(sent.at(-1)!.text).toContain(`Tura 3 (${label})`);
+      expect(allTurnText(store, id)).not.toContain("nie mógł wznowić");
+
+      // Mid-response change (later/settle): switch model, effort, and perm while Turn 3 is running
+      store.handleEvent(ev(id, { type: "turn_start" }));
+      store.flush();
+      expect(await store.configure(id, { selectedModel: model1, fastMode: false, perm: perm1 })).toBe(true);
+      expect(store.waits(id)).toBe(true);
+      store.handleEvent(ev(id, { type: "text_delta", text: `Odpowiedź 3 (${label}).` }));
+      store.handleEvent(ev(id, { type: "turn_end", sessionId: `${label}-sess-1`, interrupted: false }));
+      store.flush();
+      expect(store.waits(id)).toBe(false);
+      expect(store.get(id)!.meta.started).toBe(false);
+      expect(store.get(id)!.chat.sessionId).toBe(`${label}-sess-1`);
+
+      await store.send(id, `Tura 4 (${label})`);
+      expect(starts.at(-1)![3]).toBe(model1.id);
+      expect(starts.at(-1)![5]).toBe(perm1);
+      expect(starts.at(-1)![6]).toBe(`${label}-sess-1`);
+      expect(allTurnText(store, id)).not.toContain("nie mógł wznowić");
+    },
+  );
+
+  it.each([
+    { label: "mistral-vibe (ACP no resume/load)", model1: MISTRAL, model2: { ...MISTRAL, id: "devstral-small", name: "Devstral Small" }, error: "This agent cannot resume an ACP session" },
+    { label: "opencode (ACP session not found)", model1: { agent: "opencode" as const, id: "oc-1", name: "OC 1", efforts: ["low", "high"], effort: "high" }, model2: { agent: "opencode" as const, id: "oc-2", name: "OC 2", efforts: ["low", "high"], effort: "low" }, error: "-32002: Session not found" },
+    { label: "agy (ACP method not found on load)", model1: AGY, model2: { ...AGY, id: "gemini-4-carbon", effort: "low" }, error: "-32601: Method not found" },
+    { label: "claude (session unavailable after settings restart)", model1: CLAUDE, model2: { ...CLAUDE, id: "sonnet", effort: "low" }, error: "No conversation found with session ID: cl-1" },
+  ])(
+    "$label: when the new process cannot resume after model/effort/perm change, it silently carries over the full conversation with no error",
+    async ({ model1, model2, error }) => {
+      registerAcp();
+      const { b, starts, sent } = mkBackend();
+      const store = new ChatStore(b, () => 1000);
+      const id = store.create({ cwd: "/proj", projectPath: "/proj", projectName: "proj", selectedModel: model1, perm: "ask" });
+
+      await store.send(id, "Pierwsza wiadomość", ["/proj/notes.md"]);
+      finishTurn(store, id, "Pierwsza odpowiedź.", "sess-a", [
+        { type: "tool_call", id: "t1", name: "edit_file", input: JSON.stringify({ path: "/proj/app.ts" }) },
+        { type: "tool_result", id: "t1", ok: true, output: "ok" },
+      ]);
+      await store.send(id, "Druga wiadomość");
+      finishTurn(store, id, "Druga odpowiedź.", "sess-a");
+
+      // Change model, effort, fastMode, and perm
+      expect(store.configure(id, { selectedModel: model2, fastMode: true, perm: "yolo" })).toBe(true);
+      await store.send(id, "Trzecia wiadomość");
+      expect(starts.at(-1)![6]).toBe("sess-a");
+
+      // Simulate agent failing to resume before producing any output
+      store.handleEvent(ev(id, { type: "turn_start" }));
+      store.handleEvent(ev(id, { type: "error", message: error }));
+      store.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-a", interrupted: false }));
+      store.flush();
+      await new Promise((r) => setTimeout(r, 0));
+
+      // Retried cleanly on a fresh session with the full prior conversation and zero error
+      expect(starts.at(-1)![6]).toBeNull();
+      const retryPayload = sent.at(-1)!.text;
+      expect(retryPayload).toContain("<earlier-conversation>");
+      expect(retryPayload).toContain("Pierwsza wiadomość");
+      expect(retryPayload).toContain("/proj/notes.md");
+      expect(retryPayload).toContain("/proj/app.ts");
+      expect(retryPayload).toContain("Pierwsza odpowiedź.");
+      expect(retryPayload).toContain("Druga wiadomość");
+      expect(retryPayload).toContain("Druga odpowiedź.");
+      expect(retryPayload).toContain("Trzecia wiadomość");
+      expect(allTurnText(store, id)).not.toContain("nie mógł wznowić");
+      expect(store.get(id)!.chat.error).toBeNull();
+    },
+  );
+
+  it("carries over silently on same-agent model/effort/perm change when the previous process had no sessionId or ran in a fresh read-only dir", async () => {
+    const { b, starts, sent } = mkBackend();
+    const store = new ChatStore(b, () => 1000);
+
+    // 1. Agent that never emitted a sessionId
+    const noSid = store.create({ cwd: "/proj", projectPath: "/proj", projectName: "proj", selectedModel: MISTRAL, perm: "ask" });
+    await store.send(noSid, "Bez sessionId 1");
+    finishTurn(store, noSid, "Odpowiedź 1.", null);
+    await store.send(noSid, "Bez sessionId 2");
+    finishTurn(store, noSid, "Odpowiedź 2.", null);
+
+    expect(store.configure(noSid, { selectedModel: { ...MISTRAL, id: "devstral-small" }, perm: "yolo" })).toBe(true);
+    await store.send(noSid, "Bez sessionId 3");
+    expect(starts.at(-1)![6]).toBeNull();
+    expect(sent.at(-1)!.text).toContain("Bez sessionId 1");
+    expect(sent.at(-1)!.text).toContain("Odpowiedź 2.");
+    expect(allTurnText(store, noSid)).not.toContain("nie mógł wznowić");
+
+    // 2. Unscoped clean read-only chat (fresh temp dir per process)
+    const freshId = store.create({ cwd: "/clean", projectPath: null, projectName: "", selectedModel: CLAUDE, perm: "read" });
+    expect(store.get(freshId)!.meta.cwd).toBe("");
+    await store.send(freshId, "Pytanie w trybie odczytu");
+    finishTurn(store, freshId, "Odpowiedź w trybie odczytu.", "temp-sess-1");
+
+    expect(store.configure(freshId, { selectedModel: { ...CLAUDE, id: "sonnet", effort: "low" } })).toBe(true);
+    await store.send(freshId, "Dalsze pytanie");
+    expect(starts.at(-1)![6]).toBeNull();
+    expect(sent.at(-1)!.text).toContain("Pytanie w trybie odczytu");
+    expect(sent.at(-1)!.text).toContain("Odpowiedź w trybie odczytu.");
+    expect(allTurnText(store, freshId)).not.toContain("nie mógł wznowić");
   });
 });
