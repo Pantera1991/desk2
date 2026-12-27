@@ -3770,7 +3770,8 @@ def injector():
                 f.seek(pos)
                 while True:
                     line = f.readline()
-                    if not line:
+                    # A line without its end is still being written: read it whole the next time.
+                    if not line.endswith("\n"):
                         break
                     pos = f.tell()
                     line = line.strip()
@@ -3961,8 +3962,8 @@ stop_evt.set()
                 .append(true)
                 .open(&self.inject_file)
                 .unwrap();
-            writeln!(f, "{obj}").unwrap();
-            let _ = f.flush();
+            // One write: `writeln!` hands the line over in pieces, and the reader may come between them.
+            f.write_all(format!("{obj}\n").as_bytes()).unwrap();
         }
 
         fn rpc_messages(&self) -> Vec<Value> {
@@ -3997,6 +3998,17 @@ stop_evt.set()
             *seq += 1;
             write_binary_frame(w, TAG_AUDIO_UP, &payload).await.unwrap();
         }
+    }
+
+    /// Ends a wait that would never end. A loaded computer must not reach it.
+    #[cfg(unix)]
+    const HANG: Duration = Duration::from_secs(30);
+
+    #[cfg(unix)]
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        tokio::time::timeout(HANG, async {
+            while !done() { tokio::time::sleep(Duration::from_millis(5)).await; }
+        }).await.unwrap_or_else(|_| panic!("never happened: {what}"));
     }
 
     /// Point 1: Revoking consent (or picking local) mid-call immediately closes WebRTC, clears buffers,
@@ -4335,15 +4347,13 @@ stop_evt.set()
                 harness.inject_notif(json!({"method":"thread/realtime/transcript/done","params":{"role":"user","text":"test"}}));
                 harness.inject_notif(json!({"method":"thread/realtime/itemAdded","params":{"item":{
                     "type":"handoff_request","handoff_id":"first","input_transcript":"test"}}}));
-                tokio::time::timeout(Duration::from_secs(3), async {
-                    while bridge.asked.load(Ordering::Acquire) == 0 { tokio::task::yield_now().await; }
-                }).await.unwrap();
+                until("the agent is asked", || bridge.asked.load(Ordering::Acquire) > 0).await;
             }
             harness.inject_notif(json!({"method":"thread/realtime/error","params":{"message":"quota exhausted"}}));
         }
         let mut saw_local = false;
         loop {
-            tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut len_buf)).await.unwrap().unwrap();
+            tokio::time::timeout(HANG, cr.read_exact(&mut len_buf)).await.unwrap().unwrap();
             let mut f = vec![0u8; u32::from_be_bytes(len_buf) as usize];
             cr.read_exact(&mut f).await.unwrap();
             if f[0] == TAG_EVENT {
@@ -4363,9 +4373,7 @@ stop_evt.set()
         assert!(saw_local);
         if matches!(at, FailureAt::Agent) {
             bridge.release.store(true, Ordering::Release);
-            tokio::time::timeout(Duration::from_secs(3), async {
-                while !bridge.spoken.load(Ordering::Acquire) { tokio::task::yield_now().await; }
-            }).await.expect("the first request must finish on Reverb");
+            until("the first request finishes on Reverb", || bridge.spoken.load(Ordering::Acquire)).await;
             assert_eq!(bridge.asked.load(Ordering::Acquire), 1);
             drop((cr, cw));
             srv.await.unwrap();
@@ -4563,11 +4571,16 @@ stop_evt.set()
         let (mut cr, mut cw) = tokio::io::split(client);
         let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let ev_c = events.clone();
+        let pongs = Arc::new(AtomicU32::new(0));
+        let pongs_c = pongs.clone();
         let reader = tokio::spawn(async move {
             let mut lb = [0u8; 4];
             while cr.read_exact(&mut lb).await.is_ok() {
                 let mut buf = vec![0u8; u32::from_be_bytes(lb) as usize];
                 if cr.read_exact(&mut buf).await.is_err() { break; }
+                if buf[0] == TAG_PONG {
+                    pongs_c.fetch_add(1, Ordering::AcqRel);
+                }
                 if buf[0] == TAG_EVENT
                     && let Ok(s) = std::str::from_utf8(&buf[1..])
                 {
@@ -4576,13 +4589,7 @@ stop_evt.set()
             }
         });
 
-        // Wait for `listening`.
-        for _ in 0..80 {
-            if events.lock().unwrap().iter().any(|e| e.contains("\"listening\"")) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        until("listening", || events.lock().unwrap().iter().any(|e| e.contains("\"listening\""))).await;
 
         // 1. Rogue handoff BEFORE any human speech -> MUST BE REJECTED!
         harness.inject_notif(json!({
@@ -4596,7 +4603,10 @@ stop_evt.set()
         let mut step = 0u8;
         let mut seq = 0u32;
         send_speech_frames(&mut cw, 4, &mut step, &mut seq).await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Frames are read in order: with the pong, the speech before it has been heard, as in a real call.
+        let heard = pongs.load(Ordering::Acquire);
+        write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+        until("the speech is heard", || pongs.load(Ordering::Acquire) > heard).await;
         harness.inject_notif(json!({
             "method": "thread/realtime/transcript/done",
             "params": { "role": "user", "text": "Zrób migrację i zbuduj release" }
@@ -4652,7 +4662,10 @@ stop_evt.set()
         // 4. Second real human turn whose agent fails with raw error -> plain Polish sentence, zero raw internals!
         *bridge.turn_mode.lock().unwrap() = 1;
         send_speech_frames(&mut cw, 4, &mut step, &mut seq).await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Frames are read in order: with the pong, the speech before it has been heard, as in a real call.
+        let heard = pongs.load(Ordering::Acquire);
+        write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+        until("the speech is heard", || pongs.load(Ordering::Acquire) > heard).await;
         harness.inject_notif(json!({
             "method": "thread/realtime/transcript/done",
             "params": { "role": "user", "text": "Sprawdź logi" }
@@ -4683,7 +4696,10 @@ stop_evt.set()
         // 5. Third real human turn (slow agent) stopped by human saying "stop"!
         *bridge.turn_mode.lock().unwrap() = 2;
         send_speech_frames(&mut cw, 4, &mut step, &mut seq).await;
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Frames are read in order: with the pong, the speech before it has been heard, as in a real call.
+        let heard = pongs.load(Ordering::Acquire);
+        write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+        until("the speech is heard", || pongs.load(Ordering::Acquire) > heard).await;
         harness.inject_notif(json!({
             "method": "thread/realtime/transcript/done",
             "params": { "role": "user", "text": "Uruchom długą migrację" }
@@ -5393,7 +5409,16 @@ stop_evt.set()
         let mut step = 0u8;
         let mut seq = 0u32;
         send_speech_frames(&mut cw, 4, &mut step, &mut seq).await;
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        // Frames are read in order: with the pong, the speech before it has been heard, as in a real call.
+        write_binary_frame(&mut cw, TAG_PING, &3u64.to_be_bytes()).await.unwrap();
+        tokio::time::timeout(HANG, async {
+            loop {
+                cr.read_exact(&mut lb).await.unwrap();
+                let mut frame = vec![0; u32::from_be_bytes(lb) as usize];
+                cr.read_exact(&mut frame).await.unwrap();
+                if frame[0] == TAG_PONG { break; }
+            }
+        }).await.unwrap();
         harness.inject_notif(json!({
             "method": "thread/realtime/transcript/done",
             "params": { "role": "user", "text": "Zmień kolor nagłówka" }
