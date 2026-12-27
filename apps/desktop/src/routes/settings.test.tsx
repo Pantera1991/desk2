@@ -261,7 +261,7 @@ describe("Options", () => {
     });
     await open("/settings?tab=chat");
     const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
-    expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Reverb)");
+    expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Piper)");
     expect(winButtons[2].textContent).not.toContain("Mac");
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();

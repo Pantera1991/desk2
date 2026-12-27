@@ -2069,7 +2069,7 @@ export const screensEn: Record<string, string> = {
   "Rozmowy z telefonu: kto słucha i mówi": "Phone calls: who listens and speaks",
   "Automatycznie": "Automatic",
   "Na tym Macu (Whisper i Reverb)": "On this Mac (Whisper and Reverb)",
-  "Na tym komputerze (Whisper i Reverb)": "On this computer (Whisper and Reverb)",
+  "Na tym komputerze (Whisper i Piper)": "On this computer (Whisper and Piper)",
   "ChatGPT przez Codexa": "ChatGPT via Codex",
   "Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.": "Call audio goes to OpenAI and uses your Codex limit.",
   "Dźwięk zostaje na tym Macu i nie trafia do OpenAI.": "Audio stays on this Mac and never goes to OpenAI.",

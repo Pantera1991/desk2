@@ -332,7 +332,8 @@ export interface SpeechModelRow {
 
 export function speechModelRows(status: VoiceModelStatus | null | undefined): SpeechModelRow[] {
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
-  const reverbUnsupported = status?.tts?.reason === "unsupported_platform";
+  // The reason is about the engine that speaks now: with Piper there is none, and Reverb still cannot run (L-12).
+  const reverbUnsupported = status?.tts?.reverb === false || status?.tts?.reason === "unsupported_platform";
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
     const unsupported = entry.id === "reverb" && reverbUnsupported;
