@@ -28,7 +28,7 @@ vi.mock("@/lib/api", async (orig) => {
 vi.mock("@/state/deskContext", () => ({ useDesk: () => mock.desk }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const kept = { open: () => true, carry: () => () => {} };
+  const kept = { open: () => true, tileNames: () => new Map(), carry: () => () => {} };
   return { useChats: () => ({ store, threads: [], kept }) };
 });
 vi.mock("@/routes/flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));

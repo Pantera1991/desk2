@@ -45,7 +45,7 @@ export function NativeStartView() {
   const tr = useTr();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { threads, store, queue, nights } = useChats();
+  const { threads, store, queue, nights, kept } = useChats();
   const { parts } = useNotices();
   const resume = useResumeSession();
   const bots = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, refetchInterval: 30_000 });
@@ -83,11 +83,11 @@ export function NativeStartView() {
   const work = useMemo(() => {
     const model = layout ? buildSesModel({
       projects, sessions, hidden: hiddenSessions, states, branches, layout, now, accounts, programs,
-      threadOverrides: sessionOverrides(threads, agents), flows: flowSessions(flowRuns), chatDir, disks, tr,
+      threadOverrides: sessionOverrides(threads, agents), chatNames: kept.tileNames(), flows: flowSessions(flowRuns), chatDir, disks, tr,
     }) : null;
     const paidBy = workAccounts([...sessions, ...hiddenSessions], threads);
     return workRows(model, workSince(states, threads), now).map((r) => ({ ...r, account: paidBy.get(r.slug) }));
-  }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr]);
+  }, [layout, projects, sessions, hiddenSessions, states, branches, now, accounts, programs, threads, agents, flowRuns, chatDir, disks, tr, kept]);
 
   const morningActs = useMemo<MorningActs>(() => (isTauriRuntime() ? {
     // The page asks before the store of the chats has heard of the same change.

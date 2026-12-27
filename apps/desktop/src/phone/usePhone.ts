@@ -45,7 +45,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
         const threadOverrides: Map<string, SessionThreadOverride> = sessionOverrides(threads, agents);
         return layout && buildSesModel({
           projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout, now: Date.now(), accounts,
-          programs: programStatuses.getSnapshot(), threadOverrides, flows, disks, tr,
+          programs: programStatuses.getSnapshot(), threadOverrides, chatNames: kept.tileNames(), flows, disks, tr,
         });
       },
     };

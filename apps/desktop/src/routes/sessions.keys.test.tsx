@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const value = { store, threads: [], kept: { open: () => true, carry: () => () => {} } };
+  const value = { store, threads: [], kept: { open: () => true, tileNames: () => new Map(), carry: () => () => {} } };
   return { useChats: () => value };
 });
 vi.mock("./flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));

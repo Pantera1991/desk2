@@ -19,7 +19,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
-  const kept = { open: () => true, revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
+  const kept = { open: () => true, tileNames: () => new Map(), revive: () => {}, carry: (from: string) => (to: string) => void chats.put.push(`${from}>${to}`) };
   return { useChats: () => ({ store, threads: chats.threads.map((t) => ({ meta: {}, ...t })), kept }) };
 });
 vi.mock("@/lib/sessionOverrides", () => ({ sessionOverrides: (threads: any[]) => new Map(threads.map((t) => [t.slug, t])) }));
