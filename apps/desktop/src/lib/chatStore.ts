@@ -1089,6 +1089,8 @@ export class ChatStore {
   private rejectedInjected = new Map<string, string>();
   private injectedBotContext = new Map<string, string>();
   private notes = new Map<string, string>();
+  /** What was said beside the stopped work (`messageQueue.ts`). Taken once: the next message carries it as a note. */
+  beside?: (id: string) => string | null;
 
   /** Something the agent must know with the next message. The owner does not see it in the conversation. */
   note(id: string, text: string) {
@@ -1649,6 +1651,8 @@ export class ChatStore {
       this.patch(id, { apiFallback: null });
       return this.send(id, text, attachments, false, hint);
     }
+    const beside = this.beside?.(id);
+    if (beside) this.note(id, [this.notes.get(id), beside].filter(Boolean).join("\n\n"));
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);

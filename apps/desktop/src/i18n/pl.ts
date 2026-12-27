@@ -339,6 +339,7 @@ export const pl = {
   "queue.now": "Odpowiedz teraz",
   "queue.nowHint": "Osobna odpowiedź obok. Agent pracuje dalej bez przerwy.",
   "queue.joins": "Agent dostanie tę rozmowę, gdy skończy pracę.",
+  "queue.joinsNext": "Agent dostanie tę rozmowę z Twoją następną wiadomością.",
   "queue.during": "W trakcie",
   "queue.duringHint": "Agent dostanie to, jak tylko będzie mógł: Claude przy następnym kroku, inni po skończeniu obecnej pracy.",
   "queue.duringSent": "Wysłane. Agent przeczyta to przy następnym kroku.",

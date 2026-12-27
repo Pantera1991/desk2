@@ -339,6 +339,7 @@ export const en: Record<MessageKey, string> = {
   "queue.now": "Answer now",
   "queue.nowHint": "A separate answer beside the chat. The agent keeps working.",
   "queue.joins": "The agent gets this conversation when it finishes its work.",
+  "queue.joinsNext": "The agent gets this conversation with your next message.",
   "queue.during": "During work",
   "queue.duringHint": "The agent gets it as soon as it can: Claude at its next step, others when the current work is done.",
   "queue.duringSent": "Sent. The agent reads it at its next step.",
