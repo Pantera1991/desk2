@@ -138,13 +138,38 @@ fn value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
     })
 }
 
-/// Words that are neither options nor the values of `taking` options.
-fn free<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
+/// All values of an option before `--`: `-n x`, `--name x`, `--name=x`.
+fn values<'a>(args: &'a [String], names: &[&str], taking: &[&str]) -> Vec<&'a str> {
+    let (mut out, mut i) = (Vec::new(), 0);
+    while let Some(a) = args.get(i) {
+        if a == "--" {
+            break;
+        }
+        if names.contains(&a.as_str()) {
+            out.push(args.get(i + 1).map_or("", String::as_str));
+            i += 2;
+            continue;
+        }
+        if taking.contains(&a.as_str()) {
+            i += 2;
+            continue;
+        }
+        if let Some(v) = names.iter().find_map(|n| a.strip_prefix(n)?.strip_prefix('=')) {
+            out.push(v);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Words that are neither options nor the values of `taking` options, paired with their index in `args`.
+fn free_pos<'a>(args: &'a [String], taking: &[&str]) -> Vec<(usize, &'a str)> {
     let (mut words, mut i, mut only) = (Vec::new(), 0, false);
     while let Some(a) = args.get(i) {
+        let at = i;
         i += 1;
         if only || !a.starts_with('-') || a == "-" {
-            words.push(a.as_str());
+            words.push((at, a.as_str()));
         } else if a == "--" {
             only = true;
         } else if taking.contains(&a.as_str()) {
@@ -152,6 +177,11 @@ fn free<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
         }
     }
     words
+}
+
+/// Words that are neither options nor the values of `taking` options.
+fn free<'a>(args: &'a [String], taking: &[&str]) -> Vec<&'a str> {
+    free_pos(args, taking).into_iter().map(|(_, w)| w).collect()
 }
 
 /// `-uf` as `-u -f`, `-XDELETE` as `-X DELETE`: the way a program reads its short options. `taking` are those with a value.
@@ -287,16 +317,26 @@ fn destroys(sql: &str) -> Option<String> {
     ["dropDatabase(", ".drop("].iter().any(|d| sql.contains(d)).then(String::new)
 }
 
-/// Workspace member folders under `base_dir` (up to 3 levels deep, excluding `node_modules`/build outputs).
-fn workspace_package_dirs(base_dir: &Path, filter: Option<&str>) -> Vec<PathBuf> {
-    fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        if depth > 3 || out.len() >= 64 {
-            return;
+const MAX_WORKSPACE_DEPTH: usize = 16;
+const MAX_WORKSPACE_PACKAGES: usize = 256;
+
+/// Workspace member folders under `base_dir` (excluding `node_modules`/build outputs).
+/// Returns `None` when the workspace exceeds scan bounds so the caller refuses rather than passing unchecked packages.
+fn workspace_package_dirs(base_dir: &Path, filters: &[&str]) -> Option<Vec<PathBuf>> {
+    fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> bool {
+        if depth > MAX_WORKSPACE_DEPTH {
+            return false;
         }
         if dir != root && dir.join("package.json").is_file() {
+            if out.len() >= MAX_WORKSPACE_PACKAGES {
+                return false;
+            }
             out.push(dir.to_path_buf());
         }
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(_) => return dir == root || !dir.exists(),
+        };
         let mut subdirs: Vec<PathBuf> = entries
             .flatten()
             .filter(|e| {
@@ -310,45 +350,65 @@ fn workspace_package_dirs(base_dir: &Path, filter: Option<&str>) -> Vec<PathBuf>
             .collect();
         subdirs.sort();
         for sub in subdirs {
-            collect(root, &sub, depth + 1, out);
+            if !collect(root, &sub, depth + 1, out) {
+                return false;
+            }
         }
+        true
     }
 
     let mut subs = Vec::new();
-    collect(base_dir, base_dir, 0, &mut subs);
-    let Some(sel) = filter else {
-        return subs;
-    };
-    if sel.contains(['*', '?', '[', '{', UNKNOWN]) || sel.contains("...") {
-        return subs;
+    if !collect(base_dir, base_dir, 0, &mut subs) {
+        return None;
     }
-    let clean = sel.trim_start_matches("./").trim_end_matches('/');
-    let matched: Vec<PathBuf> = subs
-        .iter()
-        .filter(|sub| {
-            sub.strip_prefix(base_dir)
+    if filters.is_empty() {
+        return Some(subs);
+    }
+    let root_name = std::fs::read_to_string(base_dir.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["name"].as_str().map(String::from));
+    let mut selected = Vec::new();
+    for &sel in filters {
+        if sel.is_empty()
+            || sel.starts_with('!')
+            || sel.contains(['*', '?', '[', ']', '{', '}', UNKNOWN])
+            || sel.contains("...")
+        {
+            return Some(subs);
+        }
+        let clean = sel.trim_start_matches("./").trim_end_matches('/');
+        let mut matched_any = false;
+        for sub in &subs {
+            let by_path = sub
+                .strip_prefix(base_dir)
                 .ok()
-                .is_some_and(|rel| rel.to_string_lossy().replace('\\', "/") == clean)
-                || std::fs::read_to_string(sub.join("package.json"))
+                .is_some_and(|rel| rel.to_string_lossy().replace('\\', "/") == clean);
+            let by_name = !by_path
+                && std::fs::read_to_string(sub.join("package.json"))
                     .ok()
                     .and_then(|t| serde_json::from_str::<Value>(&t).ok())
                     .and_then(|v| v["name"].as_str().map(|n| n == sel))
-                    == Some(true)
-        })
-        .cloned()
-        .collect();
-    if !matched.is_empty() {
-        return matched;
+                    == Some(true);
+            if by_path || by_name {
+                matched_any = true;
+                if !selected.contains(sub) {
+                    selected.push(sub.clone());
+                }
+            }
+        }
+        if !matched_any {
+            if clean == "." || root_name.as_deref() == Some(sel) {
+                let root_buf = base_dir.to_path_buf();
+                if !selected.contains(&root_buf) {
+                    selected.push(root_buf);
+                }
+            } else {
+                return Some(subs);
+            }
+        }
     }
-    if std::fs::read_to_string(base_dir.join("package.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v["name"].as_str().map(|n| n == sel))
-        == Some(true)
-    {
-        return vec![base_dir.to_path_buf()];
-    }
-    subs
+    Some(selected)
 }
 
 /// Name and version of the package in this folder.
@@ -852,71 +912,106 @@ impl Run<'_> {
     /// `npm run x` is what package.json says it is.
     fn scripts(&mut self, p: &str, args: &[String], around: &Around, dialect: Dialect, scope: &mut Scope) -> bool {
         const TAKING: [&str; 9] = ["-C", "--dir", "--prefix", "--cwd", "--filter", "-F", "--workspace", "--registry", "-w"];
-        let taking = if p == "pnpm" { &TAKING[..8] } else { &TAKING };
-        let words = free(args, taking);
-        let Some(mut first) = words.first().copied() else { return true };
-        let dir = match value(args, &TAKING[..4]) {
-            Some(dir) => self.place.path(dir, scope.cwd.as_deref()),
-            None => scope.cwd.clone(),
-        };
-        let head_end = args.iter().position(|a| a == first).unwrap_or(args.len());
-        let head = &args[..head_end];
-        let mut filter = if matches!(p, "pnpm" | "bun") {
-            value(head, &["--filter", "-F"]).map(String::from)
-        } else if p == "npm" {
-            value(head, &["--workspace", "-w"]).map(String::from)
+        let unbundled_args;
+        let args = if matches!(p, "pnpm" | "bun") {
+            unbundled_args = unbundled(args, "CF");
+            &unbundled_args[..]
         } else {
-            None
+            args
         };
-        let mut recursive = (p == "pnpm" && head.iter().any(|a| {
-            a == "--recursive"
-                || (a.starts_with('-') && !a.starts_with("--") && !taking.contains(&a.as_str()) && a[1..].contains('r'))
-        })) || (p == "npm" && head.iter().any(|a| {
-            matches!(a.as_str(), "--workspaces" | "--ws" | "-ws")
-                || a.strip_prefix("--workspaces=").is_some_and(|v| v != "false")
-        }));
+        let taking = if p == "pnpm" { &TAKING[..8] } else { &TAKING };
+        let positioned = free_pos(args, taking);
+        let Some(&(first_pos, mut first)) = positioned.first() else { return true };
+        let before_dd = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
         let mut word_offset = 0;
+        let mut yarn_filter: Option<&str> = None;
+        let mut yarn_recursive = false;
         if p == "yarn" && first == "workspace" {
-            let Some(pkg) = words.get(1).copied() else { return true };
-            filter = Some(pkg.to_string());
-            let Some(sub) = words.get(2).copied() else { return true };
+            let Some(&(_, pkg)) = positioned.get(1) else { return true };
+            yarn_filter = Some(pkg);
+            let Some(&(_, sub)) = positioned.get(2) else { return true };
             first = sub;
             word_offset = 2;
         } else if p == "yarn" && first == "workspaces" {
-            recursive = true;
+            yarn_recursive = true;
             let mut idx = 1;
-            if words.get(idx) == Some(&"foreach") {
+            if positioned.get(idx).map(|w| w.1) == Some("foreach") {
                 idx += 1;
             }
-            let Some(sub) = words.get(idx).copied() else { return true };
+            let Some(&(_, sub)) = positioned.get(idx) else { return true };
             first = sub;
             word_offset = idx;
         }
-        let after_nth = |word: &str, skip_from: usize| {
-            let mut seen = 0;
-            args.iter()
-                .enumerate()
-                .find_map(|(i, a)| {
-                    if a == word {
-                        if seen >= skip_from {
-                            return Some(args[i + 1..].to_vec());
-                        }
-                        seen += 1;
-                    }
-                    None
-                })
-                .unwrap_or_default()
+        let opt_end = if matches!(first, "exec" | "dlx" | "x") {
+            positioned.get(word_offset).map_or(first_pos, |w| w.0)
+        } else {
+            before_dd.len()
         };
+        let head = &args[..opt_end];
+        let dir = match values(head, &TAKING[..4], taking).last().copied() {
+            Some(dir) => self.place.path(dir, scope.cwd.as_deref()),
+            None => scope.cwd.clone(),
+        };
+        let mut filters: Vec<&str> = if matches!(p, "pnpm" | "bun") {
+            values(head, &["--filter", "-F"], taking)
+        } else if p == "npm" {
+            values(head, &["--workspace", "-w"], taking)
+        } else {
+            Vec::new()
+        };
+        if let Some(pkg) = yarn_filter {
+            filters.push(pkg);
+        }
+        let recursive = yarn_recursive
+            || (p == "pnpm" && head.iter().any(|a| {
+                a == "--recursive"
+                    || (a.starts_with('-') && !a.starts_with("--") && !taking.contains(&a.as_str()) && a[1..].contains('r'))
+            }))
+            || (p == "npm" && head.iter().any(|a| {
+                matches!(a.as_str(), "--workspaces" | "--ws" | "-ws")
+                    || a.strip_prefix("--workspaces=").is_some_and(|v| v != "false")
+            }));
+        if p == "npm" && recursive {
+            filters.clear();
+        }
         match first {
             "exec" | "dlx" | "x" => {
-                let rest = after_nth(first, usize::from(word_offset > 0 && words[..word_offset].contains(&first)));
-                let at = options(&rest, &["-p", "--package"]);
-                self.start(rest[at..].to_vec(), around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
+                let exec_pos = positioned.get(word_offset).map_or(first_pos, |w| w.0);
+                let rest = &args[exec_pos + 1..];
+                let at = options(rest, &["-p", "--package"]);
+                if (recursive || !filters.is_empty()) && first == "exec" {
+                    let Some(base_dir) = dir.as_deref() else {
+                        if scope.on == On::Here {
+                            self.refuse = Some(TOO_LONG.into());
+                        }
+                        return true;
+                    };
+                    let Some(pkg_dirs) = workspace_package_dirs(base_dir, &filters) else {
+                        self.refuse = Some(TOO_LONG.into());
+                        return true;
+                    };
+                    if pkg_dirs.is_empty() {
+                        self.start(rest[at..].to_vec(), around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
+                    } else {
+                        for pkg_dir in pkg_dirs {
+                            self.start(rest[at..].to_vec(), around, dialect, &mut Scope { cwd: Some(pkg_dir), ..scope.clone() });
+                        }
+                    }
+                } else {
+                    self.start(rest[at..].to_vec(), around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
+                }
                 return true;
             }
             "publish" | "unpublish" => {
                 if word_offset > 0 {
-                    let pkg_dirs = dir.as_deref().map(|d| workspace_package_dirs(d, filter.as_deref())).unwrap_or_default();
+                    let Some(base_dir) = dir.as_deref() else {
+                        self.release(p, &vec![first.to_string()], around, scope);
+                        return true;
+                    };
+                    let Some(pkg_dirs) = workspace_package_dirs(base_dir, &filters) else {
+                        self.refuse = Some(TOO_LONG.into());
+                        return true;
+                    };
                     let target_dir = pkg_dirs.into_iter().next().or(dir);
                     self.release(p, &vec![first.to_string()], around, &Scope { cwd: target_dir, ..scope.clone() });
                     return true;
@@ -924,8 +1019,15 @@ impl Run<'_> {
                 return false;
             }
             "npm" if p == "yarn" => {
-                if words.get(word_offset + 1) == Some(&"publish") {
-                    let pkg_dirs = dir.as_deref().map(|d| workspace_package_dirs(d, filter.as_deref())).unwrap_or_default();
+                if positioned.get(word_offset + 1).map(|w| w.1) == Some("publish") {
+                    let Some(base_dir) = dir.as_deref() else {
+                        self.release("npm", &vec!["publish".into()], around, scope);
+                        return true;
+                    };
+                    let Some(pkg_dirs) = workspace_package_dirs(base_dir, &filters) else {
+                        self.refuse = Some(TOO_LONG.into());
+                        return true;
+                    };
                     let target_dir = pkg_dirs.into_iter().next().or(dir);
                     self.release("npm", &vec!["publish".into()], around, &Scope { cwd: target_dir, ..scope.clone() });
                 }
@@ -935,19 +1037,27 @@ impl Run<'_> {
         }
         let run = matches!(first, "run" | "run-script");
         let name_idx = word_offset + usize::from(run);
-        let Some(name) = words.get(name_idx).copied() else { return true };
-        let prior_same = words[..name_idx].iter().filter(|&&w| w == name).count();
-        let more: Vec<String> = after_nth(name, prior_same)
+        let Some(&(name_pos, name)) = positioned.get(name_idx) else { return true };
+        let after_name = &args[name_pos + 1..];
+        let more: Vec<String> = after_name
             .iter()
             .filter(|a| *a != "--")
             .map(|a| crate::tmux::shell_quote(a))
             .collect();
 
-        if recursive || filter.is_some() {
-            let Some(base_dir) = dir.as_deref() else { return true };
-            let pkg_dirs = workspace_package_dirs(base_dir, filter.as_deref());
+        if recursive || !filters.is_empty() {
+            let Some(base_dir) = dir.as_deref() else {
+                if scope.on == On::Here {
+                    self.refuse = Some(TOO_LONG.into());
+                }
+                return true;
+            };
+            let Some(pkg_dirs) = workspace_package_dirs(base_dir, &filters) else {
+                self.refuse = Some(TOO_LONG.into());
+                return true;
+            };
             if pkg_dirs.is_empty() && !run && p != "npm" && !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
-                let mut rest = after_nth(name, prior_same);
+                let mut rest = after_name.to_vec();
                 rest.insert(0, name.into());
                 self.start(rest, around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
                 return true;
@@ -966,8 +1076,8 @@ impl Run<'_> {
                     ];
                     let mut inner = Scope { cwd: Some(pkg_dir), ..scope.clone() };
                     self.walk(&all.into_iter().flatten().collect::<Vec<_>>().join("\n"), Dialect::Posix, &mut inner, around.depth + 1);
-                } else if !run && p != "npm" && filter.is_some() && !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
-                    let mut rest = after_nth(name, prior_same);
+                } else if !run && p != "npm" && !filters.is_empty() && !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
+                    let mut rest = after_name.to_vec();
                     rest.insert(0, name.into());
                     self.start(rest, around, dialect, &mut Scope { cwd: Some(pkg_dir), ..scope.clone() });
                 }
@@ -983,7 +1093,7 @@ impl Run<'_> {
             self.walk(&all.into_iter().flatten().collect::<Vec<_>>().join("\n"), Dialect::Posix, &mut inner, around.depth + 1);
         } else if !run && p != "npm" {
             // `pnpm wrangler` starts the program of that name.
-            let mut rest = after_nth(name, prior_same);
+            let mut rest = after_name.to_vec();
             rest.insert(0, name.into());
             if !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
                 self.start(rest, around, dialect, &mut Scope { cwd: dir, ..scope.clone() });

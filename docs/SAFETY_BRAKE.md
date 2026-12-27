@@ -60,7 +60,7 @@ Buttons in the browser of Desk are checked for every agent, by the name they hav
 
 The brake reads commands. It is no sandbox and does not stop an agent that hides what it does:
 
-- what a binary program, a shell script file or a `Makefile` does inside. Scripts of `package.json` are read, including across workspace packages (`pnpm -r`, `pnpm --filter <pkg>`, `npm`/`yarn` workspaces), except when a filter uses a glob or git-range pattern without naming a package;
+- what a binary program, a shell script file or a `Makefile` does inside. Scripts of `package.json` are read, also across workspace packages (`pnpm -r`, `pnpm --filter`, `npm` and `yarn` workspaces);
 - a local `rsync --delete`, options read from a file (`curl -K`), text typed into a running program in pieces;
 - an unknown variable in the address of a plain download;
 - a link that deletes by being opened, a message sent with Enter from a field without a button, a button whose name does not say what it does;
