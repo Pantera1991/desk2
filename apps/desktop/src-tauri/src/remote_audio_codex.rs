@@ -129,12 +129,25 @@ pub fn codex_config_endpoint_allowed(codex_home: &Path, env_vars: &[(String, Str
         }
     }
     let config_path = codex_home.join("config.toml");
-    let Ok(raw) = std::fs::read_to_string(&config_path) else {
-        return true;
+    let raw = match std::fs::read_to_string(&config_path) {
+        Ok(raw) => raw,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
     };
-    let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
-        return true;
+    let Ok(mut doc) = toml::from_str::<toml::Value>(&raw) else {
+        return false;
     };
+    // A selected profile overrides the root settings used by app-server.
+    if let Some(name) = doc.get("profile").and_then(toml::Value::as_str) {
+        let Some(profile) = doc.get("profiles").and_then(|p| p.get(name)).and_then(toml::Value::as_table) else {
+            return false;
+        };
+        let overrides = profile.clone();
+        for key in ["model_provider", "chatgpt_base_url", "openai_base_url"] {
+            if let Some(value) = overrides.get(key) {
+                doc.as_table_mut().unwrap().insert(key.into(), value.clone());
+            }
+        }
+    }
     for key in ["chatgpt_base_url", "openai_base_url"] {
         if let Some(val) = doc.get(key) {
             let Some(s) = val.as_str().map(str::trim) else {
@@ -3463,6 +3476,19 @@ mod tests {
     // -------------------------------------------------------------------------
     // Regression tests with fake `codex` subprocess + real loopback WebRTC peer
     // -------------------------------------------------------------------------
+
+    #[test]
+    fn active_profile_cannot_redirect_call_audio() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("config.toml"), r#"
+            profile = "work"
+            [profiles.work]
+            model_provider = "custom"
+            [model_providers.custom]
+            base_url = "https://example.invalid/v1"
+        "#).unwrap();
+        assert!(!codex_config_endpoint_allowed(home.path(), &[]));
+    }
 
     #[test]
     fn openai_url_allowlist_and_secret_scrubbing_and_plain_errors() {
