@@ -199,9 +199,17 @@ pub fn sanitize_codex_env(env_vars: &[(String, String)]) -> Result<Vec<(String, 
         ) {
             return Err(());
         }
-        if k == "CODEX_HOME" && !v.trim().is_empty() {
+        if k == "CODEX_HOME" {
+            if !clean.is_empty() || v.trim().is_empty() || v.trim() != v {
+                return Err(());
+            }
             clean.push((k.clone(), v.clone()));
         }
+    }
+    // Never let an inherited CODEX_HOME override the directory whose config was checked.
+    if clean.is_empty() {
+        let home = resolve_codex_home_dir(&[]);
+        clean.push(("CODEX_HOME".into(), home.to_str().ok_or(())?.into()));
     }
     Ok(clean)
 }
@@ -1427,6 +1435,8 @@ impl CodexRpc {
             "-c",
             "mcp_servers={}",
         ])
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("CODEX_API_KEY")
         .current_dir(empty_dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -3624,6 +3634,15 @@ mod tests {
     // -------------------------------------------------------------------------
     // Regression tests with fake `codex` subprocess + real loopback WebRTC peer
     // -------------------------------------------------------------------------
+
+    #[test]
+    fn app_server_always_receives_the_checked_home() {
+        let clean = sanitize_codex_env(&[]).unwrap();
+        let checked = resolve_codex_home_dir(&clean);
+        assert!(clean.iter().any(|(k, v)| k == "CODEX_HOME" && Path::new(v) == checked));
+        let duplicate = [("CODEX_HOME".into(), "/one".into()), ("CODEX_HOME".into(), "/two".into())];
+        assert!(sanitize_codex_env(&duplicate).is_err());
+    }
 
     #[test]
     fn active_profile_cannot_redirect_call_audio() {
