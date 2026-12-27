@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-front-fix-start"
+description = "Enables the front_fix_start command without any pre-configured scope."
+commands.allow = ["front_fix_start"]
+
+[[permission]]
+identifier = "deny-front-fix-start"
+description = "Denies the front_fix_start command without any pre-configured scope."
+commands.deny = ["front_fix_start"]

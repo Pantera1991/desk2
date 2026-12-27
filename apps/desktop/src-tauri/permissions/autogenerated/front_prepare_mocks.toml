@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-front-prepare-mocks"
+description = "Enables the front_prepare_mocks command without any pre-configured scope."
+commands.allow = ["front_prepare_mocks"]
+
+[[permission]]
+identifier = "deny-front-prepare-mocks"
+description = "Denies the front_prepare_mocks command without any pre-configured scope."
+commands.deny = ["front_prepare_mocks"]
