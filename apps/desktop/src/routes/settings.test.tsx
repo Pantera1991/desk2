@@ -243,4 +243,36 @@ describe("Options", () => {
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
   });
+
+  it("lets the owner choose between the three code check modes in Opcje → Agenci (PL and EN)", async () => {
+    await open("/settings?tab=agents");
+    const group = host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]');
+    expect(group).not.toBeNull();
+    const buttons = [...group!.querySelectorAll("button")];
+    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Sprawdzaj sam", "true"],
+      ["Pytaj, gdy zmieni się sprawdzenie", "false"],
+      ["Tylko na przycisk", "false"],
+    ]);
+
+    await act(async () => buttons[1].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "ask" });
+
+    await act(async () => buttons[2].click());
+    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "manual" });
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    setPrefs({ lang: "en" });
+    desk.layout = { ...desk.layout, proofMode: "ask" };
+    await open("/settings?tab=agents");
+    const enGroup = host.querySelector('[aria-label="Code checks after agent work"]');
+    expect(enGroup).not.toBeNull();
+    const enButtons = [...enGroup!.querySelectorAll("button")];
+    expect(enButtons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
+      ["Check automatically", "false"],
+      ["Ask when a check changes", "true"],
+      ["Button only", "false"],
+    ]);
+  });
 });

@@ -24,6 +24,11 @@ const CLI_UPDATE_MODES = [
   { id: 'remind', name: 'Przypomnienie', hint: 'Pokazuj przypomnienia o aktualizacjach CLI.' },
   { id: 'auto', name: 'Auto-aktualizacja', hint: 'Aktualizuj dostępne CLI agentów automatycznie.' }
 ];
+const PROOF_MODES = [
+  { id: 'auto', name: 'Sprawdzaj sam', hint: 'Po pracy ze zmianą plików Desk sam uruchamia potwierdzone sprawdzenia projektu, a zmianę skryptu oznacza uwagą.' },
+  { id: 'ask', name: 'Pytaj, gdy zmieni się sprawdzenie', hint: 'Sprawdza sam, ale wstrzymuje bieg i pyta, gdy w tej pracy zmieniono skrypt albo konfigurację testów.' },
+  { id: 'manual', name: 'Tylko na przycisk', hint: 'Desk nigdy nie uruchamia sprawdzeń sam — klikasz na karcie „Gotowe”, kiedy chcesz.' }
+];
 export const RELEASES_URL = 'https://github.com/knehrybecki/desk2/releases';
 
 function formatSessionEntry(session) {
@@ -132,6 +137,8 @@ export class Component extends DCLogic {
     const permDefault = preview ? s.permDefault : (layout.permDefault || 'ask');
     const agentPerms = preview ? (s.agentPerms || {}) : (layout.agentPerms || {});
     const cliUpdates = preview ? (s.agentCliUpdates || 'remind') : (layout.agentCliUpdates || 'remind');
+    const rawProofMode = layout.proofMode || 'auto';
+    const proofMode = PROOF_MODES.some(m => m.id === rawProofMode) ? rawProofMode : 'auto';
     const promptCacheTimer = preview ? !!s.promptCacheTimer : !!layout.promptCacheTimer;
     const availableAgents = (p.agents || []).filter(a => a.installed);
     const availableNonShell = availableAgents.filter(a => a.id !== 'shell');
@@ -354,6 +361,18 @@ export class Component extends DCLogic {
       })),
       permDefaultHint: this.tr((PERM_DEFAULTS.find(d => d.id === permDefault) || PERM_DEFAULTS[0]).hint),
       agents: agentRows,
+      proofModes: PROOF_MODES.map(m => ({
+        id: m.id,
+        name: this.tr(m.name),
+        selected: proofMode === m.id,
+        pick: async () => {
+          try {
+            await actions.patchLayout({ proofMode: m.id });
+            toast(this.tr('Sprawdzanie kodu: {name}', { name: this.tr(m.name) }));
+          } catch (e) { toast(String(e)); }
+        },
+      })),
+      proofModeHint: this.tr((PROOF_MODES.find(m => m.id === proofMode) || PROOF_MODES[0]).hint),
       cliUpdateModes: CLI_UPDATE_MODES.map(m => ({
         id: m.id,
         name: this.tr(m.name),

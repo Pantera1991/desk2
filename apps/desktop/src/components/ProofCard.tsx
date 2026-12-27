@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Circle, Clock, HelpCircle, Play, Square, XCircle } from "lucide-react";
-import type { ProofCheckRun, ProofOverall, ProofView } from "@desk2/protocol";
+import type { ProofCheckRun, ProofMode, ProofOverall, ProofScriptChange, ProofView } from "@desk2/protocol";
 import {
   buildFrontProofModel,
   FrontProofBeforeAfter,
@@ -15,9 +15,10 @@ import { clock, fill, type Tr } from "@/routes/startText";
 import { usePrefs } from "@/state/prefs";
 import "./proof.css";
 
-/** State mark for Start/Morning "Gotowe" rows. Only Desk-verified passing checks get "done". */
-export function proofMark(overall: ProofOverall | undefined): "done" | "bad" | "bez" | "work" {
+/** State mark for Start/Morning "Gotowe" rows. Only clean Desk-verified passing checks get "done". */
+export function proofMark(overall: ProofOverall | undefined): "done" | "wait" | "bad" | "bez" | "work" {
   if (overall === "passed") return "done";
+  if (overall === "passedWithWarning") return "wait";
   if (overall === "failed") return "bad";
   if (overall === "running") return "work";
   return "bez";
@@ -42,6 +43,12 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       base = n > 0 ? pluralChecks(n, tr) : tr("bez dowodu");
       break;
     }
+    case "passedWithWarning": {
+      const n = view.run?.checks.filter((c) => c.status === "passed").length ?? 0;
+      const passedText = n > 0 ? pluralChecks(n, tr) : tr("sprawdzone");
+      base = `${passedText} · ${tr("uwaga: zmieniono sprawdzenie")}`;
+      break;
+    }
     case "failed": {
       const bad = view.run?.checks.filter((c) => c.status === "failed").length ?? 0;
       base = bad > 1 ? fill(tr("nie przeszło ({n})"), { n: bad }) : tr("nie przeszło");
@@ -60,9 +67,15 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
       break;
     case "notRun":
     default:
-      if (Object.keys(view.scriptChanges).length > 0) base = tr("skrypt zmieniony — wymaga potwierdzenia");
-      else if (view.needsConfirmation) base = tr("wymaga potwierdzenia sprawdzeń");
-      else base = tr("bez dowodu");
+      if (view.run?.checks.some((c) => c.notRunReason === "brakeBlocked")) {
+        base = tr("zatrzymał hamulec bezpieczeństwa");
+      } else if (Object.keys(view.scriptChanges).length > 0) {
+        base = tr("sprawdzenie zmienione — czeka na decyzję");
+      } else if (view.needsConfirmation) {
+        base = tr("wymaga potwierdzenia sprawdzeń");
+      } else {
+        base = tr("bez dowodu");
+      }
       break;
   }
   const warns = view.testAudit?.warnings.length ?? 0;
@@ -173,11 +186,17 @@ function durationShort(ms: number): string {
 function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
   const parts: string[] = [];
   if (c.status === "passed") {
-    parts.push(tr("uruchomił Desk"));
+    if (c.coveredBy) {
+      parts.push(fill(tr("zawarte w {name}"), { name: c.coveredBy }));
+    } else {
+      parts.push(tr("uruchomił Desk"));
+    }
+    if (c.scriptChange) parts.push(tr("zmieniono sprawdzenie"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
     if (c.durationMs > 0) parts.push(durationShort(c.durationMs));
   } else if (c.status === "failed") {
     parts.push(c.timedOut ? tr("przekroczono limit czasu") : c.exitCode !== null ? fill(tr("kod wyjścia {code}"), { code: c.exitCode }) : tr("błąd uruchomienia"));
+    if (c.scriptChange) parts.push(tr("zmieniono sprawdzenie"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.status === "aborted") {
     parts.push(c.timedOut ? tr("przerwane: za długo") : tr("przerwane"));
@@ -187,7 +206,7 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr): string {
   } else if (c.status === "queued") {
     parts.push(c.waitingReason || tr("czeka w kolejce…"));
   } else if (c.notRunReason === "scriptChanged") {
-    parts.push(tr("skrypt zmieniony — wymaga potwierdzenia"));
+    parts.push(tr("sprawdzenie zmienione — czeka na decyzję"));
   } else if (c.notRunReason === "brakeBlocked") {
     parts.push(tr("zatrzymał hamulec bezpieczeństwa"));
   } else {
@@ -203,6 +222,12 @@ function headerStatus(view: ProofView, tr: Tr): { stan: string; title: string; s
       return {
         stan: "ok",
         title: tr("Sprawdzone przez Desk"),
+        subtitle: `${proofSummaryText(view, tr)} · ${code}`,
+      };
+    case "passedWithWarning":
+      return {
+        stan: "uwaga",
+        title: tr("Sprawdzone z uwagą"),
         subtitle: `${proofSummaryText(view, tr)} · ${code}`,
       };
     case "failed":
@@ -255,6 +280,8 @@ export interface ProofCardProps {
   summary?: string;
   /** When true, automatically triggers confirmed checks once for the current code fingerprint. */
   autoRun?: boolean;
+  /** User setting from Opcje → Agenci ("auto" | "ask" | "manual"). */
+  proofMode?: ProofMode;
   /** External preloaded view (mainly for unit tests). */
   initialView?: ProofView | null;
   /** Optional handler when clicking "Otwórz ścianę". Defaults to opening Sessions → Ekrany. */
@@ -269,6 +296,7 @@ export function ProofCard({
   showHeader = true,
   summary,
   autoRun = false,
+  proofMode = "auto",
   initialView,
   onOpenWall,
 }: ProofCardProps) {
@@ -278,6 +306,8 @@ export function ProofCard({
   const frontEntry = useFrontProject(cwd || null);
   const view = initialView ?? hook.view;
   const [selected, setSelected] = useState<string[]>([]);
+  const [pickedProposed, setPickedProposed] = useState<string[]>([]);
+  const [editingChecks, setEditingChecks] = useState(false);
   const autoTriggeredFor = useRef<string | null>(null);
   /** Whether this card slides in: decided once, when its first proof comes. */
   const freshCardRef = useRef<boolean | null>(null);
@@ -291,23 +321,48 @@ export function ProofCard({
     }
   }, [view?.projectRoot, view?.confirmed.length, view?.discovered.length]);
 
+  const proposedKey = (view?.proposed ?? []).map((p) => p.id).join("\n");
   useEffect(() => {
-    if (!autoRun || !view || initialView) return;
-    if (view.confirmed.length === 0 || Object.keys(view.scriptChanges).length > 0) return;
+    if (!view?.proposed?.length) {
+      setPickedProposed([]);
+      return;
+    }
+    setPickedProposed(view.proposed.filter((c) => c.source !== "AGENTS.md").map((c) => c.id));
+  }, [view?.projectRoot, proposedKey]);
+
+  useEffect(() => {
+    if (!autoRun || proofMode === "manual" || !view || initialView) return;
+    if (view.confirmed.length === 0) return;
+    if (proofMode === "ask" && Object.keys(view.scriptChanges).length > 0) return;
     const fp = view.codeState.fingerprint;
     if (autoTriggeredFor.current === fp) return;
     if (view.overall === "notRun" || view.overall === "stale") {
       autoTriggeredFor.current = fp;
       void hook.run(false);
     }
-  }, [autoRun, view, initialView, hook.run]);
+  }, [autoRun, proofMode, view, initialView, hook.run]);
 
   if (!view) return null;
 
   const head = headerStatus(view, tr);
-  const scriptChangeEntries = Object.entries(view.scriptChanges);
-  const hasScriptChanges = scriptChangeEntries.length > 0;
   const checks = view.run?.checks ?? [];
+  const combinedScriptChanges = new Map<string, ProofScriptChange>();
+  for (const [id, change] of Object.entries(view.scriptChanges)) {
+    combinedScriptChanges.set(id, change);
+  }
+  for (const c of checks) {
+    if (c.scriptChange && !combinedScriptChanges.has(c.id)) {
+      combinedScriptChanges.set(c.id, c.scriptChange);
+    }
+  }
+  const scriptChangeEntries = [...combinedScriptChanges.entries()];
+  const hasScriptChanges = scriptChangeEntries.length > 0;
+  const proposed = view.proposed ?? [];
+  const pausedForScriptChange =
+    hasScriptChanges &&
+    view.overall === "notRun" &&
+    (proofMode === "ask" || checks.some((c) => c.notRunReason === "scriptChanged") || !view.run);
+  const hasBrakeBlocked = checks.some((c) => c.notRunReason === "brakeBlocked");
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,
     frontEntry.queue,
@@ -324,18 +379,35 @@ export function ProofCard({
 
   const toggle = (id: string) =>
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggleProposed = (id: string) =>
+    setPickedProposed((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   const confirmAndRun = async () => {
     const ids = selected.length > 0 ? selected : view.confirmed.map((c) => c.id);
     if (!ids.length) return;
     const updated = await hook.confirm(ids);
-    if (updated) await hook.run(true);
+    setEditingChecks(false);
+    if (updated && proofMode !== "manual") await hook.run(true);
   };
 
-  const reconfirmChanged = async () => {
-    const ids = view.confirmed.map((c) => c.id);
+  const saveEditedChecks = async () => {
+    if (!selected.length) return;
+    const updated = await hook.confirm(selected);
+    setEditingChecks(false);
+    if (updated && proofMode !== "manual") await hook.run(true);
+  };
+
+  const addProposed = async () => {
+    if (!pickedProposed.length) return;
+    const ids = [...new Set([...view.confirmed.map((c) => c.id), ...pickedProposed])];
     const updated = await hook.confirm(ids);
-    if (updated) await hook.run(true);
+    if (updated && proofMode !== "manual") await hook.run(true);
+  };
+
+  const dismissProposed = async () => {
+    const ids = view.confirmed.map((c) => c.id);
+    if (!ids.length) return;
+    await hook.confirm(ids);
   };
 
   const finishedAt = view.run?.finishedAtMs ?? view.run?.startedAtMs;
@@ -355,6 +427,8 @@ export function ProofCard({
           <span className="dw-z" data-stan={head.stan} aria-hidden="true">
             {head.stan === "ok" ? (
               <CheckCircle2 size={20} />
+            ) : head.stan === "uwaga" ? (
+              <AlertTriangle size={20} />
             ) : head.stan === "blad" ? (
               <XCircle size={20} />
             ) : head.stan === "sprawdza" ? (
@@ -416,11 +490,15 @@ export function ProofCard({
         </div>
       )}
 
-      {view.needsConfirmation && view.discovered.length > 0 && (
+      {(view.needsConfirmation || editingChecks) && view.discovered.length > 0 && (
         <div className="dw-brak">
-          <p>{tr("Potwierdź sprawdzenia projektu (raz na projekt).")}</p>
+          <p>
+            {view.needsConfirmation
+              ? tr("Potwierdź sprawdzenia projektu (raz na projekt).")
+              : tr("Wybierz sprawdzenia projektu")}
+          </p>
           <p className="dw-m">
-            {tr("Desk uruchomi tylko polecenia, które potwierdzisz. Nigdy nie uruchamia skryptu zmienionego bez Twojej zgody.")}
+            {tr("Desk uruchomi wybrane polecenia po każdej pracy ze zmianą plików, we wszystkich worktree tego projektu.")}
           </p>
           <div className="dw-pick-list">
             {view.discovered.map((c) => (
@@ -436,20 +514,94 @@ export function ProofCard({
               </label>
             ))}
           </div>
+          {editingChecks && !view.needsConfirmation && (
+            <div className="dw-dol">
+              <button
+                type="button"
+                className="dw-b is-main"
+                disabled={hook.busy || selected.length === 0}
+                onClick={() => void saveEditedChecks()}
+              >
+                {tr("Zapisz sprawdzenia")}
+              </button>
+              <button
+                type="button"
+                className="dw-b is-text"
+                disabled={hook.busy}
+                onClick={() => {
+                  setEditingChecks(false);
+                  setSelected(view.confirmed.map((c) => c.id));
+                }}
+              >
+                {tr("Anuluj")}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {hasScriptChanges && (
-        <div className="dw-brak">
-          <p>
-            <AlertTriangle size={14} aria-hidden="true" />{" "}
-            {tr("Skrypt albo konfiguracja sprawdzenia zmieniły się w tej pracy.")}
+      {!view.needsConfirmation && !editingChecks && proposed.length > 0 && (
+        <aside className="dw-warn" role="note" aria-label={tr("Nowe sprawdzenie w projekcie")}>
+          <p className="dw-warn-head">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{tr("Nowe sprawdzenie w projekcie")}</span>
           </p>
           <p className="dw-m">
-            {tr("Desk nie uruchomi zmienionego polecenia testowego, dopóki nie obejrzysz zmian i nie potwierdzisz go ponownie.")}
+            {tr("Tego polecenia nie było przy potwierdzeniu projektu. Nie uruchamia się samo — możesz je dodać albo pominąć.")}
+          </p>
+          <div className="dw-pick-list">
+            {proposed.map((c) => (
+              <label key={c.id} className="dw-pick">
+                <input
+                  type="checkbox"
+                  checked={pickedProposed.includes(c.id)}
+                  onChange={() => toggleProposed(c.id)}
+                />
+                <span>
+                  <b>{c.name}</b> <small>{c.command} ({c.source})</small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="dw-dol">
+            <button
+              type="button"
+              className="dw-b is-main"
+              disabled={hook.busy || pickedProposed.length === 0}
+              onClick={() => void addProposed()}
+            >
+              <Play size={12} aria-hidden="true" />
+              {proofMode === "manual" ? tr("Dodaj do sprawdzeń") : tr("Dodaj i uruchom")}
+            </button>
+            <button
+              type="button"
+              className="dw-b is-text"
+              disabled={hook.busy}
+              onClick={() => void dismissProposed()}
+            >
+              {tr("Pomiń")}
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {hasScriptChanges && (
+        <aside
+          className="dw-warn"
+          role="note"
+          aria-label={tr("Ostrzeżenie o zmianie skryptu lub konfiguracji sprawdzenia")}
+        >
+          <p className="dw-warn-head">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{tr("Sprawdzenie zmienione w tej pracy")}</span>
+          </p>
+          <p className="dw-m">
+            {pausedForScriptChange
+              ? tr("Tryb „Pytaj, gdy zmieni się sprawdzenie” wstrzymał automatyczny bieg. Obejrzyj podgląd zmian poniżej i uruchom sprawdzenie ręcznie.")
+              : tr("Desk uruchomił sprawdzenie mimo zmiany i oznaczył wynik uwagą. Sprawdź podgląd poniżej, czy test nadal sprawdza to, co powinien.")}
           </p>
           {scriptChangeEntries.map(([id, change]) => {
-            const check = view.confirmed.find((c) => c.id === id);
+            const check = view.confirmed.find((c) => c.id === id) ?? checks.find((c) => c.id === id);
             return (
               <div key={id}>
                 <small>
@@ -460,7 +612,7 @@ export function ProofCard({
               </div>
             );
           })}
-        </div>
+        </aside>
       )}
 
       {frontModel?.pair && (
@@ -572,39 +724,64 @@ export function ProofCard({
             <Play size={12} aria-hidden="true" />
             {tr("Potwierdź i uruchom")}
           </button>
-        ) : hasScriptChanges ? (
-          <button type="button" className="dw-b is-main" disabled={hook.busy} onClick={() => void reconfirmChanged()}>
+        ) : pausedForScriptChange ? (
+          <button
+            type="button"
+            className="dw-b is-main"
+            disabled={hook.busy}
+            onClick={() => void hook.run(true)}
+          >
             <Play size={12} aria-hidden="true" />
-            {tr("Potwierdź zmienione i uruchom")}
+            {tr("Uruchom mimo zmiany")}
           </button>
         ) : view.confirmed.length > 0 ? (
           <button
             type="button"
-            className={`dw-b${view.overall === "passed" ? "" : " is-main"}`}
+            className={`dw-b${view.overall === "passed" || view.overall === "passedWithWarning" || hasBrakeBlocked ? "" : " is-main"}`}
             disabled={hook.busy}
-            onClick={() => void hook.run(view.overall === "passed" || view.overall === "failed")}
+            onClick={() => void hook.run(true)}
           >
             <Play size={12} aria-hidden="true" />
-            {view.overall === "passed" || view.overall === "failed" || view.overall === "stale"
+            {view.overall === "passed" ||
+            view.overall === "passedWithWarning" ||
+            view.overall === "failed" ||
+            view.overall === "stale"
               ? tr("Sprawdź ponownie")
               : tr("Uruchom sprawdzenia")}
           </button>
         ) : null}
+        {!view.needsConfirmation && !editingChecks && view.discovered.length > 0 && view.overall !== "running" && (
+          <button
+            type="button"
+            className="dw-b is-text"
+            disabled={hook.busy}
+            onClick={() => setEditingChecks(true)}
+          >
+            {tr("Zmień sprawdzenia")}
+          </button>
+        )}
       </div>
     </article>
   );
 }
 
 function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }) {
+  const hasWarn = Boolean(c.scriptChange) || c.notRunReason === "brakeBlocked";
   return (
     <li>
       <div className="dw-item-row">
         {c.status === "passed" && !stale ? (
-          <CheckCircle2 size={16} aria-hidden="true" />
+          c.scriptChange ? (
+            <AlertTriangle size={16} className="dw-icon-warn" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 size={16} aria-hidden="true" />
+          )
         ) : c.status === "failed" ? (
           <XCircle size={16} aria-hidden="true" />
         ) : c.status === "running" || c.status === "queued" ? (
           <Clock size={16} aria-hidden="true" />
+        ) : hasWarn ? (
+          <AlertTriangle size={16} className="dw-icon-warn" aria-hidden="true" />
         ) : (
           <Circle size={16} aria-hidden="true" />
         )}
@@ -615,11 +792,16 @@ function CheckRow({ c, tr, stale }: { c: ProofCheckRun; tr: Tr; stale: boolean }
           </small>
         </span>
       </div>
-      {c.output.trim() && (
-        <details className="dw-log-details" open={c.status === "failed" || c.timedOut}>
-          <summary>{tr("Pokaż wynik")}</summary>
-          <pre className="dw-cmd">{c.output}</pre>
-        </details>
+      {c.notRunReason === "brakeBlocked" && c.output.trim() ? (
+        <p className="dw-brake-note">{c.output}</p>
+      ) : (
+        !c.coveredBy &&
+        c.output.trim() && (
+          <details className="dw-log-details" open={c.status === "failed" || c.timedOut}>
+            <summary>{tr("Pokaż wynik")}</summary>
+            <pre className="dw-cmd">{c.output}</pre>
+          </details>
+        )
       )}
     </li>
   );

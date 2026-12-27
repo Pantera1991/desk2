@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, 
 import { BatteryLow, CircleCheck, Clock, Coffee, Moon, TriangleAlert, X } from "lucide-react";
 import type { EveningView, Notice } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { proofSummaryText, useProof } from "@/components/ProofCard";
 import { Dialog } from "@/components/ui/dialog";
 import { buildFrontProofModel } from "@/components/front/FrontProofParts";
 import { Face } from "@/components/notices/parts";
@@ -254,6 +255,7 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
   const tr = useTr();
   const { lang } = usePrefs();
+  const { view: proofView } = useProof(r.projectPath || null);
   const frontEntry = useFrontProject(r.projectPath || null);
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,
@@ -262,7 +264,12 @@ function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
     tr,
     lang,
   );
-  const place = [r.place, frontModel?.shortLine].filter(Boolean).join(" · ");
+  const proofLine =
+    proofView &&
+    (proofView.run || proofView.overall !== "notRun" || Object.keys(proofView.scriptChanges).length > 0)
+      ? proofSummaryText(proofView, tr)
+      : "";
+  const place = [r.place, proofLine, frontModel?.shortLine].filter(Boolean).join(" · ");
   return <Row face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={place} is="work" says={says} />;
 }
 

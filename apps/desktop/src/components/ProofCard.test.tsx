@@ -1,9 +1,13 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ProofView } from "@desk2/protocol";
 
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
+import { api } from "@/lib/api";
 import { ProofCard, proofMark, proofSummaryText } from "./ProofCard";
 
 const tr = (s: string) => s;
@@ -26,19 +30,20 @@ function baseView(over: Partial<ProofView> = {}): ProofView {
 }
 
 describe("ProofCard", () => {
-  it("never shows green done mark when there are no checks or proof is stale/aborted", () => {
+  it("never shows green done mark when there are no checks, script changed, or proof is stale/aborted", () => {
     expect(proofMark("notRun")).toBe("bez");
     expect(proofMark("stale")).toBe("bez");
     expect(proofMark("aborted")).toBe("bez");
     expect(proofMark("failed")).toBe("bad");
     expect(proofMark("running")).toBe("work");
+    expect(proofMark("passedWithWarning")).toBe("wait");
     expect(proofMark("passed")).toBe("done");
   });
 
   it.each([
     ["shell stopped by the brake", "brakeBlocked", "zatrzymał hamulec bezpieczeństwa"],
-    ["script changed in the queue", "scriptChanged", "Potwierdź zmienione i uruchom"],
-    ["legacy large script", "scriptChanged", "Potwierdź zmienione i uruchom"],
+    ["script changed in the queue", "scriptChanged", "Uruchom mimo zmiany"],
+    ["legacy large script", "scriptChanged", "Uruchom mimo zmiany"],
     ["edited file in a subproject", undefined, "Wynik nieaktualny"],
   ] as const)("keeps proof non-green for %s", (scenario, reason, message) => {
     const view = baseView({ cwd: "/p/app", stale: !reason, overall: reason ? "notRun" : "stale" });
@@ -51,16 +56,25 @@ describe("ProofCard", () => {
       startedAtMs: 1, finishedAtMs: 2,
       checks: [{
         ...check, status: reason ? "notRun" : "passed", notRunReason: reason,
-        exitCode: reason ? null : 0, timedOut: false, durationMs: 0, output: "", finishedAtMs: 2,
+        exitCode: reason ? null : 0, timedOut: false, durationMs: 0,
+        output: reason === "brakeBlocked"
+          ? "Hamulec bezpieczeństwa zatrzymał to polecenie: Pobranie i uruchomienie kodu w jednym kroku. Zmień polecenie w projekcie albo wyłącz to sprawdzenie na karcie."
+          : "",
+        finishedAtMs: 2,
       }],
     };
     const html = renderToStaticMarkup(<ProofCard cwd={view.cwd} initialView={view} />);
     expect(html).toContain(message);
+    if (reason === "brakeBlocked") {
+      expect(html).toContain("dw-brake-note");
+      expect(html).toContain("Zmień polecenie w projekcie albo wyłącz to sprawdzenie na karcie.");
+      expect(html).toContain("Zmień sprawdzenia");
+    }
     expect(html).not.toContain('data-stan="ok"');
     expect(proofMark(view.overall)).toBe("bez");
   });
 
-  it("renders distinct states for passed, failed, stale, aborted, and script-changed", () => {
+  it("renders distinct states for passed, passedWithWarning, failed, stale, aborted, and paused script-changed", () => {
     const passed = baseView({
       overall: "passed",
       run: {
@@ -90,6 +104,42 @@ describe("ProofCard", () => {
     expect(passedHtml).toContain("Sprawdzone przez Desk");
     expect(passedHtml).toContain("pnpm test");
 
+    const scriptChange = { files: ["package.json"], diff: "-vitest run\n+echo ok" };
+    const passedWithWarning = baseView({
+      overall: "passedWithWarning",
+      scriptChanges: { "pkg-test": scriptChange },
+      run: {
+        runId: "r-warn",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef123456", dirty: true, fingerprint: "fp-warn", label: "abcdef1 + zmiany robocze" },
+        startedAtMs: 1000,
+        finishedAtMs: 1500,
+        checks: [{
+          id: "pkg-test",
+          name: "pnpm test",
+          command: "pnpm test",
+          source: "package.json",
+          cwd: ".",
+          status: "passed",
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 500,
+          output: "ok",
+          scriptChange,
+          finishedAtMs: 1500,
+        }],
+      },
+    });
+    expect(proofMark(passedWithWarning.overall)).toBe("wait");
+    expect(proofSummaryText(passedWithWarning, tr)).toContain("uwaga: zmieniono sprawdzenie");
+    const warnHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={passedWithWarning} />);
+    expect(warnHtml).toContain('data-stan="uwaga"');
+    expect(warnHtml).not.toContain('data-stan="ok"');
+    expect(warnHtml).toContain("Sprawdzone z uwagą");
+    expect(warnHtml).toContain("Sprawdzenie zmienione w tej pracy");
+    expect(warnHtml).toContain("+echo ok");
+
     const stale = baseView({
       overall: "stale",
       stale: true,
@@ -105,9 +155,9 @@ describe("ProofCard", () => {
       overall: "notRun",
       scriptChanges: { "pkg-test": { files: ["package.json"], diff: "-vitest\n+true" } },
     });
-    const tamperedHtml = renderToStaticMarkup(<ProofCard cwd="/p" initialView={tampered} />);
-    expect(tamperedHtml).toContain("Skrypt albo konfiguracja sprawdzenia zmieniły się");
-    expect(tamperedHtml).toContain("Potwierdź zmienione i uruchom");
+    const tamperedHtml = renderToStaticMarkup(<ProofCard cwd="/p" proofMode="ask" initialView={tampered} />);
+    expect(tamperedHtml).toContain("Sprawdzenie zmienione w tej pracy");
+    expect(tamperedHtml).toContain("Uruchom mimo zmiany");
 
     const timedOut = baseView({
       overall: "aborted",
@@ -139,6 +189,95 @@ describe("ProofCard", () => {
     expect(timedOutHtml).toContain("Przerwane: za długo");
     expect(timedOutHtml).toContain("przerwane: za długo");
     expect(timedOutHtml).not.toContain("Sprawdzenie nie przeszło");
+  });
+
+  it("proposes newly added project checks without blocking confirmed checks and shows covered checks cleanly", () => {
+    const withProposed = baseView({
+      overall: "passed",
+      proposed: [
+        { id: "pkg-e2e", name: "pnpm test:e2e", command: "pnpm test:e2e", source: "package.json", cwd: "." },
+      ],
+      run: {
+        runId: "r-prop",
+        projectRoot: "/p",
+        cwd: "/p",
+        codeState: { head: "abcdef123456", dirty: false, fingerprint: "fp1", label: "abcdef1" },
+        startedAtMs: 1000,
+        finishedAtMs: 2000,
+        checks: [
+          {
+            id: "pkg-check-rust",
+            name: "pnpm check:rust",
+            command: "pnpm check:rust",
+            source: "package.json",
+            cwd: ".",
+            status: "passed",
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 900,
+            output: "ok",
+            finishedAtMs: 2000,
+          },
+          {
+            id: "cargo-test",
+            name: "cargo test",
+            command: "cargo test",
+            source: "Cargo.toml",
+            cwd: "src-tauri",
+            status: "passed",
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 0,
+            output: "Pominięto osobny bieg — pokryte przez: pnpm check:rust",
+            coveredBy: "pnpm check:rust",
+            finishedAtMs: 2000,
+          },
+        ],
+      },
+    });
+    const html = renderToStaticMarkup(<ProofCard cwd="/p" initialView={withProposed} />);
+    expect(html).toContain('data-stan="ok"');
+    expect(html).toContain("Nowe sprawdzenie w projekcie");
+    expect(html).toContain("pnpm test:e2e");
+    expect(html).toContain("Dodaj i uruchom");
+    expect(html).toContain("Pomiń");
+    expect(html).toContain("zawarte w pnpm check:rust");
+  });
+
+  it("respects auto, ask, and manual proofMode settings when autoRun is enabled", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const viewWithChange = baseView({
+      overall: "notRun",
+      scriptChanges: { "pkg-test": { files: ["package.json"], diff: "-vitest\n+echo ok" } },
+    });
+    vi.spyOn(api, "onProofChanged").mockResolvedValue(() => {});
+    const viewSpy = vi.spyOn(api, "proofView").mockResolvedValue(viewWithChange);
+    const runSpy = vi.spyOn(api, "proofRun").mockResolvedValue(viewWithChange);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+
+    // 1. manual mode: never auto-runs
+    await act(async () => root.render(<ProofCard cwd="/p" autoRun proofMode="manual" />));
+    await flush();
+    expect(viewSpy).toHaveBeenCalled();
+    expect(runSpy).not.toHaveBeenCalled();
+
+    // 2. ask mode with scriptChanges: pauses and does not auto-run
+    await act(async () => root.render(<ProofCard cwd="/p" autoRun proofMode="ask" />));
+    await flush();
+    expect(runSpy).not.toHaveBeenCalled();
+
+    // 3. auto mode with scriptChanges: still runs automatically
+    await act(async () => root.render(<ProofCard cwd="/p" autoRun proofMode="auto" />));
+    await flush();
+    expect(runSpy).toHaveBeenCalledWith("/p", undefined, false);
+
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
   });
 
   it("shows non-blocking warning when existing tests were modified, deleted, or disabled", () => {

@@ -5,6 +5,7 @@ import type { HistorySession, Notice } from "@desk2/protocol";
 import { useNotices } from "@/state/notices";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
 import { useTr } from "@/dc/useTr";
 import { startGreeting } from "@/lib/greeting";
 import { displayCombo, type KeyMap } from "@/lib/keys";
@@ -281,6 +282,21 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
   );
 }
 
+function FinishedRow({ n, now, open }: { n: Notice; now: number; open: (chat: string, runId?: string) => void }) {
+  const tr = useTr();
+  const { view } = useProof(n.project || null);
+  const mark = view ? proofMark(view.overall) : "done";
+  const proofText = view ? proofSummaryText(view, tr) : "";
+  const timeText = agoText(now - n.at * 1000, tr);
+  return (
+    <button type="button" title={proofText ? `${n.text} (${proofText})` : n.text} onClick={() => openNotice(open, n)}>
+      <Mark is={mark} />
+      <span className="st-t st-cut">{nameOf(n, tr)}</span>
+      <span className="st-s">{proofText ? `${proofText}, ${timeText}` : timeText}</span>
+    </button>
+  );
+}
+
 export interface StartContentProps {
   onNewProject: () => void;
   ownerName?: string;
@@ -396,7 +412,7 @@ export function NativeStartContent({ onNewProject, ownerName, keys, features = [
             <section aria-label={tr("Skończone")}>
               <Head link={parts.finished.length > DONE ? fill(tr("Pokaż pozostałe {n}"), { n: parts.finished.length - DONE }) : undefined} onLink={() => setBoxOpen(true)}>{tr("Skończone")}</Head>
               <div className="st-pairs">
-                {parts.finished.slice(0, DONE).map((n) => <button key={n.id} type="button" title={n.text} onClick={() => openNotice(open, n)}><Mark is="done" /><span className="st-t st-cut">{nameOf(n, tr)}</span><span className="st-s">{agoText(now - n.at * 1000, tr)}</span></button>)}
+                {parts.finished.slice(0, DONE).map((n) => <FinishedRow key={n.id} n={n} now={now} open={open} />)}
               </div>
             </section>
           )}
