@@ -8,6 +8,7 @@ import { useTr } from "@/dc/useTr";
 import { ageText } from "@/routes/sessionsModel";
 import { useNotices } from "@/state/notices";
 import { AgentAvatar } from "../AgentAvatar";
+import { useToast } from "../ui/toast";
 import { IconMockup, IconWorkflow } from "../icons";
 import "./notices.css";
 
@@ -72,6 +73,7 @@ export interface NoticeButton { text: string; does: "allow" | "deny" | "ready" |
 /** The buttons of a notice; the last one opens its conversation. `ready`: from `useSettled`. */
 export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
   const tr = useTr();
+  const toast = useToast();
   const { open, answer } = useNotices();
   const [busy, setBusy] = useState(false);
   const can = answersOf(n);
@@ -84,7 +86,7 @@ export function useNoticeButtons(n: Notice, ready: boolean): NoticeButton[] {
   const bot = n.kind === "failed" && n.id.startsWith("bot:run-") ? n.chat.slice("bot:".length) : null;
   const run = () => {
     setBusy(true);
-    void api.automationsRunNow(bot!, n.id.slice("bot:".length)).then(() => open(n.chat)).finally(() => setBusy(false));
+    void api.automationsRunNow(bot!, n.id.slice("bot:".length)).then(() => open(n.chat)).catch((e) => toast(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
   };
   return [
     ...(can.allow ? [{ text: tr("Zezwól"), does: "allow" as const, disabled, press: () => say({ allow: true }) }] : []),

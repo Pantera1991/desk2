@@ -1710,6 +1710,8 @@ export const screensEn: Record<string, string> = {
   "Rozmowa tymczasowa": "Temporary conversation",
   "Rozmowa zachowana": "Conversation kept",
 
+  "Nie ma już tego bota ani automatyzacji.": "This bot or automation no longer exists.",
+
   // What wakes a bot
   "Zapisano.": "Saved.",
   "Folder": "Folder",
