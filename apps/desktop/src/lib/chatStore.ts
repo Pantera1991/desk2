@@ -2034,7 +2034,9 @@ export class ChatStore {
           "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
         ].join("\n"),
       );
-      if (!this.deskTools) {
+      if (meta.perm === "read" && !meta.mirror) {
+        notes.push("[Ta rozmowa ma uprawnienia „Tylko odczyt”. W tym trybie Desk nie daje Ci swoich narzędzi, więc nie zlecisz pracy podsesjom. To nie jest awaria serwera MCP, więc nie każ go sprawdzać. Powiedz właścicielowi wprost, że powodem jest tryb „Tylko odczyt”, i że wystarczy zmienić uprawnienia pod polem pisania. Nie rób pracy podsesji sam.]");
+      } else if (!this.deskTools) {
         notes.push("[Serwer MCP „desk” jest teraz wyłączony przełącznikiem w Opcje → Orkiestracja, więc nie masz narzędzi do podsesji. Powiedz to właścicielowi wprost, wskaż ten przełącznik i nie rób pracy podsesji sam. Po włączeniu narzędzia wrócą w tej rozmowie z następną wiadomością.]");
       }
     }

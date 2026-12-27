@@ -280,6 +280,23 @@ describe("ChatStore", () => {
     expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
   });
 
+  it("tells the lead in the read-only mode that the mode takes its tools away, not the MCP server", async () => {
+    const { s, id, b } = mk();
+    await s.configure(id, { managerMode: true, perm: "read" });
+    s.setDeskTools(false);
+    await s.send(id, "popraw nagłówek");
+    const sent = () => vi.mocked(b.send).mock.lastCall![1];
+    expect(sent()).toMatch(/„Tylko odczyt”[^\n]*nie daje Ci swoich narzędzi/);
+    expect(sent()).not.toContain("jest teraz wyłączony przełącznikiem");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    s.setDeskTools(true);
+    await s.configure(id, { perm: "ask" });
+    await s.send(id, "a teraz stopkę");
+    expect(sent()).toContain("[Tryb Kierownika");
+    expect(sent()).not.toContain("Tylko odczyt");
+  });
+
   it("tells the lead to keep one session for a topic, and to be free after it gave the work", async () => {
     const { s, id, b } = mk();
     await s.configure(id, { managerMode: true, availableAgents: ["claude", "codex"] });
