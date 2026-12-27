@@ -35,7 +35,7 @@ fn hang_up(app: &AppHandle, a: &Active) {
     }
 }
 
-fn at_work(event: &str) -> bool {
+pub(super) fn at_work(event: &str) -> bool {
     matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
 }
 

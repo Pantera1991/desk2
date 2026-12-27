@@ -46,7 +46,8 @@ export interface CallChatHandle {
   }): string;
   /** The own conversation of a bot that called and said `greeting`. */
   openBot?(botId: string, greeting: string): Promise<string>;
-  send(chatId: string, text: string, attachments?: ChatAttachment[]): Promise<void>;
+  /** `written`: typed, and the answer is not read out. */
+  send(chatId: string, text: string, attachments?: ChatAttachment[], written?: boolean): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   flush(): void;
   isBusy(chatId: string): boolean;
@@ -64,7 +65,7 @@ export interface CallBackend {
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
   callPendingDismiss?(id: string): Promise<boolean>;
   agentCallAnswer?(id: string): Promise<string>;
-  agentCallSay?(id: string, text: string): Promise<string>;
+  agentCallSay?(id: string, text: string, written?: boolean): Promise<string>;
   /** Claude's own spoken conversation in that session; resolves when it listens, fails when there can be none. */
   agentCallTalk?(id: string): Promise<void>;
   /** Switches the microphone of that conversation off, or on again. */
@@ -788,8 +789,8 @@ export class CallEngine {
         // Screen Recording not granted yet — continue this turn voice-only without nagging.
       }
     }
-    const sendPromise = attachments.length
-      ? this.chat.send(chatId, wireText, attachments)
+    const sendPromise = attachments.length || !speakReply
+      ? this.chat.send(chatId, wireText, attachments, !speakReply)
       : this.chat.send(chatId, wireText);
     await sendPromise.catch((e) => {
       this.dispatch({ type: "set_thinking", thinking: false });
@@ -814,7 +815,7 @@ export class CallEngine {
         let told = false;
         while (reply === null) {
           try {
-            reply = await this.backend.agentCallSay(chatId, words);
+            reply = await this.backend.agentCallSay(chatId, words, !speakReply);
           } catch (e) {
             if (String(e) !== "timeout") throw e;
             if (!here()) return;

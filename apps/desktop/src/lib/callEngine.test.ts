@@ -393,6 +393,18 @@ describe("Claude talks in the session that called", () => {
   });
 });
 
+describe("what the agent is told about the words", () => {
+  it("a typed message is marked, because its answer is not read out", async () => {
+    const sent: unknown[][] = [];
+    const a = make({ backend: { agentCallAnswer: async (id) => id, agentCallSay: async (...args) => { sent.push(args); return "Gotowe."; } } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    await a.engine.sendUserMessage("Powiedziane.", true, true);
+    await a.engine.sendUserMessage("Napisane.", false);
+    expect(sent).toEqual([["c1", "Powiedziane.", false], ["c1", "Napisane.", true]]);
+  });
+});
+
 describe("managed calls keep the exact live session", () => {
   it.each(["claude", "codex", "agy", "opencode"])("replies by text to the %s call without opening a new chat or microphone", async (agent) => {
     const sent: [string, string][] = [];

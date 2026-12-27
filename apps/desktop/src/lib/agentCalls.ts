@@ -39,7 +39,7 @@ export const agentCalls = {
   test: (slug: string): Promise<TestCallResult> => invoke("agent_calls_test", { slug }),
   finish: (id: string, status: "declined" | "later" | "ended"): Promise<void> => invoke("agent_call_finish", { id, status }),
   answer: (id: string): Promise<string> => invoke("agent_call_answer", { id }),
-  say: (id: string, text: string): Promise<string> => invoke("agent_call_say", { id, text }),
+  say: (id: string, text: string, written = false): Promise<string> => invoke("agent_call_say", { id, text, written }),
   talk: (id: string): Promise<void> => invoke("agent_call_talk", { id }),
   mute: (id: string): Promise<void> => invoke("agent_call_mute", { id }),
   onTalk: async (cb: (ev: AgentTalkEvent) => void): Promise<() => void> =>

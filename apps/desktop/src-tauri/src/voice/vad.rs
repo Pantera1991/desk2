@@ -147,6 +147,18 @@ impl Vad {
         (level, None)
     }
 
+    /// A sentence that something else than the gate has found, with its first blocks and how many of them were loud.
+    pub fn begin(&mut self, blocks: Vec<Block>, loud: usize) {
+        self.pre.clear();
+        self.hot = 0;
+        self.segment = Some(Segment { audio: blocks.into_iter().flatten().collect(), speech: loud * N, quiet: 0 });
+    }
+
+    /// Someone is making a sound now: a sentence has begun and has not ended.
+    pub fn hearing(&self) -> bool {
+        self.segment.is_some()
+    }
+
     /// Parakeet is offline. Decode a fresh prefix about once per second.
     pub fn partial(&self) -> Option<&[f32]> {
         let segment = self.segment.as_ref()?;

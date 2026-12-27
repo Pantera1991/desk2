@@ -322,6 +322,56 @@ fn fire_call_watchdog(
     }
 }
 
+/// What the chat of a call tells about its turn.
+fn collect_call_event(turn: &remote::TurnWaiter, event: chat::ChatEvent) {
+    use chat::ChatEvent;
+    match event {
+        ChatEvent::TextDelta { text } => turn.push(&text),
+        ChatEvent::ThinkingDelta { .. } => turn.set_activity(Some(remote::thinking_activity())),
+        ChatEvent::ToolCall { name, input, .. } => {
+            turn.act();
+            turn.separate_text();
+            turn.set_activity(Some(remote::describe_tool_activity(&name, &input)));
+        }
+        ChatEvent::ToolResult { .. } => turn.set_activity(Some(remote::thinking_activity())),
+        ChatEvent::MessageTaken { .. } => turn.taken(),
+        ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
+            turn.set_activity(Some(remote::compacting_activity()));
+        }
+        ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
+            turn.fail(tr!(
+                "Skończył się limit konta Claude na komputerze.",
+                "The Claude account limit on the computer is used up."
+            ).into());
+        }
+        ChatEvent::Error { message } => turn.fail(message),
+        ChatEvent::TurnEnd { interrupted, .. } => turn.finish(interrupted),
+        _ => {}
+    }
+}
+
+/// The agent of a call answers for the ear, not for the eye: it hears so with everything that is said to it.
+fn say_in_call(chats: &chat::Chats, call_id: &str, turn: u64, text: &str) -> Result<(), String> {
+    chats.send_text_for_turn(call_id, turn, remote::spoken_words(text))
+}
+
+/// Words said while the agent of a call works. Claude takes them into its turn. Another agent is interrupted for them,
+/// but only while it has not used a tool: work that stops halfway is worse than an answer that comes later.
+fn add_to_call_turn(waiter: &remote::TurnWaiter, chats: &chat::Chats, call_id: &str, text: &str) -> remote::Added {
+    let turn = waiter.turn();
+    if !waiter.give(turn) {
+        return remote::Added::Later;
+    }
+    if chats.steer_text_for_turn(call_id, turn, remote::added_words(text)).is_ok() {
+        return remote::Added::Taken;
+    }
+    waiter.take_back(turn);
+    match chats.interrupt_turn_if(call_id, turn, || waiter.untouched(turn)) {
+        Ok(true) => remote::Added::Restart,
+        _ => remote::Added::Later,
+    }
+}
+
 impl AppBridge {
     fn new(app: AppHandle) -> Self {
         Self {
@@ -573,24 +623,6 @@ impl remote::Bridge for AppBridge {
                 disabled_mcp:vec![], mcp: Default::default(), acp: None,
             },
             move |event| match event {
-                ChatEvent::TextDelta { text } => sink.push(&text),
-                ChatEvent::ThinkingDelta { .. } => sink.set_activity(Some(remote::thinking_activity())),
-                ChatEvent::ToolCall { name, input, .. } => {
-                    sink.separate_text();
-                    sink.set_activity(Some(remote::describe_tool_activity(&name, &input)));
-                }
-                ChatEvent::ToolResult { .. } => sink.set_activity(Some(remote::thinking_activity())),
-                ChatEvent::Compaction { state: chat::CompactionState::Running, .. } => {
-                    sink.set_activity(Some(remote::compacting_activity()));
-                }
-                ChatEvent::ClaudeQuota { status: chat::ClaudeQuotaStatus::CreditsRequired, .. } => {
-                    sink.fail(tr!(
-                        "Skończył się limit konta Claude na komputerze.",
-                        "The Claude account limit on the computer is used up."
-                    ).into());
-                }
-                ChatEvent::Error { message } => sink.fail(message),
-                ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
                 ChatEvent::PermissionRequest { id, .. } => {
                     // The event fires under the chat's lock: answer from another thread.
                     let (handle, chat) = (handle.clone(), chat.clone());
@@ -598,7 +630,7 @@ impl remote::Bridge for AppBridge {
                         let _ = handle.state::<Chats>().answer(&chat, &id, false);
                     });
                 }
-                _ => {}
+                event => collect_call_event(&sink, event),
             },
         )?;
         // The desktop's ring stops once the phone has picked up. If someone else
@@ -632,7 +664,7 @@ impl remote::Bridge for AppBridge {
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
-        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text); }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text, true); }
         if bot_calls::is_call(call_id) { return bot_calls::say(&self.app, call_id, text); }
         let waiter = self.call_waiter(call_id)?;
         let chats = self.app.state::<chat::Chats>();
@@ -654,7 +686,7 @@ impl remote::Bridge for AppBridge {
                     remote::CALL_TURN_HARD_LIMIT,
                 );
             });
-            if let Err(e) = chats.send_text_for_turn(call_id, turn, text.to_string()) {
+            if let Err(e) = say_in_call(&chats, call_id, turn, text) {
                 if waiter.turn() == turn {
                     waiter.cancel();
                 }
@@ -663,6 +695,30 @@ impl remote::Bridge for AppBridge {
             turn
         };
         waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+    }
+
+    fn call_add(&self, call_id: &str, text: &str) -> Result<remote::Added, String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::add(&self.app, call_id, text); }
+        if bot_calls::is_call(call_id) { return bot_calls::add(&self.app, call_id, text); }
+        Ok(add_to_call_turn(&*self.call_waiter(call_id)?, &self.app.state::<chat::Chats>(), call_id, text))
+    }
+
+    fn call_stop(&self, call_id: &str) -> Result<(), String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::stop(&self.app, call_id); }
+        if bot_calls::is_call(call_id) { return bot_calls::stop(&self.app, call_id); }
+        let waiter = self.call_waiter(call_id)?;
+        let (turn, chats) = (waiter.turn(), self.app.state::<chat::Chats>());
+        if waiter.in_progress() && !chats.interrupt_turn_if(call_id, turn, || true)? && waiter.in_progress() {
+            // The request has not reached the agent yet, and must not any more.
+            chats.interrupt_turn(call_id, turn)?;
+        }
+        Ok(())
     }
 
     fn call_capabilities(&self) -> Vec<String> {
@@ -5444,6 +5500,75 @@ mod remote_bridge_tests {
             }
         ));
         chats.close("call-1");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_hears_that_it_is_a_call_and_a_written_chat_does_not() {
+        use chat::{Agent, Chats, Config, Permission};
+        use std::os::unix::fs::PermissionsExt;
+
+        let chats = Chats::default();
+        let heard = |id: &str, send: &dyn Fn()| {
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("agent");
+            std::fs::write(&program, "#!/bin/sh\nread -r line\nprintf '%s' \"$line\" > heard.tmp\nmv heard.tmp heard\nexec cat > /dev/null\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let config = Config {
+                computer: None, agent: Agent::Claude, program, cwd: dir.path().into(),
+                model: None, effort: None, permission: Permission::Read, env: Vec::new(), disabled_mcp: vec![], mcp: Default::default(), acp: None,
+            };
+            chats.open(id.into(), config, |_| {}).unwrap();
+            send();
+            let file = dir.path().join("heard");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !file.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let line: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+            chats.close(id);
+            line["message"]["content"].as_str().unwrap().to_string()
+        };
+        let call = heard("call-hint", &|| say_in_call(&chats, "call-hint", 1, "Co z testami?").unwrap());
+        assert!(call.contains(remote::CALL_HINT), "{call}");
+        assert_eq!(conversations::without_note(&call), "Co z testami?", "the history shows only what was said");
+        assert_eq!(heard("written", &|| chats.send_text("written", "Co z testami?".into()).unwrap()), "Co z testami?");
+        for asked in ["rozpoznawania mowy", "po polsku", "zmień język tylko na wyraźną prośbę", "bez list, kodu i linków", "powtórzenie"] {
+            assert!(remote::CALL_HINT.contains(asked), "{asked}");
+        }
+    }
+
+    #[test]
+    fn added_words_interrupt_an_agent_only_before_it_did_anything() {
+        use chat::{Agent, ChatEvent, Chats, Config, Permission};
+        use remote::Added;
+
+        let chats = Chats::default();
+        let waiter = Arc::new(remote::TurnWaiter::default());
+        let sink = waiter.clone();
+        let config = Config {
+            computer: None, agent: Agent::Codex, program: PathBuf::from("nonexistent-desk-call-test"), cwd: std::env::temp_dir(),
+            model: None, effort: None, permission: Permission::Ask, env: Vec::new(), disabled_mcp: vec![], mcp: Default::default(), acp: None,
+        };
+        chats.open("call-add".into(), config, move |event| collect_call_event(&sink, event)).unwrap();
+        let add = || add_to_call_turn(&waiter, &chats, "call-add", "na niebiesko");
+        assert_eq!(add(), Added::Later, "nothing runs");
+
+        let turn = waiter.begin().unwrap();
+        chats.start_fake_turn("call-add", turn).unwrap();
+        collect_call_event(&waiter, ChatEvent::TextDelta { text: "Zmieniam".into() });
+        assert_eq!(add(), Added::Restart);
+        assert_eq!(waiter.wait(std::time::Duration::ZERO), Err("interrupted".into()));
+
+        let turn = waiter.begin().unwrap();
+        chats.start_fake_turn("call-add", turn).unwrap();
+        let call = ChatEvent::ToolCall { id: "1".into(), name: "Edit".into(), input: "{}".into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![] };
+        collect_call_event(&waiter, call);
+        assert_eq!(add(), Added::Later);
+        assert!(chats.has_running_turn("call-add"), "the edit is not left half done");
+        collect_call_event(&waiter, ChatEvent::TextDelta { text: "Gotowe".into() });
+        assert_eq!(waiter.progress().text.as_deref(), Some("Gotowe"), "refused words hide nothing");
+        chats.close("call-add");
     }
 
     #[test]

@@ -2636,6 +2636,12 @@ fn record(
     Ok(None)
 }
 
+/// Most letters are not Latin, and both languages of Desk are written with those.
+pub(crate) fn other_alphabet(text: &str) -> bool {
+    let latin = |c: &char| matches!(c, 'a'..='z' | 'A'..='Z' | '\u{c0}'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
+    let letters: Vec<char> = text.chars().filter(|c| c.is_alphabetic()).collect();
+    letters.iter().filter(|c| latin(c)).count() * 2 < letters.len()
+}
 /// The words of 16 kHz mono sound that did not come from the microphone of this computer, by the same service as the
 /// dictation of Codex. Empty when it heard none.
 ///
@@ -3323,6 +3329,16 @@ fn run_native_dictation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_polish_word_written_in_another_alphabet_is_noticed() {
+        for text in ["\u{410}\u{433}\u{430}.", "\u{306f}\u{3044}", "\u{41e}\u{43a}, stop"] {
+            assert_eq!(other_alphabet(text), text != "\u{41e}\u{43a}, stop", "{text}");
+        }
+        for text in ["Aha.", "Żółć, źdźbło!", "", "12:30", "Zmień α na 2."] {
+            assert!(!other_alphabet(text), "{text}");
+        }
+    }
 
     #[test]
     fn dictation_starts_with_claude_and_keeps_what_was_chosen() {

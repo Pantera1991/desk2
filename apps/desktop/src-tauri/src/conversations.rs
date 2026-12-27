@@ -28,6 +28,20 @@ pub(crate) fn without_note(text: &str) -> &str {
     }
 }
 
+/// A message with something Desk tells the agent. The history leaves out one note, so another one joins it.
+pub(crate) fn noted(note: &str, text: &str) -> String {
+    match text.strip_prefix(NOTE_START) {
+        Some(rest) => format!("{NOTE_START}\n{note}\n{rest}"),
+        None => format!("{NOTE_START}\n{note}\n{NOTE_END}\n\n{text}"),
+    }
+}
+
+/// The note of Desk in a message, if there is one, and the message without it.
+pub(crate) fn split_note(text: &str) -> (Option<&str>, &str) {
+    let note = text.trim().strip_prefix(NOTE_START).and_then(|rest| rest.split_once(NOTE_END));
+    (note.map(|(note, _)| note.trim()), without_note(text))
+}
+
 /// What the person typed. None for commands, their output and reminders, which come as <tags>.
 fn typed(text: &str) -> Option<&str> {
     let text = without_note(text);

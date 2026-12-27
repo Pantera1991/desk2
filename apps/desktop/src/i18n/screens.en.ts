@@ -1945,6 +1945,7 @@ export const screensEn: Record<string, string> = {
   "Tego projektu nie ma w Desku.": "Desk does not know this project.",
   "Tego bota już nie ma.": "This bot is gone.",
   "Rozmowa skończyła się, zanim bot zaczął. Powiedz mu to jeszcze raz.": "The call ended before the bot started. Tell it again.",
+  "Bot nie przeczytał tego, co było dopowiedziane. Powiedz to jeszcze raz.": "The bot did not read what you added. Say it again.",
   "Tego agenta nie ma na komputerze.": "This agent is not on the computer.",
   "Tego konta nie ma w Desku.": "Desk does not know this account.",
   "Ta rozmowa nie ma konta do wyboru.": "This conversation has no account to choose.",

@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 const fetchCatalog = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/modelCatalogCache", async (real) => ({ ...await real<object>(), fetchChatCatalogCached: fetchCatalog }));
 
+import { CALL_HINT } from "@/lib/callHint";
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats, moveTileChat } from "@/lib/keptChats";
@@ -715,6 +716,110 @@ describe("bots", () => {
     store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: " gotowe." } as never);
     store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
     expect(await said).toEqual({ text: "Pierwsze zdanie. Drugie gotowe." });
+  });
+
+  describe("words added while the bot works", () => {
+    const add = (text: string) => ({ kind: "botCallAdd" as const, call: "c", text, note: `${text} (dopowiedziane)`, until: Date.now() + 5000 });
+    const event = (store: ChatStore, e: object) => store.handleEvent({ chatId: "bot:b1", ...e } as never);
+    const begin = async (over: Partial<Bot> = {}) => {
+      vi.mocked(invoke).mockResolvedValue(true);
+      api.automationsList.mockResolvedValue([bot(over)]);
+      const { bridge, backend, store } = setup();
+      const steer = vi.fn(async (_chat: string, _id: string, _text: string) => {});
+      Object.assign(backend, { steer });
+      const say = (text: string) => bridge.answer({ kind: "botCallSay", call: "c", id: "b1", text, greeting: null });
+      const said = say("Zmień kolor");
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledOnce());
+      return { bridge, backend, store, steer, say, said };
+    };
+
+    it("go to Claude at once, and only what it writes after them is the answer", async () => {
+      const { bridge, backend, store, steer, said } = await begin();
+      event(store, { type: "text_delta", text: "Będzie zielony." });
+      expect(await bridge.answer(add("Na niebiesko"))).toEqual({ how: "taken" });
+      expect(steer).toHaveBeenCalledWith("bot:b1", expect.any(String), "Na niebiesko (dopowiedziane)", []);
+      expect(invoke).toHaveBeenCalledWith("bot_call_progress", { id: "c", activity: null, text: "" });
+      // It had just ended its answer, and goes on by itself with what it was given.
+      event(store, { type: "turn_end", sessionId: "x", interrupted: false });
+      await new Promise((done) => setTimeout(done, 300));
+      event(store, { type: "turn_start" });
+      event(store, { type: "message_taken", id: steer.mock.calls[0][1], text: "Na niebiesko", attachments: [] });
+      event(store, { type: "text_delta", text: "Jest niebieski." });
+      event(store, { type: "turn_end", sessionId: "x", interrupted: false });
+      expect(await said).toEqual({ text: "Jest niebieski." });
+      expect(backend.send).toHaveBeenCalledOnce();
+      expect(await bridge.answer(add("Za późno"))).toEqual({ how: "later" });
+    });
+
+    it("interrupt another agent only before it did anything", async () => {
+      const { bridge, backend, store, steer, say, said } = await begin({ agent: "codex", model: "gpt-5.4" });
+      event(store, { type: "text_delta", text: "Zastanawiam się" });
+      expect(await bridge.answer(add("Na niebiesko"))).toEqual({ how: "restart" });
+      expect(backend.interrupt).toHaveBeenCalledOnce();
+      event(store, { type: "turn_end", sessionId: "x", interrupted: true });
+      await expect(said).rejects.toThrow("interrupted");
+
+      const next = say("Zmień kolor\nNa niebiesko");
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      event(store, { type: "tool_call", id: "t", name: "Edit", input: "{}" });
+      expect(await bridge.answer(add("I pogrub"))).toEqual({ how: "later" });
+      expect(backend.interrupt).toHaveBeenCalledOnce();
+      expect(steer).not.toHaveBeenCalled();
+      event(store, { type: "tool_result", id: "t", ok: true, output: "" });
+      event(store, { type: "text_delta", text: "Gotowe." });
+      event(store, { type: "turn_end", sessionId: "x", interrupted: false });
+      expect(await next).toEqual({ text: "Gotowe." });
+    });
+
+    it("go out with the request when the bot was still busy with something else", async () => {
+      vi.mocked(invoke).mockResolvedValue(true);
+      const { bridge, backend, store } = setup();
+      await bridge.answer({ kind: "say", slug: "bot:b1", text: "Raport" });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledOnce());
+      const said = bridge.answer({ kind: "botCallSay", call: "c", id: "b1", text: "Zmień kolor", greeting: null });
+      expect(await bridge.answer({ ...add("Spóźnione"), until: Date.now() - 1 })).toEqual({ how: "later" });
+      expect(await bridge.answer(add("Na niebiesko"))).toEqual({ how: "taken" });
+      event(store, { type: "turn_end", sessionId: "x", interrupted: false });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+      expect(backend.send).toHaveBeenLastCalledWith("bot:b1", expect.stringMatching(/Zmień kolor\nNa niebiesko$/), []);
+      event(store, { type: "text_delta", text: "Jest niebieski." });
+      event(store, { type: "turn_end", sessionId: "x", interrupted: false });
+      expect(await said).toEqual({ text: "Jest niebieski." });
+    });
+
+    it("stop the work when they ask for it", async () => {
+      const { bridge, backend, store, said } = await begin();
+      await bridge.answer({ kind: "botCallStop", call: "c" });
+      expect(backend.interrupt).toHaveBeenCalledWith("bot:b1");
+      event(store, { type: "turn_end", sessionId: "x", interrupted: true });
+      await expect(said).rejects.toThrow("interrupted");
+      await bridge.answer({ kind: "botCallStop", call: "c" });
+      expect(backend.interrupt).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("tells a bot with everything said to it that it is a call, and shows only the words", async () => {
+    vi.mocked(invoke).mockResolvedValue(true);
+    const { bridge, backend, store } = setup();
+    const last = () => String((backend.send.mock.lastCall as unknown[] | undefined)?.[1]);
+    const say = async (text: string, note: string | null, n: number) => {
+      void bridge.answer({ kind: "botCallSay", call: "c", id: "b1", text, note, greeting: n === 1 ? "Siema." : null }).catch(() => {});
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(n));
+      const sent = last();
+      store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: "Gotowe." });
+      store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
+      await vi.waitFor(() => { store.flush(); expect(store.accepts("bot:b1")).toBe(true); });
+      return sent;
+    };
+    expect(await say("Zmień kolor", null, 1)).toMatch(/Siema\.[\s\S]*<\/desk-note>\n\nZmień kolor$/);
+    expect(last()).toContain(CALL_HINT);
+    const added = await say("I pogrub", "Dopowiedziane.", 2);
+    expect(added).toContain(`${CALL_HINT}\n\nDopowiedziane.`);
+    await bridge.answer({ kind: "say", slug: "bot:b1", text: "Napisane" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
+    expect(last()).toMatch(/Napisane$/);
+    expect(last()).not.toContain(CALL_HINT);
+    expect(store.get("bot:b1")!.chat.turns.flatMap((t) => (t.role === "user" ? [t.text] : []))).toEqual(["Zmień kolor", "I pogrub", "Napisane"]);
   });
 
   it("gives a bot nothing from a call that is over", async () => {
