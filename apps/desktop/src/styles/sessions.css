@@ -326,7 +326,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-toast{position:absolute;z-index:75;right:16px;bottom:30px;max-width:90%;padding:var(--space-2) var(--space-3);overflow-wrap:anywhere;box-shadow:var(--shadow-window);display:flex}
 .lens-host{position:relative;height:100%;width:100%;min-height:0}
 .lens-panel{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--terminal-bg,var(--background));color:var(--terminal-fg,var(--fg));overflow:hidden}
-.lens-bar{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--hairline);flex:none}
+.lens-bar{background:var(--elevated);color:var(--fg);display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--hairline);flex:none}
 .lens-bar strong{font-size:12px}
 .lens-badges{display:flex;flex-wrap:wrap;gap:4px;min-width:0;flex:1}
 .lens-badge{font:11px/16px var(--font-mono);padding:0 6px;border-radius:6px;border:1px solid var(--hairline);color:var(--fg-muted)}
