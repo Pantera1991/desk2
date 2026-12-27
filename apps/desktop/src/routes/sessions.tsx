@@ -516,6 +516,8 @@ export function SessionsView() {
     wakeProject: async (path: string) => {
       const target: ContextTarget = {
         kind: "project",
+        id: path,
+        path,
         projectPath: path,
         name: projects.find((p) => p.path === path)?.name ?? path,
         live: false,
