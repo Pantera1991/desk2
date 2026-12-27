@@ -10,6 +10,7 @@ import {
   type FrontSnapshot,
   type FrontStoreState,
 } from "@desk2/protocol";
+import { api, type FrontMeta } from "./api";
 
 export interface FrontQueueInfo {
   queued: boolean;
@@ -101,52 +102,116 @@ function sameSummary(a: FrontHeaderSummary, b: FrontHeaderSummary): boolean {
 }
 
 /**
- * Default no-op source used until the Rust core commands exist in `api.ts`.
- * Projects without a recognized front return `null`, so Sessions renders unchanged.
+ * Default live source backed by Tauri commands & `front://event` stream in `api.ts`.
+ * Outside Tauri (or for projects without a recognized front), `frontState` returns `null`,
+ * so Sessions renders completely unchanged.
  */
-const NOOP_SOURCE: FrontDataSource = {
-  async snapshot() {
-    return null;
+const metaByProject = new Map<string, FrontMeta>();
+
+const API_FRONT_SOURCE: FrontDataSource = {
+  async snapshot(projectPath) {
+    const env = await api.frontState(projectPath);
+    if (!env) {
+      metaByProject.delete(projectPath);
+      return null;
+    }
+    metaByProject.set(projectPath, env.meta);
+    return env.snapshot;
   },
-  subscribe() {
-    return () => {};
+  subscribe(projectPath, onEvents) {
+    let alive = true;
+    let off: (() => void) | null = null;
+    void api
+      .onFrontEvent((batch) => {
+        if (!alive || batch.root !== projectPath) return;
+        if (batch.meta) metaByProject.set(projectPath, batch.meta);
+        if (batch.events.length > 0) onEvents(batch.events);
+      })
+      .then((unsub) => {
+        if (alive) off = unsub;
+        else unsub();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      off?.();
+    };
   },
   getShotUrl(_projectPath, shotName) {
     return shotName;
   },
-  async allowAndStart() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async loadShotUrl(projectPath, shotName, opts) {
+    const url = await api.frontShot(projectPath, shotName, Boolean(opts?.thumb));
+    return url ?? "";
   },
-  async startCheck() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async allowAndStart(projectPath) {
+    const env = await api.frontAllow(projectPath, null, true);
+    if (env) {
+      metaByProject.set(projectPath, env.meta);
+      getFrontStore(projectPath).hydrate(env.snapshot);
+    }
   },
-  async stopCheck() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async startCheck(projectPath, scope = "all") {
+    const env = await api.frontRun(projectPath, scope);
+    if (env) {
+      metaByProject.set(projectPath, env.meta);
+      getFrontStore(projectPath).hydrate(env.snapshot);
+    }
   },
-  async fixProblem() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async stopCheck(projectPath) {
+    await api.frontStop(projectPath);
   },
-  async fixAll() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async fixProblem(projectPath, problemId) {
+    await api.frontFix(projectPath, [problemId]);
   },
-  async keepProblem() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async fixAll(projectPath, problemIds) {
+    await api.frontFix(projectPath, problemIds);
   },
-  async undoKeep() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async keepProblem(projectPath, problemId) {
+    const env = await api.frontKeep(projectPath, problemId, true);
+    if (env) {
+      metaByProject.set(projectPath, env.meta);
+      getFrontStore(projectPath).hydrate(env.snapshot);
+    }
   },
-  async askAgentStart() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async undoKeep(projectPath, problemId) {
+    const env = await api.frontKeep(projectPath, problemId, false);
+    if (env) {
+      metaByProject.set(projectPath, env.meta);
+      getFrontStore(projectPath).hydrate(env.snapshot);
+    }
   },
-  async prepareSampleData() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async askAgentStart(projectPath) {
+    await api.frontFixStart(projectPath);
   },
-  async switchAccount() {
-    throw new Error("Sprawdzanie frontu nie jest jeszcze połączone z rdzeniem.");
+  async prepareSampleData(projectPath) {
+    await api.frontPrepareMocks(projectPath);
+  },
+  async switchAccount(projectPath) {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("desk2:switch-account", { detail: { projectPath } }));
+    }
+  },
+  getQueueInfo(projectPath) {
+    const meta = metaByProject.get(projectPath);
+    if (!meta?.waitingReason) return null;
+    return { queued: true, reason: meta.waitingReason.pl || meta.waitingReason.en };
+  },
+  getAutoFixedBeforeDone(projectPath) {
+    const meta = metaByProject.get(projectPath);
+    const fixed = meta?.lastAutoFix?.fixed ?? [];
+    return fixed.map((rec) => ({
+      id: rec.problemId,
+      kind: rec.kind,
+      severity: "medium",
+      title: rec.title,
+      places: [],
+      status: "fixed",
+    }));
   },
 };
 
-let activeSource: FrontDataSource = NOOP_SOURCE;
+let activeSource: FrontDataSource = API_FRONT_SOURCE;
 
 export function getFrontDataSource(): FrontDataSource {
   return activeSource;
@@ -295,7 +360,8 @@ export function getFrontStore(projectPath: string): FrontProjectStore {
 export function setFrontDataSource(source: FrontDataSource | null) {
   for (const s of stores.values()) s.dispose();
   stores.clear();
-  activeSource = source ?? NOOP_SOURCE;
+  metaByProject.clear();
+  activeSource = source ?? API_FRONT_SOURCE;
 }
 
 export function resetFrontStores() {

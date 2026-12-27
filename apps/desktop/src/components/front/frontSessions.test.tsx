@@ -430,4 +430,13 @@ describe("Front Sessions integration (items 1-7)", () => {
     expect(checkBtn.disabled).toBe(false);
     expect(host.querySelector(".fr-action-err")?.textContent).toContain("Nie udało się uruchomić serwera projektu.");
   });
+
+  it("19. front.html preview is excluded from production vite rollup inputs", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const viteConfig = fs.readFileSync(path.resolve(process.cwd(), "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain('["index", "bar", "marks"]');
+    expect(viteConfig).not.toContain('"front"');
+    expect(fs.existsSync(path.resolve(process.cwd(), "front.html"))).toBe(true);
+  });
 });
