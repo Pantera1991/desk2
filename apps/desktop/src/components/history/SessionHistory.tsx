@@ -159,7 +159,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
             <Search size={15} />
             <input ref={field} className="field" role="combobox" value={query} placeholder={t("hist.search")} aria-label={t("hist.search")}
               aria-expanded="true" aria-autocomplete="list" aria-controls={`${windowId}-list`} aria-activedescendant={current && rowId(current)}
-              autoComplete="off" spellCheck={false}
+              autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
               onChange={(e) => { setQuery(e.target.value); setPicked(""); }} />
           </label>
           {path && (

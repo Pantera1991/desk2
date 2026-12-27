@@ -721,7 +721,7 @@ function FilePanel({
             ))}
           </div>
           <input
-            className="fp-search"
+            className="fp-search" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false}
             aria-label={t("filePanel.search")}
             placeholder={t("filePanel.search")}
             value={query}

@@ -41,7 +41,7 @@ export function BrowserStart({ onOpen, session }: { onOpen: (addressOrQuery: str
         {plain && <p className="muted">{t("link.startHint")}</p>}
         <form className="br-start-search" onSubmit={submit}>
           <Search size={15} />
-          <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("link.startSearch")} placeholder={t("link.startSearch")} />
+          <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("link.startSearch")} autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck={false} placeholder={t("link.startSearch")} />
           <button type="submit" className="btn-primary btn-sm">{t("link.startOpen")}</button>
         </form>
         {profiles && <ProfileStart session={session} />}
