@@ -4,6 +4,7 @@ import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { chatNow, isSpent, taskWaits } from "./childReports";
 import type { MessageQueue, QueuedMessage } from "./messageQueue";
 import type { TeamChannel } from "./teamChannel";
+import { phoneChat } from "@/phone/chatNotices";
 import { TILE_CHAT } from "./tileChat";
 import { NEW_ADDRESSES, updateNote } from "./updateNote";
 
@@ -38,7 +39,7 @@ export interface ResumeBackend {
   plan(): Promise<ResumePlan | null>;
   /** Takes the conversation out of the plan. Null: it had its turn. */
   claim(chatId: string): Promise<ResumeItem | null>;
-  done(version: string, text: string, reason?: "update" | "restart"): Promise<void>;
+  done(version: string, text: string, reason?: "update" | "restart", chat?: string): Promise<void>;
   /** The slugs of the open sessions. */
   sessions(): Promise<string[]>;
   persist(chatId: string): Promise<unknown>;
@@ -207,7 +208,10 @@ export class UpdateResume {
       told.push({ chatId, title: named(store.get(chatId)?.meta ?? meta ?? { id: chatId, title: "", tile: slugOf(chatId) ?? null }), why });
     }
     const report = reportOf(told.filter((t) => !t.why).map((t) => t.title), told.filter((t) => t.why));
-    if (reason) await backend.done(version, report, reason);
+    const uniqueChats = [...new Set(told.map((t) => phoneChat(t.chatId)))];
+    const target = uniqueChats.length === 1 ? uniqueChats[0] : undefined;
+    if (target) await backend.done(version, report, reason, target);
+    else if (reason) await backend.done(version, report, reason);
     else await backend.done(version, report);
   }
 

@@ -294,7 +294,7 @@ describe("an update of Desk", () => {
     expect(d.b.start.mock.calls[0][6]).toBe("s-seschat:work");
     expect(sent(d)[0]).toContain("Restart Deska przerwał Twoją odpowiedź");
     expect(isUpdateNote(sent(d)[0])).toBe(true);
-    expect(d.backend.done).toHaveBeenCalledWith("2.0.9", "Wznowione: Praca work.", "restart");
+    expect(d.backend.done).toHaveBeenCalledWith("2.0.9", "Wznowione: Praca work.", "restart", "work");
   });
 });
 

@@ -1833,8 +1833,8 @@ export const api = {
     isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
   updateResumePlan: async (): Promise<ResumePlan | null> => (isTauriRuntime() ? invoke("update_resume_plan") : null),
   updateResumeClaim: async (chatId: string): Promise<ResumeItem | null> => invoke("update_resume_claim", { chatId }),
-  updateResumeDone: async (version: string, text: string, reason?: "update" | "restart"): Promise<void> =>
-    invoke("update_resume_done", { version, text, reason: reason ?? null }),
+  updateResumeDone: async (version: string, text: string, reason?: "update" | "restart", chat?: string): Promise<void> =>
+    invoke("update_resume_done", { version, text, reason: reason ?? null, chat: chat ?? null }),
   updateInstall: async (version: string, onProgress?: (p: UpdateProgress) => void): Promise<void> => {
     const stop = onProgress && isTauriRuntime() ? await listen<UpdateProgress>("update://progress", (ev) => onProgress(ev.payload)) : undefined;
     try {
