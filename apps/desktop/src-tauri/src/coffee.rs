@@ -568,7 +568,6 @@ pub fn lid_restore_script(ac: u32, dc: u32, file: &Path) -> String {
 mod win_lid {
     use super::{lid_restore_script, parse_lid_actions};
     use std::path::Path;
-    use std::process::Command;
 
     fn powercfg(args: &[&str]) -> Result<String, String> {
         let out = crate::background::command("powercfg")

@@ -1,6 +1,7 @@
 //! OS keychain for live-voice API keys. Secrets never go to disk files or logs.
 
 use super::engine::Keychain;
+#[cfg(unix)]
 use std::process::Stdio;
 
 const SERVICE: &str = "desk.voice";

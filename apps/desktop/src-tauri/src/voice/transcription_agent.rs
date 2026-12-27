@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
