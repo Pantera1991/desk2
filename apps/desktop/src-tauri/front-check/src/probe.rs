@@ -231,6 +231,84 @@ pub fn build_covered_dead_click_problem(
     problem
 }
 
+/// Returns `true` ONLY when a failed request is a false-positive HTTP 403 returned by Vite's
+/// `server.fs.strict` for a file inside the original project's symlinked `node_modules` (e.g.
+/// `/@fs/<project_root>/node_modules/.pnpm/@fontsource+inter/...`).
+///
+/// Real project 403s (e.g. `/api/*`, `/src/*`, `/@fs/<project_root>/src/*`), ANY 404 (even inside
+/// `node_modules`), and any path-traversal attempt (`..`) ALWAYS return `false` and remain reported.
+pub fn is_vite_symlink_node_modules_403(
+    raw_url: &str,
+    status: Option<u16>,
+    project_root: &Path,
+) -> bool {
+    if status != Some(403) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(raw_url) else {
+        return false;
+    };
+    if !matches!(parsed.host_str(), Some("127.0.0.1") | Some("localhost")) {
+        return false;
+    }
+    let Some(fs_tail) = parsed.path().strip_prefix("/@fs/") else {
+        return false;
+    };
+    let decoded = percent_decode_path(fs_tail);
+    if decoded.is_empty()
+        || decoded.split('/').any(|seg| seg == "..")
+        || decoded.contains('\\')
+    {
+        return false;
+    }
+    let abs = format!("/{decoded}");
+
+    let mut roots = vec![project_root.to_string_lossy().replace('\\', "/")];
+    if let Ok(canon) = project_root.canonicalize() {
+        let c = canon.to_string_lossy().replace('\\', "/");
+        if !roots.contains(&c) {
+            roots.push(c);
+        }
+    }
+
+    roots.iter().any(|root| {
+        let prefix = format!("{}/", root.trim_end_matches('/'));
+        if let Some(rel) = abs.strip_prefix(&prefix) {
+            rel.starts_with("node_modules/") || rel.contains("/node_modules/")
+        } else {
+            false
+        }
+    })
+}
+
+fn percent_decode_path(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Normalize a framework debug source path (e.g. from React `_debugSource`, Vue `__file`,
 /// Svelte `__svelte_meta`) relative to `project_root` / `copy_root`.
 pub fn normalize_source_file(
@@ -384,6 +462,9 @@ pub fn collect_view_probe(
     }
 
     for req in &net.failed_requests {
+        if is_vite_symlink_node_modules_403(&req.url, req.status, project_root) {
+            continue;
+        }
         if let Some(mut fp) = from_request(
             &req.url,
             Some(&req.method),
@@ -782,5 +863,69 @@ mod tests {
         let cut = findings.iter().find(|p| p.kind == FrontKind::TextCut).unwrap();
         assert_eq!(cut.file.as_deref(), Some("apps/web/src/Card.tsx"));
         assert_eq!(cut.line, Some(42));
+    }
+
+    #[test]
+    fn filters_only_vite_symlink_node_modules_403_and_keeps_real_403_and_404() {
+        let project_root = Path::new("/Volumes/agents/work/demo");
+        let pnpm_font_url = "http://127.0.0.1:5173/@fs/Volumes/agents/work/demo/node_modules/.pnpm/@fontsource+inter@5.3.2/node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2";
+        let nested_nm_url = "http://localhost:5173/@fs/Volumes/agents/work/demo/apps/desktop/node_modules/.pnpm/pkg/a.woff2";
+        let project_src_fs_url = "http://127.0.0.1:5173/@fs/Volumes/agents/work/demo/src/secret.json";
+        let traversal_url = "http://127.0.0.1:5173/@fs/Volumes/agents/work/demo/node_modules/../../.env";
+        let api_403_url = "http://127.0.0.1:5173/api/admin/settings";
+        let project_404_url = "http://127.0.0.1:5173/data/missing.json";
+
+        // False-positive Vite server.fs.strict 403 on symlinked node_modules -> filtered!
+        assert!(is_vite_symlink_node_modules_403(pnpm_font_url, Some(403), project_root));
+        assert!(is_vite_symlink_node_modules_403(nested_nm_url, Some(403), project_root));
+
+        // Real 404 even on node_modules, real 403 on project files/API, traversal -> NOT filtered!
+        assert!(!is_vite_symlink_node_modules_403(pnpm_font_url, Some(404), project_root));
+        assert!(!is_vite_symlink_node_modules_403(project_src_fs_url, Some(403), project_root));
+        assert!(!is_vite_symlink_node_modules_403(traversal_url, Some(403), project_root));
+        assert!(!is_vite_symlink_node_modules_403(api_403_url, Some(403), project_root));
+        assert!(!is_vite_symlink_node_modules_403(project_404_url, Some(404), project_root));
+
+        // End-to-end through collect_view_probe: only real 403 & real 404 become RequestFailed problems!
+        let net = PageNetStats {
+            failed_requests: vec![
+                crate::cdp::FailedRequest {
+                    url: pnpm_font_url.into(),
+                    method: "GET".into(),
+                    status: Some(403),
+                    error: None,
+                    resource_type: Some("Font".into()),
+                },
+                crate::cdp::FailedRequest {
+                    url: api_403_url.into(),
+                    method: "GET".into(),
+                    status: Some(403),
+                    error: None,
+                    resource_type: Some("Fetch".into()),
+                },
+                crate::cdp::FailedRequest {
+                    url: project_404_url.into(),
+                    method: "GET".into(),
+                    status: Some(404),
+                    error: None,
+                    resource_type: Some("Fetch".into()),
+                },
+            ],
+            ..PageNetStats::default()
+        };
+        let collected = collect_view_probe(
+            "v1",
+            &ProbeReport::default(),
+            &net,
+            &[],
+            &[],
+            project_root,
+            Path::new("/tmp/copy"),
+            "",
+        );
+        assert_eq!(collected.problems.len(), 2);
+        assert!(collected.problems.iter().any(|p| p.title.en.contains("/api/admin/settings") && p.title.en.contains("403")));
+        assert!(collected.problems.iter().any(|p| p.title.en.contains("/data/missing.json") && p.title.en.contains("404")));
+        assert!(!collected.problems.iter().any(|p| p.title.en.contains("@fontsource")));
     }
 }

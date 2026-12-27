@@ -22,17 +22,28 @@ pub struct SandboxStatus {
 }
 
 /// Base directory for temporary copies, Chrome profiles, and sandbox profiles.
-/// Prefers `FRONT_CHECK_TMPDIR`, then `/Volumes/agents/build/front-silnik/tmp` when
-/// `/Volumes/agents` is mounted, falling back to `std::env::temp_dir()`.
+/// Prefers `FRONT_CHECK_TMPDIR`, then `TMPDIR` when set to an external volume (e.g. `/Volumes/...`),
+/// then `/Volumes/agents/tmp-front-silnik` (outside any folder named `build`) when `/Volumes/agents`
+/// is mounted, falling back to `std::env::temp_dir()`.
 pub fn temp_base_dir() -> PathBuf {
-    if let Ok(explicit) = std::env::var("FRONT_CHECK_TMPDIR") {
+    if let Ok(explicit) = std::env::var("FRONT_CHECK_TMPDIR")
+        && !explicit.trim().is_empty()
+    {
         let p = PathBuf::from(explicit);
         let _ = fs::create_dir_all(&p);
         return p;
     }
+    if let Ok(tmpdir) = std::env::var("TMPDIR")
+        && tmpdir.starts_with("/Volumes/")
+    {
+        let p = PathBuf::from(tmpdir);
+        if fs::create_dir_all(&p).is_ok() {
+            return p;
+        }
+    }
     let agents_vol = Path::new("/Volumes/agents");
     if agents_vol.is_dir() {
-        let p = agents_vol.join("build/front-silnik/tmp");
+        let p = agents_vol.join("tmp-front-silnik");
         if fs::create_dir_all(&p).is_ok() {
             return p;
         }
