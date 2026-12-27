@@ -302,7 +302,7 @@ impl Bridge for DemoBridge {
             }),
             Action::BotMemory { .. } => json!({ "text": "Raport ma mieć najwyżej 5 zdań." }),
             Action::SaveBot { bot, .. } => json!({ "id": "1", "form": bot }),
-            Action::Chat { slug, after, have } => {
+            Action::Chat { slug, after, have, .. } => {
                 let said = self.said.lock().unwrap();
                 let state = self.sessions().into_iter().find(|s| s.slug == slug).and_then(|s| s.state);
                 let rev = format!("{}.{}.{state:?}", said.len(), self.changes.load(Ordering::SeqCst));
