@@ -1616,7 +1616,8 @@ async fn drain_rtc(
     }
 }
 
-fn send_phone_event(out_tx: &mpsc::Sender<(u8, Vec<u8>)>, value: Value) {
+fn send_phone_event(out_tx: &mpsc::Sender<(u8, Vec<u8>)>, mut value: Value) {
+    crate::remote_audio::redact_event(&mut value);
     let _ = out_tx.try_send((TAG_EVENT, value.to_string().into_bytes()));
 }
 
@@ -4432,6 +4433,7 @@ stop_evt.set()
         drop(cw);
         let _ = srv.await.unwrap();
         let _ = reader.await;
+        assert!(!events.lock().unwrap().iter().any(|e| e.contains("sk-proj-99998888")));
         harness.stop().await;
     }
 

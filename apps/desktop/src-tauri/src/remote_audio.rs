@@ -296,7 +296,16 @@ async fn read_binary_frame<R: AsyncRead + Unpin>(recv: &mut R) -> Result<Option<
     Ok(Some(buf))
 }
 
-fn send_event(tx: &mpsc::Sender<OutFrame>, value: serde_json::Value) {
+pub(crate) fn redact_event(value: &mut serde_json::Value) {
+    for key in ["text", "message"] {
+        if let Some(serde_json::Value::String(text)) = value.get_mut(key) {
+            *text = crate::remote_audio_codex::scrub_known_secrets(text);
+        }
+    }
+}
+
+fn send_event(tx: &mpsc::Sender<OutFrame>, mut value: serde_json::Value) {
+    redact_event(&mut value);
     let payload = value.to_string().into_bytes();
     let _ = tx.try_send(OutFrame { tag: TAG_EVENT, payload });
 }
