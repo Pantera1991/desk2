@@ -1,14 +1,14 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
 import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
-import { isMac } from "@/lib/platform";
+import { isLinux, isMac } from "@/lib/platform";
 import { mapAvatarState } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { DCLogic } from "@/dc/logic";
 import { pl } from "@/i18n/pl";
-import { cameraPill, isStopPhrase, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
+import { cameraPill, isStopPhrase, LIVE_GESTURES, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -437,6 +437,17 @@ export class Component extends DCLogic {
       },
     }));
 
+    // F3 is the face unlock below: one setting, two places to change it.
+    const gestureWorks = (id) => preview || (id === "F3" && !isLinux()) || LIVE_GESTURES.includes(id);
+    const gestureOn = (id) => preview ? !s.off[id] : !gestureWorks(id) ? false : id === "F3" ? getPrefs().faceUnlock : !getPrefs().gesturesOff.includes(id);
+    const toggleGesture = (id) => {
+      if (preview) return this.setState((prev) => ({ off: { ...prev.off, [id]: !prev.off[id] } }));
+      if (!gestureWorks(id)) return;
+      const { gesturesOff, faceUnlock } = getPrefs();
+      if (id === "F3") setPrefs({ faceUnlock: !faceUnlock });
+      else setPrefs({ gesturesOff: gestureOn(id) ? [...gesturesOff, id] : gesturesOff.filter((other) => other !== id) });
+      this._flush();
+    };
     const gestures = filterGesturesByGroup(s.group).map((g) => {
       const name = this.tr(g.name);
       return {
@@ -446,9 +457,10 @@ export class Component extends DCLogic {
         time: this.tr(g.time),
         result: this.tr(g.result),
         tryAria: this.tr("Wypróbuj gest {name}", { name }),
-        off: !!s.off[g.id],
-        on: !s.off[g.id],
-        toggle: () => !isBrowserPreview() ? unavailable() : this.setState((prev) => ({ off: { ...prev.off, [g.id]: !prev.off[g.id] } })),
+        on: gestureOn(g.id),
+        off: !gestureOn(g.id),
+        missing: !gestureWorks(g.id),
+        toggle: () => toggleGesture(g.id),
         tryIt: () => this.tryGesture(g),
       };
     });
@@ -774,7 +786,7 @@ export class Component extends DCLogic {
       groups: choose(GROUPS, "group"),
       gestures,
       total: GESTURES.length,
-      enabledCount: GESTURES.filter((g) => !s.off[g.id]).length,
+      enabledCount: GESTURES.filter((g) => gestureOn(g.id)).length,
       learnHand: () => {
         if (!(this.props.live && this.props.live.startTuning())) this.calibrate("hand");
       },

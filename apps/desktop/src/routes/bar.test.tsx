@@ -208,6 +208,21 @@ describe("the page of the bar", () => {
     expect(field().value).toBe("wyślij to");
   });
 
+  it("says why Desk did not take an order, until it takes one again", async () => {
+    await show();
+    core.refuses = true;
+    await click("Mów do Desk");
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("Okno Desk nie odpowiada paskowi.");
+    core.refuses = false;
+    await click("Mów do Desk");
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    // Also in the small form, where there is only one line.
+    await show(running);
+    core.refuses = true;
+    await click("Zatrzymaj");
+    expect(document.querySelector(".pk-status")?.textContent).toBe("Okno Desk nie odpowiada paskowi.");
+  });
+
   it("takes a long text, but never one that the core would refuse to pass on", async () => {
     await show();
     const longest = field().maxLength;

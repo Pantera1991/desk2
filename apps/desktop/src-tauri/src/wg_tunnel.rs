@@ -44,7 +44,7 @@ pub fn parse_conf(text: &str) -> Result<WgConf, String> {
                 // "10.0.0.2/32, fd00::2/128": the first address is ours.
                 let first = value.split(',').next().unwrap_or("").trim();
                 let ip = first.split('/').next().unwrap_or("");
-                address = Some(ip.parse::<IpAddr>().map_err(|_| format!("zły Address: {first}"))?);
+                address = Some(ip.parse::<IpAddr>().map_err(|_| tr!(format!("zły Address: {first}"), format!("wrong Address: {first}")))?);
             }
             ("interface", "mtu") => mtu = value.parse().ok(),
             ("peer", "publickey") if peer_public_key.is_none() => peer_public_key = Some(key32(value)?),
@@ -55,11 +55,11 @@ pub fn parse_conf(text: &str) -> Result<WgConf, String> {
         }
     }
     Ok(WgConf {
-        private_key: private_key.ok_or("brak PrivateKey w [Interface]")?,
-        address: address.ok_or("brak Address w [Interface]")?,
-        peer_public_key: peer_public_key.ok_or("brak PublicKey w [Peer]")?,
+        private_key: private_key.ok_or(tr!("brak PrivateKey w [Interface]", "there is no PrivateKey in [Interface]"))?,
+        address: address.ok_or(tr!("brak Address w [Interface]", "there is no Address in [Interface]"))?,
+        peer_public_key: peer_public_key.ok_or(tr!("brak PublicKey w [Peer]", "there is no PublicKey in [Peer]"))?,
         preshared_key,
-        endpoint: endpoint.ok_or("brak Endpoint w [Peer]")?,
+        endpoint: endpoint.ok_or(tr!("brak Endpoint w [Peer]", "there is no Endpoint in [Peer]"))?,
         keepalive,
         mtu,
     })
@@ -70,7 +70,7 @@ fn key32(b64: &str) -> Result<[u8; 32], String> {
         .decode(b64)
         .ok()
         .and_then(|v| <[u8; 32]>::try_from(v).ok())
-        .ok_or_else(|| "zły klucz w pliku WireGuard".to_string())
+        .ok_or_else(|| tr!("jeden z kluczy jest zły", "one of the keys is wrong").to_string())
 }
 
 /// Starts the tunnel on a background thread and returns the local address

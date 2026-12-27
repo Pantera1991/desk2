@@ -160,6 +160,29 @@ describe("Options", () => {
     expect(resetButton("Pasek Desk").disabled).toBe(true);
   });
 
+  it("say why a VPN configuration was not saved, and keep what was pasted", async () => {
+    const save = vi.spyOn(api, "setPromptAiVpn").mockRejectedValueOnce("brak PrivateKey w [Interface]").mockResolvedValueOnce("vpn.example.com:51820");
+    await open("/settings");
+    const field = host.querySelector<HTMLTextAreaElement>('textarea[placeholder="Wklej zawartość pliku .conf"]')!;
+    const said = () => host.querySelector('.opt-panel [role="alert"]')?.textContent;
+    await choose("Zapisz VPN");
+    expect(said()).toBe("Najpierw wklej konfigurację tunelu (.conf).");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "zwykły tekst");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await choose("Zapisz VPN");
+    await wait();
+    expect(said()).toBe("Nie zapisano VPN: brak PrivateKey w [Interface]. Wklej całą zawartość pliku .conf.");
+    expect(field.value).toBe("zwykły tekst");
+    await choose("Zapisz VPN");
+    await wait();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(said()).toBeUndefined();
+    expect(host.textContent).toContain("vpn.example.com:51820");
+    expect(field.value).toBe("");
+  });
+
   it("name the space bar in the language of Desk", async () => {
     setPrefs({ lang: "en" });
     await open("/settings?tab=shortcuts");

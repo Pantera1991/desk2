@@ -540,6 +540,25 @@ pub fn renamed<R: Runtime>(app: &AppHandle<R>, old: &str, new: &str) {
     edit(app, |d| d.entries.iter_mut().filter(|e| e.chat == old).for_each(|e| e.chat = new.into()));
 }
 
+/// These conversations are gone for good, with their bots: nothing in the list leads to them any more.
+pub fn forget<R: Runtime>(app: &AppHandle<R>, gone: impl Fn(&str) -> bool) {
+    let Some(inbox) = inbox(app) else { return };
+    let mut chats: Vec<String> = inbox.read(|d| d.entries.iter().map(|e| &e.chat).chain(d.dots.keys()).filter(|c| gone(c)).cloned().collect());
+    if chats.is_empty() {
+        return;
+    }
+    chats.sort();
+    chats.dedup();
+    mac_notices::clear(chats.clone());
+    if let Some(r) = app.try_state::<remote::RemoteState>() {
+        r.push().withdraw(&chats);
+    }
+    edit(app, |d| {
+        d.entries.retain(|e| !chats.contains(&e.chat));
+        d.dots.retain(|chat, _| !chats.contains(chat));
+    });
+}
+
 /// The program was closed: nobody waits for the answer, and a failure stays one.
 pub fn closed<R: Runtime>(app: &AppHandle<R>, chat: &str) {
     edit(app, |d| d.settle("", |e| e.chat == chat && e.via != Via::Tool && e.kind != What::Failed && !e.left_undone()));

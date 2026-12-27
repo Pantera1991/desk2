@@ -27,6 +27,7 @@ const STASH_STYLE = "position:fixed;left:-9999px;top:0;width:2px;height:2px;opac
 
 export class LiveGestures {
   private uiMode = 0;
+  private off: readonly string[] = [];
   private want = false;
   private locked = false;
   private sleeping = false;
@@ -84,6 +85,11 @@ export class LiveGestures {
   setMode(uiMode: number) {
     this.uiMode = uiMode;
     this.sync();
+  }
+
+  /** Gestures the person turned off in the library. */
+  setOff(off: readonly string[]) {
+    this.off = off;
   }
 
   /** While Desk is locked the camera and the gestures stop; they restart after unlock if the mode still wants them. */
@@ -167,6 +173,7 @@ export class LiveGestures {
         thumb: () => undefined,
         paused: () => this.tuning.active,
         pointer: () => false,
+        enabled: (gesture) => !this.off.includes(gesture),
         coffee: () => this.hooks.coffee(),
         lock: () => this.hooks.lock(),
         sfx,

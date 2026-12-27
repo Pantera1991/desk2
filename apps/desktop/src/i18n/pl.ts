@@ -594,6 +594,8 @@ export const pl = {
   "opt.vpn": "VPN (WireGuard)",
   "opt.vpnPlaceholder": "Wklej zawartość pliku .conf",
   "opt.vpnError": "Najpierw wklej konfigurację tunelu (.conf).",
+  "opt.vpnBad": "Nie zapisano VPN: {why}. Wklej całą zawartość pliku .conf.",
+  "opt.vpnStays": "Nie usunięto konfiguracji VPN: {why}",
   "opt.vpnSaved": "zapisany:",
   "opt.vpnRemoved": "Konfiguracja VPN usunięta.",
   "opt.vpnClear": "Usuń konfigurację VPN",

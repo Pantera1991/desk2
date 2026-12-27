@@ -2648,7 +2648,7 @@ fn automations_delete(
     lock: State<lock::Lock>,
     id: String,
 ) -> Result<(), String> {
-    delete_bot(a, lock, &id)?;
+    delete_bot(&handle, a, lock, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(err) = agent_browser::bring::forget_bot(&handle, &id) {
             eprintln!("the browser of a deleted bot was not emptied: {err}");
@@ -2657,9 +2657,29 @@ fn automations_delete(
     Ok(())
 }
 
-fn delete_bot(a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
+fn delete_bot<R: tauri::Runtime>(handle: &AppHandle<R>, a: State<automations::AppAutomations>, lock: State<lock::Lock>, id: &str) -> Result<(), String> {
     lock.require_unlocked()?;
-    a.0.delete(id)
+    a.0.delete(id)?;
+    let chat = format!("bot:{id}");
+    inbox::forget(handle, |c| c == chat);
+    evening::forget(handle, |c| c == chat);
+    Ok(())
+}
+
+/// What the lists still hold of bots that were deleted before Desk cleared them away. A store that cannot be read
+/// names no bots, and that says nothing about them.
+fn forget_deleted_bots<R: tauri::Runtime>(handle: &AppHandle<R>, engine: &automations::Automations) {
+    if engine.init_error().is_some() {
+        return;
+    }
+    let bots: std::collections::HashSet<String> = engine.list().into_iter().map(|b| format!("bot:{}", b.id)).collect();
+    let gone = |chat: &str| chat.starts_with("bot:bot-") && !bots.contains(chat);
+    inbox::forget(handle, gone);
+    evening::forget(handle, gone);
+}
+
+fn no_such_bot() -> String {
+    tr!("Nie ma już tego bota ani automatyzacji.", "This bot or automation no longer exists.").into()
 }
 
 #[tauri::command]
@@ -2684,7 +2704,7 @@ fn automations_run_now(
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
-        return Err("no such bot".into());
+        return Err(no_such_bot());
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -2706,7 +2726,7 @@ fn automations_wake(
 ) -> Result<(), String> {
     unlocked(&lock)?;
     if !a.0.list().iter().any(|b| b.id == id) {
-        return Err("no such bot".into());
+        return Err(no_such_bot());
     }
     let engine = a.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -4775,7 +4795,9 @@ pub fn run() {
                 }
             });
             agent_calls::setup(app.handle(), &support);
-            app.manage(automations::AppAutomations(automations::start(app.handle(), &support, &saved)));
+            let engine = automations::start(app.handle(), &support, &saved);
+            forget_deleted_bots(app.handle(), &engine);
+            app.manage(automations::AppAutomations(engine));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
                 Arc::new(DesktopMcpHost::new(app.handle().clone())),
@@ -6328,10 +6350,57 @@ mod automations_lock_tests {
         edited.name = "Updated notes".into();
         super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
         assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
-        super::delete_bot(app.state(), app.state(), &bot.id).unwrap();
+        super::delete_bot(app.handle(), app.state(), app.state(), &bot.id).unwrap();
         assert!(super::automations_list(app.state()).unwrap().is_empty());
         let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
         assert!(reloaded.list().is_empty());
+    }
+
+    /// M-23, W-08: the failure of a deleted automation stayed on Start and under the bell, also after a restart.
+    #[test]
+    fn what_a_deleted_bot_has_said_goes_with_it_and_old_leftovers_go_at_the_start() {
+        use super::{evening, inbox, owner_events::What};
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Arc::new(super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {})));
+        let app = mock_builder()
+            .manage(super::lock::Lock::default())
+            .manage(super::automations::AppAutomations(engine.clone()))
+            .manage(inbox::Inbox::new(tmp.path().join("inbox.json")))
+            .build(super::context()).unwrap();
+        let new = |name: &str| {
+            let spec = super::automations::BotSpec { name: name.into(), ..super::automations::BotSpec::default() };
+            super::automations_create(app.state(), app.state(), serde_json::to_value(&spec).unwrap()).unwrap().id
+        };
+        let (gone, stays) = (new("Audit"), new("Notes"));
+        let entry = |id: &str, chat: &str| inbox::Entry::new(id.into(), chat.into(), What::Failed, 1);
+        let say = |id: &str, chat: &str| inbox::add(app.handle(), entry(id, chat), false);
+        let chats = || {
+            let list = inbox::for_phone(app.handle());
+            let mut chats: Vec<String> = list["rows"].as_array().unwrap().iter().map(|r| r["chat"].as_str().unwrap().to_string()).collect();
+            chats.sort();
+            (chats, list["dots"].as_array().unwrap().len())
+        };
+        let (kept, session) = (format!("bot:{stays}"), "claude-shop".to_string());
+        say("bot:run-1", &format!("bot:{gone}"));
+        say("bot:run-2", &kept);
+        say("3", &session);
+        super::delete_bot(app.handle(), app.state(), app.state(), &gone).unwrap();
+        assert_eq!(chats(), (vec![kept.clone(), session.clone()], 2), "neither its row nor its dot is left");
+
+        // From before: a bot that is not there any more, in the list and on the page of the morning.
+        std::fs::write(tmp.path().join("morning.json"), serde_json::json!({ "results": [entry("bot:run-0", "bot:bot-old"), entry("4", &kept)] }).to_string()).unwrap();
+        app.manage(evening::Evening::new(tmp.path()));
+        say("bot:run-0", "bot:bot-old");
+        super::forget_deleted_bots(app.handle(), &engine);
+        assert_eq!(chats(), (vec![kept.clone(), session], 2));
+        let morning = std::fs::read_to_string(tmp.path().join("morning.json")).unwrap();
+        assert!(morning.contains(&kept) && !morning.contains("bot-old"), "{morning}");
+
+        // A store that cannot be read is no proof that its bots are gone.
+        let broken = tempfile::tempdir().unwrap();
+        std::fs::write(broken.path().join("automations.json"), "not-json").unwrap();
+        super::forget_deleted_bots(app.handle(), &super::automations::Automations::new(broken.path(), Arc::new(NoopRunner), Arc::new(|_, _| {})));
+        assert_eq!(chats().0.len(), 2);
     }
 
     #[test]
@@ -6397,7 +6466,7 @@ mod automations_lock_tests {
             super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
-            super::delete_bot(app.state(), app.state(), &bot.id).unwrap_err()
+            super::delete_bot(app.handle(), app.state(), app.state(), &bot.id).unwrap_err()
         ));
 
         // Nothing was mutated while locked.

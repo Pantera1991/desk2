@@ -226,6 +226,8 @@ const DOWNLINK_END_SILENCE: Duration = Duration::from_millis(850);
 const BARGE_IN_SUPPRESS: Duration = Duration::from_millis(450);
 /// Handshake timeouts so a broken/unreachable Codex falls back quickly instead of staying silent.
 const RPC_TIMEOUT: Duration = Duration::from_secs(12);
+/// How long Codex may take to end a call before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(5);
 const SDP_TIMEOUT: Duration = Duration::from_secs(15);
 const WEBRTC_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -1576,11 +1578,14 @@ impl CodexRpc {
         let _ = self.child.kill().await;
     }
 
-    async fn stop_realtime_and_shutdown(self, thread_id: &str) {
-        self.send_fire_and_forget("thread/realtime/stop", json!({ "threadId": thread_id }));
-        // Brief yield so the stdin writer flushes `thread/realtime/stop` before killing the child.
-        tokio::time::sleep(Duration::from_millis(25)).await;
-        self.shutdown().await;
+    /// Codex ends the call with OpenAI itself, so it is killed only after it has answered. On a busy computer that takes
+    /// a while, and the phone must not wait for its next voice: the rest goes on by itself.
+    fn stop_realtime_and_shutdown(self, thread_id: &str) {
+        let params = json!({ "threadId": thread_id });
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(STOP_GRACE, self.call("thread/realtime/stop", params)).await;
+            self.shutdown().await;
+        });
     }
 }
 
@@ -3055,7 +3060,7 @@ where
     if fallback_kind.is_none() {
         stream_cancelled.store(true, Ordering::Release);
     }
-    rpc.stop_realtime_and_shutdown(&thread_id).await;
+    rpc.stop_realtime_and_shutdown(&thread_id);
     drop(rtc);
     drop(udp);
     up_pcm_f32.fill(0.0);
@@ -3703,6 +3708,9 @@ mod tests {
         assert!(!is_stop_command("Sprawdź testy w projekcie"));
     }
 
+    #[cfg(unix)]
+    const MARK: &[u8] = b"desk test mark";
+
     /// Spawns a fake `codex` Python 3 subprocess + real in-process loopback `str0m` WebRTC peer.
     /// Returns paths for inspecting JSON-RPC messages sent to Codex, injecting Codex notifications,
     /// and observing RTP packets + sending `oai-events` over the real WebRTC DataChannel.
@@ -3714,6 +3722,9 @@ mod tests {
         rpc_log: PathBuf,
         inject_file: PathBuf,
         rtp_rx_count: Arc<AtomicU32>,
+        /// Marks that came to the peer, see `settle`.
+        marks: Arc<AtomicU32>,
+        peer_port: Arc<AtomicU32>,
         peer_task: tokio::task::JoinHandle<()>,
         _oai_tx: mpsc::UnboundedSender<String>,
         peer_stop: Arc<AtomicBool>,
@@ -3834,6 +3845,9 @@ stop_evt.set()
             let peer_stop = Arc::new(AtomicBool::new(false));
             let (oai_tx, mut oai_rx) = mpsc::unbounded_channel::<String>();
 
+            let marks = Arc::new(AtomicU32::new(0));
+            let peer_port = Arc::new(AtomicU32::new(0));
+            let (mark_counter, port_told) = (marks.clone(), peer_port.clone());
             let rtp_counter = rtp_rx_count.clone();
             let stop_flag = peer_stop.clone();
             let offer_p = offer_file.clone();
@@ -3855,6 +3869,7 @@ stop_evt.set()
 
                 let udp = UdpSocket::bind("0.0.0.0:0").await.unwrap();
                 let port = udp.local_addr().unwrap().port();
+                port_told.store(port.into(), Ordering::SeqCst);
                 let local_addr = SocketAddr::new(discover_local_ip(), port);
                 let provider = Arc::new(str0m::crypto::from_feature_flags());
                 let mut rtc = RtcConfig::new()
@@ -3917,7 +3932,11 @@ stop_evt.set()
                             }
                         }
                         res = udp.recv_from(&mut udp_buf) => {
-                            if let Ok((n, src)) = res
+                            if let Ok((n, _)) = res
+                                && &udp_buf[..n] == MARK
+                            {
+                                mark_counter.fetch_add(1, Ordering::SeqCst);
+                            } else if let Ok((n, src)) = res
                                 && let Ok(contents) = udp_buf[..n].try_into()
                             {
                                 let _ = rtc.handle_input(Input::Receive(
@@ -3945,6 +3964,8 @@ stop_evt.set()
                 rpc_log,
                 inject_file,
                 rtp_rx_count,
+                marks,
+                peer_port,
                 peer_task,
                 _oai_tx: oai_tx,
                 peer_stop,
@@ -3967,6 +3988,16 @@ stop_evt.set()
                 .lines()
                 .filter_map(|l| serde_json::from_str::<Value>(l).ok())
                 .collect()
+        }
+
+        /// The peer has counted every packet sent to it before this call: they come in order, and the mark comes last.
+        async fn settle(&self) {
+            let before = self.marks.load(Ordering::SeqCst);
+            let port = self.peer_port.load(Ordering::SeqCst) as u16;
+            UdpSocket::bind("127.0.0.1:0").await.unwrap().send_to(MARK, ("127.0.0.1", port)).await.unwrap();
+            until("the mark comes to the peer", || {
+                self.marks.load(Ordering::SeqCst) > before || self.peer_task.is_finished()
+            }).await;
         }
 
         async fn stop(self) {
@@ -4111,13 +4142,7 @@ stop_evt.set()
         let mut step = 0u8;
         let mut seq = 0u32;
         send_speech_frames(&mut cw, 6, &mut step, &mut seq).await;
-        for _ in 0..50 {
-            if harness.rtp_rx_count.load(Ordering::SeqCst) > 0 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(harness.rtp_rx_count.load(Ordering::SeqCst) > 0, "WebRTC should be live before revoke");
+        until("WebRTC is live before the consent is taken back", || harness.rtp_rx_count.load(Ordering::SeqCst) > 0).await;
 
         // Both native players increment activeGen on a tap and again on its acknowledgement.
         for _ in 0..2 {
@@ -4144,21 +4169,19 @@ stop_evt.set()
         }
 
         // Wait until local Reverb announces switch to local voice.
-        let mut saw_local_notice = false;
-        let deadline = Instant::now() + Duration::from_secs(4);
-        while Instant::now() < deadline {
-            if tokio::time::timeout(Duration::from_millis(400), cr.read_exact(&mut len_buf)).await.is_ok() {
+        // One wait around the whole loop: a wait around `read_exact` could give up in the middle of a frame.
+        tokio::time::timeout(HANG, async {
+            loop {
+                cr.read_exact(&mut len_buf).await.unwrap();
                 let mut frame = vec![0u8; u32::from_be_bytes(len_buf) as usize];
                 cr.read_exact(&mut frame).await.unwrap();
                 if frame[0] == TAG_EVENT
                     && std::str::from_utf8(&frame[1..]).unwrap().contains("Przełączono na głos lokalny")
                 {
-                    saw_local_notice = true;
                     break;
                 }
             }
-        }
-        assert!(saw_local_notice, "expected immediate switch announcement to local voice");
+        }).await.expect("the switch to the local voice is announced");
 
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
@@ -4173,19 +4196,29 @@ stop_evt.set()
             }
         }).await.unwrap();
 
-        // Snapshot RTP count right after switch, then send 10 more phone audio frames: ZERO may reach OpenAI peer!
+        // What was sent before the switch may still be on its way. Of the 10 frames after it ZERO may reach the OpenAI peer!
+        harness.settle().await;
         let rtp_after_switch = harness.rtp_rx_count.load(Ordering::SeqCst);
         send_speech_frames(&mut cw, 10, &mut step, &mut seq).await;
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        // Desk answers it after it has taken the frames.
+        write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+        tokio::time::timeout(HANG, async {
+            loop {
+                cr.read_exact(&mut len_buf).await.unwrap();
+                let mut frame = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+                cr.read_exact(&mut frame).await.unwrap();
+                if frame[0] == TAG_PONG { break; }
+            }
+        }).await.expect("Desk takes the frames sent after the switch");
+        harness.settle().await;
         assert_eq!(
             harness.rtp_rx_count.load(Ordering::SeqCst),
             rtp_after_switch,
             "no audio sample may reach WebRTC peer after consent revocation"
         );
-        assert!(
-            harness.rpc_messages().iter().any(|m| m.get("method") == Some(&json!("thread/realtime/stop"))),
-            "expected thread/realtime/stop on revoke"
-        );
+        until("Codex hears that the call is over", || {
+            harness.rpc_messages().iter().any(|m| m.get("method") == Some(&json!("thread/realtime/stop")))
+        }).await;
         assert!(
             bridge.reverb_spoken.lock().unwrap().iter().any(|s| s.contains("głos lokalny")),
             "expected local Reverb to take over immediately"

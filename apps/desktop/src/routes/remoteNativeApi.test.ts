@@ -2,7 +2,7 @@ import { expect,it,vi } from "vitest";
 import { readFileSync } from "node:fs";
 const invoke=vi.hoisted(()=>vi.fn(async()=>({})));
 vi.mock("@tauri-apps/api/core",()=>({invoke}));
-import { remoteNative,minuteInput,minuteValue,deliveryLabel,phoneNoticeHelp,type PushView } from "./remoteNativeApi";
+import { remoteNative,minuteInput,minuteValue,deliveryLabel,phoneNoticeHelp,tunnelText,type PushView } from "./remoteNativeApi";
 it("preserves explicit device identity, secret-preserving preference patch and host command",async()=>{
  await remoteNative.device("phone",true);
  expect(invoke).toHaveBeenLastCalledWith("remote_set_push_device",{nodeId:"phone",enabled:true});
@@ -50,4 +50,9 @@ it("allows each new real command only from the main capability",()=>{
  }
  for(const name of ["status","configure","remove"]) expect(data.permissions).toContain("allow-apns-"+name);
  expect(data.webviews).toEqual(["main"]);
+});
+it("names the state of the tunnel in words and shows no raw state on the screen",()=>{
+ const said=(["running","notInstalled","exited","stopped"] as const).map((state)=>tunnelText(state,(text)=>text));
+ expect(said).toEqual(["działa","cloudflared nie jest zainstalowany","zakończył działanie","zatrzymany"]);
+ expect(readFileSync("src/routes/remoteNative.tsx","utf8")).not.toMatch(/\{tunnel\.data\?\.state( \|\||\})/);
 });

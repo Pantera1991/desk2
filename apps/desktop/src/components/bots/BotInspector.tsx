@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   Activity,
   Bell,
@@ -48,6 +48,10 @@ const ACCESS_LABELS: Record<Bot["permissions"]["mode"], string> = {
   ask: "Pytaj o zgodę",
   yolo: "Pełny dostęp",
 };
+
+/** MEMORY.md as the person is writing it, by bot: another screen, bot or closed panel must not lose it.
+ *  `from` is the file it was started from. */
+const memoryDrafts = new Map<string, { text: string; from: string }>();
 
 export interface BotInspectorProps {
   bot: Bot;
@@ -123,15 +127,22 @@ export function BotInspector({
 
   // Memory editor state
   const [newFact, setNewFact] = useState("");
-  const [rawMode, setRawMode] = useState(false);
-  const [rawDraft, setRawDraft] = useState(memory);
+  const [rawMode, setRawMode] = useState(() => memoryDrafts.has(bot.id));
+  const [, draftChanged] = useReducer((n: number) => n + 1, 0);
+  const kept = memoryDrafts.get(bot.id);
+  const rawDraft = kept?.text ?? memory;
+  const setRawDraft = (text: string) => {
+    if (text === memory) memoryDrafts.delete(bot.id);
+    else memoryDrafts.set(bot.id, { text, from: kept?.from ?? memory });
+    draftChanged();
+  };
   const [savingMemory, setSavingMemory] = useState(false);
 
   const [emailDraft, setEmailDraft] = useState(bot.emailTo || "");
 
   useEffect(() => {
-    setRawDraft(memory);
-  }, [memory, bot.id]);
+    setRawMode(memoryDrafts.has(bot.id));
+  }, [bot.id]);
 
   useEffect(() => {
     setEmailDraft(bot.emailTo || "");
@@ -173,6 +184,10 @@ export function BotInspector({
 
   const toggleReplyChannel = async (channel: BotReply) => {
     const has = bot.replies.includes(channel);
+    if (channel === "email" && !has && !smtpReady) {
+      toast(tr("Najpierw ustaw wysyłanie poczty: Automatyzacje → Kanały automatyzacji. Potem włącz tu „E-mail”."));
+      return;
+    }
     if (channel === "email" && !has && !emailDraft.trim()) {
       toast(tr("Wpisz adres e-mail odbiorcy poniżej, a potem włącz kanał."));
       return;
@@ -267,6 +282,7 @@ export function BotInspector({
     setSavingMemory(true);
     try {
       await onSaveMemory(bot, rawDraft);
+      if (memoryDrafts.get(bot.id)?.text === rawDraft) memoryDrafts.delete(bot.id);
       toast(tr("Zapisano MEMORY.md."));
     } catch (e) {
       toast(String(e));
@@ -644,11 +660,16 @@ export function BotInspector({
                 className="bots-mem-raw mono"
                 rows={12}
                 value={rawDraft}
+                disabled={memoryLoading}
                 onChange={(e) => setRawDraft(e.target.value)}
                 placeholder="# Pamięć bota&#10;- Fakt 1&#10;- Preferencja 2"
                 aria-label="MEMORY.md"
               />
+              {kept && !memoryLoading && kept.from !== memory && (
+                <span className="caption t-rose" role="status">{tr("Plik zmienił się w międzyczasie. „Zapisz” go zastąpi, „Cofnij” pokaże nową treść.")}</span>
+              )}
               <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                {kept && <span className="caption muted grow">{tr("Niezapisane zmiany")}</span>}
                 <button
                   type="button"
                   className="btn-ghost btn-sm"

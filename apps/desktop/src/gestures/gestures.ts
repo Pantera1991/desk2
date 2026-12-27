@@ -3,6 +3,7 @@ import { CFG } from './config';
 import { isCameraCover, isCupPose, KawaGate, LockGate } from './deskActions';
 import { assignHandSlots, Hand, mapPoint, type HandDetection } from './hands';
 import { Palms } from './modes';
+import type { LiveGestureId } from './liveModel';
 import { FistGate, GATE, Hold } from './gates';
 import { direction, Pointer } from './pointer';
 import { NativePointer, route } from './routing';
@@ -28,6 +29,8 @@ type Callbacks = {
   paused: () => boolean;
   /** Desk 2.0 Głos screen: false keeps pointer, click, scroll and window-mode gestures off (only Bezpiecznik, Kawa and Blokada run). */
   pointer?: () => boolean;
+  /** False for a gesture the person turned off. */
+  enabled?: (gesture: LiveGestureId) => boolean;
   /** F1 "kawa": fist then cup pose held 1 s. Wired to api.coffeeSet. */
   coffee?: () => void;
   /** F2 "blokada": palm covering camera held 1 s. Wired to api.lockDesk. Never unlocks from a gesture. */
@@ -72,6 +75,8 @@ export class Gestures {
 
   get pos(){ return this.pointer.pos; }
 
+  private on(gesture:LiveGestureId){ return this.callbacks.enabled?.(gesture) ?? true; }
+
   update(detections: readonly HandDetection[], video: Size, screen: Size, now: number, dt: number) {
     this.expire(now);
     const mapped = detections.slice(0, 2).map(d => ({...d, wrist: mapPoint(d.landmarks[0], video, screen)}));
@@ -90,7 +95,7 @@ export class Gestures {
       if(!palms.length) this.waitForRelease=false;
       if(this.waitForRelease) return;
       for(const h of updated){
-        h.openT=h.pose?.open?h.openT+dt*1000:0;
+        h.openT=h.pose?.open && this.on('C1')?h.openT+dt*1000:0;
         if(h.openT>=CFG.WAKE_HOLD_MS){
           h.openT=0;
           this.callbacks.change('desk',mapPoint(h.lm![9],video,screen));
@@ -103,15 +108,15 @@ export class Gestures {
     const lead=updated.find(h=>h===this.owner) ?? updated[0];
     if(lead?.pose){
       // F2 "blokada": zakrycie kamery otwartą dłonią przez 1 s.
-      if(this.callbacks.lock && this.lockGate.step(isCameraCover(lead.pose.open,lead.pose.size,video.height),dt*1000)){
+      if(this.callbacks.lock && this.lockGate.step(this.on('F2') && isCameraCover(lead.pose.open,lead.pose.size,video.height),dt*1000)){
         this.callbacks.lock?.();
         return;
       }
       // F1 "kawa": pięść, a potem dłoń złożona jak przy kubku przez 1 s.
-      if(this.callbacks.coffee && this.kawa.step(lead.pose.fist,isCupPose(lead.pose,lead.pose.ext),now,dt*1000)){
+      if(this.callbacks.coffee && this.kawa.step(lead.pose.fist,this.on('F1') && isCupPose(lead.pose,lead.pose.ext),now,dt*1000)){
         this.callbacks.coffee?.();
       }
-      const fired=this.fist.step(lead.pose.fist,lead.pose.ext,now,dt*1000);
+      const fired=this.fist.step(this.on('C5') && lead.pose.fist,lead.pose.ext,now,dt*1000);
       lead.fistT=this.fist.progress*CFG.FIST_HOLD_MS;
       if(fired) return this.callbacks.change('asleep');
       // Kciuk w górę / w dół (C3, C4): trzymane 0,5 s, raz na pozę.

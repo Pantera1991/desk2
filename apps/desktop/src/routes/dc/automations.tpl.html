@@ -36,7 +36,7 @@
               </div>
               <div class="when">
                 <span class="clip">{{job.schedule}}</span>
-                <code class="clip">{{job.triggerInfo}}</code>
+                <code class="clip" title="{{job.triggerInfo}}">{{job.triggerInfo}}</code>
               </div>
               <div class="row job-agent">
                 <desk-avatar id="{{job.agent}}" size="xs" state="{{job.avatarState}}" live="{{job.live}}"></desk-avatar>
@@ -68,6 +68,13 @@
                   <button class="btn-ghost btn-sm" disabled="{{job.busy}}" aria-expanded="{{job.open}}" onClick="{{job.toggleMemory}}">{{job.memoryLabel}}</button>
                 </div></div>
                 <p class="muted">{{job.prompt}}</p>
+                <sc-if value="{{job.webhook}}">
+                  <div class="row wrap">
+                    <sc-if value="{{job.webhookUrl}}"><span class="muted">Adres</span><code class="mono">{{job.webhookUrl}}</code></sc-if>
+                    <sc-if value="{{job.webhookOffline}}"><span class="muted">Webhook nie nasłuchuje.</span></sc-if>
+                    <button class="btn-ghost btn-sm" onClick="{{job.copyWebhook}}" title="Kopiuje adres i poufny token. Nie udostępniaj polecenia.">Kopiuj curl z tokenem webhooka</button>
+                  </div>
+                </sc-if>
                 <sc-if value="{{job.historyError}}"><p role="alert" class="t-rose">{{job.historyError}}</p><button class="btn-ghost btn-sm" onClick="{{retry}}">Spróbuj ponownie</button></sc-if>
           <sc-if value="{{job.open}}" hint-placeholder-val="{{false}}">
             <div class="doc stack view-fade">
@@ -245,12 +252,12 @@
 
 <sc-if value="{{deleting}}">
   <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
-    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Usunąć bota?" onClick="{{stop}}">
-      <h2 class="heading">Usunąć bota?</h2>
+    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="{{removeTitle}}" onClick="{{stop}}">
+      <h2 class="heading">{{removeTitle}}</h2>
       <p class="ui-strong">{{deleting.name}}</p>
-      <p>Usuniesz też jego historię uruchomień i MEMORY.md. Tej operacji nie można cofnąć.</p>
+      <p>{{removeText}}</p>
       <sc-if value="{{hasError}}"><p role="alert" class="t-rose">{{error}}</p></sc-if>
-      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">Usuń bota</button></div>
+      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">{{removeLabel}}</button></div>
     </div>
   </div>
 </sc-if>
@@ -263,19 +270,20 @@
         <button class="icon-btn" autoFocus="{{true}}" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
       </div>
       <span class="mono muted">{{log.time}} · {{log.trigger}} · {{log.duration}}</span>
+      <sc-if value="{{log.head}}"><p class="mono caption muted result">{{log.head}}</p></sc-if>
       <p class="body result">{{log.result}}</p>
     </div>
   </div>
 </sc-if>
 
 <sc-if value="{{dialog}}" hint-placeholder-val="{{false}}">
-  <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
+  <div class="scrim" onClick="{{leaveDialog}}" onKeyDown="{{dialogKey}}">
     <div class="dialog glass auto-studio-modal" role="dialog" aria-modal="true" aria-label="{{title}}" onClick="{{stop}}">
       <header class="auto-studio-head between">
         <h2 class="auto-studio-title">{{title}}</h2>
         <div class="row" style="gap:8px">
           <button type="button" class="btn-ghost btn-sm" onClick="{{toggleTemplatePick}}">✦ Szablony</button>
-          <button type="button" class="icon-btn" onClick="{{closeDialog}}" aria-label="Zamknij okno">✕</button>
+          <button type="button" class="icon-btn" onClick="{{leaveDialog}}" aria-label="Zamknij okno">✕</button>
         </div>
       </header>
 
@@ -424,6 +432,16 @@
         <p class="t-rose auto-studio-err" role="alert">{{error}}</p>
       </sc-if>
 
+      <sc-if value="{{asking}}" hint-placeholder-val="{{false}}">
+        <footer class="auto-studio-foot between" role="alert">
+          <span>Zamknąć bez zapisywania? Wpisane zmiany przepadną.</span>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn-ghost" onClick="{{closeDialog}}">Odrzuć zmiany</button>
+            <button type="button" class="btn-primary" autoFocus="{{true}}" onClick="{{keepEditing}}">Wróć do edycji</button>
+          </div>
+        </footer>
+      </sc-if>
+      <sc-if value="{{notAsking}}" hint-placeholder-val="{{true}}">
       <footer class="auto-studio-foot between">
         <span class="caption muted">✦ Po zapisaniu działa automatycznie w tle, dopóki nie wstrzymasz.</span>
         <div class="row" style="gap:8px">
@@ -431,6 +449,7 @@
           <button type="button" class="btn-primary nb-create-btn" disabled="{{saving}}" onClick="{{saveJob}}">{{saveBtnLabel}} <span class="kbd">⌘↵</span></button>
         </div>
       </footer>
+      </sc-if>
     </div>
   </div>
 </sc-if>

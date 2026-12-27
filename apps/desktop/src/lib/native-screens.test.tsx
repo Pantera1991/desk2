@@ -23,7 +23,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/state/prefs", () => ({
   useT: () => (key: MessageKey, vars?: Record<string, string | number>) => translate(state.lang, key, vars),
   usePrefs: () => ({ lang: state.lang, windowTheme: "dark", rail: "left", nativeLights: false }),
-  getPrefs: () => ({}), setPrefs: vi.fn(),
+  getPrefs: () => ({ gesturesOff: [] }), setPrefs: vi.fn(),
 }));
 beforeEach(() => vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, matchMedia: () => ({ matches: true }) }));
 afterEach(() => vi.unstubAllGlobals());

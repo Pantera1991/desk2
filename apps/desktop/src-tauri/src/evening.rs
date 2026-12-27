@@ -464,6 +464,17 @@ pub fn evening_moved(app: AppHandle, desk: State<lock::Lock>, slug: String, new:
     Ok(())
 }
 
+/// These conversations are gone for good: the page of the morning does not lead to them.
+pub fn forget<R: Runtime>(app: &AppHandle<R>, gone: impl Fn(&str) -> bool) {
+    let Some(evening) = app.try_state::<Evening>() else { return };
+    let kept = evening.morning().clone();
+    if let Some(mut m) = kept.filter(|m| m.results.iter().any(|e| gone(&e.chat))) {
+        m.results.retain(|e| !gone(&e.chat));
+        evening.keep(Some(m));
+        changed(app);
+    }
+}
+
 fn moved<R: Runtime>(app: &AppHandle<R>, slug: &str, new: &str, from: String, to: String) {
     let who = owner_events::about(app, &[new, slug]);
     inbox::works(app, slug);
