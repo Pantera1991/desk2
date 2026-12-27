@@ -347,6 +347,8 @@ export class ChatStore {
   private n = 0;
   /** Chats whose old process is still being closed. */
   private closing = new Map<string, Promise<void>>();
+  /** In-flight `backend.close` promises indexed by agent sessionId, so another thread resuming it waits too. */
+  private closingSession = new Map<string, Promise<void>>();
   /** Monotonic per-thread generation, bumped on create/configure/close to fence late async completions. */
   private gen = new Map<string, number>();
   private nextGen = 0;
@@ -394,16 +396,34 @@ export class ChatStore {
   }
 
   /** Ends the agent of a chat. The next message waits for that (`dispatchTurn`). */
-  private closeProcess(id: string): Promise<void> {
+  private closeProcess(id: string, sessionId?: string | null): Promise<void> {
     this.enqueue(id, { type: "closed" });
-    const closing: Promise<void> = this.backend
-      .close(id)
+    const sid = sessionId ?? this.threads.get(id)?.chat.sessionId ?? null;
+    const prev = this.closing.get(id);
+    const run = prev ? prev.then(() => this.backend.close(id)) : this.backend.close(id);
+    const closing: Promise<void> = run
       .catch(() => {})
       .then(() => {
         if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
       });
     this.closing.set(id, closing);
+    if (sid) this.closingSession.set(sid, closing);
     return closing;
+  }
+
+  /** Waits until any pending backend close for this chat (or its resumed session) finishes. */
+  async waitForClose(id: string): Promise<void> {
+    const sid = this.threads.get(id)?.chat.sessionId;
+    await Promise.all([this.closing.get(id), sid ? this.closingSession.get(sid) : undefined]);
+  }
+
+  /** Releases the backend process of a chat while keeping its thread and turns in memory. */
+  async release(id: string): Promise<void> {
+    this.flush();
+    if (!this.get(id)) return;
+    await this.stop(id, true);
+    await this.waitForClose(id);
   }
 
   /** What the agent was to be told belongs to the conversation that was here. */
@@ -938,11 +958,12 @@ export class ChatStore {
   private async takeAlong(id: string, g: number): Promise<void> {
     const from = this.moves.get(id)!;
     const { meta, chat } = this.threads.get(id)!;
-    const taken = !!chat.sessionId && !!await this.backend.carry?.(meta.cwd, from, meta.account, chat.sessionId).catch(() => false);
+    const to = meta.account;
+    const taken = !!chat.sessionId && !!await this.backend.carry?.(meta.cwd, from, to, chat.sessionId).catch(() => false);
     const t = this.threads.get(id);
     if (!t || !this.isCurrent(id, g)) return;
     this.moves.delete(id);
-    if (taken) return void this.owners.set(id, ownerOf(t.meta));
+    if (taken) return void this.owners.set(id, ownerOf({ ...t.meta, account: to }));
     this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null } });
     this.publish();
     this.handOver(id);
@@ -1200,7 +1221,21 @@ export class ChatStore {
     if (!(Object.keys(p) as (keyof ChatChange)[]).some((k) => t.meta[k] !== p[k])) return true;
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
-      void this.closeProcess(id);
+      void this.closeProcess(id, t.chat.sessionId);
+    } else if (this.starting.has(id)) {
+      const prevGen = this.gen.get(id) ?? 0;
+      const sid = t.chat.sessionId;
+      this.gen.set(id, ++this.nextGen);
+      const prev = this.lateCloseResolve.get(id);
+      if (prev) prev.resolve();
+      const closing: Promise<void> = new Promise<void>((resolve) => {
+        this.lateCloseResolve.set(id, { gen: prevGen, resolve });
+      }).then(() => {
+        if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
+      });
+      this.closing.set(id, closing);
+      if (sid) this.closingSession.set(sid, closing);
     }
     const meta = { ...t.meta, ...p, started: false };
     const prevM = threadModel(t.meta);
@@ -1622,19 +1657,42 @@ export class ChatStore {
         }
         m = threadModel(cur.meta);
       }
-      if (!cur.meta.started && this.moves.has(id)) {
-        await this.takeAlong(id, g);
-        if (!this.isCurrent(id, g)) return;
-        if (mySend.interrupted) { finishInterrupted(); return; }
-        cur = this.threads.get(id)!;
-      }
-      if (!cur.meta.started && this.unknown.has(id)) {
-        await this.findSession(id, g);
-        if (!this.isCurrent(id, g)) return;
-        if (mySend.interrupted) { finishInterrupted(); return; }
-        cur = this.threads.get(id)!;
+      while (!cur.meta.started && (this.later.has(id) || this.moves.has(id) || this.unknown.has(id))) {
+        if (this.later.has(id)) {
+          this.settle(id, true);
+          cur = this.threads.get(id)!;
+          m = threadModel(cur.meta);
+          continue;
+        }
+        if (this.moves.has(id)) {
+          await this.takeAlong(id, g);
+          if (!this.isCurrent(id, g)) return;
+          if (mySend.interrupted) { finishInterrupted(); return; }
+          cur = this.threads.get(id)!;
+          continue;
+        }
+        if (this.unknown.has(id)) {
+          await this.findSession(id, g);
+          if (!this.isCurrent(id, g)) return;
+          if (mySend.interrupted) { finishInterrupted(); return; }
+          cur = this.threads.get(id)!;
+        }
       }
       if (!cur.meta.started) {
+        const resumeSid = cur.chat.sessionId;
+        if (this.closing.has(id) || (resumeSid && this.closingSession.has(resumeSid))) {
+          await Promise.all([this.closing.get(id), resumeSid ? this.closingSession.get(resumeSid) : undefined]);
+          if (!this.isCurrent(id, g)) {
+            if (requireDelivery) throw new Error("review_chat_unavailable");
+            return;
+          }
+          if (mySend.interrupted) {
+            finishInterrupted();
+            if (requireDelivery) throw new Error("review_chat_unavailable");
+            return;
+          }
+          cur = this.threads.get(id)!;
+        }
         this.starting.add(id);
         let fileBase;
         try {
@@ -1964,7 +2022,9 @@ export class ChatStore {
       this.injectedBotContext.delete(id);
     }
     const prevGen = this.gen.get(id) ?? 0;
-    const started = this.threads.get(id)!.meta.started;
+    const prevThread = this.threads.get(id)!;
+    const started = prevThread.meta.started;
+    const sid = prevThread.chat.sessionId;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {
       this.gen.set(id, ++this.nextGen);
       if (keep) this.patch(id, { started: false, mcpChanging: false });
@@ -1994,7 +2054,7 @@ export class ChatStore {
     }
     this.publish();
     if (started) {
-      await this.closeProcess(id);
+      await this.closeProcess(id, sid);
     } else if (wasStarting) {
       // Do not block close() on a pending start: send() closes the late process
       // once start resolves, and any new thread reusing this id waits for it.
@@ -2004,8 +2064,10 @@ export class ChatStore {
         this.lateCloseResolve.set(id, { gen: prevGen, resolve });
       }).then(() => {
         if (this.closing.get(id) === closing) this.closing.delete(id);
+        if (sid && this.closingSession.get(sid) === closing) this.closingSession.delete(sid);
       });
       this.closing.set(id, closing);
+      if (sid) this.closingSession.set(sid, closing);
     }
   }
 }

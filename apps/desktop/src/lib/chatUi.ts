@@ -117,6 +117,17 @@ export class TileViewChoices {
     this.set(id, view);
   }
 
+  /** Moves an explicit tile view choice when a session changes slug (e.g. account switch). */
+  move(from: string, to: string): void {
+    if (from === to) return;
+    const view = this.views.get(from);
+    if (!view) return;
+    this.views.delete(from);
+    this.views.set(to, view);
+    if (this.workflows.delete(from)) this.workflows.add(to);
+    this.save();
+  }
+
   retain(ids: string[]): void {
     const live = new Set(ids);
     for (const id of this.coming) {

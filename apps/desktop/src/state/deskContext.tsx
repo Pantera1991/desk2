@@ -6,7 +6,7 @@ import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
 import { CLOUD_RUNS_KEY, isCloudSlug, stillActive } from "@/lib/cloud";
-import { forgetTileChat, moveTileChat } from "@/lib/keptChats";
+import { forgetTileChat, moveTileChat, releaseTileChat, tileChatSessionId } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
 import { themeById } from "@/lib/themes";
@@ -616,20 +616,39 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     const watched = activeRef.current === session.slug;
     try {
       const available = await api.accountsList();
-      const resume = session.view === "chat" ? session.sessionId ?? undefined : states.find((s) => s.slug === session.slug)?.sessionId || session.sessionId || undefined;
+      const layoutNow = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
+      const inChatView = sessionTileViews.peek(session.slug, session.agent, layoutNow ?? {}) === "chat";
+      const termResume = states.find((s) => s.slug === session.slug)?.sessionId || session.sessionId || undefined;
+      const resume = inChatView ? tileChatSessionId(session.slug) : termResume;
+      let terminalResume: string | undefined;
       const slug = await switchClaudeAccount(session, account, available, true, resume, {
         list: () => api.listSessions(),
+        takenInstances: () => [
+          ...(qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept ?? [])
+            .filter((s) => s.path === session.path && s.agent === "claude")
+            .map((s) => s.instance),
+          ...(inFlightInstancesRef.current.get(`${session.path}\0claude`) ?? []),
+        ],
         kill: async (old) => {
           if (lockedRef.current) throw new Error("Desk jest zablokowany");
+          // Release any live headless chat process for this tile before closing and reopening on the new account.
+          await releaseTileChat(old);
           await api.killSession(old);
         },
         prepare: api.prepareAccountSwitch,
         // Never consult saved hook state for the destination account:
         // a missing prepared id means an ordinary new Claude session.
-        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view, undefined, undefined, undefined, next.account === account ? task : undefined),
+        // When the tile is in chat view, never pass the chat's session id to the backing terminal:
+        // otherwise `app.terminals()` claims that id and `chat_start` fails with "Ta rozmowa jest już otwarta.".
+        open: (next, id) => {
+          const openResume = inChatView ? undefined : id;
+          if (next.account === account) terminalResume = openResume;
+          return api.openSession(next.path, next.agent, next.instance, undefined, openResume, false, next.account, session.view, undefined, undefined, undefined, next.account === account ? task : undefined);
+        },
         save: (previous, next) => {
+          sessionTileViews.move(previous.slug, next.slug);
           // At once: the tile under the new slug may draw its chat any moment.
-          moveTileChat(previous.slug, next.slug, next.account!);
+          moveTileChat(previous.slug, next.slug, next.account!, terminalResume ? { terminalResume } : undefined);
           return persistLayout((layout) => switchedTileLayout(layout, previous, next, chosen));
         },
       });

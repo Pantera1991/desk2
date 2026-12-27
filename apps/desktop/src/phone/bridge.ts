@@ -548,13 +548,19 @@ export class PhoneBridge {
     return id;
   }
 
-  /** Where the account of a conversation is: a session has its own, any other conversation keeps it with its settings. */
+  /** Where the account of a conversation is: a terminal Claude session restarts on the account, chat threads switch in place. */
   private async accountOf(slug: string): Promise<{ session: SessionInfo; thread?: undefined } | { session?: undefined; thread: Thread } | null> {
     if (slug === "team:" || slug.startsWith("dot:")) return null;
     if (!slug.includes(":")) {
       const { sessions, hiddenSessions } = this.p.desk();
       const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
-      return session?.agent === "claude" ? { session } : null;
+      if (!session) return null;
+      const tileId = this.tile(slug);
+      const thread = tileId ? this.p.store.get(tileId) : undefined;
+      if (thread && !thread.meta.mirror) {
+        return !thread.meta.autoModel && threadAgent(thread) === "claude" ? { thread } : null;
+      }
+      return session.agent === "claude" ? { session } : null;
     }
     const id = await this.thread(slug);
     const thread = id ? this.p.store.get(id) : undefined;
@@ -589,6 +595,8 @@ export class PhoneBridge {
     }
     const { id } = at.thread.meta;
     if (!await store.configure(id, { account })) throw new Error(tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    // Release the old process before returning so the next message never collides with it.
+    await store.waitForClose(id);
     return { slug, waits: store.waits(id) };
   }
 
