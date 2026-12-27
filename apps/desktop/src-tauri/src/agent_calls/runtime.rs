@@ -330,6 +330,10 @@ pub fn finish(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
     let _ = app.emit("call://remote-handled", id);
     Ok(())
 }
+pub(crate) fn uses_codex(app: &AppHandle, id: &str) -> bool {
+    app.state::<Calls>().active.lock().unwrap().get(id).is_some_and(|a| a.target.agent == Agent::Codex)
+}
+
 pub fn is_call(app: &AppHandle, id: &str) -> bool {
     app.state::<Calls>()
         .store

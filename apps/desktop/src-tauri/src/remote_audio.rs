@@ -296,7 +296,16 @@ async fn read_binary_frame<R: AsyncRead + Unpin>(recv: &mut R) -> Result<Option<
     Ok(Some(buf))
 }
 
-fn send_event(tx: &mpsc::Sender<OutFrame>, value: serde_json::Value) {
+pub(crate) fn redact_event(value: &mut serde_json::Value) {
+    for key in ["text", "message"] {
+        if let Some(serde_json::Value::String(text)) = value.get_mut(key) {
+            *text = crate::remote_audio_codex::scrub_known_secrets(text);
+        }
+    }
+}
+
+fn send_event(tx: &mpsc::Sender<OutFrame>, mut value: serde_json::Value) {
+    redact_event(&mut value);
     let payload = value.to_string().into_bytes();
     let _ = tx.try_send(OutFrame { tag: TAG_EVENT, payload });
 }
@@ -355,11 +364,17 @@ pub async fn serve_stream<R, W>(
     let stream_cancelled = Arc::new(AtomicBool::new(false));
     let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut initial_muted = false;
+    let mut resume = crate::remote_audio_codex::LiveResume::default();
     let mut fallback_notice: Option<String> = None;
 
     // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
     // 1. CodexLive -> 2. CodexStt -> 3. PhoneEars -> 4. LocalWhisper.
-    let decision = core.bridge().call_voice_decision();
+    // A cold account probe can block on the Tauri runtime, including after a long call.
+    let probe = core.clone();
+    let Ok(decision) = tokio::task::spawn_blocking(move || probe.bridge().call_voice_decision()).await else {
+        core.release_call_audio_stream(&call_id, stream_id);
+        return;
+    };
     if decision.needs_consent {
         core.bridge().call_voice_notify_consent_needed();
     }
@@ -397,6 +412,7 @@ pub async fn serve_stream<R, W>(
             stream_id,
             stream_cancelled.clone(),
             greeting.as_deref(),
+            &mut resume,
             &mut recv,
             &mut send,
         )
@@ -422,8 +438,11 @@ pub async fn serve_stream<R, W>(
                     kind,
                     crate::remote_audio_codex::CodexFailureKind::ConnectionFailed
                         | crate::remote_audio_codex::CodexFailureKind::Disconnected
-                ) && core.bridge().call_voice_allows_openai()
-                    && core.bridge().call_audio_codex_stt_ready();
+                ) && {
+                    let probe = core.clone();
+                    tokio::task::spawn_blocking(move || probe.bridge().call_audio_codex_stt_ready())
+                        .await.unwrap_or(false) && core.bridge().call_voice_allows_openai()
+                };
                 #[cfg(feature = "voice")]
                 let next_source = ears::next_call_source_after_failure(
                     ears::CallSource::CodexLive,
@@ -439,8 +458,7 @@ pub async fn serve_stream<R, W>(
                 if greeting_spoken {
                     greeting = None;
                 }
-                let reverb_ready = core.bridge().call_audio_local_ready()
-                    || (using_codex_stt && core.bridge().call_audio_codex_stt_ready());
+                let reverb_ready = using_codex_stt || core.bridge().call_audio_local_ready();
                 let notice = if using_codex_stt {
                     "Rozmowa na żywo ChatGPT niedostępna — przechodzę na rozpoznawanie przez Codexa i głos Reverb."
                         .to_string()
@@ -509,23 +527,19 @@ pub async fn serve_stream<R, W>(
         ears.clone(),
         out_tx.clone(),
     );
+    talk.voice.resume_after(resume.generation.max(1));
     #[cfg(feature = "voice")]
     let sentences = talk.listen();
     let mut stt_cancel = Arc::new(AtomicBool::new(false));
     let mut policy_rx = core.bridge().call_voice_changed_rx();
     let started_at = Instant::now();
 
-    // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
-    if let Some(greet) = opening {
-        let talk = talk.clone();
-        tokio::task::spawn_blocking(move || talk.greet(&greet));
-    }
-
     let mut limiter = RateLimiter::new();
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
     let mut muted = initial_muted;
     let mut last_rx = Instant::now();
-    let mut rx_buf: Vec<u8> = initial_rx_buf;
+    let mut rx_buf = Vec::with_capacity(2048);
+    let mut recv = initial_rx_buf.as_slice().chain(recv);
     let mut tmp = [0u8; 2048];
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     #[cfg(feature = "voice")]
@@ -535,6 +549,42 @@ pub async fn serve_stream<R, W>(
     // The sentence now being said began while Desk talked, and was so much like Desk.
     #[cfg(feature = "voice")]
     let mut over_desk: Option<f32> = None;
+
+    #[cfg(feature = "voice")]
+    let mut recovered = Vec::new();
+    #[cfg(feature = "voice")]
+    if !resume.speech.is_empty() {
+        // Feed already validated samples straight to VAD without charging the phone twice.
+        let mut blocks = resume.speech.make_contiguous().chunks_exact(crate::voice::vad::N);
+        for block in &mut blocks {
+            if let (_, Some(audio)) = vad.push(block.try_into().unwrap()) {
+                talk.voice.recognizing();
+                recovered.push(audio);
+            }
+        }
+        pcm_accum.extend_from_slice(blocks.remainder());
+        talk.voice.hear(vad.hearing());
+        resume.speech.clear();
+    }
+
+    // Speak the fallback notice / incoming call greeting via Reverb-TTS right away if present.
+    if let Some(pending) = resume.pending {
+        talk.resume(pending, opening);
+    } else if let Some(greet) = opening {
+        let talk = talk.clone();
+        tokio::task::spawn_blocking(move || talk.greet(&greet));
+    }
+
+    // Register the existing turn before the first recovered addition can reach the agent.
+    #[cfg(feature = "voice")]
+    for audio in recovered {
+        if sentences.try_send(talk::Sentence {
+            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None,
+        }).is_err() {
+            talk.voice.recognized();
+            talk.cannot_hear();
+        }
+    }
 
     'outer: loop {
         if started_at.elapsed() >= MAX_STREAM_DURATION
@@ -560,11 +610,10 @@ pub async fn serve_stream<R, W>(
                     over_desk = None;
                     talk.voice.hear(false);
                 }
-                if !core.bridge().call_voice_allows_openai() {
-                    external_stt_disabled.store(true, Ordering::Release);
-                    #[cfg(feature = "voice")]
-                    ears.hand_over_from_codex();
-                }
+                // Never re-enable a previous stream on a coalesced revoke/allow.
+                external_stt_disabled.store(true, Ordering::Release);
+                #[cfg(feature = "voice")]
+                ears.hand_over_from_codex();
             }
             maybe_out = out_rx.recv() => {
                 let Some(frame) = maybe_out else { break };
@@ -703,6 +752,7 @@ pub async fn serve_stream<R, W>(
                                         })
                                         .is_err()
                                     {
+                                        ears.discard(heard);
                                         talk.voice.recognized();
                                         talk.cannot_hear();
                                     }
@@ -853,6 +903,12 @@ mod tests {
         }
         fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
             Ok(crate::remote::CallProgress::default())
+        }
+        fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+            // AppBridge runs a synchronous probe on a cache miss.
+            tauri::async_runtime::block_on(async {
+                crate::remote_audio_codex::decide_call_voice("local", "", &Default::default())
+            })
         }
         fn call_audio_ready(&self) -> Option<&'static str> {
             self.reverb_ready.load(Ordering::Acquire).then_some("reverb")

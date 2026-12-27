@@ -190,7 +190,9 @@ impl Ears {
         let mut state = self.state.lock().unwrap();
         state.whole += N;
         match (state.open, sentence) {
-            (None, Some(length)) if length < JUST_BEGUN && listener(state.codex, state.phone) == Listener::Phone => {
+            (None, Some(length)) if length < JUST_BEGUN
+                && state.asked.len() < super::talk::WAITING_SENTENCES + 2
+                && listener(state.codex, state.phone) == Listener::Phone => {
                 state.last_id += 1;
                 let id = state.last_id;
                 state.open = Some(id);
@@ -221,7 +223,7 @@ impl Ears {
         let mut state = self.state.lock().unwrap();
         let answer = match payload[0] {
             READY => {
-                state.phone = true;
+                state.phone = state.misses < MAX_MISSES;
                 return;
             }
             OFF => {
@@ -252,6 +254,13 @@ impl Ears {
         }
     }
 
+    /// A cancelled or rejected recognition job will never call wait().
+    pub fn discard(&self, heard: Option<u32>) {
+        if let Some(id) = heard {
+            self.state.lock().unwrap().asked.remove(&id);
+        }
+    }
+
     fn wait(&self, id: u32) -> Option<String> {
         let state = self.state.lock().unwrap();
         let (mut state, _) = self
@@ -266,7 +275,7 @@ impl Ears {
             // A cough, or words too quiet for the phone. That is no fault of its recognition.
             Some(Answer::Nothing) => None,
             Some(Answer::Failed) | None => {
-                state.misses += 1;
+                state.misses = state.misses.saturating_add(1);
                 state.phone &= state.misses < MAX_MISSES;
                 None
             }
@@ -360,6 +369,35 @@ mod tests {
         ears.told(&told(WORDS, 1, " raz dwa trzy "));
         ears.told(&told(WORDS, 1, "raz dwa trzy cztery"));
         assert_eq!(ears.words(id, || panic!("the computer must not listen too")), Ok("raz dwa trzy".into()));
+    }
+
+    #[test]
+    fn dropped_recognition_jobs_cannot_grow_the_answer_map() {
+        let (ears, _rx) = ears(false);
+        ears.told(&told(READY, 0, ""));
+        for _ in 0..1000 {
+            if let Some(id) = sentence(&ears) {
+                ears.told(&told(WORDS, id, "test"));
+            }
+        }
+        // One in recognition, eight queued and at most one currently being captured.
+        assert!(ears.state.lock().unwrap().asked.len() <= 10);
+    }
+
+    #[test]
+    fn repeated_ready_cannot_restart_a_failed_recognizer_or_overflow_misses() {
+        let (ears, _rx) = ears(false);
+        for _ in 0..300 {
+            ears.told(&told(READY, 0, ""));
+            let id = sentence(&ears);
+            if let Some(id) = id {
+                ears.told(&told(FAILED, id, ""));
+            }
+            assert_eq!(ears.words(id, WHISPER), Ok("F23".into()));
+        }
+        let state = ears.state.lock().unwrap();
+        assert_eq!(state.last_id, u32::from(MAX_MISSES));
+        assert!(state.asked.is_empty());
     }
 
     #[test]

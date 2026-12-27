@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Sentences that may wait to be recognized. There are more only when recognition stands still.
-const WAITING_SENTENCES: usize = 8;
+pub(super) const WAITING_SENTENCES: usize = 8;
 
 /// Something said, before it is known what.
 pub(super) struct Sentence {
@@ -33,6 +33,7 @@ const TEXTS_READ: usize = 3;
 
 pub(super) struct Talk {
     core: Arc<Core>,
+    policy: Option<tokio::sync::watch::Receiver<u64>>,
     peer: String,
     call_id: String,
     epoch: u64,
@@ -129,6 +130,7 @@ impl Talk {
     ) -> Arc<Self> {
         let voice = Voice::new(out.clone());
         Arc::new(Self {
+            policy: core.bridge().call_voice_changed_rx(),
             core,
             peer,
             call_id,
@@ -162,7 +164,11 @@ impl Talk {
         let talk = self.clone();
         std::thread::spawn(move || {
             while let Ok(sentence) = rx.recv() {
+                #[cfg(feature = "voice")]
+                let heard = sentence.heard;
                 talk.hear(sentence);
+                #[cfg(feature = "voice")]
+                talk.ears.discard(heard);
                 talk.voice.recognized();
             }
         });
@@ -211,6 +217,7 @@ impl Talk {
             self.allowed()
                 && !stt_cancel.load(Ordering::Acquire)
                 && !self.external_stt_disabled.load(Ordering::Acquire)
+                && self.policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true))
                 && self.core.bridge().call_voice_allows_openai()
         };
         let mut other_script: Option<String> = None;
@@ -332,10 +339,10 @@ impl Talk {
         match told {
             Told::Ask(ask) => {
                 let talk = self.clone();
-                std::thread::spawn(move || talk.run(ask));
+                std::thread::spawn(move || talk.run(ask, None));
             }
             Told::Add => {
-                let added = self.core.bridge().call_add(&self.call_id, text);
+                let added = self.core.call_add(&self.call_id, text);
                 self.told(|turn| match added {
                     Ok(Added::Taken) => turn.join(text),
                     Ok(Added::Restart) => turn.again.push(text.into()),
@@ -363,10 +370,32 @@ impl Talk {
         self.changed.notify_all();
     }
 
+    /// The live connection closed while the agent was answering. Register the turn
+    /// before listening for additions and let Reverb read the existing result.
+    pub fn resume(self: &Arc<Self>, pending: crate::remote_audio_codex::PendingHandoff, opening: Option<String>) {
+        let ask = pending.request();
+        self.work.lock().unwrap().turn = Some(Turn { ask: ask.clone(), ..Turn::default() });
+        let talk = self.clone();
+        std::thread::spawn(move || {
+            if let Some(greeting) = opening { talk.greet(&greeting); }
+            talk.run(ask, Some(pending));
+        });
+    }
+
     /// Runs one request to its answer, with everything that is added to it on the way.
-    fn run(&self, mut ask: String) {
+    fn run(&self, mut ask: String, mut pending: Option<crate::remote_audio_codex::PendingHandoff>) {
         let (reply, reading) = loop {
-            let (reply, reading) = self.ask(&ask);
+            let (reply, reading) = if let Some(existing) = pending.take() {
+                let (reply, mut words, restart) = existing.wait();
+                if let Some(turn) = self.work.lock().unwrap().turn.as_mut().filter(|t| !t.stopped) {
+                    let queue = if restart { &mut turn.again } else { &mut turn.later };
+                    words.append(queue);
+                    *queue = words;
+                }
+                (reply, Reading::default())
+            } else {
+                self.ask(&ask)
+            };
             let allowed = self.allowed();
             let mut work = self.changed.wait_while(self.work.lock().unwrap(), |work| work.turn.as_ref().is_some_and(|turn| turn.telling)).unwrap();
             let Some(turn) = work.turn.as_mut().filter(|_| allowed) else {
@@ -424,7 +453,7 @@ impl Talk {
             let follower = scope.spawn(|| self.follow(&ended));
             let mut words = words;
             let reply = loop {
-                match self.core.bridge().call_say(&self.call_id, words) {
+                match self.core.call_say(&self.call_id, words) {
                     Err(why) if (why == "timeout" || why == "collecting") && self.allowed() => {
                         words = "";
                         if why == "collecting" {

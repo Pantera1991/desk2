@@ -11,7 +11,7 @@
 //! - `codex app-server` runs in an empty temporary directory with `sandbox: "read-only"` and
 //!   `approvalPolicy: "never"`, and every Codex approval `ServerRequest` is unconditionally denied.
 //! - Work/project/bot/session questions (`handoff_request` / `delegation.created`) are routed to
-//!   Desk's configured call agent via `core.bridge().call_say`, while any internal Codex backing
+//!   Desk's configured call agent via `core.call_say`, while any internal Codex backing
 //!   turn is immediately interrupted with `turn/interrupt`.
 
 use crate::remote::{Core, now};
@@ -129,12 +129,25 @@ pub fn codex_config_endpoint_allowed(codex_home: &Path, env_vars: &[(String, Str
         }
     }
     let config_path = codex_home.join("config.toml");
-    let Ok(raw) = std::fs::read_to_string(&config_path) else {
-        return true;
+    let raw = match std::fs::read_to_string(&config_path) {
+        Ok(raw) => raw,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
     };
-    let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
-        return true;
+    let Ok(mut doc) = toml::from_str::<toml::Value>(&raw) else {
+        return false;
     };
+    // A selected profile overrides the root settings used by app-server.
+    if let Some(name) = doc.get("profile").and_then(toml::Value::as_str) {
+        let Some(profile) = doc.get("profiles").and_then(|p| p.get(name)).and_then(toml::Value::as_table) else {
+            return false;
+        };
+        let overrides = profile.clone();
+        for key in ["model_provider", "chatgpt_base_url", "openai_base_url"] {
+            if let Some(value) = overrides.get(key) {
+                doc.as_table_mut().unwrap().insert(key.into(), value.clone());
+            }
+        }
+    }
     for key in ["chatgpt_base_url", "openai_base_url"] {
         if let Some(val) = doc.get(key) {
             let Some(s) = val.as_str().map(str::trim) else {
@@ -186,9 +199,17 @@ pub fn sanitize_codex_env(env_vars: &[(String, String)]) -> Result<Vec<(String, 
         ) {
             return Err(());
         }
-        if k == "CODEX_HOME" && !v.trim().is_empty() {
+        if k == "CODEX_HOME" {
+            if !clean.is_empty() || v.trim().is_empty() || v.trim() != v {
+                return Err(());
+            }
             clean.push((k.clone(), v.clone()));
         }
+    }
+    // Never let an inherited CODEX_HOME override the directory whose config was checked.
+    if clean.is_empty() {
+        let home = resolve_codex_home_dir(&[]);
+        clean.push(("CODEX_HOME".into(), home.to_str().ok_or(())?.into()));
     }
     Ok(clean)
 }
@@ -267,6 +288,12 @@ pub struct CallVoiceStatus {
     pub reason: String,
     pub needs_consent: bool,
     pub codex_ready: bool,
+}
+
+impl CallVoiceStatus {
+    pub(crate) fn permits_codex_stt(&self) -> bool {
+        matches!(self.effective.as_str(), CALL_VOICE_CODEX | CALL_VOICE_CODEX_STT)
+    }
 }
 
 /// Pure decision function combining user choice (`auto` | `codex` | `local`), remembered OpenAI
@@ -1114,6 +1141,24 @@ pub fn deny_codex_server_request(method: &str) -> Value {
     }
 }
 
+/// State shared by both halves of a call. Audio is kept only until the live
+/// recognizer finishes the sentence, and never across a policy change.
+#[derive(Default)]
+pub struct LiveResume {
+    pub generation: u32,
+    pub pending: Option<PendingHandoff>,
+    pub speech: std::collections::VecDeque<f32>,
+}
+
+impl LiveResume {
+    fn remember(&mut self, frame: &[f32]) {
+        const LIMIT: usize = 14 * SAMPLE_RATE as usize;
+        let old = (self.speech.len() + frame.len()).saturating_sub(LIMIT);
+        self.speech.drain(..old);
+        self.speech.extend(frame);
+    }
+}
+
 /// Outcome of `serve_codex_stream`: either the call ended cleanly or fell back to local voice.
 pub enum CodexOutcome {
     Ended,
@@ -1390,6 +1435,8 @@ impl CodexRpc {
             "-c",
             "mcp_servers={}",
         ])
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("CODEX_API_KEY")
         .current_dir(empty_dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1598,11 +1645,15 @@ async fn drain_rtc(
     rtc: &mut Rtc,
     udp: &UdpSocket,
     events: &mut Vec<Event>,
+    authorized: &(impl Fn() -> bool + Sync),
 ) -> Result<Instant, String> {
     loop {
         match rtc.poll_output().map_err(|e| format!("rtc poll: {e}"))? {
             Output::Timeout(t) => return Ok(t),
             Output::Transmit(tx) => {
+                if !authorized() {
+                    return Ok(Instant::now());
+                }
                 let _ = udp.send_to(&tx.contents, tx.destination).await;
             }
             Output::Event(ev) => events.push(ev),
@@ -1610,8 +1661,94 @@ async fn drain_rtc(
     }
 }
 
-fn send_phone_event(out_tx: &mpsc::Sender<(u8, Vec<u8>)>, value: Value) {
+fn send_phone_event(out_tx: &mpsc::Sender<(u8, Vec<u8>)>, mut value: Value) {
+    crate::remote_audio::redact_event(&mut value);
     let _ = out_tx.try_send((TAG_EVENT, value.to_string().into_bytes()));
+}
+
+/// The stream loop owns the turn. A reply is final only after every addition
+/// already heard has been accounted for, even when interrupt wakes call_say first.
+enum HandoffEvent {
+    Reply(Result<String, String>),
+    Added(crate::remote::Added, String),
+}
+
+#[derive(Default)]
+struct LiveTurn {
+    request: String,
+    adding: bool,
+    waiting: Vec<String>,
+    restart: bool,
+    reply: Option<Result<String, String>>,
+}
+
+/// Ownership of the existing worker moves to the local voice. No second call_say.
+pub struct PendingHandoff {
+    seq: u64,
+    turn: LiveTurn,
+    events: mpsc::UnboundedReceiver<(u64, HandoffEvent)>,
+}
+
+impl PendingHandoff {
+    pub fn request(&self) -> String {
+        self.turn.request.clone()
+    }
+
+    pub fn wait(mut self) -> (Result<String, String>, Vec<String>, bool) {
+        while self.turn.adding || self.turn.reply.is_none() {
+            let Some((seq, event)) = self.events.blocking_recv() else { break };
+            if seq == self.seq { self.turn.receive(event); }
+        }
+        let reply = self.turn.reply.unwrap_or_else(|| Err("cancelled".into()));
+        (reply, self.turn.waiting, self.turn.restart)
+    }
+}
+
+impl LiveTurn {
+    fn add(&mut self, words: &str, core: Arc<Core>, id: String, seq: u64,
+        cancel: Arc<AtomicBool>, tx: mpsc::UnboundedSender<(u64, HandoffEvent)>) {
+        if self.adding || !self.waiting.is_empty() || self.reply.is_some() {
+            self.waiting.push(words.to_owned());
+            return;
+        }
+        self.adding = true;
+        let words = words.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if !cancel.load(Ordering::Acquire) {
+                let how = core.call_add(&id, &words).unwrap_or(crate::remote::Added::Later);
+                let _ = tx.send((seq, HandoffEvent::Added(how, words)));
+            }
+        });
+    }
+
+    fn receive(&mut self, event: HandoffEvent) {
+        use crate::remote::Added;
+        match event {
+            HandoffEvent::Reply(reply) => self.reply = Some(reply),
+            HandoffEvent::Added(how, words) => {
+                self.adding = false;
+                if how == Added::Taken {
+                    self.request.push('\n');
+                    self.request.push_str(&words);
+                } else {
+                    self.restart = how == Added::Restart;
+                    self.waiting.insert(0, words);
+                }
+            }
+        }
+    }
+
+    fn follow_up(&mut self, interrupted: bool) -> Option<String> {
+        if self.waiting.is_empty() { return None; }
+        let words = std::mem::take(&mut self.waiting).join("\n");
+        self.request.push('\n');
+        self.request.push_str(&words);
+        Some(if std::mem::take(&mut self.restart) && interrupted {
+            self.request.clone()
+        } else {
+            crate::remote::added_words(&words)
+        })
+    }
 }
 
 /// Spawns Desk's real call agent (`call_say`) on a blocking thread for a validated human handoff,
@@ -1627,11 +1764,10 @@ fn spawn_handoff_agent(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     handoff_cancel: Arc<AtomicBool>,
-    queued_additions: Arc<std::sync::Mutex<Vec<String>>>,
     handoff_seq: u64,
     request: String,
     out_tx: mpsc::Sender<(u8, Vec<u8>)>,
-    done_tx: mpsc::UnboundedSender<(u64, Result<String, String>)>,
+    done_tx: mpsc::UnboundedSender<(u64, HandoffEvent)>,
 ) {
     tokio::task::spawn_blocking(move || {
         let alive = || {
@@ -1680,24 +1816,12 @@ fn spawn_handoff_agent(
             if !alive() {
                 break Err("cancelled".into());
             }
-            let res = core.bridge().call_say(&call_id, &ask);
+            let res = core.call_say(&call_id, &ask);
             match res {
                 Err(e) if (e == "timeout" || e == "collecting") && alive() => {
                     ask = String::new();
                 }
-                other => {
-                    // If the user added words while the agent worked (and the agent restarted or queued them),
-                    // run one follow-up with the additions before returning the combined reply.
-                    let extra: Vec<String> = {
-                        let mut q = queued_additions.lock().unwrap();
-                        std::mem::take(&mut *q)
-                    };
-                    if !extra.is_empty() && alive() {
-                        ask = crate::remote::added_words(&extra.join("\n"));
-                        continue;
-                    }
-                    break other;
-                }
+                other => break other,
             }
         };
         done.store(true, Ordering::Release);
@@ -1706,8 +1830,40 @@ fn spawn_handoff_agent(
         if !alive() {
             return;
         }
-        let _ = done_tx.send((handoff_seq, reply));
+        let _ = done_tx.send((handoff_seq, HandoffEvent::Reply(reply)));
     });
+}
+
+/// During SDP and ICE the microphone is already running. Never drop a fragment of a
+/// length-prefixed frame. Keep a second of pre-roll and preserve control frames.
+fn buffer_during_setup(buf: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    buf.extend_from_slice(bytes);
+    let mut at = 0;
+    let mut audio = Vec::new();
+    let mut controls = 0;
+    while buf.len() - at >= 4 {
+        let n = u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()) as usize;
+        if !(1..=MAX_INBOUND_FRAME).contains(&n) {
+            return false;
+        }
+        let end = at + 4 + n;
+        if end > buf.len() {
+            break;
+        }
+        match validate_inbound_frame(&buf[at + 4..end]) {
+            Ok((TAG_AUDIO_UP, _)) => audio.push(at..end),
+            Ok(_) => controls += 1,
+            Err(_) => return false,
+        }
+        at = end;
+    }
+    if controls > 50 {
+        return false;
+    }
+    for old in audio.iter().rev().skip(50) {
+        buf.drain(old.clone());
+    }
+    true
 }
 
 /// Serves one full-duplex phone audio stream backed by ChatGPT Realtime via `codex app-server`.
@@ -1725,6 +1881,7 @@ pub async fn serve_codex_stream<R, W>(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     greeting: Option<&str>,
+    resume: &mut LiveResume,
     recv: &mut R,
     send: &mut W,
 ) -> CodexOutcome
@@ -1732,7 +1889,13 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    if !core.bridge().call_voice_allows_openai() {
+    // A watch receiver coalesces rapid changes. Keep an unread subscription so even
+    // revoke followed by allow invalidates this stream and its buffered audio.
+    let mut policy_rx = core.bridge().call_voice_changed_rx();
+    let original_policy = policy_rx.clone();
+    let unchanged = || original_policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true));
+    let allows_live = || unchanged() && core.bridge().call_voice_allows_openai();
+    if !allows_live() {
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
             kind,
@@ -1775,7 +1938,6 @@ where
         };
     }
     let context = core.bridge().call_codex_context(call_id);
-    let mut policy_rx = core.bridge().call_voice_changed_rx();
     let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut tmp = [0u8; 2048];
 
@@ -1793,7 +1955,7 @@ where
     };
 
     // 1. Initialize JSON-RPC session with Codex app-server.
-    if !core.bridge().call_voice_allows_openai() {
+    if !allows_live() {
         rpc.shutdown().await;
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
@@ -1827,9 +1989,7 @@ where
     rpc.send_notification("initialized", json!({}));
 
     // 2. Check ChatGPT plan auth and quota before opening audio.
-    if let Ok(account) = rpc.call("account/read", json!({})).await
-        && !parse_account_is_chatgpt(&account)
-    {
+    if !rpc.call("account/read", json!({})).await.as_ref().is_ok_and(parse_account_is_chatgpt) {
         let kind = CodexFailureKind::NotLoggedIn;
         rpc.shutdown().await;
         return CodexOutcome::Fallback {
@@ -1869,7 +2029,7 @@ where
         Ok(_) => {}
     }
 
-    if !core.bridge().call_voice_allows_openai() {
+    if !allows_live() {
         rpc.shutdown().await;
         let kind = CodexFailureKind::RevokedOrLocal;
         return CodexOutcome::Fallback {
@@ -1964,7 +2124,7 @@ where
     // 6. Wait for `thread/realtime/sdp` answer from Codex, watching consent & phone disconnect.
     let sdp_deadline = Instant::now() + SDP_TIMEOUT;
     let answer_sdp = loop {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             rpc.shutdown().await;
             let kind = CodexFailureKind::RevokedOrLocal;
             return CodexOutcome::Fallback {
@@ -1997,7 +2157,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     rpc.shutdown().await;
                     let kind = CodexFailureKind::RevokedOrLocal;
                     return CodexOutcome::Fallback {
@@ -2017,8 +2177,10 @@ where
                         return CodexOutcome::Ended;
                     }
                     Ok(n) => {
-                        if rx_buf.len() + n <= MAX_INBOUND_FRAME * 4 {
-                            rx_buf.extend_from_slice(&tmp[..n]);
+                        if !buffer_during_setup(&mut rx_buf, &tmp[..n]) {
+                            stream_cancelled.store(true, Ordering::Release);
+                            rpc.shutdown().await;
+                            return CodexOutcome::Ended;
                         }
                     }
                 }
@@ -2113,7 +2275,7 @@ where
     let connect_deadline = Instant::now() + WEBRTC_CONNECT_TIMEOUT;
     let mut rtc_connected = false;
     while !rtc_connected {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             rpc.shutdown().await;
             let kind = CodexFailureKind::RevokedOrLocal;
             return CodexOutcome::Fallback {
@@ -2131,7 +2293,7 @@ where
             rpc.shutdown().await;
             return CodexOutcome::Ended;
         }
-        let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events).await {
+        let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events, &unchanged).await {
             Ok(t) => t,
             Err(_) => {
                 let kind = CodexFailureKind::ConnectionFailed;
@@ -2184,7 +2346,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     rpc.shutdown().await;
                     let kind = CodexFailureKind::RevokedOrLocal;
                     return CodexOutcome::Fallback {
@@ -2204,8 +2366,10 @@ where
                         return CodexOutcome::Ended;
                     }
                     Ok(n) => {
-                        if rx_buf.len() + n <= MAX_INBOUND_FRAME * 4 {
-                            rx_buf.extend_from_slice(&tmp[..n]);
+                        if !buffer_during_setup(&mut rx_buf, &tmp[..n]) {
+                            stream_cancelled.store(true, Ordering::Release);
+                            rpc.shutdown().await;
+                            return CodexOutcome::Ended;
                         }
                     }
                 }
@@ -2315,10 +2479,10 @@ where
     }
 
     let (handoff_done_tx, mut handoff_done_rx) =
-        mpsc::unbounded_channel::<(u64, Result<String, String>)>();
+        mpsc::unbounded_channel::<(u64, HandoffEvent)>();
     let mut handled_handoffs: HashSet<String> = HashSet::new();
     let mut human_gate = HumanTurnGate::default();
-    let mut active_handoff: Option<(u64, Arc<AtomicBool>, Arc<std::sync::Mutex<Vec<String>>>)> = None;
+    let mut active_handoff: Option<(u64, Arc<AtomicBool>, LiveTurn)> = None;
     let mut next_handoff_seq: u64 = 1;
     let mut user_interim = String::new();
     let mut last_user_final = String::new();
@@ -2337,6 +2501,8 @@ where
     let silence_frame = [0.0f32; FRAME_SAMPLES];
 
     let mut muted = false;
+    let mut setup = std::mem::take(&mut rx_buf);
+    let mut input = setup.as_slice().chain(&mut *recv);
     let started_at = Instant::now();
     let mut last_rx = Instant::now();
     let mut keepalive_tick = tokio::time::interval(Duration::from_millis(20));
@@ -2351,14 +2517,19 @@ where
                 cancel.store(true, Ordering::Release);
                 let c = core.clone();
                 let cid = call_id.to_string();
-                tokio::task::spawn_blocking(move || c.bridge().call_cancel_turn(&cid));
+                let events = out_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    if c.bridge().call_stop(&cid).is_err() {
+                        send_phone_event(&events, json!({ "kind": "activity", "text": "Nie udało się zatrzymać zadania." }));
+                    }
+                });
                 send_phone_event(
                     &out_tx,
                     json!({ "kind": "activity", "text": "Zatrzymuję zadanie…" }),
                 );
                 rpc.send_fire_and_forget(
                     "thread/realtime/appendSpeech",
-                    json!({ "threadId": thread_id, "text": "Zatrzymałem zadanie." }),
+                    json!({ "threadId": thread_id, "text": "Zatrzymuję zadanie." }),
                 );
             }
         };
@@ -2369,40 +2540,29 @@ where
             let trimmed = $spoken.trim();
             if !trimmed.is_empty()
                 && !is_stop_command(trimmed)
-                && let Some((_, cancel, queued)) = active_handoff.as_ref()
+                && let Some((seq, cancel, turn)) = active_handoff.as_mut()
                 && !cancel.load(Ordering::Acquire)
             {
-                let c = core.clone();
-                let cid = call_id.to_string();
-                let words = trimmed.to_string();
-                let q = queued.clone();
-                tokio::task::spawn_blocking(move || {
-                    match c.bridge().call_add(&cid, &words) {
-                        Ok(crate::remote::Added::Taken) => {}
-                        Ok(crate::remote::Added::Restart)
-                        | Ok(crate::remote::Added::Later)
-                        | Err(_) => {
-                            q.lock().unwrap().push(words);
-                        }
-                    }
-                });
+                turn.add(trimmed, core.clone(), call_id.into(), *seq, cancel.clone(), handoff_done_tx.clone());
+                // Its transcript already went to this turn. A second handoff for it is a duplicate.
+                human_gate.accept_handoff(trimmed);
             }
         };
     }
 
     macro_rules! dispatch_validated_handoff {
         ($dedup_key:expr, $proposed:expr) => {
-            if let Some(human_task) = human_gate.accept_handoff(&$proposed)
+            if active_handoff.is_none()
+                && !handled_handoffs.contains(&$dedup_key)
+                && let Some(human_task) = human_gate.accept_handoff(&$proposed)
                 && handled_handoffs.insert($dedup_key)
             {
-                if let Some((_, prev_cancel, _)) = active_handoff.take() {
-                    prev_cancel.store(true, Ordering::Release);
-                }
+                resume.speech.clear();
                 let seq = next_handoff_seq;
                 next_handoff_seq = next_handoff_seq.wrapping_add(1);
                 let handoff_cancel = Arc::new(AtomicBool::new(false));
-                let queued_additions = Arc::new(std::sync::Mutex::new(Vec::new()));
-                active_handoff = Some((seq, handoff_cancel.clone(), queued_additions.clone()));
+                let turn = LiveTurn { request: human_task.clone(), ..Default::default() };
+                active_handoff = Some((seq, handoff_cancel.clone(), turn));
                 let summary = summarize_handoff_for_announcement(&human_task);
                 send_phone_event(
                     &out_tx,
@@ -2427,7 +2587,6 @@ where
                     stream_id,
                     stream_cancelled.clone(),
                     handoff_cancel,
-                    queued_additions,
                     seq,
                     human_task,
                     out_tx.clone(),
@@ -2438,7 +2597,7 @@ where
     }
 
     'outer: loop {
-        if !core.bridge().call_voice_allows_openai() {
+        if !allows_live() {
             fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
             break;
         }
@@ -2451,7 +2610,7 @@ where
         }
 
         // Drain str0m outputs & handle incoming WebRTC audio + oai-events.
-        let rtc_timeout = match drain_rtc(&mut rtc, &udp, &mut events).await {
+        let rtc_timeout = match drain_rtc(&mut rtc, &udp, &mut events, &unchanged).await {
             Ok(t) => t,
             Err(_) => {
                 fallback_kind = Some(CodexFailureKind::Disconnected);
@@ -2459,6 +2618,10 @@ where
             }
         };
         for ev in events.drain(..) {
+            if !unchanged() {
+                fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
+                break 'outer;
+            }
             match ev {
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                     fallback_kind = Some(CodexFailureKind::Disconnected);
@@ -2520,6 +2683,7 @@ where
                             }
                             OaiDataEvent::UserTurnDone(transcript) => {
                                 user_interim.clear();
+                                resume.speech.clear();
                                 human_gate.on_user_turn_done(&transcript);
                                 maybe_stop_active_handoff!(&transcript);
                                 if transcript != last_user_final {
@@ -2599,7 +2763,7 @@ where
         tokio::select! {
             biased;
             _ = wait_policy_changed(&mut policy_rx) => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                     break;
                 }
@@ -2618,15 +2782,19 @@ where
                 }
             }
             maybe_handoff = handoff_done_rx.recv() => {
-                if let Some((seq, reply)) = maybe_handoff {
-                    let is_active = active_handoff
-                        .as_ref()
-                        .is_some_and(|(cur_seq, cancel, _)| *cur_seq == seq && !cancel.load(Ordering::Acquire));
-                    if !is_active {
+                if let Some((seq, event)) = maybe_handoff {
+                    let Some((current, cancel, turn)) = active_handoff.as_mut() else { continue };
+                    if seq != *current || cancel.load(Ordering::Acquire) { continue; }
+                    turn.receive(event);
+                    if turn.adding { continue; }
+                    let Some(reply) = turn.reply.take() else { continue };
+                    if let Some(ask) = turn.follow_up(reply.is_err()) {
+                        spawn_handoff_agent(core.clone(), peer.into(), call_id.into(), epoch, stream_id,
+                            stream_cancelled.clone(), cancel.clone(), seq, ask, out_tx.clone(), handoff_done_tx.clone());
                         continue;
                     }
                     active_handoff = None;
-                    if !core.bridge().call_voice_allows_openai() {
+                    if !allows_live() {
                         fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                         break;
                     }
@@ -2688,6 +2856,7 @@ where
                     }
                     Some(CodexNotif::TranscriptDone { role, text }) => {
                         if role == "user" {
+                            resume.speech.clear();
                             human_gate.on_user_turn_done(&text);
                             maybe_stop_active_handoff!(&text);
                             if text != last_user_final {
@@ -2726,7 +2895,7 @@ where
                     Some(CodexNotif::Sdp(_)) => {}
                 }
             }
-            read_res = recv.read(&mut tmp) => {
+            read_res = input.read(&mut tmp) => {
                 let n = match read_res {
                     Ok(0) => break,
                     Ok(n) => {
@@ -2783,6 +2952,7 @@ where
                             muted = payload[0] == 1;
                             if muted {
                                 up_pcm_f32.clear();
+                                resume.speech.clear();
                                 barge.barge_hot = 0;
                             }
                         }
@@ -2793,7 +2963,7 @@ where
                             if muted {
                                 continue;
                             }
-                            if !core.bridge().call_voice_allows_openai() {
+                            if !allows_live() {
                                 fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                                 break 'outer;
                             }
@@ -2802,7 +2972,7 @@ where
                             };
                             up_pcm_f32.extend_from_slice(&samples);
                             while up_pcm_f32.len() >= FRAME_SAMPLES {
-                                if !core.bridge().call_voice_allows_openai() {
+                                if !allows_live() {
                                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                                     break 'outer;
                                 }
@@ -2810,6 +2980,9 @@ where
                                 let rms = (frame.iter().map(|s| s * s).sum::<f32>()
                                     / frame.len() as f32)
                                     .sqrt();
+                                if !barge.assistant_speaking {
+                                    resume.remember(&frame);
+                                }
                                 human_gate.note_uplink_audio(rms);
                                 if let Some(since) = barge.assistant_speaking_since {
                                     if should_remote_barge_in(
@@ -2847,7 +3020,7 @@ where
                 }
             }
             _ = keepalive_tick.tick() => {
-                if !core.bridge().call_voice_allows_openai() {
+                if !allows_live() {
                     fallback_kind = Some(CodexFailureKind::RevokedOrLocal);
                     break;
                 }
@@ -2877,8 +3050,12 @@ where
         }
     }
 
-    if let Some((_, cancel, _)) = active_handoff.take() {
-        cancel.store(true, Ordering::Release);
+    if let Some((seq, cancel, turn)) = active_handoff.take() {
+        if fallback_kind.is_some() {
+            resume.pending = Some(PendingHandoff { seq, turn, events: handoff_done_rx });
+        } else {
+            cancel.store(true, Ordering::Release);
+        }
     }
     if fallback_kind.is_none() {
         stream_cancelled.store(true, Ordering::Release);
@@ -2894,6 +3071,12 @@ where
     opus_dec_buf.fill(0.0);
     opus_dec_buf.clear();
 
+    resume.generation = barge.speech_gen;
+    if muted || !allows_live() {
+        resume.speech.clear();
+    }
+    rx_buf.extend_from_slice(input.get_ref().0);
+    setup.fill(0);
     if let Some(kind) = fallback_kind {
         CodexOutcome::Fallback {
             kind,
@@ -2949,6 +3132,7 @@ mod tests {
         let d = decide_call_voice("auto", "allow", &ready);
         assert_eq!(d.effective, "codex");
         assert_eq!(d.reason, "codex_active");
+        assert!(d.permits_codex_stt(), "STT remains available after WebRTC failure");
         assert!(!d.needs_consent);
 
         // Auto + consent denied -> stays local, does not re-ask.
@@ -3313,6 +3497,7 @@ mod tests {
                 stream_id,
                 stream_cancelled,
                 None,
+                &mut LiveResume::default(),
                 &mut sr,
                 &mut sw,
             )
@@ -3451,6 +3636,28 @@ mod tests {
     // -------------------------------------------------------------------------
 
     #[test]
+    fn app_server_always_receives_the_checked_home() {
+        let clean = sanitize_codex_env(&[]).unwrap();
+        let checked = resolve_codex_home_dir(&clean);
+        assert!(clean.iter().any(|(k, v)| k == "CODEX_HOME" && Path::new(v) == checked));
+        let duplicate = [("CODEX_HOME".into(), "/one".into()), ("CODEX_HOME".into(), "/two".into())];
+        assert!(sanitize_codex_env(&duplicate).is_err());
+    }
+
+    #[test]
+    fn active_profile_cannot_redirect_call_audio() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("config.toml"), r#"
+            profile = "work"
+            [profiles.work]
+            model_provider = "custom"
+            [model_providers.custom]
+            base_url = "https://example.invalid/v1"
+        "#).unwrap();
+        assert!(!codex_config_endpoint_allowed(home.path(), &[]));
+    }
+
+    #[test]
     fn openai_url_allowlist_and_secret_scrubbing_and_plain_errors() {
         // Point 4: strict OpenAI HTTPS allowlist.
         assert!(is_approved_openai_call_url("https://chatgpt.com/backend-api/transcribe"));
@@ -3586,6 +3793,8 @@ for raw in sys.stdin:
     params = msg.get("params") or {{}}
     if method == "initialize":
         emit({{"id": mid, "result": {{"ok": True}}}})
+    elif method == "account/read" and os.path.exists(os.path.join(os.environ["CODEX_HOME"], "signed-out")):
+        emit({{"id": mid, "error": {{"code": -1, "message": "unauthorized"}}}})
     elif method == "account/read":
         emit({{"id": mid, "result": {{"account": {{"type": "chatgpt", "planType": "plus"}}}}}})
     elif method == "account/rateLimits/read":
@@ -3671,7 +3880,7 @@ stop_evt.set()
                 let mut pending_oai: Vec<String> = Vec::new();
 
                 while !stop_flag.load(Ordering::Acquire) {
-                    let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events).await {
+                    let timeout_at = match drain_rtc(&mut rtc, &udp, &mut events, &|| true).await {
                         Ok(t) => t,
                         Err(_) => break,
                     };
@@ -3795,6 +4004,17 @@ stop_evt.set()
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_mid_call_consent_revocation_closes_webrtc_and_switches_local() {
+        check_revocation(false).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn restoring_consent_does_not_resurrect_a_revoked_live_stream() {
+        check_revocation(true).await;
+    }
+
+    #[cfg(unix)]
+    async fn check_revocation(restore_immediately: bool) {
         use crate::remote::{Bridge, StartedCall};
 
         struct RevokeBridge {
@@ -3892,9 +4112,29 @@ stop_evt.set()
         }
         assert!(harness.rtp_rx_count.load(Ordering::SeqCst) > 0, "WebRTC should be live before revoke");
 
+        // Both native players increment activeGen on a tap and again on its acknowledgement.
+        for _ in 0..2 {
+            write_binary_frame(&mut cw, TAG_BARGE_IN, &[]).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    cr.read_exact(&mut len_buf).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_EVENT && serde_json::from_slice::<Value>(&frame[1..]).unwrap()["kind"] == "barge_in" {
+                        break;
+                    }
+                }
+            }).await.unwrap();
+        }
+
         // Mid-call revoke consent -> must immediately close WebRTC and switch to local Reverb!
         *bridge.consent.lock().unwrap() = CALL_VOICE_CONSENT_UNSET;
         policy_tx.send_modify(|v| *v += 1);
+
+        if restore_immediately {
+            *bridge.consent.lock().unwrap() = CALL_VOICE_CONSENT_ALLOW;
+            policy_tx.send_modify(|v| *v += 1);
+        }
 
         // Wait until local Reverb announces switch to local voice.
         let mut saw_local_notice = false;
@@ -3912,6 +4152,19 @@ stop_evt.set()
             }
         }
         assert!(saw_local_notice, "expected immediate switch announcement to local voice");
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                cr.read_exact(&mut len_buf).await.unwrap();
+                let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                cr.read_exact(&mut frame).await.unwrap();
+                if frame[0] == TAG_AUDIO_DOWN {
+                    let generation = u32::from_be_bytes(frame[1..5].try_into().unwrap());
+                    assert!(generation > 4, "phone would discard Reverb generation {generation}");
+                    break;
+                }
+            }
+        }).await.unwrap();
 
         // Snapshot RTP count right after switch, then send 10 more phone audio frames: ZERO may reach OpenAI peer!
         let rtp_after_switch = harness.rtp_rx_count.load(Ordering::SeqCst);
@@ -3941,6 +4194,32 @@ stop_evt.set()
     #[cfg(all(unix, feature = "voice"))]
     #[tokio::test]
     async fn fake_codex_fallback_to_local_disables_external_stt_for_rest_of_call() {
+        check_local_fallback(FailureAt::Start).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    #[tokio::test]
+    async fn account_read_error_never_starts_realtime() {
+        check_local_fallback(FailureAt::Account).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    #[tokio::test]
+    async fn limit_mid_sentence_preserves_untranscribed_audio() {
+        check_local_fallback(FailureAt::Speech).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    #[tokio::test]
+    async fn live_disconnect_preserves_agent_reply_without_resending() {
+        check_local_fallback(FailureAt::Agent).await;
+    }
+
+    #[cfg(all(unix, feature = "voice"))]
+    enum FailureAt { Start, Account, Speech, Agent }
+
+    #[cfg(all(unix, feature = "voice"))]
+    async fn check_local_fallback(at: FailureAt) {
         use crate::remote::{Bridge, StartedCall};
 
         struct FallbackSttBridge {
@@ -3948,6 +4227,9 @@ stop_evt.set()
             codex_home: PathBuf,
             codex_stt_calls: AtomicU32,
             local_stt_calls: AtomicU32,
+            asked: AtomicU32,
+            release: AtomicBool,
+            spoken: AtomicBool,
         }
         impl Bridge for FallbackSttBridge {
             fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
@@ -3966,7 +4248,14 @@ stop_evt.set()
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
                 Ok(StartedCall { call_id: "call-fb-stt".into(), project: None, greeting: None })
             }
-            fn call_say(&self, _: &str, text: &str) -> Result<String, String> { Ok(format!("OK: {text}")) }
+            fn call_say(&self, _: &str, _: &str) -> Result<String, String> {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !self.release.load(Ordering::Acquire) && Instant::now() < deadline {
+                    std::thread::park_timeout(Duration::from_millis(10));
+                }
+                Ok("test-reply".into())
+            }
             fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
                 Ok(crate::remote::CallProgress::default())
             }
@@ -3985,21 +4274,28 @@ stop_evt.set()
             fn call_audio_synthesize(
                 &self,
                 _: &str,
-                _: &str,
+                text: &str,
                 _: &(dyn Fn() -> bool + Sync),
                 on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
             ) -> Result<(), String> {
+                if text == "test-reply" { self.spoken.store(true, Ordering::Release); }
                 on_pcm(&vec![0.1f32; FRAME_SAMPLES])
             }
         }
 
         // Fake Codex fails `thread/realtime/start` with network error -> Desk announces local voice.
-        let harness = FakeCodexHarness::start(true).await;
+        let harness = FakeCodexHarness::start(matches!(at, FailureAt::Start)).await;
+        if matches!(at, FailureAt::Account) {
+            std::fs::write(harness.codex_home.join("signed-out"), "").unwrap();
+        }
         let bridge = Arc::new(FallbackSttBridge {
             bin: harness.bin.clone(),
             codex_home: harness.codex_home.clone(),
             codex_stt_calls: AtomicU32::new(0),
             local_stt_calls: AtomicU32::new(0),
+            asked: AtomicU32::new(0),
+            spoken: AtomicBool::new(false),
+            release: AtomicBool::new(!matches!(at, FailureAt::Agent)),
         });
         let dir = tempfile::tempdir().unwrap();
         let mut store = crate::remote::DeviceStore::load(&dir.path().join("d.json"));
@@ -4024,6 +4320,27 @@ stop_evt.set()
 
         // Drain fallback notice + Reverb speech until `listening`.
         let mut len_buf = [0u8; 4];
+        if matches!(at, FailureAt::Speech | FailureAt::Agent) {
+            send_speech_frames(&mut cw, 25, &mut 0, &mut 0).await;
+            write_binary_frame(&mut cw, TAG_PING, &[0; 8]).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    cr.read_exact(&mut len_buf).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_PONG { break; }
+                }
+            }).await.unwrap();
+            if matches!(at, FailureAt::Agent) {
+                harness.inject_notif(json!({"method":"thread/realtime/transcript/done","params":{"role":"user","text":"test"}}));
+                harness.inject_notif(json!({"method":"thread/realtime/itemAdded","params":{"item":{
+                    "type":"handoff_request","handoff_id":"first","input_transcript":"test"}}}));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while bridge.asked.load(Ordering::Acquire) == 0 { tokio::task::yield_now().await; }
+                }).await.unwrap();
+            }
+            harness.inject_notif(json!({"method":"thread/realtime/error","params":{"message":"quota exhausted"}}));
+        }
         let mut saw_local = false;
         loop {
             tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut len_buf)).await.unwrap().unwrap();
@@ -4033,18 +4350,37 @@ stop_evt.set()
                 let s = std::str::from_utf8(&f[1..]).unwrap();
                 if s.contains("przechodzę na głos lokalny") {
                     saw_local = true;
+                    if matches!(at, FailureAt::Speech) { break; }
                 }
                 if s.contains("\"listening\"") {
                     break;
                 }
             }
         }
+        if matches!(at, FailureAt::Account) {
+            assert!(!harness.rpc_messages().iter().any(|m| m["method"] == "thread/realtime/start"));
+        }
         assert!(saw_local);
+        if matches!(at, FailureAt::Agent) {
+            bridge.release.store(true, Ordering::Release);
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !bridge.spoken.load(Ordering::Acquire) { tokio::task::yield_now().await; }
+            }).await.expect("the first request must finish on Reverb");
+            assert_eq!(bridge.asked.load(Ordering::Acquire), 1);
+            drop((cr, cw));
+            srv.await.unwrap();
+            harness.stop().await;
+            return;
+        }
 
         // Speak a full utterance + silence -> MUST go to local Whisper, ZERO calls to Codex STT!
         let mut step = 0u8;
         let mut seq = 0u32;
-        send_speech_frames(&mut cw, 25, &mut step, &mut seq).await;
+        if !matches!(at, FailureAt::Speech) {
+            send_speech_frames(&mut cw, 25, &mut step, &mut seq).await;
+        } else {
+            seq = 25;
+        }
         let silence_adpcm = encode_adpcm(&vec![0i16; FRAME_SAMPLES], &mut 0);
         for _ in 0..55 {
             let mut p = Vec::with_capacity(4 + silence_adpcm.len());
@@ -4057,7 +4393,7 @@ stop_evt.set()
             tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut len_buf)).await.unwrap().unwrap();
             let mut f = vec![0u8; u32::from_be_bytes(len_buf) as usize];
             cr.read_exact(&mut f).await.unwrap();
-            if f[0] == TAG_SPEECH_END {
+            if f[0] == TAG_SPEECH_END && bridge.spoken.load(Ordering::Acquire) {
                 break;
             }
         }
@@ -4136,7 +4472,7 @@ stop_evt.set()
     ///   with full agent rights (not restricted to read-only).
     /// - Agent reply and errors go back via `thread/realtime/appendText` as `role: "user"` quoted data
     ///   (NEVER `"developer"`), length-capped, with secrets scrubbed and plain errors.
-    /// - Human saying `"stop"` cancels the active handoff via `call_cancel_turn` and discards late reply.
+    /// - Human saying `"stop"` cancels the active handoff via `call_stop` and discards late reply.
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_handoff_guard_data_sanitization_and_user_stop() {
@@ -4166,11 +4502,14 @@ stop_evt.set()
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
                 Ok(StartedCall { call_id: "call-ho-1".into(), project: None, greeting: None })
             }
-            fn call_cancel_turn(&self, _: &str) {
+            // The chat-specific interrupt cannot stop a bot or a terminal session.
+            fn call_cancel_turn(&self, _: &str) {}
+            fn call_stop(&self, _: &str) -> Result<(), String> {
                 self.cancel_calls.fetch_add(1, Ordering::SeqCst);
                 let (lock, cv) = &*self.slow_release;
                 *lock.lock().unwrap() = true;
                 cv.notify_all();
+                Ok(())
             }
             fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
                 self.say_calls.lock().unwrap().push(text.to_string());
@@ -4219,7 +4558,7 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut LiveResume::default(), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
         let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -4372,6 +4711,9 @@ stop_evt.set()
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        // Release the fake worker even if the wrong cancellation path ran.
+        *bridge.slow_release.0.lock().unwrap() = true;
+        bridge.slow_release.1.notify_all();
         assert_eq!(bridge.cancel_calls.load(Ordering::SeqCst), 1, "human 'stop' must cancel active task");
         tokio::time::sleep(Duration::from_millis(120)).await;
         let final_appends: Vec<_> = harness
@@ -4385,6 +4727,7 @@ stop_evt.set()
         drop(cw);
         let _ = srv.await.unwrap();
         let _ = reader.await;
+        assert!(!events.lock().unwrap().iter().any(|e| e.contains("sk-proj-99998888")));
         harness.stop().await;
     }
 
@@ -4511,7 +4854,7 @@ stop_evt.set()
         let mut bad_w = FailingWriter;
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut srv_rx, &mut bad_w),
+            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut LiveResume::default(), &mut srv_rx, &mut bad_w),
         )
         .await
         .expect("serve_codex_stream must exit immediately on write error");
@@ -4547,7 +4890,7 @@ stop_evt.set()
                 vec![("CODEX_HOME".into(), self.codex_home.to_string_lossy().into())]
             }
             fn call_audio_ready(&self) -> Option<&'static str> { Some(CALL_VOICE_CODEX) }
-            fn call_audio_codex_stt_ready(&self) -> bool { true }
+            fn call_audio_codex_stt_ready(&self) -> bool { self.call_voice_decision().permits_codex_stt() }
             fn call_audio_local_ready(&self) -> bool { true }
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
                 Ok(StartedCall { call_id: "call-cascade-4".into(), project: None, greeting: None })
@@ -4934,12 +5277,25 @@ stop_evt.set()
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_mid_work_add_words_and_tag_words_compat() {
+        check_addition(crate::remote::Added::Taken).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn live_restart_includes_the_original_request_and_the_addition_once() {
+        check_addition(crate::remote::Added::Restart).await;
+    }
+
+    #[cfg(unix)]
+    async fn check_addition(how: crate::remote::Added) {
         use crate::remote::{Added, Bridge, StartedCall};
 
         struct AddWordsCodexBridge {
             bin: PathBuf,
             codex_home: PathBuf,
             added: std::sync::Mutex<Vec<String>>,
+            asked: std::sync::Mutex<Vec<String>>,
+            how: Added,
             release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
         }
         impl Bridge for AddWordsCodexBridge {
@@ -4963,13 +5319,17 @@ stop_evt.set()
                 let (lock, cv) = &*self.release;
                 *lock.lock().unwrap() = true;
                 cv.notify_all();
-                Ok(Added::Taken)
+                Ok(self.how)
             }
-            fn call_say(&self, _: &str, _: &str) -> Result<String, String> {
+            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
+                self.asked.lock().unwrap().push(text.to_owned());
                 let (lock, cv) = &*self.release;
                 let mut done = lock.lock().unwrap();
                 while !*done {
                     done = cv.wait(done).unwrap();
+                }
+                if self.how == Added::Restart && self.asked.lock().unwrap().len() == 1 {
+                    return Err("interrupted".into());
                 }
                 Ok("Zrobione z dopowiedzianym detalem.".into())
             }
@@ -4983,6 +5343,8 @@ stop_evt.set()
             bin: harness.bin.clone(),
             codex_home: harness.codex_home.clone(),
             added: std::sync::Mutex::new(Vec::new()),
+            asked: Default::default(),
+            how,
             release: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
         });
         let dir = tempfile::tempdir().unwrap();
@@ -4999,13 +5361,31 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut LiveResume::default(), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
+        // The microphone starts before ICE completes. Leave more than 4 KiB in the pipe.
+        send_speech_frames(&mut cw, 40, &mut 0, &mut 0).await;
+        write_binary_frame(&mut cw, TAG_PING, &1u64.to_be_bytes()).await.unwrap();
         let mut lb = [0u8; 4];
         tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut lb)).await.unwrap().unwrap();
         let mut first = vec![0u8; u32::from_be_bytes(lb) as usize];
         cr.read_exact(&mut first).await.unwrap();
+
+        write_binary_frame(&mut cw, TAG_PING, &2u64.to_be_bytes()).await.unwrap();
+        for n in [1u64, 2] {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    cr.read_exact(&mut lb).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(lb) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_PONG {
+                        assert_eq!(&frame[1..], &n.to_be_bytes());
+                        break;
+                    }
+                }
+            }).await.unwrap();
+        }
 
         // New phone app sends TAG_WORDS(READY) during CodexLive -> must be ignored without dropping the call!
         write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
@@ -5053,6 +5433,11 @@ stop_evt.set()
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert!(got_reply, "expected combined reply after mid-work addition");
+        if how == Added::Restart {
+            let asked = bridge.asked.lock().unwrap();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(asked[1], format!("{}\n{}", asked[0], bridge.added.lock().unwrap()[0]));
+        }
 
         let _ = cw.shutdown().await;
         drop((cr, cw));
@@ -5185,6 +5570,7 @@ stop_evt.set()
                 stream_id,
                 stream_cancelled,
                 None,
+                &mut LiveResume::default(),
                 &mut sr,
                 &mut sw,
             )

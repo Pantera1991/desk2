@@ -334,7 +334,12 @@ impl NativeDictateHub {
         *self.codex_env_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn cached_codex_env(&self) -> Vec<(String, String)> {
+    fn transcription_env(&self, call_account: Option<&[(String, String)]>) -> Vec<(String, String)> {
+        // Calls must use the exact subscription verified by the call probe. Only
+        // standalone dictation can pick a different subscription based on quota.
+        if let Some(selected) = call_account {
+            return selected.to_vec();
+        }
         {
             let guard = self.codex_env_cache.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((at, env)) = guard.as_ref()
@@ -2649,6 +2654,7 @@ pub(crate) fn other_alphabet(text: &str) -> bool {
 /// and restricts the destination strictly to approved OpenAI HTTPS hosts.
 pub(crate) fn transcribe_with_codex(
     app: &AppHandle,
+    call_account: &[(String, String)],
     samples: &[f32],
     allow_send: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<String, String> {
@@ -2660,21 +2666,17 @@ pub(crate) fn transcribe_with_codex(
         return Ok(String::new());
     }
     let hub = app.state::<NativeDictateHub>();
-    let env = hub.cached_codex_env();
+    let env = hub.transcription_env(Some(call_account));
     let bin = find_provider_bin(NativeDictateProvider::Codex).ok_or("Codex is not installed")?;
     let home = crate::env::home();
-    let words = codex_words_checked(
+    codex_words_checked(
         &bin,
         &home,
         &env,
         &encode_wav_pcm16_mono(&audio, super::stt::RATE),
         allow_send,
         true,
-    );
-    if words.is_err() && allow_send() {
-        hub.invalidate_codex_env_cache();
-    }
-    words
+    )
 }
 
 pub(crate) fn codex_words_checked(
@@ -2746,7 +2748,7 @@ fn run_codex_dictation(
 ) -> CaptureOutcome {
     let started_at = Instant::now();
     let hub = app.state::<NativeDictateHub>();
-    let codex_env = hub.cached_codex_env();
+    let codex_env = hub.transcription_env(None);
     let home = crate::env::home();
     let codex_home = codex_home_dir(&home, &codex_env);
     let is_default_home = codex_home == home.join(".codex");
@@ -3329,6 +3331,17 @@ fn run_native_dictation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_stt_uses_the_verified_account_even_with_warm_dictation() {
+        let hub = NativeDictateHub::default();
+        let dictation = vec![("CODEX_HOME".into(), "/dictation".into())];
+        let verified = vec![("CODEX_HOME".into(), "/verified".into())];
+        *hub.codex_env_cache.lock().unwrap() = Some((Instant::now(), dictation.clone()));
+        assert_eq!(hub.transcription_env(Some(&verified)), verified);
+        assert!(hub.transcription_env(Some(&[])).is_empty());
+        assert_eq!(hub.transcription_env(None), dictation);
+    }
 
     #[test]
     fn a_polish_word_written_in_another_alphabet_is_noticed() {

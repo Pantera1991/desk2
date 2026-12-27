@@ -966,6 +966,8 @@ pub trait Bridge: Send + Sync {
     fn call_start(&self, _project: Option<&str>, _incoming_id: Option<&str>) -> Result<StartedCall, String> {
         Err("voice calls are not available".into())
     }
+    /// The receiving agent can itself be Codex even when the transcription is local.
+    fn call_agent_is_codex(&self, _call_id: &str) -> bool { false }
     /// Sends one turn and waits (up to `CALL_TURN_TIMEOUT`) for the reply text;
     /// blank `text` goes on waiting for the turn that is still running.
     fn call_say(&self, _call_id: &str, _text: &str) -> Result<String, String> {
@@ -1533,6 +1535,24 @@ impl Core {
             stopped: AtomicBool::new(false),
             busy: AtomicU64::new(now()),
         })
+    }
+
+    fn check_call_recipient(&self, id: &str, text: &str) -> Result<(), String> {
+        if !text.trim().is_empty() && self.bridge.call_agent_is_codex(id) && !self.bridge.call_voice_allows_openai() {
+            return Err(tr!("Przekazanie słów rozmowy do Codexa wymaga zgody na OpenAI.",
+                "Sending call words to Codex requires consent for OpenAI.").into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn call_say(&self, id: &str, text: &str) -> Result<String, String> {
+        self.check_call_recipient(id, text)?;
+        self.bridge.call_say(id, text)
+    }
+
+    pub(crate) fn call_add(&self, id: &str, text: &str) -> Result<Added, String> {
+        self.check_call_recipient(id, text)?;
+        self.bridge.call_add(id, text)
     }
 
     pub(crate) fn bridge(&self) -> &Arc<dyn Bridge> {
@@ -2129,7 +2149,7 @@ impl Core {
                     return error("no_call", "no such call");
                 }
                 let epoch = self.generation(peer);
-                let result = self.bridge.call_say(&call_id, &text);
+                let result = self.call_say(&call_id, &text);
                 // The reply is private: release it only if the device still holds this call
                 // under the same authorization (it may have been revoked while the agent thought).
                 if result.is_ok() && !(self.still_authorized(peer, epoch) && self.owns_call(peer, &call_id)) {
@@ -2323,7 +2343,7 @@ where
                         send,
                     )
                     .await;
-                    core.release_call_audio(&call_id);
+                    // serve_stream already released its own stream id before shutdown. A new one may own the call now.
                     return false;
                 }
                 Err(err_resp) => (err_resp, true),
@@ -3008,6 +3028,7 @@ mod tests {
         answers: Mutex<Vec<(String, bool)>>,
         permission_reads: Mutex<usize>,
         started: Mutex<Vec<(Option<String>, Option<String>)>>,
+        codex_target: AtomicBool,
         said: Mutex<Vec<(String, String)>>,
         ended: Mutex<Vec<String>>,
         declined: Mutex<Vec<String>>,
@@ -3019,9 +3040,11 @@ mod tests {
     }
 
     impl Bridge for Fake {
+        fn call_agent_is_codex(&self, _: &str) -> bool { self.codex_target.load(Ordering::Acquire) }
         fn silence(&self) -> Silence {
             self.silence.clone()
         }
+        fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
         fn idle(&self) -> bool {
             self.idle.load(Ordering::SeqCst)
         }
@@ -3853,6 +3876,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn old_audio_shutdown_cannot_release_a_reconnected_phone() {
+        use std::{pin::Pin, task::{Context, Poll}};
+        struct Reconnect(Arc<Core>, String);
+        impl AsyncWrite for Reconnect {
+            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+                Poll::Ready(Ok(buf.len()))
+            }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                self.0.authorize_call_audio("phone", &self.1, "adpcm", 16000, now()).unwrap();
+                Poll::Ready(Ok(()))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        paired_phone(&core, true);
+        for _ in 0..100 {
+            let Response::CallStarted { call_id, .. } = start(&core, "phone", now()) else { panic!() };
+            let (mut client, server) = tokio::io::duplex(1024);
+            write_frame(&mut client, &Request::CallAudio {
+                call_id: call_id.clone(), codec: "adpcm".into(), sample_rate: 16000,
+            }).await.unwrap();
+            drop(client);
+            handle_stream(core.clone(), "phone".into(), server, Reconnect(core.clone(), call_id.clone()),
+                Duration::from_secs(2), Duration::from_secs(2), Arc::new(tokio::sync::Semaphore::new(MAX_MEMORY_BUDGET))).await;
+            assert!(core.audio_stream_id(&call_id).is_some());
+            core.release_call_audio(&call_id);
+            core.handle("phone", Request::CallEnd { call_id }, now());
+        }
+        assert!(core.audio_streams.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn handle_stream_enforces_timeout_budget_and_structured_too_large() {
         let dir = tempfile::tempdir().unwrap();
         // 1. Stalled client times out instead of holding the task indefinitely.
@@ -4239,6 +4297,19 @@ mod tests {
         assert!(fake.said.lock().unwrap().is_empty());
         // An unpaired device is turned away before anything else.
         assert!(matches!(start(&core, "stranger", 102), Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn phone_recognition_cannot_send_words_to_a_codex_agent_without_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, fake) = core_in(dir.path());
+        paired_phone(&core, true);
+        let Response::CallStarted { call_id, .. } = start(&core, "phone", 110) else { panic!() };
+        fake.codex_target.store(true, Ordering::Release);
+        assert!(core.call_add(&call_id, "test").is_err());
+        let response = core.handle("phone", Request::CallSay { call_id, text: "test".into() }, 111);
+        assert!(fake.said.lock().unwrap().is_empty());
+        assert!(matches!(response, Response::Error { .. }));
     }
 
     #[test]

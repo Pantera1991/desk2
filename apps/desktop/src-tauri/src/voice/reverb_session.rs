@@ -113,7 +113,19 @@ impl Process {
         command.args(spec.args.iter().filter(|a| a.as_str() != "--stdin"))
             .arg("--serve").arg("--output-dir").arg(audio.path())
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+            // The helper creates WAVs with ofstream. Restrict creation in the child only.
+            // SAFETY: umask is async-signal-safe and the hook allocates nothing.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::umask(0o077);
+                    Ok(())
+                });
+            }
+        }
         #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x0800_0000); }
         let mut child = command.spawn().map_err(|e| format!("Nie udało się uruchomić Reverb: {e}"))?;
         let output = child.stdout.take().ok_or("Brak kanału audio Reverb")?;
@@ -199,6 +211,32 @@ impl Session {
 mod tests {
     use super::*;
     use std::{cell::{Cell, RefCell}, collections::VecDeque, rc::Rc};
+    #[cfg(unix)]
+    #[test]
+    fn helper_wav_is_private_and_disappears_on_playback_error() {
+        use std::os::unix::fs::PermissionsExt;
+        // Like the helper's ofstream, the shell creates the file with the inherited mask.
+        let script = r#"read -r request
+            printf '%044d' 0 > "$2/1.wav"
+            echo '{"id":1,"state":"ready","file":"1.wav"}'
+            read -r cancel"#;
+        let spec = SpeakCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            stdin: Some("test".into()),
+        };
+        let mut session = Session::new(Arc::default());
+        let mut observed = None;
+        let result = session.speak(&spec, || true, |path| {
+            observed = Some((path.to_owned(), path.metadata().unwrap().permissions().mode() & 0o777));
+            Err("playback".into())
+        });
+        assert_eq!(result, Err("playback".into()));
+        let (file, mode) = observed.unwrap();
+        assert!(!file.exists());
+        assert_eq!(mode, 0o600);
+    }
+
     struct Fake {
         log: Rc<RefCell<Vec<String>>>, replies: VecDeque<Reply>, cancel: bool,
     }
