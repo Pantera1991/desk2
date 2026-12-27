@@ -1357,6 +1357,10 @@ fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
     }
+    #[cfg(windows)]
+    if let Some(w) = crate::main_window(&handle) {
+        window_place::save_now(&w, &window_place::file(&env::support_dir()));
+    }
     artifacts::host::quit(&handle);
     Ok(())
 }
@@ -4662,6 +4666,9 @@ pub fn run() {
                 if env::is_dev() {
                     let _ = w.set_title(env::DEV_PRODUCT_NAME);
                 }
+                #[cfg(windows)]
+                window_place::start(&w, &window_place::file(&support), saved.win_place);
+                #[cfg(not(windows))]
                 if window_place::should_remember(saved.win_place) {
                     window_place::restore(&w, &window_place::file(&support));
                 }
@@ -5383,6 +5390,10 @@ pub fn run() {
             }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 window_place::save_soon(window.app_handle(), window_place::file(&env::support_dir()));
+            }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                window_place::save_now(window, &window_place::file(&env::support_dir()));
             }
             let locked = window.state::<lock::Lock>().is_locked();
             if matches!(event, tauri::WindowEvent::Focused(false)) && !locked {

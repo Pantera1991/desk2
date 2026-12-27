@@ -33,6 +33,98 @@ pub fn should_remember(enabled: bool) -> bool {
     enabled
 }
 
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Saved {
+    #[serde(flatten)]
+    place: Place,
+    #[serde(default)]
+    maximized: bool,
+}
+
+#[cfg(any(windows, test))]
+fn fit(mut place: Place, area: Place, frame: (f64, f64)) -> Place {
+    let width = (area.width - frame.0).max(1.);
+    let height = (area.height - frame.1).max(1.);
+    place.width = place.width.min(width);
+    place.height = place.height.min(height);
+    place.x = place.x.clamp(area.x, area.x + (width - place.width));
+    place.y = place.y.clamp(area.y, area.y + (height - place.height));
+    place
+}
+
+#[cfg(windows)]
+fn saved(file: &Path) -> Option<Saved> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+#[cfg(windows)]
+pub fn start(window: &Window, file: &Path, remember: bool) {
+    let Some(current) = here(window) else { return };
+    let saved = remember.then(|| saved(file)).flatten();
+    let place = saved.as_ref().map_or(current, |s| s.place);
+    let monitors = window.available_monitors().unwrap_or_default();
+    let screens: Vec<_> = monitors.iter().map(screen).collect();
+    let monitor = under(&screens, (place.x + place.width / 2., place.y + place.height / 2.))
+        .map(|i| monitors[i].clone())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { return };
+    let area = work_area(&monitor);
+    let frame = window.outer_size().map(|size| (
+        (size.width as f64 - current.width).max(0.),
+        (size.height as f64 - current.height).max(0.),
+    )).unwrap_or_default();
+    put(window, fit(place, area, frame));
+    if saved.is_some_and(|s| s.maximized) {
+        let _ = window.maximize();
+    }
+}
+
+pub fn save_now(window: &Window, file: &Path) {
+    let app = window.app_handle();
+    if !app.try_state::<crate::App>().is_some_and(|a| a.win_place.load(Ordering::Relaxed))
+        || app.state::<crate::lock::Lock>().is_locked()
+        || app.try_state::<crate::dropdown::Dropdown>().is_some_and(|d| d.docked())
+    {
+        return;
+    }
+    #[cfg(not(windows))]
+    if let Some(place) = read(window) {
+        let _ = save(file, place);
+    }
+    #[cfg(windows)]
+    {
+        let Some(mut place) = read(window) else { return };
+        let maximized = window.is_maximized().unwrap_or(false);
+        if maximized {
+            // Keep the normal bounds for Restore Down, but only on the same display.
+            if let Some(old) = saved(file)
+                && let Ok(Some(monitor)) = window.current_monitor()
+                && on_a_screen(&old.place, &[screen(&monitor)])
+            {
+                place = old.place;
+            }
+        }
+        if let Ok(bytes) = serde_json::to_vec(&Saved { place, maximized }) {
+            let _ = std::fs::write(file, bytes);
+        }
+    }
+}
+
+#[test]
+fn windows_fits_outer_frame_and_reads_old_and_maximized_bounds() {
+    let area = Place { x: -1280., y: 30., width: 1280., height: 690. };
+    let old = r#"{"x":-1288,"y":-8,"width":1600,"height":1000}"#;
+    let mut saved: Saved = serde_json::from_str(old).unwrap();
+    assert!(!saved.maximized);
+    saved.place = fit(saved.place, area, (16., 40.));
+    assert_eq!(saved.place, Place { width: 1264., height: 650., ..area });
+    saved.maximized = true;
+    assert_eq!(serde_json::from_str::<Saved>(&serde_json::to_string(&saved).unwrap()).unwrap(), saved);
+}
+
+#[cfg(not(windows))]
 pub fn restore(window: &Window, file: &Path) {
     let Some(place) = load(file) else {
         return;
@@ -93,22 +185,8 @@ pub fn save_soon(app: &AppHandle, file: PathBuf) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
         *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = false;
-        if !app
-            .try_state::<crate::App>()
-            .is_some_and(|a| should_remember(a.win_place.load(Ordering::Relaxed)))
-        {
-            return;
-        }
-        // Locked, the window fills its screen: that is not where it lives.
-        if app.state::<crate::lock::Lock>().is_locked() {
-            return;
-        }
-        // Docked as the dropdown, it is at the top of the screen: neither.
-        if app.try_state::<crate::dropdown::Dropdown>().is_some_and(|d| d.docked()) {
-            return;
-        }
-        if let Some(place) = crate::main_window(&app).and_then(|w| read(&w)) {
-            let _ = save(&file, place);
+        if let Some(window) = crate::main_window(&app) {
+            save_now(&window, &file);
         }
     });
 }
@@ -194,10 +272,12 @@ fn on_a_screen(place: &Place, screens: &[Place]) -> bool {
         })
 }
 
+#[cfg(any(not(windows), test))]
 fn load(file: &Path) -> Option<Place> {
     serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()
 }
 
+#[cfg(any(not(windows), test))]
 fn save(file: &Path, place: Place) -> std::io::Result<()> {
     std::fs::write(file, serde_json::to_string(&place).unwrap_or_default())
 }
