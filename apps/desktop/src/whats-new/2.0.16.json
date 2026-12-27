@@ -1,0 +1,126 @@
+{
+  "top": [
+    {
+      "show": "konta",
+      "pl": {
+        "title": "Limit się skończył, praca idzie dalej",
+        "text": "Desk sam przenosi rozmowę na inne konto tego samego agenta, a gdy żadne nie ma miejsca, na innego agenta. Działa też w sesjach zleconych przez Kierownika.",
+        "limit": "Musi być włączone automatyczne przełączanie kont. Desk nigdy nie przechodzi sam na konto płatne kluczem API."
+      },
+      "en": {
+        "title": "The limit ended, the work goes on",
+        "text": "Desk moves the conversation to another account of the same agent, and when none has room, to another agent. It also works in sessions opened by the Manager.",
+        "limit": "Automatic switching of accounts must be on. Desk never moves by itself to an account paid by an API key."
+      }
+    },
+    {
+      "icon": "shield",
+      "show": "sesje",
+      "pl": {
+        "title": "Testy po pracy agenta ruszają same",
+        "text": "Projekt zatwierdzasz raz, a wybór działa we wszystkich jego kopiach roboczych. Gdy agent zmienił same testy, wynik ma ostrzeżenie.",
+        "limit": "W ustawieniach agentów możesz wrócić do pytania albo do samego przycisku."
+      },
+      "en": {
+        "title": "Tests run by themselves after an agent's work",
+        "text": "You confirm a project once, and the choice holds in all its working copies. When the agent changed the tests themselves, the result has a warning.",
+        "limit": "In the settings of agents you can go back to being asked or to a button only."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Obrazy i karty w rozmowie",
+        "text": "Agent może wstawić do odpowiedzi ilustrację, wykres, oś czasu, porównanie albo listę decyzji do kliknięcia.",
+        "limit": "Ilustracje rysuje Antigravity albo Codex z Twojego limitu, na początek najwyżej 5 w jednej rozmowie. Zmienisz to w ustawieniach czatu."
+      },
+      "en": {
+        "title": "Pictures and cards in a conversation",
+        "text": "An agent can put an illustration, a chart, a timeline, a comparison or a list of decisions to click into its answer.",
+        "limit": "Illustrations are drawn by Antigravity or Codex from your limit, at first at most 5 in one conversation. You can change it in the chat settings."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Zmiana agenta nie gubi rozmowy",
+        "text": "Po zmianie agenta, modelu, konta albo folderu następna wiadomość ciągnie tę samą rozmowę, także po ponownym uruchomieniu Deska.",
+        "limit": "Z bardzo długiej rozmowy nowy agent dostaje skrócony środek."
+      },
+      "en": {
+        "title": "Changing the agent keeps the conversation",
+        "text": "After a change of agent, model, account or folder the next message continues the same conversation, also after Desk restarts.",
+        "limit": "Of a very long conversation the new agent gets a shortened middle."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "OpenCode 2 w czacie",
+        "text": "Czat działa z OpenCode 2 od wersji 2.4.4, a starsze 1.x działają jak dotąd. Każdy krok nadal pyta o zgodę."
+      },
+      "en": {
+        "title": "OpenCode 2 in chats",
+        "text": "Chats work with OpenCode 2 from version 2.4.4, and older 1.x works as before. Every step still asks for consent."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Rozmowa przez ChatGPT na żywo",
+        "text": "Mówisz i przerywasz jak w zwykłej rozmowie telefonicznej, a zadania dostaje agent w Desku.",
+        "limit": "Potrzebny jest Codex z planem ChatGPT. Dźwięk trafia do OpenAI dopiero po Twojej zgodzie."
+      },
+      "en": {
+        "title": "Calls through ChatGPT live",
+        "text": "You speak and interrupt as in an ordinary phone call, and the agent in Desk gets the tasks.",
+        "limit": "Needs Codex with a ChatGPT plan. Sound goes to OpenAI only after you agree."
+      }
+    },
+    {
+      "pl": {
+        "title": "Możesz wejść Deskowi w słowo",
+        "text": "Wystarczy zwykły głos. To, co dopowiesz w trakcie pracy, zmienia trwające zadanie, a kaszel nie kończy odpowiedzi."
+      },
+      "en": {
+        "title": "You can cut in on Desk",
+        "text": "An ordinary voice is enough. What you add during the work changes the running task, and a cough does not end the answer."
+      }
+    },
+    {
+      "pl": {
+        "title": "Telefon lepiej rozumie polski",
+        "text": "W rozmowie głosowej słowa rozpoznaje telefon, a komputer przejmuje, gdy telefon nie da rady.",
+        "limit": "Potrzebna jest nowa aplikacja na telefonie: iPhone albo Android od wersji 13. Bez polskiego w telefonie dźwięk trafia zwykle do Google albo Apple; możesz to wyłączyć."
+      },
+      "en": {
+        "title": "The phone understands Polish better",
+        "text": "In a voice call the phone recognizes the words, and the computer takes over when the phone cannot.",
+        "limit": "Needs the new app on the phone: an iPhone, or Android from version 13. Without Polish on the phone the sound usually goes to Google or Apple; you can turn that off."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Konto rozmowy zmienisz bez zmiany modelu, na komputerze i na telefonie.",
+      "en": "You can change the account of a conversation without changing the model, on the computer and on the phone."
+    },
+    {
+      "pl": "Każdy limit na ekranie „Konta i limity” ma własną godzinę odnowienia i prognozę.",
+      "en": "Every limit in “Accounts and limits” has its own reset time and forecast."
+    },
+    {
+      "pl": "Tekst nie ucieka, gdy czytasz wyżej, a odpowiedź na dole jeszcze rośnie.",
+      "en": "The text stays in place when you read higher up while the answer below still grows."
+    },
+    {
+      "pl": "Sesje z usuniętych kopii roboczych zachowują nazwę.",
+      "en": "Sessions on removed working copies keep their name."
+    },
+    {
+      "pl": "Na iPhonie stuknięcie w górny pasek przewija rozmowę na początek i tam zostaje.",
+      "en": "On the iPhone a tap on the top bar scrolls the conversation to its start and stays there."
+    }
+  ]
+}
