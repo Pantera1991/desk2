@@ -360,7 +360,12 @@ pub async fn serve_stream<R, W>(
 
     // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
     // 1. CodexLive -> 2. CodexStt -> 3. PhoneEars -> 4. LocalWhisper.
-    let decision = core.bridge().call_voice_decision();
+    // A cold account probe can block on the Tauri runtime, including after a long call.
+    let probe = core.clone();
+    let Ok(decision) = tokio::task::spawn_blocking(move || probe.bridge().call_voice_decision()).await else {
+        core.release_call_audio_stream(&call_id, stream_id);
+        return;
+    };
     if decision.needs_consent {
         core.bridge().call_voice_notify_consent_needed();
     }
@@ -424,8 +429,11 @@ pub async fn serve_stream<R, W>(
                     kind,
                     crate::remote_audio_codex::CodexFailureKind::ConnectionFailed
                         | crate::remote_audio_codex::CodexFailureKind::Disconnected
-                ) && core.bridge().call_voice_allows_openai()
-                    && core.bridge().call_audio_codex_stt_ready();
+                ) && {
+                    let probe = core.clone();
+                    tokio::task::spawn_blocking(move || probe.bridge().call_audio_codex_stt_ready())
+                        .await.unwrap_or(false) && core.bridge().call_voice_allows_openai()
+                };
                 #[cfg(feature = "voice")]
                 let next_source = ears::next_call_source_after_failure(
                     ears::CallSource::CodexLive,
@@ -441,8 +449,7 @@ pub async fn serve_stream<R, W>(
                 if greeting_spoken {
                     greeting = None;
                 }
-                let reverb_ready = core.bridge().call_audio_local_ready()
-                    || (using_codex_stt && core.bridge().call_audio_codex_stt_ready());
+                let reverb_ready = using_codex_stt || core.bridge().call_audio_local_ready();
                 let notice = if using_codex_stt {
                     "Rozmowa na żywo ChatGPT niedostępna — przechodzę na rozpoznawanie przez Codexa i głos Reverb."
                         .to_string()
@@ -856,6 +863,12 @@ mod tests {
         }
         fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
             Ok(crate::remote::CallProgress::default())
+        }
+        fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
+            // AppBridge runs a synchronous probe on a cache miss.
+            tauri::async_runtime::block_on(async {
+                crate::remote_audio_codex::decide_call_voice("local", "", &Default::default())
+            })
         }
         fn call_audio_ready(&self) -> Option<&'static str> {
             self.reverb_ready.load(Ordering::Acquire).then_some("reverb")
