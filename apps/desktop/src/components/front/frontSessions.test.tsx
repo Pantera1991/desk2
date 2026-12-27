@@ -94,7 +94,7 @@ describe("Front Sessions integration (items 1-7)", () => {
   });
 
   it("1. renders Sesja | Ekrany switcher with open count and ↳ Ekrany tree row ONLY for projects with a recognized front", async () => {
-    const withFront = buildDemoScenario("results").snapshot;
+    const withFront = buildDemoScenario("result").snapshot;
     withFront.project.root = "/proj/web";
     const { source } = makeMockSource({
       "/proj/web": withFront,
@@ -130,7 +130,7 @@ describe("Front Sessions integration (items 1-7)", () => {
   });
 
   it("2. switching to Ekrany keeps session panes mounted underneath and preserves scroll position on return", async () => {
-    const snap = buildDemoScenario("results").snapshot;
+    const snap = buildDemoScenario("result").snapshot;
     snap.project.root = "/proj/web";
     const { source } = makeMockSource({ "/proj/web": snap });
     setFrontDataSource(source);
@@ -405,7 +405,7 @@ describe("Front Sessions integration (items 1-7)", () => {
   });
 
   it("6. action errors show a plain sentence next to the button and never leave the button stuck in loading state", async () => {
-    const snap = buildDemoScenario("results").snapshot;
+    const snap = buildDemoScenario("result").snapshot;
     const state = hydrateFrontSnapshot(snap);
     const onStartCheck = vi.fn().mockRejectedValue(new Error("Nie udało się uruchomić serwera projektu."));
 

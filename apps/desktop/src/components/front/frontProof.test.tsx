@@ -19,15 +19,28 @@ import { api } from "@/lib/api";
 function makeProofView(overrides: Partial<ProofView> = {}): ProofView {
   return {
     projectRoot: "/proj/shop",
-    codeState: { fingerprint: "fp-1", label: "main (a4c81e)" },
+    codeState: { fingerprint: "fp-1", head: "a4c81e", dirty: false, label: "main (a4c81e)" },
     discovered: [],
-    confirmed: [{ id: "test", name: "Testy", command: "pnpm test", source: "package.json" }],
+    confirmed: [
+      {
+        id: "test",
+        name: "Testy",
+        command: "pnpm test",
+        source: "package.json",
+        confirmedAtMs: 1_700_000_000_000,
+        baseline: { files: {}, hash: "h-1" },
+        cwd: "/proj/shop",
+      },
+    ],
     scriptChanges: {},
     needsConfirmation: false,
     overall: "passed",
     stale: false,
     run: {
-      codeState: { fingerprint: "fp-1", label: "main (a4c81e)" },
+      runId: "proof-run-1",
+      projectRoot: "/proj/shop",
+      cwd: "/proj/shop",
+      codeState: { fingerprint: "fp-1", head: "a4c81e", dirty: false, label: "main (a4c81e)" },
       startedAtMs: 1_700_000_000_000,
       finishedAtMs: 1_700_000_005_000,
       checks: [
@@ -295,7 +308,7 @@ describe("ProofCard & Front appearance proof (items 8-12)", () => {
         <ProofCard
           cwd="/proj/shop"
           inChat
-          initialView={makeProofView({ codeState: { fingerprint: "fp-2", label: "main (b7d92f)" } })}
+          initialView={makeProofView({ codeState: { fingerprint: "fp-2", head: "b7d92f", dirty: false, label: "main (b7d92f)" } })}
         />,
       );
     });

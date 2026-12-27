@@ -2088,7 +2088,6 @@ export const screensEn: Record<string, string> = {
   "Pliki tego ekranu": "Files of this screen",
   "Uruchamianie…": "Starting…",
   "Nie udało się wykonać polecenia. Spróbuj ponownie.": "Could not run the command. Try again.",
-  "Wygląd": "Appearance",
   "Wygląd: czeka w kolejce": "Appearance: queued",
   "Wygląd: nie sprawdzono": "Appearance: not checked",
   "Wygląd: trwa sprawdzanie…": "Appearance: checking…",
