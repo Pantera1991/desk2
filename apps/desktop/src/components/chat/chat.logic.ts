@@ -30,7 +30,7 @@ import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextFiel
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
-import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { keepDraft, readDraft, registerComposer } from "@/lib/composerDrafts";
 import { displayCombo, polishesPrompt, type KeyMap } from "@/lib/keys";
 import { asDraft, keepSentImages, recallable } from "@/lib/messageRecall";
 import { hasFileDrag, registerFileDrop } from "@/lib/dropPath";
@@ -217,6 +217,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
   private unregisterDrop?: () => void;
+  private unregisterDraft?: () => void;
   private setField = (el: HTMLTextAreaElement | null) => {
     this.unregisterDrop?.();
     this.field = el;
@@ -588,7 +589,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   };
 
+  /** Lines sent here from a file go into the message that is being written. */
+  private bindDraft() {
+    this.unregisterDraft?.();
+    this.unregisterDraft = registerComposer(this.id, (edit) => this.setDraft(edit(this.draft)));
+  }
+
   componentDidMount() {
+    this.bindDraft();
     this.growField();
     this.syncScrollKeeper();
     this.bindQueueWatcher();
@@ -613,6 +621,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     el.style.height = `${el.scrollHeight}px`;
   }
   componentWillUnmount() {
+    this.unregisterDraft?.();
     document.removeEventListener("mousedown", this.outside);
     document.removeEventListener("mousedown", this.onPointerDown, true);
     document.removeEventListener("keydown", this.escape, true);
@@ -640,6 +649,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (this.state.menu) fitMenu(this.field);
     if (prev.thread.meta.id !== this.props.thread.meta.id) {
       this.clearAllSelected();
+      this.bindDraft();
       this.resetThreadMotion(this.props);
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();

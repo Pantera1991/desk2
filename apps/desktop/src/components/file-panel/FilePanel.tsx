@@ -408,7 +408,7 @@ function FilePreviewTabPane({
         </div>
       </header>
 
-      <div className="fp-content fp-tab-content" ref={bodyRef}>
+      <div className="fp-content fp-tab-content" ref={bodyRef} data-sel-path={content.data?.kind === "text" && !content.isError ? selected : undefined}>
         {mode === "diff" && !change ? (
           <p className="fp-hint">{t(snapshot.data?.changes ? "filePanel.noDiff" : "filePanel.noBase")}</p>
         ) : mode === "preview" && entry?.modified === "deleted" ? (

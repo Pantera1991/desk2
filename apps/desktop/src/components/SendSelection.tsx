@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { putInPrompt } from "@/lib/sessionPrompt";
 import { matchesKeyEvent } from "@/lib/keys";
 import { agentTargets, formatSelection, readDomSelection, type SelectionRef } from "@/lib/sendSelection";
 import { useDesk } from "@/state/deskContext";
@@ -18,13 +19,12 @@ export function SendSelection({ locked }: { locked: boolean }) {
   const send = useCallback(
     (ref: SelectionRef, target: { slug: string; agent: string; path: string }) => {
       setMenu(null);
-      void api
-        .pasteIntoSession(target.slug, formatSelection(ref))
+      void putInPrompt(target, formatSelection(ref), layout ?? {}, api.pasteIntoSession)
         .then(() => toast(t("sel.sent", { ref: ref.start ? `${ref.path}:${ref.start}${ref.end !== ref.start ? `-${ref.end}` : ""}` : ref.path, agent: label(target) })))
         .catch((e) => toast(t("toast.failed", { e: String(e) })));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, toast],
+    [t, toast, layout],
   );
 
   useEffect(() => {

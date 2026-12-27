@@ -108,3 +108,34 @@ export function highlight(text: string): Token[] {
   if(cursor<text.length) out.push({text:text.slice(cursor),kind:"plain"});
   return out;
 }
+/** The same tokens, line by line. A comment over many lines is cut at each of them. */
+export function tokenLines(tokens: Token[]): Token[][] {
+  const lines: Token[][] = [[]];
+  for (const token of tokens) token.text.split("\n").forEach((text, i) => {
+    if (i) lines.push([]);
+    if (text) lines[lines.length - 1]!.push({ ...token, text });
+  });
+  return lines;
+}
+export interface DiffLine { text: string; sign: "+" | "-" | ""; inHunk: boolean; n: number | null }
+/** Lines of a unified diff with their numbers in the new file; a deleted line has none. */
+export function diffLineNumbers(diff: string): DiffLine[] {
+  let next = 0;
+  let old = 0;
+  let left = 0;
+  return diff.split("\n").map((text): DiffLine => {
+    const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text);
+    const sign = text.startsWith("+") ? "+" : text.startsWith("-") ? "-" : "";
+    if (hunk) {
+      old = Number(hunk[1] ?? 1);
+      next = Number(hunk[2]);
+      left = Number(hunk[3] ?? 1);
+      return { text, sign: "", inHunk: false, n: null };
+    }
+    if ((old <= 0 && left <= 0) || text.startsWith("\\")) return { text, sign, inHunk: false, n: null };
+    if (sign !== "+") old--;
+    if (sign === "-") return { text, sign, inHunk: true, n: null };
+    left--;
+    return { text, sign, inHunk: true, n: next++ };
+  });
+}
