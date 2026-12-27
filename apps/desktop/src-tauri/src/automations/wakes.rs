@@ -782,6 +782,10 @@ mod tests {
 
     type Told = Arc<Mutex<Vec<String>>>;
 
+    // A full path has a drive on Windows, and a bot takes only a full path.
+    const INVOICES: &str = if cfg!(windows) { "C:/invoices" } else { "/invoices" };
+    const CONTRACTS: &str = if cfg!(windows) { "C:/contracts" } else { "/contracts" };
+
     fn engine(dir: &Path) -> (Automations, Arc<Fake>, Told) {
         let fake = Arc::new(Fake(Mutex::new(false), Mutex::new(vec![])));
         let told: Told = Arc::default();
@@ -800,14 +804,14 @@ mod tests {
     }
 
     fn file(name: &str) -> Happening {
-        Happening::new(format!("{name}|1"), What::Added, name.into()).in_folder(Path::new("/invoices"))
+        Happening::new(format!("{name}|1"), What::Added, name.into()).in_folder(Path::new(INVOICES))
     }
 
     fn listener(engine: &Automations, wake: Wake) -> Bot {
         engine.create(BotSpec {
             name: "test".into(),
             wake,
-            triggers: vec![Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "List the sums".into() }],
+            triggers: vec![Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "List the sums".into() }],
             ..BotSpec::default()
         }).unwrap()
     }
@@ -854,7 +858,7 @@ mod tests {
         let (e, ..) = engine(dir.path());
         let bot = listener(&e, Wake::default());
         let noon = at(2, 12, 0);
-        let big = |size: u32| Happening::new(format!("big.pdf|{size}"), What::Added, "big.pdf".into()).in_folder(Path::new("/invoices"));
+        let big = |size: u32| Happening::new(format!("big.pdf|{size}"), What::Added, "big.pdf".into()).in_folder(Path::new(INVOICES));
         e.happened(&bot.id, vec![big(1)], noon).unwrap();
         e.happened(&bot.id, vec![file("other.pdf")], noon).unwrap();
         e.happened(&bot.id, vec![big(2)], noon + MERGE_MS - 1_000).unwrap();
@@ -961,15 +965,16 @@ mod tests {
         let (e, _, told) = engine(dir.path());
         let bot = listener(&e, Wake::default());
         let ids = [bot.id.clone()];
+        let here = folder::place(Path::new(INVOICES));
         for i in 0..6 {
-            e.trouble(&ids, "folder|/invoices", "The folder is not there.", i);
+            e.trouble(&ids, &here, "The folder is not there.", i);
             assert_eq!(told.lock().unwrap().len(), usize::from(i >= 2));
         }
         let trouble = e.wake_view(&bot).unwrap().trouble.unwrap();
-        assert_eq!((trouble.source.as_str(), trouble.trouble.since_ms), ("folder|/invoices", 0));
+        assert_eq!((trouble.source.as_str(), trouble.trouble.since_ms), (here.as_str(), 0));
         e.looked(&ids, "folder|/other", now_ms());
         assert!(e.wake_view(&bot).unwrap().trouble.is_some(), "another folder says nothing of this one");
-        e.looked(&ids, "folder|/invoices", now_ms());
+        e.looked(&ids, &here, now_ms());
         let view = e.wake_view(&bot).unwrap();
         assert_eq!((view.trouble, view.checks), (None, 2));
     }
@@ -991,14 +996,14 @@ mod tests {
         // The owner takes the folder away from the bot, and with it what came there.
         e.set_paused(&bot.id, false).unwrap();
         e.happened(&bot.id, vec![file("a.pdf")], 0).unwrap();
-        e.trouble(std::slice::from_ref(&bot.id), "folder|/invoices", "away", 0);
+        e.trouble(std::slice::from_ref(&bot.id), &folder::place(Path::new(INVOICES)), "away", 0);
         e.update(&bot.id, BotSpec {
-            triggers: vec![Trigger::FileChange { glob: "*.pdf".into(), folder: "/contracts".into(), added: true, task: "Read it".into() }],
+            triggers: vec![Trigger::FileChange { glob: "*.pdf".into(), folder: CONTRACTS.into(), added: true, task: "Read it".into() }],
             ..bot.spec.clone()
         }).unwrap();
         let left = state(&e, &bot.id);
         assert!(left.waiting.is_empty() && left.troubles.is_empty());
-        e.happened(&bot.id, vec![Happening::new("x".into(), What::Added, "x.pdf".into()).in_folder(Path::new("/contracts"))], 0).unwrap();
+        e.happened(&bot.id, vec![Happening::new("x".into(), What::Added, "x.pdf".into()).in_folder(Path::new(CONTRACTS))], 0).unwrap();
         e.wake_now(&bot.id, None).unwrap();
         let prompt = fake.1.lock().unwrap().last().unwrap().clone();
         assert!(prompt.contains("Read it") && prompt.contains("/contracts") && !prompt.contains("List the sums"), "{prompt}");
@@ -1011,8 +1016,8 @@ mod tests {
         let bot = e.create(BotSpec {
             name: "test".into(),
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
-                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: INVOICES.into(), added: true, task: "Import CSV".into() },
             ],
             ..BotSpec::default()
         }).unwrap();
@@ -1026,9 +1031,9 @@ mod tests {
         // "Run again" keeps only the PDF task even after another rule is added on the same folder.
         e.update(&bot.id, BotSpec {
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
-                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
-                Trigger::FileChange { glob: "**/*".into(), folder: "/invoices".into(), added: true, task: "Log any file".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: INVOICES.into(), added: true, task: "Import CSV".into() },
+                Trigger::FileChange { glob: "**/*".into(), folder: INVOICES.into(), added: true, task: "Log any file".into() },
             ],
             ..bot.spec.clone()
         }).unwrap();
@@ -1061,9 +1066,9 @@ mod tests {
         let bot = e.create(BotSpec {
             name: "test".into(),
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "Check PDF".into() },
-                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "Import CSV".into() },
-                Trigger::FileChange { glob: "**/*".into(), folder: "/invoices".into(), added: true, task: "Log any file".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "Check PDF".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: INVOICES.into(), added: true, task: "Import CSV".into() },
+                Trigger::FileChange { glob: "**/*".into(), folder: INVOICES.into(), added: true, task: "Log any file".into() },
             ],
             ..BotSpec::default()
         }).unwrap();
@@ -1074,7 +1079,7 @@ mod tests {
         raw["wakes"] = serde_json::json!({
             &bot.id: {
                 "waiting": [
-                    { "key": "/invoices/legacy.pdf|1", "what": "added", "name": "legacy.pdf", "folder": "/invoices", "atMs": noon }
+                    { "key": "/invoices/legacy.pdf|1", "what": "added", "name": "legacy.pdf", "folder": INVOICES, "atMs": noon }
                 ]
             }
         });
@@ -1090,7 +1095,7 @@ mod tests {
                     "summary": "done",
                     "woke": {
                         "by": [
-                            { "key": "/invoices/old.csv|1", "what": "added", "name": "old.csv", "folder": "/invoices", "atMs": noon }
+                            { "key": "/invoices/old.csv|1", "what": "added", "name": "old.csv", "folder": INVOICES, "atMs": noon }
                         ]
                     }
                 }
@@ -1144,7 +1149,7 @@ mod tests {
             name: "test".into(),
             project_path: "/repo".into(),
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "PDF".into() },
                 Trigger::GitPush { branch: Some("main".into()) },
                 Trigger::GitPr,
                 Trigger::Webhook { path: "hook".into() },
@@ -1159,45 +1164,46 @@ mod tests {
             Happening::new("call-1".into(), What::Call, "/hook".into()),
         ], noon).unwrap();
         assert_eq!(state(&e, &bot.id).waiting.len(), 4);
+        let pdf = format!("{INVOICES}/a.pdf|1");
 
         // Removing GitPush drops only the pending push; PR, webhook, and PDF stay.
         e.update(&bot.id, BotSpec {
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "PDF".into() },
                 Trigger::GitPr,
                 Trigger::Webhook { path: "hook".into() },
             ],
             ..bot.spec.clone()
         }).unwrap();
         let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
-        assert_eq!(left, vec!["/invoices/a.pdf|1", "pull|/repo|42", "call-1"]);
+        assert_eq!(left, vec![pdf.as_str(), "pull|/repo|42", "call-1"]);
 
         // Removing GitPr drops the PR; webhook and PDF stay.
         e.update(&bot.id, BotSpec {
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "PDF".into() },
                 Trigger::Webhook { path: "hook".into() },
             ],
             ..bot.spec.clone()
         }).unwrap();
         let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
-        assert_eq!(left, vec!["/invoices/a.pdf|1", "call-1"]);
+        assert_eq!(left, vec![pdf.as_str(), "call-1"]);
 
         // Changing webhook path drops the old webhook call; PDF stays.
         e.update(&bot.id, BotSpec {
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.pdf".into(), folder: "/invoices".into(), added: true, task: "PDF".into() },
+                Trigger::FileChange { glob: "**/*.pdf".into(), folder: INVOICES.into(), added: true, task: "PDF".into() },
                 Trigger::Webhook { path: "other".into() },
             ],
             ..bot.spec.clone()
         }).unwrap();
         let left: Vec<_> = state(&e, &bot.id).waiting.into_iter().map(|h| h.key).collect();
-        assert_eq!(left, vec!["/invoices/a.pdf|1"]);
+        assert_eq!(left, vec![pdf.as_str()]);
 
         // Changing glob in the same folder from PDF to CSV drops the pending PDF.
         e.update(&bot.id, BotSpec {
             triggers: vec![
-                Trigger::FileChange { glob: "**/*.csv".into(), folder: "/invoices".into(), added: true, task: "CSV".into() },
+                Trigger::FileChange { glob: "**/*.csv".into(), folder: INVOICES.into(), added: true, task: "CSV".into() },
                 Trigger::Webhook { path: "other".into() },
             ],
             ..bot.spec.clone()
