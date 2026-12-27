@@ -699,7 +699,7 @@ export class Component extends DCLogic {
         this.notify(this.tr("Odrzucono. Agent nie kliknie."));
       },
       clickModels: CLICK_MODEL_OPTIONS.map(({ idx, fullName }) => ({
-        name: fullName,
+        name: this.tr(fullName),
         active: s.clickModel === idx,
         pick: () => {
           this.setState({ clickModel: idx });
@@ -714,20 +714,20 @@ export class Component extends DCLogic {
       },
       grounderMeta: (() => {
         const g = this.props.grounderStatus;
-        if (!g) return "Sprawdzam wbudowany serwer lokalny Desk (Qwen3-VL-2B, ~1.5 GB)…";
-        if (g.pulling) return `${g.pullStatus || "Pobieranie"} (${g.pullPercent}%)`;
+        if (!g) return this.tr("Sprawdzam wbudowany serwer lokalny Desk (Qwen3-VL-2B, ~1.5 GB)…");
+        if (g.pulling) return `${g.pullStatus || this.tr("Pobieranie")} (${g.pullPercent}%)`;
         if (g.error) return g.error;
         if (g.available && g.activeModel) {
-          return `✓ Gotowy: wbudowany serwer Desk (${g.activeModel}) — działa lokalnie 100% offline bez Ollamy.`;
+          return this.tr("✓ Gotowy: wbudowany serwer Desk ({model}) — działa lokalnie 100% offline bez Ollamy.", { model: g.activeModel });
         }
-        return `Wbudowany serwer Desk (${g.recommendedModel}, ${g.recommendedSize}) — kliknij Pobierz, zero Ollamy.`;
+        return this.tr("Wbudowany serwer Desk ({model}, {size}) — kliknij Pobierz, zero Ollamy.", { model: g.recommendedModel, size: g.recommendedSize });
       })(),
       grounderCanPull: Boolean(
         this.props.grounderStatus &&
         !this.props.grounderStatus.available &&
         !this.props.grounderStatus.pulling
       ),
-      grounderPullLabel: `Pobierz ${this.props.grounderStatus?.recommendedModel ?? "Qwen3-VL-2B (Desk)"} (${this.props.grounderStatus?.recommendedSize ?? "~1.5 GB"})`,
+      grounderPullLabel: `${this.tr("Pobierz")} ${this.props.grounderStatus?.recommendedModel ?? "Qwen3-VL-2B (Desk)"} (${this.props.grounderStatus?.recommendedSize ?? "~1.5 GB"})`,
       grounderPulling: Boolean(this.props.grounderStatus?.pulling),
       grounderPct: `${this.props.grounderStatus?.pullPercent ?? 0}%`,
       pullGrounder: () => {
@@ -909,7 +909,7 @@ export class Component extends DCLogic {
             noteOk: localReady
               ? "✓ Gotowy · 100% offline bez API i bez Ollamy"
               : localBusy
-                ? `${g?.pullStatus || "Pobieranie"} (${g?.pullPercent ?? 0}%)`
+                ? `${g?.pullStatus || this.tr("Pobieranie")} (${g?.pullPercent ?? 0}%)`
                 : "Kliknij Rozpocznij lub Pobierz (~1.5 GB) — zero API i Ollamy",
             noteMissing: "Kliknij Pobierz (~1.5 GB), aby pobrać wbudowany serwer Desk",
           },

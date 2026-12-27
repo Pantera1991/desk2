@@ -12,6 +12,7 @@ import type {
   TranscriptionTaskStatus,
 } from "@desk2/protocol";
 import { api } from "@/lib/api";
+import { plural } from "@/lib/answerParts";
 import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import {
@@ -710,8 +711,8 @@ export function TranscriptionPanel() {
                 <div className="row wrap caption subtle" style={{ gap: 8 }}>
                   <span>{formatDateShort(item.createdMs)}</span>
                   <span>{item.source === "micAndSystem" ? "mik+system" : "mik"}</span>
-                  <span>{item.speakerCount} mówców</span>
-                  {item.taskCount > 0 && <span className="t-accent">{item.taskCount} zadań</span>}
+                  <span>{item.speakerCount} {plural(item.speakerCount, "mówca", "mówców", "mówców")}</span>
+                  {item.taskCount > 0 && <span className="t-accent">{item.taskCount} {plural(item.taskCount, "zadanie", "zadania", "zadań")}</span>}
                 </div>
                 {item.snippet && <p className="muted caption tr-snippet">{item.snippet}</p>}
               </button>
