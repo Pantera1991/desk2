@@ -544,7 +544,8 @@ pub async fn serve_stream<R, W>(
     let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
     let mut muted = initial_muted;
     let mut last_rx = Instant::now();
-    let mut rx_buf: Vec<u8> = initial_rx_buf;
+    let mut rx_buf = Vec::with_capacity(2048);
+    let mut recv = initial_rx_buf.as_slice().chain(recv);
     let mut tmp = [0u8; 2048];
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     #[cfg(feature = "voice")]

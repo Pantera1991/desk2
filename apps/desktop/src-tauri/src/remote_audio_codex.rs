@@ -1730,6 +1730,38 @@ fn spawn_handoff_agent(
     });
 }
 
+/// During SDP and ICE the microphone is already running. Never drop a fragment of a
+/// length-prefixed frame. Keep a second of pre-roll and preserve control frames.
+fn buffer_during_setup(buf: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    buf.extend_from_slice(bytes);
+    let mut at = 0;
+    let mut audio = Vec::new();
+    let mut controls = 0;
+    while buf.len() - at >= 4 {
+        let n = u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()) as usize;
+        if !(1..=MAX_INBOUND_FRAME).contains(&n) {
+            return false;
+        }
+        let end = at + 4 + n;
+        if end > buf.len() {
+            break;
+        }
+        match validate_inbound_frame(&buf[at + 4..end]) {
+            Ok((TAG_AUDIO_UP, _)) => audio.push(at..end),
+            Ok(_) => controls += 1,
+            Err(_) => return false,
+        }
+        at = end;
+    }
+    if controls > 50 {
+        return false;
+    }
+    for old in audio.iter().rev().skip(50) {
+        buf.drain(old.clone());
+    }
+    true
+}
+
 /// Serves one full-duplex phone audio stream backed by ChatGPT Realtime via `codex app-server`.
 ///
 /// On any Codex failure (missing binary, not logged in, exhausted limit, non-OpenAI endpoint,
@@ -2038,8 +2070,10 @@ where
                         return CodexOutcome::Ended;
                     }
                     Ok(n) => {
-                        if rx_buf.len() + n <= MAX_INBOUND_FRAME * 4 {
-                            rx_buf.extend_from_slice(&tmp[..n]);
+                        if !buffer_during_setup(&mut rx_buf, &tmp[..n]) {
+                            stream_cancelled.store(true, Ordering::Release);
+                            rpc.shutdown().await;
+                            return CodexOutcome::Ended;
                         }
                     }
                 }
@@ -2225,8 +2259,10 @@ where
                         return CodexOutcome::Ended;
                     }
                     Ok(n) => {
-                        if rx_buf.len() + n <= MAX_INBOUND_FRAME * 4 {
-                            rx_buf.extend_from_slice(&tmp[..n]);
+                        if !buffer_during_setup(&mut rx_buf, &tmp[..n]) {
+                            stream_cancelled.store(true, Ordering::Release);
+                            rpc.shutdown().await;
+                            return CodexOutcome::Ended;
                         }
                     }
                 }
@@ -2357,6 +2393,8 @@ where
     let silence_frame = [0.0f32; FRAME_SAMPLES];
 
     let mut muted = false;
+    let mut setup = std::mem::take(&mut rx_buf);
+    let mut input = setup.as_slice().chain(&mut *recv);
     let started_at = Instant::now();
     let mut last_rx = Instant::now();
     let mut keepalive_tick = tokio::time::interval(Duration::from_millis(20));
@@ -2751,7 +2789,7 @@ where
                     Some(CodexNotif::Sdp(_)) => {}
                 }
             }
-            read_res = recv.read(&mut tmp) => {
+            read_res = input.read(&mut tmp) => {
                 let n = match read_res {
                     Ok(0) => break,
                     Ok(n) => {
@@ -2919,6 +2957,8 @@ where
     opus_dec_buf.fill(0.0);
     opus_dec_buf.clear();
 
+    rx_buf.extend_from_slice(input.get_ref().0);
+    setup.fill(0);
     if let Some(kind) = fallback_kind {
         CodexOutcome::Fallback {
             kind,
@@ -5077,10 +5117,28 @@ stop_evt.set()
             serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut BargeInState::new(1), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
+        // The microphone starts before ICE completes. Leave more than 4 KiB in the pipe.
+        send_speech_frames(&mut cw, 40, &mut 0, &mut 0).await;
+        write_binary_frame(&mut cw, TAG_PING, &1u64.to_be_bytes()).await.unwrap();
         let mut lb = [0u8; 4];
         tokio::time::timeout(Duration::from_secs(5), cr.read_exact(&mut lb)).await.unwrap().unwrap();
         let mut first = vec![0u8; u32::from_be_bytes(lb) as usize];
         cr.read_exact(&mut first).await.unwrap();
+
+        write_binary_frame(&mut cw, TAG_PING, &2u64.to_be_bytes()).await.unwrap();
+        for n in [1u64, 2] {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    cr.read_exact(&mut lb).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(lb) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_PONG {
+                        assert_eq!(&frame[1..], &n.to_be_bytes());
+                        break;
+                    }
+                }
+            }).await.unwrap();
+        }
 
         // New phone app sends TAG_WORDS(READY) during CodexLive -> must be ignored without dropping the call!
         write_binary_frame(&mut cw, TAG_WORDS, &[0u8, 0, 0, 0, 0]).await.unwrap();
