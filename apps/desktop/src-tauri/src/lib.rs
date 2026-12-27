@@ -5293,6 +5293,7 @@ pub fn run() {
             persistent_tools::persistent_resume,
             persistent_tools::persistent_pause,
             persistent_tools::persistent_confirm_finish,
+            persistent_tools::persistent_reject_finish,
             persistent_tools::persistent_stop,
             persistent_tools::persistent_reset,
             persistent_tools::local_worker_get,

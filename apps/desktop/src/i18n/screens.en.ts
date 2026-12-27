@@ -1471,6 +1471,7 @@ export const screensEn: Record<string, string> = {
   "Nowa sesja w {name}. Shift i kliknięcie: wybór czat albo terminal.": "New session in {name}. Shift-click: choose a chat or a terminal.",
   "Czat": "Chat",
   "Czat CLI": "Chat CLI",
+  "Potwierdź zakończenie": "Confirm finish",
   "Terminal (CLI)": "Terminal (CLI)",
   "Zapamiętaj wybór": "Remember the choice",
   "Shift i kliknięcie + zapyta znowu.": "Shift-click + asks again.",

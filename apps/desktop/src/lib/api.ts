@@ -1902,6 +1902,8 @@ export const api = {
   },
   persistentConfirmFinish: async (chatId: string, reviewId?: string): Promise<PersistentStatus> =>
     invoke<PersistentStatus>("persistent_confirm_finish", { chatId, verificationReviewId: reviewId ?? null }),
+  persistentRejectFinish: async (chatId: string): Promise<PersistentStatus> =>
+    invoke<PersistentStatus>("persistent_reject_finish", { chatId }),
   persistentStop: async (chatId: string): Promise<PersistentStatus> => invoke<PersistentStatus>("persistent_stop", { chatId }),
   persistentReset: async (chatId: string): Promise<PersistentStatus> =>
     isTauriRuntime() ? invoke<PersistentStatus>("persistent_reset", { chatId }) : { status: "idle" },

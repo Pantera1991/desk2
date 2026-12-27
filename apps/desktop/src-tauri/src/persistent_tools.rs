@@ -310,7 +310,46 @@ fn kick(app: &AppHandle, chat_id: &str) -> bool {
 pub fn persistent_confirm_finish(handle: AppHandle, chat_id: String, verification_review_id: Option<String>) -> Result<Value, String> {
     crate::chat::unlocked(&handle.state::<crate::lock::Lock>())?;
     let engine = handle.state::<Persistent>();
-    engine.confirm_finish(&chat_id, verification_review_id.as_deref()).map(|run| run.owner_view(crate::persistent::now_ms()))
+    let run = engine.confirm_finish(&chat_id, verification_review_id.as_deref())?;
+    if verification_review_id.is_none()
+        && run.status == crate::persistent::Status::Active
+        && let Some(summary) = run.pending_finish_summary.clone()
+    {
+        let cwd = handle
+            .state::<Chats>()
+            .info(&chat_id)
+            .map(|(_, c, _)| c)
+            .or_else(|| run.verify_cwd.as_deref().map(PathBuf::from))
+            .unwrap_or_default();
+        let _ = engine.finish(&chat_id, &summary, &cwd, false);
+        let after = engine.get(&chat_id);
+        if after.status == crate::persistent::Status::Active
+            && !handle.state::<Chats>().has_running_turn(&chat_id)
+            && let Some(prompt) = engine.begin_round(&chat_id, worker_ready(&handle))
+        {
+            send_round(&handle, &chat_id, prompt);
+        }
+        return Ok(engine.get(&chat_id).owner_view(crate::persistent::now_ms()));
+    }
+    Ok(run.owner_view(crate::persistent::now_ms()))
+}
+
+/// Human action: reject a finish waiting for confirmation and continue (when budget remains).
+#[tauri::command(async)]
+pub fn persistent_reject_finish(handle: AppHandle, chat_id: String) -> Result<Value, String> {
+    crate::chat::unlocked(&handle.state::<crate::lock::Lock>())?;
+    let engine = handle.state::<Persistent>();
+    let run = engine.reject_finish(&chat_id)?;
+    if run.status == crate::persistent::Status::Active
+        && !handle.state::<Chats>().has_running_turn(&chat_id)
+        && let Some(prompt) = engine.begin_round(&chat_id, worker_ready(&handle))
+    {
+        let rejected = format!(
+            "The owner rejected completion. Continue working toward the objective and address anything missing.\n\n{prompt}"
+        );
+        send_round(&handle, &chat_id, rejected);
+    }
+    Ok(engine.get(&chat_id).owner_view(crate::persistent::now_ms()))
 }
 
 #[tauri::command(async)]
