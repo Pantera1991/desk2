@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Maximize2, RotateCw, X } from "lucide-react";
+import { useAddressSelect } from "@/lib/addressField";
 import { isTauriRuntime } from "@/lib/api";
 import { closeBeside, openInSystemBrowser, takePendingUrl, useLinks } from "@/lib/links";
 import { matchesKeyEvent } from "@/lib/keys";
@@ -35,6 +36,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
+  const addressSelect = useAddressSelect();
   const widthKey = session === DESK_SESSION ? WIDTH_KEY : `${WIDTH_KEY}.${session}`;
   const [width, resizeTo] = usePaneWidth(widthKey, 520, widest);
   const native = isTauriRuntime();
@@ -133,7 +135,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
           onClick={() => act(active?.loading ? "stop" : "reload")}>{active?.loading ? <Loader2 size={15} className="session-browser-spin" /> : <RotateCw size={15} />}</button>
         <form className="session-browser-address" onSubmit={submit}>
           <input value={address} aria-label={t("link.address")} spellCheck={false} autoComplete="off"
-            onFocus={(e) => { setEditing(true); e.currentTarget.select(); }} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} />
+            onFocus={(e) => { setEditing(true); addressSelect.onFocus(e); }} onMouseDown={addressSelect.onMouseDown}
+            onBlur={() => { setEditing(false); addressSelect.onBlur(); }} onChange={(e) => setAddress(e.target.value)} />
           {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
         </form>
         <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />

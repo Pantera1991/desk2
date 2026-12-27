@@ -142,6 +142,24 @@ describe("going back to a conversation from the history", () => {
     expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
   });
 
+  it("opens one whose worktree was removed to read, never in a folder that is not there (M-38)", async () => {
+    const gone = session("hist-2", { path: "/p/acme-crm-worktrees/mcp/zadanie-j", gone: true, worktreeOf: "/p/acme-crm" });
+    for (const way of ["chat", "term"] as const) {
+      await resume(gone, way);
+      expect(threads()).toHaveLength(1);
+      expect(threads()[0]).toMatchObject({ meta: { tile: null, projectPath: null, cwd: gone.path }, chat: { sessionId: "hist-2", turns: [{ role: "user" }, { role: "agent" }] } });
+      expect(takeLoose()).toBe(threads()[0].meta.id);
+      expect(fake.navigate).toHaveBeenLastCalledWith({ to: SCREEN_ROUTE.rozmowa });
+    }
+    expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
+    // Going on in the project starts a new conversation of the agent that is told the old one; the old one stays as it is.
+    const { store } = fake.chats;
+    const { id } = threads()[0].meta;
+    await store.configure(id, { cwd: "/p/acme-crm", projectPath: "/p/acme-crm", projectName: "acme-crm" });
+    expect(store.get(id)!.chat).toMatchObject({ sessionId: null, turns: [{ role: "user" }, { role: "agent" }] });
+    expect(store.needsCarryOver(id)).toBe(true);
+  });
+
   it("opens nothing when the transcript is gone or the person gave up", async () => {
     await expect(resume(session("hist-3", { id: "gone" }))).rejects.toThrow("Nie ma zapisu tej rozmowy.");
     expect(fake.desk.openProjectSession).not.toHaveBeenCalled();

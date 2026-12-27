@@ -826,6 +826,8 @@ impl ProofEngine {
         let mut touched_candidates: Vec<(usize, PathBuf, String, Option<String>)> = Vec::new();
         let mut child_candidates: Vec<(PathBuf, String, Option<String>)> = Vec::new();
         let mut unowned_candidates: Vec<(PathBuf, String, Option<String>)> = Vec::new();
+        // A worktree made for a session, or the work of that session, is no change of this answer.
+        let mut changed_here = false;
 
         let peers: Vec<(PathBuf, String)> = repo_worktrees(&cwd_canon)
             .into_iter()
@@ -847,6 +849,14 @@ impl ProofEngine {
             if !changed {
                 continue;
             }
+            let known = turn.peer_baselines.contains_key(&wt_key);
+            let changed_code = |state: &CodeState| {
+                known || state.dirty || (state.head != turn.cwd_baseline.head && config::has_own_commit(&wt))
+            };
+            let touched = turn.touched_worktrees.contains(&wt_key);
+            changed_here |= !child_cwds.contains(&wt_key)
+                && (touched || !turn.had_concurrent_unrelated_turn)
+                && changed_code(&now_wt);
             if let Some(pos) = turn.touched_worktrees.iter().rposition(|k| k == &wt_key) {
                 touched_candidates.push((pos, wt, wt_key, base_head));
             } else if child_cwds.contains(&wt_key) {
@@ -856,7 +866,7 @@ impl ProofEngine {
             }
         }
 
-        if !touched_candidates.is_empty() || !child_candidates.is_empty() || !unowned_candidates.is_empty() {
+        if changed_here {
             self.note_changed_turn(&slug, &cwd_key);
         }
         let chosen: Option<(PathBuf, String, Option<String>)> = if let Some((_, wt, key, base)) =
@@ -3139,6 +3149,58 @@ mod tests {
         assert_eq!(host.slots_taken.load(Ordering::SeqCst), 1, "identical code state after ff-merge must reuse child's proof");
         let lines = std::fs::read_to_string(&counter).unwrap();
         assert_eq!(lines.lines().count(), 1, "check command must have executed exactly once");
+    }
+
+    #[test]
+    fn a_manager_that_only_gave_work_away_changed_nothing_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+        let main_wt = dir.path().join("main");
+        std::fs::create_dir_all(&main_wt).unwrap();
+        make_project(&main_wt, "exit 0");
+        git(&main_wt, &["init", "-q", "-b", "main"]);
+        git(&main_wt, &["add", "."]);
+        git(&main_wt, &["commit", "-q", "-m", "init"]);
+        git(&main_wt, &["branch", "release"]);
+        std::fs::write(main_wt.join("b.txt"), "b").unwrap();
+        git(&main_wt, &["add", "."]);
+        git(&main_wt, &["commit", "-q", "-m", "second"]);
+        let worktree = |name: &str, from: &str| {
+            let path = dir.path().join(name);
+            git(&main_wt, &["worktree", "add", "-q", "-b", &format!("wf/{name}"), path.to_str().unwrap(), from]);
+            path
+        };
+        let lead = SessionEntry { slug: "lead".into(), cwd: main_wt.clone(), parent: None };
+        let host = Arc::new(SessionsHost::new(vec![lead]));
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        let turn = |work: &dyn Fn()| {
+            engine.on_turn_start(&main_wt, "lead");
+            work();
+            engine.on_turn_end(&main_wt, "lead", false, false);
+            engine.view_for_session(&main_wt, None, Some("lead")).turn_changed
+        };
+
+        // Only a worktree, also one that starts from another branch.
+        assert!(!turn(&|| engine.on_turn_touch("lead", &main_wt, &worktree("a", "main"))));
+        assert!(!turn(&|| engine.on_turn_touch("lead", &main_wt, &worktree("b", "release"))));
+        // A session in a new worktree that already writes, and a task for one that is there.
+        let kid = dir.path().join("kid");
+        assert!(!turn(&|| {
+            engine.on_turn_touch("lead", &main_wt, &worktree("kid", "main"));
+            host.sessions.lock().unwrap().push(SessionEntry { slug: "kid".into(), cwd: kid.clone(), parent: Some("lead".into()) });
+            std::fs::write(kid.join("index.js"), "console.log('kid');\n").unwrap();
+        }));
+        assert!(!turn(&|| std::fs::write(kid.join("index.js"), "console.log('more');\n").unwrap()));
+
+        // Its own work still counts: in another worktree, committed in a new one, and in its own folder.
+        assert!(turn(&|| std::fs::write(dir.path().join("a/index.js"), "console.log('lead');\n").unwrap()));
+        assert!(turn(&|| {
+            let path = worktree("c", "main");
+            std::fs::write(path.join("c.txt"), "c").unwrap();
+            git(&path, &["add", "."]);
+            git(&path, &["commit", "-q", "-m", "third"]);
+        }));
+        assert!(turn(&|| std::fs::write(main_wt.join("index.js"), "console.log('main');\n").unwrap()));
     }
 
     #[test]

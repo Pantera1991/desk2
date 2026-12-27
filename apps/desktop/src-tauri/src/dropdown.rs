@@ -341,8 +341,47 @@ pub fn toggle(app: &AppHandle) {
     }
 }
 
+/// Wayland brings a window forward only with a token of the click that asked for it (L-24).
+#[cfg(target_os = "linux")]
+mod wayland {
+    use gtk::prelude::*;
+    use tauri::Window;
+
+    fn on(window: &Window, act: impl FnOnce(gtk::ApplicationWindow) + Send + 'static) {
+        let at = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(window) = at.gtk_window()
+                && window.display().backend().is_wayland()
+            {
+                act(window);
+            }
+        });
+    }
+
+    /// The next request for the focus goes with this token.
+    pub fn with_ticket(window: &Window, ticket: String) {
+        let Ok(ticket) = std::ffi::CString::new(ticket) else { return };
+        on(window, move |window| {
+            // SAFETY: it is the Wayland display, and GDK copies the text.
+            unsafe {
+                gdk_wayland_sys::gdk_wayland_display_set_startup_notification_id(window.display().as_ptr().cast(), ticket.as_ptr());
+            }
+        });
+    }
+
+    /// A window that appears anew is not minimized. Nothing tells a program whether its window is.
+    pub fn appear_anew(window: &Window) {
+        on(window, |window| {
+            window.hide();
+            window.show();
+        });
+    }
+}
+
 /// Somebody opened Desk again while it runs: its window comes to the front, also from a hidden dropdown.
-pub fn show(app: &AppHandle) {
+/// `ticket`: the token of their click, on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub fn show(app: &AppHandle, ticket: Option<String>) {
     let app = app.clone();
     std::thread::spawn(move || {
         let Some(window) = crate::main_window(&app) else {
@@ -356,6 +395,10 @@ pub fn show(app: &AppHandle) {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(ticket) = ticket {
+            wayland::with_ticket(&window, ticket);
+        }
         let up = !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false);
         if up && dropdown.docked() && !app.state::<crate::lock::Lock>().is_locked() {
             slide_down(&app, window);
@@ -366,6 +409,16 @@ pub fn show(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if is_wayland() && !app.state::<crate::lock::Lock>().is_locked() {
+            for _ in 0..16 {
+                if window.is_focused().unwrap_or(true) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            wayland::appear_anew(&window);
+        }
     });
 }
 

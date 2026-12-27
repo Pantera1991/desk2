@@ -103,6 +103,31 @@ describe("the browser beside a session", () => {
     expect(stands()).toBe(true);
   });
 
+  it("selects the whole address on the press that comes to it, and the next press puts the cursor there (M-11)", async () => {
+    await draw();
+    const field = host.querySelector<HTMLInputElement>(".session-browser-address input")!;
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    /** WebKit: mousedown, then the focus, and with the button up the cursor lands under the mouse. */
+    const click = (at: number) => act(async () => {
+      if (!field.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))) return;
+      field.focus();
+      field.setSelectionRange(at, at);
+    });
+    const selected = () => [field.selectionStart, field.selectionEnd];
+    const whole = [0, "https://allegro.pl/".length];
+    await click(9);
+    expect(selected()).toEqual(whole);
+    now.mockReturnValue(2000);
+    await click(9);
+    expect(selected()).toEqual([9, 9]);
+    // From the chat beside it.
+    await act(async () => host.querySelector("textarea")!.focus());
+    now.mockReturnValue(3000);
+    await click(4);
+    expect(selected()).toEqual(whole);
+    now.mockRestore();
+  });
+
   it("closes with ✕ and with ⌘W, also while the person writes, and the key goes no further", async () => {
     await draw();
     await act(async () => host.querySelector<HTMLButtonElement>("header [aria-label='link.close']")!.click());

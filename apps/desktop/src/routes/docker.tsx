@@ -4,10 +4,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
+import { useKeyTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
-import { translate, type MessageKey } from "@/i18n";
+import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import type { DockerAgentAccess } from "@desk2/protocol";
 import { usePageStage } from "@/lib/pageStage";
@@ -26,17 +26,9 @@ export function DockerView() {
   const toast = useToast();
   const navigate = useNavigate();
   const desk = useDesk();
-  const { lang } = usePrefs();
   const [previewUrl, setPreviewUrl] = useState("");
 
-  const tr = useCallback(
-    (text: string): string => {
-      if (lang === "pl") return text;
-      const key = DOCKER_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
-    },
-    [lang],
-  );
+  const tr = useKeyTr(DOCKER_KEY_OF);
 
   const query = useQuery({
     queryKey: ["docker-snapshot"],

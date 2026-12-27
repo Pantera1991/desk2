@@ -3,6 +3,7 @@
 //! meet, and the system gives it back when the process ends in any way.
 
 use std::fs::{File, TryLockError};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,9 +37,34 @@ fn request(support: &Path) -> PathBuf {
     dir(support).join("show")
 }
 
+/// Linux: the right to come forward that the click on the icon gave to this process. A bare terminal gives none.
+fn ticket() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].iter().find_map(|name| clean(&std::env::var(name).ok()?))
+}
+
+const TICKET_MAX: usize = 256;
+
+/// The text comes from a file or from the environment, so only what looks like a token passes.
+fn clean(ticket: &str) -> Option<String> {
+    let fits = |c: char| c.is_ascii_alphanumeric() || "-_./|:+=@%~,".contains(c);
+    ((1..=TICKET_MAX).contains(&ticket.len()) && ticket.chars().all(fits)).then(|| ticket.to_string())
+}
+
+/// The request appears whole: the first Desk looks at it as soon as it is there.
+fn ask(support: &Path, ticket: Option<&str>) -> std::io::Result<()> {
+    let draft = dir(support).join(format!("show-{}", std::process::id()));
+    std::fs::write(&draft, ticket.unwrap_or_default())?;
+    std::fs::rename(&draft, request(support)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&draft);
+    })
+}
+
 /// Whether this process may go on. It has to be asked before anything reads or writes the data.
 pub fn first(support: &Path) -> bool {
-    match claim(support, PATIENCE) {
+    match claim(support, ticket().as_deref(), PATIENCE) {
         Claim::First(lock) => {
             if let Some(lock) = lock {
                 let _ = LOCK.set(lock);
@@ -53,7 +79,7 @@ pub fn first(support: &Path) -> bool {
     }
 }
 
-fn claim(support: &Path, patience: Duration) -> Claim {
+fn claim(support: &Path, ticket: Option<&str>, patience: Duration) -> Claim {
     let file = std::fs::create_dir_all(dir(support))
         .and_then(|()| File::options().read(true).write(true).create(true).truncate(false).open(dir(support).join("lock")));
     let file = match file {
@@ -80,7 +106,7 @@ fn claim(support: &Path, patience: Duration) -> Claim {
         }
         if !asked {
             let_it_come_forward();
-            asked = File::create(&show).is_ok();
+            asked = ask(support, ticket).is_ok();
         } else if !show.exists() {
             return Claim::Shown;
         }
@@ -92,14 +118,32 @@ fn claim(support: &Path, patience: Duration) -> Claim {
     }
 }
 
-/// Takes a request to show the window, once.
-fn take(support: &Path) -> bool {
-    !LEAVING.load(Ordering::SeqCst) && std::fs::remove_file(request(support)).is_ok()
+/// A request of another Desk to show the window.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    ticket: Option<String>,
+}
+
+/// Takes a request, once.
+fn take(support: &Path) -> Option<Asked> {
+    if LEAVING.load(Ordering::SeqCst) {
+        return None;
+    }
+    let show = request(support);
+    let mut text = String::new();
+    if std::fs::symlink_metadata(&show).ok()?.is_file()
+        && let Ok(file) = File::open(&show)
+        && file.take(TICKET_MAX as u64 + 1).read_to_string(&mut text).is_err()
+    {
+        text.clear();
+    }
+    std::fs::remove_file(&show).ok()?;
+    Some(Asked { ticket: clean(&text) })
 }
 
 fn answer(app: &AppHandle, support: &Path) {
-    if take(support) {
-        crate::dropdown::show(app);
+    if let Some(asked) = take(support) {
+        crate::dropdown::show(app, asked.ticket);
     }
 }
 
@@ -170,7 +214,7 @@ mod tests {
     const LONG: Duration = Duration::from_secs(20);
 
     fn first(support: &Path) -> File {
-        match claim(support, SHORT) {
+        match claim(support, None, SHORT) {
             Claim::First(Some(lock)) => lock,
             other => panic!("{other:?}"),
         }
@@ -186,25 +230,38 @@ mod tests {
         let _dev = first(&dev);
 
         let folder = desk.clone();
-        let second = std::thread::spawn(move || claim(&folder, LONG));
-        while !take(&desk) {
+        let second = std::thread::spawn(move || claim(&folder, Some("gnome-shell/Desk/42-0-host_TIME7"), LONG));
+        let asked = loop {
+            if let Some(asked) = take(&desk) {
+                break asked;
+            }
             std::thread::sleep(STEP);
-        }
+        };
+        assert_eq!(asked.ticket.as_deref(), Some("gnome-shell/Desk/42-0-host_TIME7"), "the right to come forward goes along (L-24)");
         assert!(matches!(second.join().unwrap(), Claim::Shown));
-        assert!(!take(&desk), "one request shows the window once");
+        assert_eq!(take(&desk), None, "one request shows the window once");
+
+        // Without a token, or with something else in its place, the window is still asked for.
+        for text in ["", "two words", "a\nb", "a\0b", "żeton", &"x".repeat(TICKET_MAX + 1), &"x".repeat(5_000_000)] {
+            std::fs::write(request(&desk), text).unwrap();
+            assert_eq!(take(&desk), Some(Asked { ticket: None }));
+        }
+        std::fs::write(request(&desk), [0xff, 0xfe]).unwrap();
+        assert_eq!(take(&desk), Some(Asked { ticket: None }));
+        assert_eq!(std::fs::read_dir(dir(&desk)).unwrap().count(), 1, "only the lock stays");
 
         // The first one hangs: the second does not start on its data.
-        assert!(matches!(claim(&desk, SHORT), Claim::Stuck));
+        assert!(matches!(claim(&desk, None, SHORT), Claim::Stuck));
         assert!(!request(&desk).exists());
 
         // A restart: the old one does not answer any more, and the new one takes over when it has ended.
         leaving();
         let folder = desk.clone();
-        let next = std::thread::spawn(move || claim(&folder, LONG));
+        let next = std::thread::spawn(move || claim(&folder, None, LONG));
         while !request(&desk).exists() {
             std::thread::sleep(STEP);
         }
-        assert!(!take(&desk));
+        assert_eq!(take(&desk), None);
         drop(lock);
         assert!(matches!(next.join().unwrap(), Claim::First(Some(_))));
         assert!(!request(&desk).exists(), "nobody is left to answer it");

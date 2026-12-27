@@ -9,6 +9,7 @@ use crate::{accounts, env, lock, remote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -46,11 +47,13 @@ fn id_of(item: &Value) -> &str {
 pub struct Store {
     path: PathBuf,
     lock: Mutex<()>,
+    /// Desk has begun to end its agents. The page sees chats that stand and would write that nothing was going on.
+    closed: AtomicBool,
 }
 
 impl Store {
     pub fn new(support: &Path) -> Self {
-        Self { path: support.join("resume-after-update.json"), lock: Mutex::new(()) }
+        Self { path: support.join("resume-after-update.json"), lock: Mutex::new(()), closed: AtomicBool::new(false) }
     }
 
     fn read(&self) -> Option<Plan> {
@@ -86,6 +89,9 @@ impl Store {
     /// plan written by an earlier process, and clears its own file once nothing is active.
     fn checkpoint(&self, mut plan: Plan) -> Result<(), String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.closed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         if let Some(old) = self.read()
             && old.pid != plan.pid
         {
@@ -105,10 +111,11 @@ impl Store {
     /// Final fallback on `RunEvent::Exit` before `Chats::shutdown()`: ensures any still-running
     /// headless chat processes are recorded even if the window was already closed or killed.
     fn record_running_on_exit(&self, running: &[(String, Option<String>)], version: &str, pid: u32) -> Result<(), String> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.closed.store(true, Ordering::SeqCst);
         if running.is_empty() {
             return Ok(());
         }
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let existing = self.read();
         if existing.as_ref().is_some_and(|old| old.pid != pid) {
             return Ok(());
@@ -402,6 +409,18 @@ mod tests {
         store.checkpoint(plan(10, &[])).unwrap();
         assert!(!store.path.exists());
         assert_eq!(store.plan(11), None);
+    }
+
+    #[test]
+    fn the_page_does_not_wipe_the_plan_when_the_agents_have_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        let working = Plan { version: "2.0.18".into(), pid: 42, items: vec![json!({ "chatId": "a", "worked": true })], ..Plan::default() };
+        store.save(working.clone()).unwrap();
+        store.record_running_on_exit(&[], "2.0.17", 42).unwrap();
+        // The agents were ended, so for the page nothing works any more.
+        store.checkpoint(Plan { version: "2.0.17".into(), pid: 42, ..Plan::default() }).unwrap();
+        assert_eq!(store.plan(43), Some(working));
     }
 
     #[test]

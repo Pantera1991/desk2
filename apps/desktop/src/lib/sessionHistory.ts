@@ -33,10 +33,10 @@ export const useHistory = () =>
 
 const isWithin = (folder: string, root: string) => folder === root || folder.startsWith(root + "/") || folder.startsWith(root + "\\");
 
-/** The project a folder is in, also from a subfolder or a worktree. */
+/** The project a folder is in, also from a subfolder or a worktree. One that Desk removed is known by its place alone. */
 export function projectRoot(path: string, projects: Project[]): string {
   const folder = normalizeProjectPath(path);
-  const inside = projects.map((p) => normalizeProjectPath(p.path)).filter((p) => isWithin(folder, p));
+  const inside = projects.map((p) => normalizeProjectPath(p.path)).filter((p) => isWithin(folder, p) || isWithin(folder, `${p}-worktrees`));
   return rootPathOf(inside.reduce((a, b) => (b.length > a.length ? b : a), "") || folder, projects);
 }
 
@@ -50,7 +50,7 @@ export function findSessions(sessions: HistorySession[], scope: HistoryScope, pa
   };
   const near = {
     folder: (s: HistorySession) => normalizeProjectPath(s.path) === normalizeProjectPath(path),
-    project: (s: HistorySession) => rootOf(s.path) === rootOf(path),
+    project: (s: HistorySession) => rootOf(s.worktreeOf ?? s.path) === rootOf(path),
     all: () => true,
   }[scope];
   return sessions.filter((s) => {

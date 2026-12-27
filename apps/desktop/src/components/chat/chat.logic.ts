@@ -54,6 +54,8 @@ export interface ChatPaneProps {
   /** Folder of clean conversations (shown as a choice in the folder menu). */
   cleanDir: string;
   branch: string | null;
+  /** Why no message can be sent from here now; what was written stays in the field. */
+  blocked?: string;
   dirtyCount?: number | null;
   agyInstalled?: boolean;
   availableAgents?: string[];
@@ -966,6 +968,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const atts = this.atts();
     if (this.command(combined, atts.length > 0, asked)) return;
     if ((!combined && !atts.length) || meta.mcpChanging || (chat.busy && !actions.queue)) return;
+    if (this.props.blocked) return this.props.toast(this.props.blocked);
     // Words that come later would land in the next message.
     if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
     this.deliver(combined, atts);

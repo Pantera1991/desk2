@@ -424,6 +424,10 @@ export interface HistorySession {
   lead?: string | null;
   /** How many conversations it gave work to. */
   children?: number;
+  /** Its folder is no longer there: it can be read, but not continued in that place. */
+  gone?: boolean;
+  /** The project of a worktree that is gone. */
+  worktreeOf?: string | null;
 }
 
 export interface Bootstrap {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { remoteNative } from "./remoteNativeApi";
@@ -8,11 +8,11 @@ import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
+import { useKeyTr } from "@/dc/useTr";
 import { useChatsCore } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
-import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
-import { translate, type MessageKey } from "@/i18n";
+import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import type { ServerHost, ServerInventory } from "@desk2/protocol";
 import { buildDiscoveryThreadOptions, formatSshCommand, isSafeSshAlias, mergeSshScan, safeAliasesForCheck } from "./serversModel";
@@ -31,16 +31,8 @@ export function ServersView() {
   const navigate = useNavigate();
   const { store } = useChatsCore();
   const desk = useDesk();
-  const { lang } = usePrefs();
 
-  const tr = useCallback(
-    (text: string): string => {
-      if (lang === "pl") return text;
-      const key = SERVERS_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
-    },
-    [lang],
-  );
+  const tr = useKeyTr(SERVERS_KEY_OF);
 
   const inventoryQuery = useQuery({
     queryKey: ["servers-inventory"],

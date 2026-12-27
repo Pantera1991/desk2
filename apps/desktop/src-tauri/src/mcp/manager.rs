@@ -319,13 +319,23 @@ mod tests {
     }
 
     #[test]
-    fn the_cards_of_a_worktree_and_of_a_close_speak_the_language_of_the_window() {
+    fn the_cards_of_the_work_with_sessions_speak_the_language_of_the_window() {
         let d = Desk::new();
         let card = |tool: &str, args: Value| d.engine.prepare_write_tool(&d.lead, tool, &args).unwrap().details;
         let made = card("create_worktree", json!({ "projectPath": d.project, "name": "koszyk" }));
         assert!(made.starts_with("Utwórz worktree") && made.contains(&format!("projekt: {}\ngałąź: wf/mcp/koszyk\nkatalog: ", d.project)), "{made}");
         d.child("kid");
         assert_eq!(card("close_session", json!({ "slug": "kid" })), "Zamknij podsesję\nsesja: kid");
+        let opens = card("open_session", d.open());
+        assert!(opens.starts_with(&format!("Otwórz sesję\nprojekt: {}\nagent: codex\n", d.project)) && opens.ends_with("\nzadanie: Zrób A"), "{opens}");
+        let sent = card("send_task", json!({ "slug": "kid", "task": "Dopisz test" }));
+        assert!(sent.starts_with("Wyślij zadanie do podsesji\nsesja: kid\ndopasowanie: ") && sent.ends_with("\nzadanie: Dopisz test"), "{sent}");
+        assert_eq!(card("set_session_model", json!({ "slug": "kid", "model": "haiku" })), "Zmień model podsesji\nsesja: kid\nmodel: haiku\nwysiłek: (bez zmian)");
+        for text in [opens, sent] {
+            for english in ["session", "project:", "account", "effort", "(default)", "(new)", "task:"] {
+                assert!(!text.contains(english), "{english} in {text}");
+            }
+        }
     }
 
     #[test]
@@ -521,7 +531,7 @@ mod tests {
         assert_eq!(last(&d), None);
         // One more than it may open unasked: the card says what the session will have.
         for i in 0..MAX_OPEN { d.child(&format!("k{i}")); }
-        assert!(approved(&d, &d.lead, d.open()).contains("permission: YOLO"));
+        assert!(approved(&d, &d.lead, d.open()).contains("uprawnienia: YOLO"));
         assert_eq!(last(&d), Some(Permission::Yolo));
 
         // YOLO without Manager mode, and a Manager whose switch in Options is off: the setting of the owner counts.

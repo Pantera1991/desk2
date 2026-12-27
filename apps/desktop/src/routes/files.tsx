@@ -6,10 +6,10 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { routingApi } from "@/lib/routing";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
+import { useKeyTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
-import { translate, type MessageKey } from "@/i18n";
+import type { MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { usePageStage } from "@/lib/pageStage";
 import { putInPrompt } from "@/lib/sessionPrompt";
@@ -52,18 +52,10 @@ function saveRecentMap(map: Record<string, string[]>): void {
 export function FilesView() {
   const toast = useToast();
   const navigate = useNavigate();
-  const { lang } = usePrefs();
   const { projects, sessions, activeSlug, layout, openProjectSession } = useDesk();
   const tauri = isTauriRuntime();
 
-  const tr = useCallback(
-    (text: string): string => {
-      if (lang === "pl") return text;
-      const key = FILES_KEY_OF.get(text);
-      return key ? translate(lang, key) : text;
-    },
-    [lang],
-  );
+  const tr = useKeyTr(FILES_KEY_OF);
 
   const [pickedPath, setPickedPath] = useState("");
   const [recentMap, setRecentMap] = useState<Record<string, string[]>>(() => loadRecentMap());

@@ -34,6 +34,21 @@ it("the model button marks a pricier model, also for a screen reader", () => {
   expect(opus).not.toMatch(/price-mark|droższy/);
 });
 
+it("keeps what was written when nothing can be sent from here, and says why (M-38)", () => {
+  const s = screen(false);
+  const draft = () => (s.logic.state as unknown as { drafts: Record<string, string> }).drafts["tile:p-claude-0"];
+  const send = () => (s.logic.renderVals() as unknown as { send: () => void }).send();
+  s.logic.setState({ drafts: { "tile:p-claude-0": "Popraw jeszcze test" } } as never);
+  s.logic.props.blocked = "Folderu tej rozmowy już nie ma.";
+  send();
+  expect(s.toast).toHaveBeenCalledWith("Folderu tej rozmowy już nie ma.");
+  expect(s.actions.send).not.toHaveBeenCalled();
+  expect(draft()).toBe("Popraw jeszcze test");
+  s.logic.props.blocked = "";
+  send();
+  expect(s.actions.send).toHaveBeenCalledWith("Popraw jeszcze test", []);
+});
+
 describe("cards of what happened beside the conversation", () => {
   const user = (at: number, text: string) => ({ role: "user" as const, id: String(at), text, attachments: [], at });
   const event = (at: number, text: string) => ({ at, id: `run-${at}`, card: createElement("b", null, text) });

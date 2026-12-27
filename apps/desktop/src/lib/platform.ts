@@ -17,6 +17,9 @@ export function fmtHint(text: string, mac: boolean = isMac()): string {
     .replace(/⌘`/g, "Ctrl+`")
     .replace(/⌘⇧T/g, "Ctrl+Shift+Alt+T")
     .replace(/⌘⇧Q/g, "Ctrl+Shift+Backspace")
+    // Undo and redo belong to the text field, not to Desk, so they are the ones of the system.
+    .replace(/⇧⌘Z|⌘⇧Z/g, "Ctrl+Shift+Z")
+    .replace(/⌘Z/g, "Ctrl+Z")
     .replace(/⌘⇧?/g, "Ctrl+Shift+")
     .replace(/⌥/g, "Alt+");
 }
