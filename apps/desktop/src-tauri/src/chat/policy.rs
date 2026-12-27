@@ -6,7 +6,18 @@ use serde_json::{Value, json};
 const OPENCODE_ASK: &str = "desk-ask";
 
 pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: &std::path::Path) -> &'a mut std::process::Command {
-    let mut rules = json!({"*":"ask","task":"deny"});
+    // OpenCode 2 adds Code Mode (`execute`), background automations and cross-session/worktree
+    // helpers that either hide inner calls from ACP or run without `permission.assert`. Denying
+    // `execute` makes OpenCode 2 expose tools directly so every step reaches Desk and the brake.
+    let mut rules = json!({
+        "*": "ask",
+        "task": "deny",
+        "execute": "deny",
+        "automation_*": "deny",
+        "opencode_session_*": "deny",
+        "opencode_worktree_create": "deny",
+        "cd": "deny"
+    });
     if let Some(skills) = crate::accounts::skills_hub::opencode_skill_rules(support) {
         rules["skill"] = Value::Object(skills);
     }
@@ -16,11 +27,19 @@ pub(super) fn opencode_command<'a>(cmd: &'a mut std::process::Command, support: 
         .env_remove("OPENCODE_CONFIG")
         .env_remove("OPENCODE_CONFIG_DIR")
         .env_remove("OPENCODE_PERMISSION")
+        .env_remove("OPENCODE_FLAGS")
+        .env_remove("OPENCODE_CONFIG_PROJECT_DISABLE")
         .env("OPENCODE_DISABLE_PROJECT_CONFIG", "true")
         .env("OPENCODE_CONFIG_CONTENT", json!({
             "default_agent": OPENCODE_ASK,
             "agent": {OPENCODE_ASK: {"mode":"primary","permission":rules}},
-            // Without this a refused step ends the whole answer, and the rest of the task is not done.
+            // OpenCode 2.4.4+ stores "Allow always" approvals in SQLite across sessions;
+            // disable saving and replaying them so no step can bypass Desk unasked.
+            "policies": [
+                {"action": "experimental.permission.save", "resource": "*", "effect": "deny"},
+                {"action": "experimental.tool.auto", "resource": "*", "effect": "deny"}
+            ],
+            // Without this a refused step in v1 ends the whole answer, and the rest of the task is not done.
             "experimental": {"continue_loop_on_deny": true}
         }).to_string())
 }
@@ -49,19 +68,64 @@ pub(super) fn acp_command<'a>(cmd: &'a mut std::process::Command, cfg: &Config) 
 }
 
 pub(super) fn check_opencode(init: &Value) -> Result<(), String> {
-    // This policy uses the v1 agent and permission schema. Refuse an
-    // unrecognized implementation before opening a session or running a turn.
-    if init["agentInfo"]["name"] != "OpenCode"
-        || !init["agentInfo"]["version"].as_str().is_some_and(opencode_version_supported)
-    {
+    // Refuse an unrecognized implementation or a version whose interactive
+    // ask policy cannot guarantee every step asks Desk before opening a session.
+    if init["agentInfo"]["name"] != "OpenCode" {
         return Err(unavailable());
     }
-    Ok(())
+    let Some(raw) = init["agentInfo"]["version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Err(unavailable());
+    };
+    if opencode_version_supported(raw) {
+        return Ok(());
+    }
+    match parse_opencode_version(raw) {
+        Some(v) if v.major > 2 => Err(format!(
+            "OpenCode {raw}: {}",
+            tr!(
+                "ta nowsza wersja nie jest jeszcze obsługiwana w czacie Deska (nie można potwierdzić trybu pytania o zgodę). Zaktualizuj Deska albo użyj terminala.",
+                "this newer version is not supported in Desk chat yet (the ask-for-permission mode cannot be confirmed). Update Desk or use the terminal."
+            )
+        )),
+        Some(_) => Err(format!(
+            "OpenCode {raw}: {}",
+            tr!(
+                "nie można potwierdzić trybu pytania o zgodę (wymagany co najmniej 2.4.4 albo 1.19.3). Czat nie został uruchomiony. Zaktualizuj OpenCode albo użyj terminala.",
+                "the ask-for-permission mode could not be confirmed (at least 2.4.4 or 1.19.3 is required). Chat was not started. Update OpenCode or use the terminal."
+            )
+        )),
+        None => Err(format!(
+            "OpenCode {raw}: {}",
+            tr!(
+                "nieznana wersja agenta — nie można potwierdzić trybu pytania o zgodę. Zaktualizuj Deska lub OpenCode albo użyj terminala.",
+                "unrecognized agent version — the ask-for-permission mode could not be confirmed. Update Desk or OpenCode, or use the terminal."
+            )
+        )),
+    }
+}
+
+fn parse_opencode_version(version: &str) -> Option<crate::update::SemVer> {
+    let trimmed = version.trim();
+    let token = trimmed
+        .strip_prefix("opencode ")
+        .or_else(|| trimmed.strip_prefix("OpenCode "))
+        .unwrap_or(trimmed)
+        .trim();
+    crate::update::parse_version(token)
 }
 
 pub(crate) fn opencode_version_supported(version: &str) -> bool {
-    crate::update::parse_version(version.trim())
-        .is_some_and(|v| v.major == 1 && (v.minor, v.patch) >= (19, 3) && !v.is_prerelease())
+    // In 2.x, `experimental.permission.save` and `experimental.tool.auto` arrived in 2.4.4;
+    // earlier 2.x releases replay saved SQLite approvals over `ask` rules without asking Desk.
+    parse_opencode_version(version).is_some_and(|v| {
+        !v.is_prerelease()
+            && ((v.major == 1 && (v.minor, v.patch) >= (19, 3))
+                || (v.major == 2 && (v.minor, v.patch) >= (4, 4)))
+    })
 }
 
 pub(super) fn unavailable() -> String {
@@ -179,7 +243,7 @@ impl AskPolicy {
         };
         match update["sessionUpdate"].as_str() {
             Some("current_mode_update") if update["currentModeId"] != expected => Err(unavailable()),
-            Some("config_options_update") if mode_option(update)
+            Some("config_option_update" | "config_options_update") if mode_option(update)
                 .is_some_and(|option| option["currentValue"] != expected) => Err(unavailable()),
             _ => Ok(()),
         }
@@ -192,16 +256,44 @@ mod tests {
     #[test]
     fn a_skill_turned_off_for_opencode_is_off_in_its_chats_too() {
         let support = tempfile::tempdir().unwrap();
-        let rules = || {
+        let config = || {
             let mut cmd = std::process::Command::new("opencode");
+            cmd.env("OPENCODE_FLAGS", "all")
+                .env("OPENCODE_CONFIG_PROJECT_DISABLE", "0");
             opencode_command(&mut cmd, support.path());
+            for cleared in ["OPENCODE_FLAGS", "OPENCODE_CONFIG_PROJECT_DISABLE"] {
+                assert_eq!(
+                    cmd.get_envs().find(|(k, _)| *k == cleared).and_then(|(_, v)| v),
+                    None,
+                    "{cleared} must be stripped"
+                );
+            }
             let text = cmd.get_envs().find(|(k, _)| *k == "OPENCODE_CONFIG_CONTENT").unwrap().1.unwrap().to_str().unwrap().to_owned();
-            serde_json::from_str::<Value>(&text).unwrap()["agent"][OPENCODE_ASK]["permission"].clone()
+            serde_json::from_str::<Value>(&text).unwrap()
         };
-        assert_eq!(rules(), json!({"*":"ask","task":"deny"}));
+        let base_rules = json!({
+            "*": "ask",
+            "task": "deny",
+            "execute": "deny",
+            "automation_*": "deny",
+            "opencode_session_*": "deny",
+            "opencode_worktree_create": "deny",
+            "cd": "deny"
+        });
+        let cfg = config();
+        assert_eq!(cfg["agent"][OPENCODE_ASK]["permission"], base_rules);
+        assert_eq!(
+            cfg["policies"],
+            json!([
+                {"action": "experimental.permission.save", "resource": "*", "effect": "deny"},
+                {"action": "experimental.tool.auto", "resource": "*", "effect": "deny"}
+            ])
+        );
         std::fs::create_dir_all(support.path().join("opencode")).unwrap();
         std::fs::write(support.path().join("opencode/opencode.json"), r#"{"permission":{"skill":{"one":"deny","two":"allow"}}}"#).unwrap();
-        assert_eq!(rules(), json!({"*":"ask","skill":{"one":"deny"},"task":"deny"}));
+        let mut with_skill = base_rules;
+        with_skill["skill"] = json!({"one": "deny"});
+        assert_eq!(config()["agent"][OPENCODE_ASK]["permission"], with_skill);
     }
     #[test]
     fn vibe_asks_about_every_command_in_every_mode() {
@@ -222,8 +314,26 @@ mod tests {
     }
     #[test]
     fn opencode_must_advertise_the_configured_ask_agent() {
+        for supported in ["1.19.3", "1.19.6", "2.4.4", "2.6.7", "opencode v2.6.7"] {
+            assert!(opencode_version_supported(supported), "{supported}");
+        }
+        for rejected in ["1.19.2", "2.0.0", "2.4.3", "2.6.7-beta.1", "3.0.0", "opencode v3.0.0"] {
+            assert!(!opencode_version_supported(rejected), "{rejected}");
+        }
         assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"1.19.3"}})).is_ok());
-        assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"2.0.0"}})).is_err());
+        assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"2.4.4"}})).is_ok());
+        assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"2.6.7"}})).is_ok());
+
+        // Earlier 2.x releases without saved-approval blocking are refused and ask to update OpenCode.
+        let too_old = check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"2.0.0"}})).unwrap_err();
+        assert!(too_old.contains("2.0.0") && too_old.contains("2.4.4"), "{too_old}");
+
+        // Unknown newer major versions name the version and point to updating Desk or using the terminal.
+        let newer = check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"3.0.0"}})).unwrap_err();
+        assert!(newer.contains("3.0.0") && newer.contains("Desk"), "{newer}");
+        let odd = check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"next-2027"}})).unwrap_err();
+        assert!(odd.contains("next-2027"), "{odd}");
+
         let ask = AskPolicy::Opencode;
         assert!(ask.confirm(&json!({"configOptions":[
             {"id":"mode","type":"select","currentValue":"desk-ask"}
@@ -232,6 +342,15 @@ mod tests {
             {"id":"mode","type":"select","currentValue":"build"}
         ]})).is_err());
         assert!(ask.check_update(&json!({"sessionUpdate":"current_mode_update","currentModeId":"build"})).is_err());
+        // OpenCode 2.x ACP emits `config_option_update` (singular).
+        assert!(ask.check_update(&json!({
+            "sessionUpdate":"config_option_update",
+            "configOptions":[{"id":"mode","type":"select","currentValue":"build"}]
+        })).is_err());
+        assert!(ask.check_update(&json!({
+            "sessionUpdate":"config_option_update",
+            "configOptions":[{"id":"mode","type":"select","currentValue":"desk-ask"}]
+        })).is_ok());
     }
     #[test]
     fn ask_policy_confirms_the_actual_value_and_rejects_later_downgrades() {

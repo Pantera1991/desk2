@@ -14,7 +14,7 @@ const PARTS_OF_VIBE: [&str; 6] = ["vibe", "self", "agents", "process", "file_sys
 /// What an agent wants to do. `step` is everything it told about the step, `input` what its tool is called with.
 pub fn check(step: &Value, input: &Value, mut place: Place) -> Option<Stop> {
     place.trash = None;
-    if let Some(folder) = ["cwd", "workdir"].iter().find_map(|k| input[*k].as_str()).and_then(|f| place.path(f, Some(&place.cwd))) {
+    if let Some(folder) = ["workdir", "cwd"].iter().find_map(|k| input[*k].as_str()).and_then(|f| place.path(f, Some(&place.cwd))) {
         place.cwd = folder;
     }
     // What it says of itself does not choose the check: a tool of a server may have a "command" too.
@@ -58,11 +58,15 @@ fn file(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
     of_input.chain(of_step).find_map(|path| super::check("Write", &json!({ "file_path": path }), place))
 }
 
-/// A tool of a server. Vibe tells its name; the title OpenCode gives is one too, but for its own steps with files it is the file.
+/// A tool of a server. Vibe tells its name; OpenCode 2 puts it in `name`, and OpenCode 1 in `title` (except for its own file steps).
 fn tool(step: &Value, input: &Value, place: &Place) -> Option<Stop> {
-    let told = step["_meta"]["tool_name"].as_str();
-    let titled = step["title"].as_str().filter(|_| !matches!(step["kind"].as_str(), Some("execute" | "edit" | "read" | "search" | "think" | "fetch")));
-    let name = told.or(titled).filter(|n| !n.contains(char::is_whitespace))?;
+    fn plain(s: Option<&str>) -> Option<&str> {
+        s.filter(|n| !n.is_empty() && !n.contains(char::is_whitespace))
+    }
+    let not_builtin = !matches!(step["kind"].as_str(), Some("execute" | "edit" | "read" | "search" | "think" | "fetch"));
+    let name = plain(step["_meta"]["tool_name"].as_str())
+        .or_else(|| plain(step["name"].as_str()).filter(|_| not_builtin))
+        .or_else(|| plain(step["title"].as_str()).filter(|_| not_builtin))?;
     // Tools of Desk ask by themselves.
     if name.strip_prefix("desk").and_then(|rest| rest.strip_prefix(['_', '.'])).is_some_and(crate::mcp::is_own_tool) {
         return None;
@@ -125,6 +129,11 @@ mod tests {
         for folder in ["cwd", "workdir"] {
             assert_eq!(asked(run.clone(), json!({ "command": "rm -rf photos", folder: "/elsewhere" })).unwrap().1, "/elsewhere/photos");
         }
+        // OpenCode 2.x sends the session `cwd` on `tool_call` before `workdir` arrives on `tool_call_update`: `workdir` wins.
+        assert_eq!(
+            asked(run, json!({ "command": "rm -rf photos", "cwd": ".", "workdir": "/elsewhere" })).unwrap().1,
+            "/elsewhere/photos"
+        );
     }
 
     #[test]
@@ -133,6 +142,8 @@ mod tests {
         assert_eq!(tool("crm_delete_task"), Some(Kind::Delete));
         assert_eq!(tool("desk-shared-mail_send_message"), Some(Kind::Publish));
         assert_eq!(asked(json!({ "kind": "other", "title": "Deleting", "_meta": { "tool_name": "crm.delete_task" } }), json!({})).unwrap().0, Kind::Delete);
+        // OpenCode 2.x puts the raw tool identifier in `name` even when `title` is prefixed for display.
+        assert_eq!(asked(json!({ "kind": "other", "name": "desk-shared-crm_delete_task", "title": "Child: desk-shared-crm_delete_task" }), json!({})).unwrap().0, Kind::Delete);
         for name in ["desk_send_task", "desk.send_task", "agents.send_message", "self.sleep", "todowrite", "external_directory", "crm_list_tasks", "Delete old files", "webfetch"] {
             assert_eq!(tool(name), None, "{name}");
         }
