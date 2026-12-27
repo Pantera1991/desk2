@@ -1710,6 +1710,7 @@ export const screensEn: Record<string, string> = {
   "Rozmowa tymczasowa": "Temporary conversation",
   "Rozmowa zachowana": "Conversation kept",
 
+  "Tego gestu Desk jeszcze nie rozpoznaje.": "Desk does not recognise this gesture yet.",
   "Nie ma już tego bota ani automatyzacji.": "This bot or automation no longer exists.",
   "Plik zmienił się w międzyczasie. „Zapisz” go zastąpi, „Cofnij” pokaże nową treść.": "The file has changed meanwhile. “Save” replaces it, “Undo” shows the new text.",
   "Najpierw ustaw wysyłanie poczty: Automatyzacje → Kanały automatyzacji. Potem włącz tu „E-mail”.": "Set up sending mail first: Automations → Automation channels. Then turn on “E-mail” here.",

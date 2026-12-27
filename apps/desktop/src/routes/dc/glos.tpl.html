@@ -65,11 +65,12 @@
 <article class="card surface lift stack dv-gesture" data-off="{{g.off}}">
 <div class="between">
 <span class="dv-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.icon}}"/></svg></span>
-<button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" onClick="{{g.toggle}}"></button>
+<button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" disabled="{{g.missing}}" onClick="{{g.toggle}}"></button>
 </div>
 <div class="stack grow" style="gap: 4px">
 <h3 class="subheading">{{g.name}}</h3>
 <p class="muted">{{g.description}}</p>
+<sc-if value="{{g.missing}}" hint-placeholder-val="{{false}}"><p class="caption muted">Tego gestu Desk jeszcze nie rozpoznaje.</p></sc-if>
 </div>
 <div class="between dv-try">
 <span class="mono muted">{{g.time}}</span>

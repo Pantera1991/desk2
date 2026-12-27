@@ -9,6 +9,10 @@ export type CameraStatus = "off" | "starting" | "running" | "denied" | "none" | 
 /** Głos screen modes by index: 0 "Zwykły Mac", 1 "Nasłuch", 2 "Tryb desk". */
 export const UI_MODE = { mac: 0, listen: 1, desk: 2 } as const;
 
+/** The gestures the running app acts on, by their ids in the library of the Głos screen. */
+export const LIVE_GESTURES = ["C1", "C5", "F1", "F2"] as const;
+export type LiveGestureId = typeof LIVE_GESTURES[number];
+
 /** getUserMedia failure -> state shown in the camera pill. */
 export function classifyCameraError(error: unknown): CameraStatus {
   const name = (error as { name?: string } | null)?.name ?? "";

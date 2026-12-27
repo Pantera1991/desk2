@@ -25,7 +25,7 @@ const storage = () => { try { return localStorage; } catch { return null; } };
 
 /** One engine for the lifetime of the app, not for the lifetime of a screen. */
 export function GestureProvider({ children }: { children: ReactNode }) {
-  const { gesturesEnabled } = usePrefs();
+  const { gesturesEnabled, gesturesOff } = usePrefs();
   const locked = useDeskLocked();
   const toast = useToast();
   const t = useT();
@@ -95,6 +95,7 @@ export function GestureProvider({ children }: { children: ReactNode }) {
     return () => { active = false; off?.(); };
   }, [live, environmentAttempt]);
   useEffect(() => { live.setLocked(locked); }, [live, locked]);
+  useEffect(() => { live.setOff(gesturesOff); }, [live, gesturesOff]);
   useEffect(() => {
     live.setMode(gesturesEnabled ? mode.mode || UI_MODE.listen : UI_MODE.mac);
   }, [live, gesturesEnabled, mode.mode]);

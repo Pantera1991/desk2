@@ -13,6 +13,8 @@ export interface Prefs {
   faceUnlock: boolean;
   /** Explicit opt-in; route changes never own the camera. */
   gesturesEnabled: boolean;
+  /** Gestures the person turned off, by their ids in `routes/glosModel.ts`. */
+  gesturesOff: string[];
   /** Typos are corrected while writing (`lib/autocorrect.ts`). On by default. */
   autocorrect: boolean;
   /** Screens the owner keeps on the left rail besides the fixed ones (`lib/rail.ts`). */
@@ -38,6 +40,7 @@ export function readPrefs(): Prefs {
     term: DEFAULT_THEME,
     faceUnlock: false,
     gesturesEnabled: false,
+    gesturesOff: [],
     autocorrect: true,
     railPins: RAIL_PINS,
   };
@@ -50,6 +53,7 @@ export function readPrefs(): Prefs {
       term: themeById(raw.term).id,
       faceUnlock: raw.faceUnlock === true,
       gesturesEnabled: raw.gesturesEnabled === true,
+      gesturesOff: Array.isArray(raw.gesturesOff) ? raw.gesturesOff.filter((id) => typeof id === "string") : [],
       autocorrect: raw.autocorrect !== false,
       railPins: readPins(raw.railPins),
     };

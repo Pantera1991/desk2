@@ -18,6 +18,8 @@ vi.mock("./live", () => ({ LiveGestures: class {
   attach() { this.attached = true; this.sync(); }
   detach() { this.attached = false; this.sync(); }
   setMode(mode: number) { this.mode = mode; this.sync(); }
+  off: readonly string[] = [];
+  setOff(off: readonly string[]) { this.off = off; }
   setLocked(locked: boolean) { this.locked = locked; this.sync(); }
   setSleeping(sleeping: boolean) { this.sleeping = sleeping; this.sync(); }
   mountPreview() {} startTuning() { return this.active; }
