@@ -241,6 +241,12 @@ fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// The checkout stands on a commit that no other branch has: something was committed in it.
+pub(crate) fn has_own_commit(dir: &Path) -> bool {
+    git_bytes(dir, &["for-each-ref", "--contains", "HEAD", "--count=2", "--format=%(refname)", "refs/heads", "refs/remotes"])
+        .is_some_and(|refs| refs.split(|&b| b == b'\n').filter(|line| !line.is_empty()).count() < 2)
+}
+
 pub(crate) fn git_toplevel(dir: &Path) -> Option<PathBuf> {
     let bytes = git_bytes(dir, &["rev-parse", "--show-toplevel"])?;
     let s = String::from_utf8(bytes).ok()?;
