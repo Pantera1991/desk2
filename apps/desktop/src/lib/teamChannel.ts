@@ -93,7 +93,7 @@ export class TeamChannel {
     ]);
     const { projectPath, projectName, ...settings } = botThreadSettings(bot, workspace, world);
     const botContext = buildBotSystemContext({ bot, memory, workspaceDir: settings.cwd, teammates: world.bots });
-    if (this.store.get(id)) await this.store.configure(id, { ...settings, botContext });
+    if (this.store.get(id)) await this.store.configure(id, { ...settings, projectPath, projectName, botContext });
     else this.store.create({ ...settings, id, title: `${bot.name} (Zespół)`, projectPath, projectName, botContext, mirror: false });
     return id;
   }

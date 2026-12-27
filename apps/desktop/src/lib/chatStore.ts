@@ -11,6 +11,7 @@ import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } fro
 import { addRejectedIdea, ensureRejectedSync, formatRejectedPrompt, parseExplicitRejection } from "./rejectedIdeas";
 import { parseCommand } from "./slashCommands";
 import { asksOnly, freePeers, isAcp, threadModel } from "./tileChat";
+import { buildCarryOverNote, type CarryOverReason } from "./chatHandoff";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
 export interface PickedAttachment { path: string; external: boolean; image: string | null }
@@ -127,8 +128,8 @@ export const IDLE_HIBERNATE_CHECK_MS = 60 * 1000;
 const MAX_AUTO_RETRIES = 4;
 /** What Claude and Codex say when they cannot resume a session. Both say it before they read the message. */
 const NO_CONVERSATION = /No conversation found with session ID|no rollout found for thread id/i;
-/** So much of the end of a lost conversation goes to its new agent. */
-const LOST_CONTEXT = 60_000;
+/** What rpc.rs returns when an ACP agent lacks both session/resume and session/load. */
+const CANNOT_RESUME_ACP = /This agent cannot resume an ACP session/i;
 const NOT_RESUMED = "**Desk nie mógł wznowić tej rozmowy**, bo agent nie ma już jej zapisu na tym koncie. Od tego miejsca pracuje nowy agent. Dostał od Deska treść tego, co widać wyżej, ale nie zna swoich wcześniejszych kroków.";
 /** The core asks an account about its limit every 5 minutes. After that it knows better than the refusal. */
 const AUTO_EXCLUDE_TTL_MS = 5 * 60 * 1000;
@@ -223,6 +224,19 @@ export const ownerOf = (meta: ThreadMeta): SessionOwner =>
 const sameOwner = (a: SessionOwner, b: SessionOwner) => a.agent === b.agent
   && (a.program || a.agent) === (b.program || b.agent)
   && (a.account || `${a.agent}-default`) === (b.account || `${b.agent}-default`);
+
+/** True when no stamped agent turn in `turns` was produced by a different agent, program, or account than `want`. */
+function turnMatchesOwner(turns: readonly Turn[], want: SessionOwner): boolean {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.role !== "agent" || !t.agent) continue;
+    const owner: SessionOwner = t.agent === "antigravity" || t.agent === "agy"
+      ? { agent: "gemini", program: "agy", account: t.account }
+      : { agent: t.agent, program: t.program, account: t.account };
+    return sameOwner(owner, want);
+  }
+  return true;
+}
 
 export interface CreateOptions {
   id?: string;
@@ -392,7 +406,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves]) kept.delete(id);
+    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.notes, this.unknown, this.gone, this.owners, this.lastSent, this.moves]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -524,7 +538,7 @@ export class ChatStore {
     const batch = this.queue;
     this.queue = [];
     const touched = new Set<string>();
-    const again: [string, SentMessage][] = [];
+    const again: [string, SentMessage, boolean][] = [];
     for (const { id, action } of batch) {
       const t = this.threads.get(id);
       if (t) {
@@ -558,7 +572,9 @@ export class ChatStore {
       const t = this.threads.get(id);
       const stopped = this.stopping.has(id);
       if (!t?.chat.busy) this.stopping.delete(id);
-      if (!t || t.chat.busy || !this.gone.delete(id)) continue;
+      const goneReason = this.gone.get(id);
+      if (!t || t.chat.busy || !goneReason) continue;
+      this.gone.delete(id);
       // The next message must not run into the same wall.
       if (t.meta.started) void this.closeProcess(id);
       // The new agent knows neither who it is nor the project.
@@ -569,11 +585,12 @@ export class ChatStore {
       // Busy at once: a message that waits must not slip in before this one.
       const chat = unread ? { ...t.chat, sessionId: null, turns: t.chat.turns.slice(0, -1), busy: true, error: null } : { ...t.chat, sessionId: null };
       this.threads.set(id, { meta: { ...t.meta, started: false }, chat });
-      if (unread) again.push([id, unread]);
+      if (unread) again.push([id, unread, goneReason === "lost"]);
+      else if (goneReason === "acp_no_resume") this.carryOver.set(id, "switch");
       else this.unknown.add(id);
     }
     this.publish();
-    for (const [id, sent] of again) void this.sendAgain(id, sent);
+    for (const [id, sent, announce] of again) void this.sendAgain(id, sent, announce);
     for (const id of touched) {
       this.releaseHeld(id);
       const t = this.threads.get(id);
@@ -601,14 +618,14 @@ export class ChatStore {
     return asked?.id === sent.userTurnId && failed?.role === "agent" && !failed.interrupted && !failed.blocks.length ? sent : null;
   }
 
-  private async sendAgain(id: string, sent: SentMessage): Promise<void> {
+  private async sendAgain(id: string, sent: SentMessage, announce = true): Promise<void> {
     const g = ++this.nextGen;
     this.gen.set(id, g);
     const next = { ...sent, gen: g, again: true };
     this.lastSent.set(id, next);
     if (sent.note) this.notes.set(id, sent.note);
-    this.forkContext.delete(id);
-    this.handOver(id);
+    this.carryOver.delete(id);
+    this.handOver(id, announce);
     const attempt = this.autoAttempt.get(id);
     if (attempt?.userTurnId === sent.userTurnId) attempt.gen = g;
     await this.dispatchTurn(id, sent.text, sent.attachments, g, false, attempt?.userTurnId === sent.userTurnId ? attempt : null);
@@ -635,7 +652,10 @@ export class ChatStore {
       }
       return;
     }
-    if (e.type === "error" && NO_CONVERSATION.test(e.message)) this.gone.add(e.chatId);
+    if (e.type === "error") {
+      if (CANNOT_RESUME_ACP.test(e.message)) this.gone.set(e.chatId, "acp_no_resume");
+      else if (NO_CONVERSATION.test(e.message)) this.gone.set(e.chatId, "lost");
+    }
     // After compaction completes, force re-injection of rejected ideas and project memory on the next turn.
     if (e.type === "compaction" && e.state === "done") {
       this.rejectedInjected.delete(e.chatId);
@@ -753,17 +773,8 @@ export class ChatStore {
     if (t.meta.started) void this.closeProcess(id);
 
     const turns = turnIndex >= 0 ? t.chat.turns.slice(0, turnIndex) : t.chat.turns;
-    const priorTurns = turns.filter((turn) => turn.id !== attempt.userTurnId);
-    if (priorTurns.length > 0 && !this.forkContext.has(id)) {
-      const context = priorTurns
-        .map((turn) =>
-          turn.role === "user"
-            ? "User: " + turn.text
-            : "Assistant: " + turn.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("\n"),
-        )
-        .join("\n\n");
-      if (context.trim()) this.forkContext.set(id, context);
-    }
+    if (this.priorTurnsOf(turns, attempt.userTurnId).length > 0 && !this.carryOver.has(id)) this.carryOver.set(id, "switch");
+    this.unknown.delete(id);
 
     const nextAttempt: AutoAttempt = {
       gen: g,
@@ -864,20 +875,36 @@ export class ChatStore {
     const at=from.chat.turns.findIndex(t=>t.id===turnId); if(at<0)return null;
     const last=from.chat.turns[at]; if(last.role==="agent"&&last.running)return null;
     const turns=from.chat.turns.slice(0,at+1);
-    const context=turns.map(t=>t.role==="user" ? "User: "+t.text : "Assistant: "+t.blocks.filter(b=>b.kind==="text").map(b=>b.kind==="text"?b.text:"").join("\n")).join("\n\n");
     const m=threadModel(from.meta);
     const selectedModel=from.meta.selectedModel??{agent:m.agent,id:from.chat.currentModel??m.id,name:m.name,efforts:[],effort:isAcp(m.agent)?null:effortArg(m.agent,from.meta.effort)};
     const id=this.create({...from.meta,selectedModel,id:undefined,title:"↳ "+from.meta.title,tile:null,tileAgent:undefined,mirror:false,perm:"ask"});
     const created=this.get(id)!;
     this.threads.set(id,{...created,chat:{...created.chat,turns:structuredClone(turns)}});
-    this.forkContext.set(id,context);this.publish();return id;
+    if (turns.length) this.carryOver.set(id, "fork");
+    this.publish();return id;
   }
-  private forkContext=new Map<string,string>();
+  private carryOver = new Map<string, CarryOverReason>();
   private owners = new Map<string, SessionOwner>();
   private lastSent = new Map<string, SentMessage>();
 
   /** Whose the session of a conversation is, to be kept with it. */
   sessionOwner = (id: string): SessionOwner | undefined => (this.threads.get(id)?.chat.sessionId ? this.owners.get(id) : undefined);
+  /** True when the next message must carry the prior conversation to a fresh agent without a lost-session notice. */
+  needsCarryOver = (id: string): boolean => this.carryOver.has(id) || this.laterChangesIdentity(id);
+  /** The source Claude account when a session move is waiting for the next message. */
+  pendingMove = (id: string): { from: string | undefined } | undefined => (this.moves.has(id) ? { from: this.moves.get(id) } : undefined);
+
+  private laterChangesIdentity(id: string): boolean {
+    const later = this.later.get(id);
+    const t = this.threads.get(id);
+    if (!later || !t || !t.chat.turns.length) return false;
+    const prev = this.acting(t);
+    const next = { ...prev, ...later.patch };
+    const prevM = threadModel(prev);
+    const nextM = threadModel(next);
+    const sameProgram = (next.selectedModel?.program || nextM.agent) === (prev.selectedModel?.program || prevM.agent);
+    return nextM.agent !== prevM.agent || !sameProgram || next.cwd !== prev.cwd || next.account !== prev.account;
+  }
   private memoryInjected=new Set<string>();
   private rejectedInjected = new Map<string, string>();
   private injectedBotContext = new Map<string, string>();
@@ -890,8 +917,8 @@ export class ChatStore {
 
   /** Conversations with messages whose agent session is not known: they must not start anew without a word. */
   private unknown = new Set<string>();
-  /** The agent said that it has no such conversation. */
-  private gone = new Set<string>();
+  /** The agent said that it has no such conversation (or cannot resume an ACP session). */
+  private gone = new Map<string, "lost" | "acp_no_resume">();
   /** Conversations moved to another account: the one that still holds what their agent knows. */
   private moves = new Map<string, string | undefined>();
 
@@ -914,11 +941,13 @@ export class ChatStore {
 
   /**
    * The agent session of a conversation that lost its id: from the core, which hears it first. When there is none to go
-   * on with, the conversation says so, and the new agent gets what was said so far.
+   * on with (or a later turn belonged to another agent/account, so any remembered session is stale), the conversation says
+   * so, and the new agent gets what was said so far.
    */
   private async findSession(id: string, g: number): Promise<void> {
-    const { meta } = this.threads.get(id)!;
-    const found = ChatStore.fresh(meta) ? null : await this.backend.known?.(id, threadModel(meta).agent, meta.account).catch(() => null);
+    const { meta, chat } = this.threads.get(id)!;
+    const canResumeKnown = !ChatStore.fresh(meta) && turnMatchesOwner(chat.turns, ownerOf(meta));
+    const found = canResumeKnown ? await this.backend.known?.(id, threadModel(meta).agent, meta.account).catch(() => null) : null;
     const t = this.threads.get(id);
     if (!t || !this.isCurrent(id, g)) return;
     this.unknown.delete(id);
@@ -930,17 +959,26 @@ export class ChatStore {
     this.handOver(id);
   }
 
-  /** A new agent takes over a conversation: it gets what was said so far, and the conversation says so. */
-  private handOver(id: string): void {
+  private priorTurnsOf(turns: readonly Turn[], currentUserId?: string): Turn[] {
+    const cutoff = currentUserId ? turns.findLastIndex((turn) => turn.id === currentUserId) : -1;
+    return cutoff >= 0
+      ? turns.slice(0, cutoff)
+      : turns.at(-1)?.role === "user" ? turns.slice(0, -1) : [...turns];
+  }
+
+  /** A new agent takes over a conversation: it gets what was said so far, and optionally says so in the chat. */
+  private handOver(id: string, announce = true): void {
     const t = this.threads.get(id)!;
     const last = t.chat.turns.at(-1)?.role === "user" ? t.chat.turns.length - 1 : t.chat.turns.length;
     const before = t.chat.turns.slice(0, last);
-    const said = before.map((x) => (x.role === "user" ? "User: " + x.text : "Assistant: " + x.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n"))).join("\n\n");
     if (!before.length) return;
+    this.memoryInjected.delete(id);
+    this.rejectedInjected.delete(id);
+    this.injectedBotContext.delete(id);
+    if (!this.carryOver.has(id)) this.carryOver.set(id, announce ? "lost" : "switch");
     const answered = before.some((x) => x.role === "agent" && x.blocks.length > 0);
-    if (!this.forkContext.has(id)) this.forkContext.set(id, said.slice(-LOST_CONTEXT));
     // Nothing was said by the agent yet: there is nothing that it could have forgotten.
-    if (!answered) return;
+    if (!announce || !answered) return;
     const at = this.now();
     const words: Turn = { id: `lost${at}-${++this.n}`, role: "agent", at, endedAt: at, running: false, interrupted: false, error: null, blocks: [{ kind: "text", text: NOT_RESUMED }] };
     this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null, turns: [...before, words, ...t.chat.turns.slice(last)] } });
@@ -948,15 +986,22 @@ export class ChatStore {
   }
 
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
-  seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner) {
+  seed(meta: ThreadMeta, chat: ChatState, owner?: SessionOwner, options?: { carryOver?: boolean; moveFrom?: { from: string | undefined } }) {
     if (invalidAccountFor(meta, meta.account)) meta = { ...meta, account: undefined };
+    const moved = !!options?.moveFrom && !!chat.sessionId && !meta.mirror && !meta.tile && !meta.autoModel
+      && threadModel(meta).agent === "claude" && !ChatStore.fresh(meta);
     // A session of another agent or account is not one to resume. Auto picks its agent with the first message.
-    if (owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
+    if (!moved && owner && chat.sessionId && !meta.autoModel && !sameOwner(owner, ownerOf(meta))) chat = { ...chat, sessionId: null };
+    for (const kept of [this.memoryInjected, this.rejectedInjected, this.injectedBotContext, this.carryOver, this.unknown, this.gone, this.lastSent, this.moves]) {
+      kept.delete(meta.id);
+    }
+    if (moved) this.moves.set(meta.id, options!.moveFrom!.from);
     if (owner && chat.sessionId) this.owners.set(meta.id, owner);
     else this.owners.delete(meta.id);
-    this.lastSent.delete(meta.id);
-    if (!meta.mirror && chat.turns.length && (!chat.sessionId || ChatStore.fresh(meta))) this.unknown.add(meta.id);
-    else this.unknown.delete(meta.id);
+    if (!meta.mirror && chat.turns.length && (!chat.sessionId || ChatStore.fresh(meta))) {
+      if (options?.carryOver) this.carryOver.set(meta.id, "switch");
+      else this.unknown.add(meta.id);
+    }
     this.gen.set(meta.id, ++this.nextGen);
     this.threads.set(meta.id, { meta, chat });
     this.order = [...this.order.filter((id) => id !== meta.id), meta.id];
@@ -1013,6 +1058,10 @@ export class ChatStore {
    * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
   configure(id: string, p: ChatChange): boolean | Promise<boolean> {
+    return this.applyConfigure(id, p, true);
+  }
+
+  private applyConfigure(id: string, p: ChatChange, allowCarryOver: boolean): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
@@ -1038,7 +1087,7 @@ export class ChatStore {
       return true;
     }
     const switchedAgent = threadModel(nextMeta).agent !== threadModel(t.meta).agent
-      || nextMeta.selectedModel?.program !== t.meta.selectedModel?.program;
+      || (nextMeta.selectedModel?.program || threadModel(nextMeta).agent) !== (t.meta.selectedModel?.program || threadModel(t.meta).agent);
     const nextPatch: ChatChange = switchedAgent && p.account === undefined
       ? { ...p, account: undefined }
       : p;
@@ -1048,7 +1097,7 @@ export class ChatStore {
       this.patch(id, nextPatch);
       return this.adjust(id);
     }
-    return this.restart(id, nextPatch);
+    return this.restart(id, nextPatch, allowCarryOver);
   }
 
   /** The last change waits until the agent is done with what it does now. */
@@ -1134,7 +1183,7 @@ export class ChatStore {
     else this.autoAttempt.delete(id);
   }
 
-  private restart(id: string, p: ChatChange): boolean {
+  private restart(id: string, p: ChatChange, allowCarryOver = true): boolean {
     const t = this.threads.get(id)!;
     if (!(Object.keys(p) as (keyof ChatChange)[]).some((k) => t.meta[k] !== p[k])) return true;
     if (t.meta.started) {
@@ -1142,8 +1191,10 @@ export class ChatStore {
       void this.closeProcess(id);
     }
     const meta = { ...t.meta, ...p, started: false };
-    if ((threadModel(meta).agent !== threadModel(t.meta).agent
-      || meta.selectedModel?.program !== t.meta.selectedModel?.program) && p.account === undefined) {
+    const prevM = threadModel(t.meta);
+    const nextM = threadModel(meta);
+    const sameProgram = (meta.selectedModel?.program || nextM.agent) === (t.meta.selectedModel?.program || prevM.agent);
+    if ((nextM.agent !== prevM.agent || !sameProgram) && p.account === undefined) {
       meta.account = undefined;
     }
     if (invalidAccountFor(meta, meta.account)) {
@@ -1153,12 +1204,11 @@ export class ChatStore {
       meta.autoDecision = undefined;
       this.autoAttempt.delete(id);
     }
-    const sameAgent = threadModel(meta).agent === threadModel(t.meta).agent
-      && meta.selectedModel?.program === t.meta.selectedModel?.program && meta.cwd === t.meta.cwd;
+    const sameAgent = nextM.agent === prevM.agent && sameProgram && meta.cwd === t.meta.cwd;
     const sameIdentity = sameAgent && meta.account === t.meta.account;
     // Only Claude keeps a conversation in a file that another account of it can continue. A tile has the account of its
     // session, which is changed there.
-    const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && threadModel(meta).agent === "claude"
+    const moves = sameAgent && !sameIdentity && !meta.tile && !meta.autoModel && nextM.agent === "claude"
       && !ChatStore.fresh(meta) && !!t.chat.sessionId;
     if (moves) {
       // After several changes without a message the record is still where the last one was written.
@@ -1167,8 +1217,17 @@ export class ChatStore {
       else this.moves.set(id, from);
     } else if (!sameIdentity) {
       this.moves.delete(id);
+      this.owners.delete(id);
+      this.unknown.delete(id);
       meta.fileBase = undefined;
       this.injectedBotContext.delete(id);
+      this.memoryInjected.delete(id);
+      this.rejectedInjected.delete(id);
+      if (allowCarryOver && t.chat.turns.length > 0) {
+        if (!this.carryOver.has(id)) this.carryOver.set(id, "switch");
+      } else if (!allowCarryOver) {
+        this.carryOver.delete(id);
+      }
     }
     const chat = { ...t.chat, sessionId: sameIdentity || moves ? t.chat.sessionId : null };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
@@ -1342,9 +1401,11 @@ export class ChatStore {
     this.flush();
     this.settle(id);
     // Live and held-Fn screenshots both come from Desk's capture directory.
-    // A changed model or permission must not expose a screenshot to tools.
+    // A changed model or permission must not expose a screenshot to tools or carry project talk into it.
     if (!this.threads.get(id)?.chat.busy && attachments.some((path) => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path))) {
-      this.configure(id, { perm: "read", cwd: "", projectPath: null, projectName: "" });
+      this.applyConfigure(id, { perm: "read", cwd: "", projectPath: null, projectName: "" }, false);
+      this.carryOver.delete(id);
+      this.unknown.delete(id);
     }
     const t = this.threads.get(id);
     if (requireDelivery && (!t?.meta.started || t.chat.busy || t.meta.mcpChanging || this.suspended.has(id) || t.meta.apiFallback)) {
@@ -1475,18 +1536,11 @@ export class ChatStore {
             await this.closeProcess(id);
             if (!this.isCurrent(id, g)) return;
           }
-          const priorTurns = cur.chat.turns.filter((turn) => turn.id !== autoAttempt?.userTurnId);
-          if (priorTurns.length > 0 && !this.forkContext.has(id)) {
-            const context = priorTurns
-              .map((turn) =>
-                turn.role === "user"
-                  ? "User: " + turn.text
-                  : "Assistant: " + turn.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("\n"),
-              )
-              .join("\n\n");
-            if (context.trim()) this.forkContext.set(id, context);
-          }
+          const currentUserId = this.lastSent.get(id)?.gen === g ? this.lastSent.get(id)?.userTurnId : autoAttempt?.userTurnId;
+          if (this.priorTurnsOf(cur.chat.turns, currentUserId).length > 0 && !this.carryOver.has(id)) this.carryOver.set(id, "switch");
+          this.unknown.delete(id);
           this.memoryInjected.delete(id);
+          this.rejectedInjected.delete(id);
           this.injectedBotContext.delete(id);
           cur = { ...cur, meta: { ...cur.meta, started: false, autoDecision: undefined } };
           // Auto chooses anew; a bot goes back to the model and account that the person gave it.
@@ -1525,8 +1579,15 @@ export class ChatStore {
           // After a restart a bot on Auto has no model yet: what counts is whose session it kept.
           const sameIdentity = sameOwner(this.owners.get(id) ?? ownerOf(cur.meta), { agent: selected.agent, program: selected.program, account });
           // Asked anew because a limit is back, Auto stays with its agent: that one knows what was said.
-          if (back && sameIdentity) this.forkContext.delete(id);
-          if (!sameIdentity && cur.chat.sessionId && !this.forkContext.has(id)) this.unknown.add(id);
+          if (back && sameIdentity && cur.chat.sessionId) this.carryOver.delete(id);
+          if (!sameIdentity) {
+            this.unknown.delete(id);
+            this.memoryInjected.delete(id);
+            this.rejectedInjected.delete(id);
+            this.injectedBotContext.delete(id);
+            const currentUserId = this.lastSent.get(id)?.gen === g ? this.lastSent.get(id)?.userTurnId : autoAttempt?.userTurnId;
+            if (this.priorTurnsOf(cur.chat.turns, currentUserId).length > 0 && !this.carryOver.has(id)) this.carryOver.set(id, "switch");
+          }
           cur = {
             meta: { ...cur.meta, selectedModel: selected, account, autoDecision: d, fileBase: sameIdentity ? cur.meta.fileBase : undefined },
             chat: sameIdentity ? cur.chat : { ...cur.chat, sessionId: null, currentModel: null, models: [] },
@@ -1596,7 +1657,7 @@ export class ChatStore {
         void this.nameByAi(id, g, mySend.interrupted);
         return;
       }
-      const context = this.forkContext.get(id);
+      const carryReason = this.carryOver.get(id);
       const note = this.notes.get(id);
       const sent = this.lastSent.get(id);
       if (sent?.gen === g) sent.note = note;
@@ -1608,11 +1669,16 @@ export class ChatStore {
         notes.unshift(botContext);
         this.injectedBotContext.set(id, botContext);
       }
-      if (context) notes.push("Context of the forked conversation:\n" + context);
+      if (carryReason) {
+        const currentUserId = sent?.gen === g ? sent.userTurnId : autoAttempt?.userTurnId;
+        const priorTurns = this.priorTurnsOf(cur.chat.turns, currentUserId);
+        const handoff = buildCarryOverNote(priorTurns, cur.meta, { reason: carryReason, skipText: NOT_RESUMED });
+        if (handoff) notes.push(handoff);
+      }
       await this.backend.send(id, withNotes(notes, text), attachments);
       void this.nameByAi(id, g, mySend.interrupted);
       if (this.later.has(id)) void this.adjust(id);
-      if (this.isCurrent(id, g)) this.forkContext.delete(id);
+      if (this.isCurrent(id, g)) this.carryOver.delete(id);
       if (this.isCurrent(id, g) && this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {

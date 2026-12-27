@@ -1,6 +1,6 @@
 import type { FileChange, HistorySession } from "@desk2/protocol";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
-import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
+import type { ChatStore, SessionOwner, Thread, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
 import { TalkTabs } from "./talkTabs";
 import { threadModel, tileChatId } from "./tileChat";
@@ -30,6 +30,9 @@ interface Stored {
   sessionId: string | null;
   usage: ChatUsage | null;
   turns: Turn[];
+  owner?: SessionOwner;
+  carryOver?: boolean;
+  moveFrom?: { from: string | undefined };
 }
 
 type KeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -150,7 +153,7 @@ export function moveTileChat(from: string, to: string, account: string) {
  */
 export class KeptChats {
   private records = new Map<string, KeptRecord>();
-  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null }>();
+  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null; carryOver: boolean; moveFrom: string }>();
   private listeners = new Set<() => void>();
   private snap: KeptRecord[] = [];
   private restored = false;
@@ -190,7 +193,7 @@ export class KeptChats {
     if (!raw) return;
     if (from !== to) this.remove(tileChatId(from));
     const stored = JSON.parse(raw) as Stored;
-    this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to, account } });
+    this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to, account }, ...(stored.owner ? { owner: { ...stored.owner, account } } : {}) });
   };
 
   /** The conversation of Rozmowy with the latest message, of those in memory. */
@@ -231,7 +234,7 @@ export class KeptChats {
   pack(slug: string): string | null {
     const thread = this.store.get(tileChatId(slug));
     return thread && isTileChat(thread) && !thread.meta.temporary
-      ? JSON.stringify(packed(thread))
+      ? JSON.stringify(packed(thread, this.store))
       : this.storage?.getItem(PREFIX + tileChatId(slug)) ?? null;
   }
 
@@ -265,8 +268,13 @@ export class KeptChats {
     };
   }
 
-  private seed(id: string, { meta, turns, usage, sessionId }: Stored) {
-    this.store.seed({ ...meta, id, started: false, tile: meta.tile ?? null, mirror: false }, { ...reopened(id, turns), usage, sessionId });
+  private seed(id: string, { meta, turns, usage, sessionId, owner, carryOver, moveFrom }: Stored) {
+    this.store.seed(
+      { ...meta, id, started: false, tile: meta.tile ?? null, mirror: false },
+      { ...reopened(id, turns), usage, sessionId },
+      owner,
+      carryOver || moveFrom ? { ...(carryOver && { carryOver: true }), ...(moveFrom && { moveFrom }) } : undefined,
+    );
   }
 
   private onStore = () => {
@@ -284,8 +292,11 @@ export class KeptChats {
         continue;
       }
       // Streamed text changes the turns many times a second: written when a message is added or a turn ends.
-      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId) continue;
-      this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId });
+      const carryOver = this.store.needsCarryOver(t.meta.id);
+      const pendingMove = this.store.pendingMove(t.meta.id);
+      const moveFrom = pendingMove ? `1:${pendingMove.from ?? ""}` : "0";
+      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId && w.carryOver === carryOver && w.moveFrom === moveFrom) continue;
+      this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId, carryOver, moveFrom });
       this.write(t);
       changed = true;
     }
@@ -296,7 +307,7 @@ export class KeptChats {
 
   private write(thread: Thread) {
     const { meta } = thread;
-    const stored = packed(thread);
+    const stored = packed(thread, this.store);
     this.records.set(meta.id, record(meta.id, stored));
     this.set(PREFIX + meta.id, JSON.stringify(stored));
   }
@@ -357,9 +368,20 @@ export class KeptChats {
   }
 }
 
-function packed({ meta, chat }: Thread): Stored {
+function packed({ meta, chat }: Thread, store?: Pick<ChatStore, "sessionOwner" | "needsCarryOver" | "pendingMove">): Stored {
   const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
-  return { meta: kept, sessionId: chat.sessionId, usage: chat.usage, turns: keptTurns(chat.turns) };
+  const owner = store?.sessionOwner(meta.id);
+  const carryOver = store?.needsCarryOver(meta.id) || false;
+  const moveFrom = store?.pendingMove(meta.id);
+  return {
+    meta: kept,
+    sessionId: chat.sessionId,
+    usage: chat.usage,
+    turns: keptTurns(chat.turns),
+    ...(owner && { owner }),
+    ...(carryOver && { carryOver: true }),
+    ...(moveFrom && { moveFrom }),
+  };
 }
 
 function record(id: string, { meta, turns, sessionId }: Stored): KeptRecord {

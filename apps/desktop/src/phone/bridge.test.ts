@@ -1119,4 +1119,38 @@ describe("the account of a conversation", () => {
     await bridge.answer({ kind: "keepAccount", path: "/b", account: "claude-biuro" });
     expect(now.keepAccount).toHaveBeenCalledExactlyOnceWith("/b", "claude-biuro");
   });
+
+  it("carries the prior conversation when the phone switches agent or moves a talk to another project", async () => {
+    const { bridge, store, backend } = prepared();
+    const { id } = await bridge.answer({ kind: "newTalk", text: "Sprawdź wdrożenie" }) as { id: string };
+    const thread = id.slice("talk:".length);
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+    store.handleEvent({ chatId: thread, type: "turn_start" });
+    store.handleEvent({ chatId: thread, type: "text_delta", text: "Wdrożenie jest zielone." });
+    store.handleEvent({ chatId: thread, type: "turn_end", sessionId: "cl-phone-1", interrupted: false });
+    store.flush();
+
+    // Switch agent from phone (Claude -> Codex)
+    await bridge.answer({ kind: "setModel", slug: id, agent: "codex", model: "", effort: "" });
+    await bridge.answer({ kind: "say", slug: id, text: "A jak testy?" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+    const afterSwitch = String((backend.send.mock.calls.at(-1) as unknown[])[1]);
+    expect(afterSwitch).toContain("Sprawdź wdrożenie");
+    expect(afterSwitch).toContain("Wdrożenie jest zielone.");
+    expect(JSON.stringify(store.get(thread)!.chat.turns)).not.toContain("nie mógł wznowić");
+
+    store.handleEvent({ chatId: thread, type: "turn_start" });
+    store.handleEvent({ chatId: thread, type: "text_delta", text: "Testy przeszły." });
+    store.handleEvent({ chatId: thread, type: "turn_end", sessionId: "cx-phone-1", interrupted: false });
+    store.flush();
+
+    // Move talk to project /b from phone
+    await bridge.answer({ kind: "moveTalk", id, project: "/b" });
+    await bridge.answer({ kind: "say", slug: id, text: "Zastosuj to w projekcie B" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
+    const afterMove = String((backend.send.mock.calls.at(-1) as unknown[])[1]);
+    expect(afterMove).toContain("Sprawdź wdrożenie");
+    expect(afterMove).toContain("Testy przeszły.");
+    expect(JSON.stringify(store.get(thread)!.chat.turns)).not.toContain("nie mógł wznowić");
+  });
 });

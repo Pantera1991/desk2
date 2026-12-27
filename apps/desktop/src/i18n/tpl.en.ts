@@ -357,7 +357,7 @@ export const tplEn = {
   "rz.082": "Worked {t}",
   "rz.083": "Allow: {tool}?",
   "rz.084": "Today, {t}",
-  "rz.085": "Settings changed. The next message starts a new agent session.",
+  "rz.085": "Settings changed. The next message continues this conversation.",
   "rz.086": "{who} is thinking…",
   "rz.087": "Draft a work plan for today.",
   "rz.088": "Suggest tests for",
