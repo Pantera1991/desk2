@@ -73,7 +73,7 @@ export function groupSessions(sessions: HistorySession[]): HistoryGroup[] {
   return [...groups].map(([path, list]) => ({ path, sessions: list }));
 }
 
-/** What the groups are called: "crm", "crm / apps/web" for a subfolder or a worktree. Folders of one name show their parent instead. */
+/** What the groups are called: "crm", "crm / apps/web" for a subfolder or a worktree. Folders of one name show as many parents as tell them apart. */
 export function folderNames(paths: string[], projects: Project[]): Map<string, string> {
   const last = (path: string, count = 1) => path.split(/[\\/]/).filter(Boolean).slice(-count).join("/") || path;
   const named = (path: string) => projects.find((p) => normalizeProjectPath(p.path) === normalizeProjectPath(path))?.name ?? last(path);
@@ -83,8 +83,15 @@ export function folderNames(paths: string[], projects: Project[]): Map<string, s
     if (root === folder) return named(path);
     return `${named(root)} / ${isWithin(folder, root) ? folder.slice(root.length + 1) : named(path)}`;
   });
-  const twice = (name: string) => names.indexOf(name) !== names.lastIndexOf(name);
-  return new Map(paths.map((path, i) => [path, twice(names[i]) ? last(path, 2) : names[i]]));
+  const apart = (path: string, name: string) => {
+    const same = paths.filter((other, i) => names[i] === name && other !== path);
+    if (!same.length) return name;
+    const depth = path.split(/[\\/]/).filter(Boolean).length;
+    let count = 2;
+    while (count < depth && same.some((other) => last(other, count) === last(path, count))) count++;
+    return last(path, count);
+  };
+  return new Map(paths.map((path, i) => [path, apart(path, names[i])]));
 }
 
 /** "claude-opus-5-6" → "Opus 5.6". */
