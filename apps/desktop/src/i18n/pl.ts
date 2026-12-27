@@ -596,6 +596,8 @@ export const pl = {
   "upd.installAnyway": "Zainstaluj mimo to i uruchom ponownie",
   "quit.title": "Zamknąć Desk?",
   "quit.sub": "Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.",
+  "quit.subNoTmux": "Otwarte terminale, działające polecenia i ich historia zostaną przerwane. Karty i zapisane rozmowy wrócą po ponownym uruchomieniu.",
+  "quit.tmuxHint": "Zainstaluj tmux, jeśli sesje mają działać dalej w tle.",
   "quit.go": "Zamknij",
   "more.quit": "Zamknij Desk",
   "call.who": "Claude dzwoni",

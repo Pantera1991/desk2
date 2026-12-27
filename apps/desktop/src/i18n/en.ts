@@ -596,6 +596,8 @@ export const en: Record<MessageKey, string> = {
   "upd.installAnyway": "Install anyway and restart",
   "quit.title": "Quit Desk?",
   "quit.sub": "Sessions keep running in tmux and come back on the next start.",
+  "quit.subNoTmux": "Open terminals, running commands, and their history will be stopped. Tabs and saved conversations come back on the next start.",
+  "quit.tmuxHint": "Install tmux if you want sessions to keep running in the background.",
   "quit.go": "Quit",
   "more.quit": "Quit Desk",
   "call.who": "Claude is calling",

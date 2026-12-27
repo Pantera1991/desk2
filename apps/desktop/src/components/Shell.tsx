@@ -729,7 +729,9 @@ function ShellInner() {
         />
       )}
       {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
-      {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
+      {dlg?.kind === "quit" && !locked && (
+        <QuitDialog persistent={desk.persistent} tmuxMissing={desk.tmuxMissing} onClose={closeAll} />
+      )}
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay
