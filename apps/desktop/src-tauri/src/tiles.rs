@@ -1,6 +1,7 @@
 //! A tile has one owner. The application's open lock covers checking the
 //! owner, stopping it, and publishing its replacement (including failures).
 pub(crate) mod checkout;
+pub(crate) mod leftover;
 use crate::{accounts, chat, hooks, tmux::SessionInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

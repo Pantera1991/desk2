@@ -591,7 +591,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
         Err("the disk for worktrees is not plugged in".into())
     }
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    /// Returns what became of its folder.
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
         let _ = (parent, slug);
         Err("close_session is not available".into())
     }
@@ -1499,7 +1500,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). close_session removes the folder again once the work is merged. It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -1792,7 +1793,7 @@ fn delegation_tools() -> [Value; 3] {
         }),
         json!({
             "name": "close_session",
-            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch.",
+            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch. Then Desk also removes the worktree folder that create_worktree made for it, never its branch: `worktree` in the answer says whether it did, and otherwise why the folder stays (for example ignored files such as .env, or another session or program in it). A folder that stays is no error: tell the owner, and do not delete it yourself.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug"],
@@ -4128,9 +4129,16 @@ impl McpEngine {
                 Ok((now, summary))
             }
             WriteAction::CloseSession { parent, slug } => {
-                self.host.close_child_session(&parent, &slug)?;
-                let summary = format!("closed delegated session {slug}");
-                Ok((json!({ "closed": slug }), summary))
+                let folder = self.host.close_child_session(&parent, &slug)?;
+                let path = folder.path.display().to_string();
+                let (worktree, what) = match folder.kept {
+                    None => (json!({ "path": path, "removed": true, "note": "Only the folder is gone. Its branch and commits stay." }), "removed its worktree".to_string()),
+                    Some(why) => {
+                        let what = format!("its folder stays: {why}");
+                        (json!({ "path": path, "removed": false, "why": why }), what)
+                    }
+                };
+                Ok((json!({ "closed": slug, "worktree": worktree }), format!("closed delegated session {slug}, {what}")))
             }
             WriteAction::CreateWorktree {
                 project_path,
@@ -5425,6 +5433,8 @@ mod tests {
         pub(in crate::mcp) quiet: Mutex<bool>,
         pub(in crate::mcp) busy_child: Mutex<Option<String>>,
         pub(in crate::mcp) closed: Mutex<Vec<String>>,
+        /// Why the folder of a closed session stays; `None`: it is removed.
+        pub(in crate::mcp) folder_kept: Mutex<Option<String>>,
         /// Runs once while Desk compares two projects.
         pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pub(in crate::mcp) tasks: Mutex<Vec<(String, String)>>,
@@ -5537,6 +5547,7 @@ mod tests {
                 quiet: Mutex::default(),
                 busy_child: Mutex::default(),
                 closed: Mutex::default(),
+                folder_kept: Mutex::default(),
                 while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
                 waiting: Mutex::new(0),
@@ -5738,7 +5749,7 @@ mod tests {
             }
             crate::delegation::why_ask(&all, agent, account, named, &["claude-default"], &[])
         }
-        fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
             self.check_child_session(parent, slug)?;
             if self.quiet() {
                 crate::tiles::checkout::idle(self.busy_child.lock().unwrap().as_deref() == Some(slug), false)?;
@@ -5753,7 +5764,7 @@ mod tests {
             }
             self.children.lock().unwrap().retain(|(_, s)| s != slug);
             self.closed.lock().unwrap().push(slug.into());
-            Ok(())
+            Ok(crate::tiles::leftover::Folder { path: "/acme-worktrees/mcp/a".into(), kept: self.folder_kept.lock().unwrap().clone() })
         }
         fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
             self.check_child_session(parent, slug)?;

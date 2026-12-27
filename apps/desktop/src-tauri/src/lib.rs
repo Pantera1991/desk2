@@ -1970,8 +1970,44 @@ fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str)
     }
 }
 
-/// Closes a session a lead delegated to, once nothing of its work can be lost.
-fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
+/// The worktree of `create_worktree`. One that was there already may belong to a workflow, so only a new one is written
+/// down as made for a session.
+pub(crate) fn make_session_worktree(handle: &AppHandle, project: &Path, group: &str, name: &str) -> Result<PathBuf, String> {
+    let fresh = orchestrator::worktree_folder(project, group, name).is_ok_and(|path| !path.exists());
+    let path = orchestrator::create_worktree(project, group, name)?;
+    if fresh {
+        tiles::checkout::made(&handle.state::<App>().hooks.state_dir, &path);
+    }
+    Ok(path)
+}
+
+/// Where a session or a program works or will go on: a worktree in use must not be removed.
+fn folders_in_use(handle: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    let app = handle.state::<App>();
+    let (_, layout_path, workflows) = call_project_sources(handle);
+    let mut used: Vec<PathBuf> = app.tiles(&handle.state::<chat::Chats>()).into_iter().map(|t| t.info.path.into()).collect();
+    used.extend(layout::load(&layout_path).slept.into_iter().map(|s| PathBuf::from(s.path)));
+    used.extend(workflows.into_iter().map(PathBuf::from));
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        used.extend(saver.store().load_all().into_iter().map(|s| PathBuf::from(s.path)));
+    }
+    if let Some(bots) = handle.try_state::<automations::AppAutomations>() {
+        used.extend(bots.0.list().into_iter().map(|b| PathBuf::from(b.spec.project_path)));
+    }
+    // Windows does not tell, and there it keeps a folder in use by itself.
+    if !cfg!(windows) {
+        let programs = worktree_disk::moving::working_folders();
+        // Desk itself is always among them.
+        if programs.is_empty() {
+            return Err(tr!("nie udało się sprawdzić, czy pracuje w nim jakiś program", "Desk could not check whether a program works in it").into());
+        }
+        used.extend(programs);
+    }
+    Ok(used)
+}
+
+/// Closes a session a lead delegated to, once nothing of its work can be lost, and removes the worktree it had.
+fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
     let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
@@ -1985,7 +2021,13 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
         || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
     tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
-    tiles::remember_parent(&app.hooks.state_dir, slug, None)
+    tiles::remember_parent(&app.hooks.state_dir, slug, None)?;
+    // The session is closed whatever becomes of its folder.
+    let kept = tiles::leftover::clear(&app.hooks.state_dir, &lead, &child, || folders_in_use(handle), tiles::leftover::PATIENCE).err();
+    if kept.is_none() {
+        let _ = handle.emit_to("main", chat_mcp::PROJECTS_EVENT, lead.display().to_string());
+    }
+    Ok(tiles::leftover::Folder { path: child, kept })
 }
 
 /// Closes a session for an agent or the phone. The window keeps the tabs that open with Desk, so it hears which one is gone.
@@ -4089,7 +4131,7 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(slug)
     }
 
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
@@ -4158,7 +4200,7 @@ impl mcp::McpHost for DesktopMcpHost {
         group: &str,
         name: &str,
     ) -> Result<PathBuf, String> {
-        orchestrator::create_worktree(Path::new(project_path), group, name)
+        make_session_worktree(&self.app, Path::new(project_path), group, name)
     }
 
     fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {

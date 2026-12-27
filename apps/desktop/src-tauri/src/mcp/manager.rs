@@ -305,6 +305,19 @@ mod tests {
         assert!(log.iter().all(|e| e.decision == ActionDecision::Automatic && e.decided_by.as_deref() == Some(DECIDED_BY) && e.ok));
     }
 
+    /// M-37.
+    #[test]
+    fn closing_says_what_became_of_the_folder() {
+        let d = Desk::new();
+        for slug in ["a", "b"] { d.child(slug); }
+        let gone = d.call("close_session", json!({ "slug": "a" })).unwrap();
+        assert_eq!((&gone["closed"], &gone["worktree"]["removed"]), (&json!("a"), &json!(true)));
+        *d.host.folder_kept.lock().unwrap() = Some("są w nim pliki .env".into());
+        let kept = d.call("close_session", json!({ "slug": "b" })).unwrap();
+        assert_eq!((&kept["closed"], &kept["worktree"]["removed"], &kept["worktree"]["why"]), (&json!("b"), &json!(false), &json!("są w nim pliki .env")));
+        assert!(d.engine.action_log(1)[0].ok);
+    }
+
     #[test]
     fn quiet_close_only_finishes_own_idle_merged_work_without_a_card() {
         let d = Desk::new();

@@ -50,6 +50,17 @@ pub fn observe(state: &Path, path: &Path) -> Option<String> {
     branch
 }
 
+/// `create_worktree` made this worktree for a session of an agent. A workflow has its worktrees in the same place.
+pub fn made(state: &Path, path: &Path) {
+    let _ = std::fs::write(file(state, path).with_extension("made"), "");
+}
+pub fn was_made(state: &Path, path: &Path) -> bool {
+    file(state, path).with_extension("made").is_file()
+}
+pub fn forget_made(state: &Path, path: &Path) {
+    let _ = std::fs::remove_file(file(state, path).with_extension("made"));
+}
+
 pub fn missing(path: &Path) -> Result<bool, String> {
     worktree_disk::present(path)?;
     match path.symlink_metadata() {

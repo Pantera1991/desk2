@@ -1942,12 +1942,17 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
         // Only this one entry: other worktrees may be on a disk that is away.
         return crate::worktree_disk::forget_missing(project, &path);
     }
-    verify_worktree(project, &path, &worktree_branch(workflow, node))?;
-    crate::heavy::shared::remember_worktree(project, &path);
-    crate::worktree_disk::unlock(project, &path);
+    remove_made_worktree(project, &path, &worktree_branch(workflow, node))
+}
+
+/// Removes exactly this worktree, which stands on `branch`; the branch stays.
+pub(crate) fn remove_made_worktree(project: &Path, path: &Path, branch: &str) -> Result<(), String> {
+    verify_worktree(project, path, branch)?;
+    crate::heavy::shared::remember_worktree(project, path);
+    crate::worktree_disk::unlock(project, path);
     // No --force: git refuses when the worktree has uncommitted changes.
-    git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, &path))?;
-    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), &path);
+    git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, path))?;
+    crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
     Ok(())
 }
 
