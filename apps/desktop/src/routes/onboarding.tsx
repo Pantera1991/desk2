@@ -105,6 +105,12 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
   }
 
   const installedAgents = snapshot.agents.filter(a => a.installed);
+  const hasCodingAgent = installedAgents.some(a => a.id !== "shell");
+  const suggestedInstallAgents = !hasCodingAgent
+    ? ["claude", "codex", "antigravity"]
+        .map(id => snapshot.agents.find(a => a.id === id && !a.installed && a.installHint))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a))
+    : [];
   const { primary: coreAgents, extraCount } = onboardingCoreAgents(installedAgents, draft.agent);
   const visibleAgents = showAllAgents ? installedAgents : coreAgents;
   const accounts = snapshot.accounts.filter(a => a.agent === draft.agent);
@@ -179,6 +185,22 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                 {showAllAgents ? t("onboard.fewerAgents") : t("onboard.moreAgents", { count: extraCount })}
               </button>
             </div>}
+            {!hasCodingAgent && (
+              <div className="onboard-install-guide stack" role="note">
+                <strong>{t("onboard.noCodingAgentTitle")}</strong>
+                <p className="muted">{t("onboard.noCodingAgentHint")}</p>
+                {suggestedInstallAgents.length > 0 && (
+                  <div className="stack" style={{ gap: 8 }}>
+                    {suggestedInstallAgents.map(a => (
+                      <div key={a.id} className="onboard-account">
+                        <strong>{a.name || a.id}</strong>
+                        <code>{a.installHint}</code>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <p className="muted">{t("onboard.accountHint")}</p>
             {accounts.length ? accounts.map(account => <div className="onboard-account" key={account.id}>
               <div className="onboard-account-head">
