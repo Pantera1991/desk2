@@ -430,7 +430,8 @@ export function ProofCard({
     view.overall === "notRun" &&
     (proofMode === "ask" || checks.some((c) => c.notRunReason === "scriptChanged") || !view.run);
   // A changed check still waits for the owner, whatever this answer did.
-  if (answerOnly && !view.turnChanged && view.overall === "notRun" && !pausedForScriptChange) return null;
+  // An outdated result was made so by somebody else's change, so it is not under this answer either.
+  if (answerOnly && !view.turnChanged && (view.overall === "notRun" || view.overall === "stale") && !pausedForScriptChange) return null;
   const hasBrakeBlocked = checks.some((c) => c.notRunReason === "brakeBlocked");
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,

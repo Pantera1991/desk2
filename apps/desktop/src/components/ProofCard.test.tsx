@@ -40,7 +40,10 @@ describe("ProofCard", () => {
     expect(html({ turnChanged: true })).toContain("Bez dowodu");
     // A changed check waits for the owner, and a proof that is there stays.
     expect(html({ scriptChanges: { "pkg-test": { files: ["package.json"], diff: "-a\n+b" } } })).not.toBe("");
-    for (const overall of ["passed", "failed", "running", "stale"] as const) expect(html({ overall }), overall).not.toBe("");
+    expect(html({ overall: "stale", stale: true })).toBe("");
+    expect(html({ overall: "stale", stale: true }, false)).toContain("Wynik nieaktualny");
+    expect(html({ overall: "stale", stale: true, turnChanged: true })).toContain("Wynik nieaktualny");
+    for (const overall of ["passed", "failed", "running"] as const) expect(html({ overall }), overall).not.toBe("");
   });
 
   it("never shows green done mark when there are no checks, script changed, or proof is stale/aborted", () => {
