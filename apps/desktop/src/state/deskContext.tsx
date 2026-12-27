@@ -71,6 +71,7 @@ interface DeskContextValue {
   /** Where new projects go. */
   projectsDir: string;
   tmuxSocket: string;
+  wayland: boolean;
   layout: Layout | null;
   projects: Project[];
   sessions: SessionInfo[];
@@ -756,6 +757,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const supportDir = bootstrap?.supportDir ?? "";
   const projectsDir = projectsFolder(bootstrap);
   const tmuxSocket = bootstrap?.tmuxSocket ?? "desk";
+  const wayland = bootstrap?.wayland ?? false;
   const layout = bootstrap?.layout ?? null;
 
   const value = useMemo<DeskContextValue>(
@@ -767,6 +769,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       supportDir,
       projectsDir,
       tmuxSocket,
+      wayland,
       layout,
       projects,
       sessions,
@@ -810,7 +813,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       updateLayout,
     }),
     [
-      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, layout,
+      home, ownerFirstName, version, isDev, supportDir, projectsDir, tmuxSocket, wayland, layout,
       projects, sessions, hiddenSessions, states, agents, accounts,
       accountSwitchSlug, switchAccount, moveAccount, missingFolders, branches, dirtyCounts, activeSlug,
       paletteOpen, runOpen, newProjectOpen, newProjectName, sessionPreviewRequested,

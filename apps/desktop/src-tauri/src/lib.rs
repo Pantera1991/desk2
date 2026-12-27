@@ -192,6 +192,8 @@ struct Bootstrap {
     support_dir: String,
     /// Active tmux socket name (`desk` vs `desk-dev`).
     tmux_socket: String,
+    /// Linux Wayland session where global shortcuts outside Desk are blocked.
+    wayland: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -228,6 +230,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         is_dev: env::is_dev(),
         support_dir: env::support_dir().display().to_string(),
         tmux_socket: env::tmux_socket().to_string(),
+        wayland: dropdown::is_wayland(),
     }
 }
 

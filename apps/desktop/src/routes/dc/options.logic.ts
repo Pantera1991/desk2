@@ -328,6 +328,7 @@ export class Component extends DCLogic {
       },
       picturesPerChat: numberField('picturesPerChat', 1, 50, false, layout.picturesPerChat ?? 5, n => saveChat({ picturesPerChat: n })),
       // --- Dropdown ---
+      wayland: Boolean(p.wayland),
       s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },
       toggleHide: () => actions.patchLayout({ dropdownAutohide: layout.dropdownAutohide === false }),

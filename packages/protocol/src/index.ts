@@ -440,6 +440,7 @@ export interface Bootstrap {
   isDev?: boolean;
   supportDir?: string;
   tmuxSocket?: string;
+  wayland?: boolean;
 }
 
 export interface TileInfo {

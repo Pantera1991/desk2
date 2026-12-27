@@ -594,6 +594,7 @@ export class Component extends DCLogic {
       micDot: (preview ? !s.muted : nativeMicActive) ? "dot--emerald" : "",
       toggleMic,
       wakeShortcutText: preview ? this.tr("Otwarta dłoń 0,6 s · „hej {wake}” ·", { wake }) : wakeCopy.gestureShortcut,
+      wayland: Boolean(this.props.wayland),
       voiceAgentHint: this.tr("Do agenta trafiają tylko zdania zaczynające się od „{wake}”. Do Claude Code zwróć się po imieniu.", { wake }),
       preview: s.preview,
       previewAction: s.preview ? this.tr("Ukryj podgląd") : this.tr("Pokaż podgląd"),
