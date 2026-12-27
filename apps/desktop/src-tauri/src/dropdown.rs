@@ -341,6 +341,34 @@ pub fn toggle(app: &AppHandle) {
     }
 }
 
+/// Somebody opened Desk again while it runs: its window comes to the front, also from a hidden dropdown.
+pub fn show(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(window) = crate::main_window(&app) else {
+            return;
+        };
+        let dropdown = app.state::<Dropdown>();
+        // It may be on its way up, because the click took the focus away.
+        for _ in 0..40 {
+            if !dropdown.sliding.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let up = !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false);
+        if up && dropdown.docked() && !app.state::<crate::lock::Lock>().is_locked() {
+            slide_down(&app, window);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let _ = app.show();
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
+}
+
 /// The window lost the focus: when another app took it (not a dialog of
 /// desk's own), the dropdown goes up.
 pub fn blurred(app: &AppHandle) {

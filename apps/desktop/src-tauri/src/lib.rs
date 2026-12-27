@@ -81,6 +81,7 @@ pub mod native_browser;
 pub mod stage;
 pub mod new_project;
 pub mod onboarding;
+mod one_copy;
 #[cfg(target_os = "linux")]
 mod pam;
 pub mod preview;
@@ -4648,6 +4649,9 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 pub fn run() {
     let ctx = context();
     env::configure_from_identifier(&ctx.config().identifier);
+    if !one_copy::first(&env::support_dir()) {
+        return;
+    }
     env::init();
     let builder = tauri::Builder::default()
         .on_permission_request(|webview, kind| {
@@ -4990,6 +4994,7 @@ pub fn run() {
             worktree_disk::guard::watch(app.handle());
             #[cfg(feature = "voice")]
             voice::setup(app.handle(), &support);
+            one_copy::listen(app.handle(), &support);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -5589,8 +5594,10 @@ pub fn run() {
                 && handle.state::<lock::Lock>().is_locked()
             {
                 api.prevent_exit();
+                one_copy::stays();
             }
             if let RunEvent::Exit = event {
+                one_copy::leaving();
                 native_browser::persist_session_cookies_on_exit();
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
                 agent_calls::talk::hang_up_all(handle);

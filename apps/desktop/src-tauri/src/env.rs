@@ -67,11 +67,6 @@ pub fn identifier_for(is_dev: bool) -> &'static str {
     if is_dev { DEV_IDENTIFIER } else { STABLE_IDENTIFIER }
 }
 
-/// Identifier used to scope any single-instance lock so dev and stable never collide.
-pub fn single_instance_lock_id(is_dev: bool) -> &'static str {
-    identifier_for(is_dev)
-}
-
 fn default_support_dir_with(base: PathBuf, is_dev: bool) -> PathBuf {
     base.join(data_dir_name(is_dev))
 }
@@ -390,7 +385,6 @@ mod tests {
         assert!(identifier_for(true).ends_with(".dev"));
         assert_ne!(data_dir_name(true), data_dir_name(false));
         assert_ne!(tmux_socket_name(true), tmux_socket_name(false));
-        assert_ne!(single_instance_lock_id(true), single_instance_lock_id(false));
 
         let base = PathBuf::from("/tmp/data-base");
         assert_eq!(default_support_dir_with(base.clone(), false), base.join("desk"));

@@ -873,6 +873,7 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
 
 /// The new version is in place. The agents of the chats end with Desk, and it goes on with those that work now.
 pub(crate) fn restart(app: &AppHandle, version: &str) {
+    crate::one_copy::leaving();
     crate::after_update::prepare(app, version);
     crate::artifacts::host::goodbye(app);
     std::thread::sleep(std::time::Duration::from_millis(200));
