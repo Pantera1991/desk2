@@ -396,14 +396,19 @@ export class Component extends DCLogic {
   reopenProject(projId) {
     const proj = this.state.projects.find((p) => p.id === projId);
     if (!proj) return;
-    if (proj.hidden?.length && !this.state.sessions.some((x) => x.projId === projId)) {
+    const live = this.state.sessions.find((x) => x.projId === projId && !x.slept);
+    if (live) { this.focusSession(live.id); return; }
+    const sleeping = this.state.sessions.find((x) => x.projId === projId && x.slept);
+    if (sleeping && this.props.actions.wakeProject) {
+      this.props.actions.wakeProject(proj.path).catch((e) => this.notify(String(e)));
+      return;
+    }
+    if (proj.hidden?.length) {
       this.props.actions.showSessions(proj.hidden).catch((e) => this.notify(String(e)));
       return;
     }
     const closed = this.closedOf(proj);
-    if (closed && !this.state.sessions.some((x) => x.projId === projId)) { this.props.actions.restoreClosed(closed.id); return; }
-    const existing = this.state.sessions.find((x) => x.projId === projId);
-    if (existing) { this.focusSession(existing.id); return; }
+    if (closed) { this.props.actions.restoreClosed(closed.id); return; }
     this.props.actions.reopen(proj.path)
       .then(() => this.notify(this.tr('Otwarto ponownie {name}.', { name: proj.name })))
       .catch((e) => this.notify(String(e)));

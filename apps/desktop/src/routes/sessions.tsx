@@ -513,6 +513,16 @@ export function SessionsView() {
     reopen: async (path: string) => {
       await openUnifiedSession(path);
     },
+    wakeProject: async (path: string) => {
+      const target: ContextTarget = {
+        kind: "project",
+        projectPath: path,
+        name: projects.find((p) => p.path === path)?.name ?? path,
+        live: false,
+        slept: true,
+      };
+      await wakeTarget(target);
+    },
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
@@ -603,6 +613,26 @@ export function SessionsView() {
 
   const fail = (error: unknown) => toast(t("ctx.failed", { e: String(error) }));
 
+  const wakeTarget = async (target: ContextTarget) => {
+    const awake = (slugs: string[]) => updateLayout((now) => withoutSlept(now, slugs));
+    // It may get another slug. Its terminal and its chat are two conversations: both go on.
+    const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
+      live: api.listSessions,
+      open: (item) => openProjectSession(item.path, item.agent, {
+        account: item.account || undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
+      }),
+      carry: (slug) => kept.carry(slug),
+      show: (slug) => { kept.revive(slug); setActiveSlug(slug); },
+      awake: (slug) => awake([slug]),
+    });
+    const names = (items: { slug: string }[]) => items.map(({ slug }) => model.sessions.find((s) => s.slug === slug)?.title ?? slug).join(", ");
+    if (woken.length) toast(cancelled.length + noCommand.length + failed.length ? t("ctx.wokeSome", { n: woken.length }) : t("ctx.woke"));
+    if (failed.length) toast(t("ctx.notWoke", { list: names(failed.map((f) => f.item)), e: failed[0].error }));
+    if (noCommand.length) {
+      toast(t("ctx.wakeNoCommand", { list: names(noCommand) }), t("ctx.wakeForget"), () => void awake(noCommand.map((s) => s.slug)).catch(fail));
+    }
+  };
+
   const runCtxAction = async (id: string, target: ContextTarget) => {
     setMenu(null);
     try {
@@ -644,23 +674,7 @@ export function SessionsView() {
         return;
       }
       if (id === "wake") {
-        const awake = (slugs: string[]) => updateLayout((now) => withoutSlept(now, slugs));
-        // It may get another slug. Its terminal and its chat are two conversations: both go on.
-        const { woken, cancelled, noCommand, failed } = await wakeSlept(toWake(layout, target), {
-          live: api.listSessions,
-          open: (item) => openProjectSession(item.path, item.agent, {
-            account: item.account || undefined, resume: item.sessionId ?? undefined, command: item.command ?? undefined, wake: item,
-          }),
-          carry: (slug) => kept.carry(slug),
-          show: (slug) => { kept.revive(slug); setActiveSlug(slug); },
-          awake: (slug) => awake([slug]),
-        });
-        const names = (items: { slug: string }[]) => items.map(({ slug }) => model.sessions.find((s) => s.slug === slug)?.title ?? slug).join(", ");
-        if (woken.length) toast(cancelled.length + noCommand.length + failed.length ? t("ctx.wokeSome", { n: woken.length }) : t("ctx.woke"));
-        if (failed.length) toast(t("ctx.notWoke", { list: names(failed.map((f) => f.item)), e: failed[0].error }));
-        if (noCommand.length) {
-          toast(t("ctx.wakeNoCommand", { list: names(noCommand) }), t("ctx.wakeForget"), () => void awake(noCommand.map((s) => s.slug)).catch(fail));
-        }
+        await wakeTarget(target);
         return;
       }
       if (id === "unread" || id === "read") {
