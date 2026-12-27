@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-front-state"
+description = "Enables the front_state command without any pre-configured scope."
+commands.allow = ["front_state"]
+
+[[permission]]
+identifier = "deny-front-state"
+description = "Denies the front_state command without any pre-configured scope."
+commands.deny = ["front_state"]
