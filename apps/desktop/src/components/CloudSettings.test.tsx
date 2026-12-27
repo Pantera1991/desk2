@@ -5,6 +5,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPrefs } from "@/state/prefs";
 
+// The labels looked for here are those of macOS; the tests also run on Linux.
+Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+
 const fake = vi.hoisted(() => ({ invoke: vi.fn(), toast: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: fake.invoke }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));

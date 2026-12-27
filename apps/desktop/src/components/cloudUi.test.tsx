@@ -9,6 +9,9 @@ import type { WorkStatus } from "@/lib/work";
 import type { CloudAssessment, CloudRun, CloudStatus } from "@/lib/cloud";
 import { setPrefs } from "@/state/prefs";
 
+// The labels looked for here are those of macOS; the tests also run on Linux.
+Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+
 const mock = vi.hoisted(() => ({
   invoke: vi.fn(),
   navigate: vi.fn(),
