@@ -423,7 +423,7 @@ function ShellInner() {
   const closing = !!useClosing();
   const reopenTerminal = useCallback(() => restoreClosed(), []);
 
-  // --- shortcuts that need the shell (read from layout.keys; palette/lock/1-9 live in DeskProvider) ---
+  // --- shortcuts that need the shell (read from layout.keys; palette/1-9 live in DeskProvider) ---
   const keys = layout?.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -433,6 +433,7 @@ function ShellInner() {
         const longest = notices.parts.waiting.reduce<Notice | null>((a, b) => (a && a.at <= b.at ? a : b), null);
         if (longest) { closeHistory(); setPaletteOpen(false); notices.open(longest.chat); } else toast(t("attn.none"));
       }
+      else if (matchesKeyEvent(e, "lock", keys)) { e.preventDefault(); lock(); }
       else if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
       else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
       else if (matchesKeyEvent(e, "newProject", keys)) { e.preventDefault(); openNew(); }
@@ -463,7 +464,7 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, callOpen, closing, historyOpen, notices, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, callOpen, closing, historyOpen, notices, t, toast, lock, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({

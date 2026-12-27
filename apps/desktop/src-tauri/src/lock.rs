@@ -150,8 +150,17 @@ impl Lock {
         self.is_locked() && !self.authenticating.load(Ordering::SeqCst)
     }
 
+    fn begin_lock(&self, ready: Result<(), String>) -> Result<bool, String> {
+        ready?;
+        Ok(self.lock_transition())
+    }
+
     pub fn lock(&self, app: &AppHandle) -> Result<(), String> {
-        if !self.lock_transition() {
+        #[cfg(windows)]
+        let ready = hello_ready();
+        #[cfg(not(windows))]
+        let ready = Ok(());
+        if !self.begin_lock(ready)? {
             return Ok(());
         }
         let _ = app.emit("desk-lock", true);
@@ -366,27 +375,31 @@ fn authenticate(_app: &AppHandle, reason: &str, _password: Option<&str>) -> Resu
     }
 }
 
+#[cfg(windows)]
+fn hello_ready() -> Result<(), String> {
+    use windows::Security::Credentials::UI::{UserConsentVerifier, UserConsentVerifierAvailability};
+    let status = UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join());
+    if matches!(status, Ok(UserConsentVerifierAvailability::Available)) {
+        return Ok(());
+    }
+    Err(tr!(
+        "Windows Hello jest niedostępne. Sprawdź PIN w Ustawienia → Konta → Opcje logowania i spróbuj ponownie.",
+        "Windows Hello is unavailable. Check your PIN in Settings → Accounts → Sign-in options and try again."
+    ).into())
+}
+
 /// Windows Hello (PIN, fingerprint or face), its dialog owned by desk's window.
 #[cfg(windows)]
 fn authenticate(app: &AppHandle, reason: &str, _password: Option<&str>) -> Result<(), String> {
     use windows::Security::Credentials::UI::{
-        UserConsentVerificationResult as R, UserConsentVerifier, UserConsentVerifierAvailability,
+        UserConsentVerificationResult as R, UserConsentVerifier,
     };
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
     use windows::core::{HSTRING, factory};
 
     let err = |e: windows::core::Error| e.message().to_string();
-    let available = UserConsentVerifier::CheckAvailabilityAsync()
-        .map_err(err)?
-        .join()
-        .map_err(err)?;
-    if available != UserConsentVerifierAvailability::Available {
-        return Err(
-            "Windows Hello nie jest skonfigurowane (Ustawienia → Konta → Opcje logowania: PIN)"
-                .into(),
-        );
-    }
+    hello_ready()?;
     let window = crate::main_window(app).ok_or(tr!("brak okna", "no window"))?;
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
     let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(err)?;
@@ -483,4 +496,14 @@ mod tests {
         assert_ne!(epoch2, epoch0);
         assert!(lock.still_unlocked(epoch2).is_ok());
     }
+}
+
+#[test]
+fn unavailable_unlock_does_not_change_lock_or_epoch() {
+    let lock = Lock::default();
+    let epoch = lock.epoch();
+    assert!(lock.begin_lock(Err("Windows Hello".into())).is_err());
+    assert!(!lock.is_locked());
+    assert_eq!(lock.epoch(), epoch);
+    assert_eq!(lock.begin_lock(Ok(())), Ok(true));
 }

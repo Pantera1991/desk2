@@ -2094,7 +2094,8 @@ fn pty_write(
     app.sessions.write(id, data.as_bytes())
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command(async))]
+#[cfg_attr(not(windows), tauri::command)]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     lock.lock(&handle)?;
     stage::refresh(&handle);

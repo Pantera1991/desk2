@@ -571,6 +571,7 @@ export const en: Record<MessageKey, string> = {
   "opt.vpnSave": "Save VPN",
   "lock.title": "Desk is locked",
   "lock.sub": "You can see the terminals, but you cannot type until you unlock.",
+  "lock.hello": "Unlock with Windows Hello",
   "lock.unlock": "Unlock with Touch ID",
   "lock.unlocking": "Checking fingerprint…",
   "lock.pwd": "Use account password",

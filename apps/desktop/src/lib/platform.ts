@@ -28,3 +28,7 @@ export function hasDeskModifier(e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "
 export function isLinux(platform: string = typeof navigator === "undefined" ? "" : navigator.platform): boolean {
   return /linux/i.test(platform);
 }
+
+export function isWindows(platform: string = typeof navigator === "undefined" ? "" : navigator.platform): boolean {
+  return /^win/i.test(platform);
+}

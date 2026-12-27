@@ -571,6 +571,7 @@ export const pl = {
   "opt.vpnSave": "Zapisz VPN",
   "lock.title": "Desk zablokowany",
   "lock.sub": "Terminale widać, ale nic nie wpiszesz, dopóki nie odblokujesz.",
+  "lock.hello": "Odblokuj przez Windows Hello",
   "lock.unlock": "Odblokuj Touch ID",
   "lock.unlocking": "Sprawdzam odcisk…",
   "lock.pwd": "Użyj hasła konta",
