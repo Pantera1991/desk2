@@ -190,6 +190,12 @@
 </nav>
 </sc-if>
 <div class="{{boardClass}}">
+<sc-if value="{{noFrames}}">
+<div class="stack se-empty-board">
+  <p class="muted">Otwórz projekt lub wybierz sesję z listy.</p>
+  <button class="btn-primary" onClick="{{openNew}}">Nowy projekt</button>
+</div>
+</sc-if>
 <sc-for list="{{lanes}}" as="lane" hint-placeholder-count="2">
 <div class="lane stagger" data-drop-lane="{{lane.lane}}">
 <sc-for list="{{lane.frames}}" as="frame" hint-placeholder-count="2">

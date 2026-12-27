@@ -69,7 +69,7 @@ function fmtElapsed(sec) {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
   const r = s % 60;
-  return m > 0 ? 'Pracuje ' + m + ' min ' + String(r).padStart(2, '0') + ' s' : 'Pracuje ' + r + ' s';
+  return m > 0 ? m + ' min ' + String(r).padStart(2, '0') + ' s' : r + ' s';
 }
 
 function parseMdBlocks(md) {
@@ -1161,7 +1161,7 @@ export class Component extends DCLogic {
       dropAxis: this.tileLayout(proj) === 'row' ? 'x' : 'y',
       choices,
       working: st.working,
-      timer: fmtElapsed(sess.elapsed + s.tick),
+      timer: this.tr('Pracuje {time}', { time: fmtElapsed(sess.elapsed + s.tick) }),
       slug: sess.slug,
       accountName: sess.accountName,
       showAccount: !!sess.accountName,
@@ -1208,7 +1208,7 @@ export class Component extends DCLogic {
       name: sess.name,
       model: sess.model,
       report: sess.report,
-      duration: st.working ? fmtElapsed(sess.elapsed + s.tick) : (sess.duration || 'Gotowe'),
+      duration: st.working ? this.tr('Pracuje {time}', { time: fmtElapsed(sess.elapsed + s.tick) }) : (sess.duration || this.tr('Gotowe')),
       meta: !!sess.metaOpen,
       metaIcon: sess.metaOpen ? IC_CHEV_DOWN : IC_CHEV_RIGHT,
       toggleMeta: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, metaOpen: !x.metaOpen } : x)) })),
@@ -1308,7 +1308,7 @@ export class Component extends DCLogic {
         switching: false,
         badge: 'badge se-status',
         dot: 'dot',
-        stateText: 'zamknięty',
+        stateText: this.tr('zamknięty'),
         collapse: () => {},
         expanded: false,
         foldText: '',
@@ -1550,7 +1550,7 @@ export class Component extends DCLogic {
       const hProjs = s.projects.filter((p) => p.hostId === h.id);
       const hCount = s.sessions.filter((x) => hProjs.some((p) => p.id === x.projId)).length;
       return {
-        name: h.name,
+        name: this.tr(h.name),
         detail: h.detail,
         icon: h.icon,
         count: hCount,
@@ -1590,7 +1590,7 @@ export class Component extends DCLogic {
                   price: createElement(PriceMark, { model: h.model && helperModel(h.model) }),
                   open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
-                  stateText: h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony',
+                  stateText: this.tr(h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony'),
                 }));
                 return {
                   depth: Math.min(depth, 3),
@@ -1924,7 +1924,7 @@ export class Component extends DCLogic {
           { id: 'here', label: this.tr('Ten Mac'), hostId: 'local' },
           { id: 'cloud', label: this.tr('Chmura'), hostId: 'local' },
         ]
-      : WT_HOST_OPTS;
+      : WT_HOST_OPTS.map(h => ({ ...h, label: this.tr(h.label) }));
     const wtHasTask = !!s.wtTask.trim();
     const wtVerdict = cloudOn && s.wtAssessment ? (wtHasTask ? s.wtAssessment : withoutTask(s.wtAssessment)) : null;
     const wtCloudNote = wtVerdict ? cloudNote(wtVerdict, wtSelProj ? wtSelProj.name : '', (t) => this.tr(t), wtSelProj ? wtSelProj.branch : '') : null;
@@ -1956,7 +1956,7 @@ export class Component extends DCLogic {
       defaultFont: () => this.setFont(12),
       bigger: () => this.setFont(Math.min(18, s.font + 1)),
       views,
-      layouts,
+      layouts: layouts.map(l => ({ ...l, label: this.tr(l.label), tip: this.tr(l.tip) })),
       columns: gridColumns(this.props.layout),
       columnsMin: gridColumns(this.props.layout) <= 1,
       columnsMax: gridColumns(this.props.layout) >= MAX_COLUMNS,
@@ -2010,6 +2010,7 @@ export class Component extends DCLogic {
       gearArrange: () => { this.setState({ barMenu: false }); this.triggerReflow(); },
       gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
       boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
+      noFrames: !lanes.some(lane => lane.frames.length),
       lanes,
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),
