@@ -184,7 +184,8 @@ body { margin: 0; font-family: var(--font-sans); background: var(--canvas); colo
 /* ---- Buttons ---- */
 .btn-primary, .btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1\.5); border-radius: var(--radius-lg); font-size: 12px; padding: var(--space-2) var(--space-4); }
 .btn-primary { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; transition: transform .12s ease, opacity .12s ease; }
-.btn-primary:hover { opacity: 0.92; transform: translateY(-0.5px); }
+.btn-primary:hover:not(:disabled) { opacity: 0.92; transform: translateY(-0.5px); }
+.btn-primary:disabled, .btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
 .btn-ghost { background: transparent; border: 1px solid var(--hairline); color: var(--fg-muted); padding: var(--space-2) var(--space-3); transition: all .14s ease; }
 .btn-ghost:hover { background: var(--elevated-2); border-color: var(--hairline-strong); color: var(--fg); }
 .btn-sm { font-size: 11px; padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); }
@@ -476,7 +477,7 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 .typing i { width: 5px; height: 5px; border-radius: 9999px; background: var(--fg-muted); animation: pDots 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: 0.15s; } .typing i:nth-child(3) { animation-delay: 0.3s; }
 .nav-btn, .li, .tree button, .sbtn, .icon-btn, .proj, .ftab { transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
-.btn-primary:active, .btn-ghost:active, .sbtn:active { transform: scale(0.98); }
+.btn-primary:active:not(:disabled), .btn-ghost:active:not(:disabled), .sbtn:active:not(:disabled) { transform: scale(0.98); }
 @media (prefers-reduced-motion: reduce) { .scr, .scrim, .dialog, .menu, .toast, .dropdown-win, .lock, .ring .value, .ring-mini .value, .bar i, .frame, .mini, .node, .bus-msg, .thinking, .typing i { animation: none !important; } .thinking { color: var(--fg-muted); background: none; } }
 
 /* ---------- wow layer ---------- */

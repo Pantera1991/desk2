@@ -107,4 +107,18 @@ describe("first-run view and real rail progress", () => {
     expect(legacy).toContain(onboardingEn["onboard.legacyMissing"]);
     expect(legacy).not.toContain(`>${onboardingEn["onboard.import"]}</button>`);
   });
+
+  it("explains what is missing when Save and continue is disabled (M-3)", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia";
+    // On agents step with no agent chosen yet: Save and continue is disabled and shows a clear hint.
+    const agentsStep = render(data);
+    expect(agentsStep).toContain(onboardingEn["onboard.needAgent"]);
+    expect(agentsStep).toMatch(/<button[^>]*class="btn btn-primary"[^>]*disabled=""/);
+
+    // On phone step before pairing: shows phone skip hint.
+    data.state = { ...data.state, agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
+    const phoneStep = render(data);
+    expect(phoneStep).toContain(onboardingEn["onboard.needPhone"]);
+  });
 });

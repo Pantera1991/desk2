@@ -111,6 +111,9 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
   const ready = step === "owner" ? Boolean(draft.ownerName.trim())
     : step === "agents" ? snapshot.agents.some(a => a.id === draft.agent && a.installed)
     : step === "phone" ? snapshot.paired : true;
+  const missingHint = !ready
+    ? t(step === "owner" ? "onboard.needOwner" : step === "agents" ? "onboard.needAgent" : "onboard.needPhone")
+    : "";
   const qr = pairing && pairing.expiresAt > now ? qrFor(pairing.payload) : null;
   const permissionList = Object.keys(snapshot.permissions) as PermissionName[];
   // Full disk access is the owner's own choice, never part of "ask for all".
@@ -249,7 +252,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
         </fieldset>
         <footer className="onboard-footer">
           <button type="button" className="btn-ghost" disabled={busy || index === 0} onClick={() => setIndex(index - 1)}>{t("onboard.back")}</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          <div className="onboard-footer-next">
+            {missingHint && <span className="onboard-footer-hint" role="status">{missingHint}</span>}
+            <button type="button" className="btn btn-primary" disabled={busy || !ready} title={missingHint || undefined} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+          </div>
         </footer>
       </div>
     </div>
