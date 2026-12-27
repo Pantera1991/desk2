@@ -88,6 +88,8 @@ const ALLOWED_ENV: &[&str] = &[
     "XDG_DATA_HOME",
     "XDG_RUNTIME_DIR",
     "RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_TARGET_DIR",
     "CARGO_BUILD_JOBS",
 ];
 
@@ -98,15 +100,36 @@ fn is_safe_env_key(key: &str) -> bool {
     key.starts_with("LC_")
 }
 
-/// Builds a sanitized environment map without any secrets.
+/// Builds a sanitized environment map without any secrets and with headless flags so checks
+/// never open windows or steal keyboard focus.
 pub fn sanitized_env() -> Vec<(String, String)> {
+    let mut has_cargo_jobs = false;
     let mut env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| is_safe_env_key(k))
+        .filter(|(k, _)| {
+            if k.eq_ignore_ascii_case("CARGO_BUILD_JOBS") {
+                has_cargo_jobs = true;
+            }
+            is_safe_env_key(k)
+        })
         .collect();
+    if !has_cargo_jobs {
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let jobs = (cores / 2).clamp(1, 4);
+        env.push(("CARGO_BUILD_JOBS".into(), jobs.to_string()));
+    }
     env.push(("CI".into(), "true".into()));
     env.push(("NO_COLOR".into(), "1".into()));
     env.push(("FORCE_COLOR".into(), "0".into()));
+    env.push(("BROWSER".into(), "none".into()));
+    env.push(("NO_BROWSER".into(), "true".into()));
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+    env.push(("GIT_ASKPASS".into(), "/usr/bin/false".into()));
+    env.push(("SSH_ASKPASS".into(), "/usr/bin/false".into()));
+    env.push(("SSH_ASKPASS_REQUIRE".into(), "never".into()));
+    env.push(("COREPACK_ENABLE_DOWNLOAD_PROMPT".into(), "0".into()));
+    env.push(("NO_UPDATE_NOTIFIER".into(), "1".into()));
+    env.push(("npm_config_update_notifier".into(), "false".into()));
+    env.push(("MPLBACKEND".into(), "Agg".into()));
     env
 }
 
@@ -132,15 +155,52 @@ pub fn brake_place(project_root: &Path, run_dir: &Path, support_dir: &Path) -> b
     }
 }
 
-/// Checks `command` against the safety brake. Returns `Some(reason)` if blocked.
+/// Checks `command` against the safety brake. Returns a plain human-readable explanation
+/// (what stopped it and what the owner can do) if blocked.
 pub fn check_brake(command: &str, place: &brake::target::Place) -> Option<String> {
     match brake::check("Bash", &json!({ "command": command }), place) {
         None => None,
         Some(brake::Stop::Ask(hits)) => {
             let lines: Vec<String> = hits.iter().map(brake::Hit::line).collect();
-            Some(lines.join("; "))
+            let what = lines.join("; ");
+            Some(tr!(
+                format!(
+                    "Hamulec zatrzymał to sprawdzenie ({what}). Sprawdzenia działają same w tle bez pytań o zgodę — usuń ten krok ze skryptu testów albo uruchom polecenie ręcznie w terminalu."
+                ),
+                format!(
+                    "The safety brake stopped this check ({what}). Automatic checks run in the background without approval prompts — remove this step from the test script or run the command yourself in a terminal."
+                )
+            ))
         }
-        Some(brake::Stop::Refuse(reason)) => Some(reason),
+        Some(brake::Stop::Refuse(reason)) => Some(human_refusal_message(&reason)),
+    }
+}
+
+fn human_refusal_message(reason: &str) -> String {
+    if reason.contains("outside the project, or the whole project") {
+        tr!(
+            "Hamulec zatrzymał to sprawdzenie, bo polecenie usuwa pliki poza projektem albo cały folder projektu. Zmień skrypt tak, by czyścił tylko pliki robocze wewnątrz projektu.",
+            "The safety brake stopped this check because the command deletes files outside the project or the whole project folder. Update the script to clean only build files inside the project."
+        )
+        .into()
+    } else if reason.contains("deletes a whole folder, and the command does not show which one") {
+        tr!(
+            "Hamulec zatrzymał to sprawdzenie, bo polecenie usuwa folder o nieznanej ścieżce. Zapisz w skrypcie dokładną ścieżkę wewnątrz projektu.",
+            "The safety brake stopped this check because the command deletes a folder whose path is unknown. Write out the exact path inside the project in the script."
+        )
+        .into()
+    } else if reason.contains("belong to Desk") {
+        tr!(
+            "Hamulec zatrzymał to sprawdzenie, bo polecenie dotyka wewnętrznych plików Deska. Usuń odwołanie do katalogu Deska ze skryptu.",
+            "The safety brake stopped this check because the command touches Desk's internal files. Remove references to Desk's runtime folder from the script."
+        )
+        .into()
+    } else {
+        tr!(
+            "Hamulec zatrzymał to sprawdzenie, bo polecenie powłoki jest zbyt złożone lub niejednoznaczne, by bezpiecznie je sprawdzić. Uprość skrypt albo uruchom polecenie ręcznie w terminalu.",
+            "The safety brake stopped this check because the shell command is too complex or ambiguous to verify safely. Simplify the script or run the command yourself in a terminal."
+        )
+        .into()
     }
 }
 
@@ -241,10 +301,7 @@ pub fn execute(
             exit_code: None,
             timed_out: false,
             duration_ms: 0,
-            output: tr!(
-                format!("Hamulec bezpieczeństwa zatrzymał sprawdzenie: {blocked}"),
-                format!("Safety brake stopped the check: {blocked}")
-            ),
+            output: blocked,
             not_run_reason: Some(NotRunReason::BrakeBlocked),
         };
     }
@@ -261,7 +318,27 @@ pub fn execute(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+        // SAFETY: `setsid`, `setpriority`, and `prctl` are async-signal-safe syscalls.
+        // `setsid()` detaches from any controlling terminal (never touches tty/keyboard) and forms
+        // a dedicated process group (`pgid == child_pid`) for clean tree termination; `setpriority`
+        // lowers CPU priority so background checks never starve interactive work.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = libc::setsid();
+                let _ = libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: never pop a console window or steal focus.
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
     }
 
     if !before_spawn() || cancel.load(Ordering::SeqCst) {

@@ -33,7 +33,7 @@ fn script_rank(name: &str) -> usize {
     CHECK_SCRIPTS.iter().position(|&n| n == name).unwrap_or(99)
 }
 
-fn is_check_script(name: &str) -> bool {
+pub(crate) fn is_check_script_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if ["dev", "start", "serve", "preview", "watch", "format", "clean", "release", "publish", "deploy"]
         .iter()
@@ -128,7 +128,7 @@ pub fn discover_checks(root: &Path) -> Vec<DiscoveredCheck> {
         && let Some(scripts) = val.get("scripts").and_then(Value::as_object)
     {
         let pm = package_manager(root);
-        let mut names: Vec<&String> = scripts.keys().filter(|n| is_check_script(n)).collect();
+        let mut names: Vec<&String> = scripts.keys().filter(|n| is_check_script_name(n)).collect();
         names.sort_by_key(|n| (script_rank(n), n.to_string()));
         for name in names {
             let arg = script_arg(name);

@@ -54,29 +54,79 @@ fn valid_commit(dir: &Path, rev: &str) -> Option<String> {
 }
 
 /// Resolves the comparison base commit for `cwd`:
-/// 1. Explicit `base_ref` if valid.
-/// 2. Merge-base with default branch when on a feature branch.
+/// 1. On a feature branch, the nearest merge-base with `release/*`, `main`, or `master`
+///    (preferring an explicit `base_ref` only when it is not an intermediate commit inside the branch).
+/// 2. Explicit `base_ref` when on `main`/`master` or when no default branch exists.
 /// 3. `HEAD` (catches all uncommitted changes on the current branch).
 pub fn resolve_base_ref(dir: &Path, explicit: Option<&str>) -> Option<String> {
-    if let Some(base) = explicit.filter(|s| !s.trim().is_empty())
-        && let Some(sha) = valid_commit(dir, base.trim())
-    {
-        return Some(sha);
-    }
-    let head = valid_commit(dir, "HEAD")?;
+    let explicit_sha = explicit
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|base| valid_commit(dir, base.trim()));
+    let Some(head) = valid_commit(dir, "HEAD") else {
+        return explicit_sha;
+    };
     let branch = git(dir, &["symbolic-ref", "--short", "-q", "HEAD"])
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if !branch.is_empty() && !matches!(branch.as_str(), "main" | "master") {
-        for target in ["public/main", "origin/main", "main", "origin/master", "master"] {
-            if let Some(mb) = git(dir, &["merge-base", "HEAD", target])
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                && mb != head
-            {
-                return Some(mb);
+
+    let mut nearest_mb: Option<(usize, String)> = None;
+    if !branch.is_empty() && !matches!(branch.as_str(), "main" | "master" | "trunk") && !branch.starts_with("release/") {
+        let mut targets: Vec<String> = vec![
+            "public/main".into(),
+            "origin/main".into(),
+            "main".into(),
+            "origin/master".into(),
+            "master".into(),
+        ];
+        if let Some(refs) = git(
+            dir,
+            &[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/heads/release",
+                "refs/remotes/origin/release",
+                "refs/remotes/public/release",
+            ],
+        ) {
+            for r in refs.lines().map(str::trim).filter(|r| !r.is_empty() && *r != branch) {
+                targets.push(r.to_string());
             }
         }
+        for target in targets {
+            if let Some(mb) = git(dir, &["merge-base", "HEAD", &target])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && *s != head)
+            {
+                let ahead = git(dir, &["rev-list", "--count", &format!("{mb}..HEAD")])
+                    .and_then(|s| s.trim().parse::<usize>().ok())
+                    .unwrap_or(usize::MAX);
+                if nearest_mb.as_ref().is_none_or(|(best, _)| ahead < *best) {
+                    nearest_mb = Some((ahead, mb));
+                }
+            }
+        }
+    }
+
+    if let (Some((_, mb)), Some(exp)) = (&nearest_mb, &explicit_sha) {
+        // If `exp` is a later commit on the same feature branch (mb is ancestor of exp),
+        // keep `mb` so edits committed in earlier turns of this branch are still visible.
+        let mb_is_older = Command::new("git")
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+            .arg(dir)
+            .args(["merge-base", "--is-ancestor", mb, exp])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .status()
+            .is_ok_and(|s| s.success());
+        if mb_is_older {
+            return Some(mb.clone());
+        }
+        return Some(exp.clone());
+    }
+    if let Some(exp) = explicit_sha {
+        return Some(exp);
+    }
+    if let Some((_, mb)) = nearest_mb {
+        return Some(mb);
     }
     Some(head)
 }
