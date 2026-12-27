@@ -17,7 +17,6 @@
 use crate::fan_control::{self, Fan};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 pub const HELPER: &str = "/Library/PrivilegedHelperTools/pl.makarowski.desk.fans";
