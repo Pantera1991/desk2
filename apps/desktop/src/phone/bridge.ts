@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, configureChat, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
-import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
+import type { ChatStore, PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { CALL_HINT } from "@/lib/callHint";
 import { describeTool, type Block } from "@/lib/chatModel";
 import { preparePicked } from "@/lib/attachments";
@@ -86,6 +86,9 @@ export type PhoneAskAction = Picked<PhoneAction>
    *  request already. After `until` (ms) nobody waits for the answer, and the words go out in another way. */
   | { kind: "botCallAdd"; call: string; text: string; note: string; until: number }
   | { kind: "botCallStop"; call: string };
+
+/** Auto may choose Codex for any message. */
+const mayUseOpenAi = (meta?: ThreadMeta) => !meta || !!meta.autoModel || threadModel(meta).agent === "codex";
 
 /** One request in the call of a bot, as long as it runs. */
 interface BotTurn {
@@ -294,7 +297,7 @@ export class PhoneBridge {
         store.flush();
       }
       // The bot may have been busy for long: the call can be over by now.
-      if (!await invoke<boolean>("bot_call_live", { id: call })) {
+      if (!await invoke<boolean>("bot_call_live", { id: call, ...(slug && { openai: mayUseOpenAi(store.get(thread)?.meta) }) })) {
         throw new Error(slug ? tr("Rozmowa skończyła się, zanim agent zaczął.") : tr("Rozmowa skończyła się, zanim bot zaczął. Powiedz mu to jeszcze raz."));
       }
     } while (store.get(thread) && !store.accepts(thread));

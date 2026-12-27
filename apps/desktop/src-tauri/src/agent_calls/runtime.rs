@@ -365,7 +365,8 @@ pub fn finish(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
 }
 pub(crate) fn uses_codex(app: &AppHandle, id: &str) -> bool {
     let Some(a) = app.state::<Calls>().active.lock().unwrap().get(id).cloned() else { return false };
-    // The chat can have been switched to another agent since.
+    // The chat can have been switched to another agent since. One that sleeps tells no agent: `bot_call_live` asks the
+    // window for it before any word goes out.
     if a.target.is_chat() { super::chat::as_chat(app, a.session).agent == "codex" } else { a.target.agent == Agent::Codex }
 }
 

@@ -322,10 +322,27 @@ pub(crate) fn stop_in_window(app: &AppHandle, id: &str) -> Result<(), String> {
 
 /// The window asks right before it gives the words to the bot, which may have been busy for long: a call that is over
 /// (also because the phone was unpaired) or a locked Desk starts nothing.
+/// `openai`: in the chat of a session the words may go to OpenAI. Only the window knows it, as a chat that sleeps has no
+/// agent here yet; when it does not say, they may.
 #[tauri::command]
-pub fn bot_call_live(app: AppHandle, id: String) -> bool {
-    !app.state::<crate::lock::Lock>().is_locked() && (is_live(&id) || crate::agent_calls::is_live(&app, &id))
-        && (!(uses_codex(&id) || crate::agent_calls::uses_codex(&app, &id)) || crate::call_allows_openai(&app))
+pub fn bot_call_live(app: AppHandle, id: String, openai: Option<bool>) -> Result<bool, String> {
+    if app.state::<crate::lock::Lock>().is_locked() {
+        return Ok(false);
+    }
+    if is_call(&id) {
+        return Ok(is_live(&id) && (!uses_codex(&id) || crate::call_allows_openai(&app)));
+    }
+    if !crate::agent_calls::is_live(&app, &id) {
+        return Ok(false);
+    }
+    may_say(openai, || crate::call_allows_openai(&app)).map(|_| true)
+}
+
+fn may_say(openai: Option<bool>, consent: impl FnOnce() -> bool) -> Result<(), String> {
+    if openai == Some(false) || consent() {
+        return Ok(());
+    }
+    Err(tr!("Przekazanie słów rozmowy do Codexa wymaga zgody na OpenAI.", "Sending call words to Codex requires consent for OpenAI.").into())
 }
 
 /// The window reports what the bot is doing and what it has written so far during the active turn.
@@ -463,6 +480,15 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn words_go_to_openai_only_with_consent_also_when_the_agent_is_not_known() {
+        assert!(may_say(Some(false), || false).is_ok());
+        for openai in [Some(true), None] {
+            assert!(may_say(openai, || false).is_err());
+            assert!(may_say(openai, || true).is_ok());
+        }
     }
 
     #[test]

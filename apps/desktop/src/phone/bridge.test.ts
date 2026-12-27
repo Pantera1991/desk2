@@ -723,6 +723,12 @@ describe("bots", () => {
     store.handleEvent({ chatId: "seschat:a", type: "permission_request", id: "p", tool: "Bash", summary: "{}", cwd: "/b" } as never);
     await expect(next).rejects.toThrow("Agent czeka na zgodę");
     await expect(say("Halo?")).rejects.toThrow("Agent czeka na zgodę");
+    expect(invoke).toHaveBeenCalledWith("bot_call_live", { id: "agent-call-1", openai: false });
+    const live = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "bot_call_live").at(-1)?.[1];
+    vi.mocked(invoke).mockImplementation(async (cmd) => { if (cmd === "bot_call_live") throw new Error("zgody na OpenAI"); });
+    await expect(bridge.answer({ kind: "botCallSay", call: "agent-call-2", id: "", chat: "w", text: "Hej", greeting: null })).rejects.toThrow("zgody na OpenAI");
+    expect(live()).toEqual({ id: "agent-call-2", openai: true });
+    expect(backend.send).toHaveBeenCalledTimes(2);
     sessionTileViews.set("a", "term");
     await expect(say("Halo?")).rejects.toThrow("nie pokazuje już czatu");
   });
