@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
+import { routingApi } from "@/lib/routing";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useDesk } from "@/state/deskContext";
@@ -87,6 +88,13 @@ export function FilesView() {
     queryKey: ["project-files", projectPath],
     queryFn: () => api.projectFiles(projectPath),
     enabled: Boolean(projectPath),
+  });
+
+  const { data: runtimeStatus } = useQuery({
+    queryKey: ["status-runtime"],
+    queryFn: routingApi.status,
+    enabled: tauri,
+    refetchInterval: 10_000,
   });
 
   useEffect(() => {
@@ -233,6 +241,7 @@ export function FilesView() {
         files: filesQuery.data ?? [],
         filesLoading: filesQuery.isLoading,
         recentFiles,
+        listeningPorts: runtimeStatus?.ports ?? [],
         nativePasswordNotice,
         isTauri: tauri,
         actions,
