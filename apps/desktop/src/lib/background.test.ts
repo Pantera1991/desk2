@@ -121,6 +121,17 @@ describe("what Desk knows about the background", () => {
     expect((await openTasks({ view: async () => views, busy: async () => [] })()).get(`seschat:${slug}`)).toHaveLength(1);
   });
 
+  it("a command the answer waits for is not counted as work in the background", () => {
+    const place = (tasks: BackgroundTask[]) => ({ id: "c", slug: "a", agent: "claude", tasks, lost: [], blind: null, closed: false });
+    const said = (...tasks: BackgroundTask[]) => sessionBackground(place(tasks), 60_000, pl, false, () => {});
+    const sleep = task("1", { answer: true });
+    expect(said(sleep)).toMatchObject({ text: "W tle: 0", row: null });
+    expect(said(sleep, task("2"))).toMatchObject({ text: "W tle: 1", row: { names: "Task 2" } });
+    expect(countText([place([sleep]), place([task("2")])], pl)).toBe("W tle: 1");
+    // Its model may cost a lot, so a helper is always seen.
+    expect(said(task("3", { answer: true, kind: "helper" })).text).toBe("W tle: 1");
+  });
+
   it("only what surely works beside the answer is work in the background", () => {
     const works = (over: Partial<BackgroundTask>) => sessionBackground({ id: "c", slug: "a", agent: "claude", tasks: [task("1", over)], lost: ["Old"], blind: "agent", closed: false }, 0, pl, false, () => {}).works;
     expect([{}, { kind: "helper" as const }, { process: true }, { stage: "refused" as const }].map(works)).toEqual([true, true, true, true]);

@@ -7,7 +7,7 @@ import { ChevronDown, Terminal } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import {
-  BACKGROUND_KEY, NOBODY, backgroundApi, backgroundPlaces, canStop, clockText, countText, helperModel, isOpen, kindText, lastedText, refused, sessionBackground, stageText, wakesIn,
+  BACKGROUND_KEY, NOBODY, backgroundApi, backgroundPlaces, canStop, clockText, countText, helperModel, isBehind, isOpen, kindText, lastedText, refused, sessionBackground, stageText, wakesIn,
   type BackgroundPlace, type BackgroundTask, type SessionBackground,
 } from "@/lib/background";
 import { sessionTileViews } from "@/lib/chatUi";
@@ -82,7 +82,7 @@ export function BackgroundChip() {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const places = usePlaces(isTauriRuntime() && !locked);
-  const live = places.filter((place) => place.blind || place.lost.length || place.tasks.some(isOpen));
+  const live = places.filter((place) => place.blind || place.lost.length || place.tasks.some(isBehind));
   const unseen = live.filter((place) => place.blind || place.lost.length).length;
   if (!live.length && !open) return null;
   const text = countText(live, tr);
@@ -128,10 +128,11 @@ export function BackgroundPanel({ anchor, slug, below, onClose }: { anchor: HTML
     );
   }
   const shown = places.filter((p) => p.blind || p.lost.length || p.tasks.some(isOpen));
-  const open = shown.reduce((n, p) => n + p.tasks.filter(isOpen).length, 0);
+  const open = shown.reduce((n, p) => n + p.tasks.filter(isBehind).length, 0);
+  const unsure = shown.some((p) => p.blind || p.lost.length);
   return (
     <BarPanel anchor={anchor} below={below} label={tr("W tle we wszystkich sesjach")} className="pp-panel bt-panel" onClose={onClose}>
-      <header><h2>{tr("W tle")}</h2><span className="cpu-cores">{tr("Wszystkie sesje")}: {open || (shown.length ? "?" : 0)}</span></header>
+      <header><h2>{tr("W tle")}</h2><span className="cpu-cores">{tr("Wszystkie sesje")}: {open || (unsure ? "?" : 0)}</span></header>
       <div className="bt-list" ref={list}>
         {shown.length === 0 && <section><p>{tr("Nic już nie działa w tle.")}</p></section>}
         {/* What Desk knows comes before what it does not. */}
