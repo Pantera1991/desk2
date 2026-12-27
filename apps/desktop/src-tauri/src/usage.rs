@@ -336,10 +336,13 @@ pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
                     let fraction = b.get("remaining_fraction")?.as_f64()?;
                     if !fraction.is_finite() { return None; }
                     let used = ((1.0 - fraction) * 100.0).clamp(0.0, 100.0);
-                    // An untouched bucket has no reset time: the window has not begun and would last its whole length.
-                    let length = if label == "5h" { 5 * 3600 } else { 7 * 86_400 };
-                    let at = b.get("reset_time").and_then(Value::as_str).and_then(iso_seconds).unwrap_or(now + length);
-                    if at <= now && used >= 99.5 { return None; }
+                    // An untouched bucket has no reset time: keep `0` so no reset time is invented.
+                    // An explicit past reset time means the reading is expired and must not be shown as current.
+                    let at = match b.get("reset_time").and_then(Value::as_str).and_then(iso_seconds) {
+                        Some(t) if t > now => t,
+                        Some(_) => return None,
+                        None => 0,
+                    };
                     Some(Window { label: label.into(), used_percent: used, resets_at: at, group: Some(name.clone()) })
                 })
                 .collect();
@@ -1201,6 +1204,14 @@ mod tests {
         assert_eq!(w.len(), 2);
         let weekly = w.iter().find(|x| x.label == "7d").unwrap();
         assert_eq!(weekly.used_percent, 100.0);
+        let groups = agy_groups(&v, now);
+        let other = groups.iter().find(|(n, _)| n == "Claude and GPT").unwrap();
+        assert_eq!(other.1.iter().find(|x| x.label == "5h").unwrap().resets_at, 0, "untouched bucket keeps unknown reset time");
+        // Expired non-full bucket must also be dropped.
+        let past_now = iso_seconds("2026-12-21T00:00:00Z").unwrap();
+        let after = agy_groups(&v, past_now);
+        let gemini = after.iter().find(|(n, _)| n == "Gemini").unwrap();
+        assert_eq!(gemini.1.iter().map(|x| x.label.as_str()).collect::<Vec<_>>(), ["7d"]);
         let spent = agy_spent(&v, now);
         assert!(spent.contains_key("agy/gemini") && !spent.contains_key("agy/other"));
     }

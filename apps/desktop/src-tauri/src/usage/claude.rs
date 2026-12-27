@@ -39,14 +39,18 @@ impl Answer {
         iso_seconds(self.value.get(key)?.get("resets_at")?.as_str()?)
     }
 
-    /// The windows still open now. One that has not begun would last its whole length.
+    /// The windows still open now. One without a reset time (not begun yet) keeps `resets_at = 0` so no time is invented.
     pub fn windows(&self, now: u64) -> Vec<Window> {
         WINDOWS
             .iter()
-            .filter_map(|(key, label, length)| {
+            .filter_map(|(key, label, _)| {
                 let used_percent = self.used(key)?;
-                let resets_at = self.resets_at(key).unwrap_or(self.at + length);
-                (resets_at > now).then(|| Window { label: (*label).into(), used_percent, resets_at, group: None })
+                let resets_at = match self.resets_at(key) {
+                    Some(at) if at > now => at,
+                    Some(_) => return None,
+                    None => 0,
+                };
+                Some(Window { label: (*label).into(), used_percent, resets_at, group: None })
             })
             .collect()
     }
@@ -59,9 +63,13 @@ impl Answer {
             .filter_map(|l| {
                 let model = l.get("scope")?.get("model")?;
                 let name = ["display_name", "id"].iter().find_map(|k| model.get(k).and_then(Value::as_str))?;
-                let resets_at = l.get("resets_at").and_then(Value::as_str).and_then(iso_seconds).unwrap_or(self.at + 7 * 86_400);
+                let resets_at = match l.get("resets_at").and_then(Value::as_str).and_then(iso_seconds) {
+                    Some(at) if at > now => at,
+                    Some(_) => return None,
+                    None => 0,
+                };
                 let used_percent = l.get("percent")?.as_f64()?;
-                (resets_at > now).then(|| Window { label: "7d".into(), used_percent, resets_at, group: Some(name.into()) })
+                Some(Window { label: "7d".into(), used_percent, resets_at, group: Some(name.into()) })
             })
             .collect()
     }
@@ -239,8 +247,8 @@ mod tests {
                 {"kind": "weekly_scoped", "percent": 95, "resets_at": "1970-01-02T00:00:00Z", "scope": {"model": {"id": null, "display_name": "Fable"}}}
             ]}), 10).unwrap();
         let (windows, at) = merge(&[], Some(&answer), 20);
-        let got: Vec<_> = windows.iter().map(|w| (w.label.as_str(), w.used_percent, w.group.as_deref())).collect();
-        assert_eq!(got, [("5h", 3.0, None), ("7d", 54.0, None), ("7d", 95.0, Some("Fable"))]);
+        let got: Vec<_> = windows.iter().map(|w| (w.label.as_str(), w.used_percent, w.resets_at, w.group.as_deref())).collect();
+        assert_eq!(got, [("5h", 3.0, 0, None), ("7d", 54.0, 0, None), ("7d", 95.0, 86_400, Some("Fable"))]);
         assert_eq!(at, Some(10));
         assert_eq!(crate::usage::deciding(&windows).len(), 2, "one model's limit does not stop the account");
         assert!(answer.models(100_000).is_empty(), "expired");

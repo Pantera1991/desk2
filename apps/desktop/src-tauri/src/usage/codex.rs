@@ -94,13 +94,17 @@ impl Answer {
         self.snapshot()?.get("spendControlReached").and_then(Value::as_bool)
     }
 
-    /// The windows still open now. One that has not begun (`resetsAt: null`) lasts its full duration from `self.at`.
+    /// The windows still open now. One without a reset time (`resetsAt: null`) keeps `resets_at = 0` so no time is invented.
     pub fn windows(&self, now: u64) -> Vec<Window> {
         self.raw_windows()
             .into_iter()
             .filter_map(|w| {
-                let resets_at = w.resets_at.unwrap_or(self.at.saturating_add(w.minutes.saturating_mul(60)));
-                (resets_at > now).then(|| Window {
+                let resets_at = match w.resets_at {
+                    Some(at) if at > now => at,
+                    Some(_) => return None,
+                    None => 0,
+                };
+                Some(Window {
                     label: w.label,
                     used_percent: w.used_percent,
                     resets_at,
@@ -209,6 +213,22 @@ pub fn merge(rollout: Option<(Vec<Window>, u64)>, answer: Option<&Answer>, now: 
     }
 }
 
+/// Ensure the directory holding `exe` (and standard CLI dirs) is on PATH so `#!/usr/bin/env node` shims work even under a minimal GUI PATH.
+fn augmented_path(exe: &Path, current: Option<&std::ffi::OsStr>, extra: &[PathBuf]) -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = current.map(std::env::split_paths).into_iter().flatten().collect();
+    if let Some(parent) = exe.parent().filter(|p| !p.as_os_str().is_empty())
+        && !dirs.iter().any(|d| d == parent)
+    {
+        dirs.insert(0, parent.to_path_buf());
+    }
+    for dir in extra {
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.push(dir.clone());
+        }
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 #[cfg(not(test))]
 pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem> {
     use serde_json::json;
@@ -238,7 +258,7 @@ pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem>
         return Err(Problem::NoReading);
     }
 
-    let mut cmd = Command::new(exe);
+    let mut cmd = Command::new(&exe);
     cmd.args([
         "app-server",
         "--listen",
@@ -252,6 +272,15 @@ pub(super) fn fetch(codex_home: &Path, is_other: bool) -> Result<Value, Problem>
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
+    let home = crate::env::home();
+    let extras = [
+        home.join(".local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(path) = augmented_path(&exe, std::env::var_os("PATH").as_deref(), &extras) {
+        cmd.env("PATH", path);
+    }
     if is_other {
         cmd.env("CODEX_HOME", codex_home);
     }
@@ -399,8 +428,28 @@ mod tests {
         .unwrap();
         let w = reset.windows(now + 10);
         assert_eq!(w.len(), 1);
-        assert_eq!((w[0].label.as_str(), w[0].used_percent, w[0].resets_at), ("7d", 0.0, now + 7 * 86_400));
+        assert_eq!((w[0].label.as_str(), w[0].used_percent, w[0].resets_at), ("7d", 0.0, 0));
         assert!(reset.has_room("7d", None));
+
+        // Expired window is dropped rather than shown with a stale percentage.
+        let expired = Answer::new(
+            json!({
+                "ordinaryUsageAllowed": true,
+                "rateLimits": {
+                    "primary": { "usedPercent": 80, "windowDurationMins": 300, "resetsAt": now - 60 },
+                    "secondary": { "usedPercent": 12, "windowDurationMins": 10080, "resetsAt": now + 600_000 }
+                }
+            }),
+            now,
+        )
+        .unwrap();
+        let ew = expired.windows(now);
+        assert_eq!(ew.iter().map(|x| (x.label.as_str(), x.used_percent)).collect::<Vec<_>>(), [("7d", 12.0)]);
+
+        let path = augmented_path(Path::new("/opt/cli/bin/codex"), Some(std::ffi::OsStr::new("/usr/bin")), &[PathBuf::from("/usr/local/bin")]).unwrap();
+        let parts: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(parts[0], PathBuf::from("/opt/cli/bin"));
+        assert!(parts.contains(&PathBuf::from("/usr/local/bin")));
 
         let blocked = Answer::new(
             json!({
