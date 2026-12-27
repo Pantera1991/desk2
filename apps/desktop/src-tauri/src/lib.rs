@@ -1701,7 +1701,9 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
     let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
-    if !tiles::checkout::missing(&child)? {
+    if tiles::checkout::missing(&child)? {
+        tiles::checkout::check(&app.hooks.state_dir, &child, Some(&lead))?;
+    } else {
         tiles::work_taken_over(&child, &lead)?;
     }
     let chats = handle.state::<chat::Chats>();
@@ -1723,15 +1725,9 @@ fn close_outside_window(handle: &AppHandle, slug: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The person may close any session: its commits stay on their branch. What an agent may close is up to `close_child`.
 fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(), String> {
     if let Some(tile) = app.tiles(&handle.state::<chat::Chats>()).into_iter().find(|t| t.info.slug == slug) {
-        let path = PathBuf::from(tile.info.path);
-        if worktree_disk::holds(&slug, Some(&path)) { return Err("Worktree disk unavailable".into()); }
-        if tiles::checkout::missing(&path)? {
-            let state = &app.hooks.state_dir;
-            let lead = tiles::parent_of(state, &slug).and_then(|p| tile_path(handle, &p));
-            tiles::checkout::check(state, &path, lead.as_deref())?;
-        }
         // A terminal, unlike a Desk chat, may not have registered its transcript yet.
         if let Some(id) = tile.session_id {
             let _ = conversations::history::remember(&env::support_dir(), &id, &format!("tile:{slug}"));
