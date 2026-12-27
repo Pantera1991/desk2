@@ -568,6 +568,21 @@ describe("sessions", () => {
       expect(await rate({ model: "gone" })).toBeNull();
     });
 
+    it("takes the full name of a model that the list has under a short one", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue({ ...catalog, models: [
+        { ...catalog.models[0], id: "default", name: "Default", full: "claude-opus-5-6" },
+        { ...catalog.models[0], full: "claude-opus-5-6" }, { ...catalog.models[1], full: "claude-haiku-5-5" },
+      ] });
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "claude-haiku-5-5", usualEffort: "low" });
+      const model = () => store.get("seschat:kid")!.meta.selectedModel;
+      expect(model()).toMatchObject({ id: "haiku", name: "Haiku 5.5", effort: "low" });
+      expect(await bridge.answer({ kind: "tune", slug: "kid", model: "claude-opus-5-6" })).toMatchObject({ model: "opus" });
+      expect(model()).toMatchObject({ id: "opus", name: "Opus 5.6" });
+      await expect(bridge.answer({ kind: "tune", slug: "kid", model: "claude-haiku-4-5" })).rejects.toThrow("has no model");
+    });
+
     it("tells a stronger model only while Desk chose the present one", async () => {
       const { bridge, store, now } = setup();
       fetchCatalog.mockResolvedValue(catalog);

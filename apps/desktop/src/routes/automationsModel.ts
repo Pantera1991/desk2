@@ -331,6 +331,8 @@ export interface BotModelOption {
   program?: string;
   /** Maps effort level -> exact CLI variant model ID when effort is encoded in the model ID (e.g. Antigravity). */
   variantIds?: Record<string, string>;
+  /** The full name behind a short id, "claude-haiku-5-5" of "haiku". */
+  full?: string;
 }
 
 const DEFAULT_AGENT_EFFORTS: Record<string, string[]> = {
@@ -473,7 +475,8 @@ export function findBotModelOption(
   if (!clean) return undefined;
   return models.find(
     (m) => m.id === clean || Boolean(m.variantIds && Object.values(m.variantIds).includes(clean)),
-  );
+  ) // The full name of a model listed under a short one. "default" stands for whatever is recommended now, so it goes last.
+    ?? models.find((m) => m.full === clean && m.id !== "default") ?? models.find((m) => m.full === clean);
 }
 
 export function inferEffortFromModelId(modelId: string | undefined): string {
