@@ -355,6 +355,7 @@ pub async fn serve_stream<R, W>(
     let stream_cancelled = Arc::new(AtomicBool::new(false));
     let mut initial_rx_buf: Vec<u8> = Vec::with_capacity(2048);
     let mut initial_muted = false;
+    let mut barge = crate::remote_audio_codex::BargeInState::new(1);
     let mut fallback_notice: Option<String> = None;
 
     // Single unified voice decision & canonical 4-tier cascade (`ears::select_call_source`):
@@ -397,6 +398,7 @@ pub async fn serve_stream<R, W>(
             stream_id,
             stream_cancelled.clone(),
             greeting.as_deref(),
+            &mut barge,
             &mut recv,
             &mut send,
         )
@@ -509,6 +511,7 @@ pub async fn serve_stream<R, W>(
         ears.clone(),
         out_tx.clone(),
     );
+    talk.voice.resume_after(barge.speech_gen);
     #[cfg(feature = "voice")]
     let sentences = talk.listen();
     let mut stt_cancel = Arc::new(AtomicBool::new(false));

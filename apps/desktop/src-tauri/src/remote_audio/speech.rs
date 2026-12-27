@@ -143,6 +143,11 @@ impl Voice {
         self.state.lock().unwrap()
     }
 
+    /// Both native players discard generations older than the last live interruption.
+    pub fn resume_after(&self, generation: u32) {
+        self.state().generation = generation;
+    }
+
     /// Starts a new answer. While someone makes a sound it waits with its first word.
     pub fn begin(&self) -> u64 {
         let mut s = self.state();

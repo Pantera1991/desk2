@@ -1725,6 +1725,7 @@ pub async fn serve_codex_stream<R, W>(
     stream_id: u64,
     stream_cancelled: Arc<AtomicBool>,
     greeting: Option<&str>,
+    barge: &mut BargeInState,
     recv: &mut R,
     send: &mut W,
 ) -> CodexOutcome
@@ -2325,7 +2326,6 @@ where
     let mut last_assistant_reply = String::new();
 
     let mut limiter = RateLimiter::new();
-    let mut barge = BargeInState::new(1);
     let mut down_seq: u32 = 0;
     let mut down_adpcm_step: u8 = 0;
     let mut down_pcm_i16: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 4);
@@ -3313,6 +3313,7 @@ mod tests {
                 stream_id,
                 stream_cancelled,
                 None,
+                &mut BargeInState::new(1),
                 &mut sr,
                 &mut sw,
             )
@@ -3892,6 +3893,21 @@ stop_evt.set()
         }
         assert!(harness.rtp_rx_count.load(Ordering::SeqCst) > 0, "WebRTC should be live before revoke");
 
+        // Both native players increment activeGen on a tap and again on its acknowledgement.
+        for _ in 0..2 {
+            write_binary_frame(&mut cw, TAG_BARGE_IN, &[]).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    cr.read_exact(&mut len_buf).await.unwrap();
+                    let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                    cr.read_exact(&mut frame).await.unwrap();
+                    if frame[0] == TAG_EVENT && serde_json::from_slice::<Value>(&frame[1..]).unwrap()["kind"] == "barge_in" {
+                        break;
+                    }
+                }
+            }).await.unwrap();
+        }
+
         // Mid-call revoke consent -> must immediately close WebRTC and switch to local Reverb!
         *bridge.consent.lock().unwrap() = CALL_VOICE_CONSENT_UNSET;
         policy_tx.send_modify(|v| *v += 1);
@@ -3912,6 +3928,19 @@ stop_evt.set()
             }
         }
         assert!(saw_local_notice, "expected immediate switch announcement to local voice");
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                cr.read_exact(&mut len_buf).await.unwrap();
+                let mut frame = vec![0; u32::from_be_bytes(len_buf) as usize];
+                cr.read_exact(&mut frame).await.unwrap();
+                if frame[0] == TAG_AUDIO_DOWN {
+                    let generation = u32::from_be_bytes(frame[1..5].try_into().unwrap());
+                    assert!(generation > 4, "phone would discard Reverb generation {generation}");
+                    break;
+                }
+            }
+        }).await.unwrap();
 
         // Snapshot RTP count right after switch, then send 10 more phone audio frames: ZERO may reach OpenAI peer!
         let rtp_after_switch = harness.rtp_rx_count.load(Ordering::SeqCst);
@@ -4219,7 +4248,7 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-ho-1", epoch, stream_id, stream_cancelled, None, &mut BargeInState::new(1), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
         let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -4511,7 +4540,7 @@ stop_evt.set()
         let mut bad_w = FailingWriter;
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut srv_rx, &mut bad_w),
+            serve_codex_stream(core2, "phone-1", "call-disc-1", ep2, sid2, sc2.clone(), None, &mut BargeInState::new(1), &mut srv_rx, &mut bad_w),
         )
         .await
         .expect("serve_codex_stream must exit immediately on write error");
@@ -4999,7 +5028,7 @@ stop_evt.set()
         let srv_core = core.clone();
         let srv = tokio::spawn(async move {
             let (mut sr, mut sw) = tokio::io::split(server);
-            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut sr, &mut sw).await
+            serve_codex_stream(srv_core, "phone-1", "call-add-codex", epoch, sid, sc, None, &mut BargeInState::new(1), &mut sr, &mut sw).await
         });
         let (mut cr, mut cw) = tokio::io::split(client);
         let mut lb = [0u8; 4];
@@ -5185,6 +5214,7 @@ stop_evt.set()
                 stream_id,
                 stream_cancelled,
                 None,
+                &mut BargeInState::new(1),
                 &mut sr,
                 &mut sw,
             )
