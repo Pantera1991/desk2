@@ -46,6 +46,11 @@ const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", "{model} · Parakeet + Piper · {steps} kroków · {actions} akcji"],
   ["Parakeet v3 + Reverb-TTS", { pl: "Parakeet v3 + Piper", en: "Parakeet v3 + Piper" }],
   ["Parakeet + Reverb", { pl: "Parakeet + Piper", en: "Parakeet + Piper" }],
+  // OrbStack is only for macOS.
+  ["Zainstaluj Docker lub OrbStack i kliknij Odśwież stan.", { pl: "Zainstaluj Dockera i kliknij Odśwież stan.", en: "Install Docker and click Refresh status." }],
+  ["Uruchom demona Docker (np. OrbStack lub Docker Desktop), aby zarządzać kontenerami, obrazami i wolumenami.", { pl: "Uruchom Dockera, aby zarządzać kontenerami, obrazami i wolumenami.", en: "Start Docker to manage containers, images and volumes." }],
+  ["Klucze w pęku kluczy macOS. Agent dostaje tunel, nie widzi klucza.", { pl: "Klucze w systemowym pęku kluczy. Agent dostaje tunel, nie widzi klucza.", en: "Keys stay in the system keychain. Agents receive a tunnel, never the key." }],
+  ["Klucz zostanie zapisany wyłącznie w pęku kluczy macOS i przekazany wybranej sesji.", { pl: "Klucz zostanie zapisany wyłącznie w systemowym pęku kluczy i przekazany wybranej sesji.", en: "The key is saved only in the system keychain and passed to the chosen session." }],
   // The cloud and the work of this computer.
   ["Wysyłaj, gdy Mac jest zajęty", "Wysyłaj, gdy komputer jest zajęty"],
   ["Bez tego wszystko zostaje na Macu. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji.", "Bez tego wszystko zostaje na komputerze. Desk wybiera chmurę tylko dla zadań, które się do niej nadają. Miejsce zawsze zmienisz dla jednej sesji."],
