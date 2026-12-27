@@ -1066,28 +1066,9 @@ impl PiperModel {
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
-        let mut cmd = Command::new("tar");
-        cmd.args(["-xjf"])
-            .arg(tmp.path())
-            .arg("-C")
-            .arg(&staging)
-            .args(["--strip-components=1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let output = cmd.output().map_err(|e| {
+        if let Err(err) = extract_tar_bz2_strip1(tmp.path(), &staging) {
             let _ = fs::remove_dir_all(&staging);
-            format!("Rozpakowanie Piper PL (tar): {e}")
-        })?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!("Rozpakowanie Piper PL nie powiodło się: {stderr}"));
+            return Err(err);
         }
         if !Self::files_present_in(&staging) {
             let _ = fs::remove_dir_all(&staging);
@@ -1102,6 +1083,88 @@ impl PiperModel {
         })?;
         Ok(())
     }
+}
+
+/// Extracts a `.tar.bz2` archive into `dest`, stripping one leading path
+/// component (`--strip-components=1`) in pure Rust + bundled static libbz2 so
+/// minimal Linux/Windows/macOS systems never depend on external `tar` or `bzip2`.
+fn extract_tar_bz2_strip1(archive_path: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive_path).map_err(|e| {
+        tr!(
+            format!("Nie udało się otworzyć archiwum Piper PL: {e}"),
+            format!("Could not open Piper PL archive: {e}")
+        )
+    })?;
+    let decoder = bzip2::read::BzDecoder::new(io::BufReader::new(file));
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive.entries().map_err(|e| {
+        tr!(
+            format!("Nie udało się odczytać archiwum Piper PL: {e}"),
+            format!("Could not read Piper PL archive: {e}")
+        )
+    })?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| {
+            tr!(
+                format!("Uszkodzone archiwum Piper PL: {e}"),
+                format!("Corrupted Piper PL archive: {e}")
+            )
+        })?;
+        let rel_path = {
+            let raw = entry.path().map_err(|e| {
+                tr!(
+                    format!("Nieprawidłowa ścieżka w archiwum Piper PL: {e}"),
+                    format!("Invalid path in Piper PL archive: {e}")
+                )
+            })?;
+            let mut comps = raw.components();
+            let Some(first) = comps.next() else {
+                continue;
+            };
+            if !matches!(first, std::path::Component::Normal(_)) {
+                return Err(tr!(
+                    "Niebezpieczna ścieżka w archiwum Piper PL",
+                    "Unsafe path in Piper PL archive"
+                )
+                .into());
+            }
+            let mut stripped = PathBuf::new();
+            for comp in comps {
+                match comp {
+                    std::path::Component::Normal(part) => stripped.push(part),
+                    std::path::Component::CurDir => {}
+                    _ => {
+                        return Err(tr!(
+                            "Niebezpieczna ścieżka w archiwum Piper PL",
+                            "Unsafe path in Piper PL archive"
+                        )
+                        .into());
+                    }
+                }
+            }
+            if stripped.as_os_str().is_empty() {
+                continue;
+            }
+            stripped
+        };
+        let target = dest.join(rel_path);
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        } else if kind.is_file() {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out = File::create(&target).map_err(|e| e.to_string())?;
+            io::copy(&mut entry, &mut out).map_err(|e| {
+                tr!(
+                    format!("Rozpakowanie Piper PL nie powiodło się: {e}"),
+                    format!("Failed to extract Piper PL archive: {e}")
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn start_piper_download(app: &AppHandle) -> Result<(), String> {
@@ -2710,5 +2773,58 @@ mod tests {
         // Ending call-B itself DOES cancel it.
         tts.cancel_remote_reverb_for("call-B");
         assert_eq!(tts.inner.remote_helper_control.cancel_count(), 1);
+    }
+
+    #[test]
+    fn piper_extract_tar_bz2_strips_top_dir_without_system_bzip2() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive_path = tmp.path().join("piper.tar.bz2");
+        {
+            let file = File::create(&archive_path).unwrap();
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut tar = tar::Builder::new(encoder);
+
+            let mut add = |name: &str, data: &[u8]| {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                tar.append_data(&mut header, name, data).unwrap();
+            };
+            add("vits-piper-pl_PL-gosia-medium/tokens.txt", b"a 1\nb 2\n");
+            add("vits-piper-pl_PL-gosia-medium/espeak-ng-data/phontab", b"phontab-bytes");
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+
+        let dest = tmp.path().join("out");
+        fs::create_dir_all(&dest).unwrap();
+        extract_tar_bz2_strip1(&archive_path, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("tokens.txt")).unwrap(), "a 1\nb 2\n");
+        assert_eq!(
+            fs::read(dest.join("espeak-ng-data/phontab")).unwrap(),
+            b"phontab-bytes"
+        );
+
+        // Path traversal entries inside an archive are rejected.
+        let bad_archive = tmp.path().join("bad.tar.bz2");
+        {
+            let file = File::create(&bad_archive).unwrap();
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut tar = tar::Builder::new(encoder);
+            let data = b"nope";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            // Set path bytes directly to embed a parent-dir traversal entry.
+            let raw_path = b"top/../escape.txt";
+            header.as_old_mut().name[..raw_path.len()].copy_from_slice(raw_path);
+            header.set_cksum();
+            tar.append(&header, &data[..]).unwrap();
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let bad_dest = tmp.path().join("bad-out");
+        fs::create_dir_all(&bad_dest).unwrap();
+        assert!(extract_tar_bz2_strip1(&bad_archive, &bad_dest).is_err());
+        assert!(!tmp.path().join("escape.txt").exists());
     }
 }

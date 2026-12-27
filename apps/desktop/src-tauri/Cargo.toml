@@ -85,6 +85,7 @@ sha2 = "0.10"
 shell-words = "1.1"
 memchr = "2"
 flate2 = "1.1"
+bzip2 = { version = "0.4", default-features = false, features = ["static"] }
 tar = { version = "0.4", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 # The API-bot transport needs an async socket that can be dropped on workflow pause.
