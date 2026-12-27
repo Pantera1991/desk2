@@ -30,6 +30,7 @@ import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
 import { DiskPauseBar } from "./DiskPauseBar";
+import { ToolsOffBar } from "./ToolsOffBar";
 import { PersistentBar } from "./PersistentBar";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
@@ -182,13 +183,14 @@ export function ChatPane({
   );
   const proofMode = layout?.proofMode ?? "auto";
   const proofCard = useCallback(
-    (cardCwd: string, baseRef?: string | null, session?: string | null) =>
+    (cardCwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) =>
       createElement(ProofCard, {
         cwd: cardCwd,
         baseRef,
         session,
         inChat: true,
         showHeader: true,
+        answerOnly,
         autoRun: false,
         proofMode,
       }),
@@ -542,6 +544,7 @@ export function ChatPane({
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
+      {thread && <ToolsOffBar meta={thread.meta} layout={layout} />}
       <ChatCardProvider value={cardEnv}>
         <SessionLinksProvider own={thread?.meta.tile}>
           <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />

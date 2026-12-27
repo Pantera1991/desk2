@@ -3,6 +3,7 @@ import type { ChatEvent, SessionInfo, SessionState } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
 import type { OpenTask } from "./background";
 import { accountWithRoom, type ChildFacts, ChildReports, FULL_MS, isReport, LONGEST_MS, LOOK_MS, MAX_ROUNDS, MAX_TOTAL, QUIET_MS, SETTLE_MS } from "./childReports";
+import { KeptChats } from "./keptChats";
 import { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
 
@@ -668,6 +669,115 @@ describe("ChildReports", () => {
       expect(d.told()[0]).toContain("SameError: boom");
       expect(d.told()[0]).toContain(`Wiadomość 1 z ${MAX_TOTAL}`);
       expect(d.told()[0]).not.toContain("zmień plan");
+    });
+  });
+
+  describe("after a restart of Desk (M-34)", () => {
+    const memory = () => {
+      const kept = new Map<string, string>();
+      return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k), key: (i: number) => [...kept.keys()][i] ?? null, get length() { return kept.size; } };
+    };
+    /** Desk as it starts: the conversations are on the disk, none is loaded. */
+    const launch = (storage: ReturnType<typeof memory>, load = true) => {
+      const backend: ChatBackend = {
+        start: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), close: vi.fn(async () => {}),
+      };
+      const store = new ChatStore(backend, Date.now);
+      const queue = new MessageQueue(store, backend, storage, Date.now);
+      const kept = new KeptChats(store, storage);
+      const reports = new ChildReports(store, queue, async () => "z terminala", Date.now, undefined, undefined, {
+        storage,
+        ...(load && { open: (slug: string, lead: boolean) => { if (!lead || kept.all().some((r) => r.id === tileChatId(slug) && r.manager)) kept.open(tileChatId(slug)); } }),
+      });
+      const stop = [kept.connect(), queue.connect(), reports.connect()];
+      const sessions = [session("lead"), session("a", "lead")];
+      const emit = (slug: string, e: Record<string, unknown>) => { store.handleEvent({ chatId: tileChatId(slug), ...e } as ChatEvent); store.flush(); };
+      const begin = async (slug: string) => { await store.send(tileChatId(slug), "zadanie"); emit(slug, { type: "turn_start" }); };
+      const finish = (slug: string, text = "gotowe") => { emit(slug, { type: "text_delta", text }); emit(slug, { type: "turn_end", sessionId: `s-${slug}`, interrupted: false }); };
+      const told = () => (store.get(LEAD)?.chat.turns ?? []).flatMap((t) => (t.role === "user" && isReport(t.text) ? [t.text] : []));
+      const settle = (ms = SETTLE_MS) => vi.advanceTimersByTimeAsync(ms);
+      const quit = () => { store.flush(); stop.forEach((off) => off()); };
+      return { store, queue, kept, reports, sessions, begin, finish, told, settle, quit };
+    };
+    /** The first launch: a lead with one session that works. */
+    const working = async () => {
+      const storage = memory();
+      const d = launch(storage);
+      for (const slug of ["lead", "a"]) d.store.create({ id: tileChatId(slug), tile: slug, cwd: "/p", projectPath: null, projectName: "" });
+      await d.store.configure(LEAD, { managerMode: true });
+      d.reports.desk(d.sessions, []);
+      d.reports.goOn();
+      await d.begin("lead"); d.finish("lead", "zlecone");
+      await d.begin("a");
+      await d.settle();
+      return { storage, d };
+    };
+
+    it("wakes a lead whose chat nobody has opened, once, and not again after the next start", async () => {
+      const { storage, d } = await working();
+      d.quit();
+      const next = launch(storage);
+      next.reports.desk(next.sessions, []);
+      // The session goes on by itself before the lead is there.
+      next.kept.open(tileChatId("a"));
+      await next.begin("a");
+      next.finish("a");
+      await next.settle();
+      expect(next.store.get(LEAD)).toBeUndefined();
+      next.reports.goOn();
+      await next.settle();
+      expect(next.told()).toHaveLength(1);
+      next.finish("lead", "podsumowanie");
+      await next.settle(60_000);
+      expect(next.told()).toHaveLength(1);
+      next.quit();
+
+      const third = launch(storage);
+      third.reports.desk(third.sessions, []);
+      third.reports.goOn();
+      // The owner looks at the old answer of the session.
+      third.kept.open(tileChatId("a"));
+      await third.settle(60_000);
+      expect(third.told()).toHaveLength(1);
+      expect(third.queue.list(LEAD)).toEqual([]);
+    });
+
+    it("tells it when the chat of the lead is opened later", async () => {
+      const { storage, d } = await working();
+      d.quit();
+      const next = launch(storage, false);
+      next.reports.desk(next.sessions, []);
+      next.kept.open(tileChatId("a"));
+      await next.begin("a");
+      next.finish("a");
+      await next.settle(60_000);
+      next.kept.open(LEAD);
+      await next.settle();
+      expect(next.told()).toHaveLength(1);
+      expect(next.told()[0]).toContain("- a: skończyła");
+    });
+
+    it("tells an end that Desk had no time to tell before it quit", async () => {
+      const { storage, d } = await working();
+      d.finish("a", "zdążyłam");
+      d.quit();
+      const next = launch(storage);
+      next.reports.desk(next.sessions, []);
+      next.reports.goOn();
+      await next.settle();
+      expect(next.told()).toHaveLength(1);
+      expect(next.told()[0]).toContain('"zdążyłam"');
+    });
+
+    it("does not load a lead that is no Manager", async () => {
+      const { storage, d } = await working();
+      await d.store.configure(LEAD, { managerMode: false });
+      d.quit();
+      const next = launch(storage);
+      next.reports.desk(next.sessions, []);
+      next.reports.goOn();
+      await next.settle();
+      expect(next.store.get(LEAD)).toBeUndefined();
     });
   });
 });

@@ -1031,6 +1031,8 @@ impl Writer {
 
 struct Process {
     desk_mcp: Option<crate::mcp::ChatProcessSession>,
+    /// It started while Desk's tool server was off.
+    without_desk: bool,
     _background: Option<background::Run>,
     child: Child,
     input: Option<Writer>,
@@ -1285,6 +1287,8 @@ impl Chat {
         if let Some(session) = lease.take() {
             self.process.as_mut().unwrap().desk_mcp = Some(session);
             watch_mcp_process(shared, self.generation);
+        } else if self.desk_mcp.as_ref().is_some_and(|desk| !desk.engine.serves()) {
+            self.process.as_mut().unwrap().without_desk = true;
         }
         if rpc {
             self.process.as_mut().unwrap().rpc = Some(rpc::Client::new(agent));
@@ -1313,6 +1317,7 @@ impl Chat {
         let stderr = child.stderr.take().unwrap();
         let mut process = Process {
             desk_mcp: None,
+            without_desk: false,
             _background: tells.then(|| self.background.run()),
             child,
             input: None,
@@ -1498,6 +1503,19 @@ impl Chat {
         }
     }
 
+    /// The owner switched Desk's tool server off and on again: this process has no tools, or a token that is revoked,
+    /// and no agent asks for a new one. Only a new process gets them. One with work in the background is left alone.
+    fn tools_came_back(shared: &Shared) -> bool {
+        // The engine has its own lock: never under the one of the chat.
+        let (engine, lease, without) = {
+            let chat = shared.lock().unwrap();
+            let (Some(desk), Some(process)) = (&chat.desk_mcp, &chat.process) else { return false };
+            if chat.turn.is_some() || chat.config.permission == Permission::Read || chat.background.works() { return false; }
+            (desk.engine.clone(), process.desk_mcp.as_ref().map(|lease| lease.slug().to_owned()), process.without_desk)
+        };
+        engine.serves() && lease.map_or(without, |slug| !engine.admits(&slug))
+    }
+
     fn send(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
         Self::send_for_turn(shared, text, attachments, None)
     }
@@ -1510,6 +1528,7 @@ impl Chat {
     ) -> Result<(), String> {
         #[cfg(test)]
         let register_hook;
+        let tools_came_back = Self::tools_came_back(shared);
         let (prompt, images, serial, need_mcp, stopped, dead_process) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1531,7 +1550,7 @@ impl Chat {
             let dead_process = if chat
                 .process
                 .as_mut()
-                .is_some_and(|p| p.input.is_none() || !matches!(p.child.try_wait(), Ok(None)))
+                .is_some_and(|p| tools_came_back || p.input.is_none() || !matches!(p.child.try_wait(), Ok(None)))
             {
                 chat.process.take()
             } else {

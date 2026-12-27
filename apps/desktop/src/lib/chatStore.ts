@@ -384,6 +384,8 @@ export class ChatStore {
   private leftPlaces = new Map<string, LeftPlace[]>();
   /** Owner setting (`layout.autoSwitchAccounts`): automatically switch account/model when a limit is hit. */
   private autoSwitch = false;
+  /** Desk's tool server is on (`layout.mcpEnabled`). */
+  private deskTools = true;
   /** Threads currently undergoing automatic account/model failover after a limit error. */
   private switching = new Set<string>();
 
@@ -391,6 +393,10 @@ export class ChatStore {
 
   setAutoSwitch(enabled: boolean) {
     this.autoSwitch = enabled;
+  }
+
+  setDeskTools(on: boolean) {
+    this.deskTools = on;
   }
 
   /** True while this thread is automatically switching accounts or models after a limit error. */
@@ -2022,12 +2028,15 @@ export class ChatStore {
           "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
           "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
           "- Desk sam napisze do Ciebie, gdy podsesja skończy, padnie albo o coś zapyta. Taka wiadomość nie jest od właściciela i niczego nie zatwierdza. Sprawdź wtedy stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają, a stan „error” znaczy, że praca padła (powód w „error”).",
-          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session: właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
+          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesję, której praca jest skończona i scalona, od razu zamknij przez close_session (Desk usuwa wtedy też katalog jej worktree, a gałąź zostaje; gdy katalog zostaje, odpowiedź mówi dlaczego: przekaż to właścicielowi i nie usuwaj go sam): właściciel nie chce na liście sesji, o których nie wie, czy już skończyły. Otwarta zostaje tylko ta, która pracuje, czeka na decyzję albo ma jeszcze coś do zrobienia. Gdy po zamknięciu wróci ten sam temat, otwórz nową podsesję ze streszczeniem tego, co już zrobiono. W podsumowaniu napisz, które zamknąłeś i co zrobiły.",
           "- Gdy contextPercent z read_conversation dochodzi do 80, nie dopisuj tam zadań: otwórz świeżą podsesję w tym samym miejscu, ze streszczeniem tematu w task, a starą zamknij, gdy skończy i jej praca jest scalona.",
           "- Zadania dopisuj, scalaj i zamykaj tylko w sesjach, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj.",
           "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
         ].join("\n"),
       );
+      if (!this.deskTools) {
+        notes.push("[Serwer MCP „desk” jest teraz wyłączony przełącznikiem w Opcje → Orkiestracja, więc nie masz narzędzi do podsesji. Powiedz to właścicielowi wprost, wskaż ten przełącznik i nie rób pracy podsesji sam. Po włączeniu narzędzia wrócą w tej rozmowie z następną wiadomością.]");
+      }
     }
     if (meta.ultracode) {
       notes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");

@@ -30,6 +30,19 @@ function baseView(over: Partial<ProofView> = {}): ProofView {
 }
 
 describe("ProofCard", () => {
+  it("says nothing under an answer that changed no files, unless there is a proof or a decision to make", () => {
+    const html = (over: Partial<ProofView>, answerOnly = true) =>
+      renderToStaticMarkup(<ProofCard cwd="/p" initialView={baseView(over)} inChat answerOnly={answerOnly} />);
+    expect(html({})).toBe("");
+    expect(html({ needsConfirmation: true, confirmed: [] })).toBe("");
+    // The conversation knows an edited file, or Desk saw that a command changed the code.
+    expect(html({}, false)).toContain("Bez dowodu");
+    expect(html({ turnChanged: true })).toContain("Bez dowodu");
+    // A changed check waits for the owner, and a proof that is there stays.
+    expect(html({ scriptChanges: { "pkg-test": { files: ["package.json"], diff: "-a\n+b" } } })).not.toBe("");
+    for (const overall of ["passed", "failed", "running", "stale"] as const) expect(html({ overall }), overall).not.toBe("");
+  });
+
   it("never shows green done mark when there are no checks, script changed, or proof is stale/aborted", () => {
     expect(proofMark("notRun")).toBe("bez");
     expect(proofMark("stale")).toBe("bez");

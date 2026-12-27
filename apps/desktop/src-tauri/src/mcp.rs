@@ -224,6 +224,10 @@ pub(crate) struct ChatProcessSession {
     slug: String,
 }
 
+impl ChatProcessSession {
+    pub(crate) fn slug(&self) -> &str { &self.slug }
+}
+
 impl Drop for ChatProcessSession {
     fn drop(&mut self) {
         if let Some(engine) = self.engine.upgrade() {
@@ -487,6 +491,9 @@ pub struct OpenSessionRequest {
     pub place: Option<crate::cloud::Wish>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
     pub(crate) parent: Option<String>,
+    /// Set by the engine from the conversation that asked: YOLO for a session that a Manager with YOLO opens for itself,
+    /// Ask when that conversation asks. `None`: only the owner's setting counts.
+    pub(crate) permission: Option<crate::chat::Permission>,
 }
 
 /// First prompt and transcript written when a loose conversation becomes a session.
@@ -584,7 +591,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
         Err("the disk for worktrees is not plugged in".into())
     }
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    /// Returns what became of its folder.
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
         let _ = (parent, slug);
         Err("close_session is not available".into())
     }
@@ -1492,7 +1500,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). close_session removes the folder again once the work is merged. It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -1785,7 +1793,7 @@ fn delegation_tools() -> [Value; 3] {
         }),
         json!({
             "name": "close_session",
-            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch.",
+            "description": "Close a session you opened with open_session and a task, once its topic is finished, you have read its answers and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch. Then Desk also removes the worktree folder that create_worktree made for it, never its branch: `worktree` in the answer says whether it did, and otherwise why the folder stays (for example ignored files such as .env, or another session or program in it). A folder that stays is no error: tell the owner, and do not delete it yourself.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug"],
@@ -1906,6 +1914,22 @@ impl McpEngine {
     pub fn endpoint_url(&self) -> Option<String> {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.port.map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
+    }
+
+    /// The server is on and has its address, so an agent that starts now gets the tools.
+    pub(crate) fn serves(&self) -> bool {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.enabled && g.port.is_some() && !self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// The token of this process still counts. Switching the server off revokes all of them for good.
+    pub(crate) fn admits(&self, slug: &str) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sessions.get(slug).is_some_and(|s| !s.token.is_empty())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn token_works(&self, token: &str) -> bool {
+        self.authenticate(Some(&format!("Bearer {token}"))).is_some()
     }
 
     pub fn bound_port(&self) -> Option<u16> {
@@ -2949,9 +2973,10 @@ impl McpEngine {
         };
 
         if !own_limit && let Err((count, limit)) = self.reserve_write_slot(&session.agent) {
-            let msg = format!(
-                "Daily write limit reached for agent '{}' ({count}/{limit}). Refusing desk.{tool}.",
-                session.agent
+            let agent = &session.agent;
+            let msg = tr!(
+                format!("Dzienny limit zapisów agenta „{agent}” jest wyczerpany ({count}/{limit}), więc Desk nie wykonał desk.{tool}. Limit zmienisz w Opcje → Orkiestracja."),
+                format!("Daily write limit reached for agent '{agent}' ({count}/{limit}). Refusing desk.{tool}. The owner can change it in Options → Orchestration."),
             );
             self.log_action(
                 session,
@@ -3790,8 +3815,10 @@ impl McpEngine {
                         crate::cloud::Wish::Cloud => "cloud",
                     }))
                     .unwrap_or_default();
+                let permission = self.child_permission(session, parent.as_deref(), &project_path);
+                let inherits = if permission == Some(crate::chat::Permission::Yolo) { "permission: YOLO, like its Manager\n" } else { "" };
                 let details = format!(
-                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{place_line}{}task: {}",
+                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{inherits}{place_line}{}task: {}",
                     line(&project_path),
                     line(&agent),
                     line(account.as_deref().unwrap_or("(default)")),
@@ -3818,6 +3845,7 @@ impl McpEngine {
                         task,
                         place,
                         parent,
+                        permission,
                     }),
                 })
             }
@@ -3873,7 +3901,7 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → close_session", session.agent, session.slug),
-                    details: format!("Close delegated session\nsession: {}", line(&slug)),
+                    details: tr!(format!("Zamknij podsesję\nsesja: {}", line(&slug)), format!("Close delegated session\nsession: {}", line(&slug))),
                     action: WriteAction::CloseSession { parent, slug },
                 })
             }
@@ -3885,9 +3913,10 @@ impl McpEngine {
                 if !orchestrator::safe_id(&name) || !orchestrator::safe_id(&group) {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
-                let details = format!(
-                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)",
-                    line(&project_path)
+                let project = line(&project_path);
+                let details = tr!(
+                    format!("Utwórz worktree gita (osobną kopię roboczą)\nprojekt: {project}\ngałąź: wf/{group}/{name}\nkatalog: <projekt>-worktrees/{group}/{name} (na dysku wybranym w Opcjach)"),
+                    format!("Create git worktree\nproject: {project}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)"),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_worktree", session.agent, session.slug),
@@ -4064,7 +4093,11 @@ impl McpEngine {
                 let summary = format!("started workflow {id}");
                 Ok((json!({ "id": id, "started": true }), summary))
             }
-            WriteAction::OpenSession(req) => {
+            WriteAction::OpenSession(mut req) => {
+                // The owner may have taken YOLO from the Manager since the card was shown.
+                if req.permission == Some(crate::chat::Permission::Yolo) {
+                    req.permission = self.child_permission(session, req.parent.as_deref(), &req.project_path).or(Some(crate::chat::Permission::Ask));
+                }
                 // A tighter limit saved while the person considered the request still applies.
                 if req.nesting_depth != self.child_depth(session)? {
                     return Err("session ancestry changed".into());
@@ -4098,9 +4131,16 @@ impl McpEngine {
                 Ok((now, summary))
             }
             WriteAction::CloseSession { parent, slug } => {
-                self.host.close_child_session(&parent, &slug)?;
-                let summary = format!("closed delegated session {slug}");
-                Ok((json!({ "closed": slug }), summary))
+                let folder = self.host.close_child_session(&parent, &slug)?;
+                let path = folder.path.display().to_string();
+                let (worktree, what) = match folder.kept {
+                    None => (json!({ "path": path, "removed": true, "note": "Only the folder is gone. Its branch and commits stay." }), "removed its worktree".to_string()),
+                    Some(why) => {
+                        let what = format!("its folder stays: {why}");
+                        (json!({ "path": path, "removed": false, "why": why }), what)
+                    }
+                };
+                Ok((json!({ "closed": slug, "worktree": worktree }), format!("closed delegated session {slug}, {what}")))
             }
             WriteAction::CreateWorktree {
                 project_path,
@@ -5395,6 +5435,8 @@ mod tests {
         pub(in crate::mcp) quiet: Mutex<bool>,
         pub(in crate::mcp) busy_child: Mutex<Option<String>>,
         pub(in crate::mcp) closed: Mutex<Vec<String>>,
+        /// Why the folder of a closed session stays; `None`: it is removed.
+        pub(in crate::mcp) folder_kept: Mutex<Option<String>>,
         /// Runs once while Desk compares two projects.
         pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         pub(in crate::mcp) tasks: Mutex<Vec<(String, String)>>,
@@ -5507,6 +5549,7 @@ mod tests {
                 quiet: Mutex::default(),
                 busy_child: Mutex::default(),
                 closed: Mutex::default(),
+                folder_kept: Mutex::default(),
                 while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
                 waiting: Mutex::new(0),
@@ -5708,7 +5751,7 @@ mod tests {
             }
             crate::delegation::why_ask(&all, agent, account, named, &["claude-default"], &[])
         }
-        fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        fn close_child_session(&self, parent: &str, slug: &str) -> Result<crate::tiles::leftover::Folder, String> {
             self.check_child_session(parent, slug)?;
             if self.quiet() {
                 crate::tiles::checkout::idle(self.busy_child.lock().unwrap().as_deref() == Some(slug), false)?;
@@ -5723,7 +5766,7 @@ mod tests {
             }
             self.children.lock().unwrap().retain(|(_, s)| s != slug);
             self.closed.lock().unwrap().push(slug.into());
-            Ok(())
+            Ok(crate::tiles::leftover::Folder { path: "/acme-worktrees/mcp/a".into(), kept: self.folder_kept.lock().unwrap().clone() })
         }
         fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
             self.check_child_session(parent, slug)?;
@@ -5801,6 +5844,7 @@ mod tests {
         }
         fn handoff_conversation(&self, req: HandoffRequest) -> Result<HandoffResult, String> {
             let slug = self.open_session(OpenSessionRequest {
+                permission: None,
                 project_path: req.project_path.clone(),
                 agent: req.agent.clone(),
                 instance: 1,
@@ -6080,7 +6124,7 @@ mod tests {
         assert_eq!(log.iter().filter(|e| e.tool == "workflow_draft" && e.decision == ActionDecision::Automatic && e.ok).count(), 3);
         assert_eq!(log.iter().filter(|e| e.decision == ActionDecision::Blocked && !e.ok).count(), 1);
         // The limit for real writes is as it was.
-        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Daily write limit"));
+        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Dzienny limit zapisów"));
     }
 
     #[test]
@@ -6801,7 +6845,7 @@ mod tests {
 
         // 9. Daily write limit (3 slots consumed above) blocks the next ask_dot.
         let limit_err = engine.call_tool_blocking(&one, "ask_dot", &json!({ "task": "Ponad limit" })).unwrap_err();
-        assert!(limit_err.contains("Daily write limit"), "{limit_err}");
+        assert!(limit_err.contains("Dzienny limit zapisów"), "{limit_err}");
 
         // 10. A replaced registration with the same slug cannot read the previous session's task.
         let replacement = consent_session(&engine, "one", "fixture-replacement");
@@ -7874,7 +7918,7 @@ mod tests {
         let err = engine
             .call_tool_blocking(&claude, "notify_owner", &json!({ "title": "T", "body": "B" }))
             .unwrap_err();
-        assert!(err.contains("Daily write limit"), "{err}");
+        assert!(err.contains("Dzienny limit zapisów"), "{err}");
 
         // Codex has its own independent daily budget.
         let w = approve_next(&engine, "desktop", true);

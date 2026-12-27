@@ -1434,7 +1434,7 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], lock::Permit::Unlocked)
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
 }
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
@@ -1451,6 +1451,7 @@ fn open_session_selected(
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
     extra: &[String],
+    permission: Option<&str>,
     permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
@@ -1580,7 +1581,7 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), permit)
     })?;
     drop(owners);
     if let Some(saver) = handle.try_state::<restore::Saver>() {
@@ -1797,7 +1798,7 @@ fn open_session(
         return Ok(slug);
     }
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, lock::Permit::Unlocked)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1834,7 +1835,7 @@ fn reopen_session(
     let accounts = accounts::list(&env::support_dir(), &env::home());
     let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
     let opened = open_session_selected(
-        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], lock::Permit::Unlocked,
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, lock::Permit::Unlocked,
     )?;
     let _owners = app.owners();
     tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
@@ -1946,9 +1947,9 @@ fn tile_path(handle: &AppHandle, slug: &str) -> Option<PathBuf> {
 /// The folder of a session that the tile `parent` gave work to and that is still open.
 fn own_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<PathBuf, String> {
     if tiles::parent_of(&handle.state::<App>().hooks.state_dir, slug).as_deref() != Some(parent) {
-        return Err("only a session you opened with a task can be used this way".into());
+        return Err(tr!("tak można użyć tylko sesji, którą ta rozmowa otworzyła z zadaniem", "only a session you opened with a task can be used this way").into());
     }
-    tile_path(handle, slug).ok_or_else(|| "there is no such session, it was closed".into())
+    tile_path(handle, slug).ok_or_else(|| tr!("nie ma takiej sesji, została zamknięta", "there is no such session, it was closed").into())
 }
 
 /// The account of work that the tile `lead` gives away in this folder, by agent, and whose choice it is.
@@ -1971,11 +1972,47 @@ fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str)
     }
 }
 
-/// Closes a session a lead delegated to, once nothing of its work can be lost.
-fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
+/// The worktree of `create_worktree`. One that was there already may belong to a workflow, so only a new one is written
+/// down as made for a session.
+pub(crate) fn make_session_worktree(handle: &AppHandle, project: &Path, group: &str, name: &str) -> Result<PathBuf, String> {
+    let fresh = orchestrator::worktree_folder(project, group, name).is_ok_and(|path| !path.exists());
+    let path = orchestrator::create_worktree(project, group, name)?;
+    if fresh {
+        tiles::checkout::made(&handle.state::<App>().hooks.state_dir, &path);
+    }
+    Ok(path)
+}
+
+/// Where a session or a program works or will go on: a worktree in use must not be removed.
+fn folders_in_use(handle: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    let app = handle.state::<App>();
+    let (_, layout_path, workflows) = call_project_sources(handle);
+    let mut used: Vec<PathBuf> = app.tiles(&handle.state::<chat::Chats>()).into_iter().map(|t| t.info.path.into()).collect();
+    used.extend(layout::load(&layout_path).slept.into_iter().map(|s| PathBuf::from(s.path)));
+    used.extend(workflows.into_iter().map(PathBuf::from));
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        used.extend(saver.store().load_all().into_iter().map(|s| PathBuf::from(s.path)));
+    }
+    if let Some(bots) = handle.try_state::<automations::AppAutomations>() {
+        used.extend(bots.0.list().into_iter().map(|b| PathBuf::from(b.spec.project_path)));
+    }
+    // Windows does not tell, and there it keeps a folder in use by itself.
+    if !cfg!(windows) {
+        let programs = worktree_disk::moving::working_folders();
+        // Desk itself is always among them.
+        if programs.is_empty() {
+            return Err(tr!("nie udało się sprawdzić, czy pracuje w nim jakiś program", "Desk could not check whether a program works in it").into());
+        }
+        used.extend(programs);
+    }
+    Ok(used)
+}
+
+/// Closes a session a lead delegated to, once nothing of its work can be lost, and removes the worktree it had.
+fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
     let app = handle.state::<App>();
     let child = own_child(handle, parent, slug)?;
-    let lead = tile_path(handle, parent).ok_or("The parent session is gone")?;
+    let lead = tile_path(handle, parent).ok_or_else(|| tr!("nie ma już sesji prowadzącej", "the leading session is gone"))?;
     if tiles::checkout::missing(&child)? {
         tiles::checkout::check(&app.hooks.state_dir, &child, Some(&lead))?;
     } else {
@@ -1986,7 +2023,13 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
         || [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")].iter().any(|id| chats.has_running_turn(id));
     tiles::checkout::idle(working, worktree_disk::holds(slug, Some(&child)))?;
     close_outside_window(handle, slug)?;
-    tiles::remember_parent(&app.hooks.state_dir, slug, None)
+    tiles::remember_parent(&app.hooks.state_dir, slug, None)?;
+    // The session is closed whatever becomes of its folder.
+    let kept = tiles::leftover::clear(&app.hooks.state_dir, &lead, &child, || folders_in_use(handle), tiles::leftover::PATIENCE).err();
+    if kept.is_none() {
+        let _ = handle.emit_to("main", chat_mcp::PROJECTS_EVENT, lead.display().to_string());
+    }
+    Ok(tiles::leftover::Folder { path: child, kept })
 }
 
 /// Closes a session for an agent or the phone. The window keeps the tabs that open with Desk, so it hears which one is gone.
@@ -2138,6 +2181,7 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
         snap.model,
         snap.effort,
         &[],
+        None,
         lock::Permit::Unlocked,
     )?;
     if opened != slug {
@@ -4018,6 +4062,12 @@ impl mcp::McpHost for DesktopMcpHost {
         let effort = if for_chat.is_some() { None } else {
             req.effort.as_deref().or(usual_effort.filter(|_| matches!(req.agent.as_str(), "claude" | "codex")))
         };
+        let permission = match req.permission {
+            Some(chat::Permission::Yolo) => Some("yolo"),
+            // Only of a Manager: another conversation has always opened sessions with what Options say.
+            Some(_) if req.parent.as_deref().is_some_and(|lead| phone_host::leads(&self.app, lead) != Some(false)) => Some("ask"),
+            _ => None,
+        };
         let (agent, account, opened_at) = (req.agent.clone(), req.account.clone(), chrono::Utc::now().timestamp_millis());
         let slug = open_session_selected(
             &self.app,
@@ -4033,6 +4083,7 @@ impl mcp::McpHost for DesktopMcpHost {
             req.model.clone(),
             effort.map(Into::into),
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
+            permission,
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {
@@ -4045,7 +4096,7 @@ impl mcp::McpHost for DesktopMcpHost {
         if let Some(text) = for_chat {
             use phone_window::Miss;
             begun = true;
-            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str())) {
+            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str()), permission) {
                 Ok(()) => {}
                 // The chat may have it: a second delivery would start the work twice.
                 Err(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the task; check it with read_conversation before you open another one")),
@@ -4082,7 +4133,7 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(slug)
     }
 
-    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<tiles::leftover::Folder, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
@@ -4151,7 +4202,7 @@ impl mcp::McpHost for DesktopMcpHost {
         group: &str,
         name: &str,
     ) -> Result<PathBuf, String> {
-        orchestrator::create_worktree(Path::new(project_path), group, name)
+        make_session_worktree(&self.app, Path::new(project_path), group, name)
     }
 
     fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {

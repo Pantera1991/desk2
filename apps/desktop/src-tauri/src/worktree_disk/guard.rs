@@ -423,7 +423,7 @@ fn make(app: &AppHandle, task: &Task) -> Result<PathBuf, String> {
     let project = Path::new(&task.project);
     if task.kind == super::Kind::Agent {
         let (group, name) = task.rel.split_once('/').ok_or("invalid place of the worktree")?;
-        return crate::orchestrator::create_worktree(project, group, name);
+        return crate::make_session_worktree(app, project, group, name);
     }
     let workflows = app.state::<crate::orchestrator::AppOrchestrator>().0.workflows_snapshot();
     crate::orchestrator::create_worktree_for_branch_with_workflows(&task.project, &task.branch, task.base.as_deref(), &workflows).map(|w| w.path.into())

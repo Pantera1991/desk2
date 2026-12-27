@@ -3,6 +3,11 @@ use crate::voice::transcription_agent::{SummaryAgent, run_cli_short};
 
 const MAX_MESSAGE: usize = 2000;
 const MAX_TITLE: usize = 60;
+/// What a model likes to write before the title itself.
+const LABELS: &[&str] = &[
+    "tytuł", "tytuł rozmowy", "tytuł wątku", "tytuł sesji", "nazwa", "nazwa rozmowy", "nazwa wątku", "nazwa sesji",
+    "title", "conversation title", "thread title", "session title", "conversation name", "thread name", "session name",
+];
 
 fn prompt(message: &str) -> String {
     let message: String = message.chars().take(MAX_MESSAGE).collect();
@@ -29,10 +34,10 @@ fn clean(answer: &str) -> Option<String> {
         .collect();
     let marks = |c: char| c.is_whitespace() || "\"'`*#„”“«»".contains(c);
     let line = line.trim_matches(marks);
-    let title = ["Tytuł:", "Title:"]
-        .iter()
-        .find_map(|label| line.strip_prefix(label))
-        .unwrap_or(line)
+    let title = line
+        .split_once(':')
+        .filter(|(label, _)| LABELS.contains(&label.trim_matches(marks).to_lowercase().as_str()))
+        .map_or(line, |(_, title)| title)
         .trim_matches(marks)
         .trim_end_matches('.')
         .trim_end();
@@ -71,6 +76,10 @@ mod tests {
         assert_eq!(clean("Na\u{202e}prawa\u{7} koszyka").as_deref(), Some("Naprawa koszyka"));
         assert_eq!(clean("Tytuł: Próba cyklu").as_deref(), Some("Próba cyklu"));
         assert_eq!(clean("**Title:** \"Cart fix\"").as_deref(), Some("Cart fix"));
+        assert_eq!(clean("Nazwa wątku: Zadanie commitu").as_deref(), Some("Zadanie commitu"));
+        assert_eq!(clean("**Nazwa wątku**: Zadanie commitu").as_deref(), Some("Zadanie commitu"));
+        assert_eq!(clean("thread name: Cart fix").as_deref(), Some("Cart fix"));
+        assert_eq!(clean("Koszyk: naprawa rabatu").as_deref(), Some("Koszyk: naprawa rabatu"), "only a label goes");
         assert_eq!(clean("Tytuł:"), None);
         assert_eq!(clean(" \n"), None);
         assert_eq!(clean("Oto tytuł:\nNaprawa koszyka"), None);
