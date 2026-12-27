@@ -6358,6 +6358,7 @@ mod tests {
         assert_eq!(sent[1], plain_task);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_agent_cannot_make_a_bot_read_a_folder_outside_the_projects() {
         let tmp = tempfile::tempdir().unwrap();
