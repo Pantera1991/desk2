@@ -210,6 +210,233 @@ async fn deep_wrapper_fingerprint_and_set_based_row_patterns() {
     drop(server);
 }
 
+/// Item 1 (follow-up): Live browser check proving Vite `server.fs.strict` 403 on symlinked
+/// `/@fs/<project_root>/node_modules/.pnpm/...` is NOT reported as a project defect, while a
+/// real project 403 and a real project 404 ARE still reported as `request-failed`.
+#[tokio::test]
+async fn vite_symlink_pnpm_403_is_ignored_while_real_403_and_404_are_reported() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let project_dir = create_temp_dir("test-vite-403-proj-").unwrap();
+    let proj_root_str = project_dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let pnpm_font_path = format!(
+        "/@fs{proj_root_str}/node_modules/.pnpm/@fontsource+inter@5.3.2/node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2"
+    );
+
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let html_body = format!(
+        r#"<!doctype html>
+<html><body>
+  <h1>Vite 403 Filter Test</h1>
+  <script>
+    window.__done = Promise.allSettled([
+      fetch("{pnpm_font_path}"),
+      fetch("/api/private-data"),
+      fetch("/api/missing-data"),
+    ]).then(() => true);
+  </script>
+</body></html>"#
+    );
+    let pnpm_path_bg = pnpm_font_path.clone();
+    let srv_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let html = html_body.clone();
+            let pnpm_p = pnpm_path_bg.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let resp = if path == "/" {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        html.len(),
+                        html
+                    )
+                } else if path == pnpm_p {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden".to_string()
+                } else if path == "/api/private-data" {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"error\":\"deny\"}".to_string()
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"error\":\"none\"}".to_string()
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let (chrome, _) = HeadlessChrome::launch(port).await.unwrap();
+    let cdp = CdpBrowser::connect(&chrome.browser_ws_url).await.unwrap();
+    let page = cdp
+        .new_page(
+            port,
+            Arc::new(FrontConfig::default()),
+            Arc::new(RwLock::new(FrontDataMode::Normal)),
+        )
+        .await
+        .unwrap();
+    page.call(
+        "Page.navigate",
+        serde_json::json!({ "url": format!("http://127.0.0.1:{port}/") }),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    let _ = page.eval_json("window.__done", Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    let net = page.take_stats().await;
+    let probe_js = front_check::probe::ProbeConfig::default().resolve_js(None);
+    let (report, _) = front_check::probe::run_probe(&page, &probe_js, false)
+        .await
+        .unwrap();
+    let collected = front_check::probe::collect_view_probe(
+        "st:v",
+        &report,
+        &net,
+        &[],
+        &[],
+        project_dir.path(),
+        project_dir.path(),
+        "",
+    );
+
+    let req_problems: Vec<_> = collected
+        .problems
+        .iter()
+        .filter(|p| p.kind == FrontKind::RequestFailed)
+        .collect();
+    assert!(
+        !req_problems.iter().any(|p| p.title.en.contains("@fontsource") || p.title.en.contains(".pnpm")),
+        "Vite symlinked .pnpm 403 must NOT be reported; got {:?}",
+        req_problems
+    );
+    assert!(
+        req_problems.iter().any(|p| p.title.en.contains("/api/private-data") && p.title.en.contains("403")),
+        "real project 403 must still be reported; got {:?}",
+        req_problems
+    );
+    assert!(
+        req_problems.iter().any(|p| p.title.en.contains("/api/missing-data") && p.title.en.contains("404")),
+        "real project 404 must still be reported; got {:?}",
+        req_problems
+    );
+
+    page.close().await;
+    cdp.close().await;
+    drop(chrome);
+    srv_task.abort();
+}
+
+/// Item 2 (follow-up): `new_actions` discovery runs ONLY on states whose `DOMSnapshot` actually
+/// changed (unchanged states skip it completely), while a newly added button IS still discovered!
+#[tokio::test]
+async fn new_actions_runs_only_on_snapshot_changed_states_and_discovers_new_button() {
+    let app_dir = create_temp_dir("test-new-actions-gated-").unwrap();
+    fs::write(
+        app_dir.path().join("index.html"),
+        r#"<!doctype html>
+<html><body>
+  <h1>Home</h1>
+  <button id="btn-old" onclick="document.getElementById('out').innerHTML='<p>Old</p>'">Old Action</button>
+  <div id="out"></div>
+</body></html>"#,
+    )
+    .unwrap();
+    fs::write(
+        app_dir.path().join("other.html"),
+        r#"<!doctype html>
+<html><body>
+  <h1>Other</h1>
+  <button id="btn-hidden-work" onclick="document.getElementById('o').innerHTML='<section><h2>Unvisited</h2></section>'">Unvisited Button</button>
+  <div id="o"></div>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let mut map_opts = MapOptions::default();
+    map_opts.max_depth = 0; // Map ONLY depth-0 routes without clicking buttons yet.
+    map_opts.concurrency = Some(1);
+    let mut map = map_project(app_dir.path(), map_opts, None).await.unwrap().map;
+
+    // Simulate a state whose `known_actions` is empty (so an ungated check would click its button!).
+    let other_id = map
+        .states
+        .iter()
+        .find(|s| s.steps.first().map(|st| st.target.as_str()) == Some("/other.html"))
+        .unwrap()
+        .id
+        .clone();
+    map.meta.get_mut(&other_id).unwrap().known_actions.clear();
+
+    let mut session = WarmSession::start(map.project.clone(), None, Duration::from_secs(15), Some(1))
+        .await
+        .unwrap();
+
+    // 1) Check with `--changed other.html` when `other.html` did NOT actually change (same DOMSnapshot!):
+    // `new_actions` MUST NOT run on unchanged DOMSnapshot -> state count stays 2!
+    let mut opts_unchanged = CheckOptions::default();
+    opts_unchanged.concurrency = Some(1);
+    opts_unchanged.changed_files = vec!["other.html".into()];
+    let r1 = session.check(&mut map, &opts_unchanged, None).await.unwrap();
+    assert_eq!(r1.run.phase, FrontPhase::Done);
+    assert_eq!(
+        map.states.len(),
+        2,
+        "unchanged DOMSnapshot must NOT trigger new_actions exploration"
+    );
+
+    // 2) Now edit `index.html` to add a brand-new button `Bonus` -> DOMSnapshot changes ->
+    // `new_actions` MUST discover `Bonus` and emit `FrontEvent::States`!
+    fs::write(
+        app_dir.path().join("index.html"),
+        r#"<!doctype html>
+<html><body>
+  <h1>Home</h1>
+  <button id="btn-old" onclick="document.getElementById('out').innerHTML='<p>Old</p>'">Old Action</button>
+  <button id="btn-bonus" onclick="document.getElementById('out').innerHTML='<dialog open><h2>Bonus Modal</h2></dialog>'">Bonus</button>
+  <div id="out"></div>
+</body></html>"#,
+    )
+    .unwrap();
+
+    let mut events = Vec::<FrontEvent>::new();
+    let mut opts_changed = CheckOptions::default();
+    opts_changed.concurrency = Some(1);
+    opts_changed.update_baseline = true;
+    let mut cb = |ev: FrontEvent| events.push(ev);
+    let r2 = session
+        .check(&mut map, &opts_changed, Some(&mut cb))
+        .await
+        .unwrap();
+    assert_eq!(r2.run.phase, FrontPhase::Done);
+    assert!(
+        map.states.iter().any(|s| s.name == "Bonus"),
+        "newly added button on a changed DOMSnapshot MUST still be discovered; states={:?}",
+        map.states.iter().map(|s| &s.name).collect::<Vec<_>>()
+    );
+    assert!(
+        events.iter().any(|e| matches!(e, FrontEvent::States { states, .. } if states.iter().any(|s| s.name == "Bonus"))),
+        "FrontEvent::States must be emitted for newly discovered button"
+    );
+
+    session.close().await;
+}
+
 /// Items 6 & 7:
 /// - Unreachable dynamic route (`app/items/[slug]/page.tsx`) is reported in `skipped`.
 /// - Next.js 15 `<nextjs-portal>` dev badge is NOT treated as `serverError` and is hidden during probe.
