@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Switch } from "@/components/ui/switch";
 import { useTr } from "@/dc/useTr";
@@ -44,6 +44,18 @@ export function DictationSettingsCard() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  /** The card is the last on its page: with no room under the button the list opens over it. */
+  const [above, setAbove] = useState(false);
+
+  useLayoutEffect(() => {
+    const button = menuRef.current?.getBoundingClientRect();
+    const list = listRef.current?.offsetHeight ?? 0;
+    if (!menuOpen || !button) return;
+    const page = menuRef.current?.closest(".scr")?.getBoundingClientRect();
+    const bottom = Math.min(window.innerHeight, page?.bottom ?? Infinity);
+    setAbove(button.bottom + 14 + list > bottom && button.top - 14 - list > (page?.top ?? 0));
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -171,13 +183,14 @@ export function DictationSettingsCard() {
 
             {menuOpen && (
               <div
+                ref={listRef}
                 role="listbox"
                 aria-label={tr("Silnik dyktowania")}
                 className="surface"
                 style={{
                   position: "absolute",
                   right: 0,
-                  top: "calc(100% + 6px)",
+                  [above ? "bottom" : "top"]: "calc(100% + 6px)",
                   minWidth: 290,
                   padding: 4,
                   borderRadius: 10,

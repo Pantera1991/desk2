@@ -18,6 +18,11 @@ describe("menus of the message field", () => {
     expect(chat).toMatch(/\.composer-wrap \[data-popup\] > \.menu:not\(\.model-menu-pop\) \{[^}]*max-height:min\([^}]*--menu-room/);
   });
 
+  it("show whole descriptions in a tile too, where every button keeps to one line", () => {
+    expect(tiles).toMatch(/^\.se button\{[^}]*white-space:nowrap/m);
+    expect(chat).toMatch(/\.composer-wrap \[data-popup\] > \.menu:not\(\.model-menu-pop\) \.choice \{ white-space:normal \}/);
+  });
+
   it("move sideways only when they would leave the conversation", () => {
     const pane = { left: 100, right: 500 };
     expect(shiftInto(120, 280, pane)).toBe(0);
