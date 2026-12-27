@@ -2351,14 +2351,19 @@ where
                 cancel.store(true, Ordering::Release);
                 let c = core.clone();
                 let cid = call_id.to_string();
-                tokio::task::spawn_blocking(move || c.bridge().call_cancel_turn(&cid));
+                let events = out_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    if c.bridge().call_stop(&cid).is_err() {
+                        send_phone_event(&events, json!({ "kind": "activity", "text": "Nie udało się zatrzymać zadania." }));
+                    }
+                });
                 send_phone_event(
                     &out_tx,
                     json!({ "kind": "activity", "text": "Zatrzymuję zadanie…" }),
                 );
                 rpc.send_fire_and_forget(
                     "thread/realtime/appendSpeech",
-                    json!({ "threadId": thread_id, "text": "Zatrzymałem zadanie." }),
+                    json!({ "threadId": thread_id, "text": "Zatrzymuję zadanie." }),
                 );
             }
         };
@@ -4165,7 +4170,7 @@ stop_evt.set()
     ///   with full agent rights (not restricted to read-only).
     /// - Agent reply and errors go back via `thread/realtime/appendText` as `role: "user"` quoted data
     ///   (NEVER `"developer"`), length-capped, with secrets scrubbed and plain errors.
-    /// - Human saying `"stop"` cancels the active handoff via `call_cancel_turn` and discards late reply.
+    /// - Human saying `"stop"` cancels the active handoff via `call_stop` and discards late reply.
     #[cfg(unix)]
     #[tokio::test]
     async fn fake_codex_handoff_guard_data_sanitization_and_user_stop() {
@@ -4195,11 +4200,14 @@ stop_evt.set()
             fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<StartedCall, String> {
                 Ok(StartedCall { call_id: "call-ho-1".into(), project: None, greeting: None })
             }
-            fn call_cancel_turn(&self, _: &str) {
+            // The chat-specific interrupt cannot stop a bot or a terminal session.
+            fn call_cancel_turn(&self, _: &str) {}
+            fn call_stop(&self, _: &str) -> Result<(), String> {
                 self.cancel_calls.fetch_add(1, Ordering::SeqCst);
                 let (lock, cv) = &*self.slow_release;
                 *lock.lock().unwrap() = true;
                 cv.notify_all();
+                Ok(())
             }
             fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
                 self.say_calls.lock().unwrap().push(text.to_string());
@@ -4401,6 +4409,9 @@ stop_evt.set()
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        // Release the fake worker even if the wrong cancellation path ran.
+        *bridge.slow_release.0.lock().unwrap() = true;
+        bridge.slow_release.1.notify_all();
         assert_eq!(bridge.cancel_calls.load(Ordering::SeqCst), 1, "human 'stop' must cancel active task");
         tokio::time::sleep(Duration::from_millis(120)).await;
         let final_appends: Vec<_> = harness
