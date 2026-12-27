@@ -1,4 +1,4 @@
-import { fmtKey, isMac } from "./platform";
+import { fmtKey, isAltGrChord, isMac } from "./platform";
 
 // Binding ids are stored in layout.keys (only changed ones; empty string disables a binding).
 export const OPTION_KEYS = [
@@ -48,7 +48,7 @@ export interface ParsedCombo {
 
 export type KeyEventLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
   code?: string;
-};
+} & Partial<Pick<KeyboardEvent, "target" | "getModifierState">>;
 
 const DEFAULT_BY_ID = new Map<string, string>(OPTION_KEYS.map(([id, , combo]) => [id, combo]));
 
@@ -219,11 +219,12 @@ export function matchesKeyEvent(
 ): boolean {
   const parsed = parseCombo(resolveCombo(id, keys, mac), mac);
   if (!parsed) return false;
+  const altGr = !mac && isAltGrChord(e);
   return (
     Boolean(e.metaKey) === parsed.meta &&
-    Boolean(e.ctrlKey) === parsed.ctrl &&
-    Boolean(e.altKey) === parsed.alt &&
+    (altGr || Boolean(e.ctrlKey)) === parsed.ctrl &&
+    (altGr || Boolean(e.altKey)) === parsed.alt &&
     Boolean(e.shiftKey) === parsed.shift &&
-    eventKey(e) === parsed.key
+    eventKey(altGr ? { key: e.key, code: e.code, altKey: true } : e) === parsed.key
   );
 }
