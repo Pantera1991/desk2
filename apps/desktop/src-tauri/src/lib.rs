@@ -3661,6 +3661,10 @@ impl mcp::McpHost for DesktopMcpHost {
         tiles.iter().filter(|t| tiles::parent_of(&app.hooks.state_dir, &t.info.slug).as_deref() == Some(parent)).count()
     }
 
+    fn same_close_project(&self, a: &str, b: &str) -> bool {
+        tiles::checkout::same_project(&self.app.state::<App>().hooks.state_dir, Path::new(a), Path::new(b))
+    }
+
     fn same_project(&self, a: &str, b: &str) -> bool {
         orchestrator::same_project(Path::new(a), Path::new(b))
     }
