@@ -287,6 +287,70 @@ fn destroys(sql: &str) -> Option<String> {
     ["dropDatabase(", ".drop("].iter().any(|d| sql.contains(d)).then(String::new)
 }
 
+/// Workspace member folders under `base_dir` (up to 3 levels deep, excluding `node_modules`/build outputs).
+fn workspace_package_dirs(base_dir: &Path, filter: Option<&str>) -> Vec<PathBuf> {
+    fn collect(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+        if depth > 3 || out.len() >= 64 {
+            return;
+        }
+        if dir != root && dir.join("package.json").is_file() {
+            out.push(dir.to_path_buf());
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| {
+                e.file_type().is_ok_and(|t| t.is_dir())
+                    && e.file_name().to_str().is_some_and(|n| {
+                        !n.starts_with('.')
+                            && !matches!(n, "node_modules" | "target" | "dist" | "build" | "vendor" | "__pycache__")
+                    })
+            })
+            .map(|e| e.path())
+            .collect();
+        subdirs.sort();
+        for sub in subdirs {
+            collect(root, &sub, depth + 1, out);
+        }
+    }
+
+    let mut subs = Vec::new();
+    collect(base_dir, base_dir, 0, &mut subs);
+    let Some(sel) = filter else {
+        return subs;
+    };
+    if sel.contains(['*', '?', '[', '{', UNKNOWN]) || sel.contains("...") {
+        return subs;
+    }
+    let clean = sel.trim_start_matches("./").trim_end_matches('/');
+    let matched: Vec<PathBuf> = subs
+        .iter()
+        .filter(|sub| {
+            sub.strip_prefix(base_dir)
+                .ok()
+                .is_some_and(|rel| rel.to_string_lossy().replace('\\', "/") == clean)
+                || std::fs::read_to_string(sub.join("package.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .and_then(|v| v["name"].as_str().map(|n| n == sel))
+                    == Some(true)
+        })
+        .cloned()
+        .collect();
+    if !matched.is_empty() {
+        return matched;
+    }
+    if std::fs::read_to_string(base_dir.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["name"].as_str().map(|n| n == sel))
+        == Some(true)
+    {
+        return vec![base_dir.to_path_buf()];
+    }
+    subs
+}
+
 /// Name and version of the package in this folder.
 fn package(dir: Option<&Path>) -> String {
     let Some(dir) = dir else { return String::new() };
@@ -787,37 +851,139 @@ impl Run<'_> {
 
     /// `npm run x` is what package.json says it is.
     fn scripts(&mut self, p: &str, args: &[String], around: &Around, dialect: Dialect, scope: &mut Scope) -> bool {
-        const TAKING: [&str; 9] = ["-C", "--dir", "--prefix", "--cwd", "--filter", "-F", "--workspace", "-w", "--registry"];
-        let words = free(args, if p == "pnpm" { &TAKING[..7] } else { &TAKING });
-        let Some(first) = words.first().copied() else { return true };
+        const TAKING: [&str; 9] = ["-C", "--dir", "--prefix", "--cwd", "--filter", "-F", "--workspace", "--registry", "-w"];
+        let taking = if p == "pnpm" { &TAKING[..8] } else { &TAKING };
+        let words = free(args, taking);
+        let Some(mut first) = words.first().copied() else { return true };
         let dir = match value(args, &TAKING[..4]) {
             Some(dir) => self.place.path(dir, scope.cwd.as_deref()),
             None => scope.cwd.clone(),
         };
-        let after = |word: &str| args.iter().position(|a| a == word).map_or_else(Vec::new, |i| args[i + 1..].to_vec());
+        let head_end = args.iter().position(|a| a == first).unwrap_or(args.len());
+        let head = &args[..head_end];
+        let mut filter = if matches!(p, "pnpm" | "bun") {
+            value(head, &["--filter", "-F"]).map(String::from)
+        } else if p == "npm" {
+            value(head, &["--workspace", "-w"]).map(String::from)
+        } else {
+            None
+        };
+        let mut recursive = (p == "pnpm" && head.iter().any(|a| {
+            a == "--recursive"
+                || (a.starts_with('-') && !a.starts_with("--") && !taking.contains(&a.as_str()) && a[1..].contains('r'))
+        })) || (p == "npm" && head.iter().any(|a| {
+            matches!(a.as_str(), "--workspaces" | "--ws" | "-ws")
+                || a.strip_prefix("--workspaces=").is_some_and(|v| v != "false")
+        }));
+        let mut word_offset = 0;
+        if p == "yarn" && first == "workspace" {
+            let Some(pkg) = words.get(1).copied() else { return true };
+            filter = Some(pkg.to_string());
+            let Some(sub) = words.get(2).copied() else { return true };
+            first = sub;
+            word_offset = 2;
+        } else if p == "yarn" && first == "workspaces" {
+            recursive = true;
+            let mut idx = 1;
+            if words.get(idx) == Some(&"foreach") {
+                idx += 1;
+            }
+            let Some(sub) = words.get(idx).copied() else { return true };
+            first = sub;
+            word_offset = idx;
+        }
+        let after_nth = |word: &str, skip_from: usize| {
+            let mut seen = 0;
+            args.iter()
+                .enumerate()
+                .find_map(|(i, a)| {
+                    if a == word {
+                        if seen >= skip_from {
+                            return Some(args[i + 1..].to_vec());
+                        }
+                        seen += 1;
+                    }
+                    None
+                })
+                .unwrap_or_default()
+        };
         match first {
             "exec" | "dlx" | "x" => {
-                let rest = after(first);
+                let rest = after_nth(first, usize::from(word_offset > 0 && words[..word_offset].contains(&first)));
                 let at = options(&rest, &["-p", "--package"]);
                 self.start(rest[at..].to_vec(), around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
                 return true;
             }
-            "publish" | "unpublish" => return false,
-            "npm" if p == "yarn" => return words.get(1) != Some(&"publish"),
+            "publish" | "unpublish" => {
+                if word_offset > 0 {
+                    let pkg_dirs = dir.as_deref().map(|d| workspace_package_dirs(d, filter.as_deref())).unwrap_or_default();
+                    let target_dir = pkg_dirs.into_iter().next().or(dir);
+                    self.release(p, &vec![first.to_string()], around, &Scope { cwd: target_dir, ..scope.clone() });
+                    return true;
+                }
+                return false;
+            }
+            "npm" if p == "yarn" => {
+                if words.get(word_offset + 1) == Some(&"publish") {
+                    let pkg_dirs = dir.as_deref().map(|d| workspace_package_dirs(d, filter.as_deref())).unwrap_or_default();
+                    let target_dir = pkg_dirs.into_iter().next().or(dir);
+                    self.release("npm", &vec!["publish".into()], around, &Scope { cwd: target_dir, ..scope.clone() });
+                }
+                return true;
+            }
             _ => {}
         }
         let run = matches!(first, "run" | "run-script");
-        let Some(name) = (if run { words.get(1).copied() } else { Some(first) }) else { return true };
+        let name_idx = word_offset + usize::from(run);
+        let Some(name) = words.get(name_idx).copied() else { return true };
+        let prior_same = words[..name_idx].iter().filter(|&&w| w == name).count();
+        let more: Vec<String> = after_nth(name, prior_same)
+            .iter()
+            .filter(|a| *a != "--")
+            .map(|a| crate::tmux::shell_quote(a))
+            .collect();
+
+        if recursive || filter.is_some() {
+            let Some(base_dir) = dir.as_deref() else { return true };
+            let pkg_dirs = workspace_package_dirs(base_dir, filter.as_deref());
+            if pkg_dirs.is_empty() && !run && p != "npm" && !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
+                let mut rest = after_nth(name, prior_same);
+                rest.insert(0, name.into());
+                self.start(rest, around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
+                return true;
+            }
+            for pkg_dir in pkg_dirs {
+                let scripts: Value = std::fs::read_to_string(pkg_dir.join("package.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default();
+                let script = |n: &str| scripts["scripts"][n].as_str();
+                if let Some(text) = script(name) {
+                    let all = [
+                        script(&format!("pre{name}")).map(String::from),
+                        Some(format!("{text} {}", more.join(" "))),
+                        script(&format!("post{name}")).map(String::from),
+                    ];
+                    let mut inner = Scope { cwd: Some(pkg_dir), ..scope.clone() };
+                    self.walk(&all.into_iter().flatten().collect::<Vec<_>>().join("\n"), Dialect::Posix, &mut inner, around.depth + 1);
+                } else if !run && p != "npm" && filter.is_some() && !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
+                    let mut rest = after_nth(name, prior_same);
+                    rest.insert(0, name.into());
+                    self.start(rest, around, dialect, &mut Scope { cwd: Some(pkg_dir), ..scope.clone() });
+                }
+            }
+            return true;
+        }
+
         let scripts: Value = dir.as_ref().and_then(|d| std::fs::read_to_string(d.join("package.json")).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let script = |name: &str| scripts["scripts"][name].as_str();
         if let Some(text) = script(name) {
-            let more: Vec<String> = after(name).iter().filter(|a| *a != "--").map(|a| crate::tmux::shell_quote(a)).collect();
             let all = [script(&format!("pre{name}")).map(String::from), Some(format!("{text} {}", more.join(" "))), script(&format!("post{name}")).map(String::from)];
             let mut inner = Scope { cwd: dir, ..scope.clone() };
             self.walk(&all.into_iter().flatten().collect::<Vec<_>>().join("\n"), Dialect::Posix, &mut inner, around.depth + 1);
         } else if !run && p != "npm" {
             // `pnpm wrangler` starts the program of that name.
-            let mut rest = after(name);
+            let mut rest = after_nth(name, prior_same);
             rest.insert(0, name.into());
             if !matches!(name, "npm" | "pnpm" | "yarn" | "bun") {
                 self.start(rest, around, dialect, &mut Scope { cwd: dir, ..scope.clone() });
