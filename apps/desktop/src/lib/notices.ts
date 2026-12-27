@@ -32,7 +32,7 @@ export const OPEN_TEXT: Record<NoticeKind, string> = {
 const OPEN_PLACE: [RegExp, string][] = [[/^flow:/, "Otwórz workflow"], [/^(disk|guardian):/, "Zobacz sesje"]];
 export const openText = (n: Pick<Notice, "chat" | "kind">): string => OPEN_PLACE.find(([of]) => of.test(n.chat))?.[1] ?? OPEN_TEXT[n.kind];
 /** Whether it is about something with a voice of its own, which can be muted. */
-export const canMute = (chat: string) => !/^(mockup|flow|disk|guardian|update):/.test(chat);
+export const canMute = (chat: string) => !/^(mockup|flow|disk|guardian|update|restart):/.test(chat);
 
 /** The run named by a bot notice, when its id is `bot:<run id>`; `chat` still names only the bot. */
 export const noticeRunId = (n: Pick<Notice, "id" | "chat">): string | undefined =>

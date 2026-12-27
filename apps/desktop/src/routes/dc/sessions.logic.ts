@@ -319,7 +319,7 @@ export class Component extends DCLogic {
       const o = prevP.get(p.id);
       return { ...p, collapsed: o ? o.collapsed : false, weight: o ? o.weight : p.weight, branches: o ? o.branches : [] };
     });
-    this.tileViews.retain(model.sessions.map((x) => x.id));
+    if (!this.props.startupRestoring) this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
       view: x.orphan ? 'chat' : this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),

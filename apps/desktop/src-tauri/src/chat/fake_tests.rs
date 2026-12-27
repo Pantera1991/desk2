@@ -151,7 +151,7 @@ fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
 
     // Nobody answers a question of a stopped process, and the next one finds no process.
     chats.interrupt("tile:x").unwrap();
-    shared.lock().unwrap().stop(false);
+    Chat::stop_and_flush(&shared, false);
     assert_eq!(ask(5000), Ok(None));
     chats.shutdown();
     assert_eq!(fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);

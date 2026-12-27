@@ -1063,6 +1063,7 @@ impl Drop for Process {
     }
 }
 
+#[derive(Clone)]
 struct DeskMcpLaunch {
     engine: Arc<crate::mcp::McpEngine>,
     chat_id: String,
@@ -1070,14 +1071,25 @@ struct DeskMcpLaunch {
     home: PathBuf,
 }
 
+type McpRequest = (DeskMcpLaunch, String, Vec<(String, String)>, Permission);
+type McpReg = (crate::mcp::ChatMcp, crate::mcp::ChatProcessSession);
+
+enum Outgoing {
+    Event(ChatEvent),
+    Named(String),
+}
+
 struct Chat {
     /// Its place in the list of the owner; empty when nobody can open it.
     key: String,
     config: Config,
     desk_mcp: Option<DeskMcpLaunch>,
-    emit: Box<dyn Fn(ChatEvent) + Send>,
+    emit: Arc<Mutex<Box<dyn Fn(ChatEvent) + Send>>>,
     /// Hears the id of the conversation as soon as the agent tells it.
-    named: Option<Box<dyn Fn(&str) + Send>>,
+    named: Option<Arc<Mutex<Box<dyn Fn(&str) + Send>>>>,
+    /// Events queued under `Mutex<Chat>` and delivered after releasing it (`Chat::flush`).
+    outbox: VecDeque<Outgoing>,
+    emitting: bool,
     process: Option<Process>,
     generation: u64,
     turn: Option<Turn>,
@@ -1104,6 +1116,9 @@ struct Chat {
     consents: Consents,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
+    /// Test hook invoked outside `Mutex<Chat>` right after `register_mcp` ("send" or "fallback").
+    #[cfg(test)]
+    on_register_window: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,
 }
 
 /// Claude reports a turn the person stopped as a failed one ("[ede_diagnostic] …"): the end of the turn says it
@@ -1129,23 +1144,109 @@ fn left_undone(key: &str, turn: &Turn, config: &Config, hits: Vec<crate::brake::
 }
 
 impl Chat {
-    fn spawn(&mut self, shared: &Shared, images: &[tempfile::NamedTempFile]) -> Result<(), String> {
+    fn push_event(&mut self, event: ChatEvent) {
+        self.outbox.push_back(Outgoing::Event(event));
+    }
+
+    fn outbox_has_tool_or_end(&self) -> bool {
+        self.outbox.iter().any(|item| {
+            matches!(
+                item,
+                Outgoing::Event(
+                    ChatEvent::ToolCall { .. }
+                        | ChatEvent::PermissionRequest { .. }
+                        | ChatEvent::TurnEnd { .. }
+                )
+            )
+        })
+    }
+
+    /// Deliver queued events in strict FIFO order without holding `Mutex<Chat>`.
+    fn flush(shared: &Shared) {
+        {
+            let mut chat = shared.lock().unwrap();
+            if chat.emitting || chat.outbox.is_empty() {
+                return;
+            }
+            chat.emitting = true;
+        }
+        struct Reset<'a>(&'a Shared, bool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                if self.1
+                    && let Ok(mut chat) = self.0.lock()
+                {
+                    chat.emitting = false;
+                }
+            }
+        }
+        let mut reset = Reset(shared, true);
+        loop {
+            let next = {
+                let mut chat = shared.lock().unwrap();
+                match chat.outbox.pop_front() {
+                    Some(Outgoing::Event(event)) => Some((Some((chat.emit.clone(), event)), None)),
+                    Some(Outgoing::Named(id)) => {
+                        Some((None, chat.named.clone().map(|named| (named, id))))
+                    }
+                    None => {
+                        chat.emitting = false;
+                        reset.1 = false;
+                        return;
+                    }
+                }
+            };
+            if let Some((event, named)) = next {
+                if let Some((emit, event)) = event {
+                    (emit.lock().unwrap())(event);
+                }
+                if let Some((named, id)) = named {
+                    (named.lock().unwrap())(&id);
+                }
+            }
+        }
+    }
+
+    fn mcp_request(&self) -> Option<McpRequest> {
+        let desk = self.desk_mcp.clone()?;
+        Some((
+            desk,
+            self.config.cwd.to_string_lossy().into_owned(),
+            self.config.env.clone(),
+            self.config.permission,
+        ))
+    }
+
+    fn register_mcp(req: Option<McpRequest>) -> Option<McpReg> {
+        let (desk, cwd, env, permission) = req?;
+        match desk.engine.register_chat_session(
+            &desk.chat_id,
+            &desk.agent,
+            &cwd,
+            &desk.home,
+            &env,
+            permission,
+        ) {
+            Ok(Some(reg)) => Some(reg),
+            Ok(None) => None,
+            Err(e) => {
+                eprintln!("mcp: failed to register chat: {e}");
+                None
+            }
+        }
+    }
+
+    fn spawn_with_mcp(
+        &mut self,
+        shared: &Shared,
+        images: &[tempfile::NamedTempFile],
+        mcp_config: Option<crate::mcp::ChatMcp>,
+        lease: &mut Option<crate::mcp::ChatProcessSession>,
+    ) -> Result<(), String> {
         let agent = self.config.agent;
         crate::brake::hook::remember(&crate::env::runtime_dir(&crate::env::support_dir()), std::slice::from_ref(&self.config.cwd));
-        let mut lease = None;
-        if let Some(desk) = &self.desk_mcp {
-            self.config.mcp = Default::default();
-            match desk.engine.register_chat_session(
-                &desk.chat_id, &desk.agent, &self.config.cwd.to_string_lossy(), &desk.home,
-                &self.config.env, self.config.permission,
-            ) {
-                Ok(Some((config, session))) => {
-                    self.config.mcp = config;
-                    lease = Some(session);
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("mcp: failed to register chat: {e}"),
-            }
+        if self.desk_mcp.is_some() {
+            self.config.mcp = mcp_config.unwrap_or_default();
         }
         let rpc = agent != Agent::Claude && !self.legacy_exec;
         let cmd = if rpc {
@@ -1181,8 +1282,8 @@ impl Chat {
             cmd
         };
         self.launch(shared, cmd).map_err(|e| format!("start {agent:?}: {e}"))?;
-        if lease.is_some() {
-            self.process.as_mut().unwrap().desk_mcp = lease;
+        if let Some(session) = lease.take() {
+            self.process.as_mut().unwrap().desk_mcp = Some(session);
             watch_mcp_process(shared, self.generation);
         }
         if rpc {
@@ -1289,22 +1390,24 @@ impl Chat {
         events.splice(0..0, taken);
         if turn.session_id != self.session_id {
             self.session_id = turn.session_id.clone();
-            if let (Some(named), Some(id)) = (&self.named, &self.session_id) {
-                named(id);
+            if self.named.is_some()
+                && let Some(id) = self.session_id.clone()
+            {
+                self.outbox.push_back(Outgoing::Named(id));
             }
         }
         if resting && !events.iter().any(ChatEvent::speaks) {
             let turn = self.turn.take().unwrap();
             self.rest = if turn.done { turn.rest() } else { turn };
             for event in events.into_iter().filter(ChatEvent::background) {
-                (self.emit)(event);
+                self.outbox.push_back(Outgoing::Event(event));
             }
             return Ok(response);
         }
         if resting {
             self.turn_serial += 1;
             self.interrupting = false;
-            (self.emit)(ChatEvent::TurnStart);
+            self.outbox.push_back(Outgoing::Event(ChatEvent::TurnStart));
         }
         // Claude answers a message it was given too late in a turn of its own. A call waits for one answer to
         // everything, so that is still the same turn.
@@ -1332,7 +1435,7 @@ impl Chat {
             }
         }
         for event in events {
-            (self.emit)(event);
+            self.push_event(event);
         }
         Ok(response)
     }
@@ -1351,37 +1454,47 @@ impl Chat {
         Some(ChatEvent::MessageTaken { id, text, attachments })
     }
 
-    fn fail(&mut self, message: String) {
+    #[must_use]
+    fn fail(&mut self, message: String) -> Option<Process> {
         if self.turn.is_some() {
-            (self.emit)(ChatEvent::Error { message });
+            self.push_event(ChatEvent::Error { message });
         }
-        self.stop(false);
+        self.stop(false)
     }
 
-    fn stop(&mut self, interrupted: bool) {
-        self.process.take();
+    #[must_use]
+    fn stop(&mut self, interrupted: bool) -> Option<Process> {
+        let process = self.process.take();
         self.rest = Turn::default();
         self.asked.clear();
         self.given.clear();
         self.turn_id = None;
         if let Some(turn) = self.turn.take() {
             self.session_id = turn.session_id;
-            (self.emit)(ChatEvent::TurnEnd {
+            self.push_event(ChatEvent::TurnEnd {
                 session_id: self.session_id.clone(),
                 interrupted,
             });
         }
+        process
     }
 
-    fn interrupt_turn(&mut self, turn_id: u64) -> bool {
+    #[cfg(test)]
+    fn stop_and_flush(shared: &Shared, interrupted: bool) {
+        let dead = shared.lock().unwrap().stop(interrupted);
+        drop(dead);
+        Self::flush(shared);
+    }
+
+    #[must_use]
+    fn interrupt_turn(&mut self, turn_id: u64) -> (bool, Option<Process>) {
         if self.turn.is_some() && self.turn_id == Some(turn_id) {
-            self.stop(true);
-            true
+            (true, self.stop(true))
         } else {
             if self.turn.is_none() && self.last_turn_id < turn_id {
                 self.cancelled_turn = self.cancelled_turn.max(turn_id);
             }
-            false
+            (false, None)
         }
     }
 
@@ -1395,7 +1508,9 @@ impl Chat {
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
     ) -> Result<(), String> {
-        let (input, generation, prompt, close_after, told) = {
+        #[cfg(test)]
+        let register_hook;
+        let (prompt, images, serial, need_mcp, stopped, dead_process) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
                 return Err("Chat closed".into());
@@ -1411,15 +1526,18 @@ impl Chat {
             let (text, stopped) = chat.background.note(text);
             let (prompt, images) = chat.config.prompt(text, attachments)?;
             chat.turn_serial += 1;
+            let serial = chat.turn_serial;
             chat.interrupting = false;
-            if chat
+            let dead_process = if chat
                 .process
                 .as_mut()
                 .is_some_and(|p| p.input.is_none() || !matches!(p.child.try_wait(), Ok(None)))
             {
-                chat.process.take();
-            }
-            (chat.emit)(ChatEvent::TurnStart);
+                chat.process.take()
+            } else {
+                None
+            };
+            chat.push_event(ChatEvent::TurnStart);
             let mut turn = if chat.config.agent == Agent::Claude { std::mem::take(&mut chat.rest).rest() } else { Turn::default() };
             turn.session_id = chat.session_id.clone();
             chat.turn = Some(turn);
@@ -1427,29 +1545,90 @@ impl Chat {
             if let Some(id) = turn_id {
                 chat.last_turn_id = chat.last_turn_id.max(id);
             }
-            if chat.process.is_none()
-                && let Err(e) = chat.spawn(shared, &images)
+            let need_mcp = if chat.process.is_none() { chat.mcp_request() } else { None };
+            #[cfg(test)]
             {
-                chat.fail(e.clone());
+                register_hook = chat.on_register_window.clone();
+            }
+            (prompt, images, serial, need_mcp, stopped, dead_process)
+        };
+        drop(dead_process);
+        Self::flush(shared);
+        let (mcp_config, mut lease) = match Self::register_mcp(need_mcp) {
+            Some((cfg, session)) => (Some(cfg), Some(session)),
+            None => (None, None),
+        };
+        #[cfg(test)]
+        if let Some(hook) = register_hook {
+            hook("send");
+        }
+        enum Prepared<F> {
+            Ready(Writer, u64, String, bool, F),
+            Stopped(Option<Process>),
+            Failed(String, Option<Process>),
+        }
+        let prepared = {
+            let mut chat = shared.lock().unwrap();
+            if chat.closed {
+                Prepared::Failed("Chat closed".to_string(), None)
+            } else if chat.turn.is_none() || chat.turn_serial != serial {
+                // Stop arrived while registering MCP; TurnEnd { interrupted: true } is already queued.
+                Prepared::Stopped(None)
+            } else if chat.interrupting {
+                Prepared::Stopped(chat.stop(true))
+            } else if chat.process.is_none()
+                && let Err(e) = chat.spawn_with_mcp(shared, &images, mcp_config, &mut lease)
+            {
+                let dead = chat.fail(e.clone());
+                Prepared::Failed(e, dead)
+            } else {
+                let Chat { process, config, session_id, .. } = &mut *chat;
+                let process = process.as_mut().unwrap();
+                process.images = images;
+                let close_after = config.agent == Agent::Codex && process.rpc.is_none();
+                match if let Some(rpc) = &mut process.rpc {
+                    rpc.begin(config, session_id.as_deref(), prompt, &process.images)
+                } else {
+                    Ok(prompt)
+                } {
+                    Ok(prompt) => {
+                        let input = if close_after { process.input.take() } else { process.input.clone() };
+                        if process.rpc.as_ref().is_some_and(rpc::Client::starting) {
+                            watchdog(shared, chat.turn_serial, false);
+                        }
+                        let told = chat.background.told();
+                        Prepared::Ready(
+                            input.unwrap(),
+                            chat.generation,
+                            prompt,
+                            close_after,
+                            move || told(&stopped),
+                        )
+                    }
+                    Err(e) => {
+                        let dead = chat.fail(e.clone());
+                        Prepared::Failed(e, dead)
+                    }
+                }
+            }
+        };
+        drop(lease);
+        let (input, generation, prompt, close_after, told) = match prepared {
+            Prepared::Ready(input, generation, prompt, close_after, told) => {
+                (input, generation, prompt, close_after, told)
+            }
+            Prepared::Stopped(dead) => {
+                drop(dead);
+                Self::flush(shared);
+                return Ok(());
+            }
+            Prepared::Failed(e, dead) => {
+                drop(dead);
+                Self::flush(shared);
                 return Err(e);
             }
-            let Chat { process, config, session_id, .. } = &mut *chat;
-            let process = process.as_mut().unwrap();
-            process.images = images;
-            let close_after = config.agent == Agent::Codex && process.rpc.is_none();
-            let prompt = if let Some(rpc) = &mut process.rpc {
-                match rpc.begin(config, session_id.as_deref(), prompt, &process.images) {
-                    Ok(line) => line,
-                    Err(e) => { chat.fail(e.clone()); return Err(e); }
-                }
-            } else { prompt };
-            let input = if close_after { process.input.take() } else { process.input.clone() };
-            if process.rpc.as_ref().is_some_and(rpc::Client::starting) {
-                watchdog(shared, chat.turn_serial, false);
-            }
-            let told = chat.background.told();
-            (input.unwrap(), chat.generation, prompt, close_after, move || told(&stopped))
         };
+        Self::flush(shared);
         write_line(shared, input, generation, prompt, close_after).map(|()| told())
     }
 
@@ -1459,7 +1638,7 @@ impl Chat {
 
     /// Asks the agent to end its turn, only if `wanted` says so while nothing can happen in the chat. False: it goes on.
     fn interrupt_when(shared: &Shared, wanted: impl FnOnce(&Chat) -> bool) -> Result<bool, String> {
-        let (input, generation, line) = {
+        let next = {
             let mut chat = shared.lock().unwrap();
             if chat.turn.is_none() || chat.interrupting || !wanted(&chat) { return Ok(false); }
             let session = chat.session_id.clone();
@@ -1478,16 +1657,23 @@ impl Chat {
                 };
                 Some((process.input.clone()?, line))
             });
-            let Some((input, line)) = message else {
-                chat.stop(true);
-                return Ok(true);
-            };
-            chat.interrupting = true;
-            watchdog(shared, serial, true);
-            lines.push(line);
-            (input, chat.generation, lines.join("\n"))
+            if let Some((input, line)) = message {
+                chat.interrupting = true;
+                watchdog(shared, serial, true);
+                lines.push(line);
+                Ok((input, chat.generation, lines.join("\n")))
+            } else {
+                Err(chat.stop(true))
+            }
         };
-        write_line(shared, input, generation, line, false).map(|()| true)
+        match next {
+            Ok((input, generation, line)) => write_line(shared, input, generation, line, false).map(|()| true),
+            Err(dead) => {
+                drop(dead);
+                Self::flush(shared);
+                Ok(true)
+            }
+        }
     }
 
     /// A message for the turn that runs now. Claude reads its input while it works and takes the
@@ -1600,11 +1786,18 @@ fn watch_mcp_process(shared: &Shared, generation: u64) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(100));
         let Some(shared) = weak.upgrade() else { return };
-        let mut chat = shared.lock().unwrap();
-        if !chat.current(generation) { return }
-        let process = chat.process.as_mut().unwrap();
-        if !matches!(process.child.try_wait(), Ok(None)) {
-            process.desk_mcp.take();
+        let exited = {
+            let mut chat = shared.lock().unwrap();
+            if !chat.current(generation) { return }
+            let process = chat.process.as_mut().unwrap();
+            if !matches!(process.child.try_wait(), Ok(None)) {
+                Some(process.desk_mcp.take())
+            } else {
+                None
+            }
+        };
+        if let Some(lease) = exited {
+            drop(lease);
             return;
         }
     });
@@ -1616,13 +1809,19 @@ fn watchdog(shared: &Shared, serial: u64, interrupt: bool) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(if interrupt { 2 } else { 30 }));
         let Some(shared) = weak.upgrade() else { return };
-        let mut chat = shared.lock().unwrap();
-        if chat.turn_serial != serial || chat.turn.is_none() { return; }
-        if interrupt && chat.interrupting {
-            chat.stop(true);
-        } else if chat.process.as_ref().and_then(|p| p.rpc.as_ref()).is_some_and(rpc::Client::starting) {
-            chat.fail("Agent handshake timed out".into());
-        }
+        let dead = {
+            let mut chat = shared.lock().unwrap();
+            if chat.turn_serial != serial || chat.turn.is_none() { return; }
+            if interrupt && chat.interrupting {
+                chat.stop(true)
+            } else if chat.process.as_ref().and_then(|p| p.rpc.as_ref()).is_some_and(rpc::Client::starting) {
+                chat.fail("Agent handshake timed out".into())
+            } else {
+                return;
+            }
+        };
+        drop(dead);
+        Chat::flush(&shared);
     });
 }
 
@@ -1639,48 +1838,133 @@ fn read_output(
         let line = lines.next();
         if line.is_none() { let _ = drained.recv_timeout(Duration::from_millis(200)); }
         let Some(shared) = weak.upgrade() else { return };
-        let mut chat = shared.lock().unwrap();
-        if !chat.current(generation) {
-            return;
-        }
-        match line {
-            Some(Ok(line)) => match chat.receive(&line) {
-                Ok(Some(reply)) => {
-                    let input = chat.process.as_ref().unwrap().input.clone().unwrap();
-                    drop(chat);
-                    if write_line(&shared, input, generation, reply, false).is_err() { return; }
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    if chat.interrupting { chat.stop(true); } else { chat.fail(redact(&e)); }
-                    return;
-                }
+        enum Step {
+            Continue,
+            Reply(Writer, String),
+            Done(Option<Process>),
+            Fallback {
+                text: String,
+                images: Vec<tempfile::NamedTempFile>,
+                old: Option<Process>,
+                req: Option<McpRequest>,
+                serial: u64,
+                #[cfg(test)]
+                hook: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,
             },
-            Some(Err(e)) => {
-                chat.fail(format!("read chat: {e}"));
+        }
+        let step = {
+            let mut chat = shared.lock().unwrap();
+            if !chat.current(generation) {
                 return;
             }
-            None => {
-                let detail = redact(errors.lock().unwrap().trim());
-                let process = chat.process.as_mut().unwrap();
-                if let Some(text) = process.rpc.as_mut().and_then(|rpc| rpc.fallback(&detail)) {
-                    let images = std::mem::take(&mut process.images);
-                    chat.process.take();
-                    chat.legacy_exec = true;
-                    if let Err(e) = chat.spawn(&shared, &images) {
-                        chat.fail(e);
-                        return;
+            match line {
+                Some(Ok(line)) => match chat.receive(&line) {
+                    Ok(Some(reply)) => {
+                        let input = chat.process.as_ref().unwrap().input.clone().unwrap();
+                        Step::Reply(input, reply)
                     }
-                    let process = chat.process.as_mut().unwrap();
-                    process.images = images;
-                    let input = process.input.take().unwrap();
-                    let generation = chat.generation;
-                    drop(chat);
-                    let _ = write_line(&shared, input, generation, text, true);
-                } else if chat.interrupting {
-                    chat.stop(true);
-                } else {
-                    chat.fail(format!("Agent exited before completing the turn. {detail}"));
+                    Ok(None) => Step::Continue,
+                    Err(e) => {
+                        let dead = if chat.interrupting { chat.stop(true) } else { chat.fail(redact(&e)) };
+                        Step::Done(dead)
+                    }
+                },
+                Some(Err(e)) => Step::Done(chat.fail(format!("read chat: {e}"))),
+                None => {
+                    let detail = redact(errors.lock().unwrap().trim());
+                    let fallback = if !chat.interrupting && chat.turn.is_some() {
+                        chat.process
+                            .as_mut()
+                            .unwrap()
+                            .rpc
+                            .as_mut()
+                            .and_then(|rpc| rpc.fallback(&detail))
+                    } else {
+                        None
+                    };
+                    if let Some(text) = fallback {
+                        let images = std::mem::take(&mut chat.process.as_mut().unwrap().images);
+                        let old = chat.process.take();
+                        chat.legacy_exec = true;
+                        let req = chat.mcp_request();
+                        let serial = chat.turn_serial;
+                        #[cfg(test)]
+                        let hook = chat.on_register_window.clone();
+                        Step::Fallback {
+                            text,
+                            images,
+                            old,
+                            req,
+                            serial,
+                            #[cfg(test)]
+                            hook,
+                        }
+                    } else if chat.interrupting {
+                        Step::Done(chat.stop(true))
+                    } else {
+                        Step::Done(chat.fail(format!("Agent exited before completing the turn. {detail}")))
+                    }
+                }
+            }
+        };
+        match step {
+            Step::Continue => Chat::flush(&shared),
+            Step::Reply(input, reply) => {
+                Chat::flush(&shared);
+                if write_line(&shared, input, generation, reply, false).is_err() { return; }
+            }
+            Step::Done(dead) => {
+                drop(dead);
+                Chat::flush(&shared);
+                return;
+            }
+            Step::Fallback {
+                text,
+                images,
+                old,
+                req,
+                serial,
+                #[cfg(test)]
+                hook,
+            } => {
+                drop(old);
+                let (mcp_config, mut lease) = match Chat::register_mcp(req) {
+                    Some((cfg, session)) => (Some(cfg), Some(session)),
+                    None => (None, None),
+                };
+                #[cfg(test)]
+                if let Some(hook) = hook {
+                    hook("fallback");
+                }
+                let launched = {
+                    let mut chat = shared.lock().unwrap();
+                    if chat.closed
+                        || chat.generation != generation
+                        || chat.process.is_some()
+                        || chat.turn.is_none()
+                        || chat.turn_serial != serial
+                        || chat.interrupting
+                    {
+                        Err(None)
+                    } else if let Err(e) = chat.spawn_with_mcp(&shared, &images, mcp_config, &mut lease) {
+                        Err(chat.fail(e))
+                    } else {
+                        let process = chat.process.as_mut().unwrap();
+                        process.images = images;
+                        let input = process.input.take().unwrap();
+                        Ok((input, chat.generation))
+                    }
+                };
+                drop(lease);
+                match launched {
+                    Ok((input, next_gen)) => {
+                        Chat::flush(&shared);
+                        let _ = write_line(&shared, input, next_gen, text, true);
+                    }
+                    Err(dead) => {
+                        drop(dead);
+                        Chat::flush(&shared);
+                    }
                 }
                 return;
             }
@@ -1699,10 +1983,16 @@ fn write_line(
     line.push('\n');
     let result = input.write(line.into_bytes(), close_after);
     if let Err(error) = result {
-        let mut chat = shared.lock().unwrap();
-        if chat.current(generation) {
-            chat.fail(error.clone());
-        }
+        let dead = {
+            let mut chat = shared.lock().unwrap();
+            if chat.current(generation) {
+                chat.fail(error.clone())
+            } else {
+                None
+            }
+        };
+        drop(dead);
+        Chat::flush(shared);
         return Err(error);
     }
     Ok(())
@@ -1776,8 +2066,10 @@ impl Chats {
                 key,
                 config,
                 desk_mcp,
-                emit: Box::new(emit),
+                emit: Arc::new(Mutex::new(Box::new(emit))),
                 named: None,
+                outbox: VecDeque::new(),
+                emitting: false,
                 process: None,
                 generation: 0,
                 turn: None,
@@ -1797,6 +2089,8 @@ impl Chats {
                 background,
                 consents: Consents::default(),
                 _isolated_dir: isolated_dir,
+                #[cfg(test)]
+                on_register_window: None,
             })),
         );
         Ok(())
@@ -1811,11 +2105,27 @@ impl Chats {
     /// Starts the agent of a Claude chat before its first message, which then does not wait for the program.
     pub(crate) fn warm(&self, id: &str) -> Result<(), String> {
         let shared = self.get(id)?;
-        let mut chat = shared.lock().unwrap();
-        if chat.closed || chat.process.is_some() || chat.turn.is_some() || chat.config.agent != Agent::Claude {
-            return Ok(());
-        }
-        chat.spawn(&shared, &[])
+        let req = {
+            let chat = shared.lock().unwrap();
+            if chat.closed || chat.process.is_some() || chat.turn.is_some() || chat.config.agent != Agent::Claude {
+                return Ok(());
+            }
+            chat.mcp_request()
+        };
+        let (mcp_config, mut lease) = match Chat::register_mcp(req) {
+            Some((cfg, session)) => (Some(cfg), Some(session)),
+            None => (None, None),
+        };
+        let res = {
+            let mut chat = shared.lock().unwrap();
+            if chat.closed || chat.process.is_some() || chat.turn.is_some() || chat.config.agent != Agent::Claude {
+                Ok(())
+            } else {
+                chat.spawn_with_mcp(&shared, &[], mcp_config, &mut lease)
+            }
+        };
+        drop(lease);
+        res
     }
 
     /// The running agent processes. A chat that is busy right now is left out rather than waited for.
@@ -1850,7 +2160,7 @@ impl Chats {
 
     /// `named` hears the id of the conversation as soon as the agent tells it.
     fn on_session(&self, id: &str, named: impl Fn(&str) + Send + 'static) -> Result<(), String> {
-        self.get(id)?.lock().unwrap().named = Some(Box::new(named));
+        self.get(id)?.lock().unwrap().named = Some(Arc::new(Mutex::new(Box::new(named))));
         Ok(())
     }
 
@@ -1877,17 +2187,18 @@ impl Chats {
         for shared in chats {
             let (input, generation, lines) = {
                 let mut chat = shared.lock().unwrap();
-                let Chat { key, config, turn: Some(turn), emit, process: Some(process), interrupting: false, .. } = &mut *chat else { continue };
+                let Chat { key, config, turn: Some(turn), outbox, process: Some(process), interrupting: false, .. } = &mut *chat else { continue };
                 let Some(input) = process.input.clone() else { continue };
                 let mut lines = Vec::new();
                 let refused = process.rpc.as_mut().map_or_else(|| turn.refuse_braked(), |rpc| rpc.refuse_braked());
                 for (id, line, undone) in refused {
                     left_undone(key, turn, config, undone);
-                    emit(ChatEvent::PermissionCancelled { id });
+                    outbox.push_back(Outgoing::Event(ChatEvent::PermissionCancelled { id }));
                     lines.push(line);
                 }
                 (input, chat.generation, lines)
             };
+            Chat::flush(&shared);
             if !lines.is_empty() {
                 let _ = write_line(&shared, input, generation, lines.join("\n"), false);
             }
@@ -1909,7 +2220,7 @@ impl Chats {
     /// Asks the agent to end the turn `turn_id`, if `safe` still holds. The process and the conversation stay. The events
     /// of the chat come under the same lock, so nothing they tell can change in between.
     pub(crate) fn interrupt_turn_if(&self, id: &str, turn_id: u64, safe: impl FnOnce() -> bool) -> Result<bool, String> {
-        Chat::interrupt_when(&self.get(id)?, |chat| chat.turn_id == Some(turn_id) && safe())
+        Chat::interrupt_when(&self.get(id)?, |chat| chat.turn_id == Some(turn_id) && !chat.outbox_has_tool_or_end() && safe())
     }
 
     /// Compare-and-interrupt under the chat lock: stops the turn only if
@@ -1918,39 +2229,48 @@ impl Chats {
     /// expired so a delayed `send_text_for_turn` with that id is rejected.
     pub(crate) fn interrupt_turn(&self, id: &str, turn_id: u64) -> Result<bool, String> {
         let shared = self.get(id)?;
-        let mut chat = shared.lock().unwrap();
-        Ok(chat.interrupt_turn(turn_id))
+        let (stopped, dead) = shared.lock().unwrap().interrupt_turn(turn_id);
+        drop(dead);
+        Chat::flush(&shared);
+        Ok(stopped)
     }
 
     #[cfg(test)]
     pub(crate) fn start_fake_turn(&self, id: &str, turn_id: u64) -> Result<(), String> {
         let shared = self.get(id)?;
-        let mut chat = shared.lock().unwrap();
-        if chat.turn.is_some() {
-            return Err("A turn is already running".into());
+        {
+            let mut chat = shared.lock().unwrap();
+            if chat.turn.is_some() {
+                return Err("A turn is already running".into());
+            }
+            if turn_id <= chat.cancelled_turn {
+                return Err("Turn expired before sending".into());
+            }
+            chat.push_event(ChatEvent::TurnStart);
+            chat.turn = Some(Turn::new(chat.session_id.clone()));
+            chat.turn_id = Some(turn_id);
+            chat.last_turn_id = chat.last_turn_id.max(turn_id);
         }
-        if turn_id <= chat.cancelled_turn {
-            return Err("Turn expired before sending".into());
-        }
-        (chat.emit)(ChatEvent::TurnStart);
-        chat.turn = Some(Turn::new(chat.session_id.clone()));
-        chat.turn_id = Some(turn_id);
-        chat.last_turn_id = chat.last_turn_id.max(turn_id);
+        Chat::flush(&shared);
         Ok(())
     }
 
     #[cfg(test)]
     pub(crate) fn finish_fake_turn(&self, id: &str, interrupted: bool) {
         if let Ok(shared) = self.get(id) {
-            let mut chat = shared.lock().unwrap();
-            if let Some(turn) = chat.turn.take() {
-                chat.turn_id = None;
-                chat.session_id = turn.session_id;
-                (chat.emit)(ChatEvent::TurnEnd {
-                    session_id: chat.session_id.clone(),
-                    interrupted,
-                });
+            {
+                let mut chat = shared.lock().unwrap();
+                if let Some(turn) = chat.turn.take() {
+                    chat.turn_id = None;
+                    chat.session_id = turn.session_id;
+                    let session_id = chat.session_id.clone();
+                    chat.push_event(ChatEvent::TurnEnd {
+                        session_id,
+                        interrupted,
+                    });
+                }
             }
+            Chat::flush(&shared);
         }
     }
 
@@ -1984,6 +2304,11 @@ impl Chats {
     /// Session id the agent reported for the chat (None: not yet).
     pub(crate) fn session_id(&self, id: &str) -> Option<String> {
         self.get(id).ok()?.lock().unwrap().session_id.clone()
+    }
+
+    /// Non-blocking session id lookup for callers holding another lock (`App.open_lock`).
+    pub(crate) fn try_session_id(&self, id: &str) -> Option<String> {
+        self.get(id).ok()?.try_lock().ok()?.session_id.clone()
     }
 
     pub(crate) fn owns_session(&self, id: &str) -> bool {
@@ -2048,11 +2373,16 @@ impl Chats {
         // lock must never be held while waiting for a chat's.
         let removed = self.0.lock().unwrap().remove(id);
         if let Some(shared) = removed {
-            let mut chat = shared.lock().unwrap();
-            chat.closed = true;
-            if let Some(computer) = &chat.config.computer { computer.revoke(); }
-            chat.stop(true);
-            return chat.session_id.clone();
+            let (dead, session_id) = {
+                let mut chat = shared.lock().unwrap();
+                chat.closed = true;
+                if let Some(computer) = &chat.config.computer { computer.revoke(); }
+                let dead = chat.stop(true);
+                (dead, chat.session_id.clone())
+            };
+            drop(dead);
+            Chat::flush(&shared);
+            return session_id;
         }
         None
     }
@@ -2060,10 +2390,14 @@ impl Chats {
     pub fn shutdown(&self) {
         let all: Vec<Shared> = self.0.lock().unwrap().drain().map(|(_, c)| c).collect();
         for shared in all {
-            let mut chat = shared.lock().unwrap();
-            chat.closed = true;
-            if let Some(computer) = &chat.config.computer { computer.revoke(); }
-            chat.stop(true);
+            let dead = {
+                let mut chat = shared.lock().unwrap();
+                chat.closed = true;
+                if let Some(computer) = &chat.config.computer { computer.revoke(); }
+                chat.stop(true)
+            };
+            drop(dead);
+            Chat::flush(&shared);
         }
     }
 }
@@ -2231,30 +2565,32 @@ pub fn chat_start(
         acp,
     };
     let app = handle.state::<crate::App>();
-    let owners = app.owners();
-    unlocked(&handle.state::<crate::lock::Lock>())?;
-    // The tile was closed while its chat was about to start: the agent would work on with nothing on the screen.
-    if let Some(slug) = chat_id.strip_prefix(TILE_CHAT)
-        && !owners.seen.contains_key(slug) && !owners.chats.contains_key(slug) && !app.sessions.has(slug)
-    {
-        return Err(tr!("Ta sesja jest już zamknięta.", "This session is already closed.").into());
-    }
     let mut account = account.filter(|a| !a.is_empty());
-    let resume = if let Some(slug) = chat_id.strip_prefix("tile:") {
-        if app.sessions.has(slug) {
-            return Err("Terminal still running".into());
+    let resume = {
+        let owners = app.owners();
+        unlocked(&handle.state::<crate::lock::Lock>())?;
+        // The tile was closed while its chat was about to start: the agent would work on with nothing on the screen.
+        if let Some(slug) = chat_id.strip_prefix(TILE_CHAT)
+            && !owners.seen.contains_key(slug) && !owners.chats.contains_key(slug) && !app.sessions.has(slug)
+        {
+            return Err(tr!("Ta sesja jest już zamknięta.", "This session is already closed.").into());
         }
-        if let Some(tile) = owners.chats.get(slug) {
-            tile.bind(&mut config, &crate::env::support_dir(), &home)?;
-            account = Some(tile.info.account.clone()).filter(|a| !a.is_empty());
-            tile.session_id.clone()
+        if let Some(slug) = chat_id.strip_prefix("tile:") {
+            if app.sessions.has(slug) {
+                return Err("Terminal still running".into());
+            }
+            if let Some(tile) = owners.chats.get(slug) {
+                tile.bind(&mut config, &crate::env::support_dir(), &home)?;
+                account = Some(tile.info.account.clone()).filter(|a| !a.is_empty());
+                tile.session_id.clone()
+            } else {
+                // Stale persisted `tile:<slug>` thread after restart (no live terminal tile):
+                // continue seamlessly as a regular chat instead of failing with "Tile is not in chat view".
+                resume
+            }
         } else {
-            // Stale persisted `tile:<slug>` thread after restart (no live terminal tile):
-            // continue seamlessly as a regular chat instead of failing with "Tile is not in chat view".
             resume
         }
-    } else {
-        resume
     };
     if let Some(id) = &resume {
         let chats = handle.state::<Chats>();
@@ -2402,22 +2738,30 @@ pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: Stat
     Ok(true)
 }
 
-#[tauri::command(async)]
-pub fn chat_close(handle: AppHandle, chats: State<Chats>, chat_id: String) {
+fn close_chat<R: tauri::Runtime>(handle: &AppHandle<R>, chats: &Chats, chat_id: &str) {
     // Pause first: the closing turn's end must not start another round.
-    crate::persistent_tools::chat_closed(&handle, &chat_id);
-    crate::front::on_session_closed(&handle, &chat_id);
-    let app = handle.state::<crate::App>();
-    let mut owners = app.owners();
+    crate::persistent_tools::chat_closed(handle, chat_id);
+    crate::front::on_session_closed(handle, chat_id);
+    // Close the chat before touching `App.open_lock` so Process::drop / TurnEnd
+    // never re-enter `open_lock` while the caller holds it.
     if let Some(slug) = chat_id.strip_prefix("tile:") {
-        owners.close_chat(slug, &chats);
+        if let Some(id) = chats.close_and_resume(chat_id)
+            && let Some(tile) = handle.state::<crate::App>().owners().chats.get_mut(slug)
+        {
+            tile.session_id = Some(id);
+        }
     } else {
-        chats.close(&chat_id);
+        chats.close(chat_id);
         let support = crate::env::support_dir();
-        if crate::temp_chat::is_temp(&support, &chat_id) {
-            let _ = crate::temp_chat::close(&support, &crate::env::home(), &chat_id);
+        if crate::temp_chat::is_temp(&support, chat_id) {
+            let _ = crate::temp_chat::close(&support, &crate::env::home(), chat_id);
         }
     }
+}
+
+#[tauri::command(async)]
+pub fn chat_close(handle: AppHandle, chats: State<Chats>, chat_id: String) {
+    close_chat(&handle, &chats, &chat_id);
 }
 
 #[cfg(test)]
@@ -3291,7 +3635,7 @@ mod tests {
         Chat::send(&claude, "interrupt".into(), vec![]).unwrap();
         assert_eq!(next(&a), TurnStart);
         assert!(matches!(next(&a), PermissionRequest { .. }));
-        claude.lock().unwrap().stop(true);
+        Chat::stop_and_flush(&claude, true);
         assert_eq!(
             next(&a),
             TurnEnd {
@@ -3529,6 +3873,418 @@ mod tests {
             }
         );
         chats.close("y");
+    }
+
+    #[test]
+    fn stop_after_answer_now_does_not_deadlock() {
+        use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
+        if let Ok(kind) = std::env::var("DESK_TEST_CHAT_PIPE") {
+            return fixture(&kind);
+        }
+
+        struct NoopFrontHost;
+        impl crate::front::engine::Host for NoopFrontHost {
+            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> { Ok(()) }
+            fn release_slot(&self, _: &str) {}
+            fn emit(&self, _: crate::front::FrontEventBatch) {}
+            fn dispatch_to_session(&self, _: &Path, _: crate::front::engine::DispatchTarget<'_>, _: &str) -> Result<(String, bool), String> { Ok((String::new(), false)) }
+            fn ai_limit_exhausted(&self, _: &str) -> bool { false }
+        }
+        struct NoopProofHost;
+        impl crate::proof::Host for NoopProofHost {
+            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> { Ok(()) }
+            fn release_slot(&self, _: &str) {}
+            fn changed(&self, _: &str) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("sklep-test");
+        fs::create_dir_all(&project).unwrap();
+
+        let app_state = crate::App {
+            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            hooks: crate::hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir: dir.path().join("state"),
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: std::sync::atomic::AtomicBool::new(false),
+            win_place: std::sync::atomic::AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        app_state.owners().open(
+            crate::tmux::SessionInfo {
+                slug: "sklep".into(),
+                path: project.to_string_lossy().into_owned(),
+                agent: "claude".into(),
+                instance: 0,
+                account: String::new(),
+            },
+            crate::tiles::View::Chat,
+            None,
+            || Ok(()),
+        ).unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .manage(Chats::default())
+            .manage(crate::lock::Lock::default())
+            .manage(crate::front::AppFront(Arc::new(crate::front::engine::FrontEngine::new(
+                dir.path().to_path_buf(),
+                Arc::new(NoopFrontHost),
+            ))))
+            .manage(crate::proof::AppProof(Arc::new(crate::proof::ProofEngine::new(
+                dir.path().to_path_buf(),
+                Arc::new(NoopProofHost),
+            ))))
+            .build(crate::context())
+            .unwrap();
+
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+        let (tx, rx) = mpsc::channel::<(String, String)>();
+        let side_close_handle = app.handle().clone();
+        window.listen("chat://event", move |event| {
+            let payload: Value = serde_json::from_str(event.payload()).unwrap();
+            let cid = payload["chatId"].as_str().unwrap_or_default().to_string();
+            let kind = payload["type"].as_str().unwrap_or_default().to_string();
+            // Mimic messageQueue.ts finishSide(): close the side chat as soon as its turn ends.
+            if cid == "side-now-1" && kind == "turn_end" {
+                let h = side_close_handle.clone();
+                std::thread::spawn(move || close_chat(&h, &h.state::<Chats>(), "side-now-1"));
+            }
+            let _ = tx.send((cid, kind));
+        });
+
+        let mut main_cfg = config(Agent::Claude, Permission::Ask);
+        main_cfg.cwd = project.clone();
+        let mut side_cfg = config(Agent::Claude, Permission::Read);
+        side_cfg.cwd = project.clone();
+        open_chat(app.handle(), "tile:sklep".into(), main_cfg, None, None, None, None).unwrap();
+        open_chat(app.handle(), "side-now-1".into(), side_cfg, None, None, None, None).unwrap();
+
+        // Launch fake Claude processes for both main chat and "Odpowiedz teraz" side chat.
+        let main_shared = app.state::<Chats>().get("tile:sklep").unwrap();
+        let side_shared = app.state::<Chats>().get("side-now-1").unwrap();
+        launch_fixture(&main_shared, "claude");
+        launch_fixture(&side_shared, "claude");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let stop_poller = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let poller_handle = app.handle().clone();
+        let poller_flag = stop_poller.clone();
+        // Mimic artifact-folders / Quit desk polling App::tiles(&chats) concurrently.
+        let poller = std::thread::spawn(move || {
+            while !poller_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = poller_handle.state::<crate::App>().tiles(&poller_handle.state::<Chats>());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+
+        let work_handle = app.handle().clone();
+        let worker = std::thread::spawn(move || {
+            let chats = work_handle.state::<Chats>();
+            // 1. Main agent starts working (stays busy waiting for permission).
+            chats.send_text("tile:sklep", "start work".into()).unwrap();
+            // 2. "Odpowiedz teraz": start side turn, then close it (like endSide / finishSide) while main works.
+            chats.send_text("side-now-1", "quick question".into()).unwrap();
+            // Wait until both turns have started and are active.
+            let (mut main_req, mut side_req) = (false, false);
+            while !main_req || !side_req {
+                let (cid, kind) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+                if cid == "tile:sklep" && kind == "permission_request" { main_req = true; }
+                if cid == "side-now-1" && kind == "permission_request" { side_req = true; }
+            }
+            // Close the active side chat ("Odpowiedz teraz" interrupted/finished) and Stop the main chat.
+            close_chat(&work_handle, &chats, "side-now-1");
+            chats.interrupt("tile:sklep").unwrap();
+            loop {
+                let (cid, kind) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+                if cid == "tile:sklep" && kind == "turn_end" {
+                    break;
+                }
+            }
+            // Verify App::tiles (Quit desk / artifact-folders) and another chat are responsive.
+            let _ = work_handle.state::<crate::App>().tiles(&chats);
+            close_chat(&work_handle, &chats, "tile:sklep");
+            let _ = done_tx.send(());
+        });
+
+        let finished = done_rx.recv_timeout(Duration::from_secs(5));
+        stop_poller.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            finished.is_ok(),
+            "M-24 deadlock: Stop after 'Odpowiedz teraz' hung Desk core locks"
+        );
+        worker.join().unwrap();
+        poller.join().unwrap();
+    }
+
+    #[test]
+    fn flush_preserves_fifo_order_across_threads_and_recovers_after_panic() {
+        let chats = Chats::default();
+        let delivered = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = delivered.clone();
+        chats
+            .start(
+                "flush-order".into(),
+                config(Agent::Claude, Permission::Read),
+                None,
+                move |event| {
+                    if let ChatEvent::TextDelta { text } = event {
+                        sink.lock().unwrap().push(text);
+                    }
+                },
+            )
+            .unwrap();
+        let shared = chats.get("flush-order").unwrap();
+
+        // Multi-threaded FIFO ordering: sequence numbers are assigned under Mutex<Chat>
+        // at push time, so delivered events must match 0..total in exact FIFO order.
+        let threads = 4usize;
+        let per_thread = 500usize;
+        let total = threads * per_thread;
+        let next_seq = Arc::new(Mutex::new(0usize));
+        let barrier = Arc::new(std::sync::Barrier::new(threads));
+        let mut handles = Vec::new();
+        for _ in 0..threads {
+            let shared = shared.clone();
+            let next_seq = next_seq.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for _ in 0..per_thread {
+                    {
+                        let mut chat = shared.lock().unwrap();
+                        let mut seq = next_seq.lock().unwrap();
+                        let id = *seq;
+                        *seq += 1;
+                        chat.push_event(ChatEvent::TextDelta { text: id.to_string() });
+                    }
+                    Chat::flush(&shared);
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        Chat::flush(&shared);
+        let got: Vec<usize> = delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.parse::<usize>().unwrap())
+            .collect();
+        assert_eq!(got, (0..total).collect::<Vec<_>>());
+
+        // Panic recovery: Reset::drop must still clear `emitting` if a callback panics,
+        // allowing subsequent events to flush cleanly.
+        delivered.lock().unwrap().clear();
+        {
+            let mut chat = shared.lock().unwrap();
+            chat.named = Some(Arc::new(Mutex::new(Box::new(|_| {
+                panic!("simulated callback panic");
+            }))));
+            chat.outbox.push_back(Outgoing::Named("boom".into()));
+            chat.push_event(ChatEvent::TextDelta { text: "after-panic".into() });
+        }
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Chat::flush(&shared);
+        }));
+        assert!(panicked.is_err(), "expected simulated callback panic");
+        assert!(
+            !shared.lock().unwrap().emitting,
+            "Reset::drop must clear emitting on panic"
+        );
+        Chat::flush(&shared);
+        assert_eq!(*delivered.lock().unwrap(), vec!["after-panic".to_string()]);
+        chats.close("flush-order");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fallback_does_not_spawn_after_stop_in_mcp_window() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_ran = dir.path().join("fallback_ran");
+        let program = dir.path().join("fake-codex");
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"app-server\" ]; then\n\
+               echo \"error: unknown subcommand 'app-server'\" >&2\n\
+               exit 1\n\
+             fi\n\
+             printf '%s\\n' \"$@\" > \"{}\"\n\
+             exit 0\n",
+            fallback_ran.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Case 1: Stop arrives in Step::Fallback's MCP window (`turn` becomes None, `generation` unchanged).
+        // Case 2: Stop arrives AND a newer turn is already active (`turn.is_some()` again, only `turn_serial` differs).
+        for (id, start_new_turn_after_stop) in [("fb-stop", false), ("fb-new-turn", true)] {
+            let _ = std::fs::remove_file(&fallback_ran);
+            let chats = Arc::new(Chats::default());
+            let (tx, rx) = mpsc::channel();
+            let mut cfg = config(Agent::Codex, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats
+                .start(id.into(), cfg, None, move |event| {
+                    let _ = tx.send(event);
+                })
+                .unwrap();
+
+            let shared = chats.get(id).unwrap();
+            let hook_chats = chats.clone();
+            let hook_shared = shared.clone();
+            let hook_id = id.to_string();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage != "fallback" {
+                    return;
+                }
+                hook_chats.interrupt(&hook_id).unwrap();
+                let mut chat = hook_shared.lock().unwrap();
+                if start_new_turn_after_stop {
+                    chat.turn_serial += 1;
+                    chat.turn = Some(Turn::default());
+                }
+                // Queued without flushing: Step::Fallback's trailing Chat::flush delivers it
+                // right after Lock 2 finishes, synchronizing the test without sleeping.
+                chat.push_event(ChatEvent::TextDelta {
+                    text: "__fallback_done__".into(),
+                });
+            }));
+
+            chats.send_text(id, "run codex".into()).unwrap();
+
+            let mut saw_turn_start = false;
+            let mut saw_interrupted_end = false;
+            let mut saw_error = false;
+            loop {
+                let event = rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("timed out waiting for Step::Fallback to finish");
+                match event {
+                    ChatEvent::TurnStart => saw_turn_start = true,
+                    ChatEvent::TurnEnd { interrupted: true, .. } => saw_interrupted_end = true,
+                    ChatEvent::Error { .. } => saw_error = true,
+                    ChatEvent::TextDelta { text } if text == "__fallback_done__" => break,
+                    _ => {}
+                }
+            }
+
+            assert!(saw_turn_start, "{id}: missing TurnStart");
+            assert!(saw_interrupted_end, "{id}: missing interrupted TurnEnd");
+            assert!(!saw_error, "{id}: unexpected Error event");
+            assert!(
+                !fallback_ran.exists(),
+                "{id}: Step::Fallback spawned legacy exec even though turn was stopped"
+            );
+            {
+                let chat = shared.lock().unwrap();
+                assert!(chat.process.is_none(), "{id}: fallback process must not be spawned");
+                if !start_new_turn_after_stop {
+                    assert!(chat.turn.is_none(), "{id}: turn must remain None after Stop");
+                }
+            }
+            chats.close(id);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn send_stopped_during_mcp_registration_returns_ok_while_close_returns_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let agent_ran = dir.path().join("agent_ran");
+        let program = dir.path().join("fake-claude");
+        let script = format!(
+            "#!/bin/sh\n\
+             touch \"{}\"\n\
+             exit 0\n",
+            agent_ran.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        // Case A: Stop arrives during Chat::send's MCP registration window.
+        // Must return Ok(()), emit TurnEnd { interrupted: true } with no Error, and never spawn.
+        {
+            let chats = Arc::new(Chats::default());
+            let (tx, rx) = mpsc::channel();
+            let mut cfg = config(Agent::Claude, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats
+                .start("send-stop".into(), cfg, None, move |event| {
+                    let _ = tx.send(event);
+                })
+                .unwrap();
+
+            let shared = chats.get("send-stop").unwrap();
+            let hook_chats = chats.clone();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage == "send" {
+                    hook_chats.interrupt("send-stop").unwrap();
+                }
+            }));
+
+            let res = chats.send_text("send-stop", "hello".into());
+            assert_eq!(
+                res,
+                Ok(()),
+                "Stop during MCP registration must not fail send with 'Chat closed'"
+            );
+            assert_eq!(next(&rx), TurnStart);
+            assert_eq!(
+                next(&rx),
+                TurnEnd {
+                    session_id: None,
+                    interrupted: true,
+                }
+            );
+            assert!(
+                rx.try_recv().is_err(),
+                "no Error or extra events expected after Stop during MCP registration"
+            );
+            assert!(!agent_ran.exists(), "agent must not spawn after Stop");
+            {
+                let chat = shared.lock().unwrap();
+                assert!(chat.process.is_none());
+                assert!(chat.turn.is_none());
+            }
+            chats.close("send-stop");
+        }
+
+        // Case B: Chat is actually closed during MCP registration window.
+        // Must still return Err("Chat closed") and never spawn.
+        {
+            let chats = Arc::new(Chats::default());
+            let mut cfg = config(Agent::Claude, Permission::Read);
+            cfg.program = program.clone();
+            cfg.cwd = dir.path().to_path_buf();
+            chats.start("send-close".into(), cfg, None, |_| {}).unwrap();
+
+            let shared = chats.get("send-close").unwrap();
+            let hook_chats = chats.clone();
+            shared.lock().unwrap().on_register_window = Some(Arc::new(move |stage| {
+                if stage == "send" {
+                    hook_chats.close("send-close");
+                }
+            }));
+
+            let res = chats.send_text("send-close", "hello".into());
+            assert_eq!(res, Err("Chat closed".into()));
+            assert!(!agent_ran.exists(), "agent must not spawn after close");
+        }
     }
 }
 

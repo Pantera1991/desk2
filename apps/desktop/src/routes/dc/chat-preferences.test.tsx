@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
+import { TileViewChoices } from "@/lib/chatUi";
 import { Component as Options } from "./options.logic";
 import { Component as Sessions } from "./sessions.logic";
 import template from "./options.tpl.html?raw";
@@ -164,5 +165,31 @@ describe("new and restored session view", () => {
     const remounted = new Sessions({ ...c.props, tileViews: c.tileViews });
     remounted.sync();
     expect(remounted.state.sessions[0].view).toBe("term");
+  });
+
+  it("keeps a CLI chat in term view across restart while startup restore is still running (M-28)", () => {
+    vi.stubGlobal("window", { location: { hash: "" } });
+    const map = new Map<string, string>();
+    const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v) };
+    const before = new TileViewChoices(storage);
+    before.choose("sklep-claude-0", "term");
+
+    // On restart without tmux, sessions starts empty while startupRestoring is true.
+    const after = new TileViewChoices(storage);
+    const c = new Sessions({
+      model: { projects: [], sessions: [] },
+      layout: {},
+      tileViews: after,
+      startupRestoring: true,
+    });
+    c.sync();
+    // Once startup restore finishes and the restored CLI session arrives, it stays in term view.
+    c.props = {
+      ...c.props,
+      startupRestoring: false,
+      model: { projects: [], sessions: [{ id: "sklep-claude-0", slug: "sklep-claude-0", agent: "claude" }] },
+    };
+    c.sync();
+    expect(c.state.sessions[0].view).toBe("term");
   });
 });

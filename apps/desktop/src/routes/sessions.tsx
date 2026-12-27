@@ -91,7 +91,7 @@ export function SessionsView() {
     accounts, agents, accountSwitchSlug, setAccountSwitchSlug, accountAsk,
     openProjectSession, restoreSessionTiles, killSession, updateLayout,
     paletteOpen, setPaletteOpen, runOpen, setRunOpen,
-    newProjectOpen, setNewProjectOpen, setNewProjectName, setWorkflowFocus, locked,
+    newProjectOpen, setNewProjectOpen, setNewProjectName, setWorkflowFocus, locked, startupRestoring,
     sessionPreviewRequested, setSessionPreviewRequested,
   } = useDesk();
   const tauri = isTauriRuntime();
@@ -768,6 +768,7 @@ export function SessionsView() {
         logic={Component}
         props={{
           model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
+          startupRestoring,
           browserOpen,
           worktreesOnDisk: (project: string) => newWorktreesOnDisk(project, disk),
           keys: layout.keys,

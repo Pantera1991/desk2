@@ -107,7 +107,13 @@ export function openChat(chat: string, showSession: (slug: string) => void, runI
     if (!([SCREEN_ROUTE.sesje, SCREEN_ROUTE.rozmowa] as string[]).includes(window.location.hash.slice(1).split("?")[0])) go("sesje");
     openArtifact(id);
   } else if (kind === "flow") go("workflow", flowSearch(id));
-  // An update, a disk and Guardian are about many sessions: the list of them.
-  else if (kind === "update" || kind === "disk" || kind === "guardian") go("sesje");
+  // An update, a restart, a disk and Guardian are about sessions; a single conversation target opens directly.
+  else if (kind === "restart") {
+    if (id && !/^\d+$/.test(id)) openChat(id, showSession, runId);
+    else go("sesje");
+  } else if (kind === "update") {
+    if (id && !/^\d+(?:\.\d+)*$/.test(id)) openChat(id, showSession, runId);
+    else go("sesje");
+  } else if (kind === "disk" || kind === "guardian") go("sesje");
   else if (kind === "evening") go("start");
 }

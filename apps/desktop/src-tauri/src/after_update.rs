@@ -269,14 +269,27 @@ pub fn update_resume_claim(lock: State<lock::Lock>, state: State<AfterUpdate>, c
 
 /// All of them had their turn. `text`: what went on, what did not and why, for the list of notices.
 #[tauri::command(async)]
-pub fn update_resume_done(app: AppHandle, state: State<AfterUpdate>, version: String, text: String, reason: Option<String>) {
+pub fn update_resume_done(
+    app: AppHandle,
+    state: State<AfterUpdate>,
+    version: String,
+    text: String,
+    reason: Option<String>,
+    chat: Option<String>,
+) {
     state.store.done(std::process::id());
     if text.trim().is_empty() {
         return;
     }
     let at = remote::now();
     let is_restart = reason.as_deref() == Some("restart");
-    let group = if is_restart { format!("restart:{at}") } else { format!("update:{version}") };
+    let target = chat.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let group = match (is_restart, target) {
+        (true, Some(chat)) => format!("restart:{chat}"),
+        (true, None) => format!("restart:{at}"),
+        (false, Some(chat)) => format!("update:{chat}"),
+        (false, None) => format!("update:{version}"),
+    };
     let mut entry = Entry::new(format!("{group}:{at}"), group, What::Finished, at);
     entry.name = if is_restart {
         tr!("Po restarcie Deska", "After Desk restarted").into()

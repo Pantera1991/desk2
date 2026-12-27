@@ -125,6 +125,9 @@ pub struct Run {
     /// Finishing waits for the owner's confirmation (no independent review is possible).
     #[serde(skip)]
     pub awaiting_confirm: bool,
+    /// Summary submitted to `persistent_finish` while waiting for the owner's confirmation.
+    #[serde(skip)]
+    pub pending_finish_summary: Option<String>,
     #[serde(skip)]
     pub inflight: bool,
     #[serde(skip)]
@@ -156,6 +159,7 @@ impl Default for Run {
             consecutive_errors: 0,
             reason: None,
             awaiting_confirm: false,
+            pending_finish_summary: None,
             inflight: false,
             activity: None,
         }
@@ -188,6 +192,7 @@ impl Run {
         }
         run.inflight = false;
         run.awaiting_confirm = false;
+        run.pending_finish_summary = None;
         run.activity = None;
         run
     }
@@ -546,6 +551,7 @@ impl Persistent {
         next.reason = None;
         next.verification_review = None;
         next.awaiting_confirm = false;
+        next.pending_finish_summary = None;
         if next.rounds >= next.max_rounds {
             return Err("Limit rund wyczerpany: zwiększ liczbę rund.".into());
         }
@@ -569,6 +575,7 @@ impl Persistent {
         slot.run.reason = Some(reason.into());
         slot.run.verification_review = None;
         slot.run.awaiting_confirm = false;
+        slot.run.pending_finish_summary = None;
         slot.cancel.store(true, Ordering::SeqCst);
         slot.run.activity = None;
         let slot = &*slot;
@@ -585,6 +592,7 @@ impl Persistent {
         slot.run.reason = Some(reason.into());
         slot.run.verification_review = None;
         slot.run.awaiting_confirm = false;
+        slot.run.pending_finish_summary = None;
         slot.run.activity = None;
         slot.cancel.store(true, Ordering::SeqCst);
         self.save(chat_id, slot);
@@ -627,7 +635,7 @@ impl Persistent {
         let mut g = self.lock();
         let now = self.now();
         let slot = self.slot(&mut g, chat_id);
-        if slot.run.status != Status::Active || slot.run.verification_review.is_some() { return None }
+        if slot.run.status != Status::Active || slot.run.awaiting_confirm || slot.run.verification_review.is_some() { return None }
         let round = slot.run.rounds + 1;
         if let Some(reason) = slot.run.next_round_decision(round, now) {
             if reason != "inflight" {
@@ -688,7 +696,7 @@ impl Persistent {
             } else {
                 slot.run.consecutive_errors = 0;
             }
-            if slot.run.activity.is_some() {
+            if slot.run.activity.is_some() || slot.run.awaiting_confirm || slot.run.verification_review.is_some() {
                 return Next::Nothing;
             }
         }
@@ -726,10 +734,14 @@ impl Persistent {
                     ("Not accepted: an independent review is not possible here (no other agent is installed or no helper attempts are left). The owner has been asked to confirm the finish; end your turn and call persistent_finish again once they did.", "needsHumanConfirmation")
                 };
                 slot.run.awaiting_confirm = !review_possible;
+                if !review_possible {
+                    slot.run.pending_finish_summary = Some(summary.trim().to_string());
+                }
                 self.save(chat_id, slot);
                 return Ok(json!({"accepted": false, key: true, "why": why, "run": slot.run.view(now)}));
             }
             slot.run.awaiting_confirm = false;
+            slot.run.pending_finish_summary = None;
             let Some(command) = slot.run.verify_command.clone() else {
                 slot.confirmed = false;
                 slot.run.status = Status::Done;
@@ -798,10 +810,15 @@ impl Persistent {
     }
 
     /// Owner confirmation of the displayed verification result, or of finishing without an independent review.
+    /// Also works when a run paused (e.g. after exhausting rounds) while waiting for confirmation.
     pub fn confirm_finish(&self, chat_id: &str, verification_review_id: Option<&str>) -> Result<Run, String> {
         let mut g = self.lock();
         let slot = self.slot(&mut g, chat_id);
-        if slot.run.status != Status::Active { return Err("Tryb wytrwały nie działa.".into()) }
+        let paused_awaiting = slot.run.status == Status::Paused
+            && (slot.run.awaiting_confirm || slot.run.verification_review.is_some());
+        if slot.run.status != Status::Active && !paused_awaiting {
+            return Err("Tryb wytrwały nie działa.".into());
+        }
         if let Some(review) = &slot.run.verification_review {
             if Some(review.id.as_str()) != verification_review_id {
                 return Err("Sprawdź aktualne różnice w poleceniu weryfikującym przed potwierdzeniem.".into());
@@ -821,13 +838,34 @@ impl Persistent {
             };
             slot.run.reason = Some(format!("finished ({result}): {}", review.summary));
             slot.run.verification_review = None;
+            slot.run.pending_finish_summary = None;
             slot.confirmed = false;
         } else if verification_review_id.is_some() {
             return Err("Ten wynik weryfikacji wygasł.".into());
         } else {
             slot.confirmed = true;
+            if paused_awaiting {
+                slot.run.status = Status::Active;
+                slot.run.reason = None;
+            }
         }
         slot.run.awaiting_confirm = false;
+        self.save(chat_id, slot);
+        Ok(slot.run.clone())
+    }
+
+    /// Owner rejected the proposed completion (or changed verification check); works while active or paused.
+    pub fn reject_finish(&self, chat_id: &str) -> Result<Run, String> {
+        let mut g = self.lock();
+        let slot = self.slot(&mut g, chat_id);
+        let awaiting = slot.run.awaiting_confirm || slot.run.verification_review.is_some();
+        if !matches!(slot.run.status, Status::Active | Status::Paused) || !awaiting {
+            return Err(tr!("Nie ma zakończenia do odrzucenia.", "There is no finish waiting for confirmation.").into());
+        }
+        slot.run.awaiting_confirm = false;
+        slot.run.verification_review = None;
+        slot.run.pending_finish_summary = None;
+        slot.confirmed = false;
         self.save(chat_id, slot);
         Ok(slot.run.clone())
     }

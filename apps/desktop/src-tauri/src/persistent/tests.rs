@@ -527,3 +527,59 @@ fn the_review_gate_comes_before_the_verification_command() {
     e.finish("c", "done", dir.path(), true).unwrap();
     assert!(!marker.exists(), "the gate command must not run before the review");
 }
+
+#[test]
+fn on_turn_end_waits_when_awaiting_human_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, ..) = engine(dir.path());
+    started(&e, StartRequest { max_rounds: Some(5), ..req("ship feature") });
+    let out = e.finish("c", "all done", dir.path(), false).unwrap();
+    assert_eq!(out["needsHumanConfirmation"], true);
+    assert!(e.get("c").awaiting_confirm);
+    assert_eq!(e.get("c").pending_finish_summary.as_deref(), Some("all done"));
+
+    // Ending the turn while waiting for owner confirmation must NOT start round 2.
+    assert_eq!(e.on_turn_end("c", false, false, false), Next::Nothing);
+    assert!(e.begin_round("c", false).is_none());
+    let run = e.get("c");
+    assert_eq!((run.status, run.rounds, run.awaiting_confirm), (Status::Active, 1, true));
+
+    // Rejecting clears awaiting_confirm and lets the next round start.
+    let rejected = e.reject_finish("c").unwrap();
+    assert!(!rejected.awaiting_confirm);
+    assert!(rejected.pending_finish_summary.is_none());
+    assert!(matches!(e.begin_round("c", false), Some(p) if p.contains("Round: 2/5")));
+}
+
+#[test]
+fn confirm_and_reject_remain_available_after_round_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (e, ..) = engine(dir.path());
+    started(&e, StartRequest { max_rounds: Some(1), ..req("finish on last round") });
+    let out = e.finish("c", "summary", dir.path(), false).unwrap();
+    assert_eq!(out["needsHumanConfirmation"], true);
+    // Even if paused at round-limit while awaiting_confirm is set, confirm and reject both work.
+    {
+        let mut g = e.lock();
+        let slot = g.slots.get_mut("c").unwrap();
+        slot.run.status = Status::Paused;
+        slot.run.reason = Some("round-limit".into());
+    }
+    let confirmed = e.confirm_finish("c", None).unwrap();
+    assert_eq!((confirmed.status, confirmed.awaiting_confirm), (Status::Active, false));
+    assert_eq!(e.finish("c", "summary", dir.path(), false).unwrap()["accepted"], true);
+    assert_eq!(e.get("c").status, Status::Done);
+
+    // Reject also works when paused at round-limit.
+    started(&e, StartRequest { max_rounds: Some(1), ..req("second run") });
+    e.finish("c", "maybe done", dir.path(), false).unwrap();
+    {
+        let mut g = e.lock();
+        let slot = g.slots.get_mut("c").unwrap();
+        slot.run.status = Status::Paused;
+        slot.run.reason = Some("round-limit".into());
+    }
+    let rejected = e.reject_finish("c").unwrap();
+    assert_eq!((rejected.status, rejected.awaiting_confirm), (Status::Paused, false));
+    assert_eq!(rejected.reason.as_deref(), Some("round-limit"));
+}

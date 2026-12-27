@@ -83,6 +83,7 @@ export function restoreAccount(session: StoredSession, layout?: Pick<Layout, "ti
 export function startupKeys(layout: Pick<Layout, "lanes" | "autostart" | "slept" | "hiddenProjects">): string[] {
   const slept = layout.slept ?? [];
   const hidden = layout.hiddenProjects ?? [];
+  const inLanes = new Set(layout.lanes.flat());
   return [...new Set([...layout.lanes.flat(), ...layout.autostart])]
     .filter((key) => parseStoredSession(key) !== null)
     .filter((key) => {
@@ -91,7 +92,9 @@ export function startupKeys(layout: Pick<Layout, "lanes" | "autostart" | "slept"
       if (hidden.some((path) => session.path === path || session.path.startsWith(`${path}/`) || session.path.startsWith(`${path}\\`))) {
         return false;
       }
-      if (key === session.path) {
+      // A bare-path autostart entry (not an explicit open lane) skips the project when any session in it sleeps;
+      // an open Claude instance-0 tile saved in `lanes` only skips when that exact tile is slept.
+      if (key === session.path && !inLanes.has(key)) {
         return !slept.some((item) => item.path === session.path || item.path.startsWith(`${session.path}/`) || item.path.startsWith(`${session.path}\\`));
       }
       return !slept.some((item) => item.path === session.path && item.agent === session.agent && item.instance === session.instance);
