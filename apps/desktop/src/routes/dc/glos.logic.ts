@@ -498,8 +498,8 @@ export class Component extends DCLogic {
 
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
-      idle: sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
-      unavailable: !preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id),
+      idle: !sm.unavailable && sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
+      unavailable: sm.unavailable || (!preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id)),
       name: this.tr(sm.name),
       kind: this.tr(sm.kind),
       note: this.tr(sm.note),

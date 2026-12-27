@@ -146,8 +146,13 @@ pub fn select_engine<'a>(engines: &[&'a dyn TtsEngine]) -> Result<&'a dyn TtsEng
 fn missing_engine_error(os: Os) -> String {
     match os {
         Os::Linux => tr!(
-            "Brak silnika mowy. Zainstaluj espeak-ng (np. apt install espeak-ng) lub pobierz Reverb-TTS.",
-            "No speech engine found. Install espeak-ng (e.g. apt install espeak-ng) or download Reverb-TTS."
+            "Brak silnika mowy. Zainstaluj espeak-ng (np. apt install espeak-ng) lub pobierz Piper PL.",
+            "No speech engine found. Install espeak-ng (e.g. apt install espeak-ng) or download Piper PL."
+        )
+        .into(),
+        Os::Windows => tr!(
+            "Brak dostępnego silnika mowy. Pobierz Piper PL lub sprawdź głos systemowy.",
+            "No speech engine available. Download Piper PL or check the system voice."
         )
         .into(),
         _ => tr!(
@@ -629,10 +634,15 @@ impl ReverbModel {
     }
 
     pub fn model_info(&self) -> ModelInfo {
-        self.info_with(REVERB_REV, &REVERB_FILES)
+        self.info_with_support(REVERB_REV, &REVERB_FILES, cfg!(target_os = "macos"))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn info_with(&self, rev: Option<&str>, files: &[ReverbPart]) -> ModelInfo {
+        self.info_with_support(rev, files, cfg!(target_os = "macos"))
+    }
+
+    fn info_with_support(&self, rev: Option<&str>, files: &[ReverbPart], supported: bool) -> ModelInfo {
         let snap = self.status(rev, files);
         let error = self.error.lock().unwrap().clone();
         let (state, progress) = if snap.ready {
@@ -653,7 +663,7 @@ impl ReverbModel {
             name: MODEL_NAME,
             kind: MODEL_KIND,
             size_bytes: snap.total_bytes,
-            recommended: true,
+            recommended: supported,
             state,
             progress,
             error,
@@ -2826,5 +2836,15 @@ mod tests {
         fs::create_dir_all(&bad_dest).unwrap();
         assert!(extract_tar_bz2_strip1(&bad_archive, &bad_dest).is_err());
         assert!(!tmp.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn reverb_is_recommended_only_when_supported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model = ReverbModel::new(tmp.path());
+        assert!(!model.info_with_support(REVERB_REV, &REVERB_FILES, false).recommended);
+        assert!(model.info_with_support(REVERB_REV, &REVERB_FILES, true).recommended);
+        assert!(!missing_engine_error(Os::Linux).contains("Reverb"));
+        assert!(!missing_engine_error(Os::Windows).contains("Reverb"));
     }
 }
