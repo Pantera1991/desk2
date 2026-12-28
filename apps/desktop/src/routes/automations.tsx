@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, isTauriRuntime } from "@/lib/api";
+import { deleteBotHistory } from "@/lib/botThread";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { apiBotsSnapshot, profileAgents } from "./apiBotsApi";
@@ -83,6 +84,7 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
     },
     remove: async (id: string) => {
       await api.automationsDelete(id);
+      deleteBotHistory(id);
       qc.removeQueries({ queryKey: ["automation-runs", id] });
       await refresh();
     },

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-history-patch-meta"
+description = "Enables the chat_history_patch_meta command without any pre-configured scope."
+commands.allow = ["chat_history_patch_meta"]
+
+[[permission]]
+identifier = "deny-chat-history-patch-meta"
+description = "Denies the chat_history_patch_meta command without any pre-configured scope."
+commands.deny = ["chat_history_patch_meta"]

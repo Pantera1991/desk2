@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Layout, SessionInfo, SleptSession } from "@desk2/protocol";
 import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
+import { activeHistoryBackend } from "./chatHistory";
 import type { QueuedMessage } from "./messageQueue";
 import type { TileView } from "./tileChat";
 
@@ -72,6 +73,31 @@ const withoutHistory = (record: ClosedRecord): ClosedRecord => ({
   ...(record.slept && { slept: record.slept.map(cutChat) }),
 });
 
+const historyIdsOf = (record: ClosedRecord): string[] => {
+  const chats = [
+    ...record.sessions.map((s) => s.chat),
+    ...(record.slept ?? []).map((s) => s.chat),
+  ];
+  const ids: string[] = [];
+  for (const raw of chats) {
+    if (!raw) continue;
+    try {
+      const id = (JSON.parse(raw) as { historyId?: unknown } | null)?.historyId;
+      if (typeof id === "string" && id.startsWith("closed:")) ids.push(id);
+    } catch { /* ignore */ }
+  }
+  return ids;
+};
+
+const cleanupClosedSnapshots = (removed: ClosedRecord[], kept: ClosedRecord[]) => {
+  const backend = activeHistoryBackend();
+  if (!backend || !removed.length) return;
+  const live = new Set(kept.flatMap(historyIdsOf));
+  for (const id of removed.flatMap(historyIdsOf)) {
+    if (!live.has(id)) void backend.delete(id).catch(() => {});
+  }
+};
+
 /** Closed projects and sessions, newest first. They outlive a restart of Desk. */
 export class ClosedRecords {
   private listeners = new Set<() => void>();
@@ -88,11 +114,20 @@ export class ClosedRecords {
   };
 
   put(record: ClosedRecord) {
-    this.save([record, ...this.snap.filter((r) => r.id !== record.id)].slice(0, MAX_RECORDS));
+    const next = [record, ...this.snap.filter((r) => r.id !== record.id)];
+    const evicted = next.slice(MAX_RECORDS);
+    const kept = next.slice(0, MAX_RECORDS);
+    this.save(kept);
+    cleanupClosedSnapshots(evicted, kept);
   }
 
   drop(id: string) {
-    if (this.snap.some((r) => r.id === id)) this.save(this.snap.filter((r) => r.id !== id));
+    const dropped = this.snap.filter((r) => r.id === id);
+    if (dropped.length) {
+      const kept = this.snap.filter((r) => r.id !== id);
+      this.save(kept);
+      cleanupClosedSnapshots(dropped, kept);
+    }
   }
 
   private save(records: ClosedRecord[]) {

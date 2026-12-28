@@ -5,6 +5,22 @@ import { api } from "./api";
 import { appendBotMemoryBullet, buildBotSystemContext, parseBotMemoryCommand } from "./botMemory";
 import { applyRoutineRequest, routineNote, routineRequest, type RoutineResult } from "./botRoutines";
 import type { Catalog } from "./chatChoices";
+import {
+  activeHistoryBackend,
+  ChatHistoryWriter,
+  clearHistoryWindow,
+  getHistoryWindow,
+  INITIAL_DISK_WINDOW,
+  LOAD_MORE_DISK_WINDOW,
+  readLocalIndex,
+  registerHistoryFlusher,
+  registerOlderLoader,
+  removeLocalIndex,
+  setHistoryWindow,
+  upsertLocalIndex,
+  type ChatHistoryBackend,
+  type StoredConversation,
+} from "./chatHistory";
 import type { Turn } from "./chatModel";
 import type { ChatChange, ChatStore, SessionOwner, ThreadMeta } from "./chatStore";
 import { keepRoom } from "./keepRoom";
@@ -14,7 +30,8 @@ import { asksOnly, isGenericAcp, threadModel } from "./tileChat";
 // The one conversation of each bot (`bot:<id>`), the same on the Boty screen and on the phone.
 
 export const botThreadId = (botId: string) => `bot:${botId}`;
-const storageKey = (botId: string) => `desk2.bot.chat.${botId}`;
+export const BOT_STORAGE_PREFIX = "desk2.bot.chat.";
+const storageKey = (botId: string) => `${BOT_STORAGE_PREFIX}${botId}`;
 
 /** What a bot's chat needs to know about this computer. */
 export interface BotWorld {
@@ -40,29 +57,197 @@ export function botThreadSettings(bot: BotSpec, workspace: string, { catalog, ge
   };
 }
 
-function savedChat(botId: string): { sessionId: string | null; turns: Turn[]; owner?: SessionOwner; cwd?: string; carryOver?: boolean; moveFrom?: { from: string | undefined } } {
+interface SavedBotChat {
+  sessionId: string | null;
+  turns: Turn[];
+  owner?: SessionOwner;
+  cwd?: string;
+  carryOver?: boolean;
+  moveFrom?: { from: string | undefined };
+  hasDiskHistory?: boolean;
+}
+
+function savedChat(botId: string): SavedBotChat {
+  let legacy: SavedBotChat | null = null;
   try {
     const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as {
       sessionId?: unknown; turns?: unknown; owner?: SessionOwner; cwd?: unknown; carryOver?: unknown; moveFrom?: { from?: string };
     } | null;
-    return {
-      sessionId: typeof raw?.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
-      turns: Array.isArray(raw?.turns) ? raw.turns as Turn[] : [],
-      owner: typeof raw?.owner?.agent === "string" ? raw.owner : undefined,
-      cwd: typeof raw?.cwd === "string" && raw.cwd ? raw.cwd : undefined,
-      carryOver: raw?.carryOver === true,
-      moveFrom: raw?.moveFrom && typeof raw.moveFrom === "object" ? { from: typeof raw.moveFrom.from === "string" ? raw.moveFrom.from : undefined } : undefined,
-    };
+    if (raw) {
+      legacy = {
+        sessionId: typeof raw.sessionId === "string" && raw.sessionId ? raw.sessionId : null,
+        turns: Array.isArray(raw.turns) ? raw.turns as Turn[] : [],
+        owner: typeof raw.owner?.agent === "string" ? raw.owner : undefined,
+        cwd: typeof raw.cwd === "string" && raw.cwd ? raw.cwd : undefined,
+        carryOver: raw.carryOver === true,
+        moveFrom: raw.moveFrom && typeof raw.moveFrom === "object" ? { from: typeof raw.moveFrom.from === "string" ? raw.moveFrom.from : undefined } : undefined,
+      };
+    }
+  } catch { /* ignore */ }
+  try {
+    const indexed = readLocalIndex(localStorage).get(botThreadId(botId));
+    if (indexed) {
+      return {
+        sessionId: indexed.sessionId ?? legacy?.sessionId ?? null,
+        turns: legacy?.turns ?? [],
+        owner: indexed.owner ?? legacy?.owner,
+        cwd: indexed.cwd ?? legacy?.cwd,
+        carryOver: indexed.carryOver ?? legacy?.carryOver,
+        moveFrom: indexed.moveFrom ?? legacy?.moveFrom,
+        hasDiskHistory: indexed.turnCount > 0 || !!indexed.sessionId,
+      };
+    }
+  } catch { /* ignore */ }
+  return legacy ?? { sessionId: null, turns: [] };
+}
+
+const botHydrating = new Map<string, Promise<void>>();
+const botLoadedFromDisk = new Set<string>();
+const botDeferredWrite = new Set<string>();
+
+/** Awaits initial disk hydration for a bot chat (used by the phone bridge). */
+export async function ensureBotLoaded(botId: string): Promise<void> {
+  const pending = botHydrating.get(botThreadId(botId));
+  if (pending) await pending;
+}
+
+/** Deletes a bot's persisted conversation file and index entry. */
+export function deleteBotHistory(botId: string, history: ChatHistoryBackend | null = activeHistoryBackend()): void {
+  const id = botThreadId(botId);
+  botHydrating.delete(id);
+  botLoadedFromDisk.delete(id);
+  botDeferredWrite.delete(id);
+  clearHistoryWindow(id);
+  try {
+    localStorage.removeItem(storageKey(botId));
+    removeLocalIndex(localStorage, id);
+  } catch { /* ignore */ }
+  void history?.delete(id).catch(() => {});
+}
+
+async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHistoryBackend): Promise<number> {
+  const inflight = botHydrating.get(id);
+  if (inflight) await inflight;
+  const prefix = getHistoryWindow(id).diskPrefix;
+  const expectedClear = store.clearCount?.(id) ?? 0;
+  if (prefix > 0) {
+    setHistoryWindow(id, { loading: true });
+    try {
+      const page = await history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
+      if (!page || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return 0;
+      const older = reopened(id, page.turns).turns;
+      setHistoryWindow(id, {
+        diskPrefix: page.startOffset,
+        hasMoreTranscript: page.hasMoreInTranscript,
+        loading: false,
+      });
+      if (older.length) store.prependTurns?.(id, older);
+      return older.length;
+    } catch {
+      setHistoryWindow(id, { loading: false });
+      return 0;
+    }
+  }
+  const win = getHistoryWindow(id);
+  const thread = store.get(id);
+  const sessionId = thread?.chat.sessionId;
+  if (!win.hasMoreTranscript || !sessionId || !history.recover) return 0;
+  setHistoryWindow(id, { loading: true });
+  try {
+    const owner = store.sessionOwner?.(id);
+    const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (thread.meta.autoModel ? "auto" : threadModel(thread.meta).agent);
+    const res = await history.recover({
+      id,
+      agent,
+      account: owner?.account ?? thread.meta.account ?? null,
+      cwd: thread.meta.cwd || null,
+      sessionId,
+      olderChunk: true,
+      limit: LOAD_MORE_DISK_WINDOW,
+    });
+    if (!res || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return 0;
+    setHistoryWindow(id, {
+      diskPrefix: res.startOffset,
+      hasMoreTranscript: res.hasMoreInTranscript,
+      loading: false,
+    });
+    if (res.prependedTurns.length) {
+      const older = reopened(id, res.prependedTurns).turns;
+      store.prependTurns?.(id, older);
+      return older.length;
+    }
+    return 0;
   } catch {
-    return { sessionId: null, turns: [] };
+    setHistoryWindow(id, { loading: false });
+    return 0;
   }
 }
 
+function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBackend): Promise<void> {
+  const existing = botHydrating.get(id);
+  if (existing) return existing;
+  const expectedClear = store.clearCount?.(id) ?? 0;
+  let job: Promise<void> | undefined;
+  job = (async () => {
+    try {
+      const page = await history.read(id, { limit: INITIAL_DISK_WINDOW });
+      if (!store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
+      botLoadedFromDisk.add(id);
+      if (page) {
+        setHistoryWindow(id, {
+          diskPrefix: page.startOffset,
+          hasMoreTranscript: page.hasMoreInTranscript,
+          loading: false,
+        });
+        registerOlderLoader(id, () => loadOlderBotTurns(store, id, history));
+        if (page.turns.length) {
+          store.prependTurns?.(id, reopened(id, page.turns).turns);
+        }
+        const sessionId = page.sessionId ?? store.get(id)?.chat.sessionId ?? null;
+        if (sessionId && !page.recoveredComplete && page.startOffset === 0 && history.recover) {
+          const cur = store.get(id);
+          if (cur) {
+            const owner = page.owner ?? store.sessionOwner?.(id);
+            const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
+            const res = await history.recover({
+              id,
+              agent,
+              account: owner?.account ?? cur.meta.account ?? null,
+              cwd: cur.meta.cwd || null,
+              sessionId,
+              olderChunk: false,
+              limit: INITIAL_DISK_WINDOW,
+            }).catch(() => null);
+            if (res && store.get(id) && (store.clearCount?.(id) ?? 0) === expectedClear) {
+              setHistoryWindow(id, {
+                diskPrefix: res.startOffset,
+                hasMoreTranscript: res.hasMoreInTranscript,
+                loading: false,
+              });
+              if (res.prependedTurns.length) {
+                store.prependTurns?.(id, reopened(id, res.prependedTurns).turns);
+              }
+            }
+          }
+        }
+      }
+    } catch { /* ignore */ } finally {
+      if (botHydrating.get(id) === job) botHydrating.delete(id);
+    }
+  })();
+  botHydrating.set(id, job);
+  return job;
+}
+
 /** When a bot's settings change while its chat is not open yet, mark its saved record for silent carryover if needed. */
-export function markSavedBotSwitched(botId: string, next: { cwd?: string; owner?: SessionOwner }): void {
+export function markSavedBotSwitched(
+  botId: string,
+  next: { cwd?: string; owner?: SessionOwner },
+  history: ChatHistoryBackend | null = activeHistoryBackend(),
+): void {
   try {
     const saved = savedChat(botId);
-    if (!saved.turns.length) return;
+    if (!saved.turns.length && !saved.hasDiskHistory) return;
     const sameFolder = !saved.cwd || !next.cwd || saved.cwd === next.cwd;
     const sameAgent = !saved.owner || !next.owner || (
       saved.owner.agent === next.owner.agent
@@ -70,23 +255,43 @@ export function markSavedBotSwitched(botId: string, next: { cwd?: string; owner?
       && (saved.owner.account || `${saved.owner.agent}-default`) === (next.owner.account || `${next.owner.agent}-default`)
     );
     if (sameFolder && sameAgent) return;
-    keepRoom(localStorage, storageKey(botId), JSON.stringify({
-      sessionId: null,
-      cwd: next.cwd ?? saved.cwd,
-      carryOver: true,
-      turns: saved.turns,
-    }));
+    const id = botThreadId(botId);
+    if (history) {
+      const cwd = next.cwd ?? saved.cwd;
+      void history.patchMeta(id, { sessionId: null, cwd, carryOver: true, owner: null }).then((entry) => {
+        if (entry) upsertLocalIndex(localStorage, entry);
+      }).catch(() => {});
+      const idx = readLocalIndex(localStorage).get(id);
+      if (idx) {
+        upsertLocalIndex(localStorage, { ...idx, sessionId: null, cwd, carryOver: true, owner: undefined, updatedAt: Date.now() });
+      }
+    }
+    if (localStorage.getItem(storageKey(botId))) {
+      keepRoom(localStorage, storageKey(botId), JSON.stringify({
+        sessionId: null,
+        cwd: next.cwd ?? saved.cwd,
+        carryOver: true,
+        turns: saved.turns,
+      }));
+    }
   } catch { /* ignore storage errors */ }
 }
 
 /** Puts the bot's chat in the store, where it was left. False while no folder for it is known. */
-export function openBotThread(store: ChatStore, bot: Bot, botContext: string, workspace: string, world: BotWorld): boolean {
+export function openBotThread(
+  store: ChatStore,
+  bot: Bot,
+  botContext: string,
+  workspace: string,
+  world: BotWorld,
+  history: ChatHistoryBackend | null = activeHistoryBackend(),
+): boolean {
   const id = botThreadId(bot.id);
   if (store.get(id)) return true;
   const settings = { ...botThreadSettings(bot, workspace, world), id, title: bot.name, botContext };
   if (!settings.cwd) return false;
-  const { sessionId, turns, owner, cwd: savedCwd, carryOver, moveFrom } = savedChat(bot.id);
-  if (turns.length) {
+  const { sessionId, turns, owner, cwd: savedCwd, carryOver, moveFrom, hasDiskHistory } = savedChat(bot.id);
+  if (turns.length || hasDiskHistory) {
     const folderChanged = Boolean(savedCwd && settings.cwd && savedCwd !== settings.cwd);
     const seedOpts = carryOver || folderChanged || moveFrom
       ? { ...(carryOver || folderChanged ? { carryOver: true } : {}), ...(!folderChanged && moveFrom ? { moveFrom } : {}) }
@@ -98,28 +303,144 @@ export function openBotThread(store: ChatStore, bot: Bot, botContext: string, wo
       folderChanged ? undefined : owner,
       seedOpts,
     );
+    if (history) void hydrateBotFromDisk(store, id, history);
   } else {
     store.create({ ...settings, sessionId: sessionId ?? undefined, mirror: false });
+    if (history) void hydrateBotFromDisk(store, id, history);
   }
   return true;
 }
 
+function mergeLegacyBotTurns(botId: string, liveTurns: Turn[]): Turn[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey(botId)) || "null") as { turns?: unknown } | null;
+    if (!raw || !Array.isArray(raw.turns) || !raw.turns.length) return liveTurns;
+    const legacy = keptTurns(raw.turns as Turn[]);
+    const liveIds = new Set(liveTurns.map((t) => t.id).filter(Boolean));
+    const missing = legacy.filter((t) => !t.id || !liveIds.has(t.id));
+    return missing.length ? [...missing, ...liveTurns] : liveTurns;
+  } catch {
+    return liveTurns;
+  }
+}
+
+function buildBotRecord(store: ChatStore, meta: ThreadMeta, turns: Turn[], sessionId: string | null): StoredConversation {
+  const carryOver = store.needsCarryOver(meta.id);
+  const pendingMove = store.pendingMove(meta.id);
+  const owner = store.sessionOwner(meta.id);
+  const botId = meta.id.startsWith("bot:") ? meta.id.slice(4) : "";
+  const merged = botId ? mergeLegacyBotTurns(botId, keptTurns(turns)) : keptTurns(turns);
+  return {
+    version: 1,
+    id: meta.id,
+    kind: "bot",
+    meta: { title: meta.title, createdAt: meta.createdAt, cwd: meta.cwd },
+    sessionId,
+    usage: null,
+    turns: merged,
+    ...(owner && { owner }),
+    ...(carryOver && { carryOver: true }),
+    ...(pendingMove && { moveFrom: pendingMove }),
+    cwd: meta.cwd,
+    updatedAt: Date.now(),
+  };
+}
+
 /** Keeps the bots' chats across a restart, whoever writes in them. Returns the way to stop. */
-export function keepBotThreads(store: ChatStore): () => void {
+export function keepBotThreads(
+  store: ChatStore,
+  history: ChatHistoryBackend | null = activeHistoryBackend(),
+): () => void {
   const written = new Map<string, string>();
+  const clearSeen = new Map<string, number>();
+  const writer = history ? new ChatHistoryWriter(history) : null;
   const save = () => {
     for (const { meta, chat } of store.getSnapshot()) {
       if (!meta.id.startsWith("bot:")) continue;
-      const carryOver = store.needsCarryOver(meta.id);
-      const pendingMove = store.pendingMove(meta.id);
+      const id = meta.id;
+      const curClear = store.clearCount?.(id) ?? 0;
+      const wasCleared = curClear !== (clearSeen.get(id) ?? 0);
+      if (wasCleared) {
+        clearSeen.set(id, curClear);
+        writer?.cancel(id);
+        botHydrating.delete(id);
+        botDeferredWrite.delete(id);
+        botLoadedFromDisk.add(id);
+        clearHistoryWindow(id);
+        written.delete(id);
+        try {
+          localStorage.removeItem(storageKey(id.slice(4)));
+          removeLocalIndex(localStorage, id);
+        } catch { /* ignore */ }
+        void history?.delete(id).catch(() => {});
+      }
+      const carryOver = store.needsCarryOver(id);
+      const pendingMove = store.pendingMove(id);
       // Streamed text changes the turns many times a second: written when a message is added or an answer ends.
       const mark = `${chat.sessionId}:${chat.turns.length}:${chat.turns[0]?.id}:${chat.busy}:${carryOver ? 1 : 0}:${pendingMove ? `1:${pendingMove.from ?? ""}` : "0"}:${meta.cwd}`;
-      if (written.get(meta.id) === mark) continue;
-      written.set(meta.id, mark);
+      if (written.get(id) === mark) continue;
+      if (history) {
+        if (!chat.turns.length && botHydrating.has(id)) continue;
+        written.set(id, mark);
+        if (!chat.turns.length && !chat.sessionId) continue;
+        const record = buildBotRecord(store, meta, chat.turns, chat.sessionId);
+        const prefix = getHistoryWindow(id).diskPrefix;
+        const at = record.turns.at(-1)?.at ?? meta.createdAt;
+        try {
+          upsertLocalIndex(localStorage, {
+            id,
+            kind: "bot",
+            meta: record.meta,
+            sessionId: record.sessionId,
+            usage: null,
+            at,
+            turnCount: prefix + record.turns.length,
+            firstTurnAt: record.turns[0]?.at,
+            owner: record.owner,
+            carryOver: record.carryOver,
+            moveFrom: record.moveFrom,
+            cwd: record.cwd,
+            byteSize: 0,
+            updatedAt: record.updatedAt,
+          });
+        } catch { /* ignore */ }
+        if (botHydrating.has(id)) {
+          botDeferredWrite.add(id);
+          void botHydrating.get(id)?.then(() => {
+            if (!botDeferredWrite.delete(id)) return;
+            const latest = store.get(id);
+            if (!latest || !latest.chat.turns.length || store.clearCount(id) !== curClear) return;
+            writer!.schedule(id, () => {
+              const cur = store.get(id);
+              if (!cur || !cur.chat.turns.length) return null;
+              const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+              return { record: rec, keepPrefix: getHistoryWindow(id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
+            });
+          });
+          continue;
+        }
+        writer!.schedule(
+          id,
+          () => {
+            const cur = store.get(id);
+            if (!cur || (!cur.chat.turns.length && !cur.chat.sessionId)) return null;
+            const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+            return { record: rec, keepPrefix: getHistoryWindow(id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
+          },
+          (entry) => {
+            try {
+              upsertLocalIndex(localStorage, entry);
+              localStorage.removeItem(storageKey(id.slice(4)));
+            } catch { /* ignore */ }
+          },
+        );
+        continue;
+      }
+      written.set(id, mark);
       try {
-        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({
+        keepRoom(localStorage, storageKey(id.slice(4)), JSON.stringify({
           sessionId: chat.sessionId,
-          owner: store.sessionOwner(meta.id),
+          owner: store.sessionOwner(id),
           cwd: meta.cwd,
           ...(carryOver && { carryOver: true }),
           ...(pendingMove && { moveFrom: pendingMove }),
@@ -129,7 +450,26 @@ export function keepBotThreads(store: ChatStore): () => void {
     }
   };
   save();
-  return store.subscribe(save);
+  const offFlusher = writer
+    ? registerHistoryFlusher(async () => {
+        for (const { meta, chat } of store.getSnapshot()) {
+          if (!meta.id.startsWith("bot:") || !chat.busy || !chat.turns.length || botHydrating.has(meta.id)) continue;
+          writer.schedule(meta.id, () => {
+            const cur = store.get(meta.id);
+            if (!cur || !cur.chat.turns.length) return null;
+            const rec = buildBotRecord(store, cur.meta, cur.chat.turns, cur.chat.sessionId);
+            return { record: rec, keepPrefix: getHistoryWindow(meta.id).diskPrefix, baseFirstTurnId: rec.turns[0]?.id };
+          });
+        }
+        await writer.flush();
+      })
+    : () => {};
+  const off = store.subscribe(save);
+  return () => {
+    offFlusher();
+    writer?.dispose();
+    off();
+  };
 }
 
 // What a bot may do is one setting, kept with the bot. Its runs start with that, so its chat must show and use the same.

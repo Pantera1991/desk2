@@ -165,7 +165,7 @@
 /* Under a swarm that itself stands under its Manager. */
 .se .rj-pomocnik[data-depth="2"]{padding-left:24px}
 .se .rj-pomocnik[data-depth="3"]{padding-left:40px}
-.se .rj-pomocnik[data-depth="4"]{padding-left:56px}
+.se .rj-pomocnik[data-depth="4"]{padding-left:48px}
 .se .rj-pomocnik[aria-current="true"]{background:var(--hairline)}
 .se .rj-pomocnik .av svg{stroke-width:inherit}
 .se .rj-pomocnik .fl-status{gap:6px}

@@ -21,6 +21,7 @@ pub struct Caller {
     pub name: String,
     pub agent: String,
     pub project: String,
+    pub run_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -311,7 +312,7 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
     if matches!(destination, Destination::Mac | Destination::Both) {
         let _ = app.emit_to("main", "call://incoming", serde_json::json!({
             "id": id, "agent": caller.agent, "title": title, "subtitle": "Bot", "reason": reason,
-            "greeting": greeting, "botId": caller.id, "cwd": project,
+            "greeting": greeting, "botId": caller.id, "botRunId": caller.run_id, "cwd": project,
             "botWordsNeedOpenai": configured_recipient(app, &caller.id) != Some(false),
         }));
         if let Some(window) = app.get_webview_window("main") {
@@ -547,7 +548,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(PendingCalls::default());
         let ring = || Ring {
-            caller: Caller { id: "b1".into(), name: "Naprawy".into(), agent: "claude".into(), project: String::new() },
+            caller: Caller { id: "b1".into(), name: "Naprawy".into(), agent: "claude".into(), project: String::new(), run_id: None },
             greeting: "Siema, tu Naprawy.".into(),
         };
         let id = take_line(ring()).unwrap();
@@ -579,7 +580,7 @@ mod tests {
         let lock = crate::lock::Lock::default();
         lock.set_locked_for_test(true);
         app.manage(lock);
-        let caller = Caller { id: "b2".into(), name: "Test".into(), agent: "claude".into(), project: String::new() };
+        let caller = Caller { id: "b2".into(), name: "Test".into(), agent: "claude".into(), project: String::new(), run_id: None };
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).is_err());
         app.state::<crate::lock::Lock>().set_locked_for_test(false);
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Phone)).is_err(), "unpaired phone refused");
@@ -651,7 +652,7 @@ mod tests {
         line().active.insert(
             id.into(),
             Active {
-                caller: Caller { id: "b3".into(), name: "Bot".into(), agent: "claude".into(), project: String::new() },
+                caller: Caller { id: "b3".into(), name: "Bot".into(), agent: "claude".into(), project: String::new(), run_id: None },
                 greeting: None,
                 waiter: waiter.clone(),
             },

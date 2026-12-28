@@ -91,6 +91,14 @@ export interface ChatPaneProps {
   /** Optional custom bot avatar/name override (used in Boty workspace). */
   botAvatar?: string;
   botName?: string;
+  /** Earlier turns still available on disk or in the agent's transcript beyond `thread.chat.turns`. */
+  hasMoreHistory?: boolean;
+  /** Known count of unloaded earlier turns on disk (0 when only an unmeasured transcript chunk remains). */
+  moreHistoryCount?: number;
+  /** True while an older history chunk is being fetched from disk/transcript. */
+  loadingOlderHistory?: boolean;
+  /** Fetches the next older history chunk into the store. */
+  onLoadOlderHistory?: () => void;
   /** Desk's tools are on and this is no bot: the owner can hand a task to a swarm from here. */
   swarms?: boolean;
   actions: {
@@ -370,12 +378,31 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       this.scrollBound = null;
     }
     if (!this.historyEl || !this.turnsNode || this.scrollBound) return;
-    const attached = attachChatScroll(this.historyEl, this.turnsNode, (away) => {
-      if (!this.disposed && this.state.away !== away) this.setState({ away });
-    });
+    const attached = attachChatScroll(
+      this.historyEl,
+      this.turnsNode,
+      (away) => {
+        if (!this.disposed && this.state.away !== away) this.setState({ away });
+      },
+      () => this.maybeLoadOlder(),
+    );
     this.scrollKeeper = attached.keeper;
     this.scrollDispose = attached.dispose;
     this.scrollBound = { history: this.historyEl, turns: this.turnsNode };
+  }
+
+  private maybeLoadOlder() {
+    if (this.disposed) return;
+    const total = this.props.thread.chat.turns.length;
+    const startIdx = Math.max(0, total - this.state.visibleLimit);
+    if (startIdx > 0) {
+      this.setState((st) => ({ visibleLimit: st.visibleLimit + LOAD_MORE_TURNS }));
+      if (startIdx <= LOAD_MORE_TURNS && this.props.hasMoreHistory && !this.props.loadingOlderHistory) {
+        this.props.onLoadOlderHistory?.();
+      }
+    } else if (this.props.hasMoreHistory && !this.props.loadingOlderHistory) {
+      this.props.onLoadOlderHistory?.();
+    }
   }
 
   /** Smoothly shrinks a tall multi-line composer back to its base height right after sending. */
@@ -677,6 +704,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       this.clearAllSelected();
       this.bindDraft();
       this.resetThreadMotion(this.props);
+      if (this.state.visibleLimit !== INITIAL_VISIBLE_TURNS) {
+        this.setState({ visibleLimit: INITIAL_VISIBLE_TURNS });
+      }
       if (this.state.listening || this.state.partialDraft || this.lastWords !== undefined) {
         this.forgetLastWords();
         void this.dictation?.dispose();
@@ -684,6 +714,15 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       }
     } else {
       if (prev.actions.queue !== this.props.actions.queue) this.bindQueueWatcher();
+      const prevTurns = prev.thread.chat.turns;
+      const nextTurns = this.props.thread.chat.turns;
+      if (prevTurns !== nextTurns && prevTurns.length > 0 && nextTurns.length > prevTurns.length) {
+        const prevFirstId = prevTurns[0]!.id;
+        const prepended = nextTurns.findIndex((turn) => turn.id === prevFirstId);
+        if (prepended > 0) {
+          this.setState((st) => ({ visibleLimit: st.visibleLimit + prepended }));
+        }
+      }
     }
     if (this.pendingSelectAll) {
       this.pendingSelectAll = false;
@@ -1153,6 +1192,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const askEnter = Boolean(pid && this.enteredAskIds.has(pid));
     const metaEnter = this.settledLiveTurns.has(t.id);
     return {
+      key: t.id,
       agentTurn: true, user: false, running, at: t.at, time: hhmm(t.at),
       agent: turnAvatar,
       model: turnModel,
@@ -1285,7 +1325,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const focusEvent = this.props.focusRun ? events.find((event) => event.id === this.props.focusRun!.id) : undefined;
     const eventsBefore = (at: number): Vals[] => {
       const next = events.findIndex((e) => e.at >= at);
-      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ user: false, agentTurn: false, event: true, at: e.at, card: e.card }));
+      return events.splice(0, next < 0 ? events.length : next).map((e) => ({ key: `ev:${e.id}`, user: false, agentTurn: false, event: true, at: e.at, card: e.card }));
     };
     let startIdx = Math.max(0, chat.turns.length - s.visibleLimit);
     if (focusEvent && startIdx > 0 && focusEvent.at < chat.turns[startIdx]!.at) {
@@ -1304,6 +1344,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         ...eventsBefore(t.at),
         t.role === "shell"
           ? {
+              key: t.id,
               user: false,
               agentTurn: false,
               event: true,
@@ -1316,6 +1357,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             }
           : t.role === "user"
             ? {
+                key: t.id,
                 user: true,
                 agentTurn: false,
                 userTurnClass: this.sentHereIds.has(t.id) ? "user-turn stack is-sent" : "user-turn stack",
@@ -1441,9 +1483,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
       suggestPlan: () => this.insert(this.tr("Ułóż plan pracy na dziś.") + " "),
       suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
-      hasOlderTurns: hiddenTurns > 0,
-      olderTurnsLabel: this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns }),
-      showOlderTurns: () => this.setState({ visibleLimit: s.visibleLimit + LOAD_MORE_TURNS }),
+      hasOlderTurns: hiddenTurns > 0 || Boolean(this.props.hasMoreHistory),
+      olderTurnsLabel: this.props.loadingOlderHistory
+        ? this.tr("Wczytuję wcześniejsze wiadomości…")
+        : hiddenTurns + (this.props.moreHistoryCount ?? 0) > 0
+          ? this.tr("Pokaż wcześniejsze wiadomości ({n})", { n: hiddenTurns + (this.props.moreHistoryCount ?? 0) })
+          : this.tr("Pokaż wcześniejsze wiadomości"),
+      showOlderTurns: () => this.maybeLoadOlder(),
       historyRef: this.setHistory,
       turnsRef: this.setTurns,
       showScrollDown: s.away ? "true" : "false",

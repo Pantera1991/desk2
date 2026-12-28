@@ -10,7 +10,7 @@ import { LiveLookPicker } from "./LiveLookPicker";
 const runtime = vi.hoisted(() => ({
   live: null as ((ev: Record<string, unknown>) => void) | null,
   call: { phase: "idle", call: null, lines: [], elapsedSec: 0 } as Record<string, unknown>,
-  engine: { end: vi.fn(), toggleMute: vi.fn(), toggleScreenVision: vi.fn(), clearError: vi.fn() },
+  engine: { end: vi.fn(), decline: vi.fn(), toggleMute: vi.fn(), toggleScreenVision: vi.fn(), clearError: vi.fn() },
   api: { voiceLiveStop: vi.fn(async () => {}), voiceLiveText: vi.fn(async (_text: string) => "") },
 }));
 vi.mock("@/lib/api", () => ({
@@ -95,4 +95,48 @@ it("the look is chosen in the settings and Zorza is the first one", async () => 
   await act(async () => choices[1].click());
   expect(getLiveLook()).toBe("kula");
   expect(choices[1].getAttribute("aria-pressed")).toBe("true");
+});
+
+it("replying to a ringing bot call declines the ring and forwards the bot id and run id (N-6)", async () => {
+  const onReply = vi.fn();
+  runtime.call = {
+    phase: "ringing",
+    call: {
+      id: "bot-call-1",
+      agent: "claude",
+      title: "Gama dzwoni",
+      subtitle: "Bot",
+      reason: "Bot ma dla Ciebie wynik swojej pracy.",
+      botId: "bot-gama",
+      botRunId: "run-42",
+    },
+    elapsedSec: 0,
+    inline: false,
+    muted: false,
+    speaking: false,
+    thinking: false,
+    streamingReply: false,
+    micLevel: 0,
+    error: null,
+    screenVision: false,
+    lines: [],
+  };
+  await act(async () => root.render(<CallOverlay onReply={onReply} onBus={() => {}} toast={toast} />));
+  const replyBtn = box.querySelector<HTMLButtonElement>(".call-btn--mid");
+  expect(replyBtn).toBeTruthy();
+  await act(async () => replyBtn!.click());
+  expect(runtime.engine.decline).toHaveBeenCalledTimes(1);
+  expect(onReply).toHaveBeenCalledWith({ id: "bot-gama", runId: "run-42" });
+
+  // Non-bot ringing call falls back to general reply without bot target.
+  onReply.mockClear();
+  runtime.engine.decline.mockClear();
+  runtime.call = {
+    ...runtime.call,
+    call: { id: "call-2", agent: "claude", title: "Claude", reason: "Pytanie" },
+  };
+  await act(async () => root.render(<CallOverlay onReply={onReply} onBus={() => {}} toast={toast} />));
+  await act(async () => box.querySelector<HTMLButtonElement>(".call-btn--mid")!.click());
+  expect(runtime.engine.decline).toHaveBeenCalledTimes(1);
+  expect(onReply).toHaveBeenCalledWith();
 });

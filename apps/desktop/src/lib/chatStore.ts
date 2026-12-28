@@ -1098,6 +1098,24 @@ export class ChatStore {
   private carryOver = new Map<string, CarryOverReason>();
   private owners = new Map<string, SessionOwner>();
   private lastSent = new Map<string, SentMessage>();
+  private cleared = new Map<string, number>();
+
+  /** Incremented every time `/clear` resets `id`, so stale async history loads never overwrite a cleared chat. */
+  clearCount = (id: string): number => this.cleared.get(id) ?? 0;
+
+  /** Prepends earlier turns loaded from disk or transcript without disturbing live turns or running processes. */
+  prependTurns(id: string, olderTurns: Turn[]): boolean {
+    if (!olderTurns.length) return false;
+    this.flush();
+    const t = this.threads.get(id);
+    if (!t) return false;
+    const seen = new Set(t.chat.turns.map((turn) => turn.id));
+    const fresh = olderTurns.filter((turn) => !seen.has(turn.id));
+    if (!fresh.length) return false;
+    this.threads.set(id, { ...t, chat: { ...t.chat, turns: [...fresh, ...t.chat.turns] } });
+    this.publish();
+    return true;
+  }
 
   /** Whose the session of a conversation is, to be kept with it. */
   sessionOwner = (id: string): SessionOwner | undefined => (this.threads.get(id)?.chat.sessionId ? this.owners.get(id) : undefined);
@@ -1248,6 +1266,7 @@ export class ChatStore {
     this.flush();
     if (!this.accepts(id)) return false;
     const { meta, chat } = this.threads.get(id)!;
+    this.cleared.set(id, (this.cleared.get(id) ?? 0) + 1);
     this.gen.set(id, ++this.nextGen);
     if (meta.started || hasRunningShell(chat)) void this.closeProcess(id);
     this.forgetNotes(id);

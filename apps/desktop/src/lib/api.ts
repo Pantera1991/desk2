@@ -1839,6 +1839,7 @@ export const api = {
         },
   /** An update or restart is about to close Desk: `cb` writes down what works now. */
   onUpdateLeaving: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("update://leaving", cb) : () => {}),
+  onChatHistoryFlush: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("chat-history://flush", cb) : () => {}),
   updateResumeSave: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> => invoke("update_resume_save", { ...plan }),
   updateResumeCheckpoint: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> =>
     isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
@@ -1870,6 +1871,43 @@ export const api = {
       : Promise.reject(new Error("Polecenia powłoki działają tylko w aplikacji desktopowej Desk.")),
   chatShellStop: (runId: string): Promise<boolean> =>
     isTauriRuntime() ? invoke<boolean>("chat_shell_stop", { runId }) : Promise.resolve(false),
+  chatHistoryList: (): Promise<import("./chatHistory").ChatHistoryIndexEntry[]> =>
+    isTauriRuntime() ? invoke("chat_history_list") : Promise.resolve([]),
+  chatHistoryRead: (id: string, opts?: { limit?: number; before?: number }): Promise<import("./chatHistory").ChatHistoryPage | null> =>
+    isTauriRuntime() ? invoke("chat_history_read", { id, limit: opts?.limit ?? null, before: opts?.before ?? null }) : Promise.resolve(null),
+  chatHistoryWrite: (
+    record: import("./chatHistory").StoredConversation,
+    opts?: { keepPrefix?: number; baseFirstTurnId?: string; verify?: boolean; onlyIfLonger?: boolean },
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry> =>
+    invoke("chat_history_write", {
+      record,
+      keepPrefix: opts?.keepPrefix ?? null,
+      baseFirstTurnId: opts?.baseFirstTurnId ?? null,
+      verify: opts?.verify ?? null,
+      onlyIfLonger: opts?.onlyIfLonger ?? null,
+    }),
+  chatHistoryPatchMeta: (
+    id: string,
+    patch: import("./chatHistory").MetaPatch,
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry | null> =>
+    isTauriRuntime() ? invoke("chat_history_patch_meta", { id, patch }) : Promise.resolve(null),
+  chatHistoryCopy: (
+    fromId: string,
+    toId: string,
+    toKind: import("./chatHistory").StoredKind,
+    patch?: import("./chatHistory").MetaPatch,
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry | null> =>
+    isTauriRuntime() ? invoke("chat_history_copy", { fromId, toId, toKind, patch: patch ?? null }) : Promise.resolve(null),
+  chatHistoryDelete: (id: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke("chat_history_delete", { id }) : Promise.resolve(false),
+  chatHistoryStats: (): Promise<import("./chatHistory").ChatHistoryStats | null> =>
+    isTauriRuntime() ? invoke("chat_history_stats") : Promise.resolve(null),
+  chatHistoryRecover: (
+    request: import("./chatHistory").RecoverRequest,
+  ): Promise<import("./chatHistory").RecoverResult | null> =>
+    isTauriRuntime() ? invoke("chat_history_recover", { request }) : Promise.resolve(null),
+  chatHistoryFlushed: (): Promise<void> =>
+    isTauriRuntime() ? invoke("chat_history_flushed") : Promise.resolve(),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },

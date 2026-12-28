@@ -365,7 +365,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         for (const entry of pendingNow) {
           if (lockedRef.current) break;
           try {
-            await api.restoreResume(entry.slug);
+            const opened = await api.restoreResume(entry.slug);
+            if (opened !== entry.slug && activeRef.current === entry.slug) setActiveSlug(opened);
             done.push(entry.slug);
           } catch (err) {
             if (lockedRef.current) break;

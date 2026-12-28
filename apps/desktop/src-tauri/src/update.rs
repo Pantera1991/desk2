@@ -872,6 +872,7 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         move || {
             let (app, version) = leaving;
             crate::one_copy::leaving();
+            crate::chat_history::flush_on_exit(&app);
             crate::after_update::prepare(&app, version.trim_start_matches('v'));
             crate::artifacts::host::goodbye(&app);
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -913,6 +914,7 @@ pub(crate) fn restart(app: &AppHandle, version: &str) {
     #[cfg(target_os = "macos")]
     crate::mac_quit::prepare_restart(app);
     crate::one_copy::leaving();
+    crate::chat_history::flush_on_exit(app);
     crate::after_update::prepare(app, version);
     crate::artifacts::host::goodbye(app);
     std::thread::sleep(std::time::Duration::from_millis(200));

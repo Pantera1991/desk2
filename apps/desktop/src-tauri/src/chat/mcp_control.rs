@@ -32,7 +32,7 @@ pub struct Operation {
     name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Server {
     name: String,
     status: &'static str,
@@ -98,6 +98,55 @@ fn open_auth(answer: &Value) -> Result<(), String> {
     crate::preview::open_external(url.as_str(), "auto").map_err(|_| bad_link())
 }
 
+fn unavailable() -> String {
+    tr!("Stan sesji MCP jest niedostępny. Wyślij wiadomość w tym czacie i odśwież panel.",
+        "Session MCP status is unavailable. Send a message in this chat and refresh the panel.").to_owned()
+}
+
+fn refused() -> String {
+    tr!("Claude odrzucił tę operację. Sprawdź serwer poleceniem /mcp w terminalu Claude.",
+        "Claude declined this operation. Check the server with /mcp in the Claude terminal.").to_owned()
+}
+
+fn run_operation<S, R>(
+    operation: Operation,
+    mut status: S,
+    request: R,
+    on_unavailable: impl Fn() -> String,
+    on_refused: impl Fn() -> String,
+    on_auth: impl Fn(&Value) -> Result<(), String>,
+) -> Result<Vec<Server>, String>
+where
+    S: FnMut() -> Result<Vec<Server>, String>,
+    R: FnOnce(Value) -> Result<Option<Value>, String>,
+{
+    let Operation { action, name } = operation;
+    if !status()?.iter().any(|server| server.name == name) {
+        return Err(tr!("W tej sesji nie ma serwera o tej nazwie. Wybierz serwer z listy.",
+            "This session has no server by that name. Choose a server from the list.").into());
+    }
+    match request(action.request(&name)) {
+        Ok(Some(answer)) => {
+            if matches!(action, McpAction::Authenticate) {
+                on_auth(&answer)?;
+            }
+            status()
+        }
+        Ok(None) => Err(on_unavailable()),
+        Err(_) => {
+            // Claude answers `mcp_toggle` (enable) and `mcp_reconnect` with an error when the
+            // server reaches `needs-auth`. That state means sign-in is needed, not a refusal.
+            if matches!(action, McpAction::Enable | McpAction::Reconnect)
+                && let Ok(after) = status()
+                && after.iter().any(|server| server.name == name && server.status == "auth")
+            {
+                return Ok(after);
+            }
+            Err(on_refused())
+        }
+    }
+}
+
 #[tauri::command(async)]
 pub fn chat_mcp_live(
     chats: State<Chats>,
@@ -106,8 +155,6 @@ pub fn chat_mcp_live(
     operation: Option<Operation>,
 ) -> Result<Vec<Server>, String> {
     super::unlocked(&lock)?;
-    let unavailable = || tr!("Stan sesji MCP jest niedostępny. Wyślij wiadomość w tym czacie i odśwież panel.",
-        "Session MCP status is unavailable. Send a message in this chat and refresh the panel.").to_owned();
     let chat = chats.get(&chat_id).map_err(|_| unavailable())?;
     {
         let chat = chat.lock().unwrap();
@@ -122,18 +169,15 @@ pub fn chat_mcp_live(
     chats.warm(&chat_id).map_err(|_| unavailable())?;
     let status = || Chat::ask(&chat, "mcp_status", Duration::from_secs(8))?
         .and_then(|answer| servers(&answer)).ok_or_else(unavailable);
-    if let Some(Operation { action, name }) = operation {
-        let refused = || tr!("Claude odrzucił tę operację. Sprawdź serwer poleceniem /mcp w terminalu Claude.",
-            "Claude declined this operation. Check the server with /mcp in the Claude terminal.").to_owned();
-        if !status()?.iter().any(|server| server.name == name) {
-            return Err(tr!("W tej sesji nie ma serwera o tej nazwie. Wybierz serwer z listy.",
-                "This session has no server by that name. Choose a server from the list.").into());
-        }
-        let answer = Chat::request(&chat, action.request(&name), Duration::from_secs(30))
-            .map_err(|_| refused())?.ok_or_else(unavailable)?;
-        if matches!(action, McpAction::Authenticate) {
-            open_auth(&answer)?;
-        }
+    if let Some(op) = operation {
+        return run_operation(
+            op,
+            status,
+            |req| Chat::request(&chat, req, Duration::from_secs(30)),
+            unavailable,
+            refused,
+            open_auth,
+        );
     }
     status()
 }
@@ -177,5 +221,50 @@ mod tests {
     fn switches_use_the_same_protocol_with_opposite_flags() {
         assert_eq!(McpAction::Enable.request("demo"), json!({"subtype":"mcp_toggle","serverName":"demo","enabled":true}));
         assert_eq!(McpAction::Disable.request("demo"), json!({"subtype":"mcp_toggle","serverName":"demo","enabled":false}));
+    }
+
+    #[test]
+    fn enable_and_reconnect_ending_in_needs_auth_are_not_reported_as_declined() {
+        let srv = |status: &'static str| Server { name: "claude.ai Asana".into(), status, reason: None };
+        for (action, before) in [(McpAction::Enable, "disabled"), (McpAction::Reconnect, "auth")] {
+            let mut calls = 0;
+            let out = run_operation(
+                Operation { action, name: "claude.ai Asana".into() },
+                || {
+                    calls += 1;
+                    Ok(vec![srv(if calls == 1 { before } else { "auth" })])
+                },
+                |_| Err("needs auth".into()),
+                || "unavailable".into(),
+                || "declined".into(),
+                |_| Ok(()),
+            ).expect("needs-auth after enable/reconnect must succeed");
+            assert_eq!(out[0].status, "auth");
+        }
+    }
+
+    #[test]
+    fn real_refusals_still_return_declined_error() {
+        let srv = |status: &'static str| Server { name: "demo".into(), status, reason: None };
+        for (action, before, after) in [
+            (McpAction::Enable, "disabled", "disabled"),
+            (McpAction::Reconnect, "failed", "failed"),
+            (McpAction::Disable, "auth", "auth"),
+            (McpAction::Authenticate, "auth", "auth"),
+        ] {
+            let mut calls = 0;
+            let err = run_operation(
+                Operation { action, name: "demo".into() },
+                || {
+                    calls += 1;
+                    Ok(vec![srv(if calls == 1 { before } else { after })])
+                },
+                |_| Err("declined".into()),
+                || "unavailable".into(),
+                || "declined".into(),
+                |_| Ok(()),
+            ).unwrap_err();
+            assert_eq!(err, "declined");
+        }
     }
 }

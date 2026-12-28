@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createScrollKeeper, SCROLL_AWAY_THRESHOLD, SCROLL_BOTTOM_THRESHOLD } from "./chatScroll";
+import { createScrollKeeper, isNearHistoryTop, SCROLL_AWAY_THRESHOLD, SCROLL_BOTTOM_THRESHOLD, SCROLL_NEAR_TOP_THRESHOLD } from "./chatScroll";
 
 interface FakeRow {
   id: string;
@@ -184,5 +184,29 @@ describe("chatScroll (column-reverse place keeper)", () => {
     sim.userScrollTo(-(SCROLL_BOTTOM_THRESHOLD + 120));
     expect(sim.keeper.isAway()).toBe(true);
     expect(vi.fn()).toBeDefined();
+  });
+
+  it("triggers near-top detection and keeps the read turn fixed when 30 older turns prepend above it", () => {
+    const rows: FakeRow[] = Array.from({ length: 30 }, (_, i) => ({ id: `t${i + 30}`, height: 40, connected: true }));
+    const sim = createFakeColumnReverse(rows, 300);
+
+    // Total height = 1200, viewport = 300 => minScrollTop = -900.
+    expect(isNearHistoryTop(0, 1200, 300)).toBe(false);
+    expect(isNearHistoryTop(-500, 1200, 300)).toBe(false);
+    expect(isNearHistoryTop(-(900 - SCROLL_NEAR_TOP_THRESHOLD), 1200, 300)).toBe(true);
+    // Non-scrollable short log never triggers near-top loading.
+    expect(isNearHistoryTop(0, 200, 300)).toBe(false);
+
+    // User scrolls near the top and reads t31.
+    sim.userScrollTo(-750);
+    const readRow = rows[1]!;
+    const before = sim.visualTopOf(readRow);
+
+    // Prepend 30 older turns above rows[0] (total height +1200px) and notify ResizeObserver.
+    const older: FakeRow[] = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, height: 40, connected: true }));
+    rows.unshift(...older);
+    sim.keeper.onResize();
+
+    expect(Math.round(sim.visualTopOf(readRow) - before)).toBe(0);
   });
 });

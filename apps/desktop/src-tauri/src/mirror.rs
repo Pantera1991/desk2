@@ -596,6 +596,87 @@ pub fn past(agent: &str, id: &str, text: &str, cut: bool) -> Vec<Past> {
     times.into_iter().zip(events).skip(from).map(|(at, event)| Past { at, event }).collect()
 }
 
+/// Replays every event in a Gemini JSON session document without prompt-count truncation.
+pub(crate) fn past_document(agent: &str, id: &str, text: &str) -> Vec<Past> {
+    let (mut events, mut no_echo) = (Vec::new(), |_: &str| false);
+    let mut other = stream::Stream::new(id.into());
+    other.document(agent, text, &mut no_echo, &mut events);
+    other.end(true, &mut events);
+    events.into_iter().map(|event| Past { at: 0, event }).collect()
+}
+
+/// Replays a byte slice of a JSONL transcript starting at `chunk_start` without the 40-prompt limit.
+/// When `chunk_start > 0`, skips the leading partial line and drops any events before the first
+/// `UserMessage`, returning the exact file byte offset of that `UserMessage` line so the next
+/// earlier chunk ends right before it with zero boundary overlap or split turns.
+pub(crate) fn past_chunk_aligned(agent: &str, id: &str, bytes: &[u8], chunk_start: u64) -> (Vec<Past>, u64) {
+    let skip = if chunk_start == 0 {
+        0
+    } else {
+        match memchr::memchr(b'\n', bytes) {
+            Some(i) => i + 1,
+            None => return (Vec::new(), chunk_start),
+        }
+    };
+    let slice = &bytes[skip..];
+    let (mut events, mut times, mut at) = (Vec::new(), Vec::new(), 0i64);
+    let mut no_echo = |_: &str| false;
+    let mut claude = Replay::new(Some(id.into()));
+    let mut other = stream::Stream::new(id.into());
+    let mut first_prompt: Option<(usize, u64)> = None;
+
+    let mut pos = 0usize;
+    while pos < slice.len() {
+        let line_end = memchr::memchr(b'\n', &slice[pos..]).map_or(slice.len(), |i| pos + i);
+        let raw_line = &slice[pos..line_end];
+        let line_str = String::from_utf8_lossy(raw_line);
+        let line = line_str.trim_end_matches('\r');
+        let line_abs_offset = chunk_start + (skip + pos) as u64;
+        let before_len = events.len();
+        if agent == "claude" {
+            claude.line(line, &mut no_echo, &mut events);
+        } else {
+            other.line(agent, line, &mut no_echo, &mut events);
+        }
+        if events.len() > before_len {
+            at = line_time(line).unwrap_or(at);
+            times.resize(events.len(), at);
+            if first_prompt.is_none() {
+                if let Some(rel) = events[before_len..]
+                    .iter()
+                    .position(|e| matches!(e, ChatEvent::UserMessage { .. }))
+                {
+                    first_prompt = Some((before_len + rel, line_abs_offset));
+                }
+            }
+        }
+        pos = if line_end < slice.len() { line_end + 1 } else { slice.len() };
+    }
+
+    if claude.running {
+        claude.end_turn(true, &mut events);
+    }
+    other.end(true, &mut events);
+    times.resize(events.len(), at);
+
+    if chunk_start == 0 {
+        let all = times.into_iter().zip(events).map(|(at, event)| Past { at, event }).collect();
+        return (all, 0);
+    }
+    match first_prompt {
+        Some((ev_idx, byte_off)) => {
+            let aligned = times
+                .into_iter()
+                .zip(events)
+                .skip(ev_idx)
+                .map(|(at, event)| Past { at, event })
+                .collect();
+            (aligned, byte_off)
+        }
+        None => (Vec::new(), chunk_start),
+    }
+}
+
 /// A live session read for a phone.
 pub(crate) struct Conversation {
     pub agent: String,

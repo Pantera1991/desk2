@@ -148,7 +148,7 @@ export class UpdateResume {
   constructor(private desk: {
     store: ChatStore;
     queue: MessageQueue;
-    kept: Pick<KeptChats, "open">;
+    kept: Pick<KeptChats, "open"> & Partial<Pick<KeptChats, "ensureLoaded">>;
     team: Pick<TeamChannel, "goOn">;
     backend: ResumeBackend;
     /** A locked Desk starts no agent. */
@@ -231,14 +231,21 @@ export class UpdateResume {
     // The owner was quicker: the conversation goes on with their message.
     const now = store.get(chatId);
     if (now?.meta.started || now?.chat.busy) return null;
+    const openedFromDisk = kept.open(chatId);
+    if (openedFromDisk) await kept.ensureLoaded?.(chatId);
+    const loadedTurns = store.get(chatId)?.chat.turns ?? [];
     if (meta) {
+      const resumeTurns = item.turns ?? [];
+      const mergedTurns = loadedTurns.length > resumeTurns.length
+        ? [...loadedTurns, ...resumeTurns.filter((t) => !loadedTurns.some((x) => x.id === t.id))]
+        : resumeTurns;
       store.seed(
         { ...meta, id: chatId, started: false, mirror: false, mcpChanging: false },
-        { ...reopened(chatId, item.turns ?? []), usage: item.usage ?? null, sessionId: item.sessionId },
+        { ...reopened(chatId, mergedTurns), usage: item.usage ?? store.get(chatId)?.chat.usage ?? null, sessionId: item.sessionId },
         item.owner,
         item.carryOver ? { carryOver: true } : undefined,
       );
-    } else if (!kept.open(chatId)) return REASON.unknown;
+    } else if (!openedFromDisk) return REASON.unknown;
     if (item.reply) team.goOn(chatId, item.reply);
     const children = told.filter((t) => slug && parent(slugOf(t.chatId) ?? "") === slug)
       .map((t) => `${slugOf(t.chatId)} (${t.title}): ${t.why ? `stoi, ${t.why}` : "pracuje dalej"}`);
