@@ -3,11 +3,18 @@
 .dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent)){flex:0 1 auto;min-height:0}
 .dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent))>*{flex:none}
 .dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent))>.queue{flex:0 1 auto;min-height:36px}
-.dc-talk .composer-wrap>.kw-consent{flex:0 1 auto;min-height:128px;max-height:min(60vh,480px)}
+.dc-talk .composer-wrap>.kw-consent{flex:0 1 auto;min-height:184px;max-height:min(60vh,480px)}
 /* In a low tile the consent comes first and the message field is scrolled to: the answers are never out of sight. */
 @container thread (max-height:340px){
   .dc-talk .composer-wrap:has(> .kw-consent){overflow:hidden auto}
-  .dc-talk .composer-wrap>.kw-consent{order:-1}
+  .dc-talk .composer-wrap>.kw-consent{order:-1;min-height:140px}
+  /* What is asked for is seen as well: nobody says yes to a command that is out of sight. */
+  .kw-consent .desk-av,.kw-consent .kw-what>p{display:none}
+  .kw-consent>.kw-ask{padding:4px 12px}
+  .kw-consent .kw-two{flex-direction:row;align-items:baseline;gap:8px}
+  .kw-consent .kw-two>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kw-consent>.kw-what{padding-block:4px 0}
+  .kw-consent>.kw-answers{padding-block:4px 8px}
 }
 .dc-talk .composer-wrap>.questions-slot{flex:0 1 auto;display:grid;grid-template-rows:1fr;min-height:48px;max-height:min(50vh,440px);margin-bottom:-6px;animation:questions-in var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1))}
 .dc-talk .composer-wrap>.questions-slot[data-leaving]{min-height:0;overflow:hidden;animation:questions-out var(--m-base, 200ms) var(--m-ease-exit, cubic-bezier(0.3, 0, 0.8, 0.15)) forwards}
