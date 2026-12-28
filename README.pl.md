@@ -49,6 +49,11 @@ pnpm dev
 
 Podgląd interfejsu w przeglądarce (bez Tauri, przykładowe dane): `pnpm dev:web`.
 
+## Głosy lokalne
+
+- **ZONOS3-Mini (domyślny na macOS, Windows i Linux):** domyślny polski głos **Piotr** (do wyboru także **Marek**, **Anna**, **Kasia**). Kod pomocnika jest na licencji **MIT**, a wagi i syntetyczne profile głosów na **Apache-2.0** — wolno używać w pracy i dla klientów. Wagi modelu (ok. 1,1 GB) pobierają się dopiero po kliknięciu przycisku.
+- **Reverb-TTS (opcjonalny na macOS Apple Silicon) — Tylko do użytku niekomercyjnego:** Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini. Wagi podlegają licencji [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (pobierane osobno, nie są dołączane do paczki).
+
 ## Licencja
 
-MIT.
+MIT. Szczegóły dołączonych pomocników i opcjonalnych modeli w [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

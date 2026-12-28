@@ -87,7 +87,33 @@ PARTICULAR PURPOSE. See the GNU General Public License for more details.
 Full license text: https://www.gnu.org/licenses/gpl-3.0.en.html
 ```
 
+## Local ZONOS3-Mini voice helper (`zonos3-tts-helper`)
+
+When bundled, `zonos3-tts-helper` is a separate executable distributed alongside
+Desk for local Polish speech synthesis on macOS, Windows, and Linux. It builds
+from pinned upstream sources verified by SHA-256:
+
+- `Zyphra/ZONOS3-Mini` (`9d9dfaae33f8b8303f22966e7b047fb976f261b2`, **MIT License**)
+- `ggml-org/ggml` (`a05c9922613c6a2230dbb1d0de679519ecafb4f0`, **MIT License**)
+- `Zyphra/zyphra-textnorm` (`bc3157c0e213bed7ee608c36c4e102f76994383b`, **MIT AND Apache-2.0 AND Unicode-3.0**)
+- Vendored C++ dependencies in `ZONOS3-Mini`: `nlohmann/json` (MIT), `yhirose/cpp-httplib` (MIT), `pboettch/json-schema-validator` (MIT), OpenLDAP LMDB 0.9.36 (OpenLDAP Public License).
+
+The full runtime notices are emitted by `zonos3-tts-helper --license` and bundled
+in application resources as `zonos3-third-party.txt`.
+
+Model weights (`backbone-ptq-edit.gguf`, `zac-keep2.gguf`, pinned to Hugging Face
+commit `8843977b1f3340c2bd8d7082692809ad5189e33c`) are downloaded on demand at
+runtime with SHA-256 verification and are **not** bundled in the repository or
+installers. Both the weights and the four bundled synthetic Polish voice profiles
+(`Piotr.npy`, `Marek.npy`, `Anna.npy`, `Kasia.npy`, generated without cloning any
+real person) are licensed under **Apache License 2.0** and may be used at work
+and for clients.
+
 ## Local Reverb helper runtime
+
+**Non-commercial use only (Tylko do użytku niekomercyjnego):** Do not use this
+voice at work or for clients. For work, choose ZONOS3-Mini.
+License: https://creativecommons.org/licenses/by-nc/4.0/
 
 The helper links the official llama.cpp runtime and TTS runner from
 `ggml-org/llama.cpp`, revision `18e1bd7e513971330432b4d0f5b217cf5237dbc1`.
@@ -96,8 +122,9 @@ and dependency notices are embedded in `reverb-tts-helper --license` and
 included in the application resources as `reverb-third-party.txt`.
 
 This notice covers **code**, not model weights. Reverb model weights have their
-own **CC BY-NC 4.0** terms and are not included in the repository or application
-bundle. The MIT code license does not grant commercial rights to those weights.
+own **CC BY-NC 4.0** terms (https://creativecommons.org/licenses/by-nc/4.0/) and
+are not included in the repository or application bundle. The MIT code license
+does not grant commercial rights to those weights.
 
 MIT License
 
