@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import { FRAME, arrange, fit, inSight, readCanvas, saveCanvas, stepped, zoomAt, type View } from "./canvasModel";
 

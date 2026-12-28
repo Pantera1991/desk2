@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CallEngine, isLikelySelfEcho, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";

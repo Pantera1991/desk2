@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Account, AgentInfo, Layout } from "@desk2/protocol";
 import { readLastChoice, rememberAccount, rememberChoice, startChoice } from "./lastChoice";
