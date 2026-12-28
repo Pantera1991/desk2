@@ -334,6 +334,11 @@ fn near_name(query: &str, cand: &str) -> bool {
         if ql < 5 || cl < 5 {
             return false;
         }
+        // "Włącz" and "wyłącz" are one letter apart and mean the opposite; so may words that begin differently.
+        let switches = |w: &str| w.starts_with("wlacz") || w.starts_with("wylacz");
+        if switches(q) || switches(c) || q.chars().next() != c.chars().next() {
+            return false;
+        }
         let max_ed = if ql.min(cl) >= 9 { 2 } else { 1 };
         if ql.abs_diff(cl) > max_ed || edit_distance(q, c) > max_ed {
             return false;
@@ -1122,6 +1127,15 @@ mod tests {
         let mut cut = v.clone();
         cut.complete = false;
         assert_eq!(click(&cut, "odswierz"), None, "incomplete view never guesses");
+    }
+
+    #[test]
+    fn a_typo_never_turns_a_name_into_its_opposite() {
+        let v = view(vec![thing(1, "AXButton", "Wyłącz"), thing(2, "AXButton", "Podaj")]);
+        assert_eq!(click(&v, "włącz"), None);
+        assert_eq!(click(&v, "dodaj"), None);
+        assert_eq!(click(&view(vec![thing(1, "AXButton", "Włącz dźwięk")]), "wyłącz dźwięk"), None);
+        assert_eq!(click(&v, "wyłącz"), Some(Choice::Do(0)));
     }
 
     #[test]
