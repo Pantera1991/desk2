@@ -29,7 +29,7 @@ const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf
 const px = (value: string) => [...value.replace(/var\([^)]*\)/g, "").matchAll(/-?\d*\.?\d+(?=px)/g)].map((m) => Math.abs(Number(m[0])));
 
 /** Colours written by hand outside the themes (docs/UI.md). The number only goes down: lower it after a sheet is cleaned. */
-const COLOURS_LEFT = 249;
+const COLOURS_LEFT = 147;
 const colours = (css: string) => css.replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)/g, "").match(/#[0-9a-f]{3,8}\b(?=[^{}]*[;}])|rgba?\(/gi)?.length ?? 0;
 
 /** Declarations outside the scale in a list of CSS declarations. */

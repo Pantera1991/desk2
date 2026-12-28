@@ -425,7 +425,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
 .se .se-bar .icon-btn{width:30px;height:30px;flex:none}
 .se .se-open-tree[data-hidden="true"]{display:none}
-.se .se-barmenu{position:absolute;right:0;top:36px;width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px;background:var(--elevated);border:1px solid var(--hairline-strong);box-shadow:0 16px 40px rgba(0,0,0,.4);backdrop-filter:none}
+.se .se-barmenu{position:absolute;right:0;top:36px;width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
 .se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:8px 10px 4px;font-size:12px;color:var(--fg-muted)}
 .se .se-barmenu.gear-pop button[role]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:var(--space-1\.5) var(--space-2\.5) var(--space-1\.5) var(--space-8);text-align:left;position:relative}
 .se .se-barmenu.gear-pop button[aria-checked=true]::before{content:"";position:absolute;left:14px;top:50%;width:7px;height:7px;transform:translateY(-50%);border-radius:50%;background:var(--fg)}
@@ -441,7 +441,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-split-picker{position:relative;display:grid;place-items:center;padding:24px;background:var(--canvas);border-left:1px solid var(--hairline)}
 .se .se-split-x{position:absolute;top:10px;right:12px;width:28px;height:28px;color:var(--fg-muted)}
 .se .se-split-x:hover{color:var(--fg);background:var(--elevated-2)}
-.se .se-split-card{width:min(380px,100%);border-radius:12px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:0 18px 48px rgba(0,0,0,.38);overflow:hidden}
+.se .se-split-card{width:min(380px,100%);border-radius:12px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:var(--shadow-menu);overflow:hidden}
 .se .se-split-search{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3);border-bottom:1px solid var(--hairline);color:var(--fg-muted)}
 .se .se-split-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--fg);font:inherit;font-size:13px}
 .se .se-split-search input::placeholder{color:var(--fg-subtle)}

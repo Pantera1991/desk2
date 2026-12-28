@@ -510,7 +510,7 @@ export function BotInspector({
                 </div>
                 <button
                   type="button"
-                  className="bots-switch"
+                  className="switch"
                   role="switch"
                   aria-checked={Boolean(bot.quietWhenNoAction)}
                   aria-label={tr("Ciche rutyny")}

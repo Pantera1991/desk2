@@ -133,7 +133,7 @@
 .dc-talk .model-pick .model-pick-mgr { padding:1px var(--space-1\.5); border-radius:9999px; background:color-mix(in oklab, var(--amber) 16%, var(--elevated-2)); border:1px solid color-mix(in oklab, var(--amber) 45%, transparent); font-size:11px; font-weight:600; color:var(--amber); white-space:nowrap }
 .dc-talk .ctool.pm-tool[aria-pressed="true"] { color:var(--accent); background:color-mix(in oklab, var(--accent) 14%, var(--elevated-2)); border:1px solid color-mix(in oklab, var(--accent) 42%, transparent) }
 .dc-talk .branch-meta-btn { max-width:min(200px,100%) }
-.dc-talk .branch-pop { position:absolute; left:0; bottom:30px; width:252px; --menu-max:290px; padding:6px; border-radius:12px; border:1px solid var(--hairline-strong); background:var(--elevated); box-shadow:0 20px 50px rgba(0,0,0,.48); z-index:40 }
+.dc-talk .branch-pop { position:absolute; left:0; bottom:30px; width:252px; --menu-max:290px; padding:6px }
 .dc-talk .branch-pop-head { padding:var(--space-1) var(--space-2) var(--space-0\.5); font-size:11px }
 .dc-talk .branch-pop-dirty { padding:0 var(--space-2) var(--space-1); font-size:11px; color:var(--amber) }
 .dc-talk .branch-pop-item { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:var(--space-1\.5) var(--space-2); border-radius:8px; font-size:12px; text-align:left }
@@ -220,8 +220,8 @@
   .dc-talk .list-open[data-hidden] { display:grid }
 }
 .dc-talk { position:relative }
-.dc-talk .nb-scrim { position:absolute; inset:0; background:rgba(0,0,0,.5); display:grid; grid-template-rows:minmax(0,1fr); place-items:center; z-index:60 }
-.dc-talk .nb-dlg { width:min(560px,92%); background:var(--elevated); border:1px solid var(--hairline-strong); border-radius:16px; padding:var(--space-5); display:flex; flex-direction:column; gap:16px; box-shadow:0 24px 60px rgba(0,0,0,.45) }
+.dc-talk .nb-scrim { position:absolute; inset:0; background:var(--scrim); display:grid; grid-template-rows:minmax(0,1fr); place-items:center; z-index:60 }
+.dc-talk .nb-dlg { width:min(560px,92%); background:var(--elevated); border:1px solid var(--hairline-strong); border-radius:16px; padding:var(--space-5); display:flex; flex-direction:column; gap:16px; box-shadow:var(--shadow-dialog) }
 .dc-talk .nb-dlg { max-height:calc(100% - var(--space-5)) }
 /* The room at the sides keeps the focus rings and the pen of the avatar whole. */
 .dc-talk .nb-body { display:flex; flex-direction:column; gap:inherit; min-height:0; overflow-y:auto; margin:0 -8px; padding:2px 8px }
@@ -267,7 +267,7 @@
 .dc-talk .ptab-x { width:22px; height:22px; border-radius:8px; display:grid; place-items:center; color:var(--fg-subtle); margin-right:4px; flex:none }
 .dc-talk .ptab-x:hover { background:var(--elevated); color:var(--fg) }
 .dc-talk .pane-bar .icon-btn { width:var(--bar-control); height:var(--bar-control); flex:none }
-.dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:0 16px 40px rgba(0,0,0,.4); backdrop-filter:none }
+.dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-menu) }
 .dc-talk .gear-pop { position:absolute; right:0; top:36px; width:270px; z-index:40; padding:6px }
 .dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:8px 10px 4px; font-size:12px; color:var(--fg-muted) }
 .dc-talk .gear-pop button { display:flex; align-items:center; gap:10px; width:100%; padding:var(--space-1\.5) var(--space-2\.5); text-align:left; position:relative }
@@ -374,21 +374,13 @@
 }
 .dc-talk .live-call-btn[aria-pressed="true"] {
   border-color: color-mix(in oklab, var(--accent) 70%, transparent);
-  background: radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--accent) 28%, transparent), rgba(99, 102, 241, .22));
+  background: var(--accent-soft);
   color: var(--accent);
-  box-shadow: 0 0 16px color-mix(in oklab, var(--accent) 35%, transparent);
-}
-.dc-talk .composer[data-live-state="thinking"] .live-call-btn[aria-pressed="true"] {
-  border-color: rgba(168, 85, 247, .75);
-  background: radial-gradient(circle at 35% 30%, rgba(168, 85, 247, .30), rgba(99, 102, 241, .24));
-  color: #d8b4fe;
-  box-shadow: 0 0 16px rgba(168, 85, 247, .38);
 }
 .dc-talk .composer[data-live-state="speaking"] .live-call-btn[aria-pressed="true"] {
   border-color: color-mix(in oklab, var(--emerald) 75%, transparent);
-  background: radial-gradient(circle at 35% 30%, color-mix(in oklab, var(--emerald) 30%, transparent), color-mix(in oklab, var(--accent) 20%, transparent));
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
   color: var(--emerald);
-  box-shadow: 0 0 16px color-mix(in oklab, var(--emerald) 40%, transparent);
 }
 .dc-talk .composer[data-live-state="muted"] .live-call-btn[aria-pressed="true"] {
   border-color: color-mix(in oklab, var(--amber) 55%, transparent);
@@ -459,8 +451,8 @@
   border-color: color-mix(in oklab, var(--accent) 32%, transparent);
 }
 .dc-talk .live-inline-bar[data-state="thinking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, rgba(168, 85, 247, .16));
-  border-color: rgba(168, 85, 247, .36);
+  background: color-mix(in oklab, var(--elevated-2) 82%, var(--accent-soft));
+  border-color: var(--accent-line);
 }
 .dc-talk .live-inline-bar[data-state="speaking"] {
   background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--emerald) 16%, transparent));
@@ -478,14 +470,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: #bae6fd; }
-.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: #e9d5ff; }
-.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: #a7f3d0; }
-.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: #fde68a; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: #0369a1; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: #7e22ce; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: #047857; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: #b45309; }
+.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: var(--accent); }
+.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: var(--accent); }
+.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: var(--emerald); }
+.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: var(--amber); }
 .dc-talk .live-inline-err {
   color: var(--rose);
   font-size: var(--text-caption);

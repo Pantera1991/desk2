@@ -163,7 +163,7 @@ export function Routines(props: RoutinesProps) {
                   <strong className="clip" title={task || bot.name}>{task || describeCron(sched.cron)}</strong>
                   <span className="muted clip">{describeCron(sched.cron)}{next ? ` · ${next}` : ""}</span>
                 </div>
-                <button type="button" className="bots-switch" role="switch" aria-checked={!bot.paused} aria-label={describeCron(sched.cron)} onClick={() => void onTogglePaused(bot)} />
+                <button type="button" className="switch" role="switch" aria-checked={!bot.paused} aria-label={describeCron(sched.cron)} onClick={() => void onTogglePaused(bot)} />
                 <button type="button" className="icon-btn bots-routine-del" title={tr("Usuń rutynę")} aria-label={tr("Usuń rutynę")} onClick={() => void onRemoveSchedule(bot, sched.cron)}><X size={12} /></button>
               </div>
             );
@@ -182,7 +182,7 @@ export function Routines(props: RoutinesProps) {
                   </button>
                   {t.kind === "webhook" && <button type="button" className="bots-inline-link" onClick={() => void onCopyWebhook(bot)}><Copy size={10} aria-hidden="true" /> {tr("Kopiuj curl z tokenem")}</button>}
                 </div>
-                <button type="button" className="bots-switch" role="switch" aria-checked={!bot.paused} aria-label={`${tr("Budzenie")}: ${title}`} onClick={() => void onTogglePaused(bot)} />
+                <button type="button" className="switch" role="switch" aria-checked={!bot.paused} aria-label={`${tr("Budzenie")}: ${title}`} onClick={() => void onTogglePaused(bot)} />
               </div>
             );
           })}

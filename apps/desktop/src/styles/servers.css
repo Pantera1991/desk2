@@ -23,7 +23,7 @@
 .dn .surface{background:var(--elevated);border:1px solid var(--hairline);box-shadow:none}
 .dn .card{border-radius:16px}
 .dn .dn-more-wrap{position:relative}
-.dn .dn-menu{right:0;top:calc(100% + 6px);min-width:236px;box-shadow:0 12px 28px -16px rgba(0,0,0,.55)}
+.dn .dn-menu{right:0;top:calc(100% + 6px);min-width:236px}
 .dn .dn-columns{display:grid;grid-template-columns:minmax(0,1.76fr) minmax(364px,1fr);align-items:start;gap:16px}
 .dn .dn-left{min-width:0;gap:12px}
 .dn .dn-map{border-radius:16px;position:relative;overflow:hidden;background:var(--elevated);border:1px solid var(--hairline);box-shadow:none}
