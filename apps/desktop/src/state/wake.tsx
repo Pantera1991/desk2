@@ -112,7 +112,6 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
   latest.current = { desk, navigate, toast, lang, callEngine, evening };
   const ready = useRef(false);
   const settings = useRef(loadWakeSettings(storage()));
-  const [speaking, setSpeaking] = useState(false);
   /** A native conversation is on: it has the microphone, but sends no microphone events. */
   const [talking, setTalking] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -172,13 +171,14 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (desk.locked && talking) void api.voiceLiveStop().catch(() => {});
   }, [desk.locked, talking]);
-  const blocked = desk.locked || talking || starting || speaking || call.phase === "active" || call.phase === "ringing" || live.state.phase !== "idle" || live.fnHold;
+  // Desk's own speaker output is gated by backend `CutIn` (and bypassed on headphones), so
+  // "Hej Desk" / "Stop" stays listening while Desk speaks instead of cutting the mic off.
+  const blocked = desk.locked || talking || starting || call.phase === "active" || call.phase === "ringing" || live.state.phase !== "idle" || live.fnHold;
   useEffect(() => controller.setBlocked(blocked), [blocked, controller]);
 
   useEffect(() => {
     if (!native) return;
     let active = true;
-    let tail: ReturnType<typeof setTimeout> | null = null;
     let asked = 0;
     let target: string | undefined;
     try { target = getCurrentWebview().label; } catch { target = undefined; }
@@ -206,11 +206,6 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
         });
       }),
       listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => controller.handleError(payload), listenOpts),
-      listen<VoiceEvents["voice://speaking"]>("voice://speaking", ({ payload }) => {
-        if (tail !== null) clearTimeout(tail);
-        if (payload.state === "start") setSpeaking(true);
-        else tail = setTimeout(() => { if (active) setSpeaking(false); }, 800);
-      }, listenOpts),
     ];
     void Promise.all(subscriptions).then(() => {
       if (!active) return;
@@ -220,7 +215,6 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
       ready.current = false;
-      if (tail !== null) clearTimeout(tail);
       controller.dispose();
       subscriptions.forEach((subscription) => { void subscription.then((off) => off()).catch(() => {}); });
     };

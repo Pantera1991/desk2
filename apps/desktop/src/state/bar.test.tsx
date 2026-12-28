@@ -39,6 +39,7 @@ const api = vi.hoisted(() => {
     onVoiceFinal: listen("final"),
     onVoiceError: listen("error"),
     onVoiceSpeaking: listen("speaking"),
+    onVoiceBargeIn: listen("barge-in"),
     onFreefallOrders: listen("orders"),
     onVoiceQuick: listen("quick"),
     freefallAppear: vi.fn(async () => {}),
