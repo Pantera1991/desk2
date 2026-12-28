@@ -66,6 +66,34 @@ describe("quick commands", () => {
     expect(parseQuick("wpisz moje hasło")).toEqual(does({ kind: "type", text: "moje hasło" }));
   });
 
+  it("routes websites and encodes searches without opening other schemes or credentials", () => {
+    for (const [said, label, url] of [
+      ["Wejdź na Allegro", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro Per", "Allegro", "https://allegro.pl/"],
+      ["Wejdź na Allegro Per", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro?", "Allegro", "https://allegro.pl/"],
+      ["Otwórz stronę onet.pl", "onet.pl", "https://onet.pl/"],
+      ["Wejdź na YouTube", "YouTube", "https://youtube.com/"],
+      ["Wejdź na Bursztynowy Sklep", "Bursztynowy Sklep", "https://www.google.com/search?q=Bursztynowy+Sklep"],
+      ["Wyszukaj C++ & Rust w Google", "C++ & Rust", "https://www.google.com/search?q=C%2B%2B+%26+Rust"],
+    ]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "browse", url, label }));
+    }
+    expect(parseQuick("Otwórz przeglądarkę.pl")).toEqual(does({ kind: "open", app: "przeglądarkę" }));
+    expect(parseQuick("Otwórz Spotify")).toEqual(does({ kind: "open", app: "Spotify" }));
+    expect(parseQuick("Otwórz Nowy folder?")).toEqual(does({ kind: "open", app: "Nowy folder" }));
+    expect(parseQuick("Kliknij Nowy folder?")).toEqual(does({ kind: "click", name: "Nowy folder" }));
+    // Stray tail is stripped only when the name without it matches an exact known target.
+    expect(parseQuick("Otwórz nieznany Per")).toEqual(does({ kind: "open", app: "nieznany Per" }));
+    for (const said of [
+      "wejdź na http://onet.pl", "wejdź na https://user:pass@onet.pl", "wejdź na onet.pl@allegro.pl",
+      "otwórz Brave i wejdź na Bursztynowy Sklep", "otwórz Brave, wejdź na Allegro i usuń konto",
+    ]) {
+      expect(parseQuick(said), said).toBeNull();
+    }
+  });
+
   it("knows the menu of the program in front and its tabs", () => {
     for (const said of ["nowa karta", "Otwórz nową kartę.", "otwórz kartę"]) {
       expect(parseQuick(said), said).toEqual(does({ kind: "menu", item: "newTab" }));

@@ -2,7 +2,7 @@
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
-import type { LiveOutcome, LiveRisk, LiveState } from "./liveSession";
+import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
 
@@ -50,6 +50,8 @@ export interface BarView {
   once?: boolean;
   /** Beside the name of the application, in the other corner. */
   corner?: string;
+  /** One line of what was heard and waits for its turn, which the person may take back; "" when nothing waits. */
+  queued?: string;
 }
 
 /** What comes of it, under a question about something risky. */
@@ -118,6 +120,8 @@ export type BarOrder =
   /** The person writes instead: whatever the microphone has heard does not count. */
   | { type: "typing" }
   | { type: "stop" }
+  /** Takes back what was heard and waits. */
+  | { type: "forget" }
   | { type: "resume" }
   | { type: "retry" }
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
@@ -160,6 +164,18 @@ type Tr = (text: string, vars?: Record<string, string | number>) => string;
 
 /** What fits in the small form of the bar. */
 const ONE_LINE = 44;
+/** Of a sentence that waits, in its one line. */
+const WAITING_CHARS = 40;
+
+/** One line: what was heard and has not been taken up yet, the first of it and how much more. */
+export function waitingLine(waiting: readonly LiveWaiting[], tr: Tr): string {
+  const [first] = waiting;
+  if (!first) return "";
+  const x = first.text.length > WAITING_CHARS ? `${first.text.slice(0, WAITING_CHARS - 1)}…` : first.text;
+  const n = waiting.length - 1;
+  if (first.kind === "fix") return n ? tr("Poprawka: „{x}” i jeszcze {n}", { x, n }) : tr("Poprawka: „{x}”", { x });
+  return n ? tr("Czeka: „{x}” i jeszcze {n}", { x, n }) : tr("Czeka: „{x}”", { x });
+}
 
 const KEYS: Record<string, string> = {
   cmd: "⌘", command: "⌘", meta: "⌘", shift: "⇧", alt: "⌥", option: "⌥", ctrl: "⌃", control: "⌃",
@@ -229,6 +245,7 @@ function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" |
 /** A task that is simply over folds into one line; what the person should read or answer stays open. */
 function ending(o: LiveOutcome, labels: number, tr: Tr): Pick<BarView, "mode" | "text" | "ok"> {
   const simple = o.say.length <= ONE_LINE && !o.say.endsWith("?");
+  if (o.stopped) return { mode: "done", ok: false, text: tr("Zatrzymane") };
   if (simple && o.denied) return { mode: "done", ok: false, text: o.say || tr("Dobrze, nie robię tego") };
   if (simple && o.done && o.acted > 0) return { mode: "done", ok: true, text: o.say || tr("Gotowe") };
   const nothing = labels > 0 ? tr("Pokazuję na ekranie") : tr("Nie wiem, jak to zrobić. Powiedz to inaczej.");
@@ -282,6 +299,7 @@ export function barView(s: BarState, tr: Tr): BarView {
     mode, lang: s.lang, app: live.shot?.targetApp || s.app, listening: s.listening, text: "", detail: "", ok: false,
     yes: "", no: "", frame: "", permissions: [],
     options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut },
+    queued: waitingLine(live.waiting ?? [], tr),
     ...more,
   });
   if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { text: s.told, ok: true, app: s.app });
@@ -389,6 +407,7 @@ export function parseOrder(text: string): BarOrder | null {
     case "leave":
     case "typing":
     case "stop":
+    case "forget":
     case "resume":
     case "retry":
       return { type: o.type };

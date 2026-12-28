@@ -152,9 +152,9 @@ const order = async (o: object) => {
 };
 const view = () => world.views.at(-1) as BarView;
 /** What the person says to the open microphone. */
-const hear = async (text: string, captureId: number) => {
+const hear = async (text: string, captureId: number, durationMs = 10) => {
   await emit("state", { listening: true, held: false, owner: "live", captureId });
-  await emit("final", { text, owner: "live", captureId });
+  await emit("final", { text, durationMs, owner: "live", captureId });
 };
 
 beforeEach(async () => {
@@ -421,7 +421,7 @@ describe("the bar over the system", () => {
     expect(api.voiceSpeakStop).toHaveBeenCalledOnce();
   });
 
-  it("answers out loud what it was asked out loud, and listens again only when it has finished", async () => {
+  it("answers out loud what it was asked out loud, and keeps the hands-free mic open throughout", async () => {
     await render();
     await order({ type: "opened", voice: true });
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
@@ -429,8 +429,10 @@ describe("the bar over the system", () => {
     await hear("co tu widać?", 5);
     expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "piper");
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
+    expect(view()).toMatchObject({ mode: "answer", listening: true });
     await emit("speaking", { state: "end", text: "Widać koszyk." });
-    expect(api.voiceStart).toHaveBeenCalledTimes(2);
+    expect(api.voiceStart).toHaveBeenCalledTimes(1);
+    expect(view()).toMatchObject({ mode: "answer", listening: true });
   });
 
   it("stays silent when the person has chosen text only", async () => {
@@ -439,9 +441,9 @@ describe("the bar over the system", () => {
     await order({ type: "opened", voice: true });
     chats.replies.push({ say: "Widać koszyk.", actions: [], done: true });
     await hear("co tu widać?", 5);
-    expect(view()).toMatchObject({ mode: "answer", text: "Widać koszyk." });
+    expect(view()).toMatchObject({ mode: "answer", text: "Widać koszyk.", listening: true });
     expect(api.voiceSpeak).not.toHaveBeenCalled();
-    expect(api.voiceStart).toHaveBeenCalledTimes(2);
+    expect(api.voiceStart).toHaveBeenCalledTimes(1);
   });
 
   it("speaks the language of Desk", async () => {
@@ -492,7 +494,8 @@ describe("the bar over the system", () => {
     chats.replies.push({ say: "", actions: [{ type: "click", x: 1, y: 1, why: "Zapisz" }], done: true });
     await hear("zapisz to", 5);
     expect(view().mode).toBe("consent");
-    await hear("tak, i nie pytaj więcej", 6);
+    // Hands-free keeps the same capture (5) open through the session.
+    await hear("tak, i nie pytaj więcej", 5);
     expect(api.screenClick).toHaveBeenCalledTimes(1);
     // Desk has started again.
     await act(async () => root.unmount());

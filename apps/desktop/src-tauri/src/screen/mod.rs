@@ -438,6 +438,7 @@ pub fn resolve_app_alias(raw: &str) -> Option<String> {
         "wiadomości" | "wiadomosci" | "messages" => "Messages",
         "ustawienia" | "ustawień" | "ustawienia systemowe" | "ustawień systemowych" | "system settings" => "System Settings",
         "spotify" | "muzyka" => "Spotify",
+        "word" => "Microsoft Word",
         "slack" => "Slack",
         "discord" => "Discord",
         "figma" => "Figma",

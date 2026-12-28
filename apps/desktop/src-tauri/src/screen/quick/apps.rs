@@ -2,7 +2,7 @@
 use super::judge::norm;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSFileManager, NSString};
+use objc2_foundation::{NSBundle, NSFileManager, NSString};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -93,6 +93,28 @@ pub fn pick(known: &[(PathBuf, Vec<String>)], said: &str, alias: Option<&str>) -
     if fit.is_empty() {
         fit = alias.map(named).unwrap_or_default();
     }
+    let trimmed = super::judge::strip_asr_tail(said);
+    if fit.is_empty()
+        && let Some(base) = trimmed
+    {
+        fit = named(base);
+        if fit.is_empty()
+            && let Some(alias) = super::super::resolve_app_alias(base)
+        {
+            fit = named(&alias);
+        }
+    }
+    if fit.is_empty() {
+        let said = trimmed.unwrap_or(said).to_lowercase().replace(['\'', '’', 'ʼ'], "");
+        for suffix in ["owi", "em", "ie", "a", "u", "y"] {
+            if let Some(base) = said.strip_suffix(suffix).filter(|base| base.chars().count() >= 3) {
+                fit.extend(named(base));
+                if let Some(alias) = super::super::resolve_app_alias(base) {
+                    fit.extend(named(&alias));
+                }
+            }
+        }
+    }
     (fit.len() == 1).then(|| fit.into_iter().next().cloned()).flatten()
 }
 
@@ -111,6 +133,41 @@ pub fn find(said: &str) -> Option<PathBuf> {
     });
     known.extend(all().into_iter().filter(|app| !app.path.as_os_str().is_empty()).map(|app| (app.path, vec![app.name])));
     pick(&known, said, alias.as_deref())
+}
+
+/// Browser bundle identifiers, used to distinguish browser commands from other app actions.
+pub fn is_browser(id: &str) -> bool {
+    matches!(id, "com.apple.Safari" | "com.google.Chrome" | "com.brave.Browser" |
+        "org.mozilla.firefox" | "com.microsoft.edgemac" | "company.thebrowser.Browser" |
+        "com.operasoftware.Opera" | "com.vivaldi.Vivaldi" | "org.chromium.Chromium")
+}
+
+pub fn browser(said: &str) -> Option<PathBuf> {
+    let path = find(said)?;
+    let id = autoreleasepool(|_| {
+        let path = NSString::from_str(path.to_str()?);
+        NSBundle::bundleWithPath(&path)?.bundleIdentifier().map(|id| id.to_string())
+    })?;
+    is_browser(&id).then_some(path)
+}
+
+pub fn web_url(raw: &str) -> Option<url::Url> {
+    let url = url::Url::parse(raw).ok()?;
+    (url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none())
+        .then_some(url)
+}
+
+pub fn open_web(url: &url::Url, browser: Option<&Path>) -> bool {
+    let mut open = crate::background::command("/usr/bin/open");
+    if let Some(path) = browser {
+        open.arg("-a").arg(path);
+    }
+    open.arg("--").arg(url.as_str())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 pub fn open(path: &Path) -> bool {
@@ -144,6 +201,13 @@ mod tests {
         assert_eq!(find("piosenki", Some("Spotify")).as_deref(), Some("/A/Spotify.app"));
         assert_eq!(find("editor", None), None);
         assert_eq!(find("raport", Some("raport")), None);
+        assert_eq!(find("Music’a", None).as_deref(), Some("/A/Music.app"));
+        assert_eq!(find("Notatki.pl", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Notatki Per", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Notatki?", None).as_deref(), Some("/A/Notes.app"));
+        assert_eq!(find("Nieznany Per", None), None);
+        assert_eq!(find("Editora", None), None);
+        assert_eq!(find("Chrome’a", None), None);
     }
 
     #[test]

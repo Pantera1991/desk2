@@ -13,6 +13,7 @@ import { pl } from "@/i18n/pl";
 import { cameraPill, isStopPhrase, FACE_UNLOCK_GESTURE, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
+import { waitingLine } from "@/lib/bar";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
   aimsLocally,
@@ -43,7 +44,7 @@ import {
   voiceCommands,
 } from "../glosModel";
 
-const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
+const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], waiting: [], steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
 
 export class Component extends DCLogic {
   constructor(props) {
@@ -664,6 +665,11 @@ export class Component extends DCLogic {
         who: l.who === "Ty" ? this.tr("Ty") : agentName,
         text: l.text,
       })),
+      // Heard while it worked and not taken up yet: one line, which the person may take back.
+      liveWaiting: live.phase === "idle" ? "" : waitingLine(live.waiting, (text, vars) => this.tr(text, vars)),
+      forgetWaiting: () => {
+        if (sl) sl.forget();
+      },
       startLive: () => {
         if (sl) sl.start({ ask: liveAsk, takeover: liveTakeover, draw: liveDraw });
       },

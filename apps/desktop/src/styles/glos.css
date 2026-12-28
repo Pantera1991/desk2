@@ -49,6 +49,8 @@
 .dv .sl-ib[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
 .dv .sl-stop{padding:6px 16px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600}
 .dv .sl-stop:disabled{opacity:.35;cursor:default}
+.dv .sl-wait{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-radius:8px;background:var(--elevated);border:1px solid var(--hairline);max-width:620px;font-size:12px;line-height:16px;color:var(--fg-muted)}
+.dv .sl-wait-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dv .sl-screen{position:relative;height:280px;border-radius:12px;overflow:hidden;border:1px solid var(--hairline);background:var(--canvas)}
 .dv .sl-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .dv .sl-win{position:absolute;left:8%;top:12%;width:58%;border-radius:8px;overflow:hidden;border:1px solid var(--hairline-strong);background:var(--terminal-bg,#0b0d12);box-shadow:0 20px 50px -20px rgba(0,0,0,.7)}

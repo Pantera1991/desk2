@@ -189,10 +189,11 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
           <div className="pk-view">
             <div className="pk-fit" ref={measure} style={{ width }}>
               {isSmall(mode) ? (
-                <div className="pk-mini" key="small">
+                <div className="pk-mini" key="small" data-queued={!!view.queued}>
                   {view.ok ? <span className="pk-check"><Icon size={20} width={2.6} path="m4.5 12.8 4.7 4.7L19.5 7" /></span> : <Wave />}
                   <span className="pk-status" role={trouble ? "alert" : "status"} data-trouble={!!trouble} title={trouble || undefined}>{trouble || view.text}</span>
                   {(mode === "working" || mode === "numbers") && <Stop tr={tr} />}
+                  {view.queued && <Queued text={view.queued} tr={tr} />}
                 </div>
               ) : (
                 <div className="pk-large" key="large">
@@ -292,6 +293,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                       </ul>
                     )}
                     {menu && takesTask(mode) && <Settings options={view.options} tr={tr} />}
+                    {view.queued && <Queued text={view.queued} tr={tr} />}
                     {trouble && <p className="pk-sub" role="alert" data-trouble="true">{trouble}</p>}
                   </div>
                 </div>
@@ -335,6 +337,15 @@ const Stop = ({ tr }: { tr: Tr }) => (
   <button type="button" className="pk-round" aria-label={tr("Zatrzymaj")} title={tr("Zatrzymaj (dwa razy Esc)")} onClick={() => pass({ type: "stop" })}>
     <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect width="10" height="10" rx="2.5" /></svg>
   </button>
+);
+
+const Queued = ({ text, tr }: { text: string; tr: Tr }) => (
+  <div className="pk-queued" role="status">
+    <span title={text}>{text}</span>
+    <button type="button" className="pk-queued-del" aria-label={tr("Usuń")} title={tr("Usuń")} onClick={() => pass({ type: "forget" })}>
+      <Icon size={12} width={2.4} path="M5 5l14 14M19 5 5 19" />
+    </button>
+  </div>
 );
 
 const Icon = ({ size, width, path }: { size: number; width: number; path: string }) => (

@@ -9,6 +9,7 @@ const PAUSE_MS = 1500;
 const LATE_MS = 5000;
 /** Codex shows no words on the way and may need this long. An empty sentence tells when there is none. */
 const LATE_UNSEEN_MS = 30_000;
+/** The same sentence again this soon, with no new speech after the previous one, is the dictation telling it twice. */
 const REPEAT_MS = 1500;
 
 export interface LiveMicDeps {
@@ -34,7 +35,7 @@ export interface LiveMicState {
 export class LiveMic {
   private state: LiveMicState = { on: false, heard: "" };
   private listeners = new Set<() => void>();
-  private onText: (text: string) => void = () => {};
+  private onText: (text: string, from: number | null) => void = () => {};
   private onError: (message: string) => void = () => {};
   /** The grant of the lease; null while closed. */
   private token: number | null = null;
@@ -50,6 +51,11 @@ export class LiveMic {
   private ending: { again: boolean } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private last = { text: "", at: 0 };
+  /** When the first words of the sentence on its way were shown; null before any. */
+  private firstHeard: number | null = null;
+  /** When this recording began; for its first sentence, speech cannot have started earlier. */
+  private startedAt: number | null = null;
+  private firstSentence = true;
   private over: ((late: boolean) => void) | undefined;
 
   constructor(private deps: LiveMicDeps) {}
@@ -60,13 +66,17 @@ export class LiveMic {
   };
   getState = (): LiveMicState => this.state;
 
-  /** From now on sentences go to `onText`. Open already: nothing else changes, unless it is to be heard elsewhere. */
-  open(onText: (text: string) => void, onError: (message: string) => void, local = false): void {
+  /**
+   * From now on sentences go to `onText`, with the time (Date.now) when the person began to say it, or null when the
+   * start of speech is unknown. Open already: nothing else changes, unless `local` changed or `fresh` asks for a new
+   * recording (e.g. a new consent question).
+   */
+  open(onText: (text: string, from: number | null) => void, onError: (message: string) => void, local = false, fresh = false): void {
     this.onText = onText;
     this.onError = onError;
     const elsewhere = local !== this.local;
     this.local = local;
-    if (this.token === null || this.ending || elsewhere) this.begin();
+    if (this.token === null || this.ending || elsewhere || fresh) this.begin();
   }
 
   /**
@@ -109,6 +119,7 @@ export class LiveMic {
   handlePartial(ev: VoicePartialEvent): void {
     const heard = ev.text.trim();
     if (!heard || this.ending || !this.mine(ev)) return;
+    this.firstHeard ??= Date.now();
     this.set({ heard });
     if (!this.local && this.deps.endsOnStop()) this.wait(PAUSE_MS, () => this.finish(true));
   }
@@ -120,9 +131,22 @@ export class LiveMic {
     this.set({ heard: "" });
     const token = this.token;
     const now = Date.now();
-    const repeated = text === this.last.text && now - this.last.at < REPEAT_MS;
+    const hasDuration = typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs > 0;
+    const from = this.firstHeard !== null
+      ? (hasDuration ? Math.min(this.firstHeard, now - ev.durationMs) : this.firstHeard)
+      : hasDuration
+        ? now - ev.durationMs
+        : (this.firstSentence ? this.startedAt : null);
+    // The same text twice only counts as a duplicate event when no new speech began after the previous one.
+    const repeated =
+      text === this.last.text &&
+      now - this.last.at < REPEAT_MS &&
+      this.firstHeard === null &&
+      (from === null || from < this.last.at);
+    this.firstHeard = null;
+    this.firstSentence = false;
     this.last = { text, at: now };
-    if (text && !repeated) this.onText(text);
+    if (text && !repeated) this.onText(text, from);
     if (!this.ending || this.token !== token) return;
     if (this.ending.again) this.begin();
     else this.done();
@@ -177,6 +201,9 @@ export class LiveMic {
     this.ended = null;
     this.ending = null;
     this.last = { text: "", at: 0 };
+    this.firstHeard = null;
+    this.startedAt = Date.now();
+    this.firstSentence = true;
     const { token } = this.deps.lease.acquire("live");
     this.token = token;
     this.set({ heard: "" });

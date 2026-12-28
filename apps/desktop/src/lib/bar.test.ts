@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ScreenCapture } from "@desk2/protocol";
+import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
-import { barMarks, barView, parseOrder, type BarState } from "./bar";
+import { barMarks, barView, parseOrder, waitingLine, type BarState } from "./bar";
 import { IDLE_STATE, type LiveState, type LiveTarget } from "./liveSession";
 import type { LiveAction } from "./screenLive";
 
@@ -230,7 +231,7 @@ describe("orders from the bar", () => {
   it("takes the ones it knows", () => {
     for (const order of [
       { type: "opened", voice: true }, { type: "leave" }, { type: "say", text: "wyślij" }, { type: "listen", on: false },
-      { type: "typing" }, { type: "stop" }, { type: "resume" }, { type: "retry" }, { type: "answer", allow: true, always: false, frame: "/tmp/live-1.png" },
+      { type: "typing" }, { type: "stop" }, { type: "forget" }, { type: "resume" }, { type: "retry" }, { type: "answer", allow: true, always: false, frame: "/tmp/live-1.png" },
       { type: "options", ask: false }, { type: "permission", id: "screen" },
       { type: "settings", tab: "browser" }, { type: "settings", tab: "shortcuts" },
     ]) expect(parseOrder(JSON.stringify(order))).toEqual(order);
@@ -242,5 +243,16 @@ describe("orders from the bar", () => {
       '{"type":"answer","allow":"yes","always":false,"frame":"f"}', '{"type":"answer","allow":true,"always":false}',
       '{"type":"options","ask":"false"}', '{"type":"permission","id":"camera"}', '{"type":"listen","on":1}', '{"type":"settings"}',
     ]) expect(parseOrder(text), text).toBeNull();
+  });
+
+  it("formats the one waiting line in Polish and English", () => {
+    const enBase = makeTr("en");
+    const trEn = (text: string, vars: Record<string, string | number> = {}) =>
+      enBase(text).replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+    expect(waitingLine([], tr)).toBe("");
+    expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], tr)).toBe("Czeka: „otwórz Safari”");
+    expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Waiting: “otwórz Safari”");
+    expect(waitingLine([{ id: 0, text: "nie, w Brave", kind: "fix" }, { id: 1, text: "otwórz Safari", kind: "task" }], tr)).toBe("Poprawka: „nie, w Brave” i jeszcze 1");
+    expect(waitingLine([{ id: 0, text: "nie, w Brave", kind: "fix" }, { id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Correction: “nie, w Brave” and 1 more");
   });
 });
