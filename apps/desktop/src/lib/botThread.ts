@@ -129,19 +129,19 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
   const inflight = botHydrating.get(id);
   if (inflight) await inflight;
   const prefix = getHistoryWindow(id).diskPrefix;
-  const expectedClear = store.clearCount(id);
+  const expectedClear = store.clearCount?.(id) ?? 0;
   if (prefix > 0) {
     setHistoryWindow(id, { loading: true });
     try {
       const page = await history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
-      if (!page || !store.get(id) || store.clearCount(id) !== expectedClear) return 0;
+      if (!page || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return 0;
       const older = reopened(id, page.turns).turns;
       setHistoryWindow(id, {
         diskPrefix: page.startOffset,
         hasMoreTranscript: page.hasMoreInTranscript,
         loading: false,
       });
-      if (older.length) store.prependTurns(id, older);
+      if (older.length) store.prependTurns?.(id, older);
       return older.length;
     } catch {
       setHistoryWindow(id, { loading: false });
@@ -154,7 +154,7 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
   if (!win.hasMoreTranscript || !sessionId || !history.recover) return 0;
   setHistoryWindow(id, { loading: true });
   try {
-    const owner = store.sessionOwner(id);
+    const owner = store.sessionOwner?.(id);
     const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (thread.meta.autoModel ? "auto" : threadModel(thread.meta).agent);
     const res = await history.recover({
       id,
@@ -165,7 +165,7 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
       olderChunk: true,
       limit: LOAD_MORE_DISK_WINDOW,
     });
-    if (!res || !store.get(id) || store.clearCount(id) !== expectedClear) return 0;
+    if (!res || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return 0;
     setHistoryWindow(id, {
       diskPrefix: res.startOffset,
       hasMoreTranscript: res.hasMoreInTranscript,
@@ -173,7 +173,7 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
     });
     if (res.prependedTurns.length) {
       const older = reopened(id, res.prependedTurns).turns;
-      store.prependTurns(id, older);
+      store.prependTurns?.(id, older);
       return older.length;
     }
     return 0;
@@ -186,12 +186,12 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
 function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBackend): Promise<void> {
   const existing = botHydrating.get(id);
   if (existing) return existing;
-  const expectedClear = store.clearCount(id);
+  const expectedClear = store.clearCount?.(id) ?? 0;
   let job: Promise<void> | undefined;
   job = (async () => {
     try {
       const page = await history.read(id, { limit: INITIAL_DISK_WINDOW });
-      if (!store.get(id) || store.clearCount(id) !== expectedClear) return;
+      if (!store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
       botLoadedFromDisk.add(id);
       if (page) {
         setHistoryWindow(id, {
@@ -201,13 +201,13 @@ function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBa
         });
         registerOlderLoader(id, () => loadOlderBotTurns(store, id, history));
         if (page.turns.length) {
-          store.prependTurns(id, reopened(id, page.turns).turns);
+          store.prependTurns?.(id, reopened(id, page.turns).turns);
         }
         const sessionId = page.sessionId ?? store.get(id)?.chat.sessionId ?? null;
         if (sessionId && !page.recoveredComplete && page.startOffset === 0 && history.recover) {
           const cur = store.get(id);
           if (cur) {
-            const owner = page.owner ?? store.sessionOwner(id);
+            const owner = page.owner ?? store.sessionOwner?.(id);
             const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
             const res = await history.recover({
               id,
@@ -218,14 +218,14 @@ function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBa
               olderChunk: false,
               limit: INITIAL_DISK_WINDOW,
             }).catch(() => null);
-            if (res && store.get(id) && store.clearCount(id) === expectedClear) {
+            if (res && store.get(id) && (store.clearCount?.(id) ?? 0) === expectedClear) {
               setHistoryWindow(id, {
                 diskPrefix: res.startOffset,
                 hasMoreTranscript: res.hasMoreInTranscript,
                 loading: false,
               });
               if (res.prependedTurns.length) {
-                store.prependTurns(id, reopened(id, res.prependedTurns).turns);
+                store.prependTurns?.(id, reopened(id, res.prependedTurns).turns);
               }
             }
           }
@@ -343,7 +343,7 @@ export function keepBotThreads(
     for (const { meta, chat } of store.getSnapshot()) {
       if (!meta.id.startsWith("bot:")) continue;
       const id = meta.id;
-      const curClear = store.clearCount(id);
+      const curClear = store.clearCount?.(id) ?? 0;
       const wasCleared = curClear !== (clearSeen.get(id) ?? 0);
       if (wasCleared) {
         clearSeen.set(id, curClear);

@@ -1,4 +1,5 @@
-import { api, isTauriRuntime } from "./api";
+import { api } from "./api";
+import { isTauriRuntime } from "./runtime";
 import type { ChatUsage, Turn } from "./chatModel";
 import type { SessionOwner } from "./chatStore";
 
