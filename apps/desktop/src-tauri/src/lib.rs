@@ -218,7 +218,7 @@ fn changelog_text() -> &'static str {
     include_str!("../../../../CHANGELOG.md")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tmux_available(app: State<App>) -> bool {
     !app.sessions.tmux_missing()
 }
@@ -246,7 +246,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn onboarding_status(app: State<App>, remote: State<remote::RemoteState>, lock: State<lock::Lock>) -> Result<onboarding::Snapshot, String> {
     if lock.is_locked() { return Err("Desk is locked".into()); }
     onboarding::snapshot(&env::support_dir(), &env::home(), &onboarding::read_layout(&app.layout_path)?, !remote.devices().is_empty())
@@ -1413,7 +1413,7 @@ fn serve_open_web(lock: State<lock::Lock>, tunnels: State<ServeTunnels>, alias: 
     preview::open_external(&url, "auto")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn cloudflared_status(r: State<remote::RemoteState>) -> remote::TunnelStatus {
     r.tunnel_status()
 }
@@ -2012,7 +2012,7 @@ fn set_prompt_ai_vpn(app: State<App>, conf: String) -> Result<Option<String>, St
     prompt_ai::save_vpn(&app.layout_path, &conf)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn claude_discover_all(extra_projects: Vec<String>) -> claude_import::ClaudeImportSummary {
     let home = env::home();
     let mut paths = extra_projects.clone();
@@ -2031,12 +2031,12 @@ fn claude_discover_all(extra_projects: Vec<String>) -> claude_import::ClaudeImpo
     claude_import::discover_all(&home, &paths)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_agents(app: State<App>) -> Vec<agents::AgentInfo> {
     agents::list_available(&layout::load(&app.layout_path).agents)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_project(parent: String, name: String, git: bool) -> Result<String, String> {
     new_project::create(Path::new(&parent), &name, git).map(|p| p.display().to_string())
 }
@@ -2422,12 +2422,12 @@ fn preview_close(handle: AppHandle) {
     preview::close(&handle);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_text(path: String) -> Result<String, String> {
     preview::read_text(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_text(path: String, text: String, base: Option<String>) -> Result<bool, String> {
     preview::write_text(Path::new(&path), &text, base.as_deref())
 }
@@ -2573,7 +2573,7 @@ fn cpu_details(
 }
 
 /// What the guard against overheating is doing (thermal.rs).
-#[tauri::command]
+#[tauri::command(async)]
 fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
     guard.status()
 }
@@ -2608,7 +2608,7 @@ fn work_shared_clear(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> R
 }
 
 /// Options → Płynna praca → Chmura. `paths`: the projects on the screen.
-#[tauri::command]
+#[tauri::command(async)]
 fn cloud_status(cloud: State<AppCloud>, paths: Vec<PathBuf>) -> cloud::View {
     cloud.0.view(&paths)
 }
@@ -2649,7 +2649,7 @@ fn cloud_run_action(lock: State<lock::Lock>, cloud: State<AppCloud>, id: String,
 }
 
 /// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
-#[tauri::command]
+#[tauri::command(async)]
 fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
     unlocked(&lock)?;
     guard.resume().map_err(|why| match why {
@@ -2694,7 +2694,7 @@ fn fans_uninstall(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Resu
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn accounts_list() -> Vec<accounts::Account> {
     accounts::list(&env::support_dir(), &env::home())
 }
@@ -2830,7 +2830,7 @@ async fn account_api_add(lock: State<'_, lock::Lock>, provider: String, name: St
         Ok(added)
     }).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn account_usage_history(lock: State<'_, lock::Lock>) -> Result<Vec<usage::history::Sample>, String> {
     unlocked(&lock)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -2892,7 +2892,7 @@ przełączy widok. `focus_session` przełącza na istniejącą sesję, a `open_s
 otwiera wybrany ekran Deska.
 ";
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_external(url: String, browser: Option<String>) -> Result<(), String> {
     preview::open_external(&url, browser.as_deref().unwrap_or("auto"))
 }
@@ -2935,7 +2935,7 @@ struct BotListItem {
     folder_note: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotListItem>, String> {
     if let Some(error) = a.0.init_error() {
         return Err(format!("Nie można odczytać zapisanych botów: {error}"));
@@ -3086,7 +3086,7 @@ async fn automations_week(lock: State<'_, lock::Lock>, folder: String, glob: Str
     tauri::async_runtime::spawn_blocking(move || automations::folder::week(&folder, &glob, added)).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn automations_runs(a: State<automations::AppAutomations>, id: String) -> Vec<automations::Run> {
     a.0.runs(&id)
 }
@@ -3237,7 +3237,7 @@ fn call_voice_timings() -> Vec<call_timings::CallTimingEntry> {
     call_timings::list(&env::support_dir())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Result<(), String> {
     if app.tmux_menu.swap(layout.tmux_menu, Ordering::Relaxed) != layout.tmux_menu {
         app.sessions.reload_config(layout.tmux_menu);
@@ -3319,7 +3319,9 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         guard.set_emergency(thermal::emergency_limit(normalized.emergency_on, normalized.emergency_at));
         guard.set_smooth(normalized.smooth.clone());
     }
-    computer::layout_changed(&handle, &normalized);
+    // The Esc Esc guard belongs to AppKit.
+    let app = handle.clone();
+    let _ = handle.run_on_main_thread(move || computer::layout_changed(&app, &normalized));
     // Which cards show and who is muted.
     inbox::changed(&handle);
     Ok(())
@@ -3383,7 +3385,7 @@ async fn file_panel_diff(app: AppHandle, lock: State<'_, lock::Lock>, path: Stri
     }).await.map_err(|e| e.to_string())?;
     unlocked(&lock)?; result
 }
-#[tauri::command]
+#[tauri::command(async)]
 fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, action: String) -> Result<(), String> {
     unlocked(&lock)?;
     let root = file_panel::root(Path::new(&path))?;
@@ -3427,7 +3429,7 @@ async fn search_files(path: String, query: String) -> Vec<String> {
 }
 
 /// The browser web pages go to ("Brave", "Chrome"), or None for the system's.
-#[tauri::command]
+#[tauri::command(async)]
 fn browser_name(browser: String) -> Option<&'static str> {
     browser::find(&browser).map(|b| b.name)
 }
@@ -3460,17 +3462,17 @@ fn pasted_paths(lock: State<lock::Lock>) -> Result<Vec<String>, String> {
     Ok(drag::copied())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_path(path: String) -> Result<(), String> {
     project::reveal(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_in_terminal(path: String) -> Result<(), String> {
     context_open::open_in_terminal(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_folder_in_editor(path: String) -> Result<(), String> {
     context_open::open_folder_in_editor(Path::new(&path))
 }
@@ -3480,7 +3482,7 @@ fn open_session_window(handle: AppHandle, kind: String, id: String) -> Result<()
     context_open::open_session_window(&handle, &kind, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_file(path: String, file: String) -> Result<(), String> {
     project::open_in_editor(Path::new(&path), &file)
 }
@@ -3499,12 +3501,12 @@ fn preview_file(
     preview::open(&handle, &full.display().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn run_targets(path: String) -> Vec<project::RunTarget> {
     project::run_targets(Path::new(&path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn git_branches(path: String) -> Result<Vec<String>, String> {
     git::branches(Path::new(&path))
 }
@@ -3548,7 +3550,7 @@ fn unlocked(lock: &lock::Lock) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn coffee_status(coffee: State<AppCoffee>) -> coffee::Status {
     coffee.0.status()
 }
@@ -3734,7 +3736,7 @@ fn servers_maps_dir() -> PathBuf {
     env::support_dir().join("server-maps")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn servers_load() -> Result<servers::ServerInventory, String> {
     load_servers_inventory()
 }
@@ -4039,7 +4041,7 @@ pub(crate) fn note_terminal_limit(app: &AppHandle, slug: &str) {
 }
 
 /// The limit that ended the last turn of a session in a terminal, from the record of the CLI and not from what the agent wrote.
-#[tauri::command]
+#[tauri::command(async)]
 fn session_limit(app: State<App>, lock: State<lock::Lock>, slug: String) -> Result<Option<String>, String> {
     unlocked(&lock)?;
     let known = app.terminals().into_iter().any(|s| s.slug == slug && s.agent == "claude");
@@ -4668,12 +4670,12 @@ fn manager_chats(window: tauri::Window, mcp: State<mcp::AppMcp>, on: Vec<String>
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mcp_status(mcp: State<mcp::AppMcp>) -> mcp::McpStatus {
     mcp.0.status()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mcp_pending_approvals(mcp: State<mcp::AppMcp>) -> Vec<mcp::PendingApproval> {
     mcp.0.pending_approvals()
 }
@@ -4697,12 +4699,12 @@ fn mcp_answer_approval(
     answer_tool(&app, &mcp.0, &id, allow, "desktop")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mcp_action_log(mcp: State<mcp::AppMcp>, limit: Option<u32>) -> Vec<mcp::ActionLogEntry> {
     mcp.0.action_log(limit.unwrap_or(100) as usize)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn mcp_plan(mcp: State<mcp::AppMcp>, project_path: Option<String>) -> Vec<mcp::PlanItem> {
     mcp.0.plan_items(project_path.as_deref())
 }

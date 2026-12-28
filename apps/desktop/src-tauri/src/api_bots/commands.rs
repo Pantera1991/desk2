@@ -19,7 +19,7 @@ pub struct Snapshot {
     web: WebSettings,
     tickets: Vec<Ticket>,
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn api_bots_snapshot(lock: State<'_, crate::lock::Lock>) -> Result<Snapshot, String> {
     unlocked(&lock)?;
     let support = crate::env::support_dir();

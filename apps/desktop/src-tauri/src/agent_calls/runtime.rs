@@ -153,11 +153,10 @@ fn ready(app: &AppHandle) -> bool {
     let remote = app.state::<crate::remote::RemoteState>();
     remote.is_running() && remote.devices().iter().any(|d| d.device.terminal_access)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     let calls = app.state::<Calls>();
-    let e = calls.store.engine.lock().unwrap();
     let sessions = sessions(&app);
     let mut agents: BTreeSet<_> =
         crate::agents::list(&crate::layout::load(&app.state::<crate::App>().layout_path).agents)
@@ -166,6 +165,8 @@ pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
             .map(|a| a.id)
             .collect();
     agents.extend(sessions.iter().map(|s| s.agent.clone()));
+    // Only now: the list of sessions comes from tmux.
+    let e = calls.store.engine.lock().unwrap();
     Ok(Status {
         rules: e.rules.clone(),
         agents: agents.into_iter().collect(),
