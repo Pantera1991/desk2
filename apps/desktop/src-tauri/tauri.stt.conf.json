@@ -1,6 +1,8 @@
 {
   "bundle": {
     "externalBin": ["binaries/desk-stt-helper"],
-    "resources": ["binaries/stt-third-party.txt"]
+    "resources": {
+      "binaries/stt-third-party.txt": "stt-third-party.txt"
+    }
   }
 }

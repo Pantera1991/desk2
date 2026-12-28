@@ -25,8 +25,24 @@ use tauri::{AppHandle, Emitter, Manager};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub const RATE: u32 = 16_000;
-const TINY_TIMEOUT: Duration = Duration::from_secs(2);
+const TINY_START_TIMEOUT: Duration = Duration::from_secs(10);
+const TINY_PARTIAL_TIMEOUT: Duration = Duration::from_secs(3);
+const TINY_FINAL_MIN_TIMEOUT: Duration = Duration::from_secs(4);
+const TINY_FINAL_MAX_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_HINTS: usize = 64;
+
+/// Scales recognition timeout with audio length so older CPUs without AVX2
+/// finish slower instead of timing out and restarting the helper.
+fn tiny_utterance_timeout(sample_count: usize, mode: TinyMode) -> Duration {
+    if mode == TinyMode::Partial {
+        return TINY_PARTIAL_TIMEOUT;
+    }
+    let audio_secs = sample_count as f64 / RATE as f64;
+    Duration::from_secs_f64((audio_secs * 1.5).clamp(
+        TINY_FINAL_MIN_TIMEOUT.as_secs_f64(),
+        TINY_FINAL_MAX_TIMEOUT.as_secs_f64(),
+    ))
+}
 
 const BASE_DESK_HINTS: &[&str] = &[
     "Desk",
@@ -206,7 +222,7 @@ impl TinyRecognizer {
         let ready = this
             .replies
             .recv_timeout(timeout)
-            .map_err(|_| "Pomocnik TinyASR nie uruchomił się w czasie 2 s".to_string())?;
+            .map_err(|_| "Pomocnik TinyASR nie uruchomił się na czas".to_string())?;
         if ready.kind != "ready" {
             return Err(ready
                 .message
@@ -238,7 +254,7 @@ impl TinyRecognizer {
         let reply = self
             .replies
             .recv_timeout(timeout)
-            .map_err(|_| "Pomocnik TinyASR nie potwierdził słów w czasie 2 s".to_string())?;
+            .map_err(|_| "Pomocnik TinyASR nie potwierdził słów na czas".to_string())?;
         if reply.kind == "ok" {
             Ok(())
         } else {
@@ -283,7 +299,7 @@ impl TinyRecognizer {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err("Pomocnik TinyASR nie odpowiedział w 2 s".into());
+                return Err("Pomocnik TinyASR nie odpowiedział na czas".into());
             }
             match self.replies.recv_timeout(remaining) {
                 Ok(reply) if reply.id == Some(id) => match reply.kind.as_str() {
@@ -302,7 +318,7 @@ impl TinyRecognizer {
                 }
                 Ok(_) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    return Err("Pomocnik TinyASR nie odpowiedział w 2 s".into());
+                    return Err("Pomocnik TinyASR nie odpowiedział na czas".into());
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err("Pomocnik TinyASR zakończył pracę".into());
@@ -314,7 +330,8 @@ impl TinyRecognizer {
 
 impl Recognizer for TinyRecognizer {
     fn transcribe(&mut self, _sample_rate: u32, samples: &[f32]) -> String {
-        self.recognize_checked(samples, TinyMode::Final, TINY_TIMEOUT)
+        let timeout = tiny_utterance_timeout(samples.len(), TinyMode::Final);
+        self.recognize_checked(samples, TinyMode::Final, timeout)
             .unwrap_or_default()
     }
 }
@@ -596,9 +613,10 @@ fn run_tiny_audio(
         }
         TinyStep::Run(mode) => {
             let (_, engine) = ensure_tiny_recognizer(app, tiny)?;
+            let timeout = tiny_utterance_timeout(samples.len(), mode);
             let res = match engine {
                 ActiveRecognizer::Tiny(helper) => {
-                    helper.recognize_checked(samples, mode, TINY_TIMEOUT)
+                    helper.recognize_checked(samples, mode, timeout)
                 }
                 _ => Err("Nieprawidłowy silnik TinyASR".into()),
             };
@@ -755,6 +773,8 @@ enum Job {
     Warm(AppHandle),
     /// User changed speech language or speech model settings.
     Reload,
+    /// Terminate the helper cleanly before Desk exits (releases `.exe` lock on Windows updates).
+    Shutdown(mpsc::SyncSender<()>),
     /// Re-run the last unheard recording through TinyASR without losing audio.
     RetryLast {
         app: AppHandle,
@@ -806,6 +826,10 @@ impl Stt {
                         Job::Reload => {
                             // Restart on next job so a language switch (PL <-> EN) takes effect cleanly.
                             tiny = None;
+                        }
+                        Job::Shutdown(done) => {
+                            tiny = None;
+                            let _ = done.send(());
                         }
                         Job::RetryLast { app, recording } => {
                             if app.state::<crate::lock::Lock>().is_locked() {
@@ -953,6 +977,14 @@ impl Stt {
     /// Restarts the helper on next utterance (for example after changing speech language).
     pub(crate) fn on_setting_changed(&self) {
         let _ = self.queue.try_send(Job::Reload);
+    }
+
+    /// Stops the sidecar process cleanly before Desk exits (critical on Windows before updater runs).
+    pub(crate) fn shutdown(&self) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if self.queue.try_send(Job::Shutdown(tx)).is_ok() {
+            let _ = rx.recv_timeout(Duration::from_millis(600));
+        }
     }
 
     pub(crate) fn clear_last_recording(&self) {
@@ -1194,7 +1226,7 @@ fn ensure_tiny_recognizer<'a>(
         }
         let helper = find_stt_helper().ok_or_else(|| Stt::readiness_error(app))?;
         let hints = collect_desk_hints();
-        let engine = TinyRecognizer::start(&helper, &model_dir, lang, &hints, TINY_TIMEOUT)?;
+        let engine = TinyRecognizer::start(&helper, &model_dir, lang, &hints, TINY_START_TIMEOUT)?;
         *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
     }
     Ok(current.as_mut().unwrap())

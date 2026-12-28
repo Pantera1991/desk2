@@ -479,6 +479,14 @@ pub fn cancel(app: &AppHandle) {
     forget_page(app);
 }
 
+/// Stops every active capture and terminates the TinyASR helper before Desk exits.
+pub fn shutdown(app: &AppHandle) {
+    cancel(app);
+    if let Some(stt) = app.try_state::<stt::Stt>() {
+        stt.shutdown();
+    }
+}
+
 /// Desk's page has started anew: what the last one was recording is for nobody.
 /// A transcription goes on, the new page finds it.
 pub fn forget_page(app: &AppHandle) {

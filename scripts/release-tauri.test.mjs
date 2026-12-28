@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { nativeBundleConfig, releaseConfig, requireSttHelper } from "./release-tauri.mjs";
+import { extractTargetTriple, nativeBundleConfig, releaseConfig, requireSttHelper } from "./release-tauri.mjs";
+import { stripNativeCpuFlags } from "../apps/desktop/scripts/stt-helper.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 
@@ -77,14 +78,47 @@ test("release workflow lists build-essential and pkg-config for Linux builds", (
   assert.match(installLine, /\bpkg-config\b/);
 });
 
-test("release build fails with a clear message when desk-stt-helper sidecar is missing", () => {
+test("release build fails with a clear message when desk-stt-helper sidecar is missing across platforms and targets", () => {
   const emptyDir = fs.mkdtempSync(path.join(rootDir, ".voice-work-release-test-"));
   try {
     assert.throws(
       () => requireSttHelper(emptyDir, "darwin", "arm64"),
       /Release build requires the TinyASR sidecar.*desk-stt-helper-aarch64-apple-darwin/,
     );
+    assert.throws(
+      () => requireSttHelper(emptyDir, "win32", "x64"),
+      /desk-stt-helper-x86_64-pc-windows-msvc\.exe/,
+    );
+    assert.throws(
+      () => requireSttHelper(emptyDir, "win32", "arm64"),
+      /desk-stt-helper-aarch64-pc-windows-msvc\.exe/,
+    );
+    assert.throws(
+      () => requireSttHelper(emptyDir, "linux", "x64"),
+      /desk-stt-helper-x86_64-unknown-linux-gnu/,
+    );
+    assert.throws(
+      () => requireSttHelper(emptyDir, "linux", "arm64"),
+      /desk-stt-helper-aarch64-unknown-linux-gnu/,
+    );
+    assert.equal(
+      extractTargetTriple(["--target", "aarch64-pc-windows-msvc"], "win32", "x64"),
+      "aarch64-pc-windows-msvc",
+    );
+    assert.equal(
+      stripNativeCpuFlags("-C target-cpu=native -C link-arg=-s -Ctarget-cpu=native"),
+      "-C link-arg=-s",
+    );
   } finally {
     fs.rmSync(emptyDir, { recursive: true, force: true });
   }
+});
+
+test("tauri.stt.conf.json uses object resources so Windows DLL bundle resources merge without dropping GPL notice", () => {
+  const sttConf = JSON.parse(
+    fs.readFileSync(path.join(rootDir, "apps/desktop/src-tauri/tauri.stt.conf.json"), "utf8"),
+  );
+  assert.deepEqual(sttConf.bundle?.externalBin, ["binaries/desk-stt-helper"]);
+  assert.equal(Array.isArray(sttConf.bundle?.resources), false);
+  assert.equal(sttConf.bundle?.resources?.["binaries/stt-third-party.txt"], "stt-third-party.txt");
 });

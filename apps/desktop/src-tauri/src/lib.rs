@@ -4958,7 +4958,7 @@ pub(crate) fn end_work(handle: &AppHandle) {
     handle.state::<agent_browser::AgentBrowser>().shutdown();
     agent_calls::talk::hang_up_all(handle);
     #[cfg(feature = "voice")]
-    voice::cancel(handle);
+    voice::shutdown(handle);
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.shutdown();
     }
