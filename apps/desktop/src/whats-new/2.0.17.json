@@ -1,0 +1,89 @@
+{
+  "top": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Kierownik nie gubi wątku",
+        "text": "Po ponownym uruchomieniu Deska dowiaduje się, że podsesje skończyły, i pracuje dalej w tej samej rozmowie. Zamykając skończoną sesję, sprząta też jej kopię roboczą.",
+        "limit": "Kopia z niezapisaną albo niescaloną pracą zostaje."
+      },
+      "en": {
+        "title": "The Manager keeps track",
+        "text": "After Desk restarts it hears that its sessions are done and goes on in the same conversation. Closing a finished session also removes its working copy.",
+        "limit": "A copy with work that is not saved or merged stays."
+      }
+    },
+    {
+      "show": "pliki",
+      "pl": {
+        "title": "Niezapisana zmiana w pliku nie znika",
+        "text": "Możesz przejść na inny ekran albo uruchomić Deska ponownie, a tekst wróci. Gdy plik zmienił się w tym czasie na dysku, Desk pyta, zanim go nadpisze.",
+        "limit": "Zmian w plikach, które mogą zawierać hasła, Desk nie przechowuje po ponownym uruchomieniu."
+      },
+      "en": {
+        "title": "An unsaved edit does not disappear",
+        "text": "You can go to another screen or restart Desk, and the text comes back. When the file changed on disk meanwhile, Desk asks before it overwrites it.",
+        "limit": "Edits of files that can hold passwords are not kept after a restart."
+      }
+    },
+    {
+      "icon": "shield",
+      "show": "sesje",
+      "pl": {
+        "title": "Mniej fałszywych alarmów pod odpowiedzią",
+        "text": "Karta z wynikiem testów pojawia się tylko tam, gdzie agent coś zmienił. Gdy brakuje programu, piszemy „Nie dało się sprawdzić”, a nie że testy nie przeszły."
+      },
+      "en": {
+        "title": "Fewer false alarms under an answer",
+        "text": "The card with test results stands only where the agent changed something. When a program is missing it says “Could not be checked”, not that the tests failed."
+      }
+    },
+    {
+      "show": "przegladarka",
+      "pl": {
+        "title": "Przeglądarka agentów nie zajmuje Twojego Chrome",
+        "text": "Na Macu agenci pracują w tle w osobnej przeglądarce, a ikona Chrome otwiera Twoje okno.",
+        "limit": "Na niektórych stronach trzeba będzie zalogować agentów jeszcze raz."
+      },
+      "en": {
+        "title": "The browser of agents leaves your Chrome alone",
+        "text": "On a Mac agents work in the background in a separate browser, and the Chrome icon opens your own window.",
+        "limit": "On some pages agents will need to be signed in once more."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Windows: przy pracy agentów nie migają już czarne okna, a instalacja agentów działa od razu.",
+      "en": "Windows: no black windows flash while agents work, and installing agents works right away."
+    },
+    {
+      "pl": "Windows na procesorze ARM: przed ręczną instalacją nowej wersji zamknij Deska, inaczej instalator się zatrzyma.",
+      "en": "Windows on ARM: close Desk before you install a new version by hand, or the installer stops."
+    },
+    {
+      "pl": "Linux: strony i terminale mieszczą się w swoich miejscach, a Desk mówi, czego nie pozwala mu zrobić Wayland.",
+      "en": "Linux: pages and terminals fit their places, and Desk says what Wayland does not let it do."
+    },
+    {
+      "pl": "„Stop” działa także zaraz po „Odpowiedz teraz”.",
+      "en": "“Stop” also works right after “Answer now”."
+    },
+    {
+      "pl": "Uśpioną sesję zamkniesz bez budzenia jej.",
+      "en": "You can close a sleeping session without waking it."
+    },
+    {
+      "pl": "Klik w adres w przeglądarce zaznacza go w całości.",
+      "en": "A click in the address of the browser selects all of it."
+    },
+    {
+      "pl": "W rozmowie głosowej z czatem Twoje słowa trafiają do OpenAI dopiero po zgodzie.",
+      "en": "In a voice call with a chat your words go to OpenAI only after you agree."
+    },
+    {
+      "pl": "Sprawdzanie ekranów projektu rusza na Macu, także w projektach Next.js.",
+      "en": "Checking the screens of a project starts on a Mac, also in Next.js projects."
+    }
+  ]
+}

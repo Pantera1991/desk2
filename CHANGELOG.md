@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.17] - 2026-12-28
+
 ### Changed
 - Releases use thin LTO, and their dependencies are compiled ahead on `main`, so the installers for Linux and Windows are ready sooner.
 
@@ -16,6 +18,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows: the consent to check the screens of a project holds in its other worktrees too. Git writes files there with other line ends, and Desk took that for a change and asked again.
 - A sleeping session can be closed without waking it: "Close" is in its menu, and ⌘⇧Q works on it too. The same goes for a project or a branch whose sessions all sleep. "Undo" brings the session back asleep, with its conversation and the messages that waited. When Desk cannot close something, it now says why.
 - The work tree no longer shows an empty row for a branch whose sessions stand under the Manager that gave them work. The branch is in the tooltip of the session.
+- Every function was tried in the running app on macOS, Windows and Linux. The entries below come from those trials.
+- Manager: after a restart of Desk it hears that its session is done, also when its chat is not open; its tools come back in the same conversation; the sessions of a Manager with YOLO work in YOLO too; closing a finished session also removes the working copy that Desk made for it; its cards and refusals follow the language of the window, and in "Read only" it names that mode as the reason.
+- Sessions and chats: conversations come back after a restart also without tmux, with their name, model and effort. Stop no longer hangs after "Answer now", and it leaves only your own messages in the queue. A sleeping session says so and has a button that wakes it. Quitting asks first when sessions would be lost.
+- Files: an edit that is not saved survives another screen, another session and a restart, and Desk asks before it is lost. A file that changed on disk is never overwritten without asking. Line ends and UTF-16 stay as they were. A selection and a dropped file reach the chat.
+- Code checks at "Done": no card under an answer that changed nothing, and a missing program or missing dependencies read "Could not be checked" instead of a failure.
+- Browser: a click in the address selects all of it, also after a click in the page. ⌘T opens a tab and stays in the browser.
+- Mac: the hidden browser of agents no longer opens in place of your Chrome. Desk takes Chrome for Testing, then another Chromium browser that is not running (such as Brave), and ordinary Chrome last. It has its own profile, so pages may ask agents to sign in once more, and it ends with Desk. The old profile stays on disk.
+- Windows: no console windows flash up, agents install through npm, creating a window or a tab no longer blocks Desk, opening Desk again shows the running one, and shortcuts work on keyboards where AltGr types a letter.
+- Linux: pages, terminals and the window share the space correctly, "Keep awake" says whether it works, limits of Wayland are explained, and the package recommends tmux.
+- Calls: words said to a chat reach OpenAI only after your consent, also when that chat sleeps or may move to Codex after a limit.
+- Bots and automations: a removed bot takes with it what it said, memory that was not saved is kept, and an automation with a webhook shows its address.
+
+### Known issues
+- Windows on ARM: close Desk before you run a new installer by hand. A system service holds the program file while Desk runs, and the installer stops.
 
 ## [2.0.16] - 2026-12-27
 
