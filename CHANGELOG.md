@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The new look, part three: the chat, in Conversations and in the tiles of Sessions. The message field says what its buttons do (rights, Persistent, Swarm, how full the context is) and has a clip for files. Copy, reply with a quote and "New conversation from here" are always under a message, not only under the pointer. Messages that wait stand on one card.
+- An agent's request for a consent stands over the message field everywhere, also in Sessions, where it was under it. It asks a plain question ("Run this command?"), says what the safety brake stopped, and shows the whole request whenever the short text leaves something out. The answers are always Allow, Always, Reject, and stay in sight in a low tile, together with the command. With several chats in one tile each has its own request.
+- What an agent did on the way is a trail of steps with the files and phrases it looked at. Its plan is a numbered line that fills up. The helpers it called are one group, and a click on one opens its work. The context panel shows its parts as a field of cells, and a condensed conversation shows how much was freed.
+
 ## [2.0.20] - 2026-12-28
 
 ### Added

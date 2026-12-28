@@ -1,6 +1,6 @@
 # Wygląd i ruch Deska
 
-> Zaakceptowane przez właściciela 28.12.2026 (makieta „Desk: wygodniej i spokojniej”). Obowiązuje każdy nowy element. Stare ekrany przechodzą na te zasady etapami: etapy 1 (kolory, rogi, pismo) i 2 (zwykłe części, ruch) są w kodzie. `styles/kit-ai.css`, `styles/kit-affect.css`, `components/kit/ai` i `components/kit/affectui` przychodzą z etapem 3. Rogów, pisma i nowych ręcznych kolorów pilnuje `apps/desktop/src/lib/layoutSpacing.test.ts`.
+> Zaakceptowane przez właściciela 28.12.2026 (makieta „Desk: wygodniej i spokojniej”). Obowiązuje każdy nowy element. Stare ekrany przechodzą na te zasady etapami: etapy 1 (kolory, rogi, pismo), 2 (zwykłe części, ruch) i 3 (czat) są w kodzie. Rogów, pisma i nowych ręcznych kolorów pilnuje `apps/desktop/src/lib/layoutSpacing.test.ts`.
 
 Zasady dla każdego nowego elementu w oknie na komputerze. Odstępy i układ są w [LAYOUT.md](LAYOUT.md). Pasek nad systemem i telefon mają własne makiety.
 
@@ -91,11 +91,20 @@ Wystarczy zwykły `title`: `components/kit/Tooltips.tsx` pokaże go w wyglądzie
 
 To jedyne miejsce, w którym wygląd wpływa na bezpieczeństwo.
 
-- Prośba stoi nad polem pisania, wszędzie tak samo.
+- Prośba stoi nad polem pisania, wszędzie tak samo: `ConsentCard` rysuje ją czat, także w kafelku Sesji. Po odpowiedzi zostaje w rozmowie jedna linia (`ConsentAnswer`).
 - Kolejność: pytanie, co dokładnie, odpowiedzi w jednym rzędzie.
 - Gdy hamulec coś zatrzymał, tytuł mówi co. Zwykłe pytanie nie może go zastąpić (`askTitle`).
 - Pełne żądanie wolno zwinąć tylko wtedy, gdy krótki tekst niczego nie pomija (`askNeedsRaw`).
-- Długie polecenie przewija się w środku, a przyciski zawsze widać.
+- Długie polecenie przewija się w środku, a przyciski zawsze widać. W niskim kafelku widać razem pytanie, początek polecenia i odpowiedzi; pole pisania jest niżej, po przewinięciu.
+
+## Czat
+
+- **Pole pisania mówi, co robi.** Uprawnienia, Wytrwały, Rój i kontekst mają słowa. Gdy brakuje miejsca, najpierw znikają słowa Wytrwałego i Roju, potem reszta. Przyciski zostają; tylko spinacz chowa się w wąskim kafelku, bo jest też w menu plusa.
+- **Akcje pod wiadomością widać od razu.** Ostatnia odpowiedź ma je słowami, starsze jako spokojniejsze ikony.
+- **Kroki jednego rodzaju to jeden wiersz** toku pracy, a to, czego dotyczyły, stoi pod nim. Pomocnicy wezwani razem są jedną grupą; ich praca otwiera się w oknie, a w widoku „Pełny” stoi pod każdym z nich.
+- **Pisanie nie rysuje historii.** To, od czego zależą wiadomości, jest w `from` w `renderVals` (`chat.logic.ts`). Stan jednego przycisku albo karty trzymaj w nim samym (`CopyButton`, `ConsentCard`). Pilnuje tego `typing.test.tsx`.
+- **Zwijany wiersz trzyma miejsce przy klikaniu**: jego przycisk musi być na liście w `onToggleDown` (`lib/chatScroll.ts`).
+- Wyniku testów nie pokazujemy pod poleceniem (właściciel 28.12.2026: bez kart z testami).
 
 ## Skąd bierzemy elementy
 
@@ -104,10 +113,10 @@ Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmi
 | Zestaw | Do czego | Gdzie w kodzie |
 | --- | --- | --- |
 | [coss ui](https://github.com/cosscom/ui), MIT | zwykłe części: przycisk, menu, okno, zakładki, lista, przełącznik, pole, podpowiedź, powiadomienie, paleta, plakietka | `styles/kit-coss.css`, `components/kit/Tooltips.tsx` |
-| [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, pole pisania, krok, plan, kolejka, zgoda, pytanie, kontekst, testy | `styles/kit-ai.css`, `components/kit/ai` |
-| [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | linia pracy, skrzynka decyzji, kroki postępu, ikona kopiowania | `components/kit/affectui`, `styles/kit-affect.css` |
+| [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, pole pisania, podpowiedzi, plakietka narzędzia, kolejka, pytanie | `styles/rozmowa.css`, `parts.css`, `queue.css` i `questions.css` w `components/chat` |
+| [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | ikona kopiowania; skrzynka decyzji i kroki postępu przyjdą ze Startem | `components/chat/CopyButton.tsx` |
 
-Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Do wpięcia w etapach 3 i 4, opis w `docs/mockups/elementy-premium.md`.
+Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Czat używa wszystkich poza „Czeka na Ciebie”, które przyjdzie z Sesjami (etap 4). Opis: `docs/mockups/elementy-premium.md`.
 
 - Skopiowany kod ma na górze pliku źródło, licencję i to, co zmieniliśmy, oraz wpis w `THIRD_PARTY_NOTICES.md`.
 - Zachowanie (klawisze, Escape, fokus) jest nasze. Nowa biblioteka wymaga zgody właściciela.
