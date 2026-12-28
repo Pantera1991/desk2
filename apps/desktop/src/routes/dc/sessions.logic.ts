@@ -68,6 +68,11 @@ const BLANK_SESSION = {
   request: '', report: '', duration: '', readFile: '', file: '', workers: [], logs: [], replies: []
 };
 
+/** The model counts `elapsed` anew at every reading; the tick of a second only draws again. */
+function workedFor(sess) {
+  return fmtElapsed(sess.elapsed + (sess.readAt ? (Date.now() - sess.readAt) / 1000 : 0));
+}
+
 function fmtElapsed(sec) {
   const s = Math.max(0, Math.floor(sec));
   const m = Math.floor(s / 60);
@@ -1226,7 +1231,7 @@ export class Component extends DCLogic {
       dropAxis: this.tileLayout(proj) === 'row' ? 'x' : 'y',
       choices,
       working: st.working,
-      timer: this.tr('Pracuje {time}', { time: fmtElapsed(sess.elapsed + s.tick) }),
+      timer: this.tr('Pracuje {time}', { time: workedFor(sess) }),
       slug: sess.slug,
       accountName: sess.accountName,
       showAccount: !!sess.accountName,
@@ -1276,7 +1281,7 @@ export class Component extends DCLogic {
       name: sess.name,
       model: sess.model,
       report: sess.report,
-      duration: st.working ? this.tr('Pracuje {time}', { time: fmtElapsed(sess.elapsed + s.tick) }) : (sess.duration || this.tr('Gotowe')),
+      duration: st.working ? this.tr('Pracuje {time}', { time: workedFor(sess) }) : (sess.duration || this.tr('Gotowe')),
       meta: !!sess.metaOpen,
       metaIcon: sess.metaOpen ? IC_CHEV_DOWN : IC_CHEV_RIGHT,
       toggleMeta: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, metaOpen: !x.metaOpen } : x)) })),

@@ -66,6 +66,22 @@ fn a_command_is_told_from_the_helpers_of_an_agent() {
 }
 
 #[test]
+fn the_watcher_of_git_and_the_wait_in_the_queue_are_not_work_in_the_background() {
+    let look = |command: &[&str]| {
+        let mut state = State::default();
+        let (read, mut table) = claude();
+        table.truncate(2);
+        table.push(p(300, 110, 300));
+        let read = read.with(300, command);
+        state.look(&[terminal("shop", 100)], &table, NOW, &read);
+        rows(&state).len()
+    };
+    assert_eq!(look(&["sh", "/data/Application Support/desk/desk-queue.sh"]), 0);
+    assert_eq!(look(&["/bin/sh", "-c", "exec 3<&0; \"$@\" & watcher=$!; wait $watcher", "sh", "/usr/bin/git", "-c", "core.fsmonitor=", "fsmonitor--daemon", "run"]), 0);
+    assert_eq!(look(&["sh", "/data/other.sh"]), 1);
+}
+
+#[test]
 fn a_command_in_a_terminal_has_a_row_and_what_it_leaves_behind_keeps_its_session() {
     let (mut read, mut table) = claude();
     let mut state = State::default();

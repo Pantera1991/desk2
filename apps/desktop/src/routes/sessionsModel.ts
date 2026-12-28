@@ -25,7 +25,7 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; openWork?: boolean; wakesAt?: number; age: string; cacheCountdown: string; elapsed: number; /** When `elapsed` was counted, Unix ms. */ readAt?: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** The title is a name given to this session, not an automatic one. */
   named?: boolean;
@@ -406,6 +406,7 @@ export function buildSesModel(input: SesInput): SesModel {
       title, named: !!customTitle, status, orphan: s.orphan, age: asleep ? tr("uśpiona") : s.orphan ? tr("bez terminala") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      readAt: i.now,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
@@ -443,6 +444,7 @@ export function buildSesModel(input: SesInput): SesModel {
       age: timeText(run.elapsedSecs),
       cacheCountdown: "",
       elapsed: run.elapsedSecs,
+      readAt: i.now,
       pinned: pinned.has(run.slug),
       unread: unread.has(run.slug),
       muted: muted.has(run.slug),

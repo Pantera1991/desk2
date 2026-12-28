@@ -224,6 +224,14 @@ describe("sessions.logic controller regressions", () => {
     else expect(row.reopenText).toBe("Pokaż projekt");
   });
 
+  it("the time of work does not count twice the seconds since the last reading", () => {
+    const { c } = makeController();
+    const work = { ...c.state.sessions[0], status: "working", elapsed: 60, readAt: Date.now() - 5000 };
+    c.state.tick = 100;
+    c.state.sessions = [work];
+    expect(JSON.stringify(c.renderVals())).toMatch(/Pracuje 1 min 0[56] s/);
+  });
+
   it("keeps the worktree actions reachable in a project with no sessions", () => {
     const closeWorktree = vi.fn();
     const { c } = makeController({ closeWorktree, removeProject: vi.fn() });
