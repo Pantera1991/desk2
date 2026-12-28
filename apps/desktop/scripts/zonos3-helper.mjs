@@ -64,6 +64,9 @@ export function zonos3HelperPresentForTriple(tauriDir = path.join(desktop, "src-
   );
 }
 
+// On Windows "tar" can be the one of Git, which takes the "D:" of a path for the name of a computer.
+const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+
 function run(program, args, cwd = root, env = process.env) {
   const out = spawnSync(program, args, { stdio: "inherit", cwd, env });
   if (out.error) throw out.error;
@@ -154,16 +157,16 @@ async function prepareSourceTree() {
       fetchVerifiedArchive("textnorm", `https://codeload.github.com/Zyphra/zyphra-textnorm/tar.gz/${TEXTNORM_PIN}`, TEXTNORM_SHA256),
     ]);
 
-    run("tar", ["-xzf", zonosArchive, "-C", scratch]);
+    run(TAR, ["-xzf", zonosArchive, "-C", scratch]);
     await rm(ggmlDir, { recursive: true, force: true });
     await mkdir(ggmlDir, { recursive: true });
-    run("tar", ["-xzf", ggmlArchive, "-C", ggmlDir, "--strip-components=1"]);
+    run(TAR, ["-xzf", ggmlArchive, "-C", ggmlDir, "--strip-components=1"]);
     // Keep git apply scoped inside ggmlDir instead of walking up to the Desk repo.
     run("git", ["init", "-q"], ggmlDir);
 
     await rm(textnormDir, { recursive: true, force: true });
     await mkdir(textnormDir, { recursive: true });
-    run("tar", ["-xzf", textnormArchive, "-C", textnormDir, "--strip-components=1"]);
+    run(TAR, ["-xzf", textnormArchive, "-C", textnormDir, "--strip-components=1"]);
 
     await patchShortTextRegistry(sourceRoot);
     await writeFile(marker, `${ZONOS3_PIN}\n`);
