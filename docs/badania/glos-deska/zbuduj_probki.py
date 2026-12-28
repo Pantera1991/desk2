@@ -26,7 +26,7 @@ ENGINE_META = [
     ("moss-nano", "MOSS-TTS-Nano-100M (ONNX)", "Apache-2.0", "męski (Adam, EN)", "żeński (Ava, EN)"),
     ("zonos3-mini", "ZONOS3-Mini (GGUF)", "MIT + Apache-2.0", "męski (Wolfgang)", "żeński (Liesel)"),
     ("chatterbox-q4", "Chatterbox Multilingual (ONNX Q4)", "MIT", "jedyny wbudowany (EN)", None),
-    ("reverb", "Reverb-TTS (obecny na Macu)", "CC BY-NC 4.0 (tylko porównanie)", "męski (pl_male_standard)", "żeński (pl_female_standard)"),
+    ("reverb", "Reverb-TTS (GGUF)", "CC BY-NC 4.0 (minus: niekomercyjna) · ok. 1 GB (minus)", "męski (pl_male_standard)", "żeński (pl_female_standard)"),
 ]
 
 
