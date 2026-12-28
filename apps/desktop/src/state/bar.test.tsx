@@ -161,6 +161,8 @@ beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
   localStorage.clear();
+  // The one move to TinyASR is behind this window: a cloud choice in the settings is the person's own.
+  localStorage.setItem("desk2.voice.ownEars", "1");
   Object.assign(world, { native: true, locked: false, orders: [], views: [], listeners: {} });
   world.layout = { computerUse: true, computerAsk: true, computerPause: true };
   chats.replies.length = 0;
