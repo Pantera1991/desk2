@@ -122,7 +122,7 @@ const evening = vi.hoisted(() => ({
   end: vi.fn(async () => {}),
 }));
 vi.mock("./evening", () => ({ useEvening: () => evening }));
-vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout }) }));
+vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout, updateLayout: async () => {} }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";

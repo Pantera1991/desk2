@@ -30,6 +30,7 @@ import {
   rememberAsking,
   rememberInstalledAgents,
   getGlobalDictationEnabled,
+  ttsEngineToSave,
   useVoiceDefaults,
 } from "@/lib/voiceDefaults";
 
@@ -549,7 +550,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (settingsRead && adoptDictationProvider(layout?.dictationProvider)) void updateLayout({ dictationProvider: "local" });
   }, [settingsRead, layout?.dictationProvider, updateLayout]);
-  const { clickApproval } = useVoiceDefaults();
+  const { clickApproval, ttsMode } = useVoiceDefaults();
+  // One try per choice: a failed save puts the old layout back, which would start this again.
+  const triedTts = useRef<string | null>(null);
+  useEffect(() => {
+    const engine = settingsRead ? ttsEngineToSave(layout?.ttsEngine) : null;
+    if (!engine || triedTts.current === engine) return;
+    triedTts.current = engine;
+    void updateLayout({ ttsEngine: engine }).catch(console.warn);
+  }, [settingsRead, layout?.ttsEngine, ttsMode, updateLayout]);
   useEffect(() => {
     if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));
   }, [fixture, session, layout?.computerUse, layout?.computerPause, clickApproval, finish]);

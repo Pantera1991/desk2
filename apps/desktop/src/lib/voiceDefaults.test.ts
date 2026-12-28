@@ -7,7 +7,7 @@ import {
   setClickApprovalMode, setClickSpeechMode, setDictationProvider, shouldSpeak, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
-  getTtsOutputMode, resolveTtsEngineForAgent, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
+  getTtsOutputMode, resolveTtsEngineForAgent, ttsEngineToSave, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
   getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
 
@@ -172,6 +172,15 @@ it("remembers the click speaker mode separately from voice calls and defaults to
   // Does not mute voice calls / phone TTS.
   expect(resolveTtsEngineForAgent("claude")).not.toBeNull();
   expect(resolveTtsEngineForAgent("local", true)).not.toBeNull();
+});
+
+it("hands a voice chosen before ZONOS3-Mini over to the saved layout, and leaves everyone else on the default", () => {
+  expect(ttsEngineToSave(undefined)).toBeNull();
+  localStorage.setItem(TTS_MODE_STORAGE_KEY, "auto");
+  expect(ttsEngineToSave("")).toBeNull();
+  localStorage.setItem(TTS_MODE_STORAGE_KEY, "piper");
+  expect(ttsEngineToSave("")).toBe("piper");
+  expect(ttsEngineToSave("piper")).toBeNull();
 });
 
 it("offers Reverb only on macOS and uses ZONOS3-Mini across all three systems (L-12)", () => {

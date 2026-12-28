@@ -356,6 +356,17 @@ export function setTtsOutputMode(mode: TtsOutputMode): void {
   writeStorage(TTS_MODE_STORAGE_KEY, mode);
 }
 
+/**
+ * The voice the person chose here, when the saved layout does not have it yet. Live replies and the phone read the
+ * layout, and a choice made before ZONOS3-Mini, or by picking a whole set, is only in this window.
+ */
+export function ttsEngineToSave(saved: string | undefined): TtsOutputMode | null {
+  if (readStorage(TTS_MODE_STORAGE_KEY) === null) return null;
+  const chosen = getTtsOutputMode();
+  const plain = (mode: string | undefined) => (!mode || mode === "auto" ? "zonos3" : mode);
+  return plain(chosen) === plain(saved) ? null : chosen;
+}
+
 export function getZonos3Voice(): Zonos3VoiceId {
   return normalizeZonos3Voice(readStorage(ZONOS3_VOICE_STORAGE_KEY));
 }
