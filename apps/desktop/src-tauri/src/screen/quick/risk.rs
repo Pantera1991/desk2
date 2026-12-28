@@ -370,7 +370,8 @@ pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Assessment>, St
         let search = outside && (role == "AXSearchField" || node.text("AXSubrole") == "AXSearchField");
         let plain = match act {
             Act::Type { text } => judge::looks_up(text) && (address || search),
-            _ => bare && address,
+            // What is in the bar now, however it came there, and not only what Desk itself has typed.
+            _ => bare && address && answered(&node, "AXValue").is_some_and(|value| judge::looks_up(&value)),
         };
         Some(Assessment::Local { local, opens: None, plain })
     });

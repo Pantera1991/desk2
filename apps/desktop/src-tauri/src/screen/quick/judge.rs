@@ -795,8 +795,15 @@ pub fn address_bar(names: &[String]) -> bool {
     })
 }
 
-/// Words that only look something up or name a page: one line, no tab, and no run of digits that may be a card.
+/// Words that only look something up or name a site: one line, no tab, and no run of digits that may be a card. A path,
+/// a query or another scheme can do something or carry data away, so an address with any of them is asked about.
 pub fn looks_up(text: &str) -> bool {
+    let site = text.trim();
+    let site = site.strip_prefix("https://").unwrap_or(site);
+    let site = site.strip_suffix(['/', '?']).unwrap_or(site);
+    if site.contains([':', '/', '?', '#', '@', '\\', '%']) {
+        return false;
+    }
     let mut digits = 0;
     let mut card = false;
     for c in text.chars() {
@@ -1359,10 +1366,11 @@ mod tests {
         for field in ["Szukaj", "Napisz wiadomość", "Adres dostawy", "Hasło", ""] {
             assert!(!address_bar(&names(field)), "{field}");
         }
-        for plain in ["allegro.pl", "pogoda kraków", "https://example.com/a?b=1", "tel 600 700 800"] {
+        for plain in ["allegro.pl", "pogoda kraków", "https://allegro.pl/", "jaka pogoda?", "tel 600 700 800"] {
             assert!(looks_up(plain), "{plain}");
         }
-        for not in ["4111 1111 1111 1111", "4111-1111-1111-1111", "allegro.pl\n", "a\tb", " "] {
+        for not in ["4111 1111 1111 1111", "4111-1111-1111-1111", "allegro.pl\n", "a\tb", " ", "https://example.com/a?b=1", "example.com/usun", "javascript:alert(1)",
+            "file:///etc/hosts", "ktos@example.com", "example.com?q=dane"] {
             assert!(!looks_up(not), "{not:?}");
         }
     }
