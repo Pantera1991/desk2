@@ -88,7 +88,6 @@ const BTN_RIGHT: i32 = 0x111;
 const XK_SHIFT_L: u32 = 0xFFE1;
 const XK_CONTROL_L: u32 = 0xFFE3;
 const XK_ALT_L: u32 = 0xFFE9;
-const XK_SUPER_L: u32 = 0xFFEB;
 
 fn taken() -> String {
     tr!(
@@ -791,6 +790,9 @@ mod x11 {
         Ok(())
     }
 
+    /// For the programs to notice another meaning of a key.
+    const REMAPPED: Duration = Duration::from_millis(12);
+
     fn find_keycode(
         min_kc: u8,
         per_kc: usize,
@@ -865,20 +867,20 @@ mod x11 {
             )
             .into());
         };
-        let syms = vec![keysym, keysym];
-        conn.change_keyboard_mapping(1, temp_kc, 2, &syms)
-            .map_err(|e| e.to_string())?;
-        conn.flush().map_err(|e| e.to_string())?;
-        sleep(Duration::from_millis(8));
-        conn.xtest_fake_input(KEY_PRESS_EVENT, temp_kc, CURRENT_TIME, root, 0, 0, 0)
-            .map_err(|e| e.to_string())?;
-        conn.xtest_fake_input(KEY_RELEASE_EVENT, temp_kc, CURRENT_TIME, root, 0, 0, 0)
-            .map_err(|e| e.to_string())?;
-        conn.flush().map_err(|e| e.to_string())?;
-        let zeros = vec![0u32; 2];
-        let _ = conn.change_keyboard_mapping(1, temp_kc, 2, &zeros);
+        let press = || -> Result<(), String> {
+            conn.change_keyboard_mapping(1, temp_kc, 2, &[keysym, keysym]).map_err(|e| e.to_string())?;
+            conn.flush().map_err(|e| e.to_string())?;
+            sleep(REMAPPED);
+            conn.xtest_fake_input(KEY_PRESS_EVENT, temp_kc, CURRENT_TIME, root, 0, 0, 0).map_err(|e| e.to_string())?;
+            conn.xtest_fake_input(KEY_RELEASE_EVENT, temp_kc, CURRENT_TIME, root, 0, 0, 0).map_err(|e| e.to_string())?;
+            conn.flush().map_err(|e| e.to_string())
+        };
+        let pressed = press();
+        // The program looks the letter up when it gets the key, not when the key is sent.
+        sleep(REMAPPED);
+        let _ = conn.change_keyboard_mapping(1, temp_kc, 2, &[0, 0]);
         let _ = conn.flush();
-        Ok(())
+        pressed
     }
 
     pub(super) fn type_text(text: &str, check: Check) -> Result<(), String> {
@@ -911,7 +913,9 @@ mod x11 {
 
     pub(super) fn press_key(combo: &str, check: Check) -> Result<(), String> {
         let (code, mods) = keys::parse_combo(combo)?;
+        let mods = keys::for_pc(mods);
         let name = keys::key_name(combo);
+        keys::refuse_stop_key(&name)?;
         let sym = x11_keysym(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
         let (conn, root, _) = connect()?;
         let (win, pid, _) = front_window_raw()?;
@@ -925,7 +929,7 @@ mod x11 {
             )
             .into());
         }
-        let writes_paste = (mods.ctrl || mods.cmd) && name == "v";
+        let writes_paste = mods.ctrl && name == "v";
         if keys::writes(code, mods) || writes_paste {
             check_password(runtime().block_on(atspi_focused_is_password())?)?;
         }
@@ -945,24 +949,27 @@ mod x11 {
             (mods.ctrl, XK_CONTROL_L),
             (mods.shift, XK_SHIFT_L),
             (mods.alt, XK_ALT_L),
-            (mods.cmd, XK_SUPER_L),
         ] {
-            if enabled
-                && let Some((kc, _)) = find_keycode(min_kc, per, &map.keysyms, msym)
-            {
+            if enabled {
+                // Without its modifier the key would mean something else.
+                let (kc, _) = find_keycode(min_kc, per, &map.keysyms, msym).ok_or("This keyboard has no such modifier key")?;
                 mod_kcs.push(kc);
             }
         }
-        for &kc in &mod_kcs {
-            conn.xtest_fake_input(KEY_PRESS_EVENT, kc, CURRENT_TIME, root, 0, 0, 0)
-                .map_err(|e| e.to_string())?;
-        }
-        send_keysym(&conn, root, sym)?;
+        let press = || -> Result<(), String> {
+            for &kc in &mod_kcs {
+                conn.xtest_fake_input(KEY_PRESS_EVENT, kc, CURRENT_TIME, root, 0, 0, 0)
+                    .map_err(|e| e.to_string())?;
+            }
+            send_keysym(&conn, root, sym)
+        };
+        let pressed = press();
+        // Whatever went wrong, no modifier stays pressed.
         for &kc in mod_kcs.iter().rev() {
-            conn.xtest_fake_input(KEY_RELEASE_EVENT, kc, CURRENT_TIME, root, 0, 0, 0)
-                .map_err(|e| e.to_string())?;
+            let _ = conn.xtest_fake_input(KEY_RELEASE_EVENT, kc, CURRENT_TIME, root, 0, 0, 0);
         }
-        conn.flush().map_err(|e| e.to_string())
+        conn.flush().map_err(|e| e.to_string())?;
+        pressed
     }
 }
 
@@ -1251,7 +1258,9 @@ mod wayland {
 
     pub(super) fn press_key(combo: &str, check: Check) -> Result<(), String> {
         let (code, mods) = keys::parse_combo(combo)?;
+        let mods = keys::for_pc(mods);
         let name = keys::key_name(combo);
+        keys::refuse_stop_key(&name)?;
         let sym = x11_keysym(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
         let initial = super::front_via_atspi()?;
         check()?;
@@ -1263,7 +1272,7 @@ mod wayland {
             )
             .into());
         }
-        let writes_paste = (mods.ctrl || mods.cmd) && name == "v";
+        let writes_paste = mods.ctrl && name == "v";
         if keys::writes(code, mods) || writes_paste {
             check_password(runtime().block_on(atspi_focused_is_password())?)?;
         }
@@ -1277,10 +1286,7 @@ mod wayland {
         if mods.alt {
             mod_syms.push(XK_ALT_L);
         }
-        if mods.cmd {
-            mod_syms.push(XK_SUPER_L);
-        }
-        runtime().block_on(send_combo_portal(&mod_syms, sym))
+        within(PORTAL_LIMIT, send_combo_portal(mod_syms, sym)).unwrap_or_else(|| Err(no_answer()))
     }
 }
 
