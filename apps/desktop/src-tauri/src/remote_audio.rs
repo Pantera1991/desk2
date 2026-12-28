@@ -371,7 +371,8 @@ pub async fn serve_stream<R, W>(
     // 1. CodexLive -> 2. CodexStt -> 3. PhoneEars -> 4. LocalWhisper.
     // A cold account probe can block on the Tauri runtime, including after a long call.
     let probe = core.clone();
-    let Ok(decision) = tokio::task::spawn_blocking(move || probe.bridge().call_voice_decision()).await else {
+    let decision_call = call_id.clone();
+    let Ok(decision) = tokio::task::spawn_blocking(move || probe.bridge().call_voice_decision_for(&decision_call)).await else {
         core.release_call_audio_stream(&call_id, stream_id);
         return;
     };

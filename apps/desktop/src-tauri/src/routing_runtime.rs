@@ -84,7 +84,7 @@ fn apply_runtime_spent(av: &mut Availability) {
 
 /// Each new question of Auto names the accounts that refused before. That is no new refusal: it must not make the
 /// cooldown longer, or an account whose limit is back would stay out for as long as somebody asks.
-fn record_excluded_cooldown(exclude: &[String]) {
+pub(crate) fn record_excluded_cooldown(exclude: &[String]) {
     let known: Vec<String> = {
         let now = Instant::now();
         let map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
@@ -196,7 +196,7 @@ pub fn choose(support: &Path, who: &str, agent: &str, model: &str, effort: &str,
         router::resolve(support, who, profile, av, exclude, chrono::Utc::now().timestamp_millis())
     } else {
         // A manual selection is never silently replaced by Auto.
-        Ok(Decision { agent: agent.into(), model: model.into(), effort: effort.into(), account_id: account_id.into(), reason: "Wybór ręczny".into(), skipped: vec![] })
+        Ok(Decision { agent: agent.into(), model: model.into(), effort: effort.into(), account_id: account_id.into(), reason: "Wybór ręczny".into(), skipped: vec![], bot_call_notice: None })
     }
 }
 
@@ -314,6 +314,7 @@ fn resolve_manual_failover(
                 account_id: next_account_id.clone(),
                 reason: format!("Failover: przełączono na konto {next_account_id}"),
                 skipped: vec![],
+                bot_call_notice: None,
             });
         }
     }
@@ -356,6 +357,7 @@ fn resolve_manual_failover(
                         account_id,
                         reason: format!("Failover: zapasowy model {}", s.fallback_agent),
                         skipped: vec![],
+                        bot_call_notice: None,
                     });
                 }
             }

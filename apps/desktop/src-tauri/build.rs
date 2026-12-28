@@ -36,7 +36,6 @@ const COMMANDS: &[&str] = &[
     "autocorrect",
     "bot_call_live",
     "bot_call_check_ring",
-    "bot_call_check_chat",
     "bot_call_progress",
     "onboarding_open_permission",
     "voice_model_status",

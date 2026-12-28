@@ -83,7 +83,6 @@ export interface ChatBackend {
   /** Why this account cannot take work now (its limit). Null: it can. An empty account is the default one. */
   limited?: (agent: string, account: string, model: string) => Promise<string | null>;
   send(chatId: string, text: string, attachments: ChatAttachment[], botCall?: true): Promise<void>;
-  checkBotCall?(chatId: string): Promise<void>;
   /** The agent conversation that this chat held last, as the core keeps it. Null: none that this account can continue. */
   known?(chatId: string, agent: string, account: string | undefined): Promise<string | null>;
   /** Copies a Claude conversation of this folder to another account (none: the default one). False: it cannot go on there. */
@@ -1623,7 +1622,6 @@ export class ChatStore {
 
   /** `hint`: what only the agent hears about this one message, for example that it was said in a call. */
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false, hint?: string, botCall?: true): Promise<void> {
-    if (botCall) await this.backend.checkBotCall?.(id);
     // A second start of the same chat would be refused.
     const warming = this.warming.get(id);
     if (warming) await warming;
@@ -1730,7 +1728,6 @@ export class ChatStore {
       await this.closing.get(id); // the previous process must be gone before the next one resumes its session
       const botCall = this.lastSent.get(id)?.botCall;
       const callArgs = botCall ? [botCall] as const : [] as const;
-      if (botCall) await this.backend.checkBotCall?.(id);
       if (!this.isCurrent(id, g)) {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
@@ -1794,6 +1791,7 @@ export class ChatStore {
           unscoped: cur.meta.perm === "read" && !cur.meta.projectPath,
           hasImages: attachments.some((a) => typeof a !== "string" && !!a.image),
           ...(excluded.length ? { excluded } : {}),
+          ...(botCall ? { botCallChat: id } : {}),
         };
         const forAuto = !!cur.meta.autoModel;
         const d = await this.backend.resolveAuto(autoAttempt?.routePrompt ?? text, routeOpts).catch((e) => { throw new AutoStuck(String(e), forAuto); });

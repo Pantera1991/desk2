@@ -113,11 +113,11 @@ export function BotCallConsentNotice({ locked }: { locked: boolean }) {
     };
   }, []);
   if (locked || !request || layout?.botCallOpenai?.includes(request.id)) return null;
-  if (call?.state.phase === "ringing" && call.state.call?.botId === request.id) return null;
+  if (call?.state.phase === "ringing" && call.state.call?.botId === request.id && call.state.call.botWordsNeedOpenai !== false) return null;
   return (
     <article className="surface card stack" role="status" style={{ gap: 8, pointerEvents: "auto" }}>
       <strong>{request.name}</strong>
-      <span className="muted">{tr("Słowa z rozmowy z tym botem mogą trafić do OpenAI także po zmianie modelu.")}</span>
+      <span className="muted">{tr("Model tego bota może wysyłać słowa z rozmowy do OpenAI.")}</span>
       <div className="row wrap" style={{ gap: 6 }}>
         <button type="button" className="btn-primary btn-sm" onClick={() => {
           void updateLayout((current) => ({ botCallOpenai: [...new Set([...(current.botCallOpenai ?? []), request.id])] }))

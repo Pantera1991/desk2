@@ -85,10 +85,20 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     track(api.onVoiceSpeaking(engine.handleVoiceSpeaking));
     track(api.onVoiceError(engine.handleVoiceError));
     track(api.onChatEvent(engine.handleChatEvent));
+    let lastBotRoute: object | undefined;
     const offStore = store.subscribe(() => {
       const snap = engine.getSnapshot();
-      if (snap.phase !== "active" || !snap.chatId) return;
-      const err = store.get(snap.chatId)?.chat.error;
+      if (snap.phase !== "active" || !snap.chatId) {
+        lastBotRoute = undefined;
+        return;
+      }
+      const thread = store.get(snap.chatId);
+      const route = thread?.meta.autoDecision;
+      if (snap.call?.botId && route?.botCallNotice && route !== lastBotRoute) {
+        lastBotRoute = route;
+        engine.showBotCallNotice(route.botCallNotice);
+      }
+      const err = thread?.chat.error;
       if (err) engine.reportChatError(snap.chatId, err);
     });
     return () => {

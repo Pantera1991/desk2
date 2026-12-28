@@ -2638,6 +2638,8 @@ export interface IncomingCallEvent {
   greeting?: string;
   /** A bot calls: the call goes on in its own conversation. */
   botId?: string;
+  /** Desk core identified the configured bot recipient as OpenAI or unknown. */
+  botWordsNeedOpenai?: boolean;
   cwd?: string | null;
   initialPrompt?: string | null;
   workflowId?: string | null;

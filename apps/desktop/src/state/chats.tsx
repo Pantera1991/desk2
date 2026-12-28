@@ -76,7 +76,6 @@ const agentChats: ChatBackend = {
   },
   limited: api.routingLimited,
   send: api.chatSend,
-  checkBotCall: api.botCallCheckChat,
   known: api.chatKnownSession,
   carry: api.chatCarrySession,
   interrupt: api.chatInterrupt,

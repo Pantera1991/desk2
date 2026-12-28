@@ -828,6 +828,17 @@ impl remote::Bridge for AppBridge {
         remote_audio_codex::decide_call_voice(choice, consent, &probe)
     }
 
+    fn call_voice_decision_for(&self, call: &str) -> remote_audio_codex::CallVoiceStatus {
+        if bot_calls::is_call(call) && !bot_calls::allows_openai(&self.app, call) {
+            return remote_audio_codex::decide_call_voice(
+                remote_audio_codex::CALL_VOICE_LOCAL,
+                "",
+                &remote_audio_codex::CodexProbe::default(),
+            );
+        }
+        self.call_voice_decision()
+    }
+
     fn call_voice_should_use_codex(&self) -> bool {
         self.call_voice_decision().effective == remote_audio_codex::CALL_VOICE_CODEX
     }
@@ -2358,6 +2369,7 @@ fn routing_allowed_agents(permission: Option<chat::Permission>, unscoped: Option
 /// Resolve only: the launcher/chat still owns human launch and permission gates.
 #[tauri::command(async)]
 async fn routing_resolve(
+    handle: AppHandle,
     lock: State<'_, lock::Lock>,
     agent: String,
     model: String,
@@ -2370,6 +2382,7 @@ async fn routing_resolve(
     permission: Option<chat::Permission>,
     unscoped: Option<bool>,
     has_images: Option<bool>,
+    bot_call_chat: Option<String>,
 ) -> Result<router::Decision, String> {
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -2397,7 +2410,15 @@ async fn routing_resolve(
         }
         let mut profile = profile.unwrap_or_else(|| router::profile_from_prompt(&prompt));
         profile.needs_vision |= has_images.unwrap_or(false);
-        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
+        let excluded = excluded.unwrap_or_default();
+        if agent == router::AUTO
+            && bot_call_chat.as_deref().is_some_and(|chat| !bot_calls::chat_has_consent(&handle, chat))
+        {
+            routing_runtime::record_excluded_cooldown(&excluded);
+            return router::resolve_with(&env::support_dir(), "session", &profile, &av, &excluded,
+                chrono::Utc::now().timestamp_millis(), true);
+        }
+        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded)
     }).await.map_err(|e| e.to_string())?
 }
 /// Why the account cannot take work with this model now, for a chat that Auto moved away from it. None: its limit is back.
@@ -5184,7 +5205,6 @@ pub fn run() {
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             bot_calls::bot_call_check_ring,
-            bot_calls::bot_call_check_chat,
             bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]

@@ -968,6 +968,10 @@ export class CallEngine {
     this.dispatch({ type: "append_line", role: "a", text: signal.message, at: this.now() });
   };
 
+  showBotCallNotice(message: string): void {
+    this.dispatch({ type: "append_line", role: "a", text: message, at: this.now() });
+  }
+
   /** Surface ChatStore startup/transport errors directly inside the active Live UI. */
   reportChatError(chatId: string, message: string): void {
     if (this.state.phase !== "active" || this.state.chatId !== chatId || !message) return;

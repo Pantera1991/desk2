@@ -753,6 +753,7 @@ fn route_balanced(p: &Profile, expanded: &ExpandedRules, av: &Availability, bala
         effort: winner.rule.effort.clone(),
         reason,
         skipped,
+        bot_call_notice: None,
     })
 }
 
@@ -848,7 +849,7 @@ pub(crate) fn remember(slug: &str, s: &Suggestion) {
     clear_in_flight(&s.agent);
     let d = Decision {
         agent: s.agent.clone(), account_id: s.account.clone().unwrap_or_default(), model: s.model.clone().unwrap_or_default(),
-        effort: s.effort.clone().unwrap_or_default(), reason: s.reason.clone(), skipped: vec![],
+        effort: s.effort.clone().unwrap_or_default(), reason: s.reason.clone(), skipped: vec![], bot_call_notice: None,
     };
     if let Err(e) = router::record(&crate::env::support_dir(), slug, &d, chrono::Utc::now().timestamp_millis()) {
         eprintln!("delegation: {slug} is not in the history of Auto: {e}");

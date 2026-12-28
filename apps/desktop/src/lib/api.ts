@@ -2882,9 +2882,6 @@ export const api = {
   botCallCheckRing: async (id: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("bot_call_check_ring", { id });
   },
-  botCallCheckChat: async (chatId: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("bot_call_check_chat", { chatId });
-  },
   callPendingDismiss: async (id: string): Promise<boolean> =>
     // Outside the app there is no phone to compete with: the claim is won.
     isTauriRuntime() ? invoke<boolean>("call_pending_dismiss", { id }) : true,

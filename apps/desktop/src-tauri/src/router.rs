@@ -201,6 +201,8 @@ pub struct Decision {
     pub reason: String,
     /// Candidates passed over, "agent: why".
     pub skipped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_call_notice: Option<String>,
 }
 
 fn label(agent: &str, model: &str) -> String {
@@ -210,6 +212,11 @@ fn label(agent: &str, model: &str) -> String {
 /// Picks the first available rule match. `exclude` holds agents that already
 /// failed this run (the fallback path).
 pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String]) -> Result<Decision, String> {
+    route_with(p, rules, av, exclude, false)
+}
+
+fn route_with(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String], require_non_openai: bool) -> Result<Decision, String> {
+    let mut skipped_openai = false;
     let mut skipped: Vec<String> = vec![];
     let mut seen = BTreeSet::new();
     for r in rules.iter().filter(|r| r.matches(p)) {
@@ -261,6 +268,10 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
             skipped.push(format!("{display_id}: {why}"));
             continue;
         }
+        if require_non_openai && crate::bot_calls::sends_to_openai(&r.agent, &r.model) {
+            skipped_openai = true;
+            continue;
+        }
         if r.account_id.is_empty() && !account_id.is_empty() {
             for cid in &candidates {
                 if cid == &account_id {
@@ -286,9 +297,12 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
         if !skipped.is_empty() {
             reason.push_str(&format!("; pominięto {}", skipped.join(", ")));
         }
-        return Ok(Decision { agent: r.agent.clone(), account_id, model: r.model.clone(), effort: r.effort.clone(), reason, skipped });
+        let bot_call_notice = skipped_openai.then(blocked_openai_call);
+        return Ok(Decision { agent: r.agent.clone(), account_id, model: r.model.clone(), effort: r.effort.clone(), reason, skipped, bot_call_notice });
     }
-    Err(if skipped.is_empty() {
+    Err(if skipped_openai {
+        blocked_openai_call()
+    } else if skipped.is_empty() {
         "Żadna reguła Auto nie pasuje do zadania".to_string()
     } else {
         let limits = limits_of(p, rules, av, exclude);
@@ -597,12 +611,29 @@ pub fn resolve(
     exclude: &[String],
     at_ms: i64,
 ) -> Result<Decision, String> {
+    resolve_with(support, who, profile, av, exclude, at_ms, false)
+}
+
+pub(crate) fn resolve_with(
+    support: &Path,
+    who: &str,
+    profile: &Profile,
+    av: &Availability,
+    exclude: &[String],
+    at_ms: i64,
+    require_non_openai: bool,
+) -> Result<Decision, String> {
     let _guard = STORE_LOCK.lock().map_err(|_| "router lock unavailable")?;
     let mut s = load_checked(support)?;
-    let d = route(profile, &s.rules, av, exclude)?;
+    let d = route_with(profile, &s.rules, av, exclude, require_non_openai)?;
     s.note(who, &d, at_ms);
     save(support, &s)?;
     Ok(d)
+}
+
+fn blocked_openai_call() -> String {
+    tr!("Desk pominął modele, które mogą wysłać słowa rozmowy do OpenAI, bo bot nie ma na to zgody.",
+        "Desk skipped models that may send call words to OpenAI because the bot lacks consent.").into()
 }
 
 /// Records a decision that was made with `route`.
@@ -703,6 +734,31 @@ mod tests {
     }
     fn prof(kind: Kind, size: Size) -> Profile {
         Profile { kind, size, needs_tools: false, needs_vision: false }
+    }
+
+    #[test]
+    fn bot_call_failover_skips_openai_and_can_use_gemini() {
+        let p = profile_from_prompt("Review this code");
+        let rules = [
+            rule(None, None, None, "codex", "gpt-5.4", ""),
+            rule(None, None, None, "opencode", "openai/gpt-5.4", ""),
+            rule(None, None, None, "gemini", "gemini-3-pro", ""),
+        ];
+        let av = Availability {
+            installed: ["codex", "opencode", "gemini"].map(String::from).into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(route_with(&p, &rules, &av, &[], false).unwrap().agent, "codex");
+        let safe = route_with(&p, &rules, &av, &[], true).unwrap();
+        assert_eq!(safe.agent, "gemini");
+        assert_eq!(safe.bot_call_notice, Some(blocked_openai_call()));
+        assert_eq!(route_with(&p, &rules[..2], &av, &[], true).unwrap_err(), blocked_openai_call());
+        // The rules that Desk comes with name no model for Antigravity.
+        let installed = ["claude", "codex", "agy"].map(String::from).into_iter().collect();
+        let built_in = Availability { installed, ..Default::default() };
+        let claude_is_out = ["claude".to_string()];
+        assert_eq!(route_with(&p, &default_rules(), &built_in, &claude_is_out, false).unwrap().agent, "codex");
+        assert_eq!(route_with(&p, &default_rules(), &built_in, &claude_is_out, true).unwrap().agent, "agy");
     }
 
     #[test]

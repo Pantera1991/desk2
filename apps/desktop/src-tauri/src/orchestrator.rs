@@ -2851,7 +2851,7 @@ mod tests {
         w.nodes[0].mode = NodeMode::ReadOnly;
         o.save(w).unwrap(); o.run("wf1").unwrap();
         let old = fake.sink("wf:wf1:lead");
-        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: "claude-default".into(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![] }));
+        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: "claude-default".into(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![], bot_call_notice: None }));
         old(NodeEvent::Usage(30));
         old(NodeEvent::Error("Usage limit reached".into()));
         old(NodeEvent::TurnEnd { interrupted: false });
@@ -2876,7 +2876,7 @@ mod tests {
         w.nodes[0].mode = NodeMode::ReadOnly;
         o.save(w).unwrap(); o.run("wf1").unwrap();
         let old = fake.sink("wf:wf1:lead");
-        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: String::new(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![] }));
+        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: String::new(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![], bot_call_notice: None }));
         old(NodeEvent::Text("half done".into()));
         // No TurnEnd: the limit message alone moves the step on.
         old(NodeEvent::Error("You have hit your usage limit".into()));
@@ -4120,7 +4120,7 @@ mod tests {
     fn decision(agent: &str, account: &str) -> NodeEvent {
         NodeEvent::Routing(crate::router::Decision {
             agent: agent.into(), account_id: account.into(), model: String::new(), effort: String::new(),
-            reason: "rule".into(), skipped: vec![],
+            reason: "rule".into(), skipped: vec![], bot_call_notice: None,
         })
     }
 

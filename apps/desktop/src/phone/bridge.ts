@@ -301,7 +301,8 @@ export class PhoneBridge {
     if (!slug) await this.syncBotCallThread(id);
     checkStop();
     if (greeting) this.noteCall(thread, greeting);
-    const before = store.get(thread)?.chat.turns.length ?? 0;
+    const initial = store.get(thread);
+    const before = initial?.chat.turns.length ?? 0;
     mine.sent = true;
     const hint = [written ? "" : CALL_HINT, note].filter(Boolean).join("\n\n") || undefined;
     const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint, slug ? undefined : true).then(() => true);
@@ -309,7 +310,8 @@ export class PhoneBridge {
     let lastSaid = "";
     for (let idle = 0, unread = 0; ; await later(250, null)) {
       store.flush();
-      const chat = store.get(thread)?.chat;
+      const current = store.get(thread);
+      const chat = current?.chat;
       if (!chat) throw new Error(slug ? tr("Tej sesji już nie ma.") : tr("Tego bota już nie ma."));
       checkConsent();
       if (mine.interrupted) {
@@ -329,7 +331,13 @@ export class PhoneBridge {
       }
       const error = (turn?.role === "agent" && turn.error) || chat.error;
       if (chat.busy) idle = unread = 0;
-      else if (said) return said;
+      else if (said) {
+        const route = current?.meta.autoDecision;
+        const notice = !slug && route !== initial?.meta.autoDecision ? route?.botCallNotice : null;
+        return notice ? `${notice}
+
+${said}` : said;
+      }
       else if (error) throw new Error(error);
       else if (waits) {
         if (++unread > UNREAD_CHECKS) {

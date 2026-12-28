@@ -2449,7 +2449,7 @@ export const screensEn: Record<string, string> = {
   "Pokaż otwartą dłoń, potem zaciśnij pięść, aby wyłączyć sterowanie kursorem.": "Show an open palm, then make a fist to turn off pointer control.",
   "Gdy Desk jest zablokowany, spójrz przez sekundę w ekran, aby otworzyć systemowe potwierdzenie tożsamości.": "While Desk is locked, look at the screen for a second to open the system authentication prompt.",
   "system prosi o potwierdzenie tożsamości": "the system asks you to verify your identity",
-  "Słowa z rozmowy z tym botem mogą trafić do OpenAI także po zmianie modelu.": "Words from calls with this bot can go to OpenAI, including after a model switch.",
+  "Model tego bota może wysyłać słowa z rozmowy do OpenAI.": "This bot’s model may send words from the call to OpenAI.",
   "Zezwól temu botowi na rozmowy przez OpenAI": "Allow OpenAI for calls with this bot",
   "Zezwól i odbierz": "Allow and answer",
   "Zgody na OpenAI w rozmowach z botami": "OpenAI permissions for bot calls",
