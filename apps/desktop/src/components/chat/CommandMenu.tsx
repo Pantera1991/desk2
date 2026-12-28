@@ -55,7 +55,7 @@ export function CommandMenu({ id, rows, at, typed, note, room, onOver, onPick }:
                 onClick={() => onPick(row)}
               >
                 <span className="cx-cmd-name">
-                  /{row.name}{alias && ` (${alias})`} {row.hint && <i>{row.hint}</i>}
+                  {row.prefix === "!" ? "!" : `/${row.name}`}{alias && ` (${alias})`} {row.hint && <i>{row.hint}</i>}
                   {row.from && <span className="cx-tag">{FROM[row.from]}</span>}
                 </span>
                 {row.text && <span className="cx-cmd-text">{row.text}</span>}

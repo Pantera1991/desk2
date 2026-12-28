@@ -181,7 +181,7 @@ export function moveTileChat(from: string, to: string, account: string, opts?: M
  */
 export class KeptChats {
   private records = new Map<string, KeptRecord>();
-  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null; carryOver: boolean; moveFrom: string }>();
+  private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null; carryOver: boolean; moveFrom: string; shellSig: string }>();
   private listeners = new Set<() => void>();
   private snap: KeptRecord[] = [];
   private restored = false;
@@ -353,12 +353,16 @@ export class KeptChats {
         changed = true;
         continue;
       }
-      // Streamed text changes the turns many times a second: written when a message is added or a turn ends.
+      // Streamed text changes the turns many times a second: written when a message is added, a turn ends, or a shell command finishes/delivers.
       const carryOver = this.store.needsCarryOver(t.meta.id);
       const pendingMove = this.store.pendingMove(t.meta.id);
       const moveFrom = pendingMove ? `1:${pendingMove.from ?? ""}` : "0";
-      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId && w.carryOver === carryOver && w.moveFrom === moveFrom) continue;
-      this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId, carryOver, moveFrom });
+      const shellSig = t.chat.turns
+        .filter((turn) => turn.role === "shell")
+        .map((turn) => (turn.status === "running" ? `${turn.id}:r` : `${turn.id}:${turn.status}:${turn.delivered ? 1 : 0}:${turn.endedAt ?? 0}`))
+        .join(",");
+      if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId && w.carryOver === carryOver && w.moveFrom === moveFrom && w.shellSig === shellSig) continue;
+      this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId, carryOver, moveFrom, shellSig });
       this.write(t);
       changed = true;
     }

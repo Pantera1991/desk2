@@ -7,6 +7,7 @@ pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
 pub(crate) mod mcp_control;
+pub(crate) mod owner_shell;
 pub mod title;
 mod ask;
 mod generic;
@@ -210,6 +211,28 @@ pub enum ChatEvent {
     },
     Error {
         message: String,
+    },
+    /// Owner-triggered shell command typed with `!` in the desktop chat composer.
+    ShellStart {
+        id: String,
+        command: String,
+        cwd: String,
+    },
+    ShellOutput {
+        id: String,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+    },
+    ShellEnd {
+        id: String,
+        ok: bool,
+        exit_code: Option<i32>,
+        stopped: bool,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+        ms: u64,
     },
 }
 
@@ -2103,7 +2126,7 @@ fn drain_stderr(mut stderr: impl Read, tail: &Mutex<String>) {
 pub(crate) const TILE_CHAT: &str = "seschat:";
 
 #[derive(Default)]
-pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background);
+pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background, owner_shell::OwnerShells);
 
 impl Chats {
     fn start(
@@ -2365,9 +2388,25 @@ impl Chats {
     }
 
     pub(crate) fn has_running_turn(&self, id: &str) -> bool {
-        self.get(id)
-            .ok()
-            .is_some_and(|s| s.lock().unwrap().turn.is_some())
+        self.2.has_running(id)
+            || self
+                .get(id)
+                .ok()
+                .is_some_and(|s| s.lock().unwrap().turn.is_some())
+    }
+
+    pub(crate) fn run_shell(
+        &self,
+        chat_id: String,
+        cwd: PathBuf,
+        command: String,
+        emit: impl Fn(ChatEvent) + Send + 'static,
+    ) -> Result<String, String> {
+        self.2.run(chat_id, cwd, command, emit)
+    }
+
+    pub(crate) fn stop_shell(&self, run_id: &str) -> bool {
+        self.2.stop(run_id)
     }
 
     /// Agent and folder of an open chat.
@@ -2440,6 +2479,7 @@ impl Chats {
         let id = format!("{TILE_CHAT}{slug}");
         let open = self.0.lock().unwrap().contains_key(&id);
         self.close(&id);
+        self.2.stop_chat(&format!("tile:{slug}"));
         self.background_closed(&id);
         open
     }
@@ -2458,6 +2498,7 @@ impl Chats {
     }
 
     pub(crate) fn close_and_resume(&self, id: &str) -> Option<String> {
+        self.2.stop_chat(id);
         // Take the chat out of the map first: a reader thread holding the chat's
         // lock may be waiting for the map (opening another chat), so the map's
         // lock must never be held while waiting for a chat's.
@@ -2478,6 +2519,7 @@ impl Chats {
     }
 
     pub fn shutdown(&self) {
+        self.2.shutdown();
         let all: Vec<Shared> = self.0.lock().unwrap().drain().map(|(_, c)| c).collect();
         for shared in all {
             let dead = {
@@ -2564,6 +2606,10 @@ pub fn chat_known_session(lock: State<crate::lock::Lock>, chat_id: String, agent
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
     let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
+}
+
+pub(crate) fn emit_event_to<R: tauri::Runtime>(app: &AppHandle<R>, target: &str, chat_id: &str, event: ChatEvent) {
+    let _ = app.emit_to(target, "chat://event", Payload { chat_id, event });
 }
 
 /// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.

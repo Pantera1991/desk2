@@ -170,7 +170,7 @@ describe("an update of Desk", () => {
     await d.resume.run();
     expect(sent(d)[0]).toContain("Policz wszystko od nowa");
     // The agent had said nothing that it could have forgotten.
-    expect(d.store.get("seschat:a")!.chat.turns.every((t) => t.role === "user" || !t.blocks.length)).toBe(true);
+    expect(d.store.get("seschat:a")!.chat.turns.every((t) => t.role !== "agent" || !t.blocks.length)).toBe(true);
   });
 
   it("starts them one after another, the lead last, who hears how its sessions came through", async () => {

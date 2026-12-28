@@ -886,4 +886,12 @@ export const tplEn = {
   "mcp.30": "Change the chat mode to manage connections.",
   "mcp.31": "Desk has no server list for this chat.",
   "mcp.32": "This server’s tools are disabled in the chat settings.",
+  "sh.0": "Ask anything, @ file, / command, or ! shell command",
+  "sh.1": "Shell command · runs locally, not sent to agent",
+  "sh.2": "Run command (Enter)",
+  "sh.3": "Run a shell command (without waking the agent)",
+  "sh.4": "[command]",
+  "sh.5": "exit {code}",
+  "sh.6": "stopped",
+  "sh.8": "Choose a conversation folder to run a command.",
 } as const;

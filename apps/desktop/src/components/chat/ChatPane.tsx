@@ -452,6 +452,16 @@ export function ChatPane({
           callCtx?.engine.end();
         },
         improve: (text) => invoke<string>("chat_rewrite", { text }),
+        ...(!botName && {
+          runShell: async (command: string) => {
+            const targetCwd = meta.cwd || cleanDir;
+            if (!targetCwd) throw new Error(tr("Wybierz folder rozmowy, aby uruchomić polecenie."));
+            await api.chatShellRun(id, targetCwd, command);
+          },
+          stopShell: async (runId: string) => {
+            await api.chatShellStop(runId);
+          },
+        }),
         copy: copyText,
         fork: (turnId) => {
           const fork = store.fork(id, turnId);

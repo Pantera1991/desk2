@@ -533,4 +533,18 @@ describe("bringing a project back", () => {
     await settle();
     expect(fake.toast).toHaveBeenLastCalledWith("Nie ma czego przywrócić.");
   });
+
+  it("counts a running owner shell command as work in progress and asks before closing the session", async () => {
+    const id = tileChatId("idle");
+    await act(async () => {
+      chat("idle");
+      fake.chats.store.handleEvent({ chatId: id, type: "shell_start", id: "sh-1", command: "sleep 60", cwd: "/p/crm" });
+      fake.chats.store.flush();
+    });
+    await ask({ kind: "session", slug: "idle" });
+    expect(dialog()!.textContent).toContain("Ta sesja teraz pracuje.");
+    expect(live.some((s) => s.slug === "idle")).toBe(true);
+    await click("Zakończ sesję");
+    expect(fake.desk.killSession.mock.calls).toEqual([["idle"]]);
+  });
 });

@@ -92,7 +92,7 @@
   </div>
  </sc-if>
  <sc-slot value="{{questionBar}}"></sc-slot>
- <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}" data-improving="{{improving}}">
+ <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}" data-improving="{{improving}}" data-shell="{{shellMode}}">
   <sc-slot value="{{mcpPanel}}"></sc-slot>
   <sc-slot value="{{commandMenu}}"></sc-slot>
   <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>
@@ -105,6 +105,13 @@
       <button type="button" class="live-inline-btn" onClick="{{toggleLiveMute}}" aria-pressed="{{liveMuted}}" title="Wycisz / włącz mikrofon">{{liveMuteLabel}}</button>
       <button type="button" class="live-inline-btn" onClick="{{expandLiveCall}}" title="Pełny ekran Live">⤢</button>
       <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
+    </div>
+  </sc-if>
+  <sc-if value="{{shellMode}}">
+    <div class="shell-mode-bar" role="status">
+      <span class="cx-tag">!</span>
+      <span class="shell-mode-label">{{shellModeLabel}}</span>
+      <span class="mono muted clip">{{shellModeCwd}}</span>
     </div>
   </sc-if>
   <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" aria-autocomplete="list" aria-controls="{{cmdsId}}" aria-activedescendant="{{cmdsChosen}}" data-streaming="{{streamingDraft}}" data-mod-enter="newline" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>

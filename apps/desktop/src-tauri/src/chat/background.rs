@@ -801,7 +801,7 @@ const END: Duration = Duration::from_secs(10);
 impl Chats {
     /// With the background of the last launch. `support`: where it is kept.
     pub(crate) fn load(support: &Path) -> Self {
-        Self(Default::default(), Background::load(support))
+        Self(Default::default(), Background::load(support), Default::default())
     }
 
     pub(crate) fn background_kept(&self, chat: &str) {

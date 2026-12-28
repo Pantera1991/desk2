@@ -644,7 +644,11 @@ export type ChatEventBody =
   | { type: "models"; models: { id: string; name: string; efforts?: string[] }[]; current: string | null }
   | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
-  | { type: "persistent"; status: PersistentStatus };
+  | { type: "persistent"; status: PersistentStatus }
+  /** Owner-run shell command typed with "!" in the desktop composer (never wakes the agent). */
+  | { type: "shell_start"; id: string; command: string; cwd: string }
+  | { type: "shell_output"; id: string; output: string; truncatedChars?: number }
+  | { type: "shell_end"; id: string; ok: boolean; exitCode: number | null; stopped: boolean; output: string; truncatedChars?: number; ms: number };
 
 /** A "/" command as the agent's own CLI lists it (`chat_commands`). */
 export interface SlashCommand {

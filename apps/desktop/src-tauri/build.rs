@@ -249,6 +249,8 @@ const COMMANDS: &[&str] = &[
     "chat_commands",
     "chat_context",
     "chat_mcp_live",
+    "chat_shell_run",
+    "chat_shell_stop",
     "chat_shared_mcp",
     "routing_resolve",
     "routing_limited",

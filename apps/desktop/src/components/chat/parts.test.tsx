@@ -6,7 +6,7 @@ import type { FileChange } from "@desk2/protocol";
 import type { AgentTurn, Block, ToolBlock } from "@/lib/chatModel";
 import { changesPane, closeChanges, nextChatView, openChanges, setChatView, toggleChanges, useChatView } from "@/lib/chatView";
 import { setPrefs } from "@/state/prefs";
-import { AnswerParts } from "./AnswerParts";
+import { AnswerParts, OwnerShellCard } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { RichMarkdown } from "./RichMarkdown";
 
@@ -169,5 +169,45 @@ describe("a block of code", () => {
     copy.mockRejectedValueOnce(new Error("no clipboard"));
     await click(button("Kopiuj"));
     expect(button("Nie udało się skopiować")).toBeTruthy();
+  });
+});
+
+describe("owner shell command card", () => {
+  it("streams live output with a Stop button while running and shows exit code or stopped when done", async () => {
+    const onStop = vi.fn();
+    await act(async () =>
+      root.render(
+        <OwnerShellCard
+          chatId={chatId}
+          turn={{ id: "sh-1", role: "shell", command: "git status", cwd: "/p", status: "running", output: "M src/a.ts", exitCode: null, at: 1, endedAt: null }}
+          onStop={onStop}
+        />,
+      ),
+    );
+    expect(text(host.querySelector(".cx-card"))).toContain("git status");
+    expect(text(host.querySelector(".cx-out"))).toBe("M src/a.ts");
+    await click(button("Zatrzymaj"));
+    expect(onStop).toHaveBeenCalledOnce();
+
+    await act(async () =>
+      root.render(
+        <OwnerShellCard
+          chatId={chatId}
+          turn={{ id: "sh-1", role: "shell", command: "git status", cwd: "/p", status: "ok", output: "M src/a.ts", exitCode: 0, at: 1, endedAt: 1500, ms: 1500 }}
+        />,
+      ),
+    );
+    expect(text(host.querySelector(".cx-ok"))).toContain("kod 0");
+    expect(host.querySelector("button.cx-head-act")).toBeNull();
+
+    await act(async () =>
+      root.render(
+        <OwnerShellCard
+          chatId={chatId}
+          turn={{ id: "sh-2", role: "shell", command: "sleep 60", cwd: "/p", status: "error", output: "", exitCode: null, stopped: true, at: 1, endedAt: 2000, ms: 2000 }}
+        />,
+      ),
+    );
+    expect(text(host.querySelector(".cx-bad"))).toContain("zatrzymano");
   });
 });

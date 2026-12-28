@@ -99,7 +99,7 @@ describe("MessageQueue", () => {
     emit(id, { type: "text_delta", text: "Checked." });
     expect(q.list(id)).toEqual([]);
     const turns = s.get(id)!.chat.turns;
-    expect(turns.map((t) => (t.role === "user" ? t.text : t.blocks.map((b) => b.kind === "text" && b.text).join()))).toEqual(["first", "Working.", "also check the tests", "Checked."]);
+    expect(turns.map((t) => (t.role === "user" ? t.text : t.role === "shell" ? t.command : t.blocks.map((b) => b.kind === "text" && b.text).join()))).toEqual(["first", "Working.", "also check the tests", "Checked."]);
     expect(turns.map((t) => t.role === "agent" && t.running)).toEqual([false, false, false, true]);
     await end();
     expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);

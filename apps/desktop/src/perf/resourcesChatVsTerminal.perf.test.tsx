@@ -358,7 +358,7 @@ describe("Desk 2.0 Resources & Memory: ChatUI vs Terminal", () => {
                 <div key={turn.id} className="user-turn">
                   {turn.text}
                 </div>
-              ) : (
+              ) : turn.role === "shell" ? null : (
                 <AnswerParts
                   key={turn.id}
                   chatId={id}

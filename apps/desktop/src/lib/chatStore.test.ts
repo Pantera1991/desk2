@@ -1373,3 +1373,55 @@ describe("another account for a conversation", () => {
     clearRejectedIdeasCache();
   });
 });
+
+describe("owner shell commands in ChatStore", () => {
+  it("works before the agent starts without waking it, attaches output once to the next message, and keeps streaming turns intact", async () => {
+    const { s, id, b } = mk();
+
+    // 1. Before agent starts (`started: false`): shell events land without starting the agent or marking busy.
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-1", command: "git status -s", cwd: "/p" }));
+    s.handleEvent(ev(id, { type: "shell_output", id: "sh-1", output: " M a.ts\n" }));
+    s.handleEvent(ev(id, { type: "shell_end", id: "sh-1", ok: true, exitCode: 0, stopped: false, output: " M a.ts\n", ms: 40 }));
+    s.flush();
+    expect(b.start).not.toHaveBeenCalled();
+    expect(b.send).not.toHaveBeenCalled();
+    expect(s.get(id)!.chat.busy).toBe(false);
+    expect(s.get(id)!.chat.turns).toMatchObject([{ role: "shell", id: "sh-1", command: "git status -s", status: "ok", exitCode: 0, delivered: false }]);
+
+    // 2. Next owner message carries the owner-run command block once and marks it delivered.
+    await s.send(id, "Co o tym myślisz?");
+    const sentFirst = vi.mocked(b.send).mock.lastCall![1];
+    expect(sentFirst).toContain("Polecenie uruchomił właściciel");
+    expect(sentFirst).toContain("git status -s");
+    expect(sentFirst).toContain("M a.ts");
+    expect(sentFirst).toContain("Kod wyjścia / Exit code: 0");
+    expect(s.get(id)!.chat.turns[0]).toMatchObject({ role: "shell", id: "sh-1", delivered: true });
+
+    // 3. Running a shell command WHILE the agent turn is streaming does not hijack the agent turn.
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "Sprawdzam " }));
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-2", command: "pwd", cwd: "/p" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "dalej." }));
+    s.handleEvent(ev(id, { type: "shell_end", id: "sh-2", ok: true, exitCode: 0, stopped: false, output: "/p\n", ms: 10 }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    const agentTurns = s.get(id)!.chat.turns.filter((t) => t.role === "agent");
+    expect(agentTurns).toHaveLength(1);
+    expect(agentTurns[0].blocks).toEqual([{ kind: "text", text: "Sprawdzam dalej." }]);
+
+    // 4. Subsequent message includes only sh-2 (not already-delivered sh-1).
+    await s.send(id, "I jeszcze to");
+    const sentSecond = vi.mocked(b.send).mock.lastCall![1];
+    expect(sentSecond).not.toContain("git status -s");
+    expect(sentSecond).toContain("pwd");
+  });
+
+  it("closes backend shells when a thread with a running shell closes even if no agent started", async () => {
+    const { s, id, b } = mk();
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-run", command: "sleep 60", cwd: "/p" }));
+    s.flush();
+    expect(s.get(id)!.meta.started).toBe(false);
+    await s.close(id);
+    expect(b.close).toHaveBeenCalledWith(id);
+  });
+});
