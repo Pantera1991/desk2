@@ -58,7 +58,7 @@
 <span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><sc-if value="{{entry.isCloud}}" hint-placeholder-val="{{false}}"><span class="ch-mark" title="Pracuje w chmurze, nie na tym Macu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg><span class="sr-only">chmura</span></span></sc-if><span class="cut">{{entry.model}}</span><sc-slot value="{{entry.price}}"></sc-slot><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-slot value="{{entry.cacheTimer}}"></sc-slot></span></span>
 <sc-if value="{{entry.muted}}" hint-placeholder-val="{{false}}"><span class="nz-muted" role="img" aria-label="Powiadomienia wyciszone" title="Powiadomienia wyciszone"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742M2 2l20 20M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/></svg></span></sc-if>
 <sc-if value="{{entry.lead}}" hint-placeholder-val="{{false}}"><span class="badge">główna</span></sc-if>
-<span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}" title="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
+<span class="se-end"><span class="se-state" ref="{{restOutOfView}}" data-status="{{entry.status}}" aria-label="{{entry.stateText}}" title="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
 </button>
 </sc-if>
 <sc-if value="{{entry.hasUnder}}" hint-placeholder-val="{{false}}">
@@ -85,7 +85,7 @@
 <sc-if value="{{entry.fold.shut}}" hint-placeholder-val="{{false}}">
 <button type="button" class="se-helper se-under row" tabIndex="-1" aria-hidden="true" data-depth="{{entry.helperDepth}}" data-holds="{{entry.fold.holds}}" title="{{entry.fold.label}}" onClick="{{entry.fold.show}}">
 <span class="se-branch">↳</span><span class="muted cut">Podsesje</span><span class="se-meta mono">{{entry.fold.count}}</span><span class="grow"></span>
-<sc-for list="{{entry.fold.marks}}" as="mark" hint-placeholder-count="0"><span class="se-state" data-status="{{mark.status}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mark.icon}}"/></svg></span><span class="se-meta mono">{{mark.count}}</span></sc-for>
+<sc-for list="{{entry.fold.marks}}" as="mark" hint-placeholder-count="0"><span class="se-state" ref="{{restOutOfView}}" data-status="{{mark.status}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mark.icon}}"/></svg></span><span class="se-meta mono">{{mark.count}}</span></sc-for>
 </button>
 </sc-if>
 <sc-for list="{{entry.helpers}}" as="helper" hint-placeholder-count="0">
@@ -127,7 +127,7 @@
 </sc-if>
 <sc-if value="{{tab.still}}" hint-placeholder-val="{{true}}">
 <button class="row grow" aria-pressed="{{tab.active}}" onClick="{{tab.pick}}" onDoubleClick="{{tab.rename}}" title="{{tab.tooltip}}">
-<span class="se-state" data-status="{{tab.status}}" aria-label="{{tab.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{tab.icon}}"/></svg></span>
+<span class="se-state" ref="{{restOutOfView}}" data-status="{{tab.status}}" aria-label="{{tab.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{tab.icon}}"/></svg></span>
 <desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut grow">{{tab.title}}</span><span class="se-key" aria-hidden="true">{{tab.key}}</span>
 </button>
 </sc-if>
@@ -193,7 +193,7 @@
 <button class="mini" onClick="{{mini.pick}}" title="{{mini.tooltip}}">
 <span class="row"><desk-avatar id="{{mini.agent}}" size="xs" status="{{mini.status}}" working="{{mini.working}}"></desk-avatar><span class="grow cut se-mini-name">{{mini.name}}</span><span class="se-key">{{mini.key}}</span></span>
 <span class="row"><span class="proj-dot" style="background: {{mini.color}}"></span><span class="cut ui-strong">{{mini.project}}</span></span>
-<span class="row"><span class="se-state" data-status="{{mini.status}}" aria-label="{{mini.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mini.icon}}"/></svg></span><span class="cut">{{mini.title}}</span></span>
+<span class="row"><span class="se-state" ref="{{restOutOfView}}" data-status="{{mini.status}}" aria-label="{{mini.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{mini.icon}}"/></svg></span><span class="cut">{{mini.title}}</span></span>
 <span class="se-excerpt">{{mini.last}}</span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{mini.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>

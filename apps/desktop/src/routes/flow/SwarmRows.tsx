@@ -1,4 +1,5 @@
 import { spanText, swarmOf, swarmRow, type FlowRun, type SwarmAgent, type SwarmWords } from "@desk2/protocol";
+import { restOutOfView } from "@/lib/restOutOfView";
 import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -63,7 +64,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
             </span>
           </span>
           <span className="se-end">
-            <span className="se-state" data-status={row.status} role="img" aria-label={row.state} title={row.state}>
+            <span ref={restOutOfView} className="se-state" data-status={row.status} role="img" aria-label={row.state} title={row.state}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={treeStatusMeta(row.status).icon} />
               </svg>

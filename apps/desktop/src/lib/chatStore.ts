@@ -340,6 +340,14 @@ export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, re
 }
 
 /** Next frame, or 50 ms at the latest (animation frames pause in hidden windows, events must not pile up). */
+/**
+ * Words of an answer show at most this often. Drawing one more word costs the web view as much as drawing ten, so
+ * each of them on its own kept a window that only looks on busy. Whatever is not a word shows at once.
+ */
+const WORDS_MS = 100;
+const isWords = (action: ChatAction) =>
+  action.type === "event" && (action.event.type === "text_delta" || action.event.type === "thinking_delta" || action.event.type === "subagent_text");
+
 export const schedule = (fn: () => void) => {
   let done = false;
   const once = () => {
@@ -365,7 +373,8 @@ export class ChatStore {
   private lastPublished = new Map<string, Thread>();
   private lastActivity = new Map<string, number>();
   private hibernating = false;
-  private scheduled = false;
+  private scheduled: false | "now" | "words" = false;
+  private flushedAt = 0;
   private snap: Thread[] = [];
   private n = 0;
   /** Chats whose old process is still being closed. */
@@ -606,6 +615,7 @@ export class ChatStore {
   flush = () => {
     this.scheduled = false;
     if (!this.queue.length) return;
+    this.flushedAt = Date.now();
     const batch = this.queue;
     this.queue = [];
     const touched = new Set<string>();
@@ -725,9 +735,14 @@ export class ChatStore {
 
   private enqueue(id: string, action: ChatAction) {
     this.queue.push({ id, action });
-    if (!this.scheduled) {
-      this.scheduled = true;
+    if (this.scheduled === "now") return;
+    const wait = isWords(action) ? this.flushedAt + WORDS_MS - Date.now() : 0;
+    if (wait <= 0) {
+      this.scheduled = "now";
       schedule(this.flush);
+    } else if (!this.scheduled) {
+      this.scheduled = "words";
+      setTimeout(this.flush, wait);
     }
   }
 

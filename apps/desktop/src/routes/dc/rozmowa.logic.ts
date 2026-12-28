@@ -4,6 +4,7 @@ import type { Vals } from "@/dc/render";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
 import { listMotion } from "@/lib/listMotion";
+import { restOutOfView } from "@/lib/restOutOfView";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
@@ -145,6 +146,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         else if (matchesKeyEvent(e, "chat", this.props.keys)) { e.preventDefault(); actions.newChat(); }
       },
       listRef: this.listRef,
+      restOutOfView,
       listShow: this.props.list?.show ?? true, listHidden: !(this.props.list?.show ?? true), listDrawer: !!this.props.list?.drawer,
       hideList: this.props.list?.hide, openList: this.props.list?.open,
       chatKey: displayCombo("chat", this.props.keys),

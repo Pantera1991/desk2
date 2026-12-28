@@ -48,3 +48,32 @@ it("a tile that another session takes over is known under the new session only",
   expect(places.b).toBe(two);
   expect(place("chat", "a")).toBe(a);
 });
+
+it("words come together, and a question or the end of an answer never waits for them", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  try {
+    vi.setSystemTime(1_000_000);
+    const store = new ChatStore({ close: vi.fn(async () => {}) } as unknown as ChatBackend);
+    const id = store.create({ id: "a", cwd: "/p", projectPath: "/p", projectName: "p" });
+    store.get(id)!.meta.started = true;
+    let drawn = 0;
+    store.subscribe(() => { drawn += 1; });
+    const say = (event: Record<string, unknown>) => store.handleEvent({ chatId: id, ...event } as ChatEvent);
+    const text = () => store.get(id)!.chat.turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).map((b) => (b.kind === "text" ? b.text : "")).join("");
+    say({ type: "turn_start" });
+    vi.advanceTimersByTime(20);
+    drawn = 0;
+    for (let i = 0; i < 50; i++) { say({ type: "text_delta", text: "x" }); vi.advanceTimersByTime(10); }
+    expect(drawn).toBeLessThanOrEqual(6);
+    vi.advanceTimersByTime(100);
+    expect(text()).toBe("x".repeat(50));
+
+    say({ type: "text_delta", text: "y" });
+    say({ type: "permission_request", id: "p1", tool: "Bash", summary: "{}" });
+    vi.advanceTimersByTime(20);
+    expect(store.get(id)!.chat.pending?.id).toBe("p1");
+    expect(text()).toBe("x".repeat(50) + "y");
+  } finally {
+    vi.useRealTimers();
+  }
+});

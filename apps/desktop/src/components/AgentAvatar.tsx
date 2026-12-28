@@ -1,4 +1,5 @@
 import { useId, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { restOutOfView } from "@/lib/restOutOfView";
 import {
   AVATAR_PATHS,
   clampAudioLevel,
@@ -326,6 +327,7 @@ export function AgentAvatar({
   if (brand) {
     return (
       <span
+        ref={restOutOfView}
         className={classes}
         style={mergedStyle}
         data-av-id={spec.id}
@@ -361,6 +363,7 @@ export function AgentAvatar({
 
   return (
     <span
+      ref={restOutOfView}
       className={classes}
       style={mergedStyle}
       data-av-id={spec.id}

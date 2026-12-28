@@ -12,6 +12,7 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { listMotion } from "@/lib/listMotion";
+import { restOutOfView } from "@/lib/restOutOfView";
 import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
@@ -2089,6 +2090,7 @@ export class Component extends DCLogic {
     return {
       screenRef: (el) => { this.rootEl = el; },
       treeRef: this.treeRef,
+      restOutOfView,
       boardRef: this.boardRef,
       remember: () => {},
       keys: (e) => this.handleKeyDown(e),
