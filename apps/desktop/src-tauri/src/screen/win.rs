@@ -430,20 +430,21 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
     Ok(req)
 }
 
-fn element_key(control_type: i32, name: &str, rect: &Rect, ordinal: usize) -> u64 {
+/// Without its place in the tree, so that `invoke_control` can tell that the element under the point is the one that was meant.
+fn element_key(control_type: i32, name: &str, rect: &Rect) -> u64 {
     let mut h = DefaultHasher::new();
     control_type.hash(&mut h);
     name.hash(&mut h);
     (rect.x.round() as i64).hash(&mut h);
     (rect.y.round() as i64).hash(&mut h);
-    ordinal.hash(&mut h);
+    (rect.w.round() as i64, rect.h.round() as i64).hash(&mut h);
     h.finish()
 }
 
-fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize) -> RawUiaNode {
+/// The kind, the name and the place of an element, from its cache.
+fn identity(el: &IUIAutomationElement) -> (i32, String, Rect) {
     let control_type = unsafe { el.CachedControlType() }.map(|c| c.0).unwrap_or(0);
     let name = unsafe { el.CachedName() }.map(|b| b.to_string()).unwrap_or_default();
-    let help = unsafe { el.CachedHelpText() }.map(|b| b.to_string()).unwrap_or_default();
     let r = unsafe { el.CachedBoundingRectangle() }.unwrap_or_default();
     let rect = Rect {
         x: f64::from(r.left),
@@ -451,6 +452,12 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize
         w: f64::from(r.right - r.left),
         h: f64::from(r.bottom - r.top),
     };
+    (control_type, name, rect)
+}
+
+fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode {
+    let (control_type, name, rect) = identity(el);
+    let help = unsafe { el.CachedHelpText() }.map(|b| b.to_string()).unwrap_or_default();
     let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
     let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
     // Not told: then it may be one.
@@ -490,7 +497,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize
             .map(|b| i64::from(b.as_bool()))
         });
 
-    let key = element_key(control_type, &name, &rect, ordinal);
+    let key = element_key(control_type, &name, &rect);
     RawUiaNode {
         key,
         control_type,
@@ -550,7 +557,7 @@ fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bo
             break;
         }
         let my_idx = raw.len();
-        let node = extract_node(&el, parent, my_idx);
+        let node = extract_node(&el, parent);
         let skip_children = node.password;
         raw.push(node);
         if skip_children {
@@ -742,7 +749,7 @@ impl ScreenPlatform for WindowsPlatform {
     fn invoke_control(
         &self,
         _app: &AppHandle,
-        _key: u64,
+        key: u64,
         center: (f64, f64),
         check: Check,
     ) -> Result<bool, String> {
@@ -757,13 +764,15 @@ impl ScreenPlatform for WindowsPlatform {
             .into());
         }
         let _com = ComGuard::init()?;
-        let uia = create_uia()?;
+        let uia = create_uia(PRESS_LIMIT)?;
         let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| format!("CreateCacheRequest: {e}"))?;
         unsafe {
             req.SetTreeScope(TreeScope_Element).map_err(|e| format!("SetTreeScope: {e}"))?;
+            let _ = req.AddProperty(UIA_ControlTypePropertyId);
+            let _ = req.AddProperty(UIA_NamePropertyId);
+            let _ = req.AddProperty(UIA_BoundingRectanglePropertyId);
             let _ = req.AddProperty(UIA_IsPasswordPropertyId);
             let _ = req.AddProperty(UIA_IsEnabledPropertyId);
-            let _ = req.AddProperty(UIA_ProcessIdPropertyId);
             let _ = req.AddPattern(UIA_InvokePatternId);
             let _ = req.AddPattern(UIA_TogglePatternId);
             let _ = req.AddPattern(UIA_SelectionItemPatternId);
@@ -775,8 +784,9 @@ impl ScreenPlatform for WindowsPlatform {
         let Ok(el) = (unsafe { uia.ElementFromPointBuildCache(pt, &req) }) else {
             return Ok(false);
         };
-        let el_pid = unsafe { el.CachedProcessId() }.unwrap_or(0) as u32;
-        if el_pid != pid {
+        // Something else lies there, often only the text of the button: a real click decides who gets it.
+        let (control_type, name, rect) = identity(&el);
+        if element_key(control_type, &name, &rect) != key {
             return Ok(false);
         }
         if unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(true) {
@@ -786,22 +796,21 @@ impl ScreenPlatform for WindowsPlatform {
             return Ok(false);
         }
         check()?;
+        // One try, whatever it answers: a button that opens a question answers only after the question, so an error or a
+        // timeout may come after the press. A second way of pressing would do the same thing twice.
         if let Ok(pat) = unsafe { el.GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) } {
-            if unsafe { pat.Invoke() }.is_ok() {
-                return Ok(true);
-            }
+            let _ = unsafe { pat.Invoke() };
+            return Ok(true);
         }
         if let Ok(pat) = unsafe { el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) } {
-            if unsafe { pat.Toggle() }.is_ok() {
-                return Ok(true);
-            }
+            let _ = unsafe { pat.Toggle() };
+            return Ok(true);
         }
         if let Ok(pat) = unsafe {
             el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
         } {
-            if unsafe { pat.Select() }.is_ok() {
-                return Ok(true);
-            }
+            let _ = unsafe { pat.Select() };
+            return Ok(true);
         }
         Ok(false)
     }
