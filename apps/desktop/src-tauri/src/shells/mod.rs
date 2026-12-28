@@ -710,7 +710,7 @@ impl State {
         if let Some(token) = run_token.filter(|t| !t.is_empty()) {
             for p in table {
                 let pid = p.id.pid;
-                if candidates.contains_key(&pid) || is_protected(p) { continue; }
+                if is_protected(p) { continue; }
                 if !kill_root && p.parent != 1 && !self.groups.get(&p.group).is_some_and(|g| g.owner == owner && g.known) {
                     continue;
                 }
