@@ -215,7 +215,7 @@ fn handing_out(run: &Run, role: &Role) -> String {
             "\n\n## Rozdawanie zadań\nPodziel pracę na zadania dla innych sesji. Ty sam nie zmieniasz kodu. {how}\n\
             - title: krótka nazwa. detail: wszystko, co ta sesja musi wiedzieć, bo nie widzi tej rozmowy ani innych zadań.\n\
             - to: kto to zrobi: {targets}.\n\
-            - files: pliki i foldery, których zadanie dotknie. Zadania na tych samych Desk puszcza po kolei, więc dziel pracę tak, żeby się nie pokrywały.\n\
+            - files: pliki i foldery, których zadanie dotknie (w tym własne pliki testów tej części, np. `test/...`, gdy zadanie prosi o testy). Zadania na tych samych Desk puszcza po kolei, więc dziel pracę tak, żeby się nie pokrywały.\n\
             - after: numery wcześniejszych zadań, na które to ma czekać. Dostanie ich wyniki.\n\
             Możesz dodać jeszcze {left} z {max} zadań. Naraz pracują najwyżej {sessions} sesje, reszta czeka w kolejce. Sprawdzanie, łączenie zmian i testy projektu Desk organizuje sam. Nie zlecaj commitów: Desk zapisuje zmiany po sprawdzeniu.\n\
             Po rozdaniu zakończ turę bez oddawania wyniku. Nie czekaj i nie sprawdzaj, jak idzie: Desk obudzi Cię z wynikami, gdy wszystkie się skończą. Możesz wtedy dodać następne."
@@ -224,7 +224,7 @@ fn handing_out(run: &Run, role: &Role) -> String {
             "\n\n## Handing out tasks\nDivide the work into tasks for other sessions. You do not change code yourself. {how}\n\
             - title: a short name. detail: everything that session has to know, because it sees neither this conversation nor the other tasks.\n\
             - to: who does it: {targets}.\n\
-            - files: files and folders the task will touch. Desk runs tasks on the same ones one after another, so divide the work so that they do not overlap.\n\
+            - files: files and folders the task will touch (including dedicated test files for that part, e.g. `test/...`, when the task asks for tests). Desk runs tasks on the same ones one after another, so divide the work so that they do not overlap.\n\
             - after: the numbers of earlier tasks this one has to wait for. It gets their results.\n\
             You can add {left} more of {max} tasks. At most {sessions} sessions work at a time, the rest wait in the queue. Desk arranges reviews, joins changes and runs project tests. Do not assign commits: Desk commits the changes after review.\n\
             Then end your turn without handing in a result. Do not wait and do not look how it goes: Desk wakes you with the results once all of them are done. You can add more tasks then."
@@ -561,8 +561,8 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             tr!("## Pliki tej sprawy", "## The files of this case"),
             fence(&tag, &files),
             tr!(
-                "Zmieniaj tylko te pliki i foldery: resztę zmieniają w tym czasie inne sesje. Gdy bez zmiany gdzie indziej się nie da, zrób ją jak najmniejszą i napisz o niej w podsumowaniu.",
-                "Change only these files and folders: other sessions change the rest at the same time. If you cannot do without a change elsewhere, keep it as small as possible and name it in the summary."
+                "Zmieniaj tylko te pliki i foldery (oraz własne pliki testów dla tej sprawy, gdy zadanie o nie prosi): resztę zmieniają w tym czasie inne sesje. Gdy bez zmiany gdzie indziej się nie da, zrób ją jak najmniejszą i napisz o niej w podsumowaniu.",
+                "Change only these files and folders (plus dedicated test files for this case when the task asks for tests): other sessions change the rest at the same time. If you cannot do without a change elsewhere, keep it as small as possible and name it in the summary."
             )
         );
     }

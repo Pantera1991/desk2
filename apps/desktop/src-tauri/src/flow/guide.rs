@@ -93,8 +93,8 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
     {"from": "sprawdza", "to": "robi", "on": "nie-przeszlo", "label": "do poprawy"}
   ],
   "tasks": [
-    {"title": "Koszyk", "detail": "Suma koszyka ma uwzględniać rabat…", "to": "robi", "files": ["src/koszyk"]},
-    {"title": "Stopka", "detail": "Stopka ma pokazywać godziny otwarcia…", "to": "robi", "files": ["src/stopka"]}
+    {"title": "Koszyk", "detail": "Suma koszyka ma uwzględniać rabat…", "to": "robi", "files": ["src/koszyk", "test/koszyk.test.ts"]},
+    {"title": "Stopka", "detail": "Stopka ma pokazywać godziny otwarcia…", "to": "robi", "files": ["src/stopka", "test/stopka.test.ts"]}
   ],
   "maxSessions": 2
 }
@@ -105,7 +105,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - Od niej prowadź połączenie z `"on": "zadanie"` do każdej sesji, której może dawać zadania. Zwykłe połączenia od niej (`ok`) są na koniec całości.
 - Między zadaniami ta sesja śpi i nie zużywa limitu. Budzi ją Desk, gdy zadania się skończą albo staną. W `task` napisz jej, co ma być na końcu i po czym pozna, że całość jest gotowa. Jak rozdawać zadania, powie jej Desk.
 - `maxTasks`: ile zadań najwyżej może powstać (domyślnie 20). Innych sesji, kont ani praw niż te na karcie ta sesja dać nie może.
-- `tasks`: zadania znane już teraz, bez sesji, która je rozdaje, albo jako jej początek. Każde to `{"title", "detail", "to", "files", "after"}`. `to` to sesja, która je zrobi, `files` to pliki i foldery, których dotknie, a `after` to numery wcześniejszych zadań (od 1), na które czeka i których wynik dostanie.
+- `tasks`: zadania znane już teraz, bez sesji, która je rozdaje, albo jako jej początek. Każde to `{"title", "detail", "to", "files", "after"}`. `to` to sesja, która je zrobi, `files` to pliki i foldery, których dotknie (w tym własne pliki testów tej części, np. `test/rabat.test.js`, gdy zadanie prosi o testy), a `after` to numery wcześniejszych zadań (od 1), na które czeka i których wynik dostanie.
 - Zadania na tych samych plikach Desk puszcza po kolei. Pozycje listy oddawanej przez zwykłą sesję też mogą mieć `files`.
 - Przykład: `dzieli` (`leader`, czyta) → `"on": "zadanie"` → `robi` (`forEach`, zmienia) → `sprawdza` (czyta, `nie-przeszlo` wraca do `robi`).
 

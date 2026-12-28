@@ -8,6 +8,7 @@ export const swarmEn: Record<string, string> = {
   "{n} godz. {m} min": "{n} h {m} min",
   "{n} godz.": "{n} h",
   "{n} min": "{n} min",
+  "{n} s": "{n} s",
   "{n}, {m}": "{n}, {m}",
   "{n} pytania do Ciebie": "{n} questions for you",
   "1 pytanie": "1 question",

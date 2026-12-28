@@ -96,8 +96,9 @@ export interface Swarm {
 export const swarmFill = (text: string, n: string | number, m?: string | number): string => text.replace("{n}", () => String(n)).replace("{m}", () => String(m ?? ""));
 const MINUTE = 60_000;
 
-/** `48 min`, `1 godz. 33 min`. */
+/** `19 s`, `48 min`, `1 godz. 33 min`. */
 export function spanText(ms: number, tr: SwarmWords["tr"]): string {
+  if (ms > 0 && ms < MINUTE) return swarmFill(tr("{n} s"), Math.max(1, Math.floor(ms / 1_000)));
   const all = Math.max(0, Math.floor(ms / MINUTE));
   if (all < 60) return swarmFill(tr("{n} min"), all);
   const [h, m] = [Math.floor(all / 60), all % 60];
@@ -547,7 +548,12 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
     const busy = at == null ? Boolean(live && OPENING.has(live.phase)) : Boolean(span && AT_WORK.has(span.mark.tone));
     const since = busy ? (span?.from ?? live?.sinceMs ?? null) : null;
     const done: Look = { tone: "done", text: worked == null ? tr("gotowe") : swarmFill(tr("gotowe w {n}"), spanText(worked, tr)), doing: tr("Podzielił zadanie i oddał części") };
-    const look: Look = over ? done
+    const leadDone = parts.length > 0 || Boolean(live?.done);
+    const leadStarted = Boolean(span ?? live?.slug ?? live?.done);
+    const look: Look = over
+      ? leadDone ? done
+        : leadStarted ? { tone: "idle", text: tr("niedokończone"), doing: tr("Rój skończył się przed podziałem") }
+          : { tone: "idle", text: tr("nie zaczął"), doing: tr("Rój skończył się przed podziałem") }
       : question ? lookOf({ is: "ask", since: question.askedMs, text: "" }, w, t, NOTHING)
         : at == null && live?.stopped ? lookOf({ is: "stopped", since: null, text: "" }, w, t, NOTHING)
           : at == null && needsApproval(live) ? lookOf({ is: "approval", since: live?.sinceMs ?? null, text: "" }, w, t, NOTHING)

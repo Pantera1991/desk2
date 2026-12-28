@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SWARM_ENGINE, agentOf, agentToShow, canReplay, changeOf, endHours, filesText, foundText, isSwarm, listedSwarms, mostAtOnce, planOf, sharesFiles, swarmBars, swarmDemoRun, swarmDemoView, swarmEn, swarmEnd, swarmOf, swarmPosts, swarmRow, swarmSlugs,
+  SWARM_ENGINE, agentOf, agentToShow, canReplay, changeOf, endHours, filesText, foundText, isSwarm, listedSwarms, mostAtOnce, planOf, sharesFiles, spanText, swarmBars, swarmDemoRun, swarmDemoView, swarmEn, swarmEnd, swarmOf, swarmPosts, swarmRow, swarmSlugs,
   swarmTroubles, type FlowRun, type SwarmDemoSize,
 } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
@@ -57,6 +57,25 @@ describe("a swarm at work", () => {
     const verified = see(run);
     expect(verified.check).toMatchObject({ tone: "done", text: "wszystko sprawdzone", doing: "Sprawdził każdą część i całość" });
     expect(changeOf(run, w)?.checked?.partial).toBeUndefined();
+  });
+
+  it("does not mark unstarted roles as done after stopping a swarm", () => {
+    const run = swarmDemoRun("small", "work", NOW);
+    run.state = "stopped";
+    run.endedMs = NOW;
+    run.log = (run.log ?? []).filter((m) => m.role !== "sprawdza" && !m.role?.startsWith("sprawdza~"));
+    for (const key of Object.keys(run.roles)) {
+      if (key === "sprawdza" || key.startsWith("sprawdza~")) {
+        run.roles[key].done = 0;
+        run.roles[key].phase = "idle";
+      }
+    }
+    const swarm = see(run);
+    expect(swarm.check).toMatchObject({ tone: "idle", text: "nie zaczął" });
+  });
+
+  it("shows seconds instead of 0 min when work took less than a minute", () => {
+    expect([0, 500, 19_400, 59_999, 60_000, 125_000].map((ms) => spanText(ms, w.tr))).toEqual(["0 min", "1 s", "19 s", "59 s", "1 min", "2 min"]);
   });
 
   it("never shows a green done badge for a finished run whose required tests did not run", () => {
@@ -350,7 +369,7 @@ describe("the words", () => {
     const en = makeTr("en");
     expect(texts.length).toBeGreaterThan(100);
     // The same in both languages, or a name.
-    const same = new Set(["{n}, {m}", "{n} agent", "{n} min", "{n} godz.", "Desk"]);
+    const same = new Set(["{n}, {m}", "{n} agent", "{n} min", "{n} s", "{n} godz.", "Desk"]);
     expect(texts.filter((t) => en(t) === t && !same.has(t))).toEqual([]);
   });
   it("mean the same as elsewhere in Desk, so the phone and the computer say one thing", () => {
