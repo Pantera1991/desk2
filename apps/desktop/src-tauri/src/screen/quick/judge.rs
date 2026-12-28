@@ -40,6 +40,7 @@ pub enum MenuItem {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Intent {
     Open { app: String },
+    Browse { url: String, browser: Option<String> },
     Click { name: String },
     Check { name: String, on: bool },
     Type { text: String, field: Option<String> },

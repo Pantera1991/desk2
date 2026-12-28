@@ -16,7 +16,7 @@ use std::{
 #[derive(Deserialize, Clone)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Act {
-    Click { x: f64, y: f64 },
+    Click { x: f64, y: f64, button: String, double: bool },
     Type { text: String },
     Key { key: String },
 }
@@ -32,15 +32,27 @@ pub struct Risk {
     pub seen: String,
 }
 
-/// What stands in the window that is asked about, in short. Empty when it was not all read: a yes cannot be checked
-/// then. "blind" when the application answers that it has no window, so only the window's number can be compared.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Assessment {
+    Risk(Risk),
+    /// Identity of a known ordinary action's receiver; empty if it could not be established.
+    Local {
+        local: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        opens: Option<String>,
+    },
+}
+
+impl Assessment {
+    fn local(local: Option<String>) -> Self {
+        Self::Local { local: local.unwrap_or_default(), opens: None }
+    }
+}
+
+/// What stands in the window that is asked about, in short. Empty when it was not all read.
 fn mark(pid: i32, window: Option<&Node>) -> String {
-    let Some(app) = app_of(pid) else { return String::new() };
-    let Some(window) = window else {
-        // A read that failed proves nothing.
-        let none = app.read("AXWindows").is_ok_and(|list| list.as_ref().map(Node::all).unwrap_or_default().is_empty());
-        return if none { "blind".into() } else { String::new() };
-    };
+    let (Some(app), Some(window)) = (app_of(pid), window) else { return String::new() };
     let view = tree::read(&app, Duration::from_millis(1500)).view;
     let at = view.windows.iter().position(|w| w.key == window.key());
     let Some(asked) = at.and_then(|i| judge::asked(&view, i)) else { return String::new() };
@@ -126,32 +138,79 @@ fn app_of(pid: i32) -> Option<Node> {
     Some(Node::application(pid)?.answer_within(0.4))
 }
 
+/// A short-lived comparison of a window and its exact control. Contains no readable screen text.
+fn local_mark(pid: i32, window: Option<&Node>, node: &Node, role: &str, names: &[String], at: Option<(f64, f64)>) -> Option<String> {
+    let mut hash = DefaultHasher::new();
+    let rect = node.rect()?;
+    if let Some((x, y)) = at {
+        if x < rect.x || y < rect.y || x >= rect.x + rect.w || y >= rect.y + rect.h {
+            return None;
+        }
+        (x.to_bits(), y.to_bits()).hash(&mut hash);
+    }
+    let subrole = answered(node, "AXSubrole")?;
+    let identifier = answered(node, "AXIdentifier")?;
+    pid.hash(&mut hash);
+    window.map(Node::key).hash(&mut hash);
+    (node.key(), role, subrole, identifier, names).hash(&mut hash);
+    [rect.x, rect.y, rect.w, rect.h].map(f64::to_bits).hash(&mut hash);
+    Some(format!("{:x}", hash.finish()))
+}
+
 /// A click at a point of the desktop, in the application that gets it.
-pub fn click(pid: i32, (x, y): (f64, f64)) -> Option<Risk> {
+pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessment {
+    let (x, y) = at;
     let until = Instant::now() + Duration::from_millis(900);
     let mut chain = Vec::new();
+    let mut hit = Vec::new();
     let mut window = None;
     let mut next = app_of(pid).and_then(|app| app.at(x, y));
     while let Some(node) = next.take().filter(|_| chain.len() < 7 && Instant::now() < until) {
         let node = node.answer_within(0.2);
         let role = node.text("AXRole");
-        let mut names = names_of(&node);
+        let (mut names, mut all) = names(&node);
+        if dock && single_left && role == "AXDockItem"
+            && node.text("AXSubrole") == "AXApplicationDockItem"
+            && all
+            && let Some(opens) = answered(&node, "AXTitle").filter(|title| !title.trim().is_empty())
+            && let Some(local) = local_mark(pid, None, &node, &role, &names, Some(at))
+        {
+            // The input adapter also binds this point to the Dock's actual CG window.
+            return Assessment::Local { local, opens: Some(opens) };
+        }
         let press = node.can_press();
         if names.is_empty() && press {
-            names = written_in(&node, 40).0;
+            (names, all) = written_in(&node, 40);
         }
-        // A window has no window of its own: a canvas gives nothing else under the pointer.
         window = window.or_else(|| node.node("AXWindow")).or_else(|| (role == "AXWindow").then(|| node.clone()));
         next = node.node("AXParent").filter(|_| !matches!(role.as_str(), "AXWindow" | "AXApplication"));
         chain.push(Under { role, names, press });
+        hit.push((node, all));
     }
-    let around = window.as_ref().and_then(about);
-    let kind = judge::risk_under(&chain, around.as_deref())?;
-    // Names up to what takes the press: further out stands the window, not the button.
-    let pressed = chain.iter().position(judge::takes_press).unwrap_or(0);
-    let label = label_of(chain.iter().take(pressed + 1).flat_map(|under| &under.names));
-    let about = reason(&label, around.as_deref());
-    Some(Risk { kind, label, about, seen: mark(pid, window.as_ref()) })
+    let immediate = judge::risk_under(&chain, None);
+    let around = (immediate == Some(Kind::Unnamed)).then(|| window.as_ref().and_then(about)).flatten();
+    if let Some(kind) = judge::risk_under(&chain, around.as_deref()) {
+        // Names up to what takes the press: further out stands the window, not the button.
+        let pressed = chain.iter().position(judge::takes_press).unwrap_or(0);
+        let label = label_of(chain.iter().take(pressed + 1).flat_map(|under| &under.names));
+        let about = reason(&label, around.as_deref());
+        return Assessment::Risk(Risk { kind, label, about, seen: mark(pid, window.as_ref()) });
+    }
+    let local = window.as_ref().and_then(|window| {
+        if !single_left || chain.first().is_none_or(|under| under.role.is_empty()) {
+            return None;
+        }
+        let i = chain.iter().position(|u| judge::takes_press(u) || matches!(u.role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"))?;
+        let under = &chain[i];
+        let (node, all) = &hit[i];
+        if !all || under.names.is_empty() || node.secret()
+            || !matches!(under.role.as_str(), "AXButton" | "AXLink" | "AXTab" | "AXCheckBox" | "AXRadioButton" | "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox")
+        {
+            return None;
+        }
+        local_mark(pid, Some(window), node, &under.role, &under.names, Some(at))
+    });
+    Assessment::local(local)
 }
 
 /// The name that made it risky, and only without one the first name there is.
@@ -216,19 +275,61 @@ fn pressed(kind: Kind, focused: Option<&Focused>, seen: String) -> Risk {
     Risk { kind, label, about, seen }
 }
 
+/// The browser itself handles these exact combinations. No substring or modifier fallbacks.
+fn browser_shortcut(app_id: &str, key: &str, mods: keys::Modifiers) -> bool {
+    if !super::apps::is_browser(app_id) || mods.alt {
+        return false;
+    }
+    if mods.ctrl {
+        return !mods.cmd && key == "tab";
+    }
+    mods.cmd && match key {
+        "t" | "l" | "r" | "[" | "]" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => !mods.shift,
+        _ => false,
+    }
+}
+
 /// A key or a text in the application in front. `app_id`: its bundle identifier.
-pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Risk>, String> {
-    let focused = focused(pid, app_id);
+pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Assessment>, String> {
     let kind = match act {
         Act::Key { key } => {
             let (_, mods) = keys::parse_combo(key)?;
-            judge::risk_key(&keys::key_name(key), mods.cmd, mods.shift, focused.as_ref())
+            let name = keys::key_name(key);
+            // These shortcuts need neither the contents of the window nor the focused field to classify them.
+            if browser_shortcut(app_id, &name, mods) {
+                let local = app_of(pid).and_then(|app| app.node("AXFocusedWindow")).map(|window| {
+                    let mut hash = DefaultHasher::new();
+                    (pid, window.key()).hash(&mut hash);
+                    format!("{:x}", hash.finish())
+                });
+                return Ok(Some(Assessment::local(local)));
+            }
+            let focus = (!mods.cmd && matches!(name.as_str(), "return" | "enter" | "space" | "delete" | "backspace"))
+                .then(|| focused(pid, app_id)).flatten();
+            let kind = judge::risk_key(&name, mods.cmd, mods.shift, focus.as_ref());
+            (kind, focus)
         }
-        Act::Type { text } => judge::risk_text(text, focused.as_ref()),
-        Act::Click { .. } => None,
+        Act::Type { text } => {
+            let focus = text.contains([' ', '\r', '\n']).then(|| focused(pid, app_id)).flatten();
+            let kind = judge::risk_text(text, focus.as_ref());
+            (kind, focus)
+        }
+        Act::Click { .. } => return Ok(None),
     };
-    Ok(kind.map(|kind| {
-        let window = app_of(pid).and_then(|app| app.node("AXFocusedWindow"));
-        pressed(kind, focused.as_ref(), mark(pid, window.as_ref()))
-    }))
+    let (kind, focus) = kind;
+    let app = app_of(pid);
+    let window = app.as_ref().and_then(|app| app.node("AXFocusedWindow"));
+    if let Some(kind) = kind {
+        return Ok(Some(Assessment::Risk(pressed(kind, focus.as_ref(), mark(pid, window.as_ref())))));
+    }
+    let local = window.and_then(|window| {
+        let node = app?.node("AXFocusedUIElement")?.answer_within(0.2);
+        let role = answered(&node, "AXRole")?;
+        let (names, all) = names(&node);
+        if node.secret() || !all || !matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox") {
+            return None;
+        }
+        local_mark(pid, Some(&window), &node, &role, &names, None)
+    });
+    Ok(Some(Assessment::local(local)))
 }

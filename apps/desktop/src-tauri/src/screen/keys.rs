@@ -29,6 +29,7 @@ pub fn keycode(name: &str) -> Option<u16> {
         "a" => 0x00, "s" => 0x01, "d" => 0x02, "f" => 0x03, "h" => 0x04, "g" => 0x05,
         "z" => 0x06, "x" => 0x07, "c" => 0x08, "v" => 0x09, "b" => 0x0B, "q" => 0x0C,
         "w" => 0x0D, "e" => 0x0E, "r" => 0x0F, "y" => 0x10, "t" => 0x11, "o" => 0x1F,
+        "[" => 0x21, "]" => 0x1E,
         "u" => 0x20, "i" => 0x22, "p" => 0x23, "l" => 0x25, "j" => 0x26, "k" => 0x28,
         "n" => 0x2D, "m" => 0x2E,
         "1" => 0x12, "2" => 0x13, "3" => 0x14, "4" => 0x15, "5" => 0x17, "6" => 0x16,
@@ -100,7 +101,7 @@ pub fn writes(code: u16, mods: Modifiers) -> bool {
     let printed = !mods.cmd
         && !mods.ctrl
         && (Some(code) == keycode("space")
-            || "abcdefghijklmnopqrstuvwxyz0123456789".chars().any(|c| keycode(c.encode_utf8(&mut [0; 4])) == Some(code)));
+            || "abcdefghijklmnopqrstuvwxyz0123456789[]".chars().any(|c| keycode(c.encode_utf8(&mut [0; 4])) == Some(code)));
     paste || printed
 }
 

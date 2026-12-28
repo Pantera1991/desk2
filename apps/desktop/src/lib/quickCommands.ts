@@ -7,6 +7,7 @@ export type ScrollTo = "up" | "down" | "top" | "bottom";
 export type QuickIntent =
   | { kind: "volume"; level?: number; step?: number; mute?: boolean }
   | { kind: "open"; app: string }
+  | { kind: "browse"; url: string; label: string; browser?: string }
   | { kind: "click"; name: string }
   | { kind: "type"; text: string; field?: string }
   | { kind: "scroll"; to: ScrollTo }
@@ -169,6 +170,46 @@ function arrange(said: string, text: string): QuickIntent | null {
 // "włącz" is not here: "włącz tryb ciemny" is not the name of an application.
 // "otwórz X" and "wejdź w X" open the application when one exists, or click the only control called so in the front window.
 const OPEN = /^(?:otworz|uruchom|odpal|(?:wejdz|wejsc) (?:mi )?(?:w|do)|(?:wez|wiecie|wejdzcie)(?: w)?|przejdz do) (?:mi )?(?:(?:aplikacje|aplikacji|apke|apki|program|programu) )?(.+)$/du;
+const SITES = new Map(Object.entries({
+  allegro: "allegro.pl", youtube: "youtube.com", google: "google.com", gmail: "mail.google.com",
+  facebook: "facebook.com", messenger: "messenger.com", instagram: "instagram.com", x: "x.com",
+  linkedin: "linkedin.com", github: "github.com", chatgpt: "chatgpt.com", claude: "claude.ai",
+  wikipedia: "pl.wikipedia.org", "mapy google": "maps.google.com", tlumacz: "translate.google.com",
+  olx: "olx.pl", onet: "onet.pl", wp: "wp.pl", netflix: "netflix.com", spotify: "open.spotify.com",
+}));
+const BROWSE = /^(?:(?:wejdz|przejdz) na|otworz (?:strone|witryne)(?: internetowa)?) (.+)$/du;
+const SEARCH = /^wyszukaj (.+?)(?: w google)?$/du;
+const TWO_STEPS = /^(otworz .+?)(?: i |[,;] *(?:i )?| )(?:a )?((?:wejdz na|przejdz na|otworz strone|wyszukaj) .+)$/du;
+const OTHER_STEP = /(?:^| )(?:otworz|wejdz|przejdz|wyszukaj|kliknij|wpisz|wyslij|usun|opublikuj|zaplac)(?: |$)/u;
+
+export function webAddress(label: string): string | null {
+  if (!/^(?:https:\/\/)?[\p{L}\d-]+(?:\.[\p{L}\d-]+)+(?::\d+)?(?:[/?#][^\s\\]*)?$/iu.test(label)) return null;
+  try {
+    const url = new URL(/^https:\/\//iu.test(label) ? label : `https://${label}`);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** A paired instruction may only use a recognized destination or an explicit search. */
+function browse(said: string, browser?: string): QuickIntent | null {
+  const text = fold(said);
+  const search = SEARCH.exec(text);
+  const match = search ?? BROWSE.exec(text);
+  if (!match) return null;
+  const label = named(said, match, 1)!;
+  // Do not execute the first half of a longer instruction.
+  if (OTHER_STEP.test(fold(label)) || (!search && SENTENCE.test(fold(label)))) return null;
+  const known = SITES.get(fold(label));
+  const url = !search && (known ? `https://${known}/` : webAddress(label));
+  if (url) return { kind: "browse", url, label, ...(browser && { browser }) };
+  if (!search && (browser || /[.@:/\\]/u.test(label))) return null;
+  const google = new URL("https://www.google.com/search");
+  google.searchParams.set("q", label);
+  return { kind: "browse", url: google.href, label, ...(browser && { browser }) };
+}
+
 const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$/du;
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;
@@ -247,6 +288,21 @@ export function parseQuick(raw: string): QuickCommand | null {
     const name = named(said, box, 2)!;
     return isName(name) ? run({ kind: "check", name, on: box[1] === "zaznacz" }) : null;
   }
+  // Keep the comma for the paired form and keep punctuation inside URLs and searches.
+  const navigation = raw.trim().replace(/^[„"«]|[”"»]$/gu, "").replace(/[.!?…]+$/u, "")
+    .replace(/^(?:(?:halo|hej|desk|proszę|prosze)[, ]+)+/iu, "").trim();
+  const paired = TWO_STEPS.exec(fold(navigation));
+  if (paired) {
+    const first = named(navigation, paired, 1)!;
+    const browser = OPEN.exec(fold(first));
+    const app = browser && named(first, browser, 1);
+    return app && isName(app) ? run(browse(named(navigation, paired, 2)!, app)) : null;
+  }
+  if (BROWSE.test(fold(navigation)) || SEARCH.test(fold(navigation))) return run(browse(navigation));
+  // "Otwórz onet.pl" is also an address, while "Otwórz Spotify" opens the app.
+  const address = /^otworz (\S+\.\S+)$/du.exec(fold(navigation));
+  if (address) return run(browse(`otwórz stronę ${named(navigation, address, 1)}`));
+
   const open = OPEN.exec(text);
   if (open) {
     const app = named(said, open, 1)!;
@@ -276,6 +332,8 @@ export function sayQuick(command: QuickCommand): string {
       return sign(intent.mute);
     case "open":
       return `Otwórz ${intent.app}`;
+    case "browse":
+      return intent.browser ? `Otwórz ${intent.browser} i wejdź na ${intent.label}` : `Otwórz ${intent.label}`;
     case "click":
       return `Kliknij ${intent.name}`;
     case "type":

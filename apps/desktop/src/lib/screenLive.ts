@@ -100,7 +100,7 @@ const listLines = (items: LookItem[]) =>
 
 const KEY_NAMES = new Set([
   "return", "enter", "tab", "space", "backspace", "delete", "escape", "esc", "left", "right", "up", "down",
-  "home", "end", "pageup", "pagedown",
+  "home", "end", "pageup", "pagedown", "[", "]",
   ..."abcdefghijklmnopqrstuvwxyz0123456789".split(""),
 ]);
 const MODIFIERS = new Set(["cmd", "command", "meta", "shift", "alt", "option", "ctrl", "control"]);

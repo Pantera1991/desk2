@@ -213,7 +213,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (fixture) return null;
       if (a.type === "click") {
         const p = toScreenPoint(a, shot);
-        return api.screenRisk({ type: "click", x: p.x, y: p.y });
+        return api.screenRisk({ type: "click", x: p.x, y: p.y, button: a.button, double: a.double });
       }
       if (a.type === "type") return api.screenRisk({ type: "type", text: a.text });
       return a.type === "key" ? api.screenRisk({ type: "key", key: a.key }) : null;
@@ -229,6 +229,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       },
       rules: fixture ? undefined : { plan: api.screenQuickPlan, run: api.screenQuickRun },
       look: fixture ? undefined : api.screenQuickLook,
+      pageMatches: fixture ? undefined : api.screenQuickPageMatches,
       aim,
       risk,
       ask,
@@ -515,17 +516,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (!fixture && listen) mic.open(hear, toast);
       mutedRef.current = false;
       setMutedState(false);
-      // The agent starts with the session, so that the first question does not wait for the program.
-      if (!fixture) {
-        threadRef.current = chats.create(liveThreadOptions(chatDir.current));
-        void chats.warm(threadRef.current);
-      }
       void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, free, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
     },
-    [chats, fixture, hear, layout, mic, session, toast],
+    [fixture, hear, layout, mic, session, toast],
   );
 
   useEffect(() => rememberInstalledAgents(agents), [agents]);
