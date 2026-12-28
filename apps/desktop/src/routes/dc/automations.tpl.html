@@ -23,7 +23,7 @@
       <div class="job-grid col-labels overline" aria-hidden="true">
         <span>Automatyzacja</span><span>Wyzwalacz</span><span>Agent</span><span>Ostatnio</span><span></span>
       </div>
-      <div class="auto-list stagger">
+      <div class="auto-list">
         <sc-for list="{{jobs}}" as="job" hint-placeholder-count="5">
           <article class="job {{job.classes}}" data-enabled="{{job.enabled}}">
             <div class="job-grid job-body">
@@ -58,10 +58,10 @@
               </div>
             </div>
             <sc-if value="{{job.running}}" hint-placeholder-val="{{false}}">
-              <div class="bar progress" role="progressbar" aria-label="{{job.name}}" ><i></i></div>
+              <div class="bar progress" role="progressbar" aria-label="{{job.name}}"><i></i></div>
             </sc-if>
             <sc-if value="{{job.expanded}}" hint-placeholder-val="{{false}}">
-              <div class="activity stack view-fade">
+              <div class="activity stack">
                 <div class="between wrap"><h3 class="ui-strong">Historia uruchomień</h3><div class="row wrap">
                   <button class="btn-ghost btn-sm" disabled="{{job.editDisabled}}" onClick="{{job.edit}}">Edytuj</button>
                   <button class="btn-ghost btn-sm" disabled="{{job.removeDisabled}}" onClick="{{job.remove}}">Usuń</button>
@@ -78,7 +78,7 @@
                 </sc-if>
                 <sc-if value="{{job.historyError}}"><p role="alert" class="t-rose">{{job.historyError}}</p><button class="btn-ghost btn-sm" onClick="{{retry}}">Spróbuj ponownie</button></sc-if>
           <sc-if value="{{job.open}}" hint-placeholder-val="{{false}}">
-            <div class="doc stack view-fade">
+            <div class="doc stack">
               <label class="lbl">
                 <span class="mono ui-strong">SOUL.md</span>
                 <textarea class="field" rows="4" disabled="{{job.busy}}" value="{{job.soul}}" onChange="{{job.typeSoul}}"></textarea>
@@ -118,7 +118,7 @@
 
   <sc-if value="{{showBots}}" hint-placeholder-val="{{false}}">
     <p class="muted body">Boty działają lokalnie, gdy Desk jest uruchomiony.</p>
-    <div class="bot-grid stagger">
+    <div class="bot-grid">
       <sc-for list="{{bots}}" as="bot" hint-placeholder-count="2">
         <article class="card surface stack bot {{bot.classes}}">
           <div class="row" style="gap:10px">
@@ -182,7 +182,7 @@
             </section>
           </sc-if>
           <sc-if value="{{bot.open}}" hint-placeholder-val="{{false}}">
-            <div class="doc stack view-fade">
+            <div class="doc stack">
               <label class="lbl">
                 <span class="mono ui-strong">SOUL.md</span>
                 <textarea class="field" rows="4" disabled="{{bot.busy}}" value="{{bot.soul}}" onChange="{{bot.typeSoul}}"></textarea>
@@ -206,7 +206,7 @@
     </div>
     <section class="surface card bot-feed">
       <h2 class="subheading">Aktywność botów</h2>
-      <div class="list stagger">
+      <div class="list">
         <sc-for list="{{feed}}" as="entry" hint-placeholder-count="2">
           <div class="row feed-row">
             <desk-avatar id="{{entry.avatar}}" size="32" state="{{entry.avatarState}}"></desk-avatar>

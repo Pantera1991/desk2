@@ -60,7 +60,7 @@ export function SendSelection({ locked }: { locked: boolean }) {
   if (!menu) return null;
   return (
     <div role="menu" aria-label={t("sel.send")} className="surface" onMouseDown={(e) => e.stopPropagation()}
-      style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 90, minWidth: 240, padding: 6, borderRadius: 10, background: "var(--elevated)", border: "1px solid var(--hairline)", boxShadow: "var(--shadow-2xl)" }}>
+      style={{ position: "fixed", left: menu.x, top: menu.y, zIndex: 90, minWidth: 240, padding: 6, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--hairline)", boxShadow: "var(--shadow-2xl)" }}>
       <div className="overline" style={{ padding: "4px 8px" }}>{t("sel.send")}</div>
       {targets.map((s) => (
         <button key={s.slug} role="menuitem" className="btn-ghost btn-sm" style={{ display: "block", width: "100%", textAlign: "left" }} onClick={() => send(menu.ref, s)}>

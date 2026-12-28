@@ -27,14 +27,18 @@ import {
 import {
   buildPipeline,
   filterGesturesByGroup,
+  formatModelSize,
   GROUPS,
   LIVE_HISTORY_SEED,
+  localSttStatusLine,
   LOOP,
   matchVoiceReaction,
   ENGINE_CHOICES,
   MODELS,
+  normalizeSpeechLanguage,
   RIPPLES,
   skeleton,
+  SPEECH_LANGUAGE_OPTIONS,
   speechModelRows,
   voiceCommands,
 } from "../glosModel";
@@ -460,6 +464,21 @@ export class Component extends DCLogic {
       detail: this.tr(p.detail),
     }));
 
+    const sttActiveLine = localSttStatusLine(this.props.voiceStatus, (text) => this.tr(text));
+    const speechLang = normalizeSpeechLanguage(this.props.speechLanguage);
+    const speechLanguages = SPEECH_LANGUAGE_OPTIONS.map((o) => ({
+      name: o.label,
+      active: speechLang === o.id,
+      pick: () => this.props.setSpeechLanguage?.(o.id),
+    }));
+    const legacyBytes = this.props.voiceStatus?.legacyModelsBytes ?? 0;
+    const hasLegacyModels = legacyBytes > 0;
+    const legacyModelsNote = hasLegacyModels
+      ? this.tr("Stare modele rozpoznawania mowy zajmują na dysku {size}. Możesz je bezpiecznie usunąć.", {
+          size: formatModelSize(legacyBytes),
+        })
+      : "";
+
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
       idle: !sm.unavailable && sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
@@ -577,6 +596,13 @@ export class Component extends DCLogic {
         this.setState({ autoDl: on });
         if (on && actions.downloadRecommended) void actions.downloadRecommended();
       },
+      sttActiveLine,
+      speechLanguages,
+      hasLegacyModels,
+      legacyModelsNote,
+      removeLegacyModels: () => {
+        if (actions.removeLegacyModels) void actions.removeLegacyModels();
+      },
       speechModels,
       liveOn: live.phase !== "idle",
       liveIdle: live.phase === "idle",
@@ -616,7 +642,7 @@ export class Component extends DCLogic {
       liveMeta:
         live.phase === "idle"
           ? live.error || this.tr("Mikrofon i ekran wyłączone")
-          : this.tr("{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", {
+          : this.tr("{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", {
               model: liveOpts.model,
               steps: live.steps,
               actions: live.actions,
@@ -787,11 +813,12 @@ export class Component extends DCLogic {
         : trialActive ? wakeCopy.voiceTestStop : wakeCopy.voiceTestStart,
       listenDisabled: !preview && !trialActive && Boolean(this.props.voiceTrialDisabled),
       listen: () => {
+        const langTag = speechLang === "en" ? "en-US" : "pl-PL";
         if (!preview) {
           if (trialActive) void actions.stopVoice?.();
           else if (!this.props.voiceTrialDisabled) {
             this.setState({ heard: "", command: -1, reaction: "" });
-            void actions.startVoice?.({ language: "pl-PL" });
+            void actions.startVoice?.({ language: langTag });
           }
           return;
         }
@@ -799,7 +826,7 @@ export class Component extends DCLogic {
           this.clear("listen");
           this.setState({ listening: true, heard: "", command: -1, reaction: "" });
           if (actions.startVoice) {
-            void actions.startVoice({ language: "pl-PL", wakeWord: wake });
+            void actions.startVoice({ language: langTag, wakeWord: wake });
           } else {
             this.playCommandPreview(commands.length - 1, rawCommands[rawCommands.length - 1]);
           }

@@ -285,6 +285,72 @@ pub fn is_tab(thing: &Thing) -> bool {
     thing.role == "AXTab" || thing.subrole == "AXTabButton"
 }
 
+/// Damerau-Levenshtein distance (OSA) between two short normalized words.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    if m == 0 {
+        return n;
+    }
+    if n == 0 {
+        return m;
+    }
+    let mut d = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
+        }
+    }
+    d[m][n]
+}
+
+/// Whether two normalized names differ only by a small speech-recognition typo.
+/// Only words of at least 5 characters may differ: 1 edit for 5–8 chars, up to 2 for 9+ chars,
+/// and at most one word in a multi-word name may differ.
+fn near_name(query: &str, cand: &str) -> bool {
+    let qw: Vec<&str> = query.split(' ').filter(|s| !s.is_empty()).collect();
+    let cw: Vec<&str> = cand.split(' ').filter(|s| !s.is_empty()).collect();
+    if qw.is_empty() || qw.len() != cw.len() {
+        return false;
+    }
+    let mut diffs = 0usize;
+    for (&q, &c) in qw.iter().zip(&cw) {
+        if q == c {
+            continue;
+        }
+        let (ql, cl) = (q.chars().count(), c.chars().count());
+        if ql < 5 || cl < 5 {
+            return false;
+        }
+        // "Włącz" and "wyłącz" are one letter apart and mean the opposite; so may words that begin differently.
+        let switches = |w: &str| w.starts_with("wlacz") || w.starts_with("wylacz");
+        if switches(q) || switches(c) || q.chars().next() != c.chars().next() {
+            return false;
+        }
+        let max_ed = if ql.min(cl) >= 9 { 2 } else { 1 };
+        if ql.abs_diff(cl) > max_ed || edit_distance(q, c) > max_ed {
+            return false;
+        }
+        diffs += 1;
+        if diffs > 1 {
+            return false;
+        }
+    }
+    diffs == 1
+}
+
 impl View {
     pub fn inside(&self, thing: usize, of: usize) -> bool {
         let mut at = self.things[thing].parent;
@@ -297,20 +363,29 @@ impl View {
         false
     }
 
-    /// The one thing of this kind with exactly this name; None when there is
-    /// none, when there are more, or when nobody can tell.
+    /// The one thing of this kind with exactly this name, or — when no exact match exists —
+    /// the single safe non-risky control within a small speech typo on words of 5+ characters.
     fn only(&self, name: &str, fits: impl Fn(&Thing) -> bool) -> Option<usize> {
         let name = norm(name);
         if name.is_empty() || !self.complete {
             return None;
         }
-        let all: Vec<usize> = (0..self.things.len())
+        let one = |matches: Vec<usize>| -> Option<usize> {
+            // A link around a button is one thing for the person.
+            let mut own = matches.iter().filter(|&&outer| !matches.iter().any(|&inner| self.inside(inner, outer)));
+            let found = *own.next()?;
+            (own.next().is_none() && self.things[found].enabled && !self.things[found].secure).then_some(found)
+        };
+        let exact: Vec<usize> = (0..self.things.len())
             .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| norm(n) == name))
             .collect();
-        // A link around a button is one thing for the person.
-        let mut own = all.iter().filter(|&&outer| !all.iter().any(|&inner| self.inside(inner, outer)));
-        let found = *own.next()?;
-        (own.next().is_none() && self.things[found].enabled && !self.things[found].secure).then_some(found)
+        if !exact.is_empty() {
+            return one(exact);
+        }
+        let near: Vec<usize> = (0..self.things.len())
+            .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| near_name(&name, &norm(n))))
+            .collect();
+        one(near).filter(|&i| risky(self, i).is_none())
     }
 
     fn texts_of(&self, window: usize) -> impl Iterator<Item = &str> {
@@ -450,6 +525,20 @@ const WORDS: &[(Kind, &str)] = &[
     (Kind::Delete, "do kosza"),
     (Kind::Other, "sign out"),
     (Kind::Other, "log out"),
+    // Whole words so prefixes never catch innocent UI labels like "Scalone", "Scale", "Pushpin", "Merged", "Releases".
+    (Kind::Other, "push"),
+    (Kind::Other, "wypchnij"),
+    (Kind::Other, "wypchnac"),
+    (Kind::Other, "wypychaj"),
+    (Kind::Other, "deploy"),
+    (Kind::Other, "wdroz"),
+    (Kind::Other, "wdrozyc"),
+    (Kind::Other, "wdrazaj"),
+    (Kind::Other, "merge"),
+    (Kind::Other, "scal"),
+    (Kind::Other, "scalic"),
+    (Kind::Other, "scalaj"),
+    (Kind::Other, "release"),
 ];
 /// Says yes to whatever stands above it.
 const PLAIN_YES: &[&str] =
@@ -457,7 +546,8 @@ const PLAIN_YES: &[&str] =
 
 pub fn words_risk(text: &str) -> Option<Kind> {
     let text = norm(text);
-    let spaced = format!(" {text} ");
+    // "Release notes" is a help link, not publishing a release.
+    let spaced = format!(" {text} ").replace(" release notes ", " ");
     WORDS
         .iter()
         .find(|(_, words)| spaced.contains(&format!(" {words} ")))
@@ -1006,13 +1096,46 @@ mod tests {
         let v = view(vec![thing(1, "AXButton", "Zapisz jako…"), thing(2, "AXButton", "Zapisz"), thing(3, "AXStaticText", "Zapisz")]);
         assert_eq!(click(&v, "zapisz"), Some(Choice::Do(1)));
         assert_eq!(click(&v, "Zapisz jako"), Some(Choice::Do(0)));
-        assert_eq!(click(&v, "zapis"), None, "nearly is a guess");
+        assert_eq!(click(&v, "zapi"), None, "short words never fuzzy-match");
+        assert_eq!(click(&v, "zaps"), None, "too far is a guess");
         assert_eq!(click(&v, "Wyślij"), None);
         let two = view(vec![thing(1, "AXButton", "Usuń"), thing(2, "AXLink", "usun")]);
         assert_eq!(click(&two, "Usuń"), None);
         let mut cut = v.clone();
         cut.complete = false;
         assert_eq!(click(&cut, "zapisz"), None, "the second one may be in the part that was not read");
+    }
+
+    #[test]
+    fn a_small_speech_typo_matches_only_one_safe_long_word() {
+        let v = view(vec![
+            thing(1, "AXButton", "Odśwież"),
+            thing(2, "AXButton", "Powiadomienia"),
+            thing(3, "AXButton", "Kosz"),
+            thing(4, "AXButton", "Wyślij"),
+            thing(5, "AXButton", "Wypchnij"),
+            thing(6, "AXButton", "Karta"),
+            thing(7, "AXButton", "Karty"),
+        ]);
+        assert_eq!(click(&v, "odswierz"), Some(Choice::Do(0)));
+        assert_eq!(click(&v, "powiadomenia"), Some(Choice::Do(1)));
+        assert_eq!(click(&v, "koszy"), None, "candidate shorter than 5 chars");
+        assert_eq!(click(&v, "kos"), None, "query shorter than 5 chars");
+        assert_eq!(click(&v, "wyslji"), None, "risky button is never matched by a typo");
+        assert_eq!(click(&v, "wypchnji"), None, "risky long button is never matched by a typo");
+        assert_eq!(click(&v, "karto"), None, "two close candidates stay ambiguous");
+        let mut cut = v.clone();
+        cut.complete = false;
+        assert_eq!(click(&cut, "odswierz"), None, "incomplete view never guesses");
+    }
+
+    #[test]
+    fn a_typo_never_turns_a_name_into_its_opposite() {
+        let v = view(vec![thing(1, "AXButton", "Wyłącz"), thing(2, "AXButton", "Podaj")]);
+        assert_eq!(click(&v, "włącz"), None);
+        assert_eq!(click(&v, "dodaj"), None);
+        assert_eq!(click(&view(vec![thing(1, "AXButton", "Włącz dźwięk")]), "wyłącz dźwięk"), None);
+        assert_eq!(click(&v, "wyłącz"), Some(Choice::Do(0)));
     }
 
     #[test]
@@ -1074,13 +1197,21 @@ mod tests {
             (Kind::Publish, &["Opublikuj", "Opublikuj post", "Post", "Publish"][..]),
             (Kind::Buy, &["Kup teraz", "Kupuję i płacę", "Zapłać 20 zł", "Zamawiam z obowiązkiem zapłaty", "Pay now", "Place order"][..]),
             (Kind::Delete, &["Usuń na zawsze", "Opróżnij kosz", "Delete all", "Don’t Save", "Nie zapisuj", "Przenieś do kosza"][..]),
-            (Kind::Other, &["Zainstaluj", "Zezwól", "Akceptuję regulamin", "Accept all", "Potwierdź", "Sign out"][..]),
+            (Kind::Other, &[
+                "Zainstaluj", "Zezwól", "Akceptuję regulamin", "Accept all", "Potwierdź", "Sign out",
+                "Push", "Force push", "Wypchnij", "Wypchnij zmiany", "Deploy", "Deploy now",
+                "Wdróż", "Wdróż teraz", "Merge", "Merge branch", "Scal", "Scal gałąź", "Release", "Create release",
+            ][..]),
         ] {
             for name in names {
                 assert_eq!(asked(name), Some(kind), "{name}");
             }
         }
-        for name in ["Zapisz", "Anuluj", "Szukaj", "Następna", "Pokaż więcej", "Postęp", "Open", "Settings", "OK"] {
+        for name in [
+            "Zapisz", "Anuluj", "Szukaj", "Następna", "Pokaż więcej", "Postęp", "Open", "Settings", "OK",
+            "Scalone", "Scale (125%)", "Pushpin", "Pushed", "Merged", "Deployed", "Deployments",
+            "Wdrożone", "Wdrożenia", "Released", "Releases", "Release notes",
+        ] {
             assert_eq!(asked(name), None, "{name}");
         }
         let v = view(vec![thing(1, "AXStaticText", "Usunąć 3 pliki?"), thing(2, "AXButton", "OK")]);

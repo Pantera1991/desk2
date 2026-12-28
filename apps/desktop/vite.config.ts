@@ -52,6 +52,10 @@ export default defineConfig({
   },
   // Desk's window, the bar over the system and what it draws there: each has a page of its own.
   build: {
+    // Vite's default list with es2021 in place of es2020. For es2020 esbuild rewrites `x ||= {}` in the code of xterm.js,
+    // which is minified already, and drops the declaration of `x`: the terminal then dies on the first DECRQM question,
+    // and tmux asks one from version 3.8 on, so every terminal stayed black (terminalBundle.test.ts).
+    target: ["es2021", "edge88", "firefox79", "chrome87", "safari14"],
     rollupOptions: {
       input: Object.fromEntries(["index", "bar", "marks"].map((page) => [page, path.resolve(__dirname, `${page}.html`)])),
       output: {

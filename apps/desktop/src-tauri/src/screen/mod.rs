@@ -12,7 +12,6 @@ pub(crate) mod capture;
 mod control;
 #[cfg(target_os = "macos")]
 mod desktop;
-#[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod frame;
 pub mod guard;
@@ -23,19 +22,19 @@ mod handover;
 mod keys;
 #[cfg(target_os = "macos")]
 mod input;
-#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod input_target;
 #[cfg(target_os = "macos")]
 mod ocr;
 #[cfg(target_os = "macos")]
 mod picture;
+pub(crate) mod platform;
 #[cfg(target_os = "macos")]
 mod remote_hand;
 pub(crate) mod quick;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod unlock;
-#[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 
@@ -65,9 +64,8 @@ pub struct Ocr {
 }
 
 /// Where the pointer is and how long the keyboard has been quiet.
-#[cfg(target_os = "macos")]
 pub fn idle_secs() -> u64 {
-    input::idle_secs()
+    platform::backend().idle_secs()
 }
 
 #[derive(Serialize)]
@@ -123,74 +121,13 @@ pub struct Permissions {
     pub reason: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn AXIsProcessTrusted() -> bool;
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGPreflightScreenCaptureAccess() -> bool;
-}
-
-#[cfg(target_os = "macos")]
-fn permissions_status() -> Permissions {
-    // SAFETY: preflight calls take no arguments and do not prompt.
-    let accessibility = unsafe { AXIsProcessTrusted() };
-    let screen_recording = unsafe { CGPreflightScreenCaptureAccess() };
-    let reason = match (screen_recording, accessibility) {
-        (true, true) => None,
-        (false, false) => Some(
-            tr!(
-                "Włącz Nagrywanie ekranu i Dostępność dla Desk w ustawieniach prywatności macOS.",
-                "Enable Screen Recording and Accessibility for Desk in macOS Privacy & Security."
-            )
-            .into(),
-        ),
-        (false, true) => Some(
-            tr!(
-                "Włącz Nagrywanie ekranu dla Desk w ustawieniach prywatności macOS.",
-                "Enable Screen Recording for Desk in macOS Privacy & Security."
-            )
-            .into(),
-        ),
-        (true, false) => Some(
-            tr!(
-                "Włącz Dostępność dla Desk w ustawieniach prywatności macOS.",
-                "Enable Accessibility for Desk in macOS Privacy & Security."
-            )
-            .into(),
-        ),
-    };
-    Permissions {
-        supported: true,
-        accessibility,
-        screen_recording,
-        input_monitoring: objc2::available!(macos = 10.15) && objc2_core_graphics::CGPreflightListenEventAccess(),
-        reason,
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn permissions_status() -> Permissions {
-    Permissions {
-        supported: false,
-        accessibility: false,
-        screen_recording: false,
-        input_monitoring: false,
-        reason: Some(UNSUPPORTED.into()),
-    }
-}
-
 #[tauri::command]
 pub fn screen_permissions() -> Permissions {
-    permissions_status()
+    platform::backend().permissions()
 }
 
-#[cfg(not(target_os = "macos"))]
-const UNSUPPORTED: &str = "Screen access is not supported on this system yet";
+#[allow(dead_code)]
+pub(crate) const UNSUPPORTED: &str = "Screen access is not supported on this system yet";
 
 fn unlocked(app: &AppHandle) -> Result<(), String> {
     app.state::<crate::lock::Lock>().require_unlocked()
@@ -242,12 +179,14 @@ pub(crate) fn control_at(app: &AppHandle, place: (f64, f64)) -> Option<(f64, f64
 /// One action of the Live hand, off the main thread because it takes time. It
 /// starts and goes on only while Desk is unlocked and the person lets the task
 /// go on that it was started for.
-#[cfg(target_os = "macos")]
 async fn act<T, F>(app: AppHandle, work: F) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&AppHandle, input::Check) -> Result<T, String> + Send + 'static,
+    F: FnOnce(&AppHandle, platform::Check) -> Result<T, String> + Send + 'static,
 {
+    if !platform::backend().supported() {
+        return Err(UNSUPPORTED.into());
+    }
     static HAND: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let epoch = begin_unlocked(&app)?;
     let task = guard::live_task()?;
@@ -258,9 +197,12 @@ where
             crate::computer::require_live(&app, task)
         };
         check()?;
-        crate::freefall::release_keyboard(&app)?;
-        // That takes a moment, in which the person may have stopped it.
-        check()?;
+        #[cfg(target_os = "macos")]
+        {
+            crate::freefall::release_keyboard(&app)?;
+            // That takes a moment, in which the person may have stopped it.
+            check()?;
+        }
         work(&app, &check)
     })
     .await
@@ -333,23 +275,18 @@ pub(crate) fn phone_unlock(password: &str) -> Result<(), String> {
 #[tauri::command]
 pub async fn screen_ax(app: AppHandle) -> Result<Snapshot, String> {
     let epoch = begin_unlocked(&app)?;
-    #[cfg(target_os = "macos")]
-    {
-        let handle = app.clone();
-        return tauri::async_runtime::spawn_blocking(move || {
-            handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-            let snap = ax::snapshot()?;
-            handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-            Ok(snap)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+    if !platform::backend().supported() {
+        return Err(UNSUPPORTED.into());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = epoch;
-        Err(UNSUPPORTED.into())
-    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        let snap = platform::backend().ax_snapshot()?;
+        handle.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        Ok(snap)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -376,13 +313,7 @@ pub async fn screen_ocr(app: AppHandle, png_base64: Option<String>) -> Result<Oc
 
 #[tauri::command]
 pub async fn screen_move(app: AppHandle, x: f64, y: f64) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return act(app, move |_, check| input::move_to(x, y, check)).await;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, x, y);
-        Err(UNSUPPORTED.into())
-    }
+    act(app, move |_, check| platform::backend().move_to(x, y, check)).await
 }
 
 /// `window`: the number of the window that the person has agreed to, from
@@ -396,22 +327,11 @@ pub async fn screen_click(
     double: Option<bool>,
     window: Option<i64>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return act(app, move |app, check| {
-        // Desk's bar may stand over the place: the click is for what is below it.
-        let _aside = match (x, y) {
-            (Some(x), Some(y)) => crate::freefall::step_aside(app, x, y)?,
-            _ => None,
-        };
-        let (button, double) = (button.unwrap_or_default(), double.unwrap_or(false));
-        input::click(app, x, y, button, double, window, check)
+    let (button, double) = (button.unwrap_or_default(), double.unwrap_or(false));
+    act(app, move |app, check| {
+        platform::backend().click(app, x, y, button, double, window, check)
     })
-    .await;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, x, y, button, double, window);
-        Err(UNSUPPORTED.into())
-    }
+    .await
 }
 
 /// Cheap enough to ask before every action: is the window from the picture
@@ -419,15 +339,7 @@ pub async fn screen_click(
 #[tauri::command]
 pub async fn screen_front(app: AppHandle) -> Result<Front, String> {
     unlocked(&app)?;
-    #[cfg(target_os = "macos")]
-    {
-        let front = desktop::front().ok_or("No frontmost application")?;
-        let id = front.window.as_ref().map(|window| window.number);
-        let window = front.window.map(|window| window.title).unwrap_or_default();
-        Ok(Front { app: front.app, window, id })
-    }
-    #[cfg(not(target_os = "macos"))]
-    Err(UNSUPPORTED.into())
+    platform::backend().front()
 }
 
 /// The window that a click at this point goes to, for the question about it.
@@ -435,15 +347,12 @@ pub async fn screen_front(app: AppHandle) -> Result<Front, String> {
 #[tauri::command]
 pub async fn screen_window_at(app: AppHandle, x: f64, y: f64) -> Result<Front, String> {
     unlocked(&app)?;
-    #[cfg(target_os = "macos")]
-    return tauri::async_runtime::spawn_blocking(move || input::window_at(&app, x, y))
-        .await
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (x, y);
-        Err(UNSUPPORTED.into())
+    if !platform::backend().supported() {
+        return Err(UNSUPPORTED.into());
     }
+    tauri::async_runtime::spawn_blocking(move || platform::backend().window_at(&app, x, y))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The display the person works on, without Desk's own bar and drawings. Blocking.
@@ -472,18 +381,12 @@ pub async fn screen_capture(app: AppHandle) -> Result<capture::Capture, String> 
 
 #[tauri::command]
 pub async fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return act(app, move |_, check| input::type_text(&text, check)).await;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, text);
-        Err(UNSUPPORTED.into())
-    }
+    act(app, move |_, check| platform::backend().type_text(&text, check)).await
 }
 
 /// Global dictation ("Quick Write / Dictate Anywhere"):
 /// - If Desk itself is frontmost, returns `Ok(false)` so the Desk webview inserts into the focused input.
-/// - If any other macOS app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
+/// - If any other app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
 ///   types the cleaned Unicode Polish text directly at the cursor and returns `Ok(true)`.
 #[tauri::command]
 pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, String> {
@@ -491,40 +394,24 @@ pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, Strin
     if text.trim().is_empty() {
         return Ok(false);
     }
-    #[cfg(target_os = "macos")]
-    {
-        if input::desk_is_frontmost() {
-            return Ok(false);
-        }
-        input::type_text(&text, &|| unlocked(&app))?;
-        Ok(true)
+    let backend = platform::backend();
+    if !backend.supported() || backend.desk_is_frontmost() {
+        return Ok(false);
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = text;
-        Ok(false)
-    }
+    backend.type_text(&text, &|| unlocked(&app))?;
+    Ok(true)
 }
 
 #[tauri::command]
 pub async fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return act(app, move |_, check| input::press_key(&combo, check)).await;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, combo);
-        Err(UNSUPPORTED.into())
-    }
+    act(app, move |_, check| platform::backend().press_key(&combo, check)).await
 }
 
 #[tauri::command]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
     crate::computer::require_live_watch(&app)?;
-    #[cfg(target_os = "macos")]
-    return input::activity();
-    #[cfg(not(target_os = "macos"))]
-    Err(UNSUPPORTED.into())
+    platform::backend().activity()
 }
 
 /// Maps common Polish and short desktop app names to native macOS application bundle names.
@@ -535,20 +422,21 @@ pub fn resolve_app_alias(raw: &str) -> Option<String> {
     }
     let lower = trimmed.to_lowercase();
     let mapped = match lower.as_str() {
-        "safari" | "przeglądarka" | "przegladarka" => "Safari",
+        "safari" | "przeglądarka" | "przegladarka" | "przeglądarkę" | "przeglądarki" => "Safari",
         "chrome" | "google chrome" => "Google Chrome",
         "brave" | "brave browser" => "Brave Browser",
         "arc" => "Arc",
         "firefox" => "Firefox",
         "finder" | "pliki mac" => "Finder",
-        "terminal" | "konsola" => "Terminal",
+        "terminal" | "konsola" | "konsolę" | "terminala" => "Terminal",
         "iterm" | "iterm2" => "iTerm",
-        "notatki" | "notes" => "Notes",
-        "kalkulator" | "calculator" => "Calculator",
-        "kalendarz" | "calendar" => "Calendar",
-        "poczta" | "mail" => "Mail",
+        // "Notatnik" is what people call it who come from Windows; an application really called so goes first.
+        "notatki" | "notatek" | "notatnik" | "notatnika" | "notes" => "Notes",
+        "kalkulator" | "kalkulatora" | "calculator" => "Calculator",
+        "kalendarz" | "kalendarza" | "calendar" => "Calendar",
+        "poczta" | "pocztę" | "poczty" | "mail" | "maila" => "Mail",
         "wiadomości" | "wiadomosci" | "messages" => "Messages",
-        "ustawienia" | "ustawienia systemowe" | "system settings" => "System Settings",
+        "ustawienia" | "ustawień" | "ustawienia systemowe" | "ustawień systemowych" | "system settings" => "System Settings",
         "spotify" | "muzyka" => "Spotify",
         "slack" => "Slack",
         "discord" => "Discord",
@@ -709,7 +597,7 @@ pub async fn screen_ground_target(
             if !use_local {
                 return Ok(None);
             }
-            let perms = permissions_status();
+            let perms = platform::backend().permissions();
             if !perms.screen_recording {
                 return Ok(None);
             }
@@ -827,6 +715,7 @@ mod tests {
     fn resolves_polish_app_aliases_and_matches_ax_elements() {
         assert_eq!(resolve_app_alias("przeglądarka").as_deref(), Some("Safari"));
         assert_eq!(resolve_app_alias("notatki!").as_deref(), Some("Notes"));
+        assert_eq!(resolve_app_alias("Notatnik").as_deref(), Some("Notes"));
         assert_eq!(resolve_app_alias("vs code").as_deref(), Some("Visual Studio Code"));
         assert_eq!(resolve_app_alias("--evil"), None);
         let elements = vec![

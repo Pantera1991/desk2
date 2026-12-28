@@ -17,7 +17,6 @@
 use super::{
     diarize::{AudioChannel, Diarizer, Embedding, extract_embedding},
     mic,
-    model::Model,
     stt::{RATE, Stt, TranscriptJob},
     system_audio::{self, SystemAudioStream, SystemAudioSupport},
     transcription_agent::{SummaryAgent, run_cli_readonly},
@@ -1660,12 +1659,8 @@ fn start_session(
     let lock_epoch = lock.begin_unlocked()?;
     let st = app.state::<TranscriptionState>();
     let settings = load_settings(&st.support);
-    if !app.state::<super::model::WhisperModel>().installed() && !app.state::<Model>().installed() {
-        return Err(tr!(
-            "Najpierw pobierz model mowy (Whisper Small PL lub Parakeet)",
-            "Download a speech model (Whisper Small PL or Parakeet) first"
-        )
-        .into());
+    if !super::stt::Stt::has_local_model(app) {
+        return Err(super::stt::Stt::readiness_error(app));
     }
 
     let chosen_source = source.unwrap_or(settings.default_source);

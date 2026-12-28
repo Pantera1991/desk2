@@ -151,11 +151,12 @@ impl Run {
 
     // ── Checks and trouble ──────────────────────────────────────────────────
 
-    /// `id` hands on what it thinks of a part.
+    /// `id` hands on what it thinks of a part or the joined whole.
     pub(super) fn count_check(&mut self, job: u32, id: &str, back: bool) {
         let chooses = self.jobs.iter().any(|j| j.id == job && j.chooses.is_some());
+        let whole = self.jobs.iter().any(|j| j.id == job && j.whole_copy.is_some());
         let Some(role) = self.to_open(id).filter(|r| r.access == Access::Czyta && !r.leader) else { return };
-        if !chooses && self.part_of(job).is_none() {
+        if !chooses && !whole && self.part_of(job).is_none() {
             return;
         }
         let name = base(id);
@@ -254,7 +255,7 @@ impl Run {
             };
             return (tone, Some(clip(&t.text, 200)));
         }
-        let checks = job.chooses.is_some() || self.part_of(job.id).is_some();
+        let checks = job.chooses.is_some() || job.whole_copy.is_some() || self.part_of(job.id).is_some();
         (if checks { Tone::Check } else { Tone::Work }, None)
     }
 

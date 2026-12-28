@@ -12,7 +12,7 @@ Use a language server in every session when your tools offer one:
 
 ## Mockups and layout
 
-Before you draw a mockup or change a screen, read `docs/LAYOUT.md`: it has Desk's own scale of spacing and type, and it comes first. For what it does not settle, open the guidelines that fit the screen:
+Before you draw a mockup or change a screen, read `docs/UI.md`: the owner accepted it for every new element, so take its colours, corners, type, motion, words and component sets, and nothing of your own. Then read `docs/LAYOUT.md`: it has Desk's own scale of spacing and type, and it comes first. For what it does not settle, open the guidelines that fit the screen:
 
 - macOS and iPhone: [Apple, Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
 - Android, and the arrangement of a whole screen: [Material 3, Canonical layouts](https://m3.material.io/foundations/layout/canonical-examples/overview)

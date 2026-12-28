@@ -1,21 +1,8 @@
 /* Restore the shared controls after the shell's button reset. */
-.skills .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
-.skills .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
-.skills .btn-sm{font-size:11px;padding:4px 10px}
-.skills .icon-btn{color:var(--fg-muted)}
-.skills .btn-ghost:hover,.skills .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
 .skills button:disabled{opacity:.48;cursor:default;transform:none}
 .skills .overline{font-size:11px}
 .skills .mono{font-variant-numeric:tabular-nums}
 .skills .notice{position:absolute;z-index:65;bottom:14px;right:16px;max-width:90%}
-.skills .switch{background:var(--hairline-strong);border:1px solid var(--hairline);flex:none}
-.skills .switch[aria-checked="true"]{background:color-mix(in oklab,var(--emerald) 18%,transparent);border-color:color-mix(in oklab,var(--emerald) 45%,transparent)}
-.skills .switch[data-color="cyan"][aria-checked="true"]{background:color-mix(in oklab,var(--accent) 18%,transparent);border-color:color-mix(in oklab,var(--accent) 45%,transparent)}
-.skills .tabs button{padding:8px 12px;color:var(--fg-muted);border-bottom:2px solid transparent}
-.skills .tabs button:hover,.skills .tabs button[aria-pressed="true"]{color:var(--fg)}
-.skills .tabs button[aria-pressed="true"]{border-bottom-color:var(--accent);font-weight:600}
-@keyframes skillsSpin{to{transform:rotate(360deg)}}
-.skills .sk-spin{animation:skillsSpin 1s linear infinite}
 .skills .page{gap:16px;padding:24px 24px 28px}
 .skills .kpis{padding:16px 4px 16px;gap:12px;align-items:center}
 .skills .sk-metric{display:flex;align-items:center;gap:12px;flex:1}
@@ -26,11 +13,10 @@
 .skills .sk-metric .sk-lock{font:600 14px/21px var(--font-sans);color:var(--fg);letter-spacing:-.015em}
 .skills .sk-bar{align-items:flex-end;gap:12px;border-bottom:1px solid var(--hairline);padding-top:1px}
 .skills .tabs{border:0}
-.skills .tabs button{padding:10px 16px 12px;font-size:13px}
-.skills .sk-search{width:min(310px,100%);border-radius:9px;padding:6px 10px;margin-bottom:8px;gap:8px}
+.skills .sk-search{width:min(310px,100%);border-radius:8px;padding:6px 10px;margin-bottom:8px;gap:8px}
 .skills .sk-search:focus-within{border-color:var(--accent)}
 .skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
-.skills .sk-table{border-radius:14px;overflow:auto}
+.skills .sk-table{border-radius:12px;overflow:auto}
 .skills .sk-empty{align-items:center;padding:var(--space-8)}
 .skills .matrix{width:100%;table-layout:auto}
 .skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
@@ -44,8 +30,9 @@
 .skills .sk-name{font:500 12px var(--font-mono);color:var(--accent);text-align:left}
 .skills .sk-name::after{content:"";position:absolute;inset:0;z-index:1;cursor:pointer}
 .skills .sk-access{text-align:center}
-.skills .matrix .switch,.skills .matrix select{position:relative;z-index:2;vertical-align:middle}
-.skills .matrix .field{font-size:11px;padding:6px;background:var(--rail);border-color:var(--hairline);cursor:pointer}
+.skills .matrix select{position:relative;z-index:2;vertical-align:middle}
+.skills .matrix .switch{z-index:2;vertical-align:middle}
+.skills .matrix .field{font-size:11px;padding:6px}
 .skills .sk-path{max-width:240px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .skills .sk-overlay{align-items:center;padding:0}
 .skills .sk-back{position:absolute;inset:0;width:100%;height:100%}
@@ -62,10 +49,10 @@
 .skills .sk-agents .row{gap:6px;font-size:11px}
 .skills .sk-plugin{min-height:188px;padding:20px;gap:12px}
 .skills .sk-plugin .btn-ghost[aria-pressed="true"]{color:var(--emerald)}
-.skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:6px;background:var(--hairline)}
+.skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:8px;background:var(--hairline)}
 .skills .sk-add{margin-bottom:8px}
 .skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;align-items:center}
-@media (prefers-reduced-motion:reduce){.skills .sk-spin,.skills .sk-drawer{animation:none}}
+@media (prefers-reduced-motion:reduce){.skills .sk-drawer{animation:none}}
 
 /* Put the source under the skill and the avatar above the agent name on small screens. */
 @media (max-width: 1220px) {

@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/reverb-tts-helper", "binaries/desk-fans", "binaries/desk-stt-helper"],
+    "resources": ["binaries/reverb-third-party.txt", "binaries/stt-third-party.txt"]
+  }
+}

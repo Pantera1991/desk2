@@ -248,6 +248,9 @@ pub struct Job {
     /// It repairs this: what the tests of the joined work wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// This job checks the joined whole (`afterJoin`) in this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole_copy: Option<String>,
     /// Its number in the list of tasks, from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
@@ -320,6 +323,7 @@ impl Job {
             version: None,
             chooses: None,
             failed: None,
+            whole_copy: None,
             task: None,
             boss: None,
             files: vec![],
@@ -397,6 +401,15 @@ pub struct CopyRun {
     /// A version that was not chosen: its folder goes, its branch stays.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spare: bool,
+    /// Joined work changed since the whole-check (`afterJoin`) last accepted it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_pending: bool,
+    /// Whole-check (`afterJoin`) has accepted the current joined work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_checked: bool,
+    /// Whole-check repairs in a row that did not pass.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub whole_repairs: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -695,6 +708,12 @@ pub struct Run {
     /// The tile of the Manager that started it by itself; `None`: the owner did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manager: Option<String>,
+    /// Owner opted into auto-approvals for this run only (global Start setting stays untouched).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_approve: bool,
+    /// Owner confirmed folder trust for this run and its working copies (agent config files stay untouched).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust_folder: bool,
 }
 
 pub enum Event {
@@ -710,7 +729,7 @@ pub enum Event {
     /// Sessions as they are now, by slug.
     Tick(BTreeMap<String, Turn>),
     Opened { role: String, slug: String, dir: String, branch: Option<String> },
-    OpenFailed { role: String, error: String },
+    OpenFailed { role: String, error: String, alternatives: Vec<String> },
     /// The disk for the code copies is away: the run waits for it, and no try is lost.
     NoDisk { role: String, why: String },
     Sent { role: String },
@@ -889,6 +908,8 @@ impl Run {
             left: BTreeMap::new(),
             borrowed: BTreeSet::new(),
             manager: None,
+            auto_approve: false,
+            trust_folder: false,
         }
     }
 
@@ -1103,9 +1124,16 @@ impl Run {
             }
             Event::Sent { role } => self.sent(&role, false, now, &mut fx),
             Event::Heard { role } => self.sent(&role, true, now, &mut fx),
-            Event::OpenFailed { role, error } => {
+            Event::OpenFailed { role, error, alternatives } => {
                 let text = tr!(format!("Nie udało się otworzyć sesji: {error}"), format!("The session could not be opened: {error}"));
-                self.failed(&role, text, now, &mut fx);
+                if !alternatives.is_empty() {
+                    let options: Vec<String> = alternatives.iter().map(|a| switch_option(a)).collect();
+                    if !self.skip_account(&role, &text, now) {
+                        self.stuck(&role, text, options, After::Replace, now, &mut fx);
+                    }
+                } else {
+                    self.failed(&role, text, now, &mut fx);
+                }
             }
             Event::NoDisk { role, why } => {
                 if let Some(r) = self.roles.get_mut(&role) {
@@ -1637,7 +1665,13 @@ impl Run {
     // ── The owner ───────────────────────────────────────────────────────────
 
     fn still_active(&self) -> Result<(), String> {
-        if self.active() { Ok(()) } else { Err(tr!("Ten workflow już się skończył.", "This workflow has already ended.").into()) }
+        if self.active() {
+            Ok(())
+        } else if self.def.is_swarm() {
+            Err(tr!("Ten rój już się skończył.", "This swarm has already ended.").into())
+        } else {
+            Err(tr!("Ten workflow już się skończył.", "This workflow has already ended.").into())
+        }
     }
 
     fn answer(&mut self, question: u32, text: &str, now: i64) -> Result<(), String> {
@@ -1647,24 +1681,79 @@ impl Run {
             return Err(tr!("Odpowiedź jest pusta.", "The answer is empty.").into());
         }
         if self.closing.is_some() {
-            return Err(tr!("Ten workflow właśnie się kończy.", "This workflow is just ending.").into());
+            return Err(if self.def.is_swarm() {
+                tr!("Ten rój właśnie się kończy.", "This swarm is just ending.")
+            } else {
+                tr!("Ten workflow właśnie się kończy.", "This workflow is just ending.")
+            }
+            .into());
         }
         let q = self.questions.iter_mut().find(|q| q.id == question);
         let q = q.ok_or_else(|| tr!("Nie ma takiego pytania.", "There is no such question.").to_string())?;
         if q.answer.is_some() {
             return Err(tr!("Na to pytanie już jest odpowiedź.", "This question has already been answered.").into());
         }
-        let (job, role) = (q.job, q.role.clone());
+        let (job, role, switch_allowed) = (
+            q.job,
+            q.role.clone(),
+            q.options.iter().any(|o| o == &text)
+                || q.text.contains("nie jest zainstalowany")
+                || q.text.contains("is not installed"),
+        );
         let about_tests = self.may_run(question, &text)?;
+        let switched = if !about_tests && switch_allowed {
+            chosen_agent(&text).inspect(|agent| self.switch_role_agent(&role, agent))
+        } else {
+            None
+        };
         let event = self.say(now, BusKind::Answer, None, Some(&role), text.clone());
         event.question = Some(question);
         let seq = event.seq;
         if let Some(q) = self.questions.iter_mut().find(|q| q.id == question) {
-            q.answer = Some(text);
+            q.answer = Some(text.clone());
             q.owner_answer_seq = Some(seq);
+        }
+        if switched.is_some() {
+            // One click switches the missing role and revives every part blocked on the same missing agent.
+            let target_base = base(&role).to_string();
+            let siblings: Vec<(u32, u32)> = self
+                .questions
+                .iter()
+                .filter(|other| {
+                    other.id != question
+                        && other.answer.is_none()
+                        && base(&other.role) == target_base
+                        && (other.text.contains("nie jest zainstalowany") || other.text.contains("is not installed"))
+                })
+                .map(|other| (other.id, other.job))
+                .collect();
+            for (other_id, other_job) in siblings {
+                if let Some(other) = self.questions.iter_mut().find(|q| q.id == other_id) {
+                    other.answer = Some(text.clone());
+                    other.owner_answer_seq = Some(seq);
+                }
+                self.revive(other_job);
+            }
         }
         if about_tests { self.wake() } else { self.revive(job) }
         Ok(())
+    }
+
+    /// Replaces the missing agent on `role`'s base definition with an installed one chosen by the owner.
+    fn switch_role_agent(&mut self, role: &str, agent: &str) {
+        let target = base(role).to_string();
+        if let Some(def_role) = self.def.roles.iter_mut().find(|r| r.id == target) {
+            def_role.agent = agent.into();
+            def_role.account = None;
+            def_role.model = None;
+            def_role.effort = None;
+        }
+        for (id, r) in &mut self.roles {
+            if base(id) == target {
+                r.seat = 0;
+                r.account.clear();
+            }
+        }
     }
 
     /// The owner has said something: a run that waited for it goes on.
@@ -1767,7 +1856,15 @@ impl Run {
         for id in gone {
             self.take_back(&id);
         }
-        self.note(now, tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.").into());
+        self.note(
+            now,
+            if self.def.is_swarm() {
+                tr!("Nowa wersja roju działa od następnego kroku.", "The new version of the swarm counts from the next step.")
+            } else {
+                tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.")
+            }
+            .into(),
+        );
         Ok(())
     }
 
@@ -1839,10 +1936,45 @@ impl Run {
             return self.ask_owner(job, id, slug, text, vec![], now, fx);
         }
         let job = self.choose(job, id, report.pick, now).unwrap_or(job);
+        if let Some(whole_copy) = self.jobs.iter().find(|j| j.id == job).and_then(|j| j.whole_copy.clone()) {
+            let hand = Handover { role: id.into(), result: report.result.clone(), text: report.summary.clone(), items: report.items.clone().unwrap_or_default() };
+            let ok = report.result == "ok";
+            self.count_check(job, id, !ok);
+            self.done(job);
+            if ok {
+                let more = self.jobs.iter().any(|j| j.whole_copy.as_deref() == Some(whole_copy.as_str()) && j.state != JobState::Done);
+                let accepted = !more
+                    && self.copies.get_mut(&whole_copy).is_some_and(|c| {
+                        if c.whole_pending {
+                            return false;
+                        }
+                        c.whole_checked = true;
+                        c.whole_repairs = 0;
+                        true
+                    });
+                if accepted {
+                    let who = self.role_name(id);
+                    self.note(now, tr!(
+                        format!("„{who}” sprawdził całość bez uwag."),
+                        format!("\"{who}\" checked the whole with no issues.")
+                    ));
+                }
+            } else {
+                if let Some(c) = self.copies.get_mut(&whole_copy) {
+                    c.whole_checked = false;
+                }
+                self.repair_whole(&whole_copy, id, hand, now, fx);
+            }
+            return;
+        }
         let links: Vec<Link> = self.def.links.iter().filter(|l| l.from == base(id) && l.on == report.result).cloned().collect();
-        let (back, forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.is_back(l));
+        let (back, mut forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.is_back(l));
         let Some(item) = self.jobs.iter().find(|j| j.id == job).map(|j| j.item) else { return };
         let case = self.case_of(job);
+        if self.part_of(case).is_some() {
+            // `afterJoin` roles run once on the joined copy after all parts are joined, never per part.
+            forward.retain(|l| self.def.role(&l.to).is_none_or(|r| !r.after_join));
+        }
         if self.def.role(id).is_some_and(|r| r.access == Access::Zmienia) {
             if let Some(j) = self.job_mut(case) {
                 j.work.clone_from(&report.summary);
@@ -2232,6 +2364,10 @@ impl Run {
             if self.prove(now) {
                 return;
             }
+            if self.review_whole(now) {
+                self.assign(now, fx);
+                return;
+            }
             if !self.wake_leader() {
                 self.close_round(now);
             }
@@ -2521,7 +2657,8 @@ impl Run {
         let Some((role, visits)) = self.jobs.iter().find(|j| j.id == id).map(|j| (self.worker(j), j.role.clone())) else { return };
         self.seat_on_part(&role, id);
         let apart = self.part_of(id).map(|p| p.copy.clone());
-        let new_copy = apart.clone().or_else(|| self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string()));
+        let whole = self.jobs.iter().find(|j| j.id == id).and_then(|j| j.whole_copy.clone());
+        let new_copy = apart.clone().or_else(|| whole.clone()).or_else(|| self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string()));
         let Some(r) = self.roles.get_mut(&role) else { return };
         if r.job.is_some() {
             return;
@@ -2535,9 +2672,9 @@ impl Run {
             (r.seat, r.parked) = (0, BTreeMap::new());
         }
         let Some(copy) = self.roles.get(&role).map(|r| r.copy.clone()) else { return };
-        // Several may read one part at once; its author works alone.
+        // Several may read one part (or the joined whole) at once; its author works alone.
         let reads = |id: &str| self.def.role(id).is_some_and(|r| r.access == Access::Czyta);
-        let beside = |other: &String| apart.is_some() && reads(&role) && reads(other);
+        let beside = |other: &String| (apart.is_some() || whole.is_some()) && reads(&role) && reads(other);
         let taken = self.roles.iter().any(|(other, o)| o.job.is_some() && o.copy == copy && !beside(other)) || self.testing(&copy);
         if taken || self.held(id) {
             return;
@@ -2613,6 +2750,26 @@ impl Run {
         let m = self.say(now, BusKind::Handover, Some(from), Some(&to), report.summary.clone());
         m.result = Some(report.result.clone());
         m.items = items;
+    }
+}
+
+/// Label for a quick-pick option that switches a role to an installed agent (N-13).
+fn switch_option(agent: &str) -> String {
+    match agent {
+        "claude" => tr!("Użyj Claude Code", "Use Claude Code").into(),
+        "codex" => tr!("Użyj Codex", "Use Codex").into(),
+        "gemini" => tr!("Użyj Gemini", "Use Gemini").into(),
+        other => format!("{} {other}", tr!("Użyj", "Use")),
+    }
+}
+
+/// Maps a quick-pick agent switch answer back to the canonical workflow agent id.
+fn chosen_agent(text: &str) -> Option<&'static str> {
+    match text.trim() {
+        "Użyj Claude Code" | "Use Claude Code" | "claude" => Some("claude"),
+        "Użyj Codex" | "Use Codex" | "codex" => Some("codex"),
+        "Użyj Gemini" | "Use Gemini" | "gemini" => Some("gemini"),
+        _ => None,
     }
 }
 

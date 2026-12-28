@@ -2,7 +2,7 @@
 .dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto }
 .dc-talk * { scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
 .dc-talk .threads { flex:0 0 clamp(232px,23%,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
-.dc-talk .new-chat,.dc-talk .send,.dc-talk .rz-empty-cta { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
+.dc-talk .send { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
 /* The bar over the conversation and the top of the list of Rozmowy share these, so they form one line. */
 .dc-talk { --bar-h:46px; --bar-control:30px }
 /* Only Rozmowy: Boty have `.threads` too. The head and the search stay, the list alone scrolls, as in Sesje. */
@@ -16,28 +16,26 @@
 .dc-talk .list-head .icon-btn { width:var(--bar-control) }
 .dc-talk .new-chat { flex:1; min-width:0; justify-content:flex-start; gap:var(--space-2); padding:0 var(--space-2) }
 .dc-talk .new-chat .mono { margin-left:auto; opacity:.65; font-size:11px }
-.dc-talk .temp-chat { padding:0 var(--space-3); border-color:var(--hairline-strong) }
+.dc-talk .temp-chat { padding:0 var(--space-3) }
 .dc-talk .find { display:flex; align-items:center; position:relative }
 .dc-talk .find svg { position:absolute; left:var(--space-2); pointer-events:none }
 .dc-talk .find input { padding:0 var(--space-3) 0 var(--space-8) }
 .dc-talk .rz-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:var(--space-1\.5) var(--space-4); border-bottom:1px solid var(--hairline); font-size:var(--text-caption); background:color-mix(in oklab, var(--rail) 45%, transparent) }
 .dc-talk .rz-empty { align-items:center; text-align:center; gap:var(--space-3) }
-.dc-talk .rz-empty-cta { padding:var(--space-2) var(--space-4); border-radius:11px; font-size:13px }
-.dc-talk .rz-empty-ghost { padding:var(--space-2) var(--space-4); border-radius:11px; font-size:13px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
-.dc-talk .rz-empty-ghost:hover { color:var(--fg); background:var(--elevated-2) }
+.dc-talk .rz-empty-cta { padding:var(--space-2) var(--space-4); font-size:13px }
+.dc-talk .rz-empty-ghost { padding:var(--space-2) var(--space-4); font-size:13px }
 .dc-talk .overline { font-size:11px; color:var(--fg-muted) }
 .dc-talk .thread-group { margin:var(--space-5) var(--space-2) var(--space-2); gap:6px }
 .dc-talk .saved,.dc-talk .conv { display:flex; align-items:center; width:100%; gap:4px; padding:var(--space-1) var(--space-2); border:1px solid transparent; border-radius:var(--radius-lg) }
-.dc-talk .saved .icon-btn,.dc-talk .conv .icon-btn { width:23px; height:23px; color:var(--fg-muted) }
+.dc-talk .saved .icon-btn,.dc-talk .conv .icon-btn { width:23px; height:23px }
 .dc-talk .conv { position:relative; padding:0 8px 0 0; min-height:36px }
 .dc-talk .conv-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:var(--space-2) var(--space-1) var(--space-2) var(--space-2); text-align:left }
-.dc-talk .conv-time { font-size:10px; white-space:nowrap }
+.dc-talk .conv-time { font-size:11px; white-space:nowrap }
 .dc-talk .conv-tools { display:flex; opacity:0; position:absolute; right:6px; pointer-events:none }
 .dc-talk .conv:hover .conv-tools,.dc-talk .conv:focus-within .conv-tools { opacity:1; pointer-events:auto; background:var(--elevated-2); border-radius:var(--radius-md) }
 .dc-talk .conv:hover .conv-time,.dc-talk .conv:focus-within .conv-time { visibility:hidden }
 /* The buttons that come over the time are wider than it: the state stays beside them. */
 .dc-talk .conv[data-status]:not([data-status=""]):hover .conv-time,.dc-talk .conv[data-status]:not([data-status=""]):focus-within .conv-time { min-width:44px }
-@media (prefers-reduced-motion:reduce) { .dc-talk .se-state svg { animation:none!important } }
 .dc-talk .conv:hover,.dc-talk .saved:hover { background:var(--elevated) }
 .dc-talk .conv[data-active="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
@@ -46,22 +44,16 @@
 .dc-talk .top { border-width:0 0 1px; padding:var(--space-4) var(--space-6) var(--space-3); position:relative; z-index:4 }
 .dc-talk .top .hero-title { margin:0; font-size:24px; line-height:31px }
 .dc-talk .tools,.dc-talk .choices { gap:var(--space-1\.5); flex-wrap:wrap }
-.dc-talk .sbtn { white-space:nowrap; font-size:12px; color:var(--fg-muted); border:1px solid var(--hairline); padding:0 var(--space-2) }
-.dc-talk .sbtn:hover,.dc-talk .sbtn[aria-expanded="true"] { color:var(--fg); background:var(--elevated-2); border-color:var(--hairline-strong) }
-.dc-talk .icon-btn { color:var(--fg-muted); flex:none }
-.dc-talk .icon-btn:hover,.dc-talk .icon-btn[aria-pressed="true"],.dc-talk .sbtn[aria-pressed="true"] { color:var(--accent); background:color-mix(in oklab,var(--accent) 10%,transparent) }
-.dc-talk .switch { background:var(--hairline-strong); border:1px solid var(--hairline); flex:none }
-.dc-talk .switch[aria-checked="true"] { background:color-mix(in oklab,var(--accent) 16%,transparent); border-color:color-mix(in oklab,var(--accent) 45%,transparent) }
+.dc-talk .sbtn { white-space:nowrap; font-size:12px; padding:0 var(--space-2) }
+.dc-talk .icon-btn { flex:none }
 .dc-talk .seg button { padding:var(--space-1) var(--space-3); font-size:11px }
-.dc-talk .menu { background:var(--elevated) }
 .dc-talk .menu .overline { padding:6px 10px }
 .dc-talk .menu .choice { padding:var(--space-1\.5) var(--space-2\.5) }
-.dc-talk .menu .choice:hover { background:var(--elevated-2) }
 .dc-talk .content { width:min(calc(100% - 56px),780px); margin-inline:auto }
 /* The conversation scrolls only up and down (owner 2026-12-23). Wide tables, code and diffs scroll inside their own frame. */
 .dc-talk .history-wrap { position:relative; display:flex; flex-direction:column; min-height:0 }
 .dc-talk .history { min-height:0; display:flex; flex-direction:column-reverse; overflow:hidden auto; overflow-anchor:none }
-.dc-talk .dc-scroll-down { position:absolute; left:50%; bottom:10px; transform:translate(-50%, 10px); opacity:0; pointer-events:none; display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; max-width:calc(100% - 24px); border-radius:999px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); color:var(--fg); font-size:12px; font-weight:500; white-space:nowrap; z-index:6; transition:transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-fast, 140ms) ease }
+.dc-talk .dc-scroll-down { position:absolute; left:50%; bottom:10px; transform:translate(-50%, 10px); opacity:0; pointer-events:none; display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 12px; max-width:calc(100% - 24px); border-radius:9999px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); color:var(--fg); font-size:12px; font-weight:500; white-space:nowrap; z-index:6; transition:transform var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-fast, 140ms) ease }
 .dc-talk .dc-scroll-down[data-show="true"] { transform:translate(-50%, 0); opacity:1; pointer-events:auto }
 .dc-talk .dc-scroll-down:hover { background:var(--elevated-2) }
 .dc-talk .dc-scroll-down svg { flex:none }
@@ -75,8 +67,8 @@
 /* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
 .dc-talk .turn-body { display:flex; flex-direction:column; gap:var(--space-2); margin-left:0; padding:0 0 0 calc(var(--space-3) + 1px); border-left:0 }
 .dc-talk .turn-foot { min-height:22px; display:flex; flex-direction:column; justify-content:center }
-.dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-body); line-height:1.56; color:var(--fg) }
-.dc-talk .bubble.say { font-size:var(--text-body); line-height:1.48; max-width:34rem; padding:var(--space-1\.5) var(--space-3); border-radius:13px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
+.dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-section); line-height:1.56; color:var(--fg) }
+.dc-talk .bubble.say { font-size:var(--text-section); line-height:1.48; max-width:34rem; padding:var(--space-1\.5) var(--space-3); border-radius:12px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
 /* The answer clips what sticks out of it (content-visibility), so the ring around the avatar needs room here. */
 .dc-talk .work-line { min-height:22px; padding-block:4px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
 .dc-talk .work-elapsed { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums }
@@ -86,7 +78,7 @@
 .dc-talk .user-turn:hover .msg-actions, .dc-talk .agent-turn:hover .msg-actions, .dc-talk .msg-actions:focus-within { opacity:1 }
 .dc-talk .msg-actions.is-user { justify-content:flex-end; padding-right:2px }
 .dc-talk .msg-actions.is-agent { justify-content:flex-start; margin-top:1px }
-.dc-talk .msg-icon-btn { width:22px; height:22px; padding:0; border-radius:6px; border:0; background:transparent; color:var(--fg-subtle); display:grid; place-items:center; cursor:pointer; transition:background-color var(--m-fast, 140ms) ease, color var(--m-fast, 140ms) ease }
+.dc-talk .msg-icon-btn { width:22px; height:22px; padding:0; border-radius:8px; border:0; background:transparent; color:var(--fg-subtle); display:grid; place-items:center; cursor:pointer; transition:background-color var(--m-fast, 140ms) ease, color var(--m-fast, 140ms) ease }
 .dc-talk .msg-icon-btn:hover:not(:disabled) { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .msg-icon-btn:disabled { opacity:.35; cursor:default }
 /* The icons show up when the pointer is over the message (or on keyboard focus); time and model stay in place. */
@@ -96,22 +88,21 @@
   .dc-talk :is(.user-turn,.agent-turn):not(:hover) .msg-actions:not(:focus-within) .msg-icon-btn { opacity:0 }
 }
 .dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
-.dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:4px; margin-left:4px; padding:1px 6px 1px 4px; border-radius:999px; background:color-mix(in oklab, var(--elevated-2) 78%, transparent); border:1px solid var(--hairline); font-size:var(--text-micro); color:var(--fg-muted) }
+.dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:4px; margin-left:4px; padding:1px 6px 1px 4px; border-radius:9999px; background:color-mix(in oklab, var(--elevated-2) 78%, transparent); border:1px solid var(--hairline); font-size:var(--text-micro); color:var(--fg-muted) }
 .dc-talk .msg-model-tag .av { --av:12px }
 .dc-talk .quota-card { display:flex; align-items:center; gap:var(--space-2); padding:8px 12px; border-radius:12px; border:1px solid color-mix(in oklab, var(--rose) 32%, var(--hairline-strong)); background:var(--elevated-2); font-size:var(--text-body); color:var(--fg-muted) }
 .dc-talk .quota-card svg { color:var(--rose); flex:none }
-.dc-talk .quota-card-btn { padding:4px 10px; border-radius:8px; border:1px solid var(--hairline-strong); background:var(--elevated); color:var(--fg); font-size:var(--text-caption); font-weight:500; cursor:pointer; flex:none }
-.dc-talk .quota-card-btn:hover { background:color-mix(in oklab, var(--fg) 12%, var(--elevated-2)) }
+.dc-talk .quota-card-btn { padding:4px 10px; font-size:var(--text-caption); flex:none }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
 .dc-talk .approve-bar { margin:0; padding:var(--space-2\.5) var(--space-3); flex-wrap:wrap }
 .dc-talk .approve-bar.is-enter { animation:dcCardIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
 .dc-talk .approve-done { display:inline-flex; align-items:center; gap:8px; min-height:24px; padding:2px 0; font-size:12px; color:var(--fg-muted); animation:dcCardIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
-.dc-talk .approve-done-dot { width:6px; height:6px; border-radius:999px; flex:none; background:var(--rose) }
+.dc-talk .approve-done-dot { width:6px; height:6px; border-radius:9999px; flex:none; background:var(--rose) }
 .dc-talk .approve-done-dot[data-allow="true"] { background:var(--emerald) }
 .dc-talk .allow { min-height:28px; padding:var(--space-1) var(--space-3); border-radius:var(--radius-lg); color:var(--stage); background:var(--amber); font-weight:600 }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
-.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-2\.5) var(--space-3) var(--space-2); gap:var(--space-1\.5); border-radius:15px; background:color-mix(in oklab, var(--elevated-2) 88%, var(--fg) 5%); border:1px solid var(--hairline-strong); position:relative }
+.dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-2\.5) var(--space-3) var(--space-2); gap:var(--space-1\.5); border-radius:12px; background:color-mix(in oklab, var(--elevated-2) 88%, var(--fg) 5%); border:1px solid var(--hairline-strong); position:relative }
 .dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 26%,transparent) }
 .dc-talk .composer textarea { width:100%; background:transparent; color:var(--fg); border:none; font:inherit; font-size:var(--text-body); padding:0; line-height:20px; min-height:36px; resize:none; outline:none; field-sizing:content; height:auto; max-height:min(40vh,320px); overflow-y:auto }
 .dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
@@ -138,14 +129,14 @@
 .dc-talk .model-pick { height:29px; padding:0 var(--space-1\.5); border-radius:8px; border:1px solid transparent; display:inline-flex; align-items:center; gap:var(--space-1); font-size:var(--text-body); font-weight:600; color:var(--fg); min-width:0; max-width:100%; flex:0 1 auto; overflow:hidden; transition:background-color .14s ease, border-color .18s ease, box-shadow .22s ease }
 .dc-talk .model-pick:hover,.dc-talk .model-pick[aria-expanded="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
 .dc-talk .model-pick .model-pick-name { max-width:160px; min-width:0; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.dc-talk .model-pick .model-pick-prof { padding:1px var(--space-1\.5); border-radius:999px; background:var(--elevated-2); border:1px solid var(--hairline-strong); font-size:10px; font-weight:500; color:var(--fg-muted); max-width:86px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.dc-talk .model-pick .model-pick-mgr { padding:1px var(--space-1\.5); border-radius:999px; background:color-mix(in oklab, #f59e0b 16%, var(--elevated-2)); border:1px solid color-mix(in oklab, #f59e0b 45%, transparent); font-size:10px; font-weight:600; color:#fbbf24; white-space:nowrap }
+.dc-talk .model-pick .model-pick-prof { padding:1px var(--space-1\.5); border-radius:9999px; background:var(--elevated-2); border:1px solid var(--hairline-strong); font-size:11px; font-weight:500; color:var(--fg-muted); max-width:86px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.dc-talk .model-pick .model-pick-mgr { padding:1px var(--space-1\.5); border-radius:9999px; background:color-mix(in oklab, var(--amber) 16%, var(--elevated-2)); border:1px solid color-mix(in oklab, var(--amber) 45%, transparent); font-size:11px; font-weight:600; color:var(--amber); white-space:nowrap }
 .dc-talk .ctool.pm-tool[aria-pressed="true"] { color:var(--accent); background:color-mix(in oklab, var(--accent) 14%, var(--elevated-2)); border:1px solid color-mix(in oklab, var(--accent) 42%, transparent) }
 .dc-talk .branch-meta-btn { max-width:min(200px,100%) }
-.dc-talk .branch-pop { position:absolute; left:0; bottom:30px; width:252px; --menu-max:290px; padding:6px; border-radius:12px; border:1px solid var(--hairline-strong); background:var(--elevated); box-shadow:0 20px 50px rgba(0,0,0,.48); z-index:40 }
+.dc-talk .branch-pop { position:absolute; left:0; bottom:30px; width:252px; --menu-max:290px; padding:6px }
 .dc-talk .branch-pop-head { padding:var(--space-1) var(--space-2) var(--space-0\.5); font-size:11px }
 .dc-talk .branch-pop-dirty { padding:0 var(--space-2) var(--space-1); font-size:11px; color:var(--amber) }
-.dc-talk .branch-pop-item { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:var(--space-1\.5) var(--space-2); border-radius:7px; font-size:12px; text-align:left }
+.dc-talk .branch-pop-item { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; padding:var(--space-1\.5) var(--space-2); border-radius:8px; font-size:12px; text-align:left }
 .dc-talk .model-pick .model-pick-chev { color:var(--fg-muted); transition:transform .18s ease; flex:none }
 .dc-talk .model-pick[aria-expanded="true"] .model-pick-chev { transform:rotate(180deg); color:var(--fg) }
 .dc-talk .model-pick .eff { color:var(--fg-muted); font-weight:500; font-size:12px }
@@ -162,11 +153,11 @@
 .dc-talk .comp-meta > .meta-folder { flex-shrink:99999; min-width:48px }
 .dc-talk .comp-meta .meta-btn:not(.branch-meta-btn) { max-width:100% }
 .dc-talk .comp-meta .meta-btn > svg { flex:none }
-.dc-talk .meta-btn { display:inline-flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-1\.5); border-radius:7px; color:var(--fg-muted) }
+.dc-talk .meta-btn { display:inline-flex; align-items:center; gap:var(--space-1); padding:var(--space-1) var(--space-1\.5); border-radius:8px; color:var(--fg-muted) }
 .dc-talk button.meta-btn:hover,.dc-talk .meta-btn[aria-expanded="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .plus-menu { width:500px; display:grid; grid-template-columns:1fr 1fr; gap:6px }
 .dc-talk .plus-menu .choice { display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px }
-.dc-talk .perm-note { display:flex; gap:12px; align-items:flex-start; padding:var(--space-3) var(--space-4); border-radius:14px; border:1px solid color-mix(in oklab,var(--amber) 35%,transparent); background:var(--elevated); color:var(--amber); font-size:14px; line-height:21px }
+.dc-talk .perm-note { display:flex; gap:12px; align-items:flex-start; padding:var(--space-3) var(--space-4); border-radius:12px; border:1px solid color-mix(in oklab,var(--amber) 35%,transparent); background:var(--elevated); color:var(--amber); font-size:14px; line-height:21px }
 .dc-talk .stamp { align-self:center; color:var(--fg-subtle); font-size:13px; padding:4px 0 6px }
 .dc-talk .bot-item { display:flex; align-items:center; gap:var(--space-2\.5); width:100%; padding:var(--space-2); border-radius:var(--radius-lg); text-align:left; border:1px solid transparent }
 .dc-talk .bot-item:hover { background:var(--elevated) }
@@ -189,7 +180,6 @@
   .dc-talk .tools { gap:4px }
   .dc-talk .turns { gap:12px }
   .dc-talk .turn-body { gap:var(--space-2) }
-  .dc-talk .say { font-size:13px }
   .dc-talk .composer-wrap { margin-bottom:10px }
   .dc-talk .plus-menu { width:340px; grid-template-columns:1fr }
   .dc-talk .approve-bar { padding:10px 12px }
@@ -230,8 +220,8 @@
   .dc-talk .list-open[data-hidden] { display:grid }
 }
 .dc-talk { position:relative }
-.dc-talk .nb-scrim { position:absolute; inset:0; background:rgba(0,0,0,.5); display:grid; grid-template-rows:minmax(0,1fr); place-items:center; z-index:60 }
-.dc-talk .nb-dlg { width:min(560px,92%); background:var(--elevated); border:1px solid var(--hairline-strong); border-radius:18px; padding:var(--space-5); display:flex; flex-direction:column; gap:16px; box-shadow:0 24px 60px rgba(0,0,0,.45) }
+.dc-talk .nb-scrim { position:absolute; inset:0; background:var(--scrim); display:grid; grid-template-rows:minmax(0,1fr); place-items:center; z-index:60 }
+.dc-talk .nb-dlg { width:min(560px,92%); background:var(--elevated); border:1px solid var(--hairline-strong); border-radius:16px; padding:var(--space-5); display:flex; flex-direction:column; gap:16px; box-shadow:var(--shadow-dialog) }
 .dc-talk .nb-dlg { max-height:calc(100% - var(--space-5)) }
 /* The room at the sides keeps the focus rings and the pen of the avatar whole. */
 .dc-talk .nb-body { display:flex; flex-direction:column; gap:inherit; min-height:0; overflow-y:auto; margin:0 -8px; padding:2px 8px }
@@ -245,25 +235,24 @@
 .dc-talk .nb-desc { min-height:112px; resize:none; border-radius:12px; padding:var(--space-3); font-size:14px; line-height:20px; width:100% }
 .dc-talk .nb-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px }
 .dc-talk .nb-lab { font-size:12px; color:var(--fg-muted); margin-bottom:6px }
-.dc-talk .nb-pick { display:flex; align-items:center; gap:10px; width:100%; height:42px; padding:0 12px; border-radius:12px; border:1px solid var(--hairline-strong); background:var(--canvas); text-align:left; color:var(--fg) }
+.dc-talk .nb-pick { display:flex; align-items:center; gap:10px; width:100%; height:42px; padding:0 12px; text-align:left }
 .dc-talk .nb-pop { position:absolute; left:0; right:0; top:calc(100% + 6px); z-index:70; padding:6px }
 .dc-talk .nb-pop > button, .dc-talk .nb-pop sc-for > button { display:flex; align-items:center; gap:10px; width:100%; padding:8px 10px; border-radius:8px; text-align:left }
 .dc-talk .nb-pop button:hover, .dc-talk .nb-pop button[aria-checked="true"] { background:var(--elevated-2) }
-.dc-talk .nb-link { display:inline-flex; gap:8px; align-items:center; height:34px; padding:0 var(--space-3); border-radius:999px; border:1px dashed var(--hairline-strong); color:var(--fg-muted) }
+.dc-talk .nb-link { display:inline-flex; gap:8px; align-items:center; height:34px; padding:0 var(--space-3); border-radius:9999px; border:1px dashed var(--hairline-strong); color:var(--fg-muted) }
 .dc-talk .nb-avlabel { font-size:var(--text-caption); font-weight:600; color:var(--fg-muted); padding:6px 8px 2px }
 .dc-talk .nb-avlabel span { font-weight:400 }
 .dc-talk .nb-avgrid { display:grid; grid-template-columns:repeat(5,1fr); row-gap:4px; gap:6px; padding:4px }
 .dc-talk .nb-avgrid button { padding:4px; border-radius:12px; border:1px solid transparent; justify-content:center }
 .dc-talk .nb-avgrid button[aria-checked="true"] { border-color:var(--fg-muted); background:transparent }
-.dc-talk .nb-foot .btn-primary { background:var(--fg); color:var(--canvas); height:40px; padding:0 16px; border-radius:12px; gap:10px; font-weight:600 }
-.dc-talk .nb-foot .btn-primary .kbd { background:color-mix(in oklab, var(--canvas) 12%, transparent); color:var(--canvas); border-color:transparent }
+.dc-talk .nb-foot .btn-primary { height:40px; padding:0 16px; gap:10px }
 .dc-talk .nb-foot { display:flex; justify-content:flex-end; align-items:center; gap:10px; margin-top:4px }
 .dc-talk .bs-tabs { padding:0 var(--space-4) var(--space-3) }
 .dc-talk .bs-tabs .seg { width:100% }
 .dc-talk .bs-tabs .seg button { flex:1 }
 .dc-talk .bs-row { display:flex; align-items:center; justify-content:space-between; gap:12px }
 .dc-talk .bs-chips { display:flex; flex-wrap:wrap; gap:6px }
-.dc-talk .bs-chip { height:28px; padding:0 var(--space-3); border-radius:999px; border:1px solid var(--hairline-strong); color:var(--fg-muted); font-size:12px }
+.dc-talk .bs-chip { height:28px; padding:0 var(--space-3); border-radius:9999px; border:1px solid var(--hairline-strong); color:var(--fg-muted); font-size:12px }
 .dc-talk .bs-chip[aria-pressed="true"] { background:var(--elevated-2); color:var(--fg); border-color:var(--fg-subtle) }
 .dc-talk .bs-perm .seg { width:100% }
 .dc-talk .bs-perm .seg button { flex:1; font-size:12px }
@@ -271,20 +260,17 @@
 .dc-talk .ptab-strip { gap:4px }
 /* A card keeps room for its title and ×: more cards than fit scroll, as the sessions in Sesje do. */
 .dc-talk .ptabs { gap:4px; min-width:0; overflow-x:auto; scrollbar-width:none; align-items:center }
-.dc-talk .ptab { display:flex; align-items:center; height:32px; border-radius:9px; border:1px solid transparent; min-width:132px; max-width:220px; flex:0 0 auto }
+.dc-talk .ptab { display:flex; align-items:center; height:32px; border-radius:8px; border:1px solid transparent; min-width:132px; max-width:220px; flex:0 0 auto }
 .dc-talk .ptab[data-on="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
 .dc-talk .ptab-main { display:flex; flex:1; align-items:center; gap:8px; padding:0 6px 0 8px; height:100%; min-width:0; font-size:13px; color:var(--fg) }
 .dc-talk .ptab[data-on="false"] .ptab-main { color:var(--fg-muted) }
-.dc-talk .ptab-x { width:22px; height:22px; border-radius:6px; display:grid; place-items:center; color:var(--fg-subtle); margin-right:4px; flex:none }
+.dc-talk .ptab-x { width:22px; height:22px; border-radius:8px; display:grid; place-items:center; color:var(--fg-subtle); margin-right:4px; flex:none }
 .dc-talk .ptab-x:hover { background:var(--elevated); color:var(--fg) }
 .dc-talk .pane-bar .icon-btn { width:var(--bar-control); height:var(--bar-control); flex:none }
-.dc-talk .pane-bar .icon-btn[aria-pressed="true"] { background:var(--elevated-2); color:var(--fg) }
-.dc-talk .gear-pop, .dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:0 16px 40px rgba(0,0,0,.4); backdrop-filter:none }
+.dc-talk .p2-models { background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-menu) }
 .dc-talk .gear-pop { position:absolute; right:0; top:36px; width:270px; z-index:40; padding:6px }
 .dc-talk .gear-pop .gp-head { display:flex; justify-content:space-between; padding:8px 10px 4px; font-size:12px; color:var(--fg-muted) }
-.dc-talk .gear-pop button { display:flex; align-items:center; gap:10px; width:100%; padding:var(--space-1\.5) var(--space-2\.5); border-radius:8px; text-align:left; position:relative }
-.dc-talk .gear-pop button:hover:not(:disabled) { background:var(--elevated-2) }
-.dc-talk .gear-pop button:disabled { opacity:.45 }
+.dc-talk .gear-pop button { display:flex; align-items:center; gap:10px; width:100%; padding:var(--space-1\.5) var(--space-2\.5); text-align:left; position:relative }
 .dc-talk .gear-pop button:not(:has(svg)) { padding-left:var(--space-8) }
 .dc-talk .gear-pop button[aria-checked="true"]::before { content:""; position:absolute; left:14px; top:50%; width:7px; height:7px; transform:translateY(-50%); border-radius:50%; background:var(--fg) }
 .dc-talk .gear-pop .kbd { margin-left:auto }
@@ -316,7 +302,7 @@
 /* chat view inside a Sesje tile — compact Orca proportions */
 .dc-talk.chat-tile { width:100%; height:100%; min-height:0; display:flex; flex-direction:column; --chat-w:100% }
 .dc-talk.chat-tile .content { width:calc(100% - 24px); max-width:740px }
-.dc-talk.chat-tile .composer { padding:var(--space-2) var(--space-3) var(--space-1\.5); gap:6px; border-radius:14px }
+.dc-talk.chat-tile .composer { padding:var(--space-2) var(--space-3) var(--space-1\.5); gap:6px; border-radius:12px }
 .dc-talk.chat-tile .composer textarea { font-size:13px; line-height:19px; min-height:32px; height:auto; max-height:min(40vh,152px) }
 .dc-talk.chat-tile .say, .dc-talk.chat-tile .bubble.say { font-size:13px; line-height:1.52 }
 .se .se-chat.se-chat-host { overflow:hidden; display:flex; flex-direction:column; padding:0 }
@@ -332,11 +318,10 @@
 .dc-talk .chat-appearance[data-match-terminal="true"] :is(.hero-title,.ui-strong,.overline) { font-family:var(--chat-font) }
 /* Dark window themes (all except high-contrast pure black): lift chat off pitch-black terminal/canvas to balanced Orca charcoal tinted by the active theme. */
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance {
-  background: color-mix(in oklab, var(--elevated) 55%, var(--elevated-2) 45%);
+  background: var(--canvas);
   color: var(--fg);
-  /* The ground is lighter here, so a card is lighter still and what is in it a little darker. */
-  --cx-card: color-mix(in oklab, var(--elevated-2) 94%, var(--fg) 3%);
-  --cx-well: var(--elevated);
+  --cx-card: var(--elevated);
+  --cx-well: var(--canvas);
 }
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.say, .composer textarea) {
   color: var(--fg);
@@ -345,7 +330,7 @@
   color: var(--fg-muted);
 }
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.composer, .questions, .bubble.say) {
-  background: color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 7%);
+  background: var(--elevated);
   border-color: var(--hairline-strong);
 }
 /* Light window themes (Papier, Mgła, Piasek): always match the active light theme cleanly, even when "Dopasuj do terminala" is on. */
@@ -373,7 +358,7 @@
   width: 30px;
   height: 30px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 1px solid var(--hairline-strong);
   background: var(--elevated);
   color: var(--fg);
@@ -388,31 +373,20 @@
   color: var(--accent);
 }
 .dc-talk .live-call-btn[aria-pressed="true"] {
-  border-color: rgba(56, 189, 248, .7);
-  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, .28), rgba(99, 102, 241, .22));
-  color: #7dd3fc;
-  box-shadow: 0 0 16px rgba(56, 189, 248, .35);
-}
-.dc-talk .composer[data-live-state="thinking"] .live-call-btn[aria-pressed="true"] {
-  border-color: rgba(168, 85, 247, .75);
-  background: radial-gradient(circle at 35% 30%, rgba(168, 85, 247, .30), rgba(99, 102, 241, .24));
-  color: #d8b4fe;
-  box-shadow: 0 0 16px rgba(168, 85, 247, .38);
+  border-color: color-mix(in oklab, var(--accent) 70%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .dc-talk .composer[data-live-state="speaking"] .live-call-btn[aria-pressed="true"] {
-  border-color: rgba(52, 211, 153, .75);
-  background: radial-gradient(circle at 35% 30%, rgba(52, 211, 153, .30), rgba(14, 165, 233, .20));
-  color: #6ee7b7;
-  box-shadow: 0 0 16px rgba(52, 211, 153, .40);
+  border-color: color-mix(in oklab, var(--emerald) 75%, transparent);
+  background: color-mix(in oklab, var(--emerald) 14%, transparent);
+  color: var(--emerald);
 }
 .dc-talk .composer[data-live-state="muted"] .live-call-btn[aria-pressed="true"] {
-  border-color: rgba(245, 158, 11, .55);
-  background: rgba(245, 158, 11, .14);
-  color: #fcd34d;
+  border-color: color-mix(in oklab, var(--amber) 55%, transparent);
+  background: color-mix(in oklab, var(--amber) 14%, transparent);
+  color: var(--amber);
   box-shadow: none;
-}
-.dc-talk .composer[data-live-state="muted"] .live-call-btn[aria-pressed="true"] .live-bars i {
-  animation: none;
 }
 .dc-talk .live-bars {
   display: inline-flex;
@@ -426,15 +400,14 @@
   width: 2.2px;
   border-radius: 999px;
   background: currentColor;
-  animation: live-bar-idle 2.4s ease-in-out infinite;
 }
-.dc-talk .live-bars i:nth-child(1) { height: 6px; animation-delay: 0s; }
-.dc-talk .live-bars i:nth-child(2) { height: 11px; animation-delay: .18s; }
-.dc-talk .live-bars i:nth-child(3) { height: 15px; animation-delay: .36s; }
-.dc-talk .live-bars i:nth-child(4) { height: 11px; animation-delay: .54s; }
-.dc-talk .live-bars i:nth-child(5) { height: 6px; animation-delay: .72s; }
-.dc-talk .live-call-btn:hover .live-bars i,
-.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i {
+.dc-talk .live-bars i:nth-child(1) { height: 6px; }
+.dc-talk .live-bars i:nth-child(2) { height: 11px; }
+.dc-talk .live-bars i:nth-child(3) { height: 15px; }
+.dc-talk .live-bars i:nth-child(4) { height: 11px; }
+.dc-talk .live-bars i:nth-child(5) { height: 6px; }
+/* The bars move only while somebody speaks or is listened to. */
+.dc-talk .composer:is([data-live-state="listening"], [data-live-state="speaking"]) .live-call-btn[aria-pressed="true"] .live-bars i {
   animation: live-bar-dance .75s ease-in-out infinite;
 }
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(1) { animation-delay: 0s; }
@@ -443,108 +416,51 @@
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(4) { animation-delay: .36s; }
 .dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(5) { animation-delay: .48s; }
 
-/* Compact glowing Live mode directly around the chat composer (state-driven aura, no bouncing orb) */
-@property --live-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
 .dc-talk .composer[data-live-state="listening"],
 .dc-talk .composer[data-live-state="thinking"],
 .dc-talk .composer[data-live-state="speaking"],
 .dc-talk .composer[data-live-state="muted"] {
   transition: border-color .28s ease, box-shadow .35s ease;
 }
-.dc-talk .composer[data-live-state="listening"]::before,
-.dc-talk .composer[data-live-state="thinking"]::before,
-.dc-talk .composer[data-live-state="speaking"]::before {
-  content: "";
-  position: absolute;
-  inset: -1.5px;
-  border-radius: inherit;
-  padding: 2px;
-  background: conic-gradient(
-    from var(--live-angle),
-    var(--live-c1) 0deg,
-    var(--live-c2) 95deg,
-    transparent 165deg,
-    var(--live-c3) 235deg,
-    var(--live-c1) 360deg
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
-  animation: live-ring-spin var(--live-spin-dur, 3s) linear infinite;
+/* A talk or a better prompt: one still line in the colour of the state. */
+.dc-talk .chat-appearance .composer:is([data-live-state="listening"], [data-live-state="thinking"], [data-improving="true"]):is(*, :focus-within) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.dc-talk .composer[data-live-state="listening"],
-.dc-talk .composer[data-live-state="listening"]:focus-within {
-  --live-c1: #38bdf8;
-  --live-c2: #0ea5e9;
-  --live-c3: #60a5fa;
-  --live-glow-a: rgba(56, 189, 248, .36);
-  --live-glow-b: rgba(14, 165, 233, .20);
-  --live-spin-dur: 3.2s;
-  border-color: rgba(56, 189, 248, .62);
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, .28), 0 0 26px var(--live-glow-a), 0 0 48px var(--live-glow-b);
-  animation: live-composer-breath 2.6s ease-in-out infinite;
+.dc-talk .chat-appearance .composer[data-live-state="speaking"]:is(*, :focus-within) {
+  border-color: var(--emerald);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--emerald) 12%, transparent);
 }
-.dc-talk .composer[data-live-state="thinking"],
-.dc-talk .composer[data-live-state="thinking"]:focus-within {
-  --live-c1: #c084fc;
-  --live-c2: #a855f7;
-  --live-c3: #6366f1;
-  --live-glow-a: rgba(168, 85, 247, .42);
-  --live-glow-b: rgba(99, 102, 241, .24);
-  --live-spin-dur: 1.8s;
-  border-color: rgba(168, 85, 247, .68);
-  box-shadow: 0 0 0 1px rgba(168, 85, 247, .32), 0 0 28px var(--live-glow-a), 0 0 52px var(--live-glow-b);
-  animation: live-composer-breath 1.7s ease-in-out infinite;
-}
-.dc-talk .composer[data-live-state="speaking"],
-.dc-talk .composer[data-live-state="speaking"]:focus-within {
-  --live-c1: #34d399;
-  --live-c2: #10b981;
-  --live-c3: #2dd4bf;
-  --live-glow-a: rgba(52, 211, 153, .46);
-  --live-glow-b: rgba(45, 212, 191, .26);
-  --live-spin-dur: 2.1s;
-  border-color: rgba(52, 211, 153, .72);
-  box-shadow: 0 0 0 1px rgba(52, 211, 153, .34), 0 0 30px var(--live-glow-a), 0 0 56px var(--live-glow-b);
-  animation: live-composer-speak 1.25s ease-in-out infinite;
-}
-.dc-talk .composer[data-live-state="muted"],
-.dc-talk .composer[data-live-state="muted"]:focus-within {
-  border-color: rgba(245, 158, 11, .50);
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, .16), 0 0 18px rgba(245, 158, 11, .12);
+.dc-talk .chat-appearance .composer[data-live-state="muted"]:is(*, :focus-within) {
+  border-color: color-mix(in oklab, var(--amber) 50%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--amber) 12%, transparent);
 }
 .dc-talk .live-inline-bar {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: var(--space-1) var(--space-2\.5);
-  border-radius: 11px;
+  border-radius: 12px;
   background: color-mix(in oklab, var(--elevated-2) 84%, transparent);
   border: 1px solid var(--hairline-strong);
   font-size: 12px;
   transition: background-color .24s ease, border-color .24s ease;
 }
 .dc-talk .live-inline-bar[data-state="listening"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, rgba(56, 189, 248, .14));
-  border-color: rgba(56, 189, 248, .32);
+  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--accent) 14%, transparent));
+  border-color: color-mix(in oklab, var(--accent) 32%, transparent);
 }
 .dc-talk .live-inline-bar[data-state="thinking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, rgba(168, 85, 247, .16));
-  border-color: rgba(168, 85, 247, .36);
+  background: color-mix(in oklab, var(--elevated-2) 82%, var(--accent-soft));
+  border-color: var(--accent-line);
 }
 .dc-talk .live-inline-bar[data-state="speaking"] {
-  background: color-mix(in oklab, var(--elevated-2) 82%, rgba(52, 211, 153, .16));
-  border-color: rgba(52, 211, 153, .38);
+  background: color-mix(in oklab, var(--elevated-2) 82%, color-mix(in oklab, var(--emerald) 16%, transparent));
+  border-color: color-mix(in oklab, var(--emerald) 38%, transparent);
 }
 .dc-talk .live-inline-bar[data-state="muted"] {
-  background: color-mix(in oklab, var(--elevated-2) 86%, rgba(245, 158, 11, .12));
-  border-color: rgba(245, 158, 11, .30);
+  background: color-mix(in oklab, var(--elevated-2) 86%, color-mix(in oklab, var(--amber) 12%, transparent));
+  border-color: color-mix(in oklab, var(--amber) 30%, transparent);
 }
 .dc-talk .live-inline-label {
   font-weight: 500;
@@ -554,14 +470,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: #bae6fd; }
-.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: #e9d5ff; }
-.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: #a7f3d0; }
-.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: #fde68a; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: #0369a1; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: #7e22ce; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: #047857; }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: #b45309; }
+.dc-talk .live-inline-bar[data-state="listening"] .live-inline-label { color: var(--accent); }
+.dc-talk .live-inline-bar[data-state="thinking"] .live-inline-label { color: var(--accent); }
+.dc-talk .live-inline-bar[data-state="speaking"] .live-inline-label { color: var(--emerald); }
+.dc-talk .live-inline-bar[data-state="muted"] .live-inline-label { color: var(--amber); }
 .dc-talk .live-inline-err {
   color: var(--rose);
   font-size: var(--text-caption);
@@ -573,7 +485,7 @@
 .dc-talk .live-inline-btn {
   height: 24px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 1px solid var(--hairline-strong);
   background: var(--elevated);
   color: var(--fg-muted);
@@ -585,35 +497,15 @@
   background: var(--elevated-2);
 }
 .dc-talk .live-inline-btn.is-end:hover {
-  border-color: rgba(239, 68, 68, .55);
-  color: #f87171;
+  border-color: color-mix(in oklab, var(--rose) 55%, transparent);
+  color: var(--rose);
 }
 
-/* The prompt is being improved (mockup accepted 2026-12-26): the ring of Live, calmer. */
+/* The prompt is being improved (mockup accepted 2026-12-26). */
 .dc-talk .composer textarea { transition:opacity .25s ease }
-.dc-talk .chat-appearance .composer[data-improving="true"],
-.dc-talk .chat-appearance .composer[data-improving="true"]:focus-within {
-  border-color: rgba(168, 85, 247, .6);
-  box-shadow: 0 0 0 1px rgba(168, 85, 247, .25), 0 0 22px rgba(168, 85, 247, .22);
-}
-.dc-talk .composer[data-improving="true"]::before {
-  content: "";
-  position: absolute;
-  inset: -1.5px;
-  border-radius: inherit;
-  padding: 2px;
-  background: conic-gradient(from var(--live-angle), #c084fc 0deg, #a855f7 95deg, transparent 165deg, #6366f1 235deg, #c084fc 360deg);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
-  animation: live-ring-spin 2.4s linear infinite;
-}
 .dc-talk .composer[data-improving="true"] textarea { opacity:.55 }
-.dc-talk .improving { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; color:color-mix(in oklab, #a855f7 62%, var(--fg)); font-size:12px; font-weight:500 }
-.dc-talk .improving i { flex:none; width:7px; height:7px; margin-left:4px; border-radius:50%; background:#a855f7; animation:improving-dot 1.4s ease-in-out infinite }
-@keyframes improving-dot { 50% { opacity:.35 } }
+.dc-talk .improving { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; color:var(--accent); font-size:12px; font-weight:500 }
+.dc-talk .improving i { flex:none; width:7px; height:7px; margin-left:4px; border-radius:50%; background:currentColor }
 .dc-talk .improving:not(:empty) { flex:none; max-width:60% }
 /* For these few seconds a narrow field gives the words the place of the effort and the third button, a tile that of the model. */
 @container conversations (max-width:600px) {
@@ -622,32 +514,9 @@
 @container conversations (max-width:430px) {
   .dc-talk .composer[data-improving="true"] .model-pick { display:none }
 }
-@media (prefers-reduced-motion: reduce) {
-  .dc-talk .composer[data-improving="true"]::before, .dc-talk .improving i { animation:none }
-}
 
-@keyframes live-ring-spin {
-  to { --live-angle: 360deg; }
-}
-@keyframes live-composer-breath {
-  0%, 100% {
-    box-shadow: 0 0 0 1px var(--live-glow-b), 0 0 20px var(--live-glow-b), 0 0 38px var(--live-glow-b);
-  }
-  50% {
-    box-shadow: 0 0 0 1px var(--live-glow-a), 0 0 30px var(--live-glow-a), 0 0 54px var(--live-glow-b);
-  }
-}
-@keyframes live-composer-speak {
-  0%, 100% {
-    box-shadow: 0 0 0 1px rgba(52, 211, 153, .28), 0 0 22px rgba(52, 211, 153, .26), 0 0 42px rgba(45, 212, 191, .16);
-  }
-  50% {
-    box-shadow: 0 0 0 1.5px rgba(52, 211, 153, .52), 0 0 36px rgba(52, 211, 153, .48), 0 0 64px rgba(45, 212, 191, .28);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .dc-talk .composer[data-live-state]::before,
-  .dc-talk .composer[data-live-state],
+  .dc-talk .live-bars i,
   .dc-talk .user-turn.is-sent,
   .dc-talk .msg-actions.is-agent.is-enter,
   .dc-talk .approve-bar.is-enter,
@@ -662,10 +531,6 @@
   }
 }
 
-@keyframes live-bar-idle {
-  0%, 100% { transform: scaleY(1); opacity: .78; }
-  50% { transform: scaleY(.76); opacity: 1; }
-}
 @keyframes live-bar-dance {
   0%, 100% { transform: scaleY(.55); }
   50% { transform: scaleY(1.22); }

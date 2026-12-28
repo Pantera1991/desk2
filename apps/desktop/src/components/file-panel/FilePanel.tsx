@@ -790,7 +790,7 @@ function FilePanel({
             </div>
             <button
               type="button"
-              className="fp-mem-switch"
+              className="switch"
               role="switch"
               aria-checked={memState.enabled}
               aria-label="Włącz pamięć projektu"

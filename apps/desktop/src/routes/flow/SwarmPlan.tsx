@@ -1,9 +1,10 @@
-import { agentsText, castOf, endHours, mostAtOnce, partsText, planOf, seatsOf, swarmFill as fill, type Account, type AccountUsage, type FlowDef, type FlowRun, type FlowSeat, type FlowView } from "@desk2/protocol";
+import { agentsText, castOf, endHours, mostAtOnce, partsText, planOf, seatsOf, swarmFill as fill, type Account, type AccountUsage, type AgentInfo, type FlowDef, type FlowRun, type FlowSeat, type FlowStartOptions, type FlowView } from "@desk2/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, GitMerge, Minus, Play, Plus } from "lucide-react";
 import { Fragment, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -28,23 +29,30 @@ export function usedOf(account: Account | undefined, usage: AccountUsage[]): num
   return windows.length ? Math.round(Math.max(...windows.map((w) => w.usedPercent))) : null;
 }
 
+function seatInstalled(agent: string, agents: AgentInfo[]): boolean {
+  if (!agents.length) return true;
+  if (agent === "gemini") return agents.some((a) => (a.id === "antigravity" || a.id === "gemini") && a.installed);
+  return agents.some((a) => a.id === agent && a.installed);
+}
+
 /** The accounts a swarm may use and how full each of them is now. */
 function Accounts({ def }: { def: FlowDef }) {
   const tr = useTr();
-  const { accounts } = useDesk();
+  const { accounts, agents = [] } = useDesk();
   const seats = seatsOf(def);
   const known = [...new Set(accounts.filter((a) => seats.some((s) => s.agent === a.agent)).map((a) => a.agent as string))].sort();
   const { data: usage = [] } = useQuery({ queryKey: ["accounts-usage", known], queryFn: () => api.accountsUsage(known), enabled: known.length > 0, staleTime: 60_000, retry: false });
   return (
     <dd className="wrap">
       {seats.map((s) => {
+        const installed = seatInstalled(s.agent, agents);
         const account = accountOf(s, accounts);
         const used = usedOf(account, usage);
         return (
           <span key={`${s.agent}:${s.account ?? ""}`} className="rj-konto">
             <AgentAvatar id={s.agent} size={16} />
             {s.account ?? account?.name ?? agentName(s.agent)}
-            <span className="muted">{used == null ? tr("nie wiadomo") : `${used}%`}</span>
+            <span className="muted">{!installed ? tr("niezainstalowany") : used == null ? tr("nie wiadomo") : `${used}%`}</span>
           </span>
         );
       })}
@@ -57,6 +65,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
   const tr = useTr();
   const words = useSwarmWords();
   const navigate = useNavigate();
+  const { tmuxMissing = false } = useDesk();
   const [refused, setRefused] = useState("");
   const { busy, run: perform } = useCommand(setRefused);
   const [now] = useState(() => Date.now());
@@ -66,6 +75,9 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
   const { hours, first, own: planned } = endHours(def, now);
   const [wanted, setWanted] = useState<number | null>(null);
   const [end, setEnd] = useState<string | null>(null);
+  // Pre-start opt-ins for this single swarm run only; never pre-checked and never alter global settings.
+  const [autoApprove, setAutoApprove] = useState(false);
+  const [trustFolder, setTrustFolder] = useState(false);
   const atOnce = Math.min(wanted ?? def.maxSessions, most);
   const endAt = end ?? first;
 
@@ -80,7 +92,12 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
   };
   const start = () => {
     setRefused("");
-    void perform(async () => show(await api.flowRun(view.project, view.id, view.hash, options ? { maxSessions: atOnce, endAt } : {})));
+    const startOptions: FlowStartOptions = {
+      ...(options ? { maxSessions: atOnce, endAt } : {}),
+      ...(autoApprove && view.needsAutoApprove ? { autoApprove: true } : {}),
+      ...(trustFolder && view.needsTrust ? { trustFolder: true } : {}),
+    };
+    void perform(async () => show(await api.flowRun(view.project, view.id, view.hash, startOptions)));
   };
   const arrow = (down = false) => (
     <span className={down ? "rj-potem rj-wdol" : "rj-potem"} role="img" aria-label={tr("potem")}>
@@ -97,7 +114,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
           <span className="caption muted">{parts.length ? `${agentsText(count, tr)}, ${partsText(parts.length, tr)}` : view.projectName}</span>
         </span>
         <span className={own ? "badge badge--accent" : "badge"} role="status">
-          {own && <span className="dot dot--accent live-dot" aria-hidden="true" />}
+          {own && <span className="dot dot--accent" aria-hidden="true" />}
           {run?.manager && run.hash === view.hash ? tr("Uruchomił Kierownik") : own ? tr("Pracuje") : tr("Propozycja")}
         </span>
       </header>
@@ -197,13 +214,36 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
         </dl>
         <FlowTasks def={def} />
         <FlowWarnings list={view.warnings} />
+      </div>
+      <div className="row wrap rj-start">
+        {tmuxMissing && !active && <TmuxNeeded what="swarm" />}
+        {!active && (view.needsAutoApprove || view.needsTrust) && (
+          <div className="rj-zgody">
+            {view.needsAutoApprove && (
+              <label className="rj-zgoda">
+                <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
+                <span>
+                  <span>{tr("Agenci będą pytać o zgodę na zapis plików i testy. Włącz auto-zgody tylko dla tego roju (Claude: tryb auto).")}</span>
+                  <span className="caption muted">{tr("Nie zmienia globalnego ustawienia „Auto-zgody agentów” na Starcie.")}</span>
+                </span>
+              </label>
+            )}
+            {view.needsTrust && (
+              <label className="rj-zgoda">
+                <input type="checkbox" checked={trustFolder} onChange={(e) => setTrustFolder(e.target.checked)} />
+                <span>
+                  <span>{tr("Ten folder nie jest jeszcze zaufany. Ufam projektowi i kopiom roboczym tego roju.")}</span>
+                  <span className="caption muted">{tr("Desk odpowie raz za Ciebie w tym roju i nie zmieni ustawień agentów.")}</span>
+                </span>
+              </label>
+            )}
+          </div>
+        )}
         {refused && (
           <p className="fl-error" role="alert">
             {refused}
           </p>
         )}
-      </div>
-      <div className="row wrap rj-start">
         {active ? (
           <>
             {!own && (
@@ -218,7 +258,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
           </>
         ) : (
           <>
-            <button type="button" className="btn-primary" disabled={busy} onClick={start}>
+            <button type="button" className="btn-primary" disabled={busy || tmuxMissing} onClick={start}>
               <Play size={14} aria-hidden="true" />
               {run ? tr("Uruchom jeszcze raz") : tr("Uruchom")}
             </button>

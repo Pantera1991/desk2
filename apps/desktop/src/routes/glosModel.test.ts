@@ -6,7 +6,9 @@ import {
   formatModelSize,
   GESTURES,
   GROUPS,
+  localSttStatusLine,
   matchVoiceReaction,
+  normalizeSpeechLanguage,
   skeleton,
   speechModelRows,
   SPEECH,
@@ -15,9 +17,9 @@ import {
 } from "./glosModel";
 
 describe("glosModel", () => {
-  it("offers the approved local STT and TTS models including Whisper PL and Piper PL", () => {
-    expect(SPEECH.map((model) => model.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
-    expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/MLX/);
+  it("offers the approved local STT and TTS models including TinyASR PL, TinyASR EN and Piper PL", () => {
+    expect(SPEECH.map((model) => model.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
+    expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/MLX|Whisper|Parakeet/);
   });
   it("contains only the five recognized gestures", () => {
     expect(GROUPS).toContain("Kawa i blokada");
@@ -48,38 +50,76 @@ describe("glosModel", () => {
   });
 
   it("computes total pipeline latency for each model option", () => {
-    expect(buildPipeline(0).latency).toBe(1120);
-    expect(buildPipeline(1).latency).toBe(1020);
-    expect(buildPipeline(2).latency).toBe(470);
+    expect(buildPipeline(0).latency).toBe(1060);
+    expect(buildPipeline(1).latency).toBe(960);
+    expect(buildPipeline(2).latency).toBe(410);
   });
 
   it("defaults the live conversation engine to Auto and lists Local, OpenAI, Gemini and Claude", async () => {
     const { ENGINE_CHOICES, DEFAULT_ENGINE_CHOICE, SPEECH } = await import("./glosModel");
     expect(DEFAULT_ENGINE_CHOICE).toBe("auto");
     expect(ENGINE_CHOICES.map((e) => e.id)).toEqual(["auto", "local", "openai", "gemini", "claude"]);
-    expect(SPEECH.map((s) => s.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
+    expect(SPEECH.map((s) => s.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
   });
 
   it("maps VoiceModelStatus into speech model rows and formats sizes", () => {
     expect(formatModelSize(740 * 1024 * 1024)).toBe("740 MB");
     expect(formatModelSize(Math.round(2.4 * 1024 * 1024 * 1024))).toBe("2,4 GB");
     const status: VoiceModelStatus = {
-      activeSttId: "whisper-pl",
+      activeSttId: "tinyasr",
       activeTtsId: "piper-pl",
       running: false,
+      stt: { configured: "tinyasr", active: "tinyasr", helperAvailable: true, disabled: false, failures: 0, reason: null },
+      legacyModelsBytes: 0,
       models: [
-        { id: "whisper-pl", name: "Whisper Small PL", kind: "rozpoznawanie mowy · PL", sizeBytes: 358 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
-        { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * 1024 * 1024, recommended: false, state: "ready", progress: 100, error: null },
+        { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", sizeBytes: 34 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
+        { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", sizeBytes: 34 * 1024 * 1024, recommended: false, state: "missing", progress: 0, error: null },
         { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", sizeBytes: 64 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
         { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: false, state: "downloading", progress: 42, error: null },
       ],
     };
     const rows = speechModelRows(status);
-    expect(rows.map((r) => r.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
-    expect(rows.find((r) => r.id === "whisper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
-    expect(rows.find((r) => r.id === "parakeet")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
+    expect(rows.map((r) => r.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
+    expect(rows.find((r) => r.id === "tinyasr")).toMatchObject({ done: true, busy: false, idle: false, rec: true, pct: "100%" });
+    expect(rows.find((r) => r.id === "tinyasr-en")).toMatchObject({ done: false, busy: false, idle: true, unavailable: false, rec: false, pct: "0%" });
     expect(rows.find((r) => r.id === "piper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
     expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, unavailable: false, pct: "42%" });
+
+    const withoutHelper = speechModelRows({
+      ...status,
+      stt: { configured: "tinyasr", active: null, helperAvailable: false, disabled: false, failures: 0, reason: "helper_missing" },
+    });
+    expect(withoutHelper.find((r) => r.id === "tinyasr")).toMatchObject({ unavailable: true, idle: false });
+    expect(withoutHelper.find((r) => r.id === "tinyasr-en")).toMatchObject({ unavailable: true, idle: false });
+    expect(
+      localSttStatusLine(
+        { ...status, stt: { configured: "tinyasr", language: "pl", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "offline" } },
+        (t) => t,
+      ),
+    ).toContain("Brak internetu");
+    expect(normalizeSpeechLanguage(undefined)).toBe("pl");
+    expect(normalizeSpeechLanguage("")).toBe("pl");
+    expect(normalizeSpeechLanguage("pl")).toBe("pl");
+    expect(normalizeSpeechLanguage("de")).toBe("pl");
+    expect(normalizeSpeechLanguage("en")).toBe("en");
+    expect(normalizeSpeechLanguage("EN")).toBe("en");
+    expect(
+      localSttStatusLine(
+        {
+          ...status,
+          activeSttId: null,
+          stt: { configured: "tinyasr", language: "en", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "downloading" },
+          models: status.models.map((m) => (m.id === "tinyasr-en" ? { ...m, state: "downloading", progress: 63 } : m)),
+        },
+        (t) => t,
+      ),
+    ).toContain("63%");
+    expect(
+      localSttStatusLine(
+        { ...status, activeSttId: null, stt: { configured: "tinyasr", language: "en", active: null, helperAvailable: true, disabled: false, failures: 0, reason: "model_missing" } },
+        (t) => t,
+      ),
+    ).toContain("TinyASR English");
 
     const linuxRows = speechModelRows({
       ...status,

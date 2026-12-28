@@ -297,6 +297,13 @@ describe("ChatStore", () => {
     await s.send(id, "a teraz stopkę");
     expect(sent()).toContain("[Tryb Kierownika");
     expect(sent()).not.toContain("Tylko odczyt");
+    expect(sent()).toContain("Bieżące uprawnienia tej rozmowy: ask");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.configure(id, { perm: "yolo" });
+    await s.send(id, "uruchom rój");
+    expect(sent()).toContain("Bieżące uprawnienia tej rozmowy: yolo");
+    expect(sent()).toContain("startArgs z workflow_draft (id i hash)");
   });
 
   it("tells the lead to keep one session for a topic, and to be free after it gave the work", async () => {

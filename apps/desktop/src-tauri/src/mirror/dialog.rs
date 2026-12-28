@@ -3,7 +3,7 @@
 use super::{ChatEvent, ChatPane};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Dialog {
+pub(crate) struct Dialog {
     title: String,
     body: String,
     once: bool,
@@ -63,6 +63,14 @@ impl Dialog {
             _ => return None,
         };
         Some(Self { title: title.into(), body: lines[start..].join("\n"), once })
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub fn allows_once(&self) -> bool {
+        self.once
     }
 
     pub fn key(&self, agent: &str, allow: bool) -> Option<&'static str> {

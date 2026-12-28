@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { AnswerParts, hasActivePartShimmer, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
+import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { PriceMark } from "@/components/PriceMark";
@@ -719,7 +719,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (prevTurns !== nextTurns && prevTurns.length > 0 && nextTurns.length > prevTurns.length) {
         const prevFirstId = prevTurns[0]!.id;
         const prepended = nextTurns.findIndex((turn) => turn.id === prevFirstId);
-        if (prepended > 0) {
+        // Only expand the rendered window when the top of `prevTurns` was already visible;
+        // when scrolled at the bottom with hidden turns above, keep the viewport untouched.
+        if (prepended > 0 && this.state.visibleLimit >= prevTurns.length) {
           this.setState((st) => ({ visibleLimit: st.visibleLimit + prepended }));
         }
       }
@@ -1148,7 +1150,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const avatarState = mapAvatarState({ error: t.error, waitingForApproval: ask, working: running });
     const thinking = live && (!lastBlock || lastBlock.kind === "thinking");
     const working = live && !!lastBlock && lastBlock.kind !== "thinking";
-    const allowWorkShimmer = !hasActivePartShimmer(t.blocks, view, running);
     const workStatus = thinking
       ? createElement(WorkStatusLine, {
           chatId: thread.meta.id,
@@ -1156,7 +1157,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           avatarState,
           running,
           label: thinkLabel,
-          allowShimmer: allowWorkShimmer,
         })
       : working
         ? createElement(WorkStatusLine, {
@@ -1167,7 +1167,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             label: this.tr("Pracuje"),
             elapsedMs: elapsed,
             showElapsed: true,
-            allowShimmer: allowWorkShimmer,
           })
         : null;
     const answerAsk = (allow: boolean, always: boolean) => {
@@ -1429,7 +1428,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const idx = mirrorEfforts.indexOf(level.toLowerCase());
       return idx >= 0 ? idx : 2;
     };
-    const folderFixed = !!meta.tile || chat.turns.length > 0;
+    const folderFixed = !!this.props.botName || !!meta.tile || chat.turns.length > 0;
 
     const allAccounts = this.props.accounts ?? this.props.claudeAccounts ?? [];
     const agentAccounts = effectiveProgram === "agy" ? [] : allAccounts.filter((a) => a.agent === model.agent);
@@ -1889,7 +1888,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hosts: [
         { name: this.tr("Ten Mac"), note: this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
       ],
-      folder: meta.projectName || this.tr("rozmowa"), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
+      folder: meta.projectName || (this.props.botName ? this.tr("Prywatny folder bota") : this.tr("rozmowa")), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
       showFolders: s.menu === "folders" && !folderFixed,
       folderMenu: folderFixed ? actions.openFolder : menu("folders"),
       folders: [

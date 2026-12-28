@@ -340,6 +340,19 @@ export class IrohTransport implements DeskTransport {
     };
   }
 
+  /** Streams microphone audio over the encrypted iroh link to Desk's TinyASR engine for live dictation. */
+  async openDictationAudio(opts: {
+    onEvent(e: CallAudioEvent): void;
+    onLevel?(level: number, source?: 'user' | 'agent'): void;
+  }): Promise<CallAudioHandle> {
+    return this.openCallAudio('__dictate__', {
+      speaker: false,
+      phoneEars: false,
+      onEvent: opts.onEvent,
+      onLevel: (level, source) => opts.onLevel?.(level, source),
+    });
+  }
+
   async callEnd(callId: string): Promise<void> {
     const res = await this.send({ type: 'callEnd', callId });
     if (res.type !== 'callEnded') this.unexpected(res);

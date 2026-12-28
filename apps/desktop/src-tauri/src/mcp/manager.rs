@@ -142,10 +142,15 @@ impl McpEngine {
         };
         let word = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
         let only = args.as_object().is_some_and(|all| all.keys().all(|key| key == "id" || key == "hash"));
+        if only && word("id").is_some() && args.get("hash").is_none() {
+            let next = "Pass the complete startArgs object (id and hash) from workflow_draft.";
+            log(ActionDecision::Blocked, None, false, next);
+            return Ok(json!({ "started": false, "needsHash": true, "next": next }));
+        }
         let (Some(id), Some(hash), true) = (word("id"), word("hash"), only) else {
             return refuse("workflow_start takes only id and hash from the answer of workflow_draft".into());
         };
-        let draft = match self.host.drafted_swarm(&session.slug, &session.project_path, id, hash) {
+        let draft = match self.host.drafted_swarm(session.flow_caller(), &session.project_path, id, hash) {
             Ok(draft) => draft,
             Err(e) => return refuse(e),
         };
@@ -769,7 +774,8 @@ mod tests {
             args[key] = json!(true);
             assert!(d.call("workflow_start", args).is_err(), "{key}");
         }
-        assert!(d.call("workflow_start", json!({ "id": "koszyk" })).is_err());
+        let incomplete = d.call("workflow_start", json!({ "id": "koszyk" })).unwrap();
+        assert_eq!((&incomplete["started"], &incomplete["needsHash"]), (&json!(false), &json!(true)));
         assert!(d.call("workflow_start", json!({ "id": "nie-ma", "hash": "abc" })).is_err());
         assert!(d.host.swarms.lock().unwrap().is_empty());
         // The day of the Manager is over: no more without a click.

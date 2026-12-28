@@ -59,3 +59,84 @@ it('does not insert speech into another session after changing tabs', async () =
   expect(receive).not.toHaveBeenCalled();
   expect(render('second').recording).toBe(false);
 });
+
+describe('encrypted dictation through Desk TinyASR with lossless fallback', () => {
+  it('streams live interim and final text from Desk when connected and flushes on stop', async () => {
+    let onEvent: any;
+    const handle = { setSpeaker: vi.fn(), setMuted: vi.fn(), bargeIn: vi.fn(), stop: vi.fn(async () => {}) };
+    const transport = {
+      openDictationAudio: vi.fn(async (opts: any) => {
+        onEvent = opts.onEvent;
+        return handle;
+      }),
+    };
+    env.voice = { requestPermissions: vi.fn(async () => true), listen: vi.fn(), stopListening: vi.fn() };
+    const receive = vi.fn();
+    const render = () => rt.render(() => useDictation(true, receive, 's1', { transport, online: true }));
+
+    await render().toggle();
+    expect(transport.openDictationAudio).toHaveBeenCalledOnce();
+    expect(env.voice.requestPermissions).toHaveBeenCalledWith(false);
+    expect(env.voice.listen).not.toHaveBeenCalled();
+    expect(render().source).toBe('desk');
+
+    onEvent({ kind: 'interim', text: 'zrób commit' });
+    expect(render().interim).toBe('zrób commit');
+    onEvent({ kind: 'final', text: 'zrób commit na branchu' });
+    expect(receive).toHaveBeenCalledWith('zrób commit na branchu');
+    expect(render().interim).toBe('');
+
+    // Partial in flight when tapping Stop: bargeIn asks Desk to flush, and empty ack commits interim instead of losing it.
+    onEvent({ kind: 'interim', text: 'i wypchnij' });
+    await render().toggle();
+    expect(handle.bargeIn).toHaveBeenCalledOnce();
+    onEvent({ kind: 'final', text: '' });
+    expect(receive).toHaveBeenCalledWith('i wypchnij');
+    expect(handle.stop).toHaveBeenCalledOnce();
+    expect(render().recording).toBe(false);
+  });
+
+  it('keeps already-recognized text if the connection drops mid-dictation', async () => {
+    let onEvent: any;
+    const handle = { setSpeaker: vi.fn(), setMuted: vi.fn(), bargeIn: vi.fn(), stop: vi.fn(async () => {}) };
+    const transport = {
+      openDictationAudio: vi.fn(async (opts: any) => {
+        onEvent = opts.onEvent;
+        return handle;
+      }),
+    };
+    env.voice = { requestPermissions: vi.fn(async () => true), listen: vi.fn(), stopListening: vi.fn() };
+    const receive = vi.fn();
+    const render = () => rt.render(() => useDictation(true, receive, 's1', { transport, online: true }));
+
+    await render().toggle();
+    onEvent({ kind: 'interim', text: 'ważne zdanie przed zerwaniem' });
+    onEvent({ kind: 'fallback', reason: 'stream_closed' });
+
+    expect(receive).toHaveBeenCalledExactlyOnceWith('ważne zdanie przed zerwaniem');
+    expect(render().recording).toBe(false);
+    expect(render().error).toBe('');
+  });
+
+  it('falls back seamlessly to system recognition when offline, on older Desk, or without model', async () => {
+    for (const scenario of [
+      { online: false, open: vi.fn() },
+      { online: true, open: vi.fn(async () => { throw new Error('no_call:no such call'); }) },
+      { online: true, open: vi.fn(async () => { throw new Error('unavailable:tinyasr is not ready'); }) },
+    ]) {
+      rt.unmount();
+      rt = createRuntime();
+      let handlers: any;
+      env.voice = { requestPermissions: vi.fn(async () => true), listen: vi.fn((h) => { handlers = h; }), stopListening: vi.fn() };
+      const receive = vi.fn();
+      const render = () => rt.render(() => useDictation(true, receive, 's1', { transport: { openDictationAudio: scenario.open }, online: scenario.online }));
+
+      await render().toggle();
+      expect(render().source).toBe('phone');
+      expect(render().error).toBe('');
+      handlers.onFinal('tekst systemowy');
+      handlers.onEnd();
+      expect(receive).toHaveBeenCalledExactlyOnceWith('tekst systemowy');
+    }
+  });
+});

@@ -10,7 +10,7 @@ import type { Thread } from "@/lib/chatStore";
 import { MessageQueue, type QueuedMessage } from "@/lib/messageQueue";
 import { registerVisibleChat } from "@/lib/visibleChats";
 import { setPrefs } from "@/state/prefs";
-import { AnswerParts, hasActivePartShimmer, WorkStatusLine } from "./AnswerParts";
+import { AnswerParts, WorkStatusLine } from "./AnswerParts";
 import { Component as ChatLogic, type ChatPaneProps } from "./chat.logic";
 import chatTpl from "./chat.tpl.html?raw";
 import { Counts } from "./DiffLines";
@@ -152,7 +152,7 @@ describe("stable step keys when grouping", () => {
   });
 });
 
-describe("old conversations, reduced motion, hidden tiles, and single active shimmer", () => {
+describe("old conversations, reduced motion, and hidden tiles", () => {
   const draw = (blocks: Block[], more: Partial<ComponentProps<typeof AnswerParts>> = {}) =>
     act(async () =>
       root.render(
@@ -176,27 +176,6 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     ]);
     expect(host.querySelectorAll(".cx-part-enter")).toHaveLength(0);
     expect(host.querySelectorAll(".rm-fresh")).toHaveLength(0);
-    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(0);
-  });
-
-  it("keeps at most one active shimmer in a live turn and extinguishes it when finished", async () => {
-    const cid = `chat-shimmer-${++chatCounter}`;
-    const blocks: Block[] = [
-      { kind: "thinking", text: "Sprawdzam", from: 1000 },
-      { kind: "tool", id: "r1", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" },
-      { kind: "tool", id: "c1", name: "Bash", input: '{"command":"pnpm test"}', status: "running" },
-    ];
-    await draw(blocks, { chatId: cid, view: "thinking", running: true });
-    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(1);
-
-    // When the turn completes, all shimmers turn off.
-    const doneBlocks: Block[] = [
-      { kind: "thinking", text: "Sprawdzam", from: 1000, to: 3000 },
-      { kind: "tool", id: "r1", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "ok" },
-      { kind: "tool", id: "c1", name: "Bash", input: '{"command":"pnpm test"}', status: "ok", ms: 1200 },
-    ];
-    await draw(doneBlocks, { chatId: cid, view: "thinking", running: false });
-    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(0);
   });
 
   it("disables all motion under prefers-reduced-motion and in hidden tiles", async () => {
@@ -216,7 +195,6 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     );
     expect(host.querySelectorAll(".cx-part-enter")).toHaveLength(0);
     expect(host.querySelectorAll(".rm-fresh")).toHaveLength(0);
-    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(0);
 
     // Hidden tile check: when another chat is registered visible, this offscreen chat suppresses motion.
     reducedMotion = false;
@@ -230,8 +208,7 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
         chatId: "hidden-tile-chat",
         running: true,
       });
-      expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(0);
-    } finally {
+      } finally {
       await act(async () => {
         stopVisible();
       });
@@ -330,7 +307,7 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     expect(host.querySelector("button.cx-head")?.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("animates only locally sent messages, handles first-frame approval with focus recovery, and keeps one shimmer across AnswerParts + WorkStatusLine", async () => {
+  it("animates only locally sent messages, handles first-frame approval with focus recovery, and shows one moving mark for a working agent", async () => {
     const makeThread = (turns: Thread["chat"]["turns"], extra: Partial<Thread["chat"]> = {}): Thread => ({
       meta: {
         id: "t-partb",
@@ -446,18 +423,17 @@ describe("old conversations, reduced motion, hidden tiles, and single active shi
     expect(host.querySelector(".approve-bar")).toBeNull();
     expect(host.querySelector(".approve-done")).not.toBeNull();
 
-    // 5. At most one active shimmer across AnswerParts + WorkStatusLine.
+    // 5. One mark moves, however many steps are running.
     const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];
-    expect(hasActivePartShimmer(runningToolBlocks, "normal", true)).toBe(true);
     await act(async () =>
       root.render(
         <div>
-          <AnswerParts chatId="c-shimmer" turnId="t1" blocks={runningToolBlocks} view="normal" root="/p" running />
-          <WorkStatusLine chatId="c-shimmer" agent="claude" avatarState="thinking" running label="Pracuje" elapsedMs={5000} showElapsed allowShimmer={!hasActivePartShimmer(runningToolBlocks, "normal", true)} />
+          <AnswerParts chatId="c-mark" turnId="t1" blocks={runningToolBlocks} view="normal" root="/p" running />
+          <WorkStatusLine chatId="c-mark" agent="claude" avatarState="thinking" running label="Pracuje" elapsedMs={5000} showElapsed />
         </div>,
       ),
     );
-    expect(host.querySelectorAll('[data-shimmer="active"]')).toHaveLength(1);
+    expect(host.querySelectorAll(".typing")).toHaveLength(1);
   });
 
   it("answers QuestionBar on the first frame without waiting and restores focus on reject, and animates only newly added QueueBar items", async () => {

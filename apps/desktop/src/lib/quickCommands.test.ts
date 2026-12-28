@@ -50,6 +50,14 @@ describe("quick commands", () => {
 
   it("opens, clicks and types with the names as they were said", () => {
     expect(parseQuick("Otwórz Safari.")).toEqual(does({ kind: "open", app: "Safari" }));
+    expect(parseQuick("Otwórz Właściwości.")).toEqual(does({ kind: "open", app: "Właściwości" }));
+    expect(parseQuick("Wejdź w Powiadomienia.")).toEqual(does({ kind: "open", app: "Powiadomienia" }));
+    expect(parseQuick("wejdź do ustawień")).toEqual(does({ kind: "open", app: "ustawień" }));
+    for (const said of ["Halo, wejdź w Notatnik.", "hej desk, otwórz mi Notatnik", "Dobra, przejdź do Notatnik", "Weź notatnik.", "Wiecie, notatnik."]) {
+      const command = parseQuick(said);
+      expect(command?.kind === "do" && command.intent.kind === "open" && command.intent.app.toLowerCase(), said).toBe("notatnik");
+    }
+    expect(parseQuick("halo")).toBeNull();
     expect(parseQuick("uruchom aplikację Żółwik")).toEqual(does({ kind: "open", app: "Żółwik" }));
     expect(parseQuick("kliknij „Zapisz”")).toEqual(does({ kind: "click", name: "Zapisz" }));
     expect(parseQuick("naciśnij przycisk Zaloguj się")).toEqual(does({ kind: "click", name: "Zaloguj się" }));
@@ -91,6 +99,7 @@ describe("quick commands", () => {
   it("takes an ordinary sentence for what it is", () => {
     for (const said of [
       "włącz tryb ciemny", "włącz muzykę", "otwórz i sprawdź co tam jest", "otwórz mi proszę tamten dokument z wczoraj",
+      "wejdź w i sprawdź co tam jest", "wejdź w ten długi dokument z wczoraj wieczorem",
       "napisz do Anny, że się spóźnię", "jaka jest teraz głośność", "pięć osób przyjdzie jutro", "przewiń mi to wszystko na potem",
       "czy możesz kliknąć zapisz", "po lewej stronie jest menu i po prawej też", "",
     ]) {

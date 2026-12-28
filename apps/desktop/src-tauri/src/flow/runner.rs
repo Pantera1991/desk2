@@ -39,6 +39,10 @@ pub struct StartOptions {
     pub max_sessions: Option<u8>,
     /// The latest hour it ends at, instead of the one in the workflow.
     pub end_at: Option<String>,
+    /// Enable auto-approval (Claude: `auto` mode) for this single run only.
+    pub auto_approve: bool,
+    /// Confirm folder trust for this single run and its working copies.
+    pub trust_folder: bool,
 }
 
 impl StartOptions {
@@ -78,6 +82,14 @@ pub struct AccountName {
     pub is_default: bool,
 }
 
+/// Whether a workflow agent (`claude`, `codex`, `gemini`) is installed and signed in on this Desk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvailableAgent {
+    pub agent: String,
+    pub installed: bool,
+    pub signed_in: bool,
+}
+
 #[derive(Clone)]
 pub struct SessionIdentity {
     pub seat: Seat,
@@ -87,6 +99,13 @@ pub struct SessionIdentity {
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
     fn accounts(&self) -> Vec<AccountName>;
+    /// Which workflow agents are installed and signed in on this Desk.
+    fn available_agents(&self) -> Vec<AvailableAgent> {
+        super::def::AGENTS
+            .iter()
+            .map(|a| AvailableAgent { agent: (*a).into(), installed: true, signed_in: true })
+            .collect()
+    }
     /// What is known about the limits of the accounts of this run, by `Seat::key`.
     fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
@@ -132,6 +151,8 @@ pub trait Host: Send + Sync + 'static {
     fn battery(&self) -> Option<u8>;
     /// Will this agent stop to ask for permission before it runs a command?
     fn asks(&self, agent: &str) -> bool;
+    /// Whether at least one swarm agent has not yet trusted `project`.
+    fn needs_trust(&self, _project: &Path, _def: &Definition) -> bool { false }
     fn startup_warning(&self, _project: &Path, _def: &Definition) -> Option<String> { None }
     /// Which start of the computer this is; empty when that is not known.
     fn boot(&self) -> String;
@@ -327,16 +348,33 @@ impl Flows {
         if def.hash() == hash {
             return Ok(def);
         }
-        Err(tr!(
-            "Workflow zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
-            "The workflow has changed since the card was shown. Check the new version and click again."
-        )
+        Err(if def.is_swarm() {
+            tr!(
+                "Rój zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
+                "The swarm has changed since the card was shown. Check the new version and click again."
+            )
+        } else {
+            tr!(
+                "Workflow zmienił się od czasu pokazania karty. Sprawdź nową wersję i kliknij jeszcze raz.",
+                "The workflow has changed since the card was shown. Check the new version and click again."
+            )
+        }
         .into())
     }
 
     /// Only the owner's click leads here, now or on an hour they confirmed. A Manager comes in by `start_by`.
     pub fn start(&self, project: &Path, id: &str, hash: &str) -> Result<String, String> {
         self.start_with(project, id, hash, StartOptions::default())
+    }
+
+    /// Whether `slug` is an open session belonging to a running swarm.
+    pub fn is_swarm_session(&self, slug: &str) -> bool {
+        lock(&self.slots).iter().any(|s| {
+            s.run.active()
+                && s.run.def.is_swarm()
+                && (s.run.roles.values().any(|r| r.slug.as_deref() == Some(slug))
+                    || s.run.sessions.contains_key(slug))
+        })
     }
 
     /// The same with what the owner has changed on the card.
@@ -368,6 +406,7 @@ impl Flows {
 
     /// `manager`: the tile of the Manager that starts it by itself. Everything else is the same as for a click.
     pub fn start_by(&self, project: &Path, id: &str, hash: &str, options: StartOptions, manager: Option<&str>) -> Result<String, String> {
+        let (auto_approve, trust_folder) = (options.auto_approve, options.trust_folder);
         let def = options.set(self.shown(project, id, hash)?)?;
         self.host.can_run(&def)?;
         let (now, git) = (self.host.now_ms(), has_commits(project));
@@ -382,7 +421,12 @@ impl Flows {
         let run_id = {
             let mut slots = lock(&self.slots);
             if slots.iter().any(|s| s.run.active() && s.run.flow_id == def.id && s.run.project == folder) {
-                return Err(tr!("Ten workflow już działa.", "This workflow is already running.").into());
+                return Err(if def.is_swarm() {
+                    tr!("Ten rój już działa.", "This swarm is already running.")
+                } else {
+                    tr!("Ten workflow już działa.", "This workflow is already running.")
+                }
+                .into());
             }
             // Asked again under the lock: two starts at once must not both pass.
             if let Some(why) = manager.and_then(|_| led_by_manager(&slots, project)) {
@@ -401,6 +445,9 @@ impl Flows {
             let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
             run.boot = self.host.boot();
             run.manager = manager.map(Into::into);
+            // Only the checked Manager path supplies a lead. Its approval is scoped to this run.
+            run.auto_approve = auto_approve || manager.is_some();
+            run.trust_folder = trust_folder;
             slots.push(Slot { run, saved: String::new() });
             let runs: Vec<Run> = slots.iter().map(|s| s.run.clone()).collect();
             for old in too_old(&runs) {
@@ -894,10 +941,22 @@ impl Flows {
             Effect::Approach => Event::Approached(copies::approach(run)),
             Effect::Forward { before, tip } => Event::Forwarded(copies::move_main(Path::new(&run.project), &before, &tip, true)),
             Effect::Back { before, tip } => Event::Reverted(copies::move_main(Path::new(&run.project), &tip, &before, false)),
-            Effect::Open { role } => match self.host.open(run, &run.to_open(&role)?) {
-                Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
-                Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
-                Err(error) => Event::OpenFailed { role, error },
+            Effect::Open { role } => match run.to_open(&role) {
+                Some(spec) => match self.host.open(run, &spec) {
+                    Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
+                    Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
+                    Err(error) => {
+                        let available = self.host.available_agents();
+                        let missing = !available.is_empty() && !available.iter().any(|a| a.agent == spec.agent && a.installed);
+                        let alternatives = if missing {
+                            available.into_iter().filter(|a| a.installed).map(|a| a.agent).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        Event::OpenFailed { role, error, alternatives }
+                    }
+                },
+                None => return None,
             },
             Effect::Send { role, slug, text } => match self.host.send(&slug, &text) {
                 Ok(()) => Event::Sent { role },
@@ -1007,7 +1066,14 @@ impl Flows {
         let runs = self.runs();
         for v in &mut all {
             v.warnings.extend(battery.clone());
-            v.warnings.extend(v.def.as_ref().and_then(|d| self.will_ask(d)));
+            if let Some(d) = &v.def {
+                if d.is_swarm() {
+                    v.needs_auto_approve = self.will_ask(d).is_some();
+                    v.needs_trust = self.host.needs_trust(Path::new(&v.project), d);
+                } else {
+                    v.warnings.extend(self.will_ask(d));
+                }
+            }
             v.plan = plans.iter().find(|p| p.of(Path::new(&v.project), &v.id)).map(|p| p.view(&v.hash));
             v.warnings.extend(v.def.as_ref().and_then(|d| self.host.startup_warning(Path::new(&v.project), d)));
             v.run = runs.iter().rev().find(|r| r.flow_id == v.id && r.project == v.project).map(|r| r.id.clone());
@@ -1095,6 +1161,7 @@ pub(super) mod fake {
         pub changes: Mutex<u32>,
         pub answers: Mutex<BTreeMap<String, String>>,
         pub accounts: Mutex<Vec<AccountName>>,
+        pub available_agents: Mutex<Option<Vec<AvailableAgent>>>,
         pub limits: Mutex<BTreeMap<String, Limit>>,
         /// Desk goes down in the middle of pasting.
         pub dies: Mutex<bool>,
@@ -1230,6 +1297,14 @@ pub(super) mod fake {
         }
         fn accounts(&self) -> Vec<AccountName> {
             self.accounts.lock().unwrap().clone()
+        }
+        fn available_agents(&self) -> Vec<AvailableAgent> {
+            self.available_agents.lock().unwrap().clone().unwrap_or_else(|| {
+                crate::flow::def::AGENTS
+                    .iter()
+                    .map(|a| AvailableAgent { agent: (*a).into(), installed: true, signed_in: true })
+                    .collect()
+            })
         }
         fn limits(&self, _: &Run) -> BTreeMap<String, Limit> {
             self.log("limits");
@@ -1706,6 +1781,7 @@ mod tests {
         let start = |id: &str, hash: &str| d.flows.start_by(&d.project, id, hash, StartOptions::default(), Some("sklep-1"));
         let run = start("pierwszy", &first).unwrap();
         assert_eq!(d.run(&run).manager.as_deref(), Some("sklep-1"));
+        assert!(d.run(&run).auto_approve);
         assert!(d.flows.own_draft("claude-1", &d.project, "drugi", &second).unwrap().2.unwrap().contains("działa już rój „Pierwszy”"));
         assert!(start("drugi", &second).unwrap_err().contains("działa już rój „Pierwszy”"));
         // Paused is not ended.
@@ -1713,6 +1789,7 @@ mod tests {
         assert!(start("drugi", &second).is_err());
         let own = d.flows.start(&d.project, "drugi", &second).unwrap();
         assert_eq!(d.run(&own).manager, None);
+        assert!(!d.run(&own).auto_approve);
         d.flows.event(&run, Event::Stop).unwrap();
         d.flows.event(&own, Event::Stop).unwrap();
         start("pierwszy", &first).unwrap();

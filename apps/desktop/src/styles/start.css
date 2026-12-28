@@ -14,7 +14,7 @@
 .st-top .st-acts { flex-wrap: nowrap; }
 .st-big { display: inline-flex; flex: none; }
 .st-big .nz-face { width: 40px; height: 40px; }
-.desk-landing h1 { font-family: var(--font-display); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
+.desk-landing h1 { font-family: var(--font-display); font-size: 24px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .desk-landing h2 { font-size: 16px; line-height: 24px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .desk-landing h3, .st-name { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--fg); }
 .st-dim { color: var(--fg-muted); }
@@ -24,22 +24,14 @@
 .st-grow { flex: 1; min-width: 0; }
 
 /* Buttons: full (the one that matters most), quiet, text */
-.desk-landing .st-b { min-height: 32px; padding: 4px 12px; border-radius: 8px; font-size: 14px; line-height: 20px; font-weight: 500; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; background: var(--s3); color: var(--fg); transition: background .12s ease; }
-.desk-landing .st-b:hover { background: color-mix(in srgb, var(--fg) 20%, var(--elevated-2)); }
-.desk-landing .st-b:disabled { opacity: .55; cursor: default; }
-.desk-landing .st-b.is-text { background: transparent; color: var(--fg-muted); padding: 4px 8px; }
-.desk-landing .st-b.is-text:hover { background: var(--s3); color: var(--fg); }
+.desk-landing .st-b { min-height: 32px; padding: 4px 12px; font-size: 14px; line-height: 20px; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.desk-landing .st-b.is-text { padding: 4px 8px; }
 .desk-landing .st-b.is-big { min-height: 40px; padding: 4px 16px; }
-.desk-landing .st-b.is-main { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; padding: 4px 24px; }
-.desk-landing .st-b.is-main:hover:not(:disabled) { opacity: .92; }
-.desk-landing .st-top .st-b { background: var(--s1); color: var(--fg-muted); white-space: nowrap; }
-.desk-landing .st-top .st-b:hover { background: var(--s2); color: var(--fg); }
-
-.desk-landing .st-top .st-b.is-end { background: var(--s2); color: var(--fg); }
-.desk-landing .st-top .st-b.is-end:hover { background: var(--s3); }
+.desk-landing .st-b.is-main { padding: 4px 24px; }
+.desk-landing .st-top .st-b { white-space: nowrap; }
 
 /* "Done for today": the window over Start, and the field of the silence */
-.kd-moon { width: 40px; height: 40px; flex: none; border-radius: 20px; display: inline-flex; align-items: center; justify-content: center; background: var(--s3); }
+.kd-moon { width: 40px; height: 40px; flex: none; border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; background: var(--s3); }
 .scrim:has(> .kd-window) { align-items: center; padding: 16px; }
 .dialog.kd-window {
   --s0: var(--elevated); --s1: color-mix(in srgb, var(--fg) 4%, var(--elevated)); --s2: color-mix(in srgb, var(--fg) 6%, var(--elevated-2)); --s3: color-mix(in srgb, var(--fg) 14%, var(--elevated-2));
@@ -76,12 +68,9 @@
 .kd-ask .st-cmd { max-height: 184px; margin: 0; overflow: auto; color: var(--fg); }
 .kd-ask .st-cmd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kd-ask .kd-failed { padding-top: 8px; color: var(--rose); }
-.desk-landing .kd-pick { min-height: 32px; max-width: 100%; padding: 4px 12px; border-radius: 8px; background: var(--s3); color: var(--fg); font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; overflow-wrap: anywhere; transition: background .12s ease; }
-.desk-landing .kd-pick:hover { background: color-mix(in srgb, var(--fg) 20%, var(--elevated-2)); }
+.desk-landing .kd-pick { min-height: 32px; max-width: 100%; padding: 4px 12px; font-size: 14px; line-height: 20px; text-align: left; overflow-wrap: anywhere; }
 .kd-pick em { margin-left: 4px; font-style: normal; font-size: 12px; line-height: 16px; font-weight: 500; color: color-mix(in srgb, var(--fg) 78%, transparent); }
-.desk-landing .kd-pick[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }
 .kd-pick[aria-pressed="true"] em { color: inherit; }
-.desk-landing .kd-pick:disabled { opacity: .55; }
 .desk-landing .kd-none { padding-top: 16px; color: var(--fg-muted); }
 .kd-info { display: grid; gap: 8px; }
 .kd-line { display: flex; gap: 12px; color: var(--fg-muted); }
@@ -195,7 +184,7 @@
 /* The side: one field, its sections are apart by space */
 .st-side { background: var(--s1); border-radius: 16px; padding: 24px; gap: 32px; min-width: 0; }
 .st-lim { gap: 8px; padding-top: 12px; }
-.st-num { font-family: var(--font-display); font-size: 28px; line-height: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.st-num { font-family: var(--font-display); font-size: 24px; line-height: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .st-left { display: flex; align-items: baseline; gap: 8px; }
 .st-meter { height: 8px; border-radius: 4px; background: var(--s3); overflow: hidden; display: block; }
 .st-meter i { display: block; height: 100%; border-radius: 4px; background: var(--c); }
@@ -214,9 +203,6 @@
 .st-functions { grid-column: 1 / -1; grid-template-columns: 360px minmax(0, 1fr); align-items: start; }
 .st-choice { padding-top: 12px; display: grid; gap: 4px; }
 .st-choice .st-acts { gap: 4px; margin-left: -12px; }
-.desk-landing .st-choice .st-b { background: transparent; color: var(--fg-muted); }
-.desk-landing .st-choice .st-b:hover { color: var(--fg); background: var(--s2); }
-.desk-landing .st-choice .st-b[aria-pressed="true"] { background: var(--s3); color: var(--fg); font-weight: 600; }
 
 @container (max-width: 959px) {
   .st-page { grid-template-columns: minmax(0, 1fr); padding: 24px; }

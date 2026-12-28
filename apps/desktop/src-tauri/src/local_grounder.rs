@@ -612,8 +612,10 @@ impl LocalGrounder {
         let live_ctx = app
             .map(|a| build_live_desk_context(a, user_text))
             .unwrap_or_default();
+        let now = crate::spoken_now::line();
         let system_prompt = format!(
             "Jesteś Desk — osobistym polskim asystentem głosowym na komputerze Mac użytkownika.\n\
+{now}\n\
 Zasady:\n\
 1. Mów wyłącznie naturalnie po polsku. Nie używaj angielskich słów ani zwrotów.\n\
 2. Odpowiadaj zwięźle (1–2 krótkie zdania), bezpośrednio na ostatnią wiadomość użytkownika.\n\

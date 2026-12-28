@@ -31,11 +31,11 @@
       </sc-if>
     </div>
   </sc-if>
-  <div class="tree grow stagger">
+  <div class="tree grow">
     <sc-if value="{{byContent}}" hint-placeholder-val="{{false}}">
       <div class="between" style="padding:6px 8px"><span class="overline">W treści</span><span class="mono muted">{{searchStatus}}</span></div>
       <sc-for list="{{hits}}" as="hit" hint-placeholder-count="3">
-        <button class="hit lift" title="{{hit.tooltip}}" onClick="{{hit.open}}" onDoubleClick="{{hit.edit}}">
+        <button class="hit" title="{{hit.tooltip}}" onClick="{{hit.open}}" onDoubleClick="{{hit.edit}}">
           <span class="mono t-accent">{{hit.location}}</span>
           <span class="mono muted">{{hit.snippet}}</span>
         </button>
@@ -63,8 +63,8 @@
     <sc-if value="{{loadingFiles}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px">Wczytuję pliki projektu…</div></sc-if>
     <sc-if value="{{emptySearch}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px">{{emptyHint}}</div></sc-if>
   </div>
-  <button class="launcher between surface lift" onClick="{{openWeb}}" aria-pressed="{{web}}" aria-label="Otwórz localhost:5173">
-    <span class="row"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> <span class="mono">localhost:5173</span></span><sc-if value="{{webPortLive}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald live-dot"></span></sc-if>
+  <button class="launcher between surface" onClick="{{openWeb}}" aria-pressed="{{web}}" aria-label="Otwórz localhost:5173">
+    <span class="row"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> <span class="mono">localhost:5173</span></span><sc-if value="{{webPortLive}}" hint-placeholder-val="{{false}}"><span class="dot dot--emerald"></span></sc-if>
   </button>
 </aside>
 <sc-if value="{{folderMenu}}" hint-placeholder-val="{{false}}">
@@ -157,7 +157,7 @@
       <div class="scroll grow" aria-label="Podgląd Markdown">
         <article class="doc">
           <sc-for list="{{blocks}}" as="b" hint-placeholder-count="6">
-            <sc-if value="{{b.hero}}" hint-placeholder-val="{{true}}"><h1 class="hero-title pop-in">{{b.text}}</h1></sc-if>
+            <sc-if value="{{b.hero}}" hint-placeholder-val="{{true}}"><h1 class="hero-title">{{b.text}}</h1></sc-if>
             <sc-if value="{{b.heading}}" hint-placeholder-val="{{true}}">
               <div class="between" style="margin:20px 0 8px">
                 <h2 style="margin:0">{{b.text}}</h2>
@@ -186,7 +186,7 @@
             </sc-if>
             <sc-if value="{{b.diagram}}" hint-placeholder-val="{{false}}">
               <figure class="flow dot-grid" style="margin-inline:0" aria-label="Przepływ danych">
-                <div class="flow-row stagger">
+                <div class="flow-row">
                   <div class="surface point"><span class="row muted" style="height:25px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h8l-1 8 11-13h-9z"/></svg></span><strong>{{b.from}}</strong></div>
                   <svg class="link-line" viewBox="0 0 80 18" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="edge edge-flow" d="M1 9h76"/><path d="m71 4 7 5-7 5"/></svg>
                   <div class="point cyan-glow live-border"><span class="row t-accent" style="height:25px"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></span><strong>{{b.queue}}</strong></div>
@@ -196,7 +196,7 @@
               </figure>
             </sc-if>
             <sc-if value="{{b.codeBlock}}" hint-placeholder-val="{{false}}">
-              <pre class="code" style="border-radius:10px; padding:12px 16px; margin:12px 0">{{b.codeText}}</pre>
+              <pre class="code" style="border-radius:8px; padding:12px 16px; margin:12px 0">{{b.codeText}}</pre>
             </sc-if>
           </sc-for>
         </article>
@@ -211,7 +211,7 @@
         <div class="table-box">
           <table class="data">
             <thead><tr><sc-for list="{{csvHeaders}}" as="h" hint-placeholder-count="4"><th>{{h.text}}</th></sc-for></tr></thead>
-            <tbody class="stagger">
+            <tbody>
               <sc-for list="{{csvRows}}" as="row" hint-placeholder-count="5">
                 <tr>
                   <sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4">
@@ -230,7 +230,7 @@
     <sc-if value="{{nativeFile}}" hint-placeholder-val="{{false}}">
       <div class="native-slot dot-grid grow">
         <sc-if value="{{showNativePlaceholder}}" hint-placeholder-val="{{true}}">
-          <div class="pdf-sheet pop-in">
+          <div class="pdf-sheet">
             <span class="t-accent"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{activeIcon}}"/></svg></span>
             <strong class="mono">{{path}}</strong>
             <p class="muted">{{nativeFallbackHint}}</p>
@@ -273,7 +273,7 @@
         <section class="site scroll grow {{designClass}}" aria-label="Witryna lokalna" onClickCapture="{{inspectClick}}" onKeyDown="{{inspectKey}}">
           <div class="between">
             <div class="row brand" data-inspect="brand" tabIndex="{{inspectTab}}" data-picked="{{picked.brand}}">
-              <span class="row" style="background:var(--accent); color:var(--stage); border-radius:10px; padding:8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg></span>
+              <span class="row" style="background:var(--accent); color:var(--stage); border-radius:8px; padding:8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg></span>
               <strong class="subheading">{{projectName}}</strong>
             </div>
             <button class="sbtn page-link" data-inspect="link" data-picked="{{picked.link}}" onClick="{{otherPage}}">{{otherPageName}} <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
@@ -299,7 +299,7 @@
           <div class="between mono muted" style="padding-top:12px; border-top:1px solid var(--hairline)"><span>{{projectName}}</span><span>localhost:5173</span></div>
         </section>
         <sc-if value="{{inspecting}}" hint-placeholder-val="{{false}}">
-          <aside class="inspector stack glass pop-in" aria-label="Skopiowany element">
+          <aside class="inspector stack glass" aria-label="Skopiowany element">
             <div class="between"><strong class="row t-emerald"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg> Skopiowano:</strong><button class="icon-btn" onClick="{{closeCard}}" aria-label="Zamknij kartę elementu"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
             <code>{{element.tag}}</code>
             <div class="stack" style="gap:4px"><span class="overline">Style</span><span class="mono muted">{{element.styles}}</span></div>

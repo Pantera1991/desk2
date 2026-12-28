@@ -1102,9 +1102,17 @@ pub trait Bridge: Send + Sync {
     fn call_audio_greeting(&self, _call_id: &str) -> Option<String> {
         None
     }
-    /// Runs local offline STT (Parakeet / Whisper) on 16 kHz mono `f32` PCM from a live phone audio stream.
+    /// Runs local offline STT (TinyASR) on 16 kHz mono `f32` PCM from a live phone audio stream.
     fn call_audio_transcribe(&self, _samples: Vec<f32>) -> Result<String, String> {
         Err("local speech recognition is not available".into())
+    }
+    /// True when local TinyASR is installed and ready to serve encrypted phone dictation streams.
+    fn dictation_audio_ready(&self) -> bool {
+        false
+    }
+    /// Fast live partial recognition for phone dictation streams.
+    fn dictation_audio_partial(&self, samples: Vec<f32>) -> Result<String, String> {
+        self.call_audio_transcribe(samples)
     }
     /// Synthesizes `text` into 16 kHz mono `f32` PCM slices via desktop Reverb-TTS for `call_id`.
     fn call_audio_synthesize(
@@ -1616,6 +1624,60 @@ impl Core {
 
     pub(crate) fn audio_stream_id(&self, call_id: &str) -> Option<u64> {
         self.audio_streams.lock().unwrap().get(call_id).copied()
+    }
+
+    /// True while a remote dictation stream for `peer` stays paired, unlocked, and active.
+    pub(crate) fn dictation_stream_allowed(
+        &self,
+        peer: &str,
+        stream_key: &str,
+        epoch: u64,
+        stream_id: u64,
+    ) -> bool {
+        !self.stopped.load(Ordering::SeqCst)
+            && !self.bridge.locked()
+            && self.generation(peer) == epoch
+            && self.audio_streams.lock().unwrap().get(stream_key).copied() == Some(stream_id)
+    }
+
+    /// Authorizes upgrading a bidirectional iroh stream to encrypted phone-to-Desk TinyASR dictation.
+    pub(crate) fn authorize_dictation_audio(
+        &self,
+        peer: &str,
+        codec: &str,
+        sample_rate: u32,
+        now: u64,
+    ) -> Result<(u64, String, u64), Response> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(error("stopped", "remote access is switched off"));
+        }
+        let epoch = self.generation(peer);
+        let rights = {
+            let mut store = self.store.lock().unwrap();
+            if !store.touch(peer, now) {
+                return Err(error("unauthorized", "device is not paired"));
+            }
+            store.rights(peer)
+        };
+        if !rights.sessions {
+            return Err(error("forbidden", "terminal access is disabled for this device"));
+        }
+        if self.bridge.locked() {
+            return Err(locked_error());
+        }
+        if codec != crate::remote_audio::CODEC_ADPCM || sample_rate != crate::remote_audio::SAMPLE_RATE {
+            return Err(error("bad_request", "unsupported audio codec or sample rate"));
+        }
+        if !self.bridge.dictation_audio_ready() {
+            return Err(error("unavailable", "tinyasr is not ready on this computer"));
+        }
+        let stream_key = format!("{}:{peer}", crate::remote_audio::DICTATE_AUDIO_CALL_ID);
+        let stream_id = self.next_audio_stream_id.fetch_add(1, Ordering::Relaxed);
+        self.audio_streams
+            .lock()
+            .unwrap()
+            .insert(stream_key.clone(), stream_id);
+        Ok((epoch, stream_key, stream_id))
     }
 
     /// Authorizes upgrading a bidirectional iroh stream to full-duplex binary call audio.
@@ -2350,6 +2412,42 @@ where
     W: AsyncWrite + Unpin,
 {
     let (resp, should_reply) = match read_frame_with_limits::<_, Request>(&mut recv, read_timeout, &budget).await {
+        Ok(Request::CallAudio { call_id, codec, sample_rate }) if call_id == crate::remote_audio::DICTATE_AUDIO_CALL_ID => {
+            let auth = {
+                let (c, p) = (core.clone(), peer.clone());
+                tokio::task::spawn_blocking(move || c.authorize_dictation_audio(&p, &codec, sample_rate, now()))
+                    .await
+                    .unwrap_or_else(|_| Err(error("internal", "handler failed")))
+            };
+            match auth {
+                Ok((epoch, stream_key, stream_id)) => {
+                    let ready = Response::CallAudioReady {
+                        codec: crate::remote_audio::CODEC_ADPCM.into(),
+                        sample_rate: crate::remote_audio::SAMPLE_RATE,
+                        voice: "tinyasr".into(),
+                    };
+                    if write_frame_with_limits(&mut send, &ready, write_timeout, &budget)
+                        .await
+                        .is_err()
+                    {
+                        core.release_call_audio_stream(&stream_key, stream_id);
+                        return false;
+                    }
+                    crate::remote_audio::serve_dictation_stream(
+                        core.clone(),
+                        peer,
+                        stream_key,
+                        epoch,
+                        stream_id,
+                        recv,
+                        send,
+                    )
+                    .await;
+                    return false;
+                }
+                Err(err_resp) => (err_resp, true),
+            }
+        }
         Ok(Request::CallAudio { call_id, codec, sample_rate }) => {
             let auth = {
                 let (c, p, cid) = (core.clone(), peer.clone(), call_id.clone());

@@ -21,7 +21,7 @@ import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
 import { threadModel, tileChatId } from "@/lib/tileChat";
-import { followBots, keepBotThreads, withBotPermission } from "@/lib/botThread";
+import { followBots, ingestMigratedBot, keepBotThreads, withBotPermission } from "@/lib/botThread";
 import { activeHistoryBackend, flushAllChatHistory } from "@/lib/chatHistory";
 import { migrateLegacyChatStorage } from "@/lib/chatHistoryMigration";
 import { TeamChannel } from "@/lib/teamChannel";
@@ -196,7 +196,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     void migrateLegacyChatStorage({
       storage: storage(),
       backend,
-      onMigrated: (entry) => kept.ingestMigrated(entry),
+      onMigrated: (entry) => {
+        kept.ingestMigrated(entry);
+        if (entry.kind === "bot") ingestMigratedBot(store, entry, backend);
+      },
       isCancelled: () => cancelled,
     }).catch(() => {});
     return () => {

@@ -39,7 +39,7 @@
 .nz-list button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 36px; padding: var(--space-1) var(--space-1\.5); border-radius: var(--radius-lg); text-align: left; font-size: 12px; }
 .nz-list .cut { color: var(--fg-muted); }
 .nz-list-gap { width: 28px; flex: none; }
-.nz-clock { position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px; background: var(--fg-subtle); transform-origin: 0 0; animation: nz-clock 8s linear forwards; }
+.nz-clock { position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 4px; background: var(--fg-subtle); transform-origin: 0 0; animation: nz-clock 8s linear forwards; }
 @keyframes nz-clock { to { transform: scaleX(0); } }
 
 .nz-menu-root { position: relative; display: inline-flex; flex: none; }
@@ -47,12 +47,10 @@
 .nz-menu.menu button { font-size: 12px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .ns-back { position: fixed; inset: 0; z-index: 84; }
-.ns-box.menu { position: fixed; left: 64px; bottom: 16px; z-index: 85; width: min(440px, calc(100vw - 80px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; box-shadow: var(--shadow-2xl); outline: none; animation: nz-in .16s ease-out; }
+.ns-box.menu { position: fixed; left: 64px; bottom: 16px; z-index: 85; width: min(440px, calc(100vw - 80px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; }
 .ns-top { padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--hairline); flex: none; }
 /* `.menu button` is a row of a menu; the buttons of the list are plain ones. */
 .ns-box :is(.btn-ghost, .btn-primary) { justify-content: center; padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); }
-.ns-box .btn-primary, .ns-box .btn-primary:hover { background: var(--cta-bg); color: var(--cta-fg); }
-.ns-box .btn-ghost { color: var(--fg-muted); }
 .ns-box .icon-btn { padding: 0; justify-content: center; flex: none; }
 .ns-body { overflow: auto; padding: var(--space-1) var(--space-2) var(--space-2); min-height: 0; }
 .ns-title { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1\.5) var(--space-2) 0; }
@@ -72,7 +70,7 @@
 .ns-empty p { margin: 0; }
 
 /* The number at the bell */
-.dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 9px; display: flex; align-items: center; justify-content: center; font: 600 10px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
+.dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font: 600 11px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
 .dk .nz-count[data-waits] { background: var(--amber); }
 
 /* Something new in a session, with a bot or in a conversation */
@@ -92,5 +90,5 @@
 .opt-list select.field.no-time { flex: none; width: 140px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .nz, .ns-box.menu { animation: none; }
+  .nz { animation: none; }
 }

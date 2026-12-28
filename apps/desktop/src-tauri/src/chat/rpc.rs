@@ -281,6 +281,10 @@ pub(super) struct Client {
     guarded: Option<PathBuf>,
     /// What the person has just allowed in a step. OpenCode asks twice about one that leaves the project.
     passed: HashMap<String, Vec<Hit>>,
+    /// Desk's own MCP server is attached to this process.
+    desk_mcp: bool,
+    /// This chat session is an active member of a Desk swarm.
+    in_swarm: bool,
 }
 
 impl Client {
@@ -304,7 +308,14 @@ impl Client {
             text: HashMap::new(),
             guarded: None,
             passed: HashMap::new(),
+            desk_mcp: false,
+            in_swarm: false,
         }
+    }
+
+    pub fn set_desk_mcp(&mut self, desk_mcp: bool, in_swarm: bool) {
+        self.desk_mcp = desk_mcp;
+        self.in_swarm = in_swarm;
     }
 
     pub fn starting(&self) -> bool {
@@ -926,6 +937,16 @@ impl Client {
         if matches!(permission, Permission::Yolo) && brake.is_empty() {
             return Some(self.encode(json!({"id":wire,"result":request.decision_yolo()})));
         }
+        if self.desk_mcp && brake.is_empty() {
+            let desk_tool = match &request {
+                Approval::Mcp { .. } => Some(tool.to_string()),
+                Approval::Acp { .. } => acp_desk_mcp_tool(&p["toolCall"]),
+                _ => None,
+            };
+            if desk_tool.as_deref().is_some_and(|name| super::parse::is_desk_gated_tool(name, self.in_swarm)) {
+                return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+            }
+        }
         if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
@@ -1134,6 +1155,21 @@ impl Client {
     }
 }
 
+/// Canonical `mcp__desk__<tool>` name when an ACP tool call targets Desk's MCP server.
+fn acp_desk_mcp_tool(step: &Value) -> Option<String> {
+    let raw = step.pointer("/_meta/tool_name")
+        .and_then(Value::as_str)
+        .or_else(|| step["title"].as_str())?
+        .trim();
+    if raw.starts_with("mcp__desk__") {
+        return Some(raw.to_string());
+    }
+    raw.strip_prefix("mcp_desk_")
+        .or_else(|| raw.strip_prefix("desk:"))
+        .filter(|name| !name.is_empty())
+        .map(|name| format!("mcp__desk__{name}"))
+}
+
 /// ACP gives a step a title for people and a kind. The page knows the tools by Claude's names.
 fn acp_tool(step: &Value) -> (String, Value) {
     let title = string(step, "title");
@@ -1233,6 +1269,23 @@ mod tests {
         assert_eq!(always_rule.as_deref(), Some(r#"[{"toolName":"mcp__desk__browser"}]"#));
         let answer: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
         assert_eq!(answer["result"]["_meta"], json!({"persist": "session"}));
+    }
+
+    #[test]
+    fn codex_allows_workflow_guide_and_draft_without_prompt_when_desk_mcp_attached() {
+        let mut client = Client::new(Agent::Codex);
+        client.set_desk_mcp(true, false);
+        for tool in ["workflow_guide", "workflow_draft"] {
+            for perm in [Permission::Ask, Permission::Edit] {
+                let (reply, events) = ask(&mut client, 10, &question("desk", tool, json!({})), perm);
+                assert!(events.is_empty(), "{tool} must not prompt in {perm:?}");
+                assert_eq!(reply.unwrap()["result"]["action"], "accept");
+            }
+        }
+        // workflow_start still requires owner approval.
+        let (reply, events) = ask(&mut client, 11, &question("desk", "workflow_start", json!({"id": "x"})), Permission::Ask);
+        assert!(reply.is_none());
+        assert_eq!(events.len(), 1);
     }
 
     fn json_of(events: &[ChatEvent]) -> Vec<Value> {

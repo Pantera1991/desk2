@@ -29,6 +29,8 @@ const FOLDED: Record<string, string> = { ą: "a", ć: "c", ę: "e", ł: "l", ń:
 /** Lowercase without Polish marks, letter for letter, so that places in it are places in the sentence. */
 const fold = (text: string) => text.toLocaleLowerCase("pl").replace(/[ąćęłńóśźż]/gu, (c) => FOLDED[c]);
 
+/** What people say before a command: "halo", "hej desk", "dobra". Never the whole sentence. */
+const OPENING = /^(?:(?:halo|hej|hey|desk|ok|okej|dobra|dobrze|słuchaj|no|a) )+(?=\S)/iu;
 /** Without what dictation adds: quotes, commas, the full stop, "proszę". */
 const clean = (raw: string) =>
   raw
@@ -37,6 +39,7 @@ const clean = (raw: string) =>
     .replace(/[.!?…:]+(?=\s|$)/gu, " ")
     .replace(/\s+/gu, " ")
     .trim()
+    .replace(OPENING, "")
     .replace(/^(?:proszę|prosze) | (?:proszę|prosze)$/giu, "");
 
 const ONES = "zero jeden dwa trzy cztery piec szesc siedem osiem dziewiec".split(" ");
@@ -164,7 +167,8 @@ function arrange(said: string, text: string): QuickIntent | null {
 }
 
 // "włącz" is not here: "włącz tryb ciemny" is not the name of an application.
-const OPEN = /^(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?(.+)$/du;
+// "otwórz X" and "wejdź w X" open the application when one exists, or click the only control called so in the front window.
+const OPEN = /^(?:otworz|uruchom|odpal|(?:wejdz|wejsc) (?:mi )?(?:w|do)|(?:wez|wiecie|wejdzcie)(?: w)?|przejdz do) (?:mi )?(?:(?:aplikacje|aplikacji|apke|apki|program|programu) )?(.+)$/du;
 const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$/du;
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;

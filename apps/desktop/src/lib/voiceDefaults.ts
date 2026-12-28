@@ -33,8 +33,16 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
   requiresAnyAgent?: readonly string[];
 }[] = [
   {
+    id: "local",
+    label: "Lokalny (TinyASR, zalecane)",
+    agentId: "local",
+    hint: isMac()
+      ? "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu"
+      : "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym komputerze — działa lokalnie bez internetu",
+  },
+  {
     id: "claude",
-    label: "Claude (natywne /voice, zalecane)",
+    label: "Claude (natywne /voice)",
     agentId: "claude",
     hint: "Natywne dyktowanie Claude Code z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
     requiresAnyAgent: ["claude"],
@@ -52,12 +60,6 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
     agentId: "codex",
     hint: "Natywne dyktowanie Codex / ChatGPT z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
     requiresAnyAgent: ["codex"],
-  },
-  {
-    id: "local",
-    label: "Lokalny (Whisper Turbo PL)",
-    agentId: "local",
-    hint: "Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”",
   },
 ];
 
@@ -141,7 +143,6 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
       clickGrounder: "subscription",
       ttsMode: "auto",
     },
-    dictation: "claude",
   },
   {
     id: "hybrid",
@@ -160,7 +161,7 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: `Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
+    desc: `Ciągły TinyASR + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
     config: {
       micMode: "live",
       voiceAgent: "local",
@@ -296,9 +297,10 @@ export const LIVE_MODEL_OPTIONS: readonly { id: string; label: string }[] = CHAT
   .filter((m) => m.agent === "claude")
   .map((m) => ({ id: m.id, label: m.name }));
 
+/** Sonnet unless the person chose otherwise: a spoken answer is short, and Opus takes much more of the weekly limit. */
 export function getLiveModel(): string {
   const raw = readStorage(LIVE_MODEL_STORAGE_KEY);
-  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? LIVE_MODEL_OPTIONS[0].id;
+  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? "sonnet";
 }
 
 export function setLiveModel(model: string): void {
@@ -354,12 +356,25 @@ const isDictationProvider = (raw: unknown): raw is DictationProvider =>
 
 export function getDictationProvider(): DictationProvider {
   const raw = readStorage(DICTATION_PROVIDER_STORAGE_KEY);
-  return isDictationProvider(raw) ? raw : startSet().dictation ?? "local";
+  return isDictationProvider(raw) ? raw : "local";
 }
 
-/** The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there. */
-export function adoptDictationProvider(saved: string | undefined): void {
+/** Set once Desk has moved to its own recognizer: a cloud choice made later is the person's own and stays. */
+const OWN_EARS_STORAGE_KEY = "desk2.voice.ownEars";
+
+/**
+ * The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there.
+ * Before 2.0.19 a preset chose the cloud for the person, so the first start moves to TinyASR. True when it did.
+ */
+export function adoptDictationProvider(saved: string | undefined): boolean {
+  if (readStorage(OWN_EARS_STORAGE_KEY) !== "1") {
+    writeStorage(OWN_EARS_STORAGE_KEY, "1");
+    const moved = getDictationProvider() !== "local" || (isDictationProvider(saved) && saved !== "local");
+    setDictationProvider("local");
+    return moved;
+  }
   if (isDictationProvider(saved) && !isDictationProvider(readStorage(DICTATION_PROVIDER_STORAGE_KEY))) setDictationProvider(saved);
+  return false;
 }
 
 export function setDictationProvider(provider: DictationProvider): void {

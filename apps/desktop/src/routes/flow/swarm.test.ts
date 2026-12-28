@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  SWARM_ENGINE, agentOf, agentToShow, canReplay, changeOf, endHours, filesText, foundText, isSwarm, listedSwarms, mostAtOnce, planOf, sharesFiles, swarmBars, swarmDemoRun, swarmDemoView, swarmEn, swarmEnd, swarmOf, swarmPosts, swarmRow, swarmSlugs,
+  SWARM_ENGINE, agentOf, agentToShow, canReplay, changeOf, endHours, filesText, foundText, isSwarm, listedSwarms, mostAtOnce, planOf, sharesFiles, spanText, swarmBars, swarmDemoRun, swarmDemoView, swarmEn, swarmEnd, swarmOf, swarmPosts, swarmRow, swarmSlugs,
   swarmTroubles, type FlowRun, type SwarmDemoSize,
 } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
@@ -26,6 +26,56 @@ describe("a swarm at work", () => {
     expect(swarm.lead?.tone).toBe("wait");
     expect(swarm.lead?.slug).toBe(role.slug);
     expect(swarmTroubles(run, swarm, w)).toContainEqual(expect.objectContaining({ kind: "approval", who: "lead" }));
+  });
+
+  it("flags a session stuck in opening/sending instead of claiming it is working", () => {
+    const run = swarmDemoRun("large", "work", NOW);
+    const part = see(run).parts.find((p) => p.role && p.tone === "work")!;
+    const role = run.roles[part.role!];
+    role.phase = "opening";
+    role.turn = "starting";
+    role.sinceMs = NOW - 60_000;
+    const swarm = see(run);
+    const shown = swarm.parts.find((p) => p.id === part.id)!;
+    expect(shown.tone).toBe("wait");
+    expect(shown.text).toContain("nie przyjął zadania");
+    expect(swarmTroubles(run, swarm, w)).toContainEqual(expect.objectContaining({ kind: "opening", who: part.id }));
+    expect(swarmRow(run, swarm, w, NOW).tone).toBe("wait");
+  });
+
+  it("never claims the joined whole was checked when no whole-check ran", () => {
+    const run = swarmDemoRun("large", "done", NOW);
+    // Standard swarm without afterJoin: checked every part, does not claim "i całość".
+    expect(see(run).check?.doing).toBe("Sprawdził każdą część");
+    // Swarm with an afterJoin whole-check role whose wholeChecked flag is still false:
+    run.def.roles.push({ id: "calosc", name: "Sprawdza całość", agent: "claude", task: "Sprawdź całość.", access: "czyta", copy: "calosc", afterJoin: true });
+    const partial = see(run);
+    expect(partial.check).toMatchObject({ tone: "idle", text: "sprawdzone tylko części" });
+    expect(changeOf(run, w)?.checked?.partial).toBe(true);
+    // Once the joined copy is marked wholeChecked, it honestly reports both parts and the whole.
+    run.copies.calosc.wholeChecked = true;
+    const verified = see(run);
+    expect(verified.check).toMatchObject({ tone: "done", text: "wszystko sprawdzone", doing: "Sprawdził każdą część i całość" });
+    expect(changeOf(run, w)?.checked?.partial).toBeUndefined();
+  });
+
+  it("does not mark unstarted roles as done after stopping a swarm", () => {
+    const run = swarmDemoRun("small", "work", NOW);
+    run.state = "stopped";
+    run.endedMs = NOW;
+    run.log = (run.log ?? []).filter((m) => m.role !== "sprawdza" && !m.role?.startsWith("sprawdza~"));
+    for (const key of Object.keys(run.roles)) {
+      if (key === "sprawdza" || key.startsWith("sprawdza~")) {
+        run.roles[key].done = 0;
+        run.roles[key].phase = "idle";
+      }
+    }
+    const swarm = see(run);
+    expect(swarm.check).toMatchObject({ tone: "idle", text: "nie zaczął" });
+  });
+
+  it("shows seconds instead of 0 min when work took less than a minute", () => {
+    expect([0, 500, 19_400, 59_999, 60_000, 125_000].map((ms) => spanText(ms, w.tr))).toEqual(["0 min", "1 s", "19 s", "59 s", "1 min", "2 min"]);
   });
 
   it("never shows a green done badge for a finished run whose required tests did not run", () => {
@@ -319,7 +369,7 @@ describe("the words", () => {
     const en = makeTr("en");
     expect(texts.length).toBeGreaterThan(100);
     // The same in both languages, or a name.
-    const same = new Set(["{n}, {m}", "{n} agent", "{n} min", "{n} godz.", "Desk"]);
+    const same = new Set(["{n}, {m}", "{n} agent", "{n} min", "{n} s", "{n} godz.", "Desk"]);
     expect(texts.filter((t) => en(t) === t && !same.has(t))).toEqual([]);
   });
   it("mean the same as elsewhere in Desk, so the phone and the computer say one thing", () => {

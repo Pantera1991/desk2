@@ -1,18 +1,10 @@
 /* Copied 1:1 from desk_2.0-design/proto/project/Przeglad.dc.html (source of truth: the mockup). */
 .app2 .scr.review,.app .scr.review,.dropdown-win .scr.review{background:transparent;height:auto}
-.review .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
-.review .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
-.review .btn-sm{font-size:11px;padding:4px 10px}
 .review .btn-danger-solid{background:var(--rose);color:var(--canvas);border:1px solid transparent;font-weight:600;padding:8px 12px;border-radius:8px;font-size:12px}
 .review .btn-danger-solid:hover:not(:disabled){opacity:.9}
-.review .icon-btn{color:var(--fg-muted)}
-.review .btn-ghost:hover:not(:disabled),.review .icon-btn:hover:not(:disabled){color:var(--fg);background:var(--elevated-2)}
 .review button:disabled{opacity:.48;cursor:default;transform:none}
 .review .overline{font-size:11px}
 .review .mono{font-variant-numeric:tabular-nums}
-.review .tabs button{padding:8px 12px;color:var(--fg-muted);border-bottom:2px solid transparent}
-.review .tabs button:hover,.review .tabs button[aria-pressed="true"]{color:var(--fg)}
-.review .tabs button[aria-pressed="true"]{border-bottom-color:var(--accent);font-weight:600}
 .review .rv-top{padding:16px 20px 12px;border-bottom:1px solid var(--hairline);flex:none}
 .review .rv-branch,.review .rv-project{font:12px var(--font-mono);background:transparent;color:var(--fg);border:0;cursor:pointer;field-sizing:content}
 .review .rv-branch option,.review .rv-project option{background:var(--elevated);color:var(--fg)}
@@ -22,7 +14,7 @@
 .review .rv-right{border-left:1px solid var(--hairline)}
 .review .rv-left section,.review .rv-right section{padding:16px;border-bottom:1px solid var(--hairline);gap:12px}
 .review .rv-file-wrap{display:flex;flex-direction:column;gap:2px}
-.review .rv-file{width:100%;text-align:left;padding:10px 8px;border-radius:9px;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;border:1px solid transparent}
+.review .rv-file{width:100%;text-align:left;padding:10px 8px;border-radius:8px;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;border:1px solid transparent}
 .review .rv-file:hover{background:var(--elevated)}
 .review .rv-file[aria-pressed="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);box-shadow:var(--specular)}
 .review .rv-cut{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -38,7 +30,7 @@
 .review .ln span{width:3ch;text-align:right}
 .review .diff .ln:hover,.review .diff .ln[aria-pressed="true"]{background:var(--accent);color:var(--canvas)}
 .review .rv-source{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2}
-.review .rv-note{margin:8px 12px 8px 9ch;padding:10px 12px;border:1px solid color-mix(in oklab,var(--amber) 28%,transparent);background:color-mix(in oklab,var(--amber) 6%,var(--elevated));border-radius:10px;overflow-wrap:anywhere;line-height:18px}
+.review .rv-note{margin:8px 12px 8px 9ch;padding:10px 12px;border:1px solid color-mix(in oklab,var(--amber) 28%,transparent);background:color-mix(in oklab,var(--amber) 6%,var(--elevated));border-radius:8px;overflow-wrap:anywhere;line-height:18px}
 .review .rv-note[data-sent="true"]{border-color:var(--hairline-strong);background:var(--elevated)}
 .review .rv-editor{margin:8px 12px 8px 9ch}
 .review .rv-editor textarea{min-height:52px}
@@ -52,7 +44,7 @@
 .review .rv-pr-btn:hover{border-color:var(--hairline-strong);background:var(--elevated-2)}
 .review .rv-pr-btn[aria-pressed="true"]{border-color:var(--accent-line);background:var(--elevated-2)}
 .review .rv-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--canvas);border:1px solid var(--hairline);gap:2px}
-.review .rv-seg button{padding:2px 8px;border-radius:6px;font-size:11px;font-weight:500;color:var(--fg-muted);white-space:nowrap}
+.review .rv-seg button{padding:2px 8px;border-radius:8px;font-size:11px;font-weight:500;color:var(--fg-muted);white-space:nowrap}
 .review .rv-seg button[aria-pressed="true"]{background:var(--elevated-2);color:var(--fg);box-shadow:inset 0 0 0 1px var(--hairline-strong)}
 .review .rv-empty-box{padding:28px 16px;text-align:center;color:var(--fg-muted);font-size:12px}
 .review .rv-err-box{padding:10px 12px;border-radius:8px;border:1px solid color-mix(in oklab,var(--rose) 30%,transparent);background:color-mix(in oklab,var(--rose) 7%,var(--elevated));color:var(--fg);font-size:12px;line-height:17px}
@@ -70,13 +62,12 @@
 .review .rv-commit-info{min-width:0;overflow-wrap:anywhere;line-height:24px}
 .review .rv-refs{display:inline;margin-inline-start:8px;color:var(--accent);font-size:11px}
 .review .rv-commit-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.review .btn-ghost:hover,.review .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
 .review .notice{position:absolute;z-index:65;bottom:14px;right:16px;max-width:90%}
 .review .rv-branch{font:12px var(--font-mono);background:transparent;color:var(--fg);border:0;cursor:pointer;field-sizing:content}
 .review .rv-branch option{background:var(--elevated)}
 .review .diff .pane-head{padding:10px 12px;gap:8px;font-size:12px}
 .review .rv-hunk{padding:6px 12px;color:var(--fg-muted);background:var(--rail);font-size:11px}
-.review .rv-reviewer{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--hairline);padding:2px 8px 2px 4px;border-radius:20px;color:var(--fg-muted);font-size:11px}
+.review .rv-reviewer{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--hairline);padding:2px 8px 2px 4px;border-radius:16px;color:var(--fg-muted);font-size:11px}
 .review .rv-reviewer[aria-pressed="true"]{border-color:var(--hairline-strong);background:var(--elevated-2);color:var(--fg)}
 .review .rv-act-ref{padding:4px 10px;border-radius:8px;border:1px solid var(--hairline);background:var(--elevated)}
 .review .rv-act-list{border:1px solid var(--hairline);border-radius:12px;overflow:hidden;background:var(--elevated)}

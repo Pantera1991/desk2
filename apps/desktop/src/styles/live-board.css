@@ -255,27 +255,6 @@
   pointer-events: none;
 }
 
-.lb-run-track {
-  margin-top: 6px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--hairline-strong);
-  overflow: hidden;
-}
-
-.lb-run-fill {
-  height: 100%;
-  width: 44%;
-  border-radius: var(--radius-full);
-  background: var(--accent);
-  animation: lbRunSlide 2.2s ease-in-out infinite;
-}
-
-@keyframes lbRunSlide {
-  0% { transform: translateX(-60%); }
-  50% { transform: translateX(90%); }
-  100% { transform: translateX(210%); }
-}
 
 /* Comparison element + side note */
 .lb-compare-block {
@@ -736,7 +715,7 @@
 
 .lb-conv-mini i {
   flex: 1;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--elevated-2);
 }
 

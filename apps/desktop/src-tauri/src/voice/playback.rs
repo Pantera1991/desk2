@@ -148,6 +148,13 @@ impl Playback {
         queue.samples.drain(..excess);
     }
 
+    /// Immediately drops all queued output audio so an interrupted reply stops without a tail.
+    pub(super) fn clear(&self) {
+        let mut queue = self.queue.lock().unwrap();
+        queue.samples.clear();
+        queue.last_sample_end = None;
+    }
+
     fn wait_until_played(&self, current: impl Fn() -> bool) -> Result<(), String> {
         while current() {
             if self.failed.load(Ordering::Acquire) {

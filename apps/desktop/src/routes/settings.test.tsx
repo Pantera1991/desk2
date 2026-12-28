@@ -213,7 +213,7 @@ describe("Options", () => {
     expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
       ["Automatycznie", "true"],
       ["ChatGPT przez Codexa", "false"],
-      ["Na tym Macu (Whisper i Reverb)", "false"],
+      ["Na tym Macu (TinyASR i Reverb)", "false"],
     ]);
     expect(host.textContent).toContain("Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.");
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("czeka na zgodę");
@@ -261,7 +261,7 @@ describe("Options", () => {
     });
     await open("/settings?tab=chat");
     const winButtons = [...host.querySelector('[aria-label="Kto słucha i mówi"]')!.querySelectorAll("button")];
-    expect(winButtons[2].textContent).toBe("Na tym komputerze (Whisper i Piper)");
+    expect(winButtons[2].textContent).toBe("Na tym komputerze (TinyASR i Piper)");
     expect(winButtons[2].textContent).not.toContain("Mac");
     expect(host.querySelector("[data-call-voice-status]")?.textContent).toContain("spoza OpenAI");
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
@@ -279,11 +279,12 @@ describe("Options", () => {
     vi.spyOn(api, "callVoiceTimings").mockResolvedValue([
       { ts: 1, route: "whisper", agent: "claude", model: "sonnet", sttMs: 400, agentMs: 1300, ttsMs: 400, totalMs: 2100 },
       { ts: 2, route: "whisper", agent: "claude", model: "sonnet", sttMs: 420, agentMs: 1280, ttsMs: 390, totalMs: 2090 },
+      { ts: 1_700_000_000, route: "codex", agent: "claude", model: "sonnet", totalMs: 215, kind: "barge_in" },
     ]);
     await open("/settings?tab=chat");
-    expect(host.querySelector("[data-call-voice-timings]")?.textContent).toBe(
-      "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4",
-    );
+    const timingsText = host.querySelector("[data-call-voice-timings]")?.textContent ?? "";
+    expect(timingsText).toContain("Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4");
+    expect(timingsText).toMatch(/Wejście w słowo \d{2}:\d{2}:\d{2}: ucichło po 215 ms/);
   });
 
   it("does not show the removed code checks setting in Opcje → Agenci or match 'dowód'/'proof' in options search", async () => {

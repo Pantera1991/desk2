@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk: wygodniej i spokojniej</title>
+<style>
+:root { --app:#0A0A0B; --canvas:#0E0E10; --rail:#121215; --surface:#17171B; --surface2:#1F1F24; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.15); --fg:#F2F2F5; --fg2:#B8B8C2; --fg3:#9A9AA6; --accent:#8EA8CF; --ok:#5CC292; --warn:#DEB055; --bad:#E5827E; --cta:#F2F2F5; --ctafg:#0A0A0B; --out:cubic-bezier(.23,1,.32,1); color-scheme:dark }
+:root[data-theme="light"] { --app:#ECECEF; --canvas:#F7F7F8; --rail:#F1F1F4; --surface:#FFFFFF; --surface2:#EFEFF3; --line:rgba(15,23,42,.09); --line2:rgba(15,23,42,.17); --fg:#111114; --fg2:#44444D; --fg3:#5E5E68; --accent:#365694; --ok:#226845; --warn:#7B4A04; --bad:#AC2828; --cta:#111114; --ctafg:#FFFFFF; color-scheme:light }
+* { box-sizing:border-box }
+body { margin:0; background:var(--app); color:var(--fg); font:14px/21px Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; -webkit-font-smoothing:antialiased }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; transition:transform 140ms var(--out),background-color 140ms ease,color 140ms ease }
+button:active { transform:scale(.97) }
+button:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+h1,h2,h3,p,ul { margin:0; padding:0 }
+.top { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:12px 20px; background:var(--rail); border-bottom:1px solid var(--line) }
+.top h1 { font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; margin-right:8px }
+.tabs { display:flex; flex-wrap:wrap; gap:4px }
+.tabs button { min-height:32px; padding:4px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--fg2) }
+.tabs button:hover { color:var(--fg); background:var(--surface2) }
+.tabs button[aria-selected="true"] { background:var(--surface2); color:var(--fg) }
+.seg { display:inline-flex; gap:2px; padding:2px; border-radius:10px; background:var(--surface2) }
+.seg button { min-height:28px; padding:2px 12px; border-radius:8px; font-size:13px; font-weight:500; color:var(--fg2); white-space:nowrap }
+.seg button[aria-pressed="true"] { background:var(--cta); color:var(--ctafg) }
+.grow { flex:1 }
+section[role="tabpanel"] { padding:16px 20px 32px }
+section[hidden] { display:none }
+.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px }
+.screens { display:flex; flex-wrap:wrap; gap:8px 16px; margin-bottom:12px }
+.screens > div { display:flex; flex-wrap:wrap; align-items:center; gap:4px }
+.screens span { font-size:12px; color:var(--fg3); margin-right:4px }
+.screens button { min-height:28px; padding:2px 10px; border-radius:8px; font-size:13px; color:var(--fg2); background:var(--surface) }
+.screens button:hover { color:var(--fg) }
+.screens button[aria-pressed="true"] { background:var(--accent); color:var(--app); font-weight:600 }
+.stage { display:flex; gap:12px }
+.view { position:relative; flex:1; min-width:0; overflow:hidden; border:1px solid var(--line2); border-radius:12px; background:var(--canvas) }
+.view iframe { position:absolute; left:0; top:0; border:0; transform-origin:0 0; background:var(--canvas) }
+.view .wait { position:absolute; inset:0; z-index:1; display:grid; place-items:center; color:var(--fg2); font-size:13px; background:var(--canvas) }
+.stage[data-mode="dzis"] .view[data-v="po"], .stage[data-mode="po"] .view[data-v="dzis"] { display:none }
+.view > b { display:none }
+.stage[data-mode="oba"] .view > b { display:block; position:absolute; z-index:2; left:8px; bottom:8px; padding:2px 10px; border-radius:8px; background:var(--cta); color:var(--ctafg); font-size:12px; line-height:20px }
+#origin[aria-checked="true"] { background:var(--cta); color:var(--ctafg) }
+.legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:8px; font-size:13px; color:var(--fg2) } .legend[hidden] { display:none } .legend i, td i.dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px }
+.notes { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:8px; margin-top:12px }
+.note { padding:12px 16px; border-radius:12px; background:var(--surface) }
+.note h3 { font-size:14px; line-height:20px; font-weight:600; margin-bottom:4px }
+.note p, .lead { color:var(--fg2) }
+.doc { max-width:1120px; margin:0 auto }
+.doc h2 { font-size:18px; line-height:26px; font-weight:600; letter-spacing:-.015em; margin:28px 0 8px }
+.doc h2:first-child { margin-top:8px }
+.lead { max-width:72ch }
+.wrap { overflow-x:auto; margin-top:12px; border-radius:12px; background:var(--surface) }
+table { width:100%; border-collapse:collapse; font-size:13px; line-height:20px }
+th { text-align:left; font-weight:500; color:var(--fg3); font-size:12px; padding:10px 16px; border-bottom:1px solid var(--line2); white-space:nowrap }
+td { padding:10px 16px; border-bottom:1px solid var(--line); vertical-align:top }
+tr:last-child td { border-bottom:0 }
+td:first-child { font-weight:600 }
+table.buttons { min-width:760px } table.buttons td:first-child { width:18% } table.buttons td:nth-child(2) { width:36% }
+td.n { font-variant-numeric:tabular-nums; white-space:nowrap }
+.same { color:var(--fg3) } .better { color:var(--ok); font-weight:600 }
+.tag { display:inline-block; padding:0 8px; border-radius:8px; font-size:12px; line-height:20px; background:var(--surface2); color:var(--fg2); white-space:nowrap }
+.tag[data-k="b"] { color:var(--warn) } .tag[data-k="c"] { color:var(--bad) }
+ol.steps { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:8px }
+ol.steps li { display:grid; grid-template-columns:32px minmax(0,1fr) auto; gap:4px 12px; padding:12px 16px; border-radius:12px; background:var(--surface) }
+ol.steps li > b { font-size:18px; line-height:24px; color:var(--fg3); font-variant-numeric:tabular-nums }
+ol.steps h3 { font-size:14px; line-height:24px } ol.steps p { grid-column:2 / -1; color:var(--fg2) }
+code { font:12px/18px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--fg2) }
+@media (max-width:720px) { .top,.bar { gap:8px } section[role="tabpanel"] { padding:12px } ol.steps li { grid-template-columns:24px minmax(0,1fr) } ol.steps li > div { grid-column:2 } }
+@media (prefers-reduced-motion:reduce) { button:active { transform:none } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Desk: wygodniej i spokojniej</h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="ekrany" aria-selected="true">Ekrany</button>
+    <button role="tab" data-tab="wygoda" aria-selected="false">Co jest wygodniejsze</button>
+    <button role="tab" data-tab="przyciski" aria-selected="false">Gdzie jest każdy przycisk</button>
+    <button role="tab" data-tab="plan" aria-selected="false">Co będzie przebudowane</button>
+    <button role="tab" data-tab="zestaw" aria-selected="false">Zestaw i źródła</button>
+  </nav>
+</header>
+
+<section role="tabpanel" id="ekrany">
+  <div class="screens" id="screens"></div>
+  <div class="bar">
+    <div class="seg" id="mode"><button data-to="dzis" aria-pressed="false">Dziś</button><button data-to="po" aria-pressed="true">Po zmianie</button><button data-to="oba" aria-pressed="false">Obok siebie</button></div>
+    <div class="seg" id="theme"><button data-to="obsidian" aria-pressed="true">Ciemny</button><button data-to="light" aria-pressed="false">Jasny</button></div>
+    <div class="seg" id="size"><button data-to="1440x900" aria-pressed="true">Szerokie okno</button><button data-to="900x700" aria-pressed="false">Wąskie okno</button></div>
+    <button class="tag" id="origin" role="switch" aria-checked="false" style="min-height:32px;padding:4px 12px">Pokaż, skąd element</button>
+    <button class="tag" id="again" style="min-height:32px;padding:4px 12px">Od nowa</button>
+    <span class="grow"></span>
+    <span class="same">To prawdziwy Desk na zmyślonych danych. Można klikać i pisać.</span>
+  </div>
+  <div class="stage" id="stage" data-mode="po">
+    <div class="view" data-v="dzis"><b>Dziś</b><div class="wait">Otwieram Deska…</div></div>
+    <div class="view" data-v="po"><b>Po zmianie</b><div class="wait">Otwieram Deska…</div></div>
+  </div>
+  <p class="legend" id="legend" hidden></p>
+  <div class="notes" id="notes"></div>
+</section>
+<!--DOCS-->
+<!--BOX-->
+<script>/*SCENES*/</script>
+<script>
+const FRAME = /*FRAME*/;
+const $ = (q, el = document) => el.querySelector(q), $$ = (q, el = document) => [...el.querySelectorAll(q)];
+const state = { scene: SCENES[0].id, mode: "po", theme: "obsidian", size: "1440x900", origin: false };
+let versions = null;
+const joined = (from, ops) => ops.map((o) => typeof o === "string" ? o : from.slice(o[0], o[0] + o[1])).join("");
+async function unpack() {
+  const raw = Uint8Array.from(atob($("#box").textContent.trim()), (c) => c.charCodeAt(0));
+  const text = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  const { dzis, delta } = JSON.parse(text);
+  versions = { dzis, po: { js: joined(dzis.js, delta.js), css: joined(dzis.css, delta.css) } };
+  $("#box").remove();
+}
+const inScript = (js) => js.replace(/<\/script/gi, "<\\/script").replace(/<(?=!--)/g, "\\x3c");
+const scene = () => SCENES.find((s) => s.id === state.scene);
+function fit() {
+  const [w, h] = state.size.split("x").map(Number);
+  for (const view of $$(".view")) {
+    const wide = view.clientWidth; if (!wide) continue;
+    const scale = Math.min(1, wide / w);
+    view.style.height = Math.round(h * scale) + "px";
+    const f = $("iframe", view); if (!f) continue;
+    if (!f.dataset.ready) { f.style.width = "1440px"; f.style.height = "900px"; continue; }
+    f.style.width = w + "px"; f.style.height = h + "px"; f.style.transform = `translateX(${Math.max(0, (wide - w * scale) / 2)}px) scale(${scale})`;
+  }
+}
+function open(v) {
+  const view = $(`.view[data-v="${v}"]`), s = scene();
+  $("iframe", view)?.remove(); $(".wait", view).hidden = false; $(".wait", view).style.display = "";
+  const f = document.createElement("iframe");
+  f.title = v === "dzis" ? "Desk dziś" : "Desk po zmianie";
+  const about = { id: s.id, version: v, at: s.at, answers: s.answers, steps: s.steps, theme: state.theme, origin: state.origin && v === "po" };
+  f.srcdoc = `<!doctype html><html lang="pl" data-theme="${state.theme}"><head><meta charset="utf-8"><style>${versions[v].css.replace(/<\/style/gi, "<\\/style")}</style></head><body><div id="root"></div><script>window.__scene=${JSON.stringify(about).replaceAll("<", "\\u003c")};window.ORIGIN=${JSON.stringify(ORIGIN)};window.SETS=${JSON.stringify(SETS)};${inScript(FRAME)}<\/script><script>${inScript(versions[v].js)}<\/script><script>window.__run()<\/script></body></html>`;
+  view.dataset.scene = s.id; view.append(f); fit();
+}
+const shown = () => (state.mode === "oba" ? ["dzis", "po"] : [state.mode]);
+function show(fresh) {
+  for (const id of ["mode", "theme", "size"]) for (const b of $$(`#${id} button`)) b.setAttribute("aria-pressed", b.dataset.to === state[id]);
+  for (const b of $$("#screens button")) b.setAttribute("aria-pressed", b.dataset.to === state.scene);
+  $("#stage").dataset.mode = state.mode;
+  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+  $("#notes").innerHTML = scene().notes.map(([h, p]) => `<div class="note"><h3>${h}</h3><p>${p}</p></div>`).join("");
+  if (!versions) return;
+  for (const v of shown()) if (fresh || $(`.view[data-v="${v}"]`).dataset.scene !== state.scene) open(v);
+  if (fresh) for (const view of $$(".view")) if (!shown().includes(view.dataset.v)) { $("iframe", view)?.remove(); view.dataset.scene = ""; }
+  fit();
+  // The other version is opened quietly, so that the switch answers at once.
+  clearTimeout(show.later);
+  show.later = setTimeout(() => { for (const v of ["dzis", "po"]) if ($(`.view[data-v="${v}"]`).dataset.scene !== state.scene) open(v); }, 1800);
+}
+const groups = [...new Set(SCENES.map((s) => s.group))];
+$("#screens").innerHTML = groups.map((g) => `<div><span>${g}</span>${SCENES.filter((s) => s.group === g).map((s) => `<button data-to="${s.id}">${s.name}</button>`).join("")}</div>`).join("");
+$("#screens").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.scene = to; show(true); } };
+$("#mode").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.mode = to; show(); } };
+$("#size").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.size = to; show(true); } };
+$("#theme").onclick = (e) => { const to = e.target.closest("button")?.dataset.to; if (to) { state.theme = to; for (const f of $$(".view iframe")) f.contentWindow.postMessage({ prefs: { windowTheme: to } }, "*"); show(); } };
+$("#origin").onclick = () => {
+  state.origin = !state.origin;
+  $("#origin").setAttribute("aria-checked", state.origin);
+  $("#legend").hidden = !state.origin;
+  if (state.origin && state.mode === "dzis") state.mode = "po";
+  $('.view[data-v="po"] iframe')?.contentWindow.postMessage({ origin: state.origin }, "*");
+  show();
+};
+$("#legend").innerHTML = Object.values(SETS).map(([name, licence, colour]) => `<span><i style="background:${colour}"></i>${name} (${licence})</span>`).join("") + "<span>Dzisiejszy Desk ma wszędzie własne elementy.</span>";
+$("#again").onclick = () => show(true);
+for (const b of $$(".tabs button")) b.onclick = () => { for (const x of $$(".tabs button")) x.setAttribute("aria-selected", x === b); for (const p of $$('[role="tabpanel"]')) p.hidden = p.id !== b.dataset.tab; scrollTo(0, 0); if (b.dataset.tab === "ekrany") fit(); };
+window.LOG = [];
+addEventListener("message", (e) => { if (!e.data?.look) return; window.LOG.push(e.data); if (e.data.ready) { const view = $(`.view[data-v="${e.data.version}"]`); $("iframe", view).dataset.ready = "1"; fit(); $(".wait", view).style.display = "none"; } });
+addEventListener("resize", fit);
+show();
+unpack().then(() => show(true), (error) => { for (const w of $$(".wait")) w.textContent = "Nie udało się otworzyć podglądu: " + error; });
+</script>
+</body>
+</html>

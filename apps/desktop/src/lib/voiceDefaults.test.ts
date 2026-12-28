@@ -21,11 +21,11 @@ beforeEach(() => localStorage.clear());
 
 it("starts with the recommended set when nobody has chosen anything", () => {
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
-  expect(getDictationProvider()).toBe("claude");
+  expect(getDictationProvider()).toBe("local");
   expect(aimsLocally()).toBe(false);
 });
 
-it("starts with a set that works when there is no Claude on the computer, and goes back once there is", () => {
+it("starts with a set that works when there is no Claude on the computer, and keeps local TinyASR dictation by default", () => {
   const set = () => [detectVoicePreset(getVoicePipelineConfig()), getDictationProvider()];
   rememberInstalledAgents([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
   expect(set()).toEqual(["local", "local"]);
@@ -35,7 +35,7 @@ it("starts with a set that works when there is no Claude on the computer, and go
   rememberInstalledAgents([]);
   expect(set()).toEqual(["hybrid", "local"]);
   rememberInstalledAgents([{ id: "claude", installed: true }]);
-  expect(set()).toEqual(["claude", "claude"]);
+  expect(set()).toEqual(["claude", "local"]);
 });
 
 it("what the person has chosen stays, whatever is installed", () => {
@@ -97,18 +97,22 @@ it("a choice made in Options before there was a switch in Głos counts there too
   }
 });
 
-it("dictation goes through what the person has chosen, also in a window that has forgotten it", () => {
-  adoptDictationProvider(undefined);
-  expect(getDictationProvider()).toBe("claude");
-  adoptDictationProvider("local");
+it("dictation defaults to local TinyASR and preserves a manually chosen cloud provider", () => {
+  // The first start of the version with TinyASR leaves the cloud that an old preset had chosen, in both places.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("codex")).toBe(true);
   expect(getDictationProvider()).toBe("local");
+  // A choice made after that is the person's own.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("claude")).toBe(false);
+  expect(getDictationProvider()).toBe("claude");
   // The newer choice stays.
   setDictationProvider("codex");
   adoptDictationProvider("local");
   expect(getDictationProvider()).toBe("codex");
   localStorage.clear();
-  adoptDictationProvider("something else");
-  expect(getDictationProvider()).toBe("claude");
+  expect(adoptDictationProvider("something else")).toBe(false);
+  expect(getDictationProvider()).toBe("local");
 });
 
 it("remembers whether Desk asks, and a preset does not change it", () => {
@@ -126,28 +130,29 @@ it("remembers whether Desk asks, and a preset does not change it", () => {
   }
 });
 
-it("recommends one set, and one press sets all of it: Claude hears, looks and clicks, Piper speaks", () => {
+it("recommends one set, and one press sets voice while keeping TinyASR dictation unless chosen otherwise", () => {
   expect(VOICE_PRESETS.filter((p) => p.badge === "Zalecane").map((p) => p.id)).toEqual(["claude"]);
   expect(VOICE_PRESETS[0].id).toBe("claude");
   applyVoicePreset("claude");
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
-  expect(getDictationProvider()).toBe("claude");
+  expect(getDictationProvider()).toBe("local");
   // The small local model would only spoil the place that Claude has found.
   expect(aimsLocally()).toBe(false);
   const { clickGrounder, ttsMode } = getVoicePipelineConfig();
   expect(CLICK_GROUNDER_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([clickGrounder]);
   expect(TTS_MODE_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([ttsMode]);
-  // The other sets leave the dictation as it is.
+  // Presets also leave a manually chosen cloud dictation provider intact.
+  setDictationProvider("claude");
   applyVoicePreset("local");
   expect(getDictationProvider()).toBe("claude");
 });
 
-it("a live conversation runs on Opus until the person picks another Claude model", () => {
-  expect(getLiveModel()).toBe("opus");
-  setLiveModel("sonnet");
+it("a live conversation runs on the cheaper Sonnet until the person picks another Claude model", () => {
   expect(getLiveModel()).toBe("sonnet");
-  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  setLiveModel("opus");
   expect(getLiveModel()).toBe("opus");
+  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  expect(getLiveModel()).toBe("sonnet");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });
 

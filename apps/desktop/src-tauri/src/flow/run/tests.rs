@@ -118,7 +118,7 @@ impl Sim {
                     let seat = self.run.to_open(&role).unwrap().seats()[0].key();
                     let signed_out = self.broken_seats.contains(&seat).then(|| "nie jesteś zalogowany".to_string());
                     if let Some(error) = self.broken.clone().or(signed_out) {
-                        self.ev(Event::OpenFailed { role, error })?;
+                        self.ev(Event::OpenFailed { role, error, alternatives: vec![] })?;
                         continue;
                     }
                     self.slugs += 1;

@@ -15,16 +15,18 @@
 //!   turn is immediately interrupted with `turn/interrupt`.
 
 use crate::remote::{Core, now};
+use crate::remote_audio::cut_in::{self, CutIn, ECHO_TAIL, Found, PLAYBACK_DELAY, Played};
+use crate::remote_audio::talk::{has_words, is_murmur, is_own, plain_words};
 use crate::remote_audio::{
     FRAME_SAMPLES, IDLE_TIMEOUT, MAX_INBOUND_FRAME, MAX_STREAM_DURATION, RateLimiter, SAMPLE_RATE,
     TAG_AUDIO_DOWN, TAG_AUDIO_UP, TAG_BARGE_IN, TAG_EVENT, TAG_MUTE, TAG_PING, TAG_PONG,
-    TAG_SPEECH_END, TAG_WORDS, decode_adpcm_f32, encode_adpcm, f32_to_i16, should_remote_barge_in,
+    TAG_SPEECH_END, TAG_WORDS, decode_adpcm_f32, encode_adpcm, f32_to_i16,
     validate_inbound_frame, write_binary_frame,
 };
 use rusty_opus::{Application, OpusDecoder, OpusEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -222,8 +224,22 @@ const OPUS_RTP_STEP_20MS: u64 = 960;
 const DOWNLINK_SPEECH_RMS: f32 = 0.004;
 /// Silence tail after the last audible downlink frame before announcing `listening`.
 const DOWNLINK_END_SILENCE: Duration = Duration::from_millis(850);
-/// How long stale assistant RTP is suppressed after barge-in if no new assistant turn arrives first.
-const BARGE_IN_SUPPRESS: Duration = Duration::from_millis(450);
+/// How long a tentative cut-in hush waits for real words or sustained speech before
+/// concluding it was a cough / noise and resuming playback.
+const TENTATIVE_HUSH_TIMEOUT: Duration = Duration::from_millis(750);
+/// Loud 64 ms blocks during a tentative hush that prove sustained speech (longer than a
+/// cough, loudspeaker echo tail, or brief "mhm") even before transcript text arrives.
+const TENTATIVE_SUSTAINED_BLOCKS: u8 = 5;
+/// Safety release for `UntilNextAssistantTurn`: if the interrupted assistant stream stays
+/// silent for this long after the user turn finished and new audio arrives without `turn.created`.
+const DOWNLINK_TURN_GAP: Duration = Duration::from_millis(1200);
+/// The same release when no user turn came at all: a long noise cut in, so ChatGPT never heard an
+/// interruption and may never announce a new turn. Without it the call would stay silent.
+const NO_USER_TURN_RELEASE: Duration = Duration::from_secs(4);
+/// Number of recent assistant replies kept for self-echo text matching.
+const RECENT_ASSISTANT_TEXTS: usize = 3;
+/// Maximum downlink PCM samples buffered while deciding cough vs real cut-in (~1.2 s).
+const MAX_TENTATIVE_DOWN_SAMPLES: usize = SAMPLE_RATE as usize * 12 / 10;
 /// Handshake timeouts so a broken/unreachable Codex falls back quickly instead of staying silent.
 const RPC_TIMEOUT: Duration = Duration::from_secs(12);
 /// How long Codex may take to end a call before it is killed.
@@ -1061,33 +1077,71 @@ pub fn format_handoff_reply(result: Result<&str, &str>) -> String {
     }
 }
 
+/// True when the spoken phrase is a short explicit interruption word ("stop", "czekaj", "nie")
+/// that must never be dismissed as loudspeaker self-echo.
+pub fn is_interrupt_word(text: &str) -> bool {
+    let words = plain_words(text);
+    !words.is_empty()
+        && words.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "stop"
+                    | "stój"
+                    | "stoj"
+                    | "czekaj"
+                    | "poczekaj"
+                    | "nie"
+                    | "chwilę"
+                    | "chwile"
+                    | "przerwij"
+                    | "zatrzymaj"
+                    | "anuluj"
+                    | "przestań"
+                    | "przestan"
+                    | "wait"
+                    | "no"
+                    | "cancel"
+                    | "hold"
+            )
+        })
+}
+
 /// True when the human explicitly asks to stop/cancel the running delegated task.
 pub fn is_stop_command(text: &str) -> bool {
-    let norm: String = text
-        .trim()
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
-        .collect();
-    let collapsed = norm.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut words = plain_words(text);
+    words.retain(|w| {
+        !matches!(
+            w.as_str(),
+            "desk" | "hej" | "hey" | "ok" | "okej" | "okay" | "dobra" | "proszę" | "prosze" | "please" | "już" | "juz" | "now"
+        )
+    });
+    if words.is_empty() {
+        return false;
+    }
+    let single = |w: &String| {
+        matches!(
+            w.as_str(),
+            "stop" | "stój" | "stoj" | "zatrzymaj" | "anuluj" | "przerwij" | "przestań" | "przestan" | "cancel" | "abort"
+        )
+    };
+    if words.iter().all(single) {
+        return true;
+    }
     matches!(
-        collapsed.as_str(),
-        "stop"
-            | "stój"
-            | "stoj"
-            | "zatrzymaj"
-            | "zatrzymaj to"
+        words.join(" ").as_str(),
+        "zatrzymaj to"
             | "zatrzymaj zadanie"
             | "zatrzymaj agenta"
-            | "anuluj"
+            | "zatrzymaj się"
+            | "zatrzymaj sie"
             | "anuluj to"
             | "anuluj zadanie"
-            | "przerwij"
             | "przerwij to"
             | "przerwij zadanie"
-            | "przestań"
-            | "przestan"
-            | "cancel"
+            | "stop it"
+            | "stop that"
+            | "cancel it"
+            | "cancel that"
     )
 }
 
@@ -1238,16 +1292,60 @@ pub enum CodexOutcome {
     },
 }
 
-/// Generation and suppression state keeping Desktop and Phone (`CallAudioEngine`) strictly in sync
-/// across both user-initiated and server/VAD-detected barge-in events.
-#[derive(Debug, Clone)]
+/// Suppression phase for stale OpenAI downlink audio after a cut-in.
+///
+/// Realtime v3 (`codex app-server` Frameless Bidi) exposes no RPC or data-channel command to
+/// cancel or truncate an assistant turn mid-flight; instead, uplink audio goes continuously to
+/// ChatGPT over WebRTC RTP so the model interrupts natively, while Desk suppresses any trailing
+/// RTP from the interrupted turn until OpenAI starts the next assistant turn (`turn.created`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BargeSuppression {
+    /// Normal playback.
+    None,
+    /// Phone was hushed right away on `CutIn` detection while waiting briefly to confirm real
+    /// words vs a cough, "mhm", or loudspeaker echo.
+    Tentative {
+        detected_at: Instant,
+        lead_ms: u32,
+        alike: f32,
+        user_turn_seen: bool,
+        only_murmur: bool,
+        sustained_blocks: u8,
+    },
+    /// Confirmed barge-in: drop all stale assistant RTP until a new assistant turn starts.
+    UntilNextAssistantTurn {
+        since: Instant,
+        user_turn_done_at: Option<Instant>,
+        last_dropped_audible_at: Option<Instant>,
+    },
+}
+
+/// Action returned by `BargeInState` for the stream loop to execute on the phone link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BargeAction {
+    None,
+    /// Flush phone playback immediately with a higher-generation silent frame (no `barge_in` UI
+    /// event yet — wait briefly to confirm it wasn't a cough or "mhm").
+    HushPhone { generation: u32 },
+    /// Confirmed interruption: emit `{"kind":"barge_in","gen":...}` and record a cut-in timing.
+    ConfirmBargeIn { generation: u32, quiet_ms: u32 },
+    /// False alarm (cough, "mhm", or Desk's own echo): teach `CutIn` via `ear.nobody(echo)`
+    /// and resume playback of buffered downlink audio.
+    ResumeFalseAlarm { echo: bool },
+}
+
+/// Generation, echo-tracking, and suppression state keeping Desktop and Phone (`CallAudioEngine`)
+/// strictly in sync across user-initiated, `CutIn`-detected, and server-detected barge-in events.
+#[derive(Debug)]
 pub struct BargeInState {
     pub speech_gen: u32,
     pub assistant_speaking: bool,
     pub assistant_speaking_since: Option<Instant>,
     pub last_audible_at: Option<Instant>,
-    pub suppressed_until: Option<Instant>,
-    pub barge_hot: u8,
+    pub down_ends: Option<Instant>,
+    pub suppression: BargeSuppression,
+    pub played: Played,
+    pub recent_assistant_words: VecDeque<Vec<String>>,
 }
 
 impl BargeInState {
@@ -1257,37 +1355,348 @@ impl BargeInState {
             assistant_speaking: false,
             assistant_speaking_since: None,
             last_audible_at: None,
-            suppressed_until: None,
-            barge_hot: 0,
+            down_ends: None,
+            suppression: BargeSuppression::None,
+            played: Played::default(),
+            recent_assistant_words: VecDeque::with_capacity(RECENT_ASSISTANT_TEXTS),
         }
     }
 
-    /// Triggers barge-in: bumps `speech_gen` by 2 so the next reply is guaranteed `>=` the phone's
-    /// `activeGen` even when both sides increment on `TAG_BARGE_IN` + `{"kind":"barge_in"}`.
+    /// Remembers the words of a recent assistant utterance so loudspeaker echo can be matched.
+    pub fn record_assistant_text(&mut self, text: &str) {
+        let words = plain_words(text);
+        if words.is_empty() {
+            return;
+        }
+        if self.recent_assistant_words.len() == RECENT_ASSISTANT_TEXTS {
+            self.recent_assistant_words.pop_front();
+        }
+        self.recent_assistant_words.push_back(words);
+    }
+
+    /// Records a decoded downlink audio chunk sent to the phone so `CutIn` knows what Desk plays.
+    pub fn record_downlink_played(&mut self, now: Instant, length: Duration, level: f32) {
+        let ends = self.down_ends.unwrap_or(now).max(now + PLAYBACK_DELAY) + length;
+        self.down_ends = Some(ends);
+        self.played.push(ends, length, level);
+    }
+
+    /// True while ChatGPT's voice is playing on the phone or its echo may still be returning.
+    pub fn is_sounding(&self, now: Instant) -> bool {
+        matches!(self.suppression, BargeSuppression::None)
+            && (self.assistant_speaking
+                || self.down_ends.is_some_and(|ends| now < ends + ECHO_TAIL))
+    }
+
+    /// True while tentatively hushed waiting to distinguish real words from a cough or "mhm".
+    pub fn is_tentative(&self) -> bool {
+        matches!(self.suppression, BargeSuppression::Tentative { .. })
+    }
+
+    /// Triggers an immediate confirmed barge-in (e.g. manual tap `TAG_BARGE_IN`): bumps
+    /// `speech_gen` by 2 so the next reply is guaranteed `>=` the phone's `activeGen`, and
+    /// suppresses stale downlink audio until OpenAI starts the next assistant turn.
     pub fn trigger_barge_in(&mut self, now: Instant) -> u32 {
         self.speech_gen = self.speech_gen.wrapping_add(2);
         self.assistant_speaking = false;
         self.assistant_speaking_since = None;
         self.last_audible_at = None;
-        self.suppressed_until = Some(now + BARGE_IN_SUPPRESS);
-        self.barge_hot = 0;
+        self.down_ends = None;
+        self.played.cut(now);
+        self.suppression = BargeSuppression::UntilNextAssistantTurn {
+            since: now,
+            user_turn_done_at: None,
+            last_dropped_audible_at: None,
+        };
         self.speech_gen
+    }
+
+    fn confirm_tentative(&mut self, now: Instant, quiet_ms: u32) -> BargeAction {
+        let generation = self.trigger_barge_in(now);
+        BargeAction::ConfirmBargeIn { generation, quiet_ms }
+    }
+
+    /// Processes one 64 ms (1024-sample) 16 kHz uplink block using `CutIn`.
+    pub fn feed_uplink_block(
+        &mut self,
+        ear: &mut CutIn,
+        block: cut_in::Block,
+        now: Instant,
+    ) -> BargeAction {
+        if self.is_tentative() {
+            let loud = ear.continues(&block);
+            return self.on_tentative_block(now, loud);
+        }
+        if self.is_sounding(now) {
+            if let Some(found) = ear.hear(block, &self.played, now) {
+                return self.on_cut_in_found(now, found);
+            }
+            return BargeAction::None;
+        }
+        ear.quiet(&block);
+        BargeAction::None
+    }
+
+    /// Called when `CutIn::hear` detects a person talking over Desk's voice.
+    pub fn on_cut_in_found(&mut self, now: Instant, found: Found) -> BargeAction {
+        if !matches!(self.suppression, BargeSuppression::None) {
+            return BargeAction::None;
+        }
+        self.speech_gen = self.speech_gen.wrapping_add(1);
+        self.down_ends = None;
+        self.played.cut(now);
+        self.suppression = BargeSuppression::Tentative {
+            detected_at: now,
+            lead_ms: found.lead_ms,
+            alike: found.alike,
+            user_turn_seen: false,
+            only_murmur: false,
+            sustained_blocks: 0,
+        };
+        BargeAction::HushPhone { generation: self.speech_gen }
+    }
+
+    fn on_tentative_block(&mut self, now: Instant, loud: bool) -> BargeAction {
+        let BargeSuppression::Tentative {
+            detected_at,
+            lead_ms,
+            alike,
+            user_turn_seen,
+            only_murmur,
+            mut sustained_blocks,
+        } = self.suppression
+        else {
+            return BargeAction::None;
+        };
+        if loud {
+            sustained_blocks = sustained_blocks.saturating_add(1);
+            if sustained_blocks >= TENTATIVE_SUSTAINED_BLOCKS && !only_murmur {
+                return self.confirm_tentative(now, lead_ms);
+            }
+            self.suppression = BargeSuppression::Tentative {
+                detected_at,
+                lead_ms,
+                alike,
+                user_turn_seen,
+                only_murmur,
+                sustained_blocks,
+            };
+            return BargeAction::None;
+        }
+        self.poll_tentative_timeout(now)
+    }
+
+    /// Resolves a tentative hush once `TENTATIVE_HUSH_TIMEOUT` has passed without sustained speech.
+    pub fn poll_tentative_timeout(&mut self, now: Instant) -> BargeAction {
+        let BargeSuppression::Tentative {
+            detected_at,
+            lead_ms,
+            alike,
+            user_turn_seen,
+            only_murmur,
+            ..
+        } = self.suppression
+        else {
+            return BargeAction::None;
+        };
+        if now.saturating_duration_since(detected_at) < TENTATIVE_HUSH_TIMEOUT {
+            return BargeAction::None;
+        }
+        if user_turn_seen && !only_murmur {
+            self.confirm_tentative(now, lead_ms)
+        } else {
+            self.suppression = BargeSuppression::None;
+            BargeAction::ResumeFalseAlarm {
+                echo: !only_murmur && alike >= 0.75,
+            }
+        }
+    }
+
+    /// Called when OpenAI signals `turn.created` with `role: "user"`.
+    pub fn on_user_turn_started(&mut self, now: Instant) -> BargeAction {
+        match self.suppression {
+            BargeSuppression::Tentative {
+                detected_at,
+                lead_ms,
+                alike,
+                only_murmur,
+                sustained_blocks,
+                ..
+            } => {
+                self.suppression = BargeSuppression::Tentative {
+                    detected_at,
+                    lead_ms,
+                    alike,
+                    user_turn_seen: true,
+                    only_murmur,
+                    sustained_blocks,
+                };
+                BargeAction::None
+            }
+            BargeSuppression::None if self.assistant_speaking => {
+                self.speech_gen = self.speech_gen.wrapping_add(1);
+                self.down_ends = None;
+                self.played.cut(now);
+                self.suppression = BargeSuppression::Tentative {
+                    detected_at: now,
+                    lead_ms: 0,
+                    alike: 0.0,
+                    user_turn_seen: true,
+                    only_murmur: false,
+                    sustained_blocks: 0,
+                };
+                BargeAction::HushPhone { generation: self.speech_gen }
+            }
+            _ => BargeAction::None,
+        }
+    }
+
+    /// Called on user transcript delta (`is_final == false`) or final (`is_final == true`).
+    /// Filters out brief backchannels ("mhm", "aha") and loudspeaker self-echo while confirming
+    /// real interruptions ("stop", "czekaj", "nie", or any new request).
+    pub fn on_user_transcript(
+        &mut self,
+        now: Instant,
+        full_text: &str,
+        is_final: bool,
+    ) -> BargeAction {
+        let trimmed = full_text.trim();
+        if is_final
+            && let BargeSuppression::UntilNextAssistantTurn {
+                since,
+                last_dropped_audible_at,
+                ..
+            } = self.suppression
+        {
+            self.suppression = BargeSuppression::UntilNextAssistantTurn {
+                since,
+                user_turn_done_at: Some(now),
+                last_dropped_audible_at,
+            };
+        }
+        if !has_words(trimmed) {
+            if is_final
+                && let BargeSuppression::Tentative { alike, .. } = self.suppression
+            {
+                self.suppression = BargeSuppression::None;
+                return BargeAction::ResumeFalseAlarm { echo: alike >= 0.75 };
+            }
+            return BargeAction::None;
+        }
+        if is_murmur(trimmed) {
+            if let BargeSuppression::Tentative {
+                detected_at,
+                lead_ms,
+                alike,
+                user_turn_seen,
+                sustained_blocks,
+                ..
+            } = self.suppression
+            {
+                if is_final {
+                    self.suppression = BargeSuppression::None;
+                    return BargeAction::ResumeFalseAlarm { echo: false };
+                }
+                self.suppression = BargeSuppression::Tentative {
+                    detected_at,
+                    lead_ms,
+                    alike,
+                    user_turn_seen,
+                    only_murmur: true,
+                    sustained_blocks,
+                };
+            }
+            return BargeAction::None;
+        }
+        let alike = match self.suppression {
+            BargeSuppression::Tentative { alike, .. } => alike,
+            _ => 0.0,
+        };
+        if alike > 0.0
+            && !is_interrupt_word(trimmed)
+            && is_own(trimmed, alike, &self.recent_assistant_words)
+        {
+            if is_final && self.is_tentative() {
+                self.suppression = BargeSuppression::None;
+                return BargeAction::ResumeFalseAlarm { echo: true };
+            }
+            return BargeAction::None;
+        }
+        match self.suppression {
+            BargeSuppression::Tentative { lead_ms, .. } => {
+                let action = self.confirm_tentative(now, lead_ms);
+                if is_final
+                    && let BargeSuppression::UntilNextAssistantTurn {
+                        since,
+                        last_dropped_audible_at,
+                        ..
+                    } = self.suppression
+                {
+                    self.suppression = BargeSuppression::UntilNextAssistantTurn {
+                        since,
+                        user_turn_done_at: Some(now),
+                        last_dropped_audible_at,
+                    };
+                }
+                action
+            }
+            BargeSuppression::None if self.assistant_speaking => {
+                let action = self.confirm_tentative(now, 0);
+                if is_final
+                    && let BargeSuppression::UntilNextAssistantTurn {
+                        since,
+                        last_dropped_audible_at,
+                        ..
+                    } = self.suppression
+                {
+                    self.suppression = BargeSuppression::UntilNextAssistantTurn {
+                        since,
+                        user_turn_done_at: Some(now),
+                        last_dropped_audible_at,
+                    };
+                }
+                action
+            }
+            _ => BargeAction::None,
+        }
     }
 
     /// Called when OpenAI explicitly starts a new assistant turn over `oai-events`.
     pub fn on_assistant_turn_started(&mut self) {
-        self.suppressed_until = None;
+        self.suppression = BargeSuppression::None;
     }
 
-    /// Returns whether an incoming downlink frame should be dropped due to active barge-in suppression.
-    pub fn is_suppressed(&mut self, now: Instant) -> bool {
-        if let Some(until) = self.suppressed_until {
-            if now < until {
-                return true;
+    /// Returns whether an incoming downlink frame should be dropped due to confirmed suppression.
+    /// Does not expire on a fixed 450 ms timer — stale audio stays muted until a new assistant
+    /// turn starts (or after a full `DOWNLINK_TURN_GAP` silence once the user turn has finished).
+    pub fn is_suppressed(&mut self, now: Instant, audible: bool) -> bool {
+        match self.suppression {
+            BargeSuppression::None => false,
+            BargeSuppression::Tentative { .. } => true,
+            BargeSuppression::UntilNextAssistantTurn {
+                since,
+                user_turn_done_at,
+                last_dropped_audible_at,
+            } => {
+                let last_old = last_dropped_audible_at.unwrap_or(since);
+                if audible
+                    && (user_turn_done_at.is_some()
+                        || now.saturating_duration_since(since) >= NO_USER_TURN_RELEASE)
+                    && now.saturating_duration_since(last_old) >= DOWNLINK_TURN_GAP
+                {
+                    self.suppression = BargeSuppression::None;
+                    return false;
+                }
+                if audible {
+                    self.suppression = BargeSuppression::UntilNextAssistantTurn {
+                        since,
+                        user_turn_done_at,
+                        last_dropped_audible_at: Some(now),
+                    };
+                }
+                true
             }
-            self.suppressed_until = None;
         }
-        false
     }
 
     /// Notes an audible downlink frame; returns `true` when transitioning from idle -> speaking.
@@ -1304,6 +1713,7 @@ impl BargeInState {
     /// Returns `true` when the assistant finished speaking after `DOWNLINK_END_SILENCE`.
     pub fn check_speech_ended(&mut self, now: Instant) -> bool {
         if self.assistant_speaking
+            && !self.is_tentative()
             && self
                 .last_audible_at
                 .is_some_and(|t| now.saturating_duration_since(t) >= DOWNLINK_END_SILENCE)
@@ -1311,7 +1721,7 @@ impl BargeInState {
             self.assistant_speaking = false;
             self.assistant_speaking_since = None;
             self.last_audible_at = None;
-            self.barge_hot = 0;
+            self.down_ends = None;
             return true;
         }
         false
@@ -2184,7 +2594,7 @@ where
         };
 
     // 5. Start realtime v3 session with WebRTC transport and clientManagedHandoffs.
-    let prompt = build_realtime_prompt(context.as_deref());
+    let prompt = format!("{} {}", build_realtime_prompt(context.as_deref()), crate::spoken_now::line());
     let start_params = json!({
         "threadId": thread_id,
         "outputModality": "audio",
@@ -2582,9 +2992,12 @@ where
 
     let mut limiter = RateLimiter::new();
     let mut barge = BargeInState::new(1);
+    let mut ear = CutIn::new();
+    let mut cut_in_buf: Vec<f32> = Vec::with_capacity(cut_in::N * 2);
     let mut down_seq: u32 = 0;
     let mut down_adpcm_step: u8 = 0;
     let mut down_pcm_i16: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 4);
+    let mut tentative_down_pcm: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 8);
     let mut up_pcm_f32: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 2);
     let mut opus_out_buf = [0u8; 1500];
     let mut opus_dec_buf = vec![0.0f32; MAX_OPUS_FRAME_16K];
@@ -2600,6 +3013,78 @@ where
     let mut keepalive_tick = tokio::time::interval(Duration::from_millis(20));
 
     let mut fallback_kind: Option<CodexFailureKind> = None;
+
+    macro_rules! flush_down_pcm {
+        ($now_f:expr) => {
+            while down_pcm_i16.len() >= FRAME_SAMPLES {
+                let chunk: Vec<i16> = down_pcm_i16.drain(..FRAME_SAMPLES).collect();
+                let chunk_rms = (chunk
+                    .iter()
+                    .map(|s| (f32::from(*s) / 32768.0).powi(2))
+                    .sum::<f32>()
+                    / chunk.len() as f32)
+                    .sqrt();
+                let length = Duration::from_secs_f64(chunk.len() as f64 / f64::from(SAMPLE_RATE));
+                barge.record_downlink_played($now_f, length, chunk_rms);
+                let adpcm = encode_adpcm(&chunk, &mut down_adpcm_step);
+                let seq = down_seq;
+                down_seq = down_seq.wrapping_add(1);
+                let mut payload = Vec::with_capacity(8 + adpcm.len());
+                payload.extend_from_slice(&barge.speech_gen.to_be_bytes());
+                payload.extend_from_slice(&seq.to_be_bytes());
+                payload.extend_from_slice(&adpcm);
+                let _ = out_tx.try_send((TAG_AUDIO_DOWN, payload));
+            }
+        };
+    }
+
+    macro_rules! apply_barge_action {
+        ($action:expr) => {
+            match $action {
+                BargeAction::None => {}
+                BargeAction::HushPhone { generation } => {
+                    down_pcm_i16.clear();
+                    tentative_down_pcm.clear();
+                    down_adpcm_step = 0;
+                    let silence = encode_adpcm(&[0i16; FRAME_SAMPLES], &mut 0);
+                    let seq = down_seq;
+                    down_seq = down_seq.wrapping_add(1);
+                    let mut payload = Vec::with_capacity(8 + silence.len());
+                    payload.extend_from_slice(&generation.to_be_bytes());
+                    payload.extend_from_slice(&seq.to_be_bytes());
+                    payload.extend_from_slice(&silence);
+                    let _ = out_tx.try_send((TAG_AUDIO_DOWN, payload));
+                }
+                BargeAction::ConfirmBargeIn { generation, quiet_ms } => {
+                    down_pcm_i16.clear();
+                    tentative_down_pcm.clear();
+                    down_adpcm_step = 0;
+                    send_phone_event(&out_tx, json!({ "kind": "barge_in", "gen": generation }));
+                    let ts = crate::remote::now();
+                    eprintln!("call: cut-in detected at {ts} ({CALL_VOICE_CODEX}), quiet after {quiet_ms} ms");
+                    let (agent, model) = core.bridge().call_agent_meta(call_id);
+                    core.bridge().call_record_timing(crate::call_timings::CallTimingEntry {
+                        ts,
+                        route: CALL_VOICE_CODEX.into(),
+                        agent,
+                        model,
+                        stt_ms: None,
+                        agent_ms: None,
+                        tts_ms: None,
+                        total_ms: quiet_ms,
+                        kind: Some(crate::call_timings::CALL_TIMING_KIND_BARGE_IN.into()),
+                    });
+                }
+                BargeAction::ResumeFalseAlarm { echo } => {
+                    ear.nobody(echo);
+                    if !tentative_down_pcm.is_empty() {
+                        down_pcm_i16.append(&mut tentative_down_pcm);
+                        flush_down_pcm!(Instant::now());
+                    }
+                }
+            }
+        };
+    }
 
     macro_rules! maybe_stop_active_handoff {
         ($spoken:expr) => {
@@ -2632,6 +3117,7 @@ where
             let trimmed = $spoken.trim();
             if !trimmed.is_empty()
                 && !is_stop_command(trimmed)
+                && !is_murmur(trimmed)
                 && let Some((seq, cancel, turn)) = active_handoff.as_mut()
                 && !cancel.load(Ordering::Acquire)
             {
@@ -2666,11 +3152,13 @@ where
                     &out_tx,
                     json!({ "kind": "activity", "text": format!("Zlecam agentowi: {summary}") }),
                 );
+                let announce = format!("Sprawdzam. Zlecam agentowi: {summary}.");
+                barge.record_assistant_text(&announce);
                 rpc.send_fire_and_forget(
                     "thread/realtime/appendSpeech",
                     json!({
                         "threadId": thread_id,
-                        "text": format!("Sprawdzam. Zlecam agentowi: {summary}."),
+                        "text": announce,
                     }),
                 );
                 spawn_handoff_agent(
@@ -2723,6 +3211,7 @@ where
                 }
                 Event::ChannelOpen(_, label) if label == "oai-events" => {
                     if let Some(greet) = pending_greeting.take() {
+                        barge.record_assistant_text(&greet);
                         rpc.send_fire_and_forget(
                             "thread/realtime/appendSpeech",
                             json!({ "threadId": thread_id, "text": greet }),
@@ -2737,6 +3226,7 @@ where
                         match parse_oai_data_event(text) {
                             OaiDataEvent::SessionStarted => {
                                 if let Some(greet) = pending_greeting.take() {
+                                    barge.record_assistant_text(&greet);
                                     rpc.send_fire_and_forget(
                                         "thread/realtime/appendSpeech",
                                         json!({ "threadId": thread_id, "text": greet }),
@@ -2747,26 +3237,18 @@ where
                             OaiDataEvent::UserTurnStarted => {
                                 user_interim.clear();
                                 human_gate.on_user_turn_started();
-                                if barge.assistant_speaking {
-                                    barge.trigger_barge_in(Instant::now());
-                                    down_pcm_i16.clear();
-                                    down_adpcm_step = 0;
-                                    send_phone_event(&out_tx, json!({ "kind": "barge_in" }));
-                                }
+                                let action = barge.on_user_turn_started(Instant::now());
+                                apply_barge_action!(action);
                             }
                             OaiDataEvent::AssistantTurnStarted => {
                                 barge.on_assistant_turn_started();
                             }
                             OaiDataEvent::UserTranscriptDelta(chunk) => {
-                                if barge.assistant_speaking {
-                                    barge.trigger_barge_in(Instant::now());
-                                    down_pcm_i16.clear();
-                                    down_adpcm_step = 0;
-                                    send_phone_event(&out_tx, json!({ "kind": "barge_in" }));
-                                }
                                 human_gate.on_user_transcript_delta(&chunk);
                                 user_interim.push_str(&chunk);
                                 let trimmed = user_interim.trim();
+                                let action = barge.on_user_transcript(Instant::now(), trimmed, false);
+                                apply_barge_action!(action);
                                 if !trimmed.is_empty() {
                                     maybe_stop_active_handoff!(trimmed);
                                     send_phone_event(
@@ -2779,6 +3261,8 @@ where
                                 user_interim.clear();
                                 resume.speech.clear();
                                 live_speech_end = Some(Instant::now());
+                                let action = barge.on_user_transcript(Instant::now(), &transcript, true);
+                                apply_barge_action!(action);
                                 human_gate.on_user_turn_done(&transcript);
                                 maybe_stop_active_handoff!(&transcript);
                                 if transcript != last_user_final {
@@ -2791,6 +3275,7 @@ where
                                 }
                             }
                             OaiDataEvent::AssistantTurnDone(transcript) => {
+                                barge.record_assistant_text(&transcript);
                                 if transcript != last_assistant_reply {
                                     last_assistant_reply = transcript.clone();
                                     send_phone_event(
@@ -2813,9 +3298,6 @@ where
                 }
                 Event::MediaData(md) => {
                     let now_m = Instant::now();
-                    if barge.is_suppressed(now_m) {
-                        continue;
-                    }
                     if let Ok(decoded) =
                         opus_dec.decode(&md.data, MAX_OPUS_FRAME_16K, &mut opus_dec_buf)
                         && decoded > 0
@@ -2823,6 +3305,18 @@ where
                         let slice = &opus_dec_buf[..decoded];
                         let rms = (slice.iter().map(|s| s * s).sum::<f32>() / decoded as f32).sqrt();
                         let audible = rms.is_finite() && rms >= DOWNLINK_SPEECH_RMS;
+                        if barge.is_tentative() {
+                            if audible {
+                                barge.last_audible_at = Some(now_m);
+                            }
+                            if tentative_down_pcm.len() < MAX_TENTATIVE_DOWN_SAMPLES {
+                                tentative_down_pcm.extend_from_slice(&f32_to_i16(slice));
+                            }
+                            continue;
+                        }
+                        if barge.is_suppressed(now_m, audible) {
+                            continue;
+                        }
                         if audible && barge.note_audible_downlink(now_m) {
                             if let Some((started, reply_at)) = pending_handoff_timing.take() {
                                 let to_ms = |d: Duration| d.as_millis().min(u32::MAX as u128) as u32;
@@ -2836,6 +3330,7 @@ where
                                     agent_ms: Some(to_ms(reply_at.saturating_duration_since(started))),
                                     tts_ms: Some(to_ms(now_m.saturating_duration_since(reply_at))),
                                     total_ms: to_ms(now_m.saturating_duration_since(started)),
+                                    kind: None,
                                 });
                             } else if let Some(speech_end) = live_speech_end.take() {
                                 let total_ms = now_m.saturating_duration_since(speech_end).as_millis().min(u32::MAX as u128) as u32;
@@ -2849,6 +3344,7 @@ where
                                     agent_ms: None,
                                     tts_ms: None,
                                     total_ms,
+                                    kind: None,
                                 });
                             }
                             send_phone_event(
@@ -2858,18 +3354,7 @@ where
                         }
                         if barge.assistant_speaking || audible {
                             down_pcm_i16.extend_from_slice(&f32_to_i16(slice));
-                            while down_pcm_i16.len() >= FRAME_SAMPLES {
-                                let chunk: Vec<i16> =
-                                    down_pcm_i16.drain(..FRAME_SAMPLES).collect();
-                                let adpcm = encode_adpcm(&chunk, &mut down_adpcm_step);
-                                let seq = down_seq;
-                                down_seq = down_seq.wrapping_add(1);
-                                let mut payload = Vec::with_capacity(8 + adpcm.len());
-                                payload.extend_from_slice(&barge.speech_gen.to_be_bytes());
-                                payload.extend_from_slice(&seq.to_be_bytes());
-                                payload.extend_from_slice(&adpcm);
-                                let _ = out_tx.try_send((TAG_AUDIO_DOWN, payload));
-                            }
+                            flush_down_pcm!(now_m);
                         }
                     }
                 }
@@ -2983,6 +3468,8 @@ where
                         if role == "user" {
                             resume.speech.clear();
                             live_speech_end = Some(Instant::now());
+                            let action = barge.on_user_transcript(Instant::now(), &text, true);
+                            apply_barge_action!(action);
                             human_gate.on_user_turn_done(&text);
                             maybe_stop_active_handoff!(&text);
                             if text != last_user_final {
@@ -2990,12 +3477,15 @@ where
                                 maybe_add_to_active_handoff!(&text);
                                 send_phone_event(&out_tx, json!({ "kind": "final", "text": text }));
                             }
-                        } else if role == "assistant" && text != last_assistant_reply {
-                            last_assistant_reply = text.clone();
-                            send_phone_event(
-                                &out_tx,
-                                json!({ "kind": "reply", "text": text, "final": true }),
-                            );
+                        } else if role == "assistant" {
+                            barge.record_assistant_text(&text);
+                            if text != last_assistant_reply {
+                                last_assistant_reply = text.clone();
+                                send_phone_event(
+                                    &out_tx,
+                                    json!({ "kind": "reply", "text": text, "final": true }),
+                                );
+                            }
                         }
                     }
                     Some(CodexNotif::Error(msg)) => {
@@ -3069,17 +3559,19 @@ where
                             let _ = out_tx.try_send((TAG_PONG, payload.to_vec()));
                         }
                         TAG_BARGE_IN => {
-                            barge.trigger_barge_in(Instant::now());
+                            let generation = barge.trigger_barge_in(Instant::now());
                             down_pcm_i16.clear();
+                            tentative_down_pcm.clear();
                             down_adpcm_step = 0;
-                            send_phone_event(&out_tx, json!({ "kind": "barge_in" }));
+                            send_phone_event(&out_tx, json!({ "kind": "barge_in", "gen": generation }));
                         }
                         TAG_MUTE => {
                             muted = payload[0] == 1;
                             if muted {
                                 up_pcm_f32.clear();
+                                cut_in_buf.clear();
+                                ear.pause();
                                 resume.speech.clear();
-                                barge.barge_hot = 0;
                             }
                         }
                         TAG_WORDS => {
@@ -3103,27 +3595,15 @@ where
                                     break 'outer;
                                 }
                                 let frame: Vec<f32> = up_pcm_f32.drain(..FRAME_SAMPLES).collect();
+                                let now_up = Instant::now();
                                 let rms = (frame.iter().map(|s| s * s).sum::<f32>()
                                     / frame.len() as f32)
                                     .sqrt();
-                                if !barge.assistant_speaking {
+                                if !barge.is_sounding(now_up) {
                                     resume.remember(&frame);
                                 }
                                 human_gate.note_uplink_audio(rms);
-                                if let Some(since) = barge.assistant_speaking_since {
-                                    if should_remote_barge_in(
-                                        since.elapsed(),
-                                        rms,
-                                        &mut barge.barge_hot,
-                                    ) {
-                                        barge.trigger_barge_in(Instant::now());
-                                        down_pcm_i16.clear();
-                                        down_adpcm_step = 0;
-                                        send_phone_event(&out_tx, json!({ "kind": "barge_in" }));
-                                    }
-                                } else {
-                                    barge.barge_hot = 0;
-                                }
+                                // Forward uplink audio immediately from the very first syllable.
                                 if let Ok(len) =
                                     opus_enc.encode(&frame, FRAME_SAMPLES, &mut opus_out_buf)
                                     && let Some(writer) = rtc.writer(audio_mid)
@@ -3133,11 +3613,19 @@ where
                                     tx_rtp_ts = tx_rtp_ts.wrapping_add(OPUS_RTP_STEP_20MS);
                                     let _ = writer.write(
                                         opus_pt,
-                                        Instant::now(),
+                                        now_up,
                                         rtp_time,
                                         &opus_out_buf[..len],
                                     );
-                                    last_uplink_sent = Instant::now();
+                                    last_uplink_sent = now_up;
+                                }
+                                cut_in_buf.extend_from_slice(&frame);
+                                while cut_in_buf.len() >= cut_in::N {
+                                    let mut block = [0.0f32; cut_in::N];
+                                    block.copy_from_slice(&cut_in_buf[..cut_in::N]);
+                                    cut_in_buf.drain(..cut_in::N);
+                                    let action = barge.feed_uplink_block(&mut ear, block, now_up);
+                                    apply_barge_action!(action);
                                 }
                             }
                         }
@@ -3162,8 +3650,11 @@ where
                     let _ = writer.write(opus_pt, tick_now, rtp_time, &opus_out_buf[..len]);
                     last_uplink_sent = tick_now;
                 }
+                let action = barge.poll_tentative_timeout(tick_now);
+                apply_barge_action!(action);
                 if barge.check_speech_ended(tick_now) {
                     down_pcm_i16.clear();
+                    tentative_down_pcm.clear();
                     let _ = out_tx
                         .try_send((TAG_SPEECH_END, barge.speech_gen.to_be_bytes().to_vec()));
                     send_phone_event(&out_tx, json!({ "kind": "listening" }));
@@ -3191,8 +3682,12 @@ where
     drop(udp);
     up_pcm_f32.fill(0.0);
     up_pcm_f32.clear();
+    cut_in_buf.fill(0.0);
+    cut_in_buf.clear();
     down_pcm_i16.fill(0);
     down_pcm_i16.clear();
+    tentative_down_pcm.fill(0);
+    tentative_down_pcm.clear();
     opus_out_buf.fill(0);
     opus_dec_buf.fill(0.0);
     opus_dec_buf.clear();
@@ -3435,7 +3930,7 @@ mod tests {
     }
 
     #[test]
-    fn barge_in_state_bumps_generation_by_two_and_suppresses_stale_tail() {
+    fn barge_in_state_suppresses_stale_turn_until_next_assistant_turn() {
         let t0 = Instant::now();
         let mut b = BargeInState::new(1);
         assert!(b.note_audible_downlink(t0));
@@ -3443,14 +3938,279 @@ mod tests {
         let next_gen = b.trigger_barge_in(t0 + Duration::from_millis(400));
         assert_eq!(next_gen, 3);
         assert!(!b.assistant_speaking);
-        assert!(b.is_suppressed(t0 + Duration::from_millis(500)));
-        assert!(!b.is_suppressed(t0 + Duration::from_millis(900)));
+        // Stale assistant audio stays suppressed far past the old 450 ms window.
+        assert!(b.is_suppressed(t0 + Duration::from_millis(500), true));
+        assert!(b.is_suppressed(t0 + Duration::from_millis(900), true));
+        assert!(b.is_suppressed(t0 + Duration::from_millis(2000), true));
 
         // Explicit new assistant turn clears suppression immediately.
-        b.trigger_barge_in(t0 + Duration::from_millis(1000));
-        assert!(b.is_suppressed(t0 + Duration::from_millis(1050)));
         b.on_assistant_turn_started();
-        assert!(!b.is_suppressed(t0 + Duration::from_millis(1050)));
+        assert!(!b.is_suppressed(t0 + Duration::from_millis(2020), true));
+    }
+
+    /// A noise without a user turn must not leave the call silent for good.
+    #[test]
+    fn a_cut_in_without_a_user_turn_does_not_silence_the_call_for_good() {
+        let t0 = Instant::now();
+        let mut b = BargeInState::new(1);
+        b.trigger_barge_in(t0);
+        for ms in (0..5000).step_by(500) {
+            assert!(b.is_suppressed(t0 + Duration::from_millis(ms), true), "the old answer goes on at {ms} ms");
+        }
+        assert!(!b.is_suppressed(t0 + Duration::from_millis(6000), true));
+    }
+
+    /// Runs synthetic 16 kHz Codex downlink + phone uplink (with echo & delay) through
+    /// `BargeInState` + `CutIn` in lock-step (matching live 20 ms downlink + 64 ms uplink blocks).
+    /// Returns `(first_hush_after_secs, actions_after_at, confirmed_before_at)`.
+    fn simulate_codex_cut_in(
+        seed: u32,
+        back: f32,
+        late_secs: f32,
+        left: f32,
+        other: &[f32],
+        at_secs: f32,
+        total_secs: f32,
+    ) -> (Option<f32>, Vec<(f32, BargeAction)>, usize) {
+        let rate = SAMPLE_RATE as usize;
+        let desk = crate::remote_audio::cut_in::tests::voice(seed, 0.11, total_secs + 1.0);
+        let start = Instant::now() + Duration::from_secs(5);
+        let mut barge = BargeInState::new(1);
+        let mut ear = CutIn::new();
+        barge.note_audible_downlink(start);
+
+        let mut next_down_chunk: usize = 0;
+        let down_chunks: Vec<&[f32]> = desk.chunks(FRAME_SAMPLES).collect();
+        let air_delay_samples =
+            ((PLAYBACK_DELAY.as_secs_f32() + late_secs) * rate as f32) as usize;
+        // Phone playback mute window: when `HushPhone` flushes the phone buffer, the speaker
+        // stops immediately and only the acoustic tail (`late_secs`) still reaches the mic.
+        let mut phone_silenced_at_sample: Option<usize> = None;
+        let tail_samples = (late_secs * rate as f32) as usize;
+        let mut first_hush = None;
+        let mut actions_after = Vec::new();
+        let mut confirmed_before = 0usize;
+        let mut dice: u32 = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let mut next_rand = || {
+            dice ^= dice << 13;
+            dice ^= dice >> 17;
+            dice ^= dice << 5;
+            dice as f32 / u32::MAX as f32
+        };
+        let total_blocks = (total_secs * rate as f32) as usize / cut_in::N;
+        for n in 0..total_blocks {
+            let t_secs = ((n + 1) * cut_in::N) as f32 / rate as f32;
+            let now = start + Duration::from_secs_f32(t_secs);
+            // Stream decoded downlink chunks up to `now` just like `Event::MediaData`.
+            while next_down_chunk < down_chunks.len() {
+                let down_t = start + Duration::from_millis(20 * next_down_chunk as u64);
+                if down_t > now {
+                    break;
+                }
+                let chunk = down_chunks[next_down_chunk];
+                next_down_chunk += 1;
+                let rms = (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt();
+                let audible = rms >= DOWNLINK_SPEECH_RMS;
+                if !barge.is_tentative() && !barge.is_suppressed(down_t, audible) {
+                    let length = Duration::from_secs_f64(chunk.len() as f64 / f64::from(SAMPLE_RATE));
+                    barge.record_downlink_played(down_t, length, rms);
+                }
+            }
+            let block: cut_in::Block = std::array::from_fn(|j| {
+                let idx = n * cut_in::N + j;
+                let echo_muted =
+                    phone_silenced_at_sample.is_some_and(|at| idx >= at.saturating_add(tail_samples));
+                let echo = if echo_muted {
+                    0.0
+                } else {
+                    idx.checked_sub(air_delay_samples)
+                        .and_then(|k| desk.get(k))
+                        .map_or(0.0, |s| *s * back)
+                };
+                let mine = idx
+                    .checked_sub((at_secs * rate as f32) as usize)
+                    .and_then(|k| other.get(k))
+                    .map_or(0.0, |s| *s * left);
+                (echo * 1.3).tanh() / 1.3 + mine + 0.0012 * (next_rand() - 0.5)
+            });
+            let action = barge.feed_uplink_block(&mut ear, block, now);
+            match action {
+                BargeAction::HushPhone { .. } => {
+                    phone_silenced_at_sample = Some((n + 1) * cut_in::N);
+                    if t_secs >= at_secs {
+                        if first_hush.is_none() {
+                            first_hush = Some(t_secs - at_secs);
+                        }
+                        actions_after.push((t_secs - at_secs, action));
+                    }
+                }
+                BargeAction::ConfirmBargeIn { .. } => {
+                    phone_silenced_at_sample = Some((n + 1) * cut_in::N);
+                    if t_secs < at_secs {
+                        confirmed_before += 1;
+                    } else {
+                        actions_after.push((t_secs - at_secs, action));
+                    }
+                }
+                BargeAction::ResumeFalseAlarm { echo } => {
+                    phone_silenced_at_sample = None;
+                    ear.nobody(echo);
+                    if t_secs >= at_secs {
+                        actions_after.push((t_secs - at_secs, action));
+                    }
+                }
+                BargeAction::None => {}
+            }
+        }
+        (first_hush, actions_after, confirmed_before)
+    }
+
+    #[test]
+    fn codex_cut_in_hears_quiet_voice_at_ear_under_300ms() {
+        // Quiet voice at the ear (level 0.025 * 0.6 = ~0.015 RMS): well below the old 0.045 threshold.
+        let mut delays = Vec::new();
+        let mut confirmed = 0usize;
+        for seed in 1..=20u32 {
+            let mine = crate::remote_audio::cut_in::tests::voice(seed * 131, 0.025, 2.0);
+            let (first_hush, actions, confirmed_before) =
+                simulate_codex_cut_in(seed * 7919, 0.02, 0.09, 0.6, &mine, 3.0 + seed as f32 * 0.013, 6.0);
+            assert_eq!(confirmed_before, 0, "seed {seed}: no false barge-in during ear echo");
+            delays.push(first_hush.unwrap_or(f32::MAX));
+            if actions.iter().any(|(_, a)| matches!(a, BargeAction::ConfirmBargeIn { .. })) {
+                confirmed += 1;
+            }
+        }
+        delays.sort_by(f32::total_cmp);
+        let median = delays[9];
+        assert!(
+            median <= 0.32,
+            "ear quiet voice median hush {median:.3} s (delays: {delays:?})"
+        );
+        assert!(confirmed >= 16, "only {confirmed}/20 quiet voices confirmed barge-in");
+    }
+
+    #[test]
+    fn codex_cut_in_hears_voice_over_loudspeaker_echo() {
+        let mut delays = Vec::new();
+        let mut confirmed = 0usize;
+        for seed in 1..=20u32 {
+            let mine = crate::remote_audio::cut_in::tests::voice(seed * 137, 0.16, 2.0);
+            let (first_hush, actions, confirmed_before) =
+                simulate_codex_cut_in(seed * 7907, 0.22, 0.18, 0.7, &mine, 3.0 + seed as f32 * 0.013, 6.0);
+            assert_eq!(confirmed_before, 0, "seed {seed}: loudspeaker echo alone must not confirm barge-in");
+            delays.push(first_hush.unwrap_or(f32::MAX));
+            if actions.iter().any(|(_, a)| matches!(a, BargeAction::ConfirmBargeIn { .. })) {
+                confirmed += 1;
+            }
+        }
+        delays.sort_by(f32::total_cmp);
+        let median = delays[9];
+        assert!(
+            median <= 0.32,
+            "loudspeaker median hush {median:.3} s (delays: {delays:?})"
+        );
+        assert!(confirmed >= 16, "only {confirmed}/20 loudspeaker voices confirmed barge-in");
+    }
+
+    #[test]
+    fn codex_cut_in_ignores_pure_echo_without_human() {
+        for (name, back, late) in [("ear", 0.02, 0.09), ("loudspeaker", 0.22, 0.18)] {
+            for seed in 1..=15u32 {
+                let (_, actions, confirmed_before) =
+                    simulate_codex_cut_in(seed * 7919, back, late, 0.7, &[], 0.0, 10.0);
+                let confirmed = actions
+                    .iter()
+                    .filter(|(_, a)| matches!(a, BargeAction::ConfirmBargeIn { .. }))
+                    .count();
+                assert_eq!(
+                    confirmed + confirmed_before,
+                    0,
+                    "{name} seed {seed}: pure echo must never confirm barge-in"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn codex_cut_in_ignores_knock_cough_and_murmur_but_triggers_on_stop_wait_no() {
+        // 1. Short knock (~60 ms) never even hushes.
+        let mut dice: u32 = 5;
+        let knock: Vec<f32> = (0..1000)
+            .map(|i| {
+                dice ^= dice << 13;
+                dice ^= dice >> 17;
+                dice ^= dice << 5;
+                let r = dice as f32 / u32::MAX as f32;
+                (r - 0.5) * 1.6 * (-(i as f32) / 250.0).exp()
+            })
+            .collect();
+        let (first_hush, actions, _) =
+            simulate_codex_cut_in(41, 0.02, 0.09, 0.6, &knock, 2.0, 4.0);
+        assert_eq!(first_hush, None, "a short knock must not hush Desk");
+        assert!(
+            !actions
+                .iter()
+                .any(|(_, a)| matches!(a, BargeAction::ConfirmBargeIn { .. })),
+            "a knock must never confirm barge-in"
+        );
+
+        // 2. Cough (~280 ms noise with no words) must not confirm barge-in and resumes playback.
+        let mut c_dice: u32 = 77;
+        let cough: Vec<f32> = (0..SAMPLE_RATE as usize * 28 / 100)
+            .map(|i| {
+                c_dice ^= c_dice << 13;
+                c_dice ^= c_dice >> 17;
+                c_dice ^= c_dice << 5;
+                let r = c_dice as f32 / u32::MAX as f32;
+                (r - 0.5) * 0.7 * (-(i as f32) / 2400.0).exp()
+            })
+            .collect();
+        let (_, cough_actions, _) =
+            simulate_codex_cut_in(53, 0.02, 0.09, 0.6, &cough, 2.0, 4.5);
+        assert!(
+            !cough_actions
+                .iter()
+                .any(|(_, a)| matches!(a, BargeAction::ConfirmBargeIn { .. })),
+            "a cough without words must not confirm barge-in: {cough_actions:?}"
+        );
+
+        // 3. Brief "mhm" does not interrupt; "stop", "czekaj", "nie" always confirm barge-in.
+        let t0 = Instant::now();
+        let mut b = BargeInState::new(1);
+        b.note_audible_downlink(t0);
+        b.record_assistant_text("To nie jest żaden błąd, testy przeszły.");
+        let _ = b.on_user_turn_started(t0 + Duration::from_millis(500));
+        assert_eq!(
+            b.on_user_transcript(t0 + Duration::from_millis(650), "Mhm", false),
+            BargeAction::None
+        );
+        assert_eq!(
+            b.on_user_transcript(t0 + Duration::from_millis(800), "Mhm.", true),
+            BargeAction::ResumeFalseAlarm { echo: false }
+        );
+        assert!(!b.is_suppressed(t0 + Duration::from_millis(820), true));
+
+        for word in ["Stop.", "Czekaj.", "Nie."] {
+            let mut b = BargeInState::new(1);
+            b.note_audible_downlink(t0);
+            b.record_assistant_text("To nie jest żaden błąd, czekaj chwilę.");
+            let _ = b.on_user_turn_started(t0 + Duration::from_millis(500));
+            let act = b.on_user_transcript(t0 + Duration::from_millis(650), word, true);
+            assert!(
+                matches!(act, BargeAction::ConfirmBargeIn { .. }),
+                "{word} must confirm barge-in, got {act:?}"
+            );
+            assert!(b.is_suppressed(t0 + Duration::from_millis(1300), true));
+            assert!(
+                b.is_suppressed(t0 + Duration::from_millis(2000), true),
+                "{word}: stale reply must stay suppressed until next assistant turn"
+            );
+        }
+        // Only "stop" stops a background handoff; "czekaj" and "nie" only hush speech.
+        assert!(is_stop_command("Stop."));
+        assert!(is_stop_command("Desk, stop!"));
+        assert!(!is_stop_command("Czekaj."));
+        assert!(!is_stop_command("Nie."));
     }
 
     #[test]

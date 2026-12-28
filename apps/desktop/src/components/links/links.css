@@ -16,7 +16,6 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .session-browser-resize:focus-visible{outline:2px solid var(--accent)}
 .session-browser-bar{display:flex;align-items:center;gap:2px;height:46px;padding:0 8px;border-bottom:1px solid var(--hairline);flex:none}
 .session-browser-bar .icon-btn{flex:none}
-.session-browser-bar .icon-btn:disabled{opacity:.4;cursor:default}
 .session-browser-address{position:relative;flex:1;min-width:0;margin:0 6px}
 .session-browser-address input{width:100%;height:30px;padding:0 12px;border-radius:9999px;border:1px solid var(--hairline-strong);background:var(--elevated);color:var(--fg);font-size:12px;text-overflow:ellipsis}
 .session-browser-address:has(.session-browser-agent) input{padding-right:80px}
@@ -34,11 +33,11 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .login-bar>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .login-bar>svg,.login-bar>button{flex:none}
 .login-bar>svg{color:var(--fg-muted)}
-.login-bar .btn-primary{padding:6px 12px;border-radius:var(--radius-lg);background:var(--cta-bg);color:var(--cta-fg);font-size:12px;font-weight:600}
+.login-bar .btn-primary{padding:6px 12px;font-size:12px}
 /* Profiles of Chrome: on the start page and in place of a page */
 .profile-button{padding:0;justify-content:center}
 .profile-button[aria-expanded="true"]{background:var(--elevated-2);color:var(--fg)}
-.profile-face{width:22px;height:22px;flex:none;display:inline-grid;place-items:center;border-radius:50%;background:#8EA3C4;color:#0E0E10;font-size:11px;font-weight:600}
+.profile-face{width:22px;height:22px;flex:none;display:inline-grid;place-items:center;border-radius:50%;background:var(--accent);color:#0E0E10;font-size:11px;font-weight:600}
 .profile-face[data-tone="1"]{background:#C2A06C}
 .profile-face[data-tone="2"]{background:#88AE97}
 .profile-panel{width:100%;height:100%;overflow:auto;padding:16px;text-align:left;color:var(--fg)}
@@ -51,13 +50,13 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .profile-head p,.profile-note{margin:0;max-width:none!important;color:var(--fg-muted);font-size:12px!important;text-align:left}
 .profile-note[role="alert"]{color:var(--fg);overflow-wrap:anywhere}
 .profile-rows{width:100%;display:flex;flex-direction:column;gap:6px}
-.profile-row{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas);text-align:left}
+.profile-row{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:8px;background:var(--canvas);text-align:left}
 .profile-row[data-used]{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .profile-row .profile-face{width:30px;height:30px;font-size:13px}
 .profile-row>div{flex:1;min-width:0}
 .profile-row strong{display:block;color:var(--fg);font-size:13px;font-weight:600}
 .profile-row small{display:block;overflow:hidden;color:var(--fg-muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
-.profile-row button{flex:none;display:inline-grid;place-items:center;min-width:52px;min-height:28px;border-radius:6px;font-size:12px}
+.profile-row button{flex:none;display:inline-grid;place-items:center;min-width:52px;min-height:28px;border-radius:8px;font-size:12px}
 .profile-row button:disabled,.profile-action:disabled{opacity:.5;cursor:default}
 .profile-use{padding:4px 12px;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .profile-again{padding:4px 12px;border:1px solid var(--hairline);color:var(--fg-muted)}
@@ -70,7 +69,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .extension-button[aria-expanded="true"]{background:var(--elevated-2);color:var(--fg)}
 .extension-button[data-away] .extension-icon{opacity:.45}
 .extension-icon{width:30px;height:30px;flex:none;display:inline-grid;place-items:center;overflow:hidden;border-radius:8px;background:var(--elevated-2);color:var(--fg-muted)}
-.extension-icon[data-small]{width:20px;height:20px;border-radius:6px}
+.extension-icon[data-small]{width:20px;height:20px;border-radius:8px}
 .extension-icon img{width:100%;height:100%;object-fit:contain}
 .profile-row small.extension-whole{white-space:normal}
 .extension-who{display:flex;align-items:center;gap:12px}
@@ -85,20 +84,18 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .extension-can small,.extension-choice small,.extension-more small{display:block;color:var(--fg-muted);font-size:12px;overflow-wrap:anywhere}
 .extension-where{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;padding:0;border:0}
 .extension-where legend{margin-bottom:8px}
-.extension-choice{display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas);cursor:pointer}
+.extension-choice{display:flex;align-items:flex-start;gap:10px;padding:10px;border:1px solid var(--hairline);border-radius:8px;background:var(--canvas);cursor:pointer}
 .extension-choice:has(:checked){border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .extension-choice input{flex:none;margin:2px 0 0;accent-color:var(--accent)}
 .extension-end{display:flex;justify-content:flex-end;gap:8px}
-.profile-card .extension-end button,.extension-quiet{min-height:28px;border-radius:6px;font-size:12px}
+.profile-card .extension-end button,.extension-quiet{min-height:28px;border-radius:8px;font-size:12px}
 .extension-quiet,.extension-remove{flex:none;padding:4px 12px;border:1px solid var(--hairline);color:var(--fg-muted)}
 .extension-quiet:hover:not(:disabled){background:var(--elevated-2);color:var(--fg)}
 .extension-remove{border-color:color-mix(in srgb,var(--rose) 45%,transparent);color:var(--rose)}
 .extension-remove:hover:not(:disabled){background:color-mix(in srgb,var(--rose) 12%,transparent)}
 .extension-end button:disabled,.extension-quiet:disabled{opacity:.5;cursor:default}
-.extension-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:10px;background:var(--canvas)}
+.extension-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:8px;background:var(--canvas)}
 .extension-row[data-open]{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
-.extension-row .switch{flex:none}
-.extension-row .switch:disabled{opacity:.5;cursor:default}
 .extension-name{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left}
 .extension-name>span:last-child{min-width:0}
 .extension-name strong{display:block;color:var(--fg);font-size:13px;font-weight:600}
@@ -111,7 +108,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .extension-old{align-items:center;text-align:center}
 .extension-old .extension-icon{width:44px;height:44px;border-radius:12px}
 .extension-old .profile-head,.extension-old .profile-head p,.extension-old .profile-note{text-align:center}
-.extension-old .profile-use{min-height:28px;border-radius:6px;font-size:12px}
+.extension-old .profile-use{min-height:28px;border-radius:8px;font-size:12px}
 .extension-old .profile-action{justify-content:center}
 .page-failed{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;margin:auto;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
 .page-failed svg{color:var(--fg-subtle)}
@@ -123,9 +120,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .session-browser .br-start{height:auto;min-height:100%;padding:16px;grid-template-columns:minmax(0,1fr)}
 .session-browser .br-start:has(.profile-rows){align-items:start}
 .session-browser .br-start-card{padding:20px 16px}
-.session-browser-spin{animation:session-browser-spin .9s linear infinite}
-@keyframes session-browser-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.session-browser-spin{animation:none}}
+
 /* No room for the chat, the page and the bot's details: the details come back when the page closes. */
 @media (max-width:1440px){.bots-body-split:has(>.session-browser)>.bots-inspector{display:none}}
 /* Narrow window: the page takes the place of the session, ✕ brings the session back. */

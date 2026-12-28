@@ -151,7 +151,7 @@ export function NativeRemoteView() {
         <header className="page-head" style={{ alignItems: "center" }}>
           <h1 className="hero-title">{tr("Zdalnie i telefon")}</h1>
           <div className="row" style={{ gap: 8 }}>
-            <span className={running ? "dot dot--emerald live-dot" : "dot"} aria-hidden="true" />
+            <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
             <span className="mono">
               {onlineCount} online
             </span>
@@ -178,7 +178,7 @@ export function NativeRemoteView() {
           <div className="remote-grid">
             <div className="stack" style={{ gap: 16, minWidth: 0 }}>
               <section className="remote-pair card surface cyan-glow live-border">
-                <div className="qr pop-in" data-theme="light">
+                <div className="qr" data-theme="light">
                   {qr && cd && !cd.expired ? (
                     <svg
                       viewBox={qr.view}
@@ -243,7 +243,7 @@ export function NativeRemoteView() {
 
                   <div className="row wrap" style={{ gap: 6 }}>
                     <span className="badge badge--emerald">
-                      <span className={running ? "dot dot--emerald live-dot" : "dot"} aria-hidden="true" />
+                      <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
                       {tr("Bezpośrednio w LAN")}
                     </span>
                     <span className="badge badge--accent">
@@ -264,7 +264,7 @@ export function NativeRemoteView() {
                   <h2 className="subheading">{tr("Sparowane urządzenia")}</h2>
                   {deviceList.length > 0 && <span className="badge mono">{deviceList.length}</span>}
                 </div>
-                <div className="list stagger">
+                <div className="list">
                   {deviceList.map((d) => (
                     <div className="remote-unit" key={d.nodeId}>
                       <div className="row" style={{ gap: 12 }}>
@@ -274,7 +274,7 @@ export function NativeRemoteView() {
                         <div className="grow row wrap" style={{ gap: 8 }}>
                           <strong className="ui-strong">{d.name}</strong>
                           <span className="row caption muted" style={{ gap: 4}}>
-                            <span className={d.route ? "dot dot--emerald live-dot" : "dot"} aria-hidden="true" />
+                            <span className={d.route ? "dot dot--emerald" : "dot"} aria-hidden="true" />
                             {d.route ? d.route.kind : tr("offline")} · {d.nodeId.slice(0, 8)}
                           </span>
                         </div>
@@ -349,12 +349,12 @@ export function NativeRemoteView() {
 
             {/* Right phone studio preview matching the mockup — strictly real live data */}
             <section className="surface dot-grid remote-studio" aria-label={tr("Podgląd telefonów")}>
-              <div className="remote-phones stagger">
+              <div className="remote-phones">
                 <div className="remote-phone">
                   <div className="device device--ios" data-theme="obsidian">
                     <div className="status">
                       <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 10 }}>P2P</span>
+                      <span className="mono muted" style={{ fontSize: 11 }}>P2P</span>
                     </div>
                     <div className="appbar">
                       <span className="row" style={{ gap: 6 }}>
@@ -397,11 +397,11 @@ export function NativeRemoteView() {
                   <div className="device device--android" data-theme="obsidian">
                     <div className="status">
                       <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 10 }}>E2E</span>
+                      <span className="mono muted" style={{ fontSize: 11 }}>E2E</span>
                     </div>
                     <div className="appbar">
                       <div className="row" style={{ gap: 6 }}>
-                        <span className={running ? "dot dot--accent live-dot" : "dot"} aria-hidden="true" />
+                        <span className={running ? "dot dot--accent" : "dot"} aria-hidden="true" />
                         <strong className="section">Terminal</strong>
                       </div>
                       <span className="badge badge--accent">iroh</span>
@@ -434,7 +434,7 @@ export function NativeRemoteView() {
 
               <div className="remote-state glass between" role="status">
                 <div className="row wrap" style={{ gap: 8 }}>
-                  <span className={running ? "dot dot--emerald live-dot" : "dot"} aria-hidden="true" />
+                  <span className={running ? "dot dot--emerald" : "dot"} aria-hidden="true" />
                   <span className="ui-strong">{running ? tr("P2P działa") : tr("P2P wyłączone")}</span>
                   <span className="subtle">·</span>
                   <span className="muted caption">

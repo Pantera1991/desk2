@@ -140,7 +140,7 @@ impl McpEngine {
                 args.extend(["--config".into(), format!("mcp_servers.{slug}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\" }}", json!(url))]);
             }
             "gemini" if can_use_gemini_defaults() => {
-                let config = gemini_tile_settings(Some(&url), &[])?;
+                let config = gemini_tile_settings(Some(&url), &[], false)?;
                 let path = sessions_dir(&self.support_dir).join(format!("{slug}.json"));
                 write_json(
                     &path,

@@ -156,6 +156,21 @@ fn is_question_tool(tool: &str) -> bool {
         || tool.eq_ignore_ascii_case("ask_question")
 }
 
+/// Desk MCP tools that enforce their own owner approval inside Desk's local MCP server
+/// (`handoff_conversation` and `check_changed`), plus the read-only workflow guide and draft card
+/// (which start nothing — the owner clicks on the card). For an active swarm member (`in_swarm`),
+/// `workflow_report` is included so it can hand work in without a CLI prompt.
+/// `workflow_start` is deliberately excluded so starting a swarm stays with the owner.
+pub(super) fn is_desk_gated_tool(tool: &str, in_swarm: bool) -> bool {
+    matches!(
+        tool,
+        "mcp__desk__handoff_conversation"
+            | "mcp__desk__check_changed"
+            | "mcp__desk__workflow_guide"
+            | "mcp__desk__workflow_draft"
+    ) || (in_swarm && tool == "mcp__desk__workflow_report")
+}
+
 impl Turn {
     /// Steps of the browser beside the chat that only look at the open page go without a question.
     pub fn allow_looking(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
@@ -171,16 +186,13 @@ impl Turn {
     /// (`handoff_conversation` and `check_changed`) do not need a duplicate Claude CLI prompt
     /// when Desk's own MCP server is attached to this process. Neither do the guide of workflows and a draft:
     /// they start nothing, the owner sees the plan on a card and clicks there.
-    pub fn allow_desk_gated(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
+    /// For an active swarm member (`in_swarm`), `workflow_report` also skips the CLI prompt so it can hand work in.
+    pub fn allow_desk_gated(&mut self, events: &mut Vec<ChatEvent>, in_swarm: bool) -> Option<String> {
         let idx = events.iter().position(|event| {
             matches!(
                 event,
                 PermissionRequest { tool, brake, .. }
-                    if brake.is_empty()
-                        && matches!(
-                            tool.as_str(),
-                            "mcp__desk__handoff_conversation" | "mcp__desk__check_changed" | "mcp__desk__workflow_guide" | "mcp__desk__workflow_draft"
-                        )
+                    if brake.is_empty() && is_desk_gated_tool(tool.as_str(), in_swarm)
             )
         })?;
         let PermissionRequest { id, .. } = events.remove(idx) else { return None };
@@ -1451,19 +1463,31 @@ mod tests {
                 "subtype":"can_use_tool","tool_name":tool,"input":{}
             }});
             let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &req.to_string());
-            let reply = turn.allow_desk_gated(&mut events).expect("Desk-gated MCP tool should skip duplicate CLI prompt");
+            let reply = turn.allow_desk_gated(&mut events, false).expect("Desk-gated MCP tool should skip duplicate CLI prompt");
             assert!(events.is_empty());
             assert!(turn.pending.is_empty());
             let v: Value = serde_json::from_str(&reply).unwrap();
             assert_eq!(v["response"]["request_id"], "r1");
             assert_eq!(v["response"]["response"]["behavior"], "allow");
         }
+        // workflow_report is auto-allowed only for active swarm members.
+        let report = json!({"type":"control_request","request_id":"r3","request":{
+            "subtype":"can_use_tool","tool_name":"mcp__desk__workflow_report","input":{}
+        }});
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &report.to_string());
+        assert!(turn.allow_desk_gated(&mut events, false).is_none());
+        let reply = turn.allow_desk_gated(&mut events, true).expect("swarm member workflow_report should skip CLI prompt");
+        assert!(events.is_empty());
+        let v: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["response"]["request_id"], "r3");
+        assert_eq!(v["response"]["response"]["behavior"], "allow");
+
         for tool in ["Bash", "mcp__other__handoff_conversation", "mcp__other__workflow_draft", "mcp__desk__open_session", "mcp__desk__workflow_start"] {
             let req = json!({"type":"control_request","request_id":"r2","request":{
                 "subtype":"can_use_tool","tool_name":tool,"input":{}
             }});
             let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &req.to_string());
-            assert!(turn.allow_desk_gated(&mut events).is_none(), "{tool} must not be auto-allowed");
+            assert!(turn.allow_desk_gated(&mut events, true).is_none(), "{tool} must not be auto-allowed");
             assert_eq!(events.len(), 1);
             assert!(turn.pending.contains_key("r2"));
         }

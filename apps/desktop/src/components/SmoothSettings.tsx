@@ -61,7 +61,7 @@ export function SmoothSettings() {
   );
 
   return (
-    <div className="page view-fade pp-page">
+    <div className="page pp-page">
       <h1 className="hero-title">{tr("Płynna praca")}</h1>
       <div className="surface card stack">
         <div className="between pp-line">

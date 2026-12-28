@@ -3,7 +3,7 @@
 //! owner types goes into the same tmux pane. Switching between Czat and Terminal
 //! never starts another agent: both views are one conversation.
 
-mod dialog;
+pub(crate) mod dialog;
 mod files;
 pub(crate) mod launch;
 mod stream;
@@ -1205,7 +1205,7 @@ fn choose(state: &crate::App, pane: &ChatPane, slug: &str, message: &str, open: 
         Ok(())
     })?;
     if message.starts_with("/model") {
-        confirm_model(tmux, pane);
+        confirm_model(&tmux, pane);
     }
     Ok(())
 }
@@ -1356,7 +1356,7 @@ pub fn shows_permission_dialog(screen: &str) -> bool {
     tail.iter().any(|l| l.contains("Do you want")) && tail.iter().any(|l| l.contains("1.") && l.contains("Yes"))
 }
 
-fn selected_permission_is_once(screen: &str) -> bool {
+pub(crate) fn selected_permission_is_once(screen: &str) -> bool {
     shows_permission_dialog(screen) && screen.lines().rev().take(40).any(|line| {
         let line = line.trim();
         line.strip_prefix('❯').or_else(|| line.strip_prefix('>'))

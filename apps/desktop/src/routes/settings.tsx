@@ -67,6 +67,7 @@ import { HeatSettings } from "@/components/HeatSettings";
 import { SmoothSettings } from "@/components/SmoothSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
+import { formatModelSize, localSttStatusLine, normalizeSpeechLanguage, SPEECH_LANGUAGE_OPTIONS, type SpeechLanguage } from "./glosModel";
 
 const LANGS: { id: Lang; label: string }[] = [
   { id: "pl", label: "Polski" },
@@ -104,7 +105,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie tinyasr claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
@@ -156,7 +157,7 @@ export function SettingsView() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <nav aria-label={t("opt.categories")} className="stagger">
+        <nav aria-label={t("opt.categories")}>
           {filteredGroups.map((g) => (
             <div key={g.name}>
               <div className="overline">{t(g.name)}</div>
@@ -194,9 +195,40 @@ export function SettingsView() {
 
 function VoiceAndDictationSettings() {
   const tr = useTr();
+  const toast = useToast();
   const qc = useQueryClient();
   const { layout, updateLayout } = useDesk();
   const mac = isMac();
+  const speechLang = normalizeSpeechLanguage(layout?.speechLanguage);
+  const { data: voiceModels } = useQuery({
+    queryKey: ["voice-models"],
+    queryFn: () => api.voiceModelStatus(),
+    refetchInterval: 2500,
+    retry: false,
+  });
+  const tinyPlModel = voiceModels?.models.find((m) => m.id === "tinyasr");
+  const tinyEnModel = voiceModels?.models.find((m) => m.id === "tinyasr-en");
+  const selectedTinyModel = speechLang === "en" ? tinyEnModel : tinyPlModel;
+  const tinyHelperMissing = voiceModels?.stt?.helperAvailable === false;
+  const legacyBytes = voiceModels?.legacyModelsBytes ?? 0;
+  const pickSpeechLanguage = (next: SpeechLanguage) => {
+    void updateLayout({ speechLanguage: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const downloadTinyPack = (modelId: "tinyasr" | "tinyasr-en") => {
+    void api.voiceModelDownload(modelId)
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const removeLegacyModels = () => {
+    void api.voiceRemoveLegacyModels()
+      .then((freed) => {
+        void qc.invalidateQueries({ queryKey: ["voice-models"] });
+        toast(tr("Usunięto stare modele (zwolniono {size}).").replace("{size}", formatModelSize(freed)));
+      })
+      .catch((e) => toast(String(e)));
+  };
   const callVoice = normalizeCallVoiceChoice(layout?.callVoice);
   const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
   const { data: callVoiceStatus } = useQuery({
@@ -266,13 +298,13 @@ function VoiceAndDictationSettings() {
               <button
                 key={p.id}
                 type="button"
-                className="surface lift"
+                className="surface"
                 aria-pressed={active}
                 onClick={() => applyPreset(p.id)}
                 style={{
                   textAlign: "left",
                   padding: "10px 12px",
-                  borderRadius: 10,
+                  borderRadius: 8,
                   cursor: "pointer",
                   border: active ? "1px solid var(--accent)" : "1px solid var(--hairline)",
                   background: active ? "color-mix(in oklab, var(--accent) 10%, var(--canvas))" : "var(--canvas)",
@@ -283,7 +315,7 @@ function VoiceAndDictationSettings() {
               >
                 <div className="between" style={{ gap: 6 }}>
                   <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span className="badge" style={{ fontSize: 10 }}>{tr(p.badge)}</span>
+                  <span className="badge" style={{ fontSize: 11 }}>{tr(p.badge)}</span>
                 </div>
                 <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
               </button>
@@ -386,6 +418,52 @@ function VoiceAndDictationSettings() {
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
+            <span>{tr("4a. Lokalne rozpoznawanie mowy (TinyASR)")}</span>
+            <span className="opt-hint" data-local-stt-status="">
+              {localSttStatusLine(voiceModels, tr)}
+            </span>
+            <span className="opt-hint">
+              {tr("Polski jest domyślny niezależnie od języka interfejsu i systemu. Pakiet angielski (34 MB) pobiera się dopiero po jego wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów.")}
+            </span>
+          </div>
+          <div className="row wrap" style={{ gap: 8 }}>
+            <Seg
+              label={tr("Język rozpoznawania mowy")}
+              value={speechLang}
+              onChange={(v) => pickSpeechLanguage(v as SpeechLanguage)}
+              options={SPEECH_LANGUAGE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+            {!tinyHelperMissing && selectedTinyModel && selectedTinyModel.state !== "ready" && (
+              selectedTinyModel.state === "downloading" ? (
+                <span className="mono opt-hint">
+                  {tr("Pobieranie TinyASR ({pct}%)…").replace("{pct}", String(Math.round(selectedTinyModel.progress)))}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  onClick={() => downloadTinyPack(speechLang === "en" ? "tinyasr-en" : "tinyasr")}
+                >
+                  {tr(speechLang === "en" ? "Pobierz TinyASR English (34 MB)" : "Pobierz TinyASR Polski (34 MB)")}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {legacyBytes > 0 && (
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <span className="opt-hint">
+              {tr("Stare modele rozpoznawania mowy zajmują na dysku {size}. Możesz je bezpiecznie usunąć.").replace("{size}", formatModelSize(legacyBytes))}
+            </span>
+            <button type="button" className="btn-ghost btn-sm" onClick={removeLegacyModels}>
+              {tr("Usuń stare modele")}
+            </button>
+          </div>
+        )}
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
             <span>{tr("Rozmowy z telefonu: kto słucha i mówi")}</span>
             <span className="opt-hint">
               {callVoice === "local"
@@ -443,7 +521,7 @@ function VoiceAndDictationSettings() {
         </div>
       </div>
 
-      <DictationSettingsCard />
+      <DictationSettingsCard voiceModels={voiceModels} />
     </div>
   );
 }
@@ -501,7 +579,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
   return (
     <section className="opt-panel" aria-label={t("opt.t.general")}>
-      <div className="page view-fade">
+      <div className="page">
         <h1 className="hero-title">{t("opt.t.general")}</h1>
         <div className="between">
           <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
@@ -518,11 +596,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <h2 className="section">{t("opt.windowTheme")}</h2>
-          <div className="opt-themes stagger" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+          <div className="opt-themes" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
             {WINDOW_THEMES.map((skin) => {
               const selected = windowTheme === skin.id;
               return (
-                <button key={skin.id} type="button" className="opt-choice lift" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
+                <button key={skin.id} type="button" className="opt-choice" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
                   <WindowThemePreview theme={skin} selected={selected} />
                 </button>
               );
@@ -532,11 +610,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <div className="between"><h2 className="section">{t("opt.terminalTheme")}</h2><span className="mono muted" aria-live="polite">{terminal.name}</span></div>
-          <div className="opt-terms stagger" role="group" aria-label={t("opt.terminalTheme")}>
+          <div className="opt-terms" role="group" aria-label={t("opt.terminalTheme")}>
             {TERMINAL_THEMES.map((sw) => {
               const selected = terminal.id === sw.id;
               return (
-                <button key={sw.id} type="button" className="opt-choice lift" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
+                <button key={sw.id} type="button" className="opt-choice" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
                   <span className="mono opt-prompt" style={{ background: sw.bg, color: sw.fg }} aria-hidden="true">
                     <span style={{ opacity: 0.7 }}>$</span> ls <i />
                     {selected && <IconCheck width={14} height={14} />}
@@ -553,7 +631,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
             <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
             <Stepper value={font} min={11} max={28} labels={stepper} suffix="px" onChange={(n) => void updateLayout({ fontSize: n })} />
           </div>
-          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "12px 16px", borderRadius: 9, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
+          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "12px 16px", borderRadius: 8, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
             <span style={{ opacity: 0.75 }}>{isTauriRuntime() ? t("opt.font") : "~/acme-crm"}</span><span style={{ opacity: 0.65 }}>(main)</span><span>$ pnpm dev</span>
             <i className="cursor" style={{ height: "1.15em", width: ".56em", flex: "none" }} />
           </div>

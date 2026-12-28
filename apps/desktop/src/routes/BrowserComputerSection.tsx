@@ -183,7 +183,7 @@ export function BrowserComputerSection() {
 
   return (
     <section className="opt-panel opt-browser" aria-label={t("opt.t.browser")}>
-      <div className="page view-fade">
+      <div className="page">
         <div className="page-head"><h1 className="hero-title">{t("opt.t.browser")}</h1></div>
         {status?.preview && <div className="row muted">{t("opt.browser.preview")}</div>}
         <div className="opt-fields">

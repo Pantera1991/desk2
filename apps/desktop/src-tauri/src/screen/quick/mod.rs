@@ -5,8 +5,7 @@
 //! to Desk: the application in front, the locks and the stops, and what is
 //! remembered between two calls.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[cfg(any(target_os = "macos", test))]
-mod judge;
+pub(crate) mod judge;
 #[cfg(target_os = "macos")]
 pub(super) mod apps;
 /// It also records how a step would be taken back; nothing asks for that yet.
@@ -22,8 +21,75 @@ mod volume;
 #[cfg(target_os = "macos")]
 mod windows;
 
-use serde_json::Value as Json;
-use tauri::AppHandle;
+use crate::screen::{begin_unlocked, platform};
+use serde_json::{Value as Json, json};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager};
+
+/// More lines than this and the list would cost as much as the picture.
+const LISTED: usize = 160;
+/// The list only saves time, so it is not waited for as long as a command is. A usual window takes 0.05–0.6 s.
+const LOOK: Duration = Duration::from_millis(800);
+/// For this long an application whose window could not be read to the end gets the picture at once.
+const UNREAD: Duration = Duration::from_secs(30);
+static TOO_MUCH: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// The front window as a list, for an agent that gets no picture: `{ app, window, complete, items }`; null when
+/// there is nothing to read it from, or reading it has just taken too long.
+fn look(app: &AppHandle) -> Result<Json, String> {
+    let backend = platform::backend();
+    if !backend.supported() {
+        return Ok(Json::Null);
+    }
+    let epoch = begin_unlocked(app)?;
+    crate::computer::require_not_paused(app)?;
+    backend.require_access()?;
+    let skip = {
+        let unread = TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        unread
+            .as_ref()
+            .and_then(|(name, at)| (at.elapsed() < UNREAD).then(|| name.clone()))
+    };
+    let began = Instant::now();
+    let Some(read) = backend.read_front_window(LOOK, skip.as_deref())? else {
+        return Ok(Json::Null);
+    };
+    // A window that only did not answer for a moment, while it was changing, is worth another look.
+    if !read.view.complete && began.elapsed() >= LOOK / 2 {
+        *TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some((read.app.clone(), Instant::now()));
+    }
+    let window = judge::front_window(&read.view);
+    let Some((title, dialog)) = read
+        .view
+        .windows
+        .get(window)
+        .map(|w| (w.title.clone(), w.modal))
+    else {
+        return Ok(Json::Null);
+    };
+    let (items, all) = judge::listed(&read.view, window, LISTED);
+    app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+    Ok(json!({
+        "app": read.app,
+        "window": title,
+        "dialog": dialog,
+        "complete": read.view.complete && all,
+        "items": items,
+    }))
+}
+
+/// Reads the frontmost non-Desk application into `judge::View` on macOS.
+#[cfg(target_os = "macos")]
+pub(super) fn read_front_window(
+    limit: Duration,
+    skip_app: Option<&str>,
+) -> Option<platform::WindowRead> {
+    desk::read_front_window(limit, skip_app)
+}
 
 #[cfg(target_os = "macos")]
 mod desk {
@@ -129,20 +195,32 @@ mod desk {
         if needs_window || matches!(intent, Intent::Arrange { .. }) {
             input::require_access()?;
         }
-        let front = if needs_window { front() } else { None };
-        if needs_window && front.is_none() {
+        let mut active = if needs_window { front() } else { None };
+        if needs_window && active.is_none() {
             return Ok(Json::Null);
         }
-        let mut plan = match run::find(front.as_ref().map(|(app, _)| app), intent, &Mac) {
+        let mut found = run::find(active.as_ref().map(|(app, _)| app), intent, &Mac);
+        // "Otwórz X" / "Wejdź w X": when there is no such application, click the only control called so in the front window.
+        if found.is_none()
+            && let Intent::Open { app: name } = intent
+            && input::require_access().is_ok()
+        {
+            active = front();
+            if let Some((target, _)) = active.as_ref() {
+                found = run::find(Some(target), &Intent::Click { name: name.clone() }, &Mac);
+            }
+        }
+        let mut plan = match found {
             None => return Ok(Json::Null),
             Some(Found::Refused(why)) => return Ok(json!({ "refused": why })),
             Some(Found::Plan(plan)) => *plan,
         };
-        if matches!(intent, Intent::Arrange { .. }) {
+        if matches!(plan.intent, Intent::Arrange { .. }) {
             plan.area = Some(free_area(app)?);
         }
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-        Ok(keep(epoch, intent, plan, front))
+        let actual = plan.intent.clone();
+        Ok(keep(epoch, &actual, plan, active))
     }
 
     fn middle_of(numbered: &run::Numbered, i: usize) -> (f64, f64) {
@@ -223,36 +301,20 @@ mod desk {
         Ok(keep(epoch, &Intent::Nth, plan, Some(front)))
     }
 
-    /// More lines than this and the list would cost as much as the picture.
-    const LISTED: usize = 160;
-    /// The list only saves time, so it is not waited for as long as a command is. A usual window takes 0.05–0.6 s.
-    const LOOK: Duration = Duration::from_millis(800);
-    /// For this long an application whose window could not be read to the end gets the picture at once.
-    const UNREAD: Duration = Duration::from_secs(30);
-    static TOO_MUCH: Mutex<Option<(String, Instant)>> = Mutex::new(None);
-
-    /// The front window as a list, for an agent that gets no picture: `{ app, window, complete, items }`; null when
-    /// there is nothing to read it from, or reading it has just taken too long.
-    pub fn look(app: &AppHandle) -> Result<Json, String> {
-        let epoch = begin_unlocked(app)?;
-        crate::computer::require_not_paused(app)?;
-        input::require_access()?;
-        let Some((front, _)) = front() else { return Ok(Json::Null) };
-        let unread = TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        if unread.is_some_and(|(name, at)| name == front.name && at.elapsed() < UNREAD) {
-            return Ok(Json::Null);
+    /// Reads the frontmost non-Desk application into the shared `judge::View`.
+    pub(super) fn read_front_window(
+        limit: Duration,
+        skip_app: Option<&str>,
+    ) -> Option<crate::screen::platform::WindowRead> {
+        let (front, _) = front()?;
+        if skip_app == Some(front.name.as_str()) {
+            return None;
         }
-        let began = Instant::now();
-        let tree = front.read_within(LOOK);
-        // A window that only did not answer for a moment, while it was changing, is worth another look.
-        if !tree.view.complete && began.elapsed() >= LOOK / 2 {
-            *TOO_MUCH.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((front.name.clone(), Instant::now()));
-        }
-        let window = judge::front_window(&tree.view);
-        let Some((title, dialog)) = tree.view.windows.get(window).map(|w| (w.title.clone(), w.modal)) else { return Ok(Json::Null) };
-        let (items, all) = judge::listed(&tree.view, window, LISTED);
-        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
-        Ok(json!({ "app": front.name, "window": title, "dialog": dialog, "complete": tree.view.complete && all, "items": items }))
+        let tree = front.read_within(limit);
+        Some(crate::screen::platform::WindowRead {
+            app: front.name,
+            view: tree.view,
+        })
     }
 
     /// What the menu bar and the Dock leave free of the screen with the keyboard.
@@ -401,15 +463,9 @@ pub async fn screen_quick_plan(app: AppHandle, intent: Json) -> Result<Json, Str
 /// The front window as a list of its controls and texts, or null. Changes nothing.
 #[tauri::command]
 pub async fn screen_quick_look(app: AppHandle) -> Result<Json, String> {
-    #[cfg(target_os = "macos")]
-    {
-        tauri::async_runtime::spawn_blocking(move || desk::look(&app)).await.map_err(|e| e.to_string())?
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        Ok(Json::Null)
-    }
+    tauri::async_runtime::spawn_blocking(move || look(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Numbers on the front window. `id` and `part`: only those of one of the six parts of numbers already there.

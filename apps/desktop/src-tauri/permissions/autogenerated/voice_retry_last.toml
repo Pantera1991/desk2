@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-retry-last"
+description = "Enables the voice_retry_last command without any pre-configured scope."
+commands.allow = ["voice_retry_last"]
+
+[[permission]]
+identifier = "deny-voice-retry-last"
+description = "Denies the voice_retry_last command without any pre-configured scope."
+commands.deny = ["voice_retry_last"]

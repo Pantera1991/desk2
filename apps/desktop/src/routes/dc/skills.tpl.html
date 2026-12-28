@@ -13,11 +13,11 @@
       <span class="caption muted" role="status">{{lastSyncLabel}} {{lastSync}}</span>
     </div>
   </header>
-  <div class="kpis stagger" aria-label="Podsumowanie integracji">
+  <div class="kpis" aria-label="Podsumowanie integracji">
     <sc-for list="{{metrics}}" as="metric" hint-placeholder-count="3">
       <div class="sk-metric">
         <div class="sk-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{metric.icon}}"/></svg></div>
-        <div><b class="big-num pop-in">{{metric.value}}</b><span>{{metric.name}}</span></div>
+        <div><b class="big-num">{{metric.value}}</b><span>{{metric.name}}</span></div>
       </div>
     </sc-for>
     <div class="sk-metric">
@@ -56,7 +56,7 @@
             <th style="width:176px">Tryb przekazania</th>
           </tr>
         </thead>
-        <tbody class="stagger">
+        <tbody>
           <sc-for list="{{rows}}" as="row" hint-placeholder-count="9">
             <tr>
               <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div><span class="sk-inline-source mono muted" title="{{row.path}}">{{row.shortSource}}</span></td>
@@ -78,7 +78,7 @@
   </sc-if>
 
   <sc-if value="{{showServers}}" hint-placeholder-val="{{false}}">
-    <div class="sk-grid stagger">
+    <div class="sk-grid">
       <sc-for list="{{servers}}" as="server" hint-placeholder-count="6">
         <article class="surface card stack sk-box {{server.effect}}">
           <div class="between" style="gap:8px">
@@ -113,7 +113,7 @@
 
   <sc-if value="{{showPlugins}}" hint-placeholder-val="{{false}}">
     <sc-if value="{{pluginsEmpty}}"><div class="surface card panel muted">{{nativePlugins}}</div></sc-if>
-    <div class="sk-grid stagger">
+    <div class="sk-grid">
       <sc-for list="{{plugins}}" as="p" hint-placeholder-count="5">
         <article class="surface card stack sk-plugin">
           <div class="row" style="gap:12px">
@@ -149,7 +149,7 @@
           <h2>Udostępniono</h2>
           <div class="row wrap"><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></sc-for></div>
           <h2>Tryb przekazania</h2><p>{{active.modeTitle}}</p>
-          <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
+          <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:8px">{{active.markdown}}</pre></sc-if>
         </article>
       </div>
       <sc-if value="{{active.editable}}" hint-placeholder-val="{{true}}"><footer style="border-top:1px solid var(--hairline)"><button class="btn-primary" style="width:100%" onClick="{{openEditor}}">Otwórz w edytorze ↗</button></footer></sc-if>
