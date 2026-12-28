@@ -162,7 +162,7 @@ fn should_drop_for_tts_echo(
 
 pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> {
     let stt = app.state::<Stt>();
-    stt.warm(app);
+    stt.warm_for(app, session.owner);
     let live = session.owner == Some(super::MicOwner::Live);
     // Let go before anything was recorded: somebody still waits for the sentence.
     let nothing = || match live && !session.cancelled() && !session.displaced() {
@@ -193,12 +193,10 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         return nothing();
     }
     super::listening(app, true, session.held, Some(session.id), session.owner, session.hold_id);
-    let new_vad = || {
-        if session.owner == Some(super::MicOwner::Wake) {
-            Vad::new_with_silence_ms(rate, 480)
-        } else {
-            Vad::new(rate)
-        }
+    let new_vad = || match session.owner {
+        Some(super::MicOwner::Wake) => Vad::for_commands(rate, 480),
+        Some(super::MicOwner::Live) => Vad::for_commands(rate, 950),
+        _ => Vad::new(rate),
     };
     let mut vad = new_vad();
     let mut next_level = Instant::now();
@@ -302,9 +300,9 @@ pub(super) fn prepare_stt_audio(input: &[f32], rate: u32) -> Vec<f32> {
             peak = a;
         }
     }
-    // Gentle AGC for quiet mics (boost up to 4x, target peak 0.72, ignore near-silence).
-    if peak > 0.015 && peak < 0.65 {
-        let gain = (0.72 / peak).min(4.0);
+    // Gentle AGC for quiet mics (boost up to 6x, target peak 0.72, ignore room noise < 0.008).
+    if peak > 0.008 && peak < 0.65 {
+        let gain = (0.72 / peak).min(6.0);
         for s in &mut out {
             *s = (*s * gain).clamp(-1.0, 1.0);
         }

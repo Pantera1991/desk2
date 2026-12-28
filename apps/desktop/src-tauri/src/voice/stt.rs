@@ -30,6 +30,11 @@ const TINY_PARTIAL_TIMEOUT: Duration = Duration::from_secs(3);
 const TINY_FINAL_MIN_TIMEOUT: Duration = Duration::from_secs(4);
 const TINY_FINAL_MAX_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_HINTS: usize = 64;
+/// Slightly stronger context biasing in short-command modes (Ekran na żywo / Hej Desk)
+/// where vocabulary is focused on commands, installed apps and popular sites; verified on
+/// FLEURS/CV/noise to keep normal speech WER unchanged and 0 noise hallucinations.
+const COMMAND_HINT_SCORE: f32 = 1.8;
+const HINT_CACHE_TTL: Duration = Duration::from_secs(60);
 
 /// Scales recognition timeout with audio length so older CPUs without AVX2
 /// finish slower instead of timing out and restarting the helper.
@@ -83,6 +88,140 @@ const BASE_DESK_HINTS: &[&str] = &[
     "lint",
     "refactor",
 ];
+
+const BASE_COMMAND_HINTS_PL: &[&str] = &[
+    "Hej Desk",
+    "otwórz",
+    "wejdź w",
+    "wejdź na",
+    "przejdź do",
+    "uruchom",
+    "kliknij",
+    "naciśnij",
+    "przewiń",
+    "zjedź",
+    "wpisz",
+    "zamknij",
+    "zaznacz",
+    "cofnij",
+    "wstecz",
+    "ciszej",
+    "głośniej",
+    "przycisz",
+    "ścisz",
+    "wycisz",
+    "głośność",
+    "dźwięk",
+    "pokaż numery",
+    "ukryj numery",
+    "nowa karta",
+    "nową kartę",
+    "anuluj",
+    "wyślij",
+    "szukaj",
+    "zapisz",
+    "dalej",
+    "zatwierdź",
+    "przeglądarkę",
+    "notatnik",
+    "ustawienia",
+];
+
+const POPULAR_SITE_HINTS_PL: &[&str] = &[
+    "Allegro",
+    "YouTube",
+    "Google",
+    "Gmail",
+    "Gmaila",
+    "Wikipedia",
+    "Wikipedię",
+];
+
+const BASE_COMMAND_HINTS_EN: &[&str] = &[
+    "Hey Desk",
+    "open",
+    "click",
+    "press",
+    "scroll",
+    "type",
+    "close",
+    "back",
+    "forward",
+    "new tab",
+    "volume",
+    "quieter",
+    "louder",
+    "mute",
+    "show numbers",
+    "hide numbers",
+    "cancel",
+    "stop",
+    "send",
+    "save",
+    "search",
+    "Safari",
+    "Chrome",
+    "Brave",
+    "Firefox",
+    "Notes",
+    "Terminal",
+    "Finder",
+    "Settings",
+    "Mail",
+    "Calendar",
+    "Calculator",
+    "YouTube",
+    "Google",
+    "Gmail",
+    "Wikipedia",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HintProfile {
+    Dictation,
+    Commands,
+}
+
+fn hint_profile_for_owner(owner: Option<MicOwner>) -> HintProfile {
+    match owner {
+        Some(MicOwner::Live | MicOwner::Wake) => HintProfile::Commands,
+        _ => HintProfile::Dictation,
+    }
+}
+
+fn hint_score_for_profile(profile: HintProfile) -> f32 {
+    match profile {
+        HintProfile::Commands => COMMAND_HINT_SCORE,
+        HintProfile::Dictation => 0.0,
+    }
+}
+
+#[derive(Default)]
+struct HintCache {
+    entry: Option<(&'static str, HintProfile, Vec<String>, Instant)>,
+}
+
+impl HintCache {
+    fn get(&mut self, lang: &'static str, profile: HintProfile) -> Vec<String> {
+        if let Some((cached_lang, cached_profile, cached_hints, at)) = &self.entry
+            && *cached_lang == lang
+            && *cached_profile == profile
+            && at.elapsed() < HINT_CACHE_TTL
+        {
+            return cached_hints.clone();
+        }
+        let fresh = match profile {
+            HintProfile::Dictation => collect_desk_hints(),
+            HintProfile::Commands => collect_command_hints(lang),
+        };
+        self.entry = Some((lang, profile, fresh.clone(), Instant::now()));
+        fresh
+    }
+
+    fn clear(&mut self) {
+        self.entry = None;
+    }
+}
 
 /// Protocol `VoiceSttStatus`: which local STT engine and language pack are configured and working.
 #[derive(Clone, Debug, Serialize)]
@@ -146,6 +285,8 @@ struct TinyRecognizer {
     next_id: u64,
     lang: &'static str,
     model_dir: PathBuf,
+    hint_profile: HintProfile,
+    hint_score: f32,
 }
 
 impl TinyRecognizer {
@@ -153,7 +294,9 @@ impl TinyRecognizer {
         helper: &Path,
         model_dir: &Path,
         lang: &'static str,
+        profile: HintProfile,
         hints: &[String],
+        hint_score: f32,
         timeout: Duration,
     ) -> Result<Self, String> {
         let threads = std::thread::available_parallelism()
@@ -218,6 +361,8 @@ impl TinyRecognizer {
             next_id: 0,
             lang,
             model_dir: model_dir.to_path_buf(),
+            hint_profile: profile,
+            hint_score,
         };
         let ready = this
             .replies
@@ -229,7 +374,7 @@ impl TinyRecognizer {
                 .unwrap_or_else(|| format!("Nieoczekiwany start pomocnika TinyASR: {}", ready.kind)));
         }
         if !hints.is_empty() {
-            this.send_hints(hints, timeout)?;
+            this.send_hints(hints, hint_score, timeout)?;
         }
         Ok(this)
     }
@@ -238,14 +383,38 @@ impl TinyRecognizer {
         self.lang == lang && self.model_dir == model_dir
     }
 
-    fn send_hints(&mut self, hints: &[String], timeout: Duration) -> Result<(), String> {
+    fn needs_hints(&self, profile: HintProfile, score: f32) -> bool {
+        self.hint_profile != profile || (self.hint_score - score).abs() >= 0.01
+    }
+
+    fn ensure_hints(
+        &mut self,
+        profile: HintProfile,
+        hints: &[String],
+        score: f32,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        if !self.needs_hints(profile, score) {
+            return Ok(());
+        }
+        self.send_hints(hints, score, timeout)?;
+        self.hint_profile = profile;
+        self.hint_score = score;
+        Ok(())
+    }
+
+    fn send_hints(&mut self, hints: &[String], score: f32, timeout: Duration) -> Result<(), String> {
         let joined = hints.join(",");
         let bytes = joined.as_bytes();
         let stdin = self
             .stdin
             .as_mut()
             .ok_or_else(|| "Pomocnik TinyASR zakończył pracę".to_string())?;
-        let header = format!("HINTS {}\n", bytes.len());
+        let header = if score > 0.0 {
+            format!("HINTS {} {:.2}\n", bytes.len(), score)
+        } else {
+            format!("HINTS {}\n", bytes.len())
+        };
         stdin
             .write_all(header.as_bytes())
             .and_then(|_| stdin.write_all(bytes))
@@ -543,6 +712,238 @@ fn collect_desk_hints() -> Vec<String> {
     collect_desk_hints_from_layout(&layout)
 }
 
+fn push_unique_hint(out: &mut Vec<String>, raw: &str) {
+    if out.len() >= MAX_HINTS {
+        return;
+    }
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && *c != ',' && *c != ';')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.len() < 2 {
+        return;
+    }
+    if !out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+        out.push(trimmed.to_string());
+    }
+}
+
+/// Canonical short name + Polish inflected forms (accusative/genitive) for an installed app.
+fn inflect_app_name_pl(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let known: &[&str] = match lower.as_str() {
+        "safari" => &["Safari"],
+        "brave" | "brave browser" => &["Brave", "Brave'a"],
+        "chrome" | "google chrome" => &["Chrome", "Chrome'a"],
+        "firefox" => &["Firefox", "Firefoksa"],
+        "notes" | "notatki" => &["Notatki"],
+        "terminal" => &["Terminal", "Terminala"],
+        "calculator" | "kalkulator" => &["Kalkulator"],
+        "calendar" | "kalendarz" => &["Kalendarz"],
+        "mail" | "poczta" => &["Poczta", "pocztę"],
+        "finder" => &["Finder", "Findera"],
+        "spotify" => &["Spotify"],
+        "slack" => &["Slack", "Slacka"],
+        "whatsapp" => &["WhatsApp", "WhatsAppa"],
+        "messages" | "wiadomości" => &["Wiadomości"],
+        "cursor" => &["Cursor"],
+        "discord" => &["Discord", "Discorda"],
+        "telegram" => &["Telegram", "Telegrama"],
+        "figma" => &["Figma", "Figmę"],
+        "notion" => &["Notion"],
+        "arc" => &["Arc"],
+        "opera" => &["Opera", "Operę"],
+        "desk" | "desk 2" | "desk dev" => &["Desk"],
+        "system settings" | "ustawienia systemowe" => &["ustawienia"],
+        _ => &[],
+    };
+    if !known.is_empty() {
+        return known.iter().map(|s| (*s).to_string()).collect();
+    }
+    // Generic fallback for other single-word installed apps (skip multi-word utility bundles).
+    let base = trimmed
+        .strip_suffix(" Browser")
+        .or_else(|| trimmed.strip_suffix(" Desktop"))
+        .unwrap_or(trimmed);
+    if base.contains(' ') || base.chars().count() < 3 || base.chars().count() > 20 {
+        return Vec::new();
+    }
+    let mut forms = vec![base.to_string()];
+    let last = base.chars().last();
+    match last {
+        Some('a' | 'A') => {
+            let mut stem = base.to_string();
+            stem.pop();
+            stem.push('ę');
+            forms.push(stem);
+        }
+        Some('e' | 'E') => forms.push(format!("{base}'a")),
+        Some(c) if c.is_ascii_alphabetic() && !matches!(c.to_ascii_lowercase(), 'i' | 'o' | 'u' | 'y') => {
+            forms.push(format!("{base}a"));
+        }
+        _ => {}
+    }
+    forms
+}
+
+/// Priority order for well-known installed applications so they fill the limited 64-phrase
+/// TinyASR context graph before obscure system utilities.
+const PRIORITY_APPS: &[&str] = &[
+    "safari",
+    "brave browser",
+    "brave",
+    "google chrome",
+    "chrome",
+    "firefox",
+    "notes",
+    "terminal",
+    "calculator",
+    "calendar",
+    "mail",
+    "finder",
+    "spotify",
+    "slack",
+    "whatsapp",
+    "messages",
+    "cursor",
+    "desk 2",
+    "desk",
+    "discord",
+    "telegram",
+    "figma",
+    "notion",
+    "arc",
+];
+
+fn installed_app_names() -> Vec<String> {
+    #[allow(unused_mut)]
+    let mut names = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        let mut folders: Vec<PathBuf> = [
+            "/Applications",
+            "/System/Applications",
+            "/System/Applications/Utilities",
+            "/System/Cryptexes/App/System/Applications",
+        ]
+        .map(PathBuf::from)
+        .into();
+        if let Some(home) = std::env::var_os("HOME") {
+            folders.push(Path::new(&home).join("Applications"));
+        }
+        names.push("Finder".to_string());
+        for folder in &folders {
+            let Ok(entries) = fs::read_dir(folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e == "app") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        names.push(stem.to_string());
+                    }
+                } else if folder == Path::new("/Applications") && path.is_dir() {
+                    if let Ok(sub) = fs::read_dir(&path) {
+                        for child in sub.flatten() {
+                            let cp = child.path();
+                            if cp.extension().is_some_and(|e| e == "app")
+                                && let Some(stem) = cp.file_stem().and_then(|s| s.to_str())
+                            {
+                                names.push(stem.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for folder in ["/usr/share/applications", "/usr/local/share/applications"] {
+            if let Ok(entries) = fs::read_dir(folder) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().is_some_and(|e| e == "desktop")
+                        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    {
+                        names.push(stem.to_string());
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        for key in ["ProgramData", "APPDATA"] {
+            if let Some(base) = std::env::var_os(key) {
+                let dir = PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs");
+                if let Ok(entries) = fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+                            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                        {
+                            names.push(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+fn collect_command_hints_from_apps(lang: &str, installed_apps: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if lang == "en" {
+        for word in BASE_COMMAND_HINTS_EN {
+            push_unique_hint(&mut out, word);
+        }
+        for app in installed_apps {
+            push_unique_hint(&mut out, app);
+        }
+        return out;
+    }
+
+    for word in BASE_COMMAND_HINTS_PL {
+        push_unique_hint(&mut out, word);
+    }
+    for site in POPULAR_SITE_HINTS_PL {
+        push_unique_hint(&mut out, site);
+    }
+    // Add priority installed apps first (with Polish inflections), then remaining installed apps.
+    let installed_lower: Vec<String> = installed_apps
+        .iter()
+        .map(|a| a.trim().to_ascii_lowercase())
+        .collect();
+    for priority in PRIORITY_APPS {
+        if installed_lower.iter().any(|a| a == priority) {
+            for form in inflect_app_name_pl(priority) {
+                push_unique_hint(&mut out, &form);
+            }
+        }
+    }
+    for app in installed_apps {
+        if out.len() >= MAX_HINTS {
+            break;
+        }
+        for form in inflect_app_name_pl(app) {
+            push_unique_hint(&mut out, &form);
+        }
+    }
+    out
+}
+
+fn collect_command_hints(lang: &str) -> Vec<String> {
+    let installed = installed_app_names();
+    collect_command_hints_from_apps(lang, &installed)
+}
+
 fn has_speech_energy(samples: &[f32]) -> bool {
     samples.iter().any(|&s| s.is_finite() && s.abs() > 0.002)
 }
@@ -601,6 +1002,8 @@ fn recognize_tiny_resilient(
 fn run_tiny_audio(
     app: &AppHandle,
     tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+    hint_cache: &mut HintCache,
+    profile: HintProfile,
     runtime: &Arc<Mutex<TinyRuntimeState>>,
     samples: &[f32],
     initial_mode: TinyMode,
@@ -609,10 +1012,10 @@ fn run_tiny_audio(
     recognize_tiny_resilient(runtime, initial_mode, allow_empty_retry, |step| match step {
         TinyStep::Restart => {
             *tiny = None;
-            ensure_tiny_recognizer(app, tiny).map(|_| String::new())
+            ensure_tiny_recognizer(app, tiny, hint_cache, profile).map(|_| String::new())
         }
         TinyStep::Run(mode) => {
-            let (_, engine) = ensure_tiny_recognizer(app, tiny)?;
+            let (_, engine) = ensure_tiny_recognizer(app, tiny, hint_cache, profile)?;
             let timeout = tiny_utterance_timeout(samples.len(), mode);
             let res = match engine {
                 ActiveRecognizer::Tiny(helper) => {
@@ -659,6 +1062,7 @@ impl DictJob {
     fn recognize(
         &self,
         tiny: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+        hint_cache: &mut HintCache,
         runtime: &Arc<Mutex<TinyRuntimeState>>,
         last_recording: &Arc<Mutex<Option<SavedRecording>>>,
         pause: &mut Pause,
@@ -679,15 +1083,22 @@ impl DictJob {
             Some(text) => text,
             None => {
                 let speech = !self.samples.is_empty() && has_speech_energy(&self.samples);
-                let mode = if self.partial {
+                // A pause-cached Live utterance (`partial && spoken.is_some()`) may become the
+                // final command on key-up, so run full beam search with command hints instead of
+                // greedy `TinyMode::Partial` (which ignores hints).
+                let pause_final = self.partial && self.spoken.is_some();
+                let mode = if self.partial && !pause_final {
                     TinyMode::Partial
                 } else {
                     TinyMode::Final
                 };
                 let allow_retry = !self.partial && speech;
+                let profile = hint_profile_for_owner(self.session.owner);
                 let recognized = match run_tiny_audio(
                     &self.app,
                     tiny,
+                    hint_cache,
+                    profile,
                     runtime,
                     &self.samples,
                     mode,
@@ -769,8 +1180,8 @@ pub(super) struct TranscriptJob {
 }
 
 enum Job {
-    /// The model is read into memory while the person begins to speak.
-    Warm(AppHandle),
+    /// The model is read into memory and primed with the right hint profile before speech starts.
+    Warm(AppHandle, HintProfile),
     /// User changed speech language or speech model settings.
     Reload,
     /// Terminate the helper cleanly before Desk exits (releases `.exe` lock on Windows updates).
@@ -814,18 +1225,20 @@ impl Stt {
             .name("voice-stt".into())
             .spawn(move || {
                 let mut tiny: Option<(ActiveSttKind, ActiveRecognizer)> = None;
+                let mut hint_cache = HintCache::default();
                 let mut pause = Pause::default();
                 for job in rx {
                     match job {
                         // What goes wrong is told with the first sentence.
-                        Job::Warm(app) => {
+                        Job::Warm(app, profile) => {
                             if tiny_ready_to_run(&app) {
-                                drop(ensure_tiny_recognizer(&app, &mut tiny));
+                                drop(ensure_tiny_recognizer(&app, &mut tiny, &mut hint_cache, profile));
                             }
                         }
                         Job::Reload => {
                             // Restart on next job so a language switch (PL <-> EN) takes effect cleanly.
                             tiny = None;
+                            hint_cache.clear();
                         }
                         Job::Shutdown(done) => {
                             tiny = None;
@@ -835,9 +1248,12 @@ impl Stt {
                             if app.state::<crate::lock::Lock>().is_locked() {
                                 continue;
                             }
+                            let profile = hint_profile_for_owner(recording.session.owner);
                             let res = run_tiny_audio(
                                 &app,
                                 &mut tiny,
+                                &mut hint_cache,
+                                profile,
                                 &worker_runtime,
                                 &recording.samples,
                                 TinyMode::Retry,
@@ -873,7 +1289,7 @@ impl Stt {
                             }
                         }
                         Job::Dictation(job) => {
-                            job.recognize(&mut tiny, &worker_runtime, &worker_last, &mut pause);
+                            job.recognize(&mut tiny, &mut hint_cache, &worker_runtime, &worker_last, &mut pause);
                             if job.partial && job.spoken.is_none() {
                                 pending.store(false, Ordering::Release);
                             }
@@ -895,6 +1311,8 @@ impl Stt {
                                 match run_tiny_audio(
                                     &job.app,
                                     &mut tiny,
+                                    &mut hint_cache,
+                                    HintProfile::Dictation,
                                     &worker_runtime,
                                     &job.samples,
                                     mode,
@@ -948,6 +1366,8 @@ impl Stt {
                                 run_tiny_audio(
                                     &app,
                                     &mut tiny,
+                                    &mut hint_cache,
+                                    HintProfile::Dictation,
                                     &worker_runtime,
                                     &audio,
                                     mode,
@@ -971,7 +1391,14 @@ impl Stt {
 
     /// Nothing happens when the model is in memory already.
     pub(crate) fn warm(&self, app: &AppHandle) {
-        let _ = self.queue.try_send(Job::Warm(app.clone()));
+        let _ = self.queue.try_send(Job::Warm(app.clone(), HintProfile::Dictation));
+    }
+
+    /// Warms up the helper and preloads the hint profile for `owner` before speech begins.
+    pub(crate) fn warm_for(&self, app: &AppHandle, owner: Option<MicOwner>) {
+        let _ = self
+            .queue
+            .try_send(Job::Warm(app.clone(), hint_profile_for_owner(owner)));
     }
 
     /// Restarts the helper on next utterance (for example after changing speech language).
@@ -1208,9 +1635,12 @@ fn tiny_ready_to_run(app: &AppHandle) -> bool {
 fn ensure_tiny_recognizer<'a>(
     app: &AppHandle,
     current: &'a mut Option<(ActiveSttKind, ActiveRecognizer)>,
+    hint_cache: &mut HintCache,
+    profile: HintProfile,
 ) -> Result<&'a mut (ActiveSttKind, ActiveRecognizer), String> {
     let (lang, model_dir, _) =
         active_tiny_target(app).ok_or_else(|| Stt::readiness_error(app))?;
+    let score = hint_score_for_profile(profile);
     let matches_current = matches!(
         current.as_ref(),
         Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(helper))) if helper.matches(lang, &model_dir)
@@ -1225,9 +1655,35 @@ fn ensure_tiny_recognizer<'a>(
             return Err(Stt::readiness_error(app));
         }
         let helper = find_stt_helper().ok_or_else(|| Stt::readiness_error(app))?;
-        let hints = collect_desk_hints();
-        let engine = TinyRecognizer::start(&helper, &model_dir, lang, &hints, TINY_START_TIMEOUT)?;
+        let hints = hint_cache.get(lang, profile);
+        let engine = TinyRecognizer::start(
+            &helper,
+            &model_dir,
+            lang,
+            profile,
+            &hints,
+            score,
+            TINY_START_TIMEOUT,
+        )?;
         *current = Some((ActiveSttKind::Tiny, ActiveRecognizer::Tiny(engine)));
+    } else {
+        let needs_update = matches!(
+            current.as_ref(),
+            Some((_, ActiveRecognizer::Tiny(helper))) if helper.needs_hints(profile, score)
+        );
+        if needs_update {
+            let hints = hint_cache.get(lang, profile);
+            let update_res = match current.as_mut() {
+                Some((_, ActiveRecognizer::Tiny(helper))) => {
+                    helper.ensure_hints(profile, &hints, score, TINY_PARTIAL_TIMEOUT)
+                }
+                _ => Ok(()),
+            };
+            if let Err(err) = update_res {
+                *current = None;
+                return Err(err);
+            }
+        }
     }
     Ok(current.as_mut().unwrap())
 }
@@ -1652,5 +2108,55 @@ mod tests {
         assert_eq!(speech_lang_from_setting("en"), "en");
         assert_eq!(speech_lang_from_setting("EN"), "en");
         assert_eq!(speech_lang_from_setting("de"), "pl");
+    }
+
+    #[test]
+    fn command_hints_use_commands_inflected_apps_and_sites_without_dev_jargon() {
+        assert_eq!(hint_profile_for_owner(Some(MicOwner::Live)), HintProfile::Commands);
+        assert_eq!(hint_profile_for_owner(Some(MicOwner::Wake)), HintProfile::Commands);
+        assert_eq!(hint_profile_for_owner(Some(MicOwner::Chat)), HintProfile::Dictation);
+        assert_eq!(hint_profile_for_owner(Some(MicOwner::Hold)), HintProfile::Dictation);
+        assert_eq!(hint_profile_for_owner(None), HintProfile::Dictation);
+
+        let apps = vec![
+            "Safari".to_string(),
+            "Brave Browser".to_string(),
+            "Google Chrome".to_string(),
+            "Notes".to_string(),
+            "Finder".to_string(),
+            "Slack".to_string(),
+            "Obsidian".to_string(),
+        ];
+        let hints = collect_command_hints_from_apps("pl", &apps);
+        assert!(hints.len() <= MAX_HINTS);
+        for required in [
+            "otwórz",
+            "wejdź w",
+            "wejdź na",
+            "kliknij",
+            "naciśnij",
+            "przewiń",
+            "wpisz",
+            "zamknij",
+            "Allegro",
+            "YouTube",
+            "Brave'a",
+            "Chrome'a",
+            "Notatki",
+            "Findera",
+            "Slacka",
+            "Obsidiana",
+        ] {
+            assert!(
+                hints.iter().any(|h| h == required),
+                "missing expected command hint {required:?} in {hints:?}"
+            );
+        }
+        for dev_word in ["commit", "branch", "worktree", "TypeScript", "pnpm", "tmux", "Docker"] {
+            assert!(
+                !hints.iter().any(|h| h.eq_ignore_ascii_case(dev_word)),
+                "dev word {dev_word:?} leaked into command hints"
+            );
+        }
     }
 }

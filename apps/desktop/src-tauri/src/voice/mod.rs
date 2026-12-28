@@ -237,8 +237,11 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(native_dictate::NativeDictateHub::default());
     transcription::setup(app, support);
     shortcuts::setup(app, support);
-    // About 60 MB for as long as Desk runs, so only when asked for; otherwise it is read while the key is held.
-    if std::env::var_os("DESK_WARM_SPEECH").is_some() {
+    // Keep TinyASR (~60 MB) warm from launch so the first spoken command never waits
+    // on process startup or model loading; allow opting out via `DESK_WARM_SPEECH=0`.
+    let warm_opt_out = std::env::var_os("DESK_WARM_SPEECH")
+        .is_some_and(|v| matches!(v.to_str(), Some("0" | "false" | "FALSE")));
+    if !warm_opt_out {
         app.state::<stt::Stt>().warm(app);
     }
     // Seamless upgrade for people who had Whisper or Parakeet on disk: fetch the configured
