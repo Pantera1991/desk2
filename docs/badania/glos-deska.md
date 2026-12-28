@@ -167,12 +167,45 @@ Sprawdzono kod `apps/desktop/scripts/reverb-helper.mjs`, `apps/desktop/src-tauri
 5. **Rozmowy telefoniczne (`apps/desktop/src-tauri/src/remote_audio/talk.rs` i `voice/tts.rs::synthesize_reverb_16k`):**
    - Zmienić nazwę / uogólnić `synthesize_reverb_16k` na `synthesize_local_16k`: dla ZONOS3-Mini strumień 44,1 kHz PCM jest resamplowany na bieżąco (`CallResampler`) do 16 kHz i natychmiast pakowany w 20 ms ramki IMA ADPCM w `Talk::read` — bez czekania na koniec całego zdania!
    - W `emit_incoming_call` (`voice/tts.rs`) zamiast wyłącznie `warm_remote_reverb()` rozgrzewać aktywny silnik lokalny i wstępnie wygenerować powitanie.
-6. **Ustawienia i opisy w interfejsie (`apps/desktop/src/routes/glosModel.ts`, `apps/desktop/src/routes/glos.tsx`, `apps/desktop/src/i18n/pl.ts`, `en.ts`, `packages/protocol`):**
+6. **Ustawienia i opisy w interfejsie (`apps/desktop/src/routes/glosModel.ts`, `apps/desktop/src/routes/dc/glos.tpl.html`, `glos.logic.ts`, `apps/desktop/src/routes/settings.tsx`, `apps/desktop/src/lib/voiceDefaults.ts`, `apps/desktop/src/components/ReverbDownloadPanel.tsx`, `VoiceEnginePanel.tsx`, `apps/desktop/src/i18n/pl.ts`, `en.ts`, `screens.en.ts`, `packages/protocol`):**
    - W `SPEECH` (`glosModel.ts`) dodać wpis `zonos3` jako polecany (`rec: true`, „ZONOS3-Mini · MIT / Apache-2.0 · 1,12 GB · macOS, Windows, Linux”) z wyborem jednego z 4 polskich głosów (Marek, Piotr, Anna, Kasia) i odsłuchem próbki.
-   - Zostawić **`reverb`** w katalogu i na liście wyboru głosu (na macOS Apple Silicon) z wyraźną etykietą **„tylko do użytku niekomercyjnego”** (`CC BY-NC 4.0`).
-   - Zaktualizować teksty `ENGINE_CHOICES` (`Lokalnie`) oraz panel pobierania (współdzielony z `ReverbDownloadPanel`).
+   - Zostawić **`reverb`** na liście głosów i modeli (na macOS Apple Silicon), ale zastąpić prawniczy opis prostym, zawsze widocznym oznaczeniem niekomercyjnym — szczegółowa specyfikacja i gotowe teksty PL/EN w podpunkcie **5.1** poniżej.
+   - Zaktualizować teksty `ENGINE_CHOICES` (`Lokalnie`), `TTS_MODE_OPTIONS` oraz panel pobierania (współdzielony z `ReverbDownloadPanel`).
 7. **Weryfikacja po wbudowaniu:**
-   - Testy jednostkowe protokołu pomocnika, anulowania w trakcie strumienia i fallbacku w `voice/tts.rs` i `remote_audio/talk.rs`, sprawdzenie zmian przez `desk.check_changed` oraz próba ręczna w Desk Dev na Macu i CI na Windows/Linux.
+   - Testy jednostkowe protokołu pomocnika, anulowania w trakcie strumienia i fallbacku w `voice/tts.rs` i `remote_audio/talk.rs`, testy widoczności znacznika niekomercyjnego i jednorazowego komunikatu migracji (`ReverbDownloadPanel.test.tsx`, `VoiceEnginePanel.test.tsx`, `glosModel.test.ts`, `voiceDefaults.test.ts`), sprawdzenie zmian przez `desk.check_changed` oraz próba ręczna w Desk Dev na Macu i CI na Windows/Linux.
+
+### 5.1. Oznaczenie Reverb-TTS: „Tylko do użytku niekomercyjnego” (dopisek do planu)
+
+Dziś informacja o licencji Reverb-TTS pojawia się w `ReverbDownloadPanel.tsx`, `glosModel.ts`, `i18n/pl.ts`, `i18n/en.ts` i `i18n/screens.en.ts`, ale prawniczym językiem („Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego…”) i ginie po pobraniu lub na liście wyboru głosu. Przy wbudowaniu ZONOS3-Mini zastępujemy ją prostym, zawsze widocznym komunikatem w obu językach.
+
+#### Gotowe teksty (PL i EN)
+
+| Element | Polski (`pl`) | Angielski (`en`) |
+|---|---|---|
+| **Znacznik (badge)** | `Tylko do użytku niekomercyjnego` | `Non-commercial use only` |
+| **Proste zdanie pod spodem** | `Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.` | `Do not use this voice at work or for clients. For work, choose ZONOS3-Mini.` |
+| **Odnośnik do licencji** | `Zobacz licencję (CC BY-NC 4.0)` → `https://creativecommons.org/licenses/by-nc/4.0/` *(oraz w panelu/notach: karta modelu `https://huggingface.co/software-mansion/Reverb-TTS`)* | `View license (CC BY-NC 4.0)` → `https://creativecommons.org/licenses/by-nc/4.0/` *(plus model card `https://huggingface.co/software-mansion/Reverb-TTS`)* |
+| **Jednorazowy komunikat po aktualizacji (tytuł)** | `Używasz głosu Reverb-TTS (tylko do użytku niekomercyjnego)` | `You are using the Reverb-TTS voice (non-commercial use only)` |
+| **Treść komunikatu** | `Reverb-TTS zostaje włączony tak jak dotąd. Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.` | `Reverb-TTS stays on as before. Do not use this voice at work or for clients. For work, choose ZONOS3-Mini.` |
+| **Przycisk główny** | `Przełącz na ZONOS3-Mini` | `Switch to ZONOS3-Mini` |
+| **Przycisk drugorzędny** | `Zostaw Reverb (prywatnie)` | `Keep Reverb (personal use)` |
+
+#### Gdzie to pokazać i jak ma działać
+
+1. **Lista głosów i modeli — zawsze widoczne (przed pobraniem, po pobraniu i po wybraniu):**
+   - **Ekran Głos (`apps/desktop/src/routes/glosModel.ts`, `apps/desktop/src/routes/dc/glos.tpl.html`, `glos.logic.ts`):** w `SpeechModelRow` dodać pole `nonCommercial: true` i `licenseUrl` dla wpisu `reverb`. Obok nazwy `Reverb-TTS` zawsze renderować wyraźny znacznik (np. `badge badge--amber`) **`Tylko do użytku niekomercyjnego`** — niezależnie od tego, czy model ma stan `idle`, `busy`, czy `done` (`✓ Pobrano`). Pod nazwą wyświetlać proste zdanie `Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.` oraz klikalny odnośnik `Zobacz licencję (CC BY-NC 4.0)` (otwierany w przeglądarce systemowej przez `openUrl`).
+   - **Ustawienia → „4. Głos wyjściowy (TTS)” (`apps/desktop/src/routes/settings.tsx`, `apps/desktop/src/lib/voiceDefaults.ts`):** przy opcji `Reverb-TTS` w `TTS_MODE_OPTIONS` dodać znacznik `Tylko do użytku niekomercyjnego` widoczny na liście wyboru, a gdy `ttsMode === "reverb"` (także po pobraniu i wybraniu!), pod wyborem zawsze pokazywać proste zdanie z odnośnikiem do licencji zamiast obecnego opisu technicznego.
+   - **Panel aktywnego silnika i pobierania (`apps/desktop/src/components/VoiceEnginePanel.tsx`, `ReverbDownloadPanel.tsx`, `apps/desktop/src/lib/voiceEngine.ts`):**
+     - W `ReverbDownloadPanel.tsx` zastąpić prawniczy akapit `text.pl.license` / `text.en.license` znacznikiem + prostym zdaniem + odnośnikiem do licencji (z krótką dopiską o dekoderze Higgs Audio 2 w odnośniku/szczegółach) i pokazywać go również, gdy `isReady === true`.
+     - W `VoiceEnginePanel.tsx`, gdy `status.engine === "reverb"`, wyświetlać znacznik **`Tylko do użytku niekomercyjnego`**, proste zdanie i odnośnik do licencji także wtedy, gdy model jest już pobrany i działa.
+   - **Tłumaczenia (`apps/desktop/src/i18n/pl.ts`, `en.ts`, `screens.en.ts`, `tpl.pl.ts`, `tpl.en.ts`):** zaktualizować klucze `glos.speechIntro`, `glos.sm.reverb.note`, `glos.engineWeightsMissing` oraz wpis w `screens.en.ts`, żeby w całym Desku był jeden spójny, prosty język zamiast formułki o „wagach CC BY-NC 4.0”.
+2. **Migracja osób, które już dziś mają wybrany Reverb-TTS:**
+   - **Nie przełączamy głosu w tle:** jeśli użytkownik przed aktualizacją miał `desk2.voice.ttsMode === "reverb"` (albo `auto` z pobranym i aktywnym Reverbem na Macu), po aktualizacji **zostaje mu Reverb-TTS**.
+   - **Jednorazowy baner po aktualizacji:** gdy aktywny głos to Reverb i w `localStorage` brak flagi `desk2.voice.reverbNonCommercialNoticeSeen` (wersjonowanej np. `"v1"`), Desk **raz** pokazuje baner (na górze ekranu Głos / w Ustawieniach głosu oraz w powiadomieniu po starcie, gdy głos lokalny jest włączony) z prostą informacją, odnośnikiem do licencji i przyciskiem **`Przełącz na ZONOS3-Mini`** (przełącza `ttsMode` na `zonos3`, rozpoczyna pobranie wag ZONOS3-Mini jeśli ich jeszcze nie ma i zapisuje flagę) oraz **`Zostaw Reverb (prywatnie)`** (tylko zapisuje flagę, zostawiając Reverb; stały znacznik na liście głosów pozostaje widoczny).
+3. **Dokumentacja i strona do pobierania:**
+   - **`README.md` i `README.pl.md`:** w sekcji `License` / `Licencja` dopisać krótką notkę o głosach lokalnych: domyślny głos **ZONOS3-Mini** (Apache-2.0 / MIT) można używać w pracy i dla klientów, natomiast opcjonalny głos **Reverb-TTS** jest **tylko do użytku niekomercyjnego** — *„Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.”* + odnośnik do `https://creativecommons.org/licenses/by-nc/4.0/` (i odpowiednik po angielsku w `README.md`).
+   - **`THIRD_PARTY_NOTICES.md`:** na początku sekcji `## Local Reverb helper runtime` dodać tę samą prostą informację wprost (obok formalnej noty CC BY-NC 4.0 i linku do licencji) oraz nową sekcję dla `ZONOS3-Mini` (MIT kod / Apache-2.0 wagi).
+   - **Strona do pobierania (`site/strings.mjs`, `site/build.mjs`):** sprawdzone — obecnie strona nie wymienia nazw silników ani listy głosów, więc na dziś nie wymaga zmian. Jeśli w przyszłości pojawi się na niej lista głosów lub modeli, przy Reverb-TTS musi znaleźć się dokładnie ten sam znacznik (`Tylko do użytku niekomercyjnego` / `Non-commercial use only`), proste zdanie i link do licencji.
 
 ---
 
