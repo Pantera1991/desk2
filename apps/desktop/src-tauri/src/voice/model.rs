@@ -638,13 +638,15 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
         let tiny_en_info = app.state::<TinyAsrEnModel>().model_info();
         let legacy_bytes = tiny_model.voice_dir().map(legacy_models_bytes).unwrap_or(0);
         let stt_status = app.state::<super::stt::Stt>().status(&app);
+        let zonos3 = app.state::<std::sync::Arc<super::zonos3_model::Zonos3Model>>();
+        let zonos3_info = zonos3.model_info();
         let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
         let piper_info = piper.model_info();
         let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
         let reverb_info = reverb.model_info();
         let tts = app.state::<super::tts::Tts>().status();
         VoiceModelStatus {
-            models: vec![tiny_info, tiny_en_info, piper_info, reverb_info],
+            models: vec![tiny_info, tiny_en_info, zonos3_info, piper_info, reverb_info],
             active_stt_id: stt_status.active,
             active_tts_id: (tts.engine != "unavailable").then_some(tts.engine),
             running,
@@ -661,6 +663,9 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
 /// outcome arrive on `voice://download` (`done`, `error`).
 #[tauri::command]
 pub fn voice_model_download(app: AppHandle, model_id: String) -> Result<(), String> {
+    if model_id == super::zonos3_model::ZONOS3_MODEL_ID {
+        return super::zonos3_model::start_zonos3_download(&app);
+    }
     if model_id == super::tts::MODEL_ID {
         return super::tts::start_reverb_download(&app);
     }
@@ -811,6 +816,7 @@ fn download_tinyasr_en(app: &AppHandle) -> Result<(), String> {
 pub(crate) fn cancel_model(
     tiny: &TinyAsrModel,
     tiny_en: &TinyAsrEnModel,
+    zonos3: &super::zonos3_model::Zonos3Model,
     reverb: &super::tts::ReverbModel,
     piper: &super::tts::PiperModel,
     model_id: Option<&str>,
@@ -819,6 +825,7 @@ pub(crate) fn cancel_model(
         None => {
             tiny.cancel();
             tiny_en.cancel();
+            zonos3.cancel();
             reverb.cancel();
             piper.cancel();
             Ok(())
@@ -829,6 +836,10 @@ pub(crate) fn cancel_model(
         }
         Some(TINYASR_EN_MODEL_ID) => {
             tiny_en.cancel();
+            Ok(())
+        }
+        Some(super::zonos3_model::ZONOS3_MODEL_ID) => {
+            zonos3.cancel();
             Ok(())
         }
         Some(super::tts::MODEL_ID) => {
@@ -847,11 +858,13 @@ pub(crate) fn cancel_model(
 pub fn voice_model_cancel(app: AppHandle, model_id: Option<String>) -> Result<(), String> {
     let tiny = app.state::<TinyAsrModel>();
     let tiny_en = app.state::<TinyAsrEnModel>();
+    let zonos3 = app.state::<std::sync::Arc<super::zonos3_model::Zonos3Model>>();
     let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
     let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
     cancel_model(
         tiny.inner(),
         tiny_en.inner(),
+        zonos3.inner().as_ref(),
         reverb.inner().as_ref(),
         piper.inner().as_ref(),
         model_id.as_deref(),
@@ -991,34 +1004,48 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let tiny = TinyAsrModel::new(tmp.path());
         let tiny_en = TinyAsrEnModel::new(tmp.path());
+        let zonos3 = super::super::zonos3_model::Zonos3Model::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
 
-        cancel_model(&tiny, &tiny_en, &reverb, &piper, Some("tinyasr")).unwrap();
+        cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, Some("tinyasr")).unwrap();
         assert!(tiny.is_cancelled());
         assert!(!tiny_en.is_cancelled());
+        assert!(!zonos3.is_cancelled());
         assert!(!reverb.is_cancelled());
         assert!(!piper.is_cancelled());
 
         let tiny = TinyAsrModel::new(tmp.path());
         let tiny_en = TinyAsrEnModel::new(tmp.path());
+        let zonos3 = super::super::zonos3_model::Zonos3Model::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&tiny, &tiny_en, &reverb, &piper, Some("tinyasr-en")).unwrap();
+        cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, Some("zonos3")).unwrap();
+        assert!(!tiny.is_cancelled());
+        assert!(zonos3.is_cancelled());
+
+        let tiny = TinyAsrModel::new(tmp.path());
+        let tiny_en = TinyAsrEnModel::new(tmp.path());
+        let zonos3 = super::super::zonos3_model::Zonos3Model::new(tmp.path());
+        let reverb = super::super::tts::ReverbModel::new(tmp.path());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, Some("tinyasr-en")).unwrap();
         assert!(!tiny.is_cancelled());
         assert!(tiny_en.is_cancelled());
 
         let tiny = TinyAsrModel::new(tmp.path());
         let tiny_en = TinyAsrEnModel::new(tmp.path());
+        let zonos3 = super::super::zonos3_model::Zonos3Model::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&tiny, &tiny_en, &reverb, &piper, None).unwrap();
+        cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, None).unwrap();
         assert!(tiny.is_cancelled());
         assert!(tiny_en.is_cancelled());
+        assert!(zonos3.is_cancelled());
         assert!(reverb.is_cancelled());
         assert!(piper.is_cancelled());
 
-        assert!(cancel_model(&tiny, &tiny_en, &reverb, &piper, Some("whisper-pl")).is_err());
-        assert!(cancel_model(&tiny, &tiny_en, &reverb, &piper, Some("parakeet")).is_err());
+        assert!(cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, Some("whisper-pl")).is_err());
+        assert!(cancel_model(&tiny, &tiny_en, &zonos3, &reverb, &piper, Some("parakeet")).is_err());
     }
 }

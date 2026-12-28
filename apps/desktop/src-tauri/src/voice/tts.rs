@@ -215,7 +215,7 @@ const WINDOWS_SAPI_SCRIPT: &str = concat!(
     "if ($t.Length -gt 0) { $s.Speak($t) }",
 );
 
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -228,7 +228,7 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-fn is_regular_executable_file(path: &Path) -> bool {
+pub(super) fn is_regular_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1258,6 +1258,7 @@ struct Inner {
     system: SystemEngine,
     reverb_failed: AtomicBool,
     piper_failed: AtomicBool,
+    zonos3_failed: AtomicBool,
     speaking: AtomicBool,
     playback_tail: Mutex<Option<Instant>>,
     helper_control: Arc<super::reverb_session::Control>,
@@ -1348,6 +1349,7 @@ impl Tts {
                 system: SystemEngine::default(),
                 reverb_failed: AtomicBool::new(false),
                 piper_failed: AtomicBool::new(false),
+                zonos3_failed: AtomicBool::new(false),
                 speaking: AtomicBool::new(false),
                 playback_tail: Mutex::new(None),
                 helper_control: Arc::default(),
@@ -1414,6 +1416,10 @@ impl Tts {
     }
 
     pub fn status(&self) -> EngineStatus { self.inner.status() }
+
+    pub(crate) fn clear_zonos3_failed(&self) {
+        self.inner.zonos3_failed.store(false, Ordering::Release);
+    }
 
     /// True when local Reverb-TTS is installed, ready, and has not failed.
     pub(crate) fn reverb_available(&self) -> bool {
@@ -2481,6 +2487,7 @@ mod tests {
             system: SystemEngine::default(),
             reverb_failed: AtomicBool::new(false),
             piper_failed: AtomicBool::new(false),
+            zonos3_failed: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
             playback_tail: Mutex::new(None),
             helper_control: Arc::default(),

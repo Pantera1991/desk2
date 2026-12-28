@@ -24,6 +24,7 @@ mod transcription_flow;
 pub mod tts;
 pub(crate) mod vad;
 mod wake;
+pub(crate) mod zonos3_model;
 
 use model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel};
 use std::{
@@ -214,16 +215,20 @@ struct Mic(Mutex<Controls>);
 pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(TinyAsrModel::new(support));
     app.manage(TinyAsrEnModel::new(support));
+    let zonos3 = Arc::new(zonos3_model::Zonos3Model::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
     let piper = Arc::new(tts::PiperModel::new(support));
+    let zonos3_check = zonos3.clone();
     let reverb_check = reverb.clone();
     let piper_check = piper.clone();
     let _ = thread::Builder::new()
         .name("voice-tts-check".into())
         .spawn(move || {
+            let _ = zonos3_check.refresh_ready();
             let _ = reverb_check.refresh_ready();
             let _ = piper_check.refresh_ready();
         });
+    app.manage(zonos3.clone());
     app.manage(reverb.clone());
     app.manage(piper.clone());
     app.manage(tts::Tts::new(support, reverb, piper));
