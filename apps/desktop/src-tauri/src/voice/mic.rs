@@ -786,8 +786,8 @@ mod barge_tests {
             let mut kept_ok = 0usize;
 
             for seed in 1u64..=10 {
-                let desk = voice(seed * 7919, 0.11, 7.0);
-                let human = voice(seed * 131, 0.22, 2.0);
+                let desk = voice(seed as u32 * 7919, 0.11, 7.0);
+                let human = voice(seed as u32 * 131, 0.22, 2.0);
                 let mut played = Played::default();
                 let mut fed = 0usize;
                 let mut gate = DesktopEchoGate::new(RATE);

@@ -233,7 +233,7 @@ impl Output {
                     }
                     let hushed = self.hushed.load(Ordering::Acquire);
                     fill(data, channels, &mut queue, start, &mut meter, hushed, |frame| {
-                        if let (Some(level), Some(ref played)) = (frame.level, &self.played_ref)
+                        if let (Some(level), Some(played)) = (frame.level, &self.played_ref)
                             && let Ok(mut guard) = played.try_lock()
                         {
                             guard.push(
