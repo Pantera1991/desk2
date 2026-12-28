@@ -17,6 +17,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - On Windows and Linux the tabs of sessions show their names again. The shortcut (Ctrl+Shift+1) had taken all the room. Now it gives way to the name on tabs, in the work tree and on tiles, and stays in the tooltip. The view menu no longer cuts its longest shortcuts.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
+- The Mac can fall asleep while Desk is open. Desk held the speaker from its start, also when it played nothing. Now it takes the speaker for a sound and lets it go a moment later.
+- With no session open Desk no longer asks tmux more often than with several.
+- The "@" list in the chat works from the keyboard: arrows choose a file, Enter or Tab puts it in. Before, Enter sent the unfinished "@not".
+- Select all and copy in a long conversation copies the whole of it, also the messages not loaded yet, and says how many. Before, only the loaded part was copied.
 
 ## [2.0.20] - 2026-12-28
 
