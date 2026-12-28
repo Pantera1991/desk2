@@ -348,14 +348,11 @@ describe("sessions.logic controller regressions", () => {
     expect(html).toContain("Studio test");
     expect(styles).toContain(".sess-head:not([data-account=true]):has(.se-agents[data-many=false]){display:none}");
   });
-  it("keeps the answers of a consent in sight under a long command", () => {
-    // The bar grew with the command and pushed "Allow" and "Reject" out of the tile, which cuts what does not fit.
+  it("keeps the buttons of a session in the cloud in sight under long words", () => {
     const rule = (name: string) => new RegExp(`^\\.se \\.${name}\\{([^}]*)\\}`, "m").exec(styles)?.[1] ?? "";
     expect(rule("approve-bar")).toMatch(/flex:0 1 auto;min-height:0;max-height:\d+%/);
     expect(rule("se-question")).toContain("min-height:0;overflow:auto");
-    expect(rule("se-approval-text")).toMatch(/max-height:\d+px;overflow:auto/);
     expect(rule("se-decision")).toContain("flex:none");
-    expect(template).toContain('<span class="se-approval-text">{{frame.approvalText}}</span>');
   });
   it("routes the account label and shortcut to the selected tile, including terminal focus", () => {
     const switchAccount = vi.fn();

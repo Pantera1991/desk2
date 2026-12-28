@@ -553,7 +553,7 @@ describe("a condensed conversation", () => {
   it("tells what happened to it instead of an empty answer", () => {
     expect(html([{ kind: "compaction", state: "running" }], true)).toContain("Kondensuję rozmowę…");
     expect(html([{ kind: "compaction", state: "running" }], true)).not.toContain("class=\"thinking\"");
-    expect(html([{ kind: "compaction", state: "done", before: 31_900, after: 10_400 }])).toContain("Rozmowa skondensowana: 31,9 tys. → 10,4 tys. tokenów");
+    expect(html([{ kind: "compaction", state: "done", before: 31_900, after: 10_400 }])).toMatch(/Rozmowa skondensowana.*31,9 tys\. → 10,4 tys\./);
     expect(html([{ kind: "compaction", state: "done" }])).toContain("Rozmowa skondensowana<");
     expect(html([{ kind: "compaction", state: "failed" }])).toContain("Nie udało się skondensować rozmowy.");
   });

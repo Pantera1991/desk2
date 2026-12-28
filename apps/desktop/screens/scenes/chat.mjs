@@ -1,8 +1,9 @@
 // The conversation: one picture for every kind of thing that an answer can hold.
-import { CHAT_STATES, PROOFS, asked, end, reset, start, text } from "./data.mjs";
+import { CHAT_STATES, LONG_CONSENT, PROOFS, asked, end, reset, start, text } from "./data.mjs";
 import { click, key, say, type } from "./steps.mjs";
 
 const CHAT = "crm-419";
+const TILE = "seschat:acme-crm-claude-1";
 const about = { screen: "rozmowa", group: "czat", at: "/rozmowa?notices=none", before: [click("Filtry zamówień")] };
 const FIELD = "Treść wiadomości";
 
@@ -23,6 +24,19 @@ export const CHATS = [
     id: `czat: karta gotowe, ${name}`, ...about, setup: { answers: { proofView: view, proofRun: view } },
     states: [{ name: "w rozmowie", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Filtr pamięta wybór."), end()])] }],
   })),
+  { id: "czat: odpowiedź na zgodę", ...about, states: [
+    { name: "zezwolono", steps: [say(CHAT, [reset, ...CHAT_STATES["zgoda na polecenie"]]), click("css:.kw-consent .btn-primary")] },
+  ] },
+  { id: "czat: widok pełny", ...about, storage: { "desk2.chat.view": "full" }, states: ["kroki zakończone", "kilku pomocników", "myśli"].map((name) => ({ name, steps: [say(CHAT, [reset, ...CHAT_STATES[name]])] })) },
+  { id: "czat: rozwinięte", ...about, states: [
+    { name: "kroki", steps: [say(CHAT, [reset, ...CHAT_STATES["kroki w toku"]]), click("css:.kw-trail-head")] },
+    { name: "okno pomocnika", steps: [say(CHAT, [reset, ...CHAT_STATES["kilku pomocników"]]), click("css:.kw-branch .kw-row", { nth: 1 })] },
+  ] },
+  { id: "czat w sesjach: zgoda", screen: "sesje", group: "czat", at: "/sessions?notices=none&view=chat", states: [
+    { name: "jeden kafelek", steps: [say(TILE, [reset, ...CHAT_STATES["zgoda na polecenie"]])] },
+    { name: "długie polecenie", steps: [say(TILE, [reset, asked("Posprzątaj."), start, LONG_CONSENT])] },
+    { name: "niski kafelek", steps: [click("Wróć do siatki")] },
+  ] },
   { id: "czat: kolejka", ...about, chain: true, states: [
     { name: "jedna wiadomość czeka", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Pracuję.")]), type(FIELD, "Dodaj też filtr po dacie."), key("Enter")] },
     { name: "dwie wiadomości czekają", steps: [type(FIELD, "A potem uruchom wszystkie testy."), key("Enter")] },

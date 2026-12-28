@@ -410,9 +410,11 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
       { busy: true, pending: { id: "perm-1", tool: "Bash", summary: "ls" } },
     );
     await renderPane();
-    const approveBar = host.querySelector(".approve-bar");
-    expect(approveBar?.classList.contains("is-enter")).toBe(true);
-    const allowBtn = approveBar!.querySelector<HTMLButtonElement>("button.allow")!;
+    // It stands over the message field, not in the answer.
+    const consent = host.querySelector<HTMLElement>(".composer-wrap > .kw-consent");
+    expect(consent?.dataset.new).toBe("true");
+    const allowBtn = consent!.querySelector<HTMLButtonElement>(".btn-primary")!;
+    expect(allowBtn.textContent).toBe("Zezwól");
     allowBtn.focus();
     await act(async () => allowBtn.click());
     expect(answerSpy).toHaveBeenCalledWith("perm-1", true, false);
@@ -421,8 +423,8 @@ describe("old conversations, reduced motion, and hidden tiles", () => {
     // Once pending clears, the 1-line confirmation row is rendered.
     thread = makeThread(thread.chat.turns, { busy: true, pending: null });
     await renderPane();
-    expect(host.querySelector(".approve-bar")).toBeNull();
-    expect(host.querySelector(".approve-done")).not.toBeNull();
+    expect(host.querySelector(".kw-consent")).toBeNull();
+    expect(host.querySelector(".turns .kw-answered")?.textContent).toBe("Zezwolono: ls");
 
     // 5. The face works and one mark moves beside it, however many steps are running.
     const runningToolBlocks: Block[] = [{ kind: "tool", id: "t-run", name: "Read", input: '{"file_path":"/p/a.ts"}', status: "running" }];

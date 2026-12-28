@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ContextReport } from "@desk2/protocol";
+import { ContextCells } from "@/components/kit/work/ContextCells";
 import { useTr } from "@/dc/useTr";
 import type { ChatState } from "@/lib/chatModel";
 import { contextView, costText, reportOf, tokenCount } from "@/lib/contextReport";
@@ -47,39 +48,29 @@ export function ContextPanel({ id, chat, load, isolated, whyNot, room, onCondens
     : isFetching ? "Liczę, co zajmuje kontekst…"
     : isError ? (usage ? "Nie udało się odczytać podziału. To liczby z ostatniej odpowiedzi." : "Nie udało się odczytać, co zajmuje kontekst.")
     : "";
-  return (
-    <div className="cx-ctx" role="dialog" aria-label={tr("Kontekst")} style={{ maxHeight: room }}>
-      <div className="cx-ctx-head"><b>{tr("Kontekst")}</b>{view && <span>{view.head}</span>}</div>
-      {view && (
-        <>
-          <div className="cx-ctx-bar" aria-hidden="true">{view.rows.map((r) => <i key={r.name} style={{ width: r.width, background: r.color }} />)}</div>
-          <dl className="cx-ctx-rows">
-            {view.rows.map((r) => (
-              <div key={r.name}><span className="cx-sw" style={{ background: r.color }} aria-hidden="true" /><dt>{r.name}</dt><dd>{r.tokens}</dd><dd>{r.pct}</dd></div>
-            ))}
-          </dl>
-        </>
-      )}
+  const rest = (
+    <div className="cx-ctx-rest">
       {note && <small role="status">{tr(note)}</small>}
       {!!view?.later.length && (
         <>
-          <hr />
           <small>{tr("Ładowane na żądanie, poza licznikiem")}</small>
-          <dl className="cx-ctx-rows">{view.later.map((r) => <div key={r.name}><dt>{r.name}</dt><dd>{r.tokens}</dd></div>)}</dl>
+          <dl>{view.later.map((r) => <div key={r.name}><dt>{r.name}</dt><dd>{r.tokens}</dd></div>)}</dl>
         </>
       )}
       {usage && (
-        <>
-          <hr />
-          <dl className="cx-ctx-rows">
-            <div><dt>{tr("Wejście i wyjście")}</dt><dd>{tokenCount(usage.inputTokens, lang)} / {tokenCount(usage.outputTokens, lang)}</dd></div>
-            {usage.costUsd && <div><dt>{tr("Koszt sesji")}</dt><dd>{costText(usage.costUsd, lang)}</dd></div>}
-          </dl>
-        </>
+        <dl>
+          <div><dt>{tr("Wejście i wyjście")}</dt><dd>{tokenCount(usage.inputTokens, lang)} / {tokenCount(usage.outputTokens, lang)}</dd></div>
+          {usage.costUsd && <div><dt>{tr("Koszt sesji")}</dt><dd>{costText(usage.costUsd, lang)}</dd></div>}
+        </dl>
       )}
       {whyNot
         ? <small>{tr(whyNot)}</small>
         : <button type="button" className="sbtn" disabled={!sessionId} onClick={onCondense}>{tr("Skondensuj rozmowę")}</button>}
+    </div>
+  );
+  return (
+    <div className="cx-ctx" role="dialog" aria-label={tr("Kontekst")} style={{ maxHeight: room }}>
+      {view ? <ContextCells title={tr("Kontekst")} view={view}>{rest}</ContextCells> : <><b>{tr("Kontekst")}</b>{rest}</>}
     </div>
   );
 }

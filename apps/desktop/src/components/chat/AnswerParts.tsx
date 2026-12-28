@@ -1,15 +1,19 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { mapAvatarState, type AvatarState } from "@desk2/protocol";
+import type { AvatarState } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { CondensedBar } from "@/components/kit/work/CondensedBar";
+import { HelperGroup } from "@/components/kit/work/HelperGroup";
+import { PlanRail } from "@/components/kit/work/PlanRail";
+import { WorkTrail, type TrailStep } from "@/components/kit/work/WorkTrail";
 import { useTr } from "@/dc/useTr";
 import { answerParts, lasted, plural, previewRows, totals, within, type AnswerPart, type ChatView, type QuietStep } from "@/lib/answerParts";
-import { hasCssTransition, MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
-import { workedLabel, type Block, type CompactionBlock, type ShellTurn, type ToolStatus } from "@/lib/chatModel";
+import { MOTION_MS, useChatMotionActive } from "@/lib/chatMotion";
+import { workedLabel, type Block, type ShellTurn, type ToolStatus } from "@/lib/chatModel";
 import { openChanges } from "@/lib/chatView";
-import { splitSlugs } from "@/lib/sessionLinks";
-import { tokenCount } from "@/lib/contextReport";
 import { usePrefs } from "@/state/prefs";
 import { Counts, DiffLine, FileName } from "./DiffLines";
+import { Fold, linkedName, Toggle, useOpen } from "./fold";
+import { HelperWindow, HelperWork } from "./HelperDialog";
 import { Chevron, D, Icon } from "./icons";
 import { PictureCard } from "./PictureCard";
 import { RichMarkdown } from "./RichMarkdown";
@@ -38,6 +42,9 @@ interface AnswerProps {
   at?: number;
   /** True for an older turn: interactive chat cards become read-only. */
   stale?: boolean;
+  /** Whose answer it is, for the row of its helpers. */
+  agent?: string;
+  agentName?: string;
 }
 
 type Tr = (text: string) => string;
@@ -109,85 +116,6 @@ export function WorkStatusLine({
   );
 }
 
-/** Smooth height disclosure via `grid-template-rows`; unmounts content after collapse finishes. */
-function Fold({ open, animate, children }: { open: boolean; animate: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const prevOpenRef = useRef(open);
-  const [mounted, setMounted] = useState(open);
-  const [shown, setShown] = useState(open);
-
-  useEffect(() => {
-    const wasOpen = prevOpenRef.current;
-    prevOpenRef.current = open;
-    if (open === wasOpen) return;
-    if (open) {
-      setMounted(true);
-      if (!animate || typeof requestAnimationFrame !== "function") {
-        setShown(true);
-        return;
-      }
-      // Start collapsed for 1 frame so opening transitions smoothly from 0fr -> 1fr.
-      setShown(false);
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setShown(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        cancelAnimationFrame(raf2);
-      };
-    }
-    if (!animate || !hasCssTransition(ref.current)) {
-      setShown(false);
-      setMounted(false);
-      return;
-    }
-    setShown(false);
-    const timer = window.setTimeout(() => setMounted(false), MOTION_MS.enter + 40);
-    return () => window.clearTimeout(timer);
-  }, [open, animate]);
-
-  if (!mounted) return null;
-  const closing = !open;
-  return (
-    <div
-      ref={ref}
-      className="cx-fold"
-      data-open={shown ? "true" : "false"}
-      data-instant={animate ? undefined : "true"}
-      aria-hidden={closing || undefined}
-      // Keep closing content out of keyboard focus, selection and find-in-page.
-      {...(closing ? { inert: true } : {})}
-      onTransitionEnd={(e) => {
-        if (closing && e.target === ref.current && e.propertyName === "grid-template-rows") setMounted(false);
-      }}
-    >
-      <div className="cx-fold-in">{children}</div>
-    </div>
-  );
-}
-
-/** Whether a part is open. Until the person decides, it follows `start`. */
-function useOpen(start: boolean): [boolean, () => void] {
-  const [chosen, choose] = useState<boolean | null>(null);
-  const open = chosen ?? start;
-  return [open, () => choose(!open)];
-}
-
-/** The name of a row for the button that opens it, when the row holds a link to a session; else undefined. */
-const linkedName = (text: string) => (splitSlugs(text).some((part) => part.slug) ? text : undefined);
-
-/** A row that opens. A link cannot be inside a button: a row with one (`name`) has its button laid under it. */
-function Toggle({ className, name, open, toggle, children }: { className: string; name?: string; open: boolean; toggle: () => void; children: ReactNode }) {
-  if (!name) return <button type="button" className={className} aria-expanded={open} onClick={toggle}>{children}</button>;
-  return (
-    <div className={`${className} cx-linked`} data-open={open || undefined}>
-      <button type="button" className="cx-over" aria-label={name} aria-expanded={open} onClick={toggle} />
-      {children}
-    </div>
-  );
-}
-
 /** A card whose head opens what is under it; without that it is only a line. */
 function Card({
   head,
@@ -211,41 +139,6 @@ function Card({
     <div className={cls}>
       <Toggle className="cx-head" name={name} open={open} toggle={toggle}>{head}<Chevron /></Toggle>
       <Fold open={open} animate={animateFold}>{children}</Fold>
-    </div>
-  );
-}
-
-/** A quiet line that can open. */
-function Line({
-  icon,
-  iconNode,
-  text,
-  name,
-  end,
-  open: start = false,
-  animateFold = true,
-  enter = false,
-  children,
-}: {
-  icon: string;
-  iconNode?: ReactNode;
-  text: ReactNode;
-  name?: string;
-  end?: ReactNode;
-  open?: boolean;
-  animateFold?: boolean;
-  enter?: boolean;
-  children?: ReactNode;
-}) {
-  const [open, toggle] = useOpen(start);
-  const body = <>{iconNode ?? <Icon d={icon} />}{text}{end}</>;
-  const cls = enter ? "cx-steps cx-part-enter" : "cx-steps";
-  return (
-    <div className={cls}>
-      {children
-        ? <Toggle className="cx-step" name={name} open={open} toggle={toggle}>{body}<Chevron size={13} /></Toggle>
-        : <div className="cx-step">{body}</div>}
-      {children && <Fold open={open} animate={animateFold}><div className="cx-inner">{children}</div></Fold>}
     </div>
   );
 }
@@ -283,13 +176,17 @@ function StepStateIcon({ status, wasRunning }: { status: ToolStatus; wasRunning:
   return null;
 }
 
+/** The state of a tool in the head of its card: a sign and a word. */
+const Pill = ({ sign, bad, children }: { sign?: ReactNode; bad?: boolean; children: ReactNode }) => (
+  <span className={bad ? "cx-bad" : "cx-ok"}>{sign || <Icon d={bad ? D.failed : D.passed} size={14} />}{children}</span>
+);
+
 function State({ status, tr, time, motionActive, wasRunning = false }: { status: ToolStatus; tr: Tr; time?: string; motionActive?: boolean; wasRunning?: boolean }) {
-  if (status === "running") return <StepStateIcon status="running" wasRunning />;
-  if (status === "error") return <span className="cx-bad">{[tr("błąd"), time].filter(Boolean).join(" · ")}</span>;
+  if (status === "running") return <Pill sign={<StepStateIcon status="running" wasRunning />}>{tr("pracuje")}</Pill>;
+  if (status === "error") return <Pill bad>{[tr("błąd"), time].filter(Boolean).join(" · ")}</Pill>;
   return (
     <>
-      {motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}
-      {time ? <span className="cx-ok">{time}</span> : null}
+      {time ? <Pill sign={motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}>{time}</Pill> : motionActive && wasRunning && <StepStateIcon status="ok" wasRunning />}
     </>
   );
 }
@@ -302,92 +199,55 @@ const StepText = ({ step }: { step: QuietStep }) => (
   </>
 );
 
-function Quiet({
-  part,
-  view,
-  tr,
-  motionActive,
-  enter,
-}: {
-  part: Extract<AnswerPart, { kind: "quiet" }>;
-  view: ChatView;
-  tr: Tr;
-  motionActive: boolean;
-  enter: boolean;
-}) {
+/** Steps of one kind that came one after another are one step of the trail, with what each of them was about. */
+function trailSteps(steps: QuietStep[]): TrailStep[] {
+  const out: (TrailStep & { verb: string; sources: string[] })[] = [];
+  for (const step of steps) {
+    // Without a consent nothing was done, which is no error.
+    const state = step.status === "running" ? "run" : step.status === "error" && step.kind !== "denied" ? "bad" : "done";
+    const last = out.at(-1);
+    const named = step.kind === "session" && step.what;
+    if (!named && last && last.verb === step.verb && last.kind === step.kind && last.state === state && step.what) last.sources.push(step.what);
+    else out.push({ key: step.key, kind: step.kind, state, verb: step.verb, text: named ? <StepText step={step} /> : step.verb, sources: !named && step.what ? [step.what] : [] });
+  }
+  return out;
+}
+
+function Quiet({ part, view, tr, motionActive }: { part: Extract<AnswerPart, { kind: "quiet" }>; view: ChatView; tr: Tr; motionActive: boolean }) {
   const { steps, line, running, failed } = part;
   const [first] = steps;
-  const icon = D[first.kind];
   const everRanRef = useRef(running);
   if (running) everRanRef.current = true;
-  const stepKeysRef = useRef<{ seen: Set<string>; entered: Set<string> } | null>(null);
-  if (!stepKeysRef.current) {
-    stepKeysRef.current = { seen: new Set(steps.map((s) => s.key)), entered: new Set() };
-  } else {
-    for (const s of steps) {
-      if (!stepKeysRef.current.seen.has(s.key)) {
-        stepKeysRef.current.seen.add(s.key);
-        if (motionActive && running) stepKeysRef.current.entered.add(s.key);
-      }
-    }
-  }
 
   if (view === "full") {
     const told = first.output.trim() || (first.kind === "mcp" || first.kind === "other" || first.kind === "denied" ? first.input.trim() : "");
     return (
-      <Line
-        icon={icon}
-        text={<StepText step={first} />}
+      <WorkTrail
+        icon={first.kind}
+        title={<StepText step={first} />}
         name={first.kind === "session" ? linkedName(`${first.verb} ${first.what}`) : undefined}
         end={first.kind !== "denied" && <State status={first.status} tr={tr} motionActive={motionActive} wasRunning={everRanRef.current} />}
-        animateFold={motionActive}
-        enter={enter}
+        animate={motionActive}
       >
         {told && <pre className="cx-out">{told}</pre>}
-      </Line>
+      </WorkTrail>
     );
   }
   const about = steps.some((step) => step.kind === "session");
-  const activeStep = running ? steps.findLast((s) => s.status === "running") : undefined;
-  const liveIcon = motionActive && (running || (everRanRef.current && failed === 0))
-    ? <StepStateIcon status={running ? "running" : "ok"} wasRunning={everRanRef.current} />
-    : undefined;
   return (
-    <Line
-      icon={icon}
-      iconNode={liveIcon}
-      text={about ? <span><SlugText text={line} /></span> : <span>{line}</span>}
+    <WorkTrail
+      icon={first.kind}
+      sign={running ? <StepStateIcon status="running" wasRunning /> : motionActive && everRanRef.current && !failed ? <StepStateIcon status="ok" wasRunning /> : undefined}
+      title={about ? <span><SlugText text={line} /></span> : <span>{line}</span>}
       name={about ? linkedName(line) : undefined}
-      end={<>{failed > 0 && <span className="cx-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}{running && !motionActive && <StepStateIcon status="running" wasRunning />}</>}
-      animateFold={motionActive}
-      enter={enter}
-    >
-      {steps.map((step) => {
-        const isFresh = stepKeysRef.current!.entered.has(step.key);
-        return (
-          <div key={step.key} className={isFresh ? "cx-step cx-step-enter" : "cx-step"}>
-            <StepText step={step} />
-            {step.status === "error" && step.kind !== "denied" && <State status="error" tr={tr} />}
-          </div>
-        );
-      })}
-    </Line>
+      end={failed > 0 && <span className="kw-bad">{failed > 1 ? tr("błędy: {n}").replace("{n}", String(failed)) : tr("błąd")}</span>}
+      steps={trailSteps(steps)}
+      animate={motionActive}
+    />
   );
 }
 
-function ThinkingLine({
-  part,
-  tr,
-  lang,
-  motionActive,
-  enter,
-}: {
-  part: Extract<AnswerPart, { kind: "thinking" }>;
-  tr: Tr;
-  lang: string;
-  motionActive: boolean;
-  enter: boolean;
-}) {
+function Thinking({ part, tr, lang, motionActive }: { part: Extract<AnswerPart, { kind: "thinking" }>; tr: Tr; lang: string; motionActive: boolean }) {
   const [liveSec, setLiveSec] = useState(() => Math.max(1, Math.floor(part.ms / 1000)));
   useEffect(() => {
     if (!part.running) return;
@@ -397,18 +257,14 @@ function ThinkingLine({
   }, [part.running, part.ms]);
 
   const time = part.ms >= 1000 ? lasted(part.ms, lang) : "";
-  const label = part.running ? tr("Myśli…") : time ? tr("Myślał {t}").replace("{t}", time) : tr("Myślał");
   return (
-    <Line
-      icon={D.think}
-      text={<span>{label}</span>}
-      end={part.running ? <RollingSeconds seconds={liveSec} animate={motionActive} /> : undefined}
-      open
-      animateFold={motionActive}
-      enter={enter}
-    >
-      {part.text && <div className="cx-think">{part.text}</div>}
-    </Line>
+    <WorkTrail
+      title={<span>{part.running ? tr("Myśli…") : time ? tr("Myślał {t}").replace("{t}", time) : tr("Myślał")}</span>}
+      end={part.running && <RollingSeconds seconds={liveSec} animate={motionActive} />}
+      steps={part.text ? [{ key: "said", kind: "think", state: part.running ? "run" : "done", text: part.text }] : []}
+      defaultOpen
+      animate={motionActive}
+    />
   );
 }
 
@@ -530,7 +386,7 @@ export const OwnerShellCard = memo(function OwnerShellCard({
       <span className="grow" />
       {running ? (
         <>
-          <StepStateIcon status="running" wasRunning />
+          <Pill sign={<StepStateIcon status="running" wasRunning />}>{tr("pracuje")}</Pill>
           {onStop && (
             <button type="button" className="sbtn cx-head-act" onClick={onStop}>
               {tr("Zatrzymaj")}
@@ -538,10 +394,7 @@ export const OwnerShellCard = memo(function OwnerShellCard({
           )}
         </>
       ) : (
-        <>
-          {status === "ok" && motionActive && everRanRef.current && <StepStateIcon status="ok" wasRunning />}
-          <span className={status === "ok" ? "cx-ok" : "cx-bad"}>{statusLabel}</span>
-        </>
+        <Pill bad={status !== "ok"} sign={status === "ok" && motionActive && everRanRef.current && <StepStateIcon status="ok" wasRunning />}>{statusLabel}</Pill>
       )}
     </>
   );
@@ -587,55 +440,33 @@ function Peer({ part, root, tr, motionActive, enter }: { part: Extract<AnswerPar
   );
 }
 
-const PLAN = { done: { state: "done", icon: D.done }, running: { state: "now", icon: D.now }, pending: { state: "todo", icon: D.todo } };
-
-function Plan({ steps, tr, enter }: { steps: Extract<AnswerPart, { kind: "plan" }>["steps"]; tr: Tr; enter: boolean }) {
-  const done = steps.filter((step) => step.status === "done").length;
-  return (
-    <div className={enter ? "cx-card cx-part-enter" : "cx-card"}>
-      <div className="cx-head"><Icon d={D.plan} /><span className="cx-name">{tr("Plan")}</span><span className="muted">{tr("{done} z {all}").replace("{done}", String(done)).replace("{all}", String(steps.length))}</span></div>
-      <ul className="cx-plan">
-        {steps.map((step, i) => <li key={i} data-state={PLAN[step.status].state}><Icon d={PLAN[step.status].icon} size={14} width={2} /><span>{step.text}</span></li>)}
-      </ul>
-    </div>
-  );
-}
-
 const brandOf = (agent: string) => (/gemini|antigravity|agy/i.test(agent) ? "antigravity" : /codex|gpt/i.test(agent) ? "codex" : "claude");
 
-function SubAgent({ part, view, root, tr, motionActive, enter, ...ids }: { part: Extract<AnswerPart, { kind: "agent" }>; tr: Tr; motionActive: boolean; enter: boolean } & Pick<AnswerProps, "chatId" | "turnId" | "root" | "view">) {
-  const { card, children } = part;
-  const running = card.status === "running";
-  const said = children.some((b) => b.kind === "text" && b.text.trim() === card.result.trim());
-  const result = said ? "" : card.result.trim();
-  const head = (
+/** Up to so many helpers are seen from the start; a longer row is opened by the person. */
+const HELPERS_OPEN = 4;
+
+/** Everyone the agent called to help at that moment. Their work opens in a window, and in the full view it is right there. */
+function Helpers({ parts, lead, leadAvatar, view, root, motionActive, ...ids }: { parts: HelperPart[]; lead: string; leadAvatar: string; motionActive: boolean } & Pick<AnswerProps, "chatId" | "turnId" | "root" | "view">) {
+  const [shown, show] = useState<string | null>(null);
+  const workOf = (id: string) => {
+    const part = parts.find((p) => p.card.id === id);
+    return part && { turnId: ids.turnId, children: part.children, card: part.card };
+  };
+  const full = view === "full";
+  return (
     <>
-      <AgentAvatar id={brandOf(card.agent)} size="xs" state={mapAvatarState({ status: running ? "running" : "done", working: running })} />
-      <span className="cx-name cx-task" title={card.task || undefined}>{card.task || tr("Sub-agent")}</span>
-      <span className="muted cx-role">{card.agent}</span>
-      {running && card.step && <span className="cx-dir" title={card.step} aria-live="polite">{card.step}</span>}
-      <span className="grow" />
-      {running ? <StepStateIcon status="running" wasRunning /> : card.status === "failed" ? <span className="cx-bad">{tr("błąd")}</span> : <span className="cx-ok">{tr("gotowe")}</span>}
+      <HelperGroup
+        lead={lead}
+        leadAvatar={leadAvatar}
+        helpers={parts.map(({ card }) => ({ id: card.id, avatar: brandOf(card.agent), name: card.agent, task: card.task, step: card.step, status: card.status }))}
+        defaultOpen={full || parts.length <= HELPERS_OPEN}
+        animate={motionActive}
+        onOpen={show}
+        detail={full ? (id) => <HelperWork chatId={ids.chatId} root={root} work={workOf(id)!} /> : undefined}
+      />
+      {shown && <HelperWindow chatId={ids.chatId} root={root} work={workOf(shown) ?? null} onClose={() => show(null)} />}
     </>
   );
-  const body = children.length > 0 || result;
-  return (
-    <Card head={head} open={view === "full"} animateFold={motionActive} enter={enter}>
-      {body && (
-        <div className="cx-agent">
-          {children.length > 0 && <AnswerParts {...ids} blocks={children} view={view} root={root} running={running} nested />}
-          {result && <div className="say"><RichMarkdown text={shorten(result, 6000)} root={root} /></div>}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function compactionText({ state, before, after }: CompactionBlock, tooShort: boolean, tr: Tr, lang: "pl" | "en"): string {
-  if (state === "running") return tr("Kondensuję rozmowę…");
-  if (state === "failed") return tr(tooShort ? "Rozmowa jest jeszcze za krótka, żeby ją skondensować." : "Nie udało się skondensować rozmowy.");
-  if (!before || after === undefined) return tr("Rozmowa skondensowana");
-  return tr("Rozmowa skondensowana: {before} → {after} tokenów").replace("{before}", tokenCount(before, lang)).replace("{after}", tokenCount(after, lang));
 }
 
 function Changes({
@@ -673,8 +504,25 @@ function Changes({
   );
 }
 
+type HelperPart = Extract<AnswerPart, { kind: "agent" }>;
+type ShownPart = Exclude<AnswerPart, HelperPart> | { kind: "helpers"; key: string; parts: HelperPart[] };
+
+/** Helpers called one after another are one group, under the key of the first, so that the group stays when one more comes. */
+function together(parts: AnswerPart[]): ShownPart[] {
+  const out: ShownPart[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if (part.kind !== "agent") out.push(part);
+    else if (last?.kind === "helpers") last.parts.push(part);
+    else out.push({ kind: "helpers", key: part.key, parts: [part] });
+  }
+  return out;
+}
+
+const KIT = new Set<ShownPart["kind"]>(["thinking", "quiet", "plan", "helpers", "compaction"]);
+
 /** What the agent said and did, in the order in which it happened. */
-export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false }: AnswerProps) {
+export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, view, root, running, noText, nested, at, stale = false, agent = "claude", agentName }: AnswerProps) {
   const tr = useTr();
   const { lang } = usePrefs();
   const motionActive = useChatMotionActive(chatId);
@@ -713,19 +561,17 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   );
 
   const lastTextKey = running && motionActive ? parts.findLast((p) => p.kind === "text")?.key ?? null : null;
-  const isFreshPart = (key: string) => mountRef.current!.entered.has(key);
 
-  const draw = (part: AnswerPart): ReactNode => {
-    const enter = isFreshPart(part.key);
+  const draw = (part: ShownPart, enter: boolean): ReactNode => {
     switch (part.kind) {
       case "text":
         return tooShort && part.text.trim() === TOO_SHORT
           ? null
           : <div className="say"><RichMarkdown text={part.text} root={root} streaming={part.key === lastTextKey} /></div>;
       case "thinking":
-        return <ThinkingLine part={part} tr={tr} lang={lang} motionActive={motionActive} enter={enter} />;
+        return <Thinking part={part} tr={tr} lang={lang} motionActive={motionActive} />;
       case "quiet":
-        return <Quiet part={part} view={view} tr={tr} motionActive={motionActive} enter={enter} />;
+        return <Quiet part={part} view={view} tr={tr} motionActive={motionActive} />;
       case "file":
         return <File part={part} {...ids} root={root} view={view} tr={tr} motionActive={motionActive} liveCounts={motionActive && running} enter={enter} />;
       case "command":
@@ -733,13 +579,13 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
       case "picture":
         return <PictureCard part={part} tr={tr} enter={enter} label={<><span>{tr("Rysuje obrazek")}</span><StepStateIcon status="running" wasRunning /></>} />;
       case "plan":
-        return <Plan steps={part.steps} tr={tr} enter={enter} />;
-      case "agent":
-        return <SubAgent part={part} {...ids} root={root} view={view} tr={tr} motionActive={motionActive} enter={enter} />;
+        return <PlanRail steps={part.steps} />;
+      case "helpers":
+        return <Helpers parts={part.parts} lead={agentName || tr("Agent")} leadAvatar={agent} {...ids} root={root} view={view} motionActive={motionActive} />;
       case "peer":
         return <Peer part={part} root={root} tr={tr} motionActive={motionActive} enter={enter} />;
       case "compaction":
-        return <div role="status"><Line icon={D.condense} text={<span>{compactionText(part.block, tooShort, tr, lang)}</span>} end={part.block.state === "running" && <StepStateIcon status="running" wasRunning />} animateFold={motionActive} enter={enter} /></div>;
+        return <CondensedBar block={part.block} reason={tooShort ? tr("Rozmowa jest jeszcze za krótka, żeby ją skondensować.") : undefined} />;
       case "changes":
         return <Changes part={part} {...ids} root={root} tr={tr} enter={enter} liveCounts={motionActive && mountRef.current!.wasRunning} />;
       case "answers": {
@@ -757,7 +603,13 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
   // The key of a part stays, so that what is open stays open while the answer grows.
   const shown = (
     <ChatCardProvider value={cardEnv}>
-      <div className="cx-parts">{parts.map((part) => <Fragment key={part.key}>{draw(part)}</Fragment>)}</div>
+      <div className="cx-parts">
+        {together(parts).map((part) => {
+          const enter = mountRef.current!.entered.has(part.key);
+          // A part of the kit is not told that it is new: the place around it comes in.
+          return KIT.has(part.kind) ? <div key={part.key} className={enter ? "cx-part-enter" : undefined}>{draw(part, enter)}</div> : <Fragment key={part.key}>{draw(part, enter)}</Fragment>;
+        })}
+      </div>
     </ChatCardProvider>
   );
   // The steps of a sub-agent are of the time of the whole answer.

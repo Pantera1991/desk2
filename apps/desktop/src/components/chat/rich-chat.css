@@ -210,6 +210,8 @@
   line-height: 18px;
   padding: 1px 0;
 }
+/* The only field there is, and it has the focus: a frame would say nothing. */
+.app2 .model-browser-search:focus-visible { outline: 2px solid transparent; }
 .model-browser-search::placeholder {
   color: var(--fg-subtle);
 }

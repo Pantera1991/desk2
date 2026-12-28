@@ -6,7 +6,6 @@ import { helperModel, wakesText } from "@/lib/background";
 import { modelTitle } from "@/lib/modelPrice";
 import { withColumns } from "@/lib/arrange";
 import { DCLogic } from "@/dc/logic";
-import { alwaysText } from "@/lib/chatModel";
 import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
@@ -15,7 +14,7 @@ import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { allNestedElsewhere, answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { allNestedElsewhere, branchRows, foldedUnder, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 import { focusQuietly, forgetQuietFocus, isQuietFocus } from "@/lib/quietFocus";
 import { cloudBanner,cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
 
@@ -212,7 +211,6 @@ export class Component extends DCLogic {
       wtAnother: false,
       wtAssessment: null,
       cloudWhyById: {},
-      askOpen: {},
       localToast: null
     };
     this.timers = [];
@@ -508,13 +506,6 @@ export class Component extends DCLogic {
   }
 
   submitDraft() {}
-
-  /** Answers the request a frame's approval bar displays (its tile and request id); the mock migration prompt has no backend. */
-  answerFrame(approval, allow, always = false) {
-    if (!answerFrameApproval(approval, allow, this.props.actions.chatAnswer, always)) {
-      this.notify(this.tr('Odpowiedz na prośbę o zgodę w terminalu sesji.'));
-    }
-  }
 
   activePreviewProject() {
     const s = this.state;
@@ -1429,16 +1420,6 @@ export class Component extends DCLogic {
         close: () => {},
         bodyClass: 'frame-body grow',
         panes: [], chatSeg: false, paneChat: false, paneTerm: false, asChat: () => {}, asTerm: () => {}, paneTimer: '', paneWorking: false,
-        approval: false,
-        approvalHasCwd: false,
-        approvalCwd: '',
-        approvalHasRaw: false,
-        approvalRaw: '',
-        approvalOpen: false,
-        approvalToggleLabel: '',
-        toggleApprovalRaw: () => {},
-        approvalHasAlways: false,
-        approvalAlways: '',
         isCloud: false,
         ...this.backgroundOf(null),
         cloudWhyOpen: false,
@@ -1467,7 +1448,6 @@ export class Component extends DCLogic {
     const waking = stName === 'idle' && !behind ? pSessions.filter((x) => this.lookOf(x) === 'wakes').sort((a, b) => this.wakesAt(a) - this.wakesAt(b))[0] : null;
     const look = queued ? 'queued' : behind ? 'background' : waking ? 'wakes' : stName;
     const st = statusMeta(look);
-    const chatPend = frameApproval(pSessions, this.props.chatPending || {});
     const expanded = s.mode !== 'grid' || !proj.collapsed;
     let panes = panesOverride;
     let bodyClass = forceBodyClass;
@@ -1610,20 +1590,6 @@ export class Component extends DCLogic {
       }),
       bodyClass,
       panes,
-      approve: () => this.answerFrame(chatPend, true),
-      reject: () => this.answerFrame(chatPend, false),
-      approveAlways: () => this.answerFrame(chatPend, true, true),
-      approval:!!chatPend || (!!proj.approvalPending && stName === 'waiting'),
-      approvalText: chatPend ? chatPend.text : this.tr('Claude czeka na zgodę: uruchomić migrację na stagingu?'),
-      approvalHasCwd: !!(chatPend && chatPend.cwd),
-      approvalCwd: chatPend && chatPend.cwd ? this.tr('Katalog: {cwd}', { cwd: chatPend.cwd }) : '',
-      approvalHasRaw: !!(chatPend && chatPend.raw),
-      approvalRaw: chatPend && chatPend.raw ? chatPend.raw : '',
-      approvalOpen: !!(chatPend && chatPend.raw && (s.askOpen[chatPend.id] ?? !chatPend.rawClosed)),
-      approvalToggleLabel: chatPend && (s.askOpen[chatPend.id] ?? !chatPend.rawClosed) ? this.tr('Ukryj pełne żądanie') : this.tr('Pokaż pełne żądanie'),
-      toggleApprovalRaw: () => chatPend && this.setState((prev) => ({ askOpen: { ...prev.askOpen, [chatPend.id]: !(prev.askOpen[chatPend.id] ?? !chatPend.rawClosed) } })),
-      approvalHasAlways: !!(chatPend && chatPend.alwaysRule),
-      approvalAlways: chatPend && chatPend.alwaysRule ? alwaysText(chatPend.alwaysRule, (text) => this.tr(text)) : '',
       showRolebar: roleAccess.lead.enabled || roleAccess.worker.enabled,
       leadDisabled: !roleAccess.lead.enabled,
       workerDisabled: !roleAccess.worker.enabled,

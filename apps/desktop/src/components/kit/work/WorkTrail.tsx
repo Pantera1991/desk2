@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Fold, Toggle, useOpen } from "@/components/chat/fold";
 import { Chevron, D, Icon } from "@/components/chat/icons";
 import { useTr } from "@/dc/useTr";
 import { Mark, useArrived } from "./bits";
@@ -7,7 +8,7 @@ export interface TrailStep {
   key: string;
   /** What kind of step it is, for its icon. */
   kind: keyof typeof D;
-  text: string;
+  text: ReactNode;
   state: "run" | "done" | "bad";
   /** Files, addresses or phrases the step looked at. */
   sources?: string[];
@@ -28,39 +29,46 @@ function Sources({ list }: { list: string[] }) {
   );
 }
 
-/** What an agent did on the way to its answer: one line that opens into steps on a common thread. */
-export function WorkTrail({ title, time, steps, defaultOpen = false }: {
-  /** "Myśli…" or "Myślał". */
-  title: string;
-  /** Already written out; the caller has the clock, so that a chat has one and not one for each trail. */
-  time?: string;
-  steps: TrailStep[];
+/** What an agent did on the way to its answer: one line that opens into steps on a common thread, or into `children`. */
+export function WorkTrail({ icon = "think", sign, title, name, end, steps = [], children, defaultOpen = false, animate = true }: {
+  icon?: keyof typeof D;
+  /** Stands for the icon, while the agent works on it. */
+  sign?: ReactNode;
+  /** "Myśli…", "Myślał 12 s" or what the steps were about. */
+  title: ReactNode;
+  /** The title in words, when it holds a link: a link cannot be inside a button. */
+  name?: string;
+  /** After the title: the time or an error. The caller has the clock, so that a chat has one and not one for each trail. */
+  end?: ReactNode;
+  steps?: TrailStep[];
+  children?: ReactNode;
   defaultOpen?: boolean;
+  animate?: boolean;
 }) {
   const tr = useTr();
-  const [open, setOpen] = useState(defaultOpen);
-  const arrived = useArrived(steps.map((s) => s.key));
+  const [open, toggle] = useOpen(defaultOpen);
+  const arrived = useArrived(steps.map((s) => s.key), animate);
+  const head = <>{sign ?? <Icon d={D[icon]} />}{title}{end}</>;
+  if (!steps.length && !children) return <div className="kw-trail"><div className="kw-trail-head">{head}</div></div>;
   return (
     <div className="kw-trail">
-      <button type="button" className="kw-trail-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon d={D.think} />
-        <span>{title}</span>
-        {time && <span className="kw-num">{time}</span>}
-        <Chevron size={13} />
-      </button>
-      {open && (
-        <ol className="kw-steps">
-          {steps.map((step) => (
-            <li key={step.key} data-state={step.state} data-new={arrived(step.key)}>
-              {step.state === "done" ? <span className="kw-mark"><Icon d={D[step.kind]} size={14} /></span> : <Mark is={step.state} />}
-              <div className="kw-step">
-                <span>{step.text}{step.state === "bad" && <b className="kw-bad"> · {tr("błąd")}</b>}{step.state === "run" && <span className="sr-only"> · {tr("w toku")}</span>}</span>
-                {!!step.sources?.length && <Sources list={step.sources} />}
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
+      <Toggle className="kw-trail-head" name={name} open={open} toggle={toggle}>{head}<Chevron size={13} /></Toggle>
+      <Fold open={open} animate={animate}>
+        {steps.length > 0 && (
+          <ol className="kw-steps">
+            {steps.map((step) => (
+              <li key={step.key} data-state={step.state} data-new={arrived(step.key)}>
+                {step.state === "done" ? <span className="kw-mark"><Icon d={D[step.kind]} size={14} /></span> : <Mark is={step.state} />}
+                <div className="kw-step">
+                  <span className="kw-said">{step.text}{step.state === "bad" && <b className="kw-bad"> · {tr("błąd")}</b>}{step.state === "run" && <span className="sr-only"> · {tr("w toku")}</span>}</span>
+                  {!!step.sources?.length && <Sources list={step.sources} />}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {children}
+      </Fold>
     </div>
   );
 }

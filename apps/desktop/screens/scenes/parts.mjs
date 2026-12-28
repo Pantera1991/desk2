@@ -27,6 +27,7 @@ const HELPERS = [
 const FAILED = { id: "4", avatar: "claude", name: "Tester", task: "Uruchom testy listy", status: "failed" };
 
 const consent = one("ConsentCard", ["onAllow", "onAlways", "onDeny"]);
+const answered = one("ConsentAnswer");
 const PUSH = {
   avatar: "claude", title: "Zezwolić: publikacja w sieci?", place: "~/projekty/sklep",
   request: "git push origin main && pnpm release --tag v2.4.0",
@@ -57,10 +58,10 @@ const WAITS = [
 const scene = (id, screen, list, states) => ({ id: `element: ${id}`, group: "elementy", screen, setup: { parts: list }, states });
 
 export const PARTS = [
-  scene("tok pracy", "rozmowa", trail({ title: "Myśli…", time: "12 s", steps: STEPS, defaultOpen: true }), [
+  scene("tok pracy", "rozmowa", trail({ title: "Myśli…", end: "12 s", steps: STEPS, defaultOpen: true }), [
     { name: "kroki i źródła" },
-    { name: "doszedł krok", steps: [parts(trail({ title: "Myśli…", time: "14 s", steps: [...STEPS, RUN], defaultOpen: true }))] },
-    { name: "krok z błędem", steps: [parts(trail({ title: "Myślał", time: "19 s", steps: [...STEPS, { ...RUN, state: "bad" }], defaultOpen: true }))] },
+    { name: "doszedł krok", steps: [parts(trail({ title: "Myśli…", end: "14 s", steps: [...STEPS, RUN], defaultOpen: true }))] },
+    { name: "krok z błędem", steps: [parts(trail({ title: "Myślał", end: "19 s", steps: [...STEPS, { ...RUN, state: "bad" }], defaultOpen: true }))] },
     { name: "wszystkie źródła", steps: [click("css:.kw-more")] },
     { name: "zwinięty", steps: [click("css:.kw-trail-head")] },
   ]),
@@ -73,12 +74,12 @@ export const PARTS = [
     { name: "zwinięci", steps: [click("css:.kw-head"), click("css:.kw-head", { nth: 1 })] },
     { name: "wszyscy gotowi", steps: [parts(team(HELPERS.map((h) => ({ ...h, status: "done" }))))] },
   ]),
-  scene("zgoda", "rozmowa", consent({ ...PUSH, brake: undefined, title: "Zezwolić: polecenie?", request: "pnpm vitest run src/orders", rule: "Bash(pnpm vitest run:*)" }), [
+  scene("zgoda", "rozmowa", consent({ ...PUSH, brake: undefined, title: "Zezwolić: polecenie?", request: "pnpm vitest run src/orders", always: "„Zawsze” zezwoli w tej sesji: Bash(pnpm vitest run:*)", raw: "{\"command\":\"pnpm vitest run src/orders\"}" }), [
     { name: "zwykłe pytanie" },
     { name: "zatrzymał hamulec", steps: [parts(consent(PUSH))] },
     { name: "długie żądanie", steps: [parts(consent({ ...PUSH, request: Array.from({ length: 16 }, (_, i) => `rm -rf build/${PATH}.${i}`).join(" && \\\n") }))] },
-    { name: "zezwolono", steps: [parts(consent({ ...PUSH, answered: { allowed: true, text: "Zezwolono: publikacja w sieci" } }))] },
-    { name: "odrzucono", steps: [parts(consent({ ...PUSH, answered: { allowed: false, text: "Odrzucono: publikacja w sieci" } }))] },
+    { name: "zezwolono", steps: [parts(answered({ allowed: true, text: "Zezwolono: publikacja w sieci" }))] },
+    { name: "odrzucono", steps: [parts(answered({ allowed: false, text: "Odrzucono: publikacja w sieci" }))] },
   ]),
   scene("kontekst", "rozmowa", context({ title: "Kontekst", view: FULL }), [
     { name: "z podziałem" }, { name: "sama suma", steps: [parts(context({ title: "Kontekst", view: TOTAL }))] },

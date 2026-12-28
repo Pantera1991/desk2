@@ -271,7 +271,7 @@ describe("a tool row about sessions", () => {
   it("links the name in the closed row, which still opens and closes", async () => {
     await rows([opened]);
     const over = () => host.querySelector<HTMLButtonElement>(".cx-over")!;
-    expect(host.querySelector(".cx-step")?.textContent).toBe(`Otworzył podsesję bez pytania: ${OPEN}`);
+    expect(host.querySelector(".kw-trail-head")?.textContent).toBe(`Otworzył podsesję bez pytania: ${OPEN}`);
     expect(over().getAttribute("aria-label")).toBe(`Otworzył podsesję bez pytania: ${OPEN}`);
     // A button inside a button could not be clicked or reached with the keyboard.
     expect(links()[0].parentElement?.closest("button")).toBeNull();
@@ -280,7 +280,7 @@ describe("a tool row about sessions", () => {
     expect(over().getAttribute("aria-expanded")).toBe("false");
     await click(over());
     expect(over().getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector(".cx-inner .chat-session-link")?.textContent).toBe(OPEN);
+    expect(host.querySelector(".kw-steps .chat-session-link")?.textContent).toBe(OPEN);
   });
 
   it("links the name in every step of the full view", async () => {

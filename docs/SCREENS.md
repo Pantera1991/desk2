@@ -50,7 +50,7 @@ path("closing a session", "sesje", "/sessions?notices=none", [
 
 The steps are in `scenes/steps.mjs`. `setup: { answers }` in a scene replaces answers of the core, e.g. `{ listSessions: [] }`. `say(chat, events)` plays events of an agent into a conversation. `css:<selector> >> <text>` finds what has no name of its own.
 
-A part that no screen uses yet has a scene in `scenes/parts.mjs`: `setup: { parts: [{ name, props, acts }] }` draws parts of `src/components/kit/work` by themselves, in a wide place and in a narrow one.
+A part of the kit has a scene in `scenes/parts.mjs`: `setup: { parts: [{ name, props, acts }] }` draws parts of `src/components/kit/work` by themselves, in a wide place and in a narrow one.
 
 After a change to the tool itself run `pnpm --filter @desk2/desktop screens:test`. It breaks the page on purpose, with a wrong gap and a hidden button, and checks that exactly this is found.
 

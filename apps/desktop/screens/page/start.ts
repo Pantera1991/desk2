@@ -18,6 +18,9 @@ const handle = {
   },
   /** What an agent would say: events of `chat://event`, each a second after the one before. */
   say(chatId: string, events: Record<string, Json>[]) {
+    // The conversation of a tile that nobody wrote in yet has no process, and the store drops events of such a one.
+    const thread = kept.store?.get(chatId);
+    if (thread) thread.meta.started = true;
     for (const event of events) kept.store?.handleEvent({ chatId, ...event } as never);
   },
   /** An agent calls: what `call://incoming` brings. */

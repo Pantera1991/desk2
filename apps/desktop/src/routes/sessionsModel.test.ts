@@ -6,10 +6,8 @@ import { flowRunning } from "@/lib/flowFixture";
 import { flowSessions } from "./flow/flowModel";
 import {
   ageText,
-  answerFrameApproval,
   branchRows, buildSesModel,
   claudeCacheCountdown,
-  frameApproval,
   nestSessions,
   pickPreviewFile,
   pickRoleNodeId,
@@ -251,45 +249,6 @@ describe("sessions model", () => {
     });
     expect(m.sessions.map((s) => [s.slug, s.slept])).toEqual([["live", false], ["crm-claude-0", true]]);
     expect(m.projects.find((p) => p.path === "/p/crm")?.empty).toBe(true);
-  });
-});
-
-describe("Sesje approval bar", () => {
-  const pending = { a: { id: "ra", text: "Zezwolić: Bash?" }, b: { id: "rb", text: "Zezwolić: Edit?" } };
-
-  it("shows the first chat tile of the frame that has a request, with its tile and id", () => {
-    const tiles = [{ slug: "t", view: "term" }, { slug: "b", view: "chat" }, { slug: "a", view: "chat" }];
-    expect(frameApproval(tiles, pending)).toEqual({ slug: "b", id: "rb", text: "Zezwolić: Edit?" });
-    // A terminal tile never shows a chat request, another frame's tile is not in this list.
-    expect(frameApproval([{ slug: "a", view: "term" }], pending)).toBeNull();
-    expect(frameApproval([{ slug: "zzz", view: "chat" }], pending)).toBeNull();
-  });
-
-  it("answers exactly the displayed request of its tile", () => {
-    const answer = vi.fn();
-    const shown = frameApproval([{ slug: "a", view: "chat" }], pending);
-    expect(answerFrameApproval(shown, true, answer)).toBe(true);
-    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true, false);
-    expect(answerFrameApproval(null, false, answer)).toBe(false);
-    expect(answer).toHaveBeenCalledTimes(1);
-    answerFrameApproval(shown, true, answer, true);
-    expect(answer).toHaveBeenLastCalledWith("a", "ra", true, true);
-  });
-
-  it("preserves full approval metadata without clipping when provided", () => {
-    const raw = `{"command":"echo ok\\nrm -rf /tmp/x","id":9007199254740993}`;
-    const alwaysRule = JSON.stringify([{ toolName: "Bash", ruleContent: "echo:*" }]);
-    const shown = frameApproval([{ slug: "a", view: "chat" }], {
-      a: { id: "ra", text: "Zezwolić: Bash? echo ok\nrm -rf /tmp/x", cwd: "/tmp/proj", raw, alwaysRule },
-    });
-    expect(shown).toEqual({
-      slug: "a",
-      id: "ra",
-      text: "Zezwolić: Bash? echo ok\nrm -rf /tmp/x",
-      cwd: "/tmp/proj",
-      raw,
-      alwaysRule,
-    });
   });
 });
 

@@ -48,9 +48,9 @@ describe("an answer", () => {
 
   it("shows a change with its lines, and what is behind a line of steps only when asked", async () => {
     await draw([{ kind: "tool", id: "r", name: "Read", input: '{"file_path":"/p/src/a.ts"}', status: "ok" }, edit("/p/src/queue.ts")]);
-    expect(text(all(".cx-step")[0])).toBe("Przeczytał a.ts");
+    expect(text(all(".kw-trail-head")[0])).toBe("Przeczytał a.ts");
     await click(button("Przeczytał"));
-    expect(text(host.querySelector(".cx-inner"))).toBe("Przeczytałsrc/a.ts");
+    expect(text(host.querySelector(".kw-steps"))).toBe("Przeczytałsrc/a.ts");
     expect(text(host.querySelector(".cx-card .cx-head"))).toContain("queue.ts");
     expect(all(".cx-line").map((line) => [line.getAttribute("data-kind"), text(line)])).toEqual([[null, "10 const a = 1;"], ["del", "11−old();"], ["add", "11+fresh();"]]);
   });
