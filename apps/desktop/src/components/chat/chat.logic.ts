@@ -1431,7 +1431,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       const idx = mirrorEfforts.indexOf(level.toLowerCase());
       return idx >= 0 ? idx : 2;
     };
-    const folderFixed = !!meta.tile || chat.turns.length > 0;
+    const folderFixed = !!this.props.botName || !!meta.tile || chat.turns.length > 0;
 
     const allAccounts = this.props.accounts ?? this.props.claudeAccounts ?? [];
     const agentAccounts = effectiveProgram === "agy" ? [] : allAccounts.filter((a) => a.agent === model.agent);
@@ -1891,7 +1891,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       hosts: [
         { name: this.tr("Ten Mac"), note: this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
       ],
-      folder: meta.projectName || this.tr("rozmowa"), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
+      folder: meta.projectName || (this.props.botName ? this.tr("Prywatny folder bota") : this.tr("rozmowa")), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
       showFolders: s.menu === "folders" && !folderFixed,
       folderMenu: folderFixed ? actions.openFolder : menu("folders"),
       folders: [

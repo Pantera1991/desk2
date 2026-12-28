@@ -445,7 +445,8 @@ impl Flows {
             let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
             run.boot = self.host.boot();
             run.manager = manager.map(Into::into);
-            run.auto_approve = auto_approve;
+            // Only the checked Manager path supplies a lead. Its approval is scoped to this run.
+            run.auto_approve = auto_approve || manager.is_some();
             run.trust_folder = trust_folder;
             slots.push(Slot { run, saved: String::new() });
             let runs: Vec<Run> = slots.iter().map(|s| s.run.clone()).collect();
@@ -1780,6 +1781,7 @@ mod tests {
         let start = |id: &str, hash: &str| d.flows.start_by(&d.project, id, hash, StartOptions::default(), Some("sklep-1"));
         let run = start("pierwszy", &first).unwrap();
         assert_eq!(d.run(&run).manager.as_deref(), Some("sklep-1"));
+        assert!(d.run(&run).auto_approve);
         assert!(d.flows.own_draft("claude-1", &d.project, "drugi", &second).unwrap().2.unwrap().contains("działa już rój „Pierwszy”"));
         assert!(start("drugi", &second).unwrap_err().contains("działa już rój „Pierwszy”"));
         // Paused is not ended.
@@ -1787,6 +1789,7 @@ mod tests {
         assert!(start("drugi", &second).is_err());
         let own = d.flows.start(&d.project, "drugi", &second).unwrap();
         assert_eq!(d.run(&own).manager, None);
+        assert!(!d.run(&own).auto_approve);
         d.flows.event(&run, Event::Stop).unwrap();
         d.flows.event(&own, Event::Stop).unwrap();
         start("pierwszy", &first).unwrap();

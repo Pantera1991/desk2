@@ -19,7 +19,9 @@ set -g history-limit 50000
 set -g default-terminal tmux-256color
 # Disable DECSET 2026 synchronized output (new in tmux 3.8) and keep terminal
 # colours on tmux 3.8+ so xterm.js renders the same way as on tmux 3.6b.
-set -as terminal-features ',xterm-256color:RGB:extkeys:clipboard:sync@'
+# A config reload starts from tmux's defaults and removes old copies of this entry.
+set -su terminal-features
+set -as terminal-features 'xterm-256color:RGB:extkeys:clipboard:sync@'
 %if \"#{m/r:^3\\.[89]|^3\\.[0-9][0-9]|^[4-9]\\.,#{version}}\"
 set -s theme terminal
 %endif

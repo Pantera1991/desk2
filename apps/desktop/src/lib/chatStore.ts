@@ -2089,6 +2089,7 @@ export class ChatStore {
       notes.push(
         [
           "[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Właściciel pisze Ci po kolei różne rzeczy. Każdą wiadomość od razu rozdziel na zadania i zleć je podsesjom.",
+          `- Bieżące uprawnienia tej rozmowy: ${meta.perm}. ${meta.perm === "yolo" ? "Możesz użyć workflow_start, jeśli spełniasz jego warunki. Przekaż cały obiekt startArgs z workflow_draft (id i hash)." : "Karta roju czeka na uruchomienie przez właściciela."}`,
           `- Zlecaj dostępnym lokalnym agentom/modelom (${peerList}) narzędziami serwera MCP „desk”, a nie po cichu z powłoki: właściciel widzi wtedy podsesje pod Twoją w drzewie sesji. Drobne kroki możesz też dać sub-agentom.`,
           "- Nowy temat dostaje nową podsesję: open_session (pełna treść zadania w task). Niezależne tematy zlecaj równolegle.",
           ...(this.deskTools && meta.perm !== "read" ? ["- Jedno większe zadanie w kodzie, które z góry dzieli się na co najmniej 3 niezależne części w różnych plikach i ma dać jedną zmianę, oddaj rojowi: workflow_guide, workflow_draft, workflow_start. Nie dla małej poprawki, różnych tematów, części na tych samych plikach, badania ani projektu bez git. W razie wątpliwości zwykłe podsesje."] : []),

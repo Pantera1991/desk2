@@ -181,7 +181,7 @@
 .rj-zgoda{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:18px;cursor:pointer}
 .rj-zgoda input{margin-top:2px;flex:none}
 .rj-zgoda>span{display:flex;flex-direction:column;gap:2px}
-.rj-start .caption{flex:1 1 240px}
+.rj-start>.caption{flex:1 1 240px}
 .rj-plan .icon-btn{width:28px;height:28px;color:var(--fg)}
 .rj-podzial{padding:16px;border-bottom:1px solid var(--hairline)}
 .rj-podzial ul{display:flex;flex-direction:column;gap:8px}

@@ -76,6 +76,7 @@ function sessionStep(b: ToolBlock, tr: Tr): { verb: string; what: string } | nul
   const tool = /^mcp__desk__(\w+)$/.exec(b.name)?.[1];
   const said = (key: string, text: string) => new RegExp(`${key}\\\\?":\\s*\\\\?"([^"\\\\]+)`).exec(text)?.[1] ?? "";
   const output = b.output ?? "";
+  if (tool === "workflow_start" && /needsHash\\?":\s*true/.test(output)) return null;
   const steps: Record<string, () => string[]> = {
     open_session: () => [/"task"\s*:/.test(b.input) ? tr("Otworzył podsesję") : tr("Otworzył sesję"), said("slug", output) || said("agent", b.input)],
     create_worktree: () => [tr("Utworzył worktree"), said("name", b.input)],
