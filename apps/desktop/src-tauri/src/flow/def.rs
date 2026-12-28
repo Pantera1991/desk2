@@ -1423,12 +1423,16 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_example_is_a_valid_definition() {
+    fn the_guide_examples_are_valid_definitions() {
         let text = crate::flow::guide::guide();
-        let start = text.find("```json").expect("an example") + "```json".len();
-        let end = start + text[start..].find("```").unwrap();
-        let d = parse(&serde_json::from_str(&text[start..end]).unwrap()).unwrap();
-        assert!(d.loops());
+        let examples: Vec<Definition> = text
+            .split("```json")
+            .skip(1)
+            .map(|rest| parse(&serde_json::from_str(rest.split("```").next().unwrap()).unwrap()).unwrap())
+            .collect();
+        let [rounds, swarm] = examples.as_slice() else { panic!("{} examples", examples.len()) };
+        assert!(rounds.loops() && !rounds.is_swarm());
+        assert!(swarm.is_swarm() && swarm.tasks.len() == 2 && swarm.max_sessions == 2);
     }
 
     #[test]

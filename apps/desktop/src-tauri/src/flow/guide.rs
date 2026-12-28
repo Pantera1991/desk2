@@ -74,6 +74,30 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - Po złączeniu wszystkiego Desk sam uruchamia testy projektu. Gdy nie przechodzą, zleca naprawę. `tests` w definicji to lista poleceń zamiast tych, które Desk znajdzie sam, np. `"tests": ["pnpm test koszyk"]`. Nie dodawaj sesji, która ma tylko łączyć zmiany albo uruchamiać testy na końcu.
 - Gdy sesje zmienią skrypty albo ustawienia testów, Desk pokaże te pliki właścicielowi i uruchomi testy dopiero po jego zgodzie.
 - Przykład: `podziel` (czyta, oddaje listę części) → `robi` (`forEach`, zmienia) → `sprawdza` (czyta, `nie-przeszlo` wraca do `robi`).
+- To jest rój. Gdy właściciel pisze „rój”, „rojem”, „swarm” albo „kilku agentów naraz”, ułóż go tutaj i nie używaj w zamian własnych pomocników, zespołów ani worktree.
+- Najkrótszy wzór, gdy części są znane od razu: dwie niezależne naraz, a każdą sprawdza ktoś inny. Nikt nie musi ich dzielić, bo stoją w `tasks`.
+```json
+{
+  "version": 1,
+  "id": "koszyk-i-stopka",
+  "name": "Koszyk i stopka",
+  "goal": "Poprawić koszyk i stopkę sklepu",
+  "start": ["robi"],
+  "roles": [
+    {"id": "robi", "name": "Robi", "agent": "claude", "task": "Zrób podaną część i sprawdź testem to, co zmieniasz.", "access": "zmienia", "forEach": true},
+    {"id": "sprawdza", "name": "Sprawdza", "agent": "codex", "task": "Przejrzyj zmiany tej części i uruchom jej testy. Odeślij, gdy coś nie działa.", "access": "czyta"}
+  ],
+  "links": [
+    {"from": "robi", "to": "sprawdza", "on": "ok", "label": "gotowa część"},
+    {"from": "sprawdza", "to": "robi", "on": "nie-przeszlo", "label": "do poprawy"}
+  ],
+  "tasks": [
+    {"title": "Koszyk", "detail": "Suma koszyka ma uwzględniać rabat…", "to": "robi", "files": ["src/koszyk"]},
+    {"title": "Stopka", "detail": "Stopka ma pokazywać godziny otwarcia…", "to": "robi", "files": ["src/stopka"]}
+  ],
+  "maxSessions": 2
+}
+```
 
 ## Zadania (`leader`, `tasks`)
 - `"leader": true` przy sesji: sama dzieli pracę i rozdaje zadania w trakcie, a po ich wynikach może dodać następne. Użyj tego, gdy właściciel daje jedno większe zadanie dla kilku agentów i nie wiadomo z góry, na co je podzielić. Taka sesja może być jedna, jest jedyna w `start`, ma `access: czyta` i nie ma `forEach`.

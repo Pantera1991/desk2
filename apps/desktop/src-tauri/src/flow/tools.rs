@@ -13,6 +13,10 @@ pub const REPORT: &str = "workflow_report";
 pub const ADD_TASKS: &str = "workflow_add_tasks";
 pub const BOARD: &str = "workflow_board";
 
+/// Told to every session that has these tools, before it reads any of them: an agent that does not know
+/// Desk's swarm makes one of its own helpers, and the owner sees nothing of it.
+pub const INSTRUCTIONS: &str = "When the owner asks for a swarm (\"rój\", \"rojem\", \"swarm\", \"kilku agentów naraz\", several agents at once), they mean the swarm of Desk: read `workflow_guide` and send the plan with `workflow_draft`. Do not use your own subagents, teams, skills for parallel agents or worktrees for it, because the owner would not see them in Desk.";
+
 /// The tools as `tools/list` names them.
 pub fn definitions() -> Vec<Value> {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
@@ -25,7 +29,7 @@ pub fn definitions() -> Vec<Value> {
     vec![
         tool(
             GUIDE,
-            "How to build a custom workflow in Desk: several agent sessions that hand work to each other, in a loop or overnight. Read it as soon as the owner describes how sessions should work together, or asks to change a workflow. Read-only, no approval.",
+            "How to build a custom workflow in Desk: several agent sessions that hand work to each other, in a loop or overnight, or do parts of one task at once. The latter is a swarm: \"rój\", \"rojem\", \"swarm\", \"kilku agentów naraz\". Read it as soon as the owner asks for one, describes how sessions should work together, or asks to change a workflow, and use it instead of your own subagents, teams or worktrees. Read-only, no approval.",
             json!({}),
             &[],
         ),

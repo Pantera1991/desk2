@@ -1857,6 +1857,25 @@ fn session_tools(session: &ActiveSession) -> Value {
     Value::Array(tools)
 }
 
+/// The session talks with the owner and has the workflow tools: a chat or a terminal, but no bot, team or
+/// voice conversation, where a card with a plan has no place.
+fn may_plan_swarms(session: &ActiveSession) -> bool {
+    !session.computer_only
+        && !only_artifacts(session)
+        && match &session.chat {
+            Some(chat) => !["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| chat.id.starts_with(kind)),
+            None => in_terminal(session),
+        }
+}
+
+/// What the server says about itself when a session connects: only about tools which that session has.
+fn instructions_for(session: &ActiveSession) -> Option<String> {
+    let browser = (session.chat.is_some() && !only_artifacts(session)).then_some(crate::browser_tool::INSTRUCTIONS);
+    let swarm = may_plan_swarms(session).then_some(crate::flow::tools::INSTRUCTIONS);
+    let said: Vec<&str> = browser.into_iter().chain(swarm).collect();
+    (!said.is_empty()).then(|| said.join("\n\n"))
+}
+
 /// The same, without what the person switched off.
 fn offered_tools(session: &ActiveSession, pictures: bool) -> Value {
     let mut tools = session_tools(session);
@@ -5514,8 +5533,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "ttlMs": 0,
                     "cacheScope": "private"
                 });
-                if session.chat.is_some() && !only_artifacts(&session) {
-                    result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+                if let Some(text) = instructions_for(&session) {
+                    result["instructions"] = json!(text);
                 }
                 (200, "OK", json!({ "jsonrpc": "2.0", "id": id, "result": result }))
             }
@@ -5589,8 +5608,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "version": env!("CARGO_PKG_VERSION")
                 }
             });
-            if session.chat.is_some() && !only_artifacts(&session) {
-                result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+            if let Some(text) = instructions_for(&session) {
+                result["instructions"] = json!(text);
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
@@ -6429,6 +6448,13 @@ mod tests {
             let listed: Value = serde_json::from_str(&body).unwrap();
             let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
             assert!(FLOW_TOOLS.iter().all(|t| names.contains(t)), "{names:?}");
+        }
+        // Each hears only about the tools it has, and a bot nothing about swarms.
+        let (bot, _bot_lease) = chat_session(&engine, &home, "bot:b1", crate::chat::Permission::Ask);
+        let (browser, swarm) = (crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS);
+        for (token, said) in [(&tile, swarm.to_string()), (&chat.token, format!("{browser}\n\n{swarm}")), (&bot.token, browser.to_string())] {
+            let (_, body) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["instructions"], said);
         }
         // Text is given as it is, not as a JSON string with every line escaped.
         assert_eq!(tool_text(&rpc_call(port, &tile, 2, "workflow_guide", json!({}))), "# Opis\n\"słowo\"");
@@ -9014,7 +9040,7 @@ mod tests {
         assert_eq!(disc["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
         assert_eq!(disc["result"]["ttlMs"], 0);
         assert_eq!(disc["result"]["cacheScope"], "private");
-        assert_eq!(disc["result"]["instructions"], crate::browser_tool::INSTRUCTIONS);
+        assert_eq!(disc["result"]["instructions"], format!("{}\n\n{}", crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS));
 
         let (code, oc_disc) = raw_http("POST", &oc_token, &discover_headers, &discover_body);
         assert_eq!(code, 200);
