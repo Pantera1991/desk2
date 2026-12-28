@@ -448,7 +448,7 @@ mod tests {
             WriteAction::CreateProject { name: "x".into() },
             WriteAction::CallOwner { reason: "x".into(), message: "x".into(), target: None },
             WriteAction::HandoffConversation(HandoffRequest {
-                project_path: d.project.clone(), agent: "codex".into(), summary: "x".into(), last_messages: vec![], transcript: String::new(), from_chat: CHAT.into(),
+                project_path: d.project.clone(), agent: "codex".into(), summary: "x".into(), last_messages: vec![], transcript: String::new(), from_chat: CHAT.into(), model: None, effort: None,
             }),
         ] { assert!(matches!(d.engine.manager_rule(&d.lead, &action, &json!({})), Rule::Usual)); }
     }

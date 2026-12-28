@@ -760,7 +760,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
 pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Option<String>, account: Option<String>) -> Result<Value, String> {
     // A window that does not answer cannot give the task to a chat.
     let in_chat = app.starts_in_chat(&agent).unwrap_or_default();
-    let (slug, missed) = open_and_tell(app, in_chat, &path, &agent, task, account, |_| Ok(()))?;
+    let (slug, missed) = open_and_tell(app, in_chat, &path, &agent, task, account, StartChoice::default(), |_| Ok(()))?;
     if let Some(miss) = missed {
         let why = String::from(miss);
         return Err(format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:")));
@@ -768,15 +768,23 @@ pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Optio
     Ok(json!({ "slug": slug }))
 }
 
+/// Model and effort inherited or requested for a newly opened session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StartChoice {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub usual_effort: Option<String>,
+}
+
 /// What `open_and_tell` needs from Desk and its window. The tests have a window of their own.
 pub(crate) trait Opener {
     fn starts_in_chat(&self, agent: &str) -> Result<bool, phone_window::Miss>;
     /// `extra`: arguments for the agent in the terminal.
-    fn open(&self, path: &str, agent: &str, account: Option<String>, extra: &[String]) -> Result<String, String>;
+    fn open(&self, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String>;
     /// Types the text in the terminal once the agent there takes it.
     fn paste(&self, slug: &str, text: String);
     fn focus(&self, slug: &str, path: &str);
-    fn begin(&self, slug: &str, text: &str) -> Result<(), phone_window::Miss>;
+    fn begin(&self, slug: &str, text: &str, choice: &StartChoice) -> Result<(), phone_window::Miss>;
 }
 
 impl Opener for AppHandle {
@@ -784,10 +792,10 @@ impl Opener for AppHandle {
         starts_in_chat(self, agent, false)
     }
 
-    fn open(&self, path: &str, agent: &str, account: Option<String>, extra: &[String]) -> Result<String, String> {
+    fn open(&self, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String> {
         let instance = chat_mcp::next_instance(self, path, agent);
         crate::open_session_selected(
-            self, path.into(), agent.into(), instance, None, None, false, account, 0, crate::tiles::View::Chat, None, None, extra, None, lock::Permit::Unlocked,
+            self, path.into(), agent.into(), instance, None, None, false, account, 0, crate::tiles::View::Chat, model, effort, extra, None, lock::Permit::Unlocked,
         )
     }
 
@@ -808,8 +816,8 @@ impl Opener for AppHandle {
         let _ = chat_mcp::focus_session(self, slug, path, "", "");
     }
 
-    fn begin(&self, slug: &str, text: &str) -> Result<(), phone_window::Miss> {
-        begin(self, slug, text, None, None, None, None, None)
+    fn begin(&self, slug: &str, text: &str, choice: &StartChoice) -> Result<(), phone_window::Miss> {
+        begin(self, slug, text, choice.model.as_deref(), choice.effort.as_deref(), choice.usual_effort.as_deref(), None, None)
     }
 }
 
@@ -819,8 +827,9 @@ const ARGUMENT_BYTES: usize = 8 * 1024;
 /// Opens a session, brings it to the front and gives it its first message where its tile works: in the chat or in the
 /// terminal. `opened` runs before the window turns to the session. Returns its slug, and what kept the message from
 /// its chat.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_and_tell(
-    desk: &impl Opener, in_chat: bool, path: &str, agent: &str, task: Option<String>, account: Option<String>, opened: impl FnOnce(&str) -> Result<(), String>,
+    desk: &impl Opener, in_chat: bool, path: &str, agent: &str, task: Option<String>, account: Option<String>, choice: StartChoice, opened: impl FnOnce(&str) -> Result<(), String>,
 ) -> Result<(String, Option<phone_window::Miss>), String> {
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let (for_chat, task) = if in_chat { (task, None) } else { (None, task) };
@@ -829,13 +838,18 @@ pub(crate) fn open_and_tell(
         ("claude" | "codex", Some(t)) if !t.starts_with('-') && t.len() <= ARGUMENT_BYTES => (vec![t], None),
         (_, t) => (Vec::new(), t),
     };
-    let slug = desk.open(path, agent, account, &extra)?;
+    let (term_model, term_effort) = if in_chat {
+        (None, None)
+    } else {
+        (choice.model.clone(), choice.effort.clone().or_else(|| choice.usual_effort.clone()))
+    };
+    let slug = desk.open(path, agent, account, term_model, term_effort, &extra)?;
     if let Some(text) = later {
         desk.paste(&slug, text);
     }
     opened(&slug)?;
     desk.focus(&slug, path);
-    let missed = for_chat.and_then(|text| desk.begin(&slug, &text).err());
+    let missed = for_chat.and_then(|text| desk.begin(&slug, &text, &choice).err());
     Ok((slug, missed))
 }
 

@@ -2420,6 +2420,13 @@ impl Chats {
         Some((chat.config.agent, chat.config.cwd.clone(), chat.config.permission))
     }
 
+    /// Agent, model and effort of an open chat.
+    pub(crate) fn model_selection(&self, id: &str) -> Option<(Agent, Option<String>, Option<String>)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        Some((chat.config.agent, chat.config.model.clone(), chat.config.effort.clone()))
+    }
+
     fn get(&self, id: &str) -> Result<Shared, String> {
         self.0
             .lock()

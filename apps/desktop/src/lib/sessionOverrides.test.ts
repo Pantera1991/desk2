@@ -36,3 +36,17 @@ it("a chat that nobody opened since the start has its kept name, after a name of
   expect(sessionTitle(s, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Napraw koszyk");
   expect(sessionTitle({ ...s, title: "Z terminala" }, {}, undefined, undefined, tr, "Napraw koszyk")).toBe("Z terminala");
 });
+
+it("formats raw Claude model ids into human-readable names in session list (N-3)", () => {
+  const fromCurrent = {
+    meta: { id: "seschat:s1", tile: "s1", modelIdx: 0 },
+    chat: { ...emptyChat(), currentModel: "claude-opus-5-6" },
+  } as unknown as Thread;
+  const fromSelected = {
+    meta: { id: "seschat:s2", tile: "s2", modelIdx: 0, selectedModel: { agent: "claude", id: "claude-haiku-5-5", name: "claude-haiku-5-5", efforts: [], effort: "low" } },
+    chat: emptyChat(),
+  } as unknown as Thread;
+  const overrides = sessionOverrides([fromCurrent, fromSelected], []);
+  expect(overrides.get("s1")?.modelLabel).toBe("Opus 5.6");
+  expect(overrides.get("s2")?.modelLabel).toBe("Haiku 5.5");
+});

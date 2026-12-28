@@ -3,7 +3,7 @@ import type { SesHelper, SessionThreadOverride } from "@/routes/sessionsModel";
 import { brandAvatarId } from "./chatChoices";
 import { subagentCards } from "./chatModel";
 import type { Thread } from "./chatStore";
-import { pricedModel } from "./modelPrice";
+import { modelTitle, pricedModel } from "./modelPrice";
 import { threadEffort, threadModel } from "./tileChat";
 
 /** The agents of the newest answer: while it is written, and after it those still at work. */
@@ -26,10 +26,12 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
     const resolvedBrand = t.meta.autoModel && !t.meta.autoDecision
       ? "auto"
       : brandAvatarId(m.agent, prog);
-    const activeName = t.chat.models.find((cm) => cm.id === t.chat.currentModel)?.name ?? t.chat.currentModel;
+    const activeName = t.chat.models.find((cm) => cm.id === t.chat.currentModel)?.name
+      ?? (t.chat.currentModel ? modelTitle(t.chat.currentModel) : undefined);
+    const selectedName = t.meta.selectedModel?.name ? modelTitle(t.meta.selectedModel.name) : undefined;
     const baseModelLabel = t.meta.autoModel
       ? (t.meta.autoDecision ? `Auto · ${activeName || m.name}` : "Auto")
-      : (t.meta.selectedModel?.name ?? activeName ?? m.name);
+      : (selectedName ?? activeName ?? m.name);
     map.set(t.meta.tile, {
       brandAvatar: resolvedBrand,
       modelLabel: t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel,

@@ -496,7 +496,7 @@ pub struct OpenSessionRequest {
     pub(crate) permission: Option<crate::chat::Permission>,
 }
 
-/// First prompt and transcript written when a loose conversation becomes a session.
+/// First prompt and transcript written when a conversation becomes a new session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffRequest {
     pub project_path: String,
@@ -505,6 +505,8 @@ pub struct HandoffRequest {
     pub last_messages: Vec<String>,
     pub transcript: String,
     pub from_chat: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -705,7 +707,21 @@ pub trait McpHost: Send + Sync + 'static {
 }
 
 pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_path: &str) -> String {
-    let mut out = String::from("Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n");
+    build_handoff_prompt_for(summary, last_messages, transcript_path, false, true)
+}
+
+pub fn build_handoff_prompt_for(
+    summary: &str,
+    last_messages: &[String],
+    transcript_path: &str,
+    from_session: bool,
+    has_transcript: bool,
+) -> String {
+    let mut out = String::from(if from_session {
+        "Kontynuujemy pracę z poprzedniej sesji projektu w Desku.\n\n"
+    } else {
+        "Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n"
+    });
     if !summary.trim().is_empty() {
         out.push_str("Streszczenie i ustalenia:\n");
         out.push_str(summary.trim());
@@ -721,7 +737,11 @@ pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_
         out.push('\n');
     }
     if !transcript_path.is_empty() {
-        out.push_str("Pełny zapis rozmowy: ");
+        out.push_str(if has_transcript {
+            "Pełny zapis rozmowy: "
+        } else {
+            "Zapisane streszczenie rozmowy: "
+        });
         out.push_str(transcript_path);
         out.push('\n');
     }
@@ -1601,7 +1621,9 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "summary": { "type": "string", "minLength": 1, "maxLength": 8000 },
                     "lastMessages": { "type": "array", "items": { "type": "string" } },
                     "transcript": { "type": "string", "maxLength": 100000 },
-                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" }
+                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" },
+                    "model": { "type": "string", "maxLength": 120 },
+                    "effort": { "type": "string", "enum": ["minimal", "low", "medium", "high", "xhigh", "max"] }
                 },
                 "additionalProperties": false
             }
@@ -4264,7 +4286,7 @@ impl McpEngine {
             "handoff_conversation" => {
                 reject_unknown_keys(
                     obj,
-                    &["projectPath", "summary", "lastMessages", "transcript", "agent"],
+                    &["projectPath", "summary", "lastMessages", "transcript", "agent", "model", "effort"],
                 )?;
                 let project_path =
                     self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
@@ -4280,7 +4302,21 @@ impl McpEngine {
                     None => Vec::new(),
                 };
                 let transcript = optional_str(obj, "transcript", 100_000)?.unwrap_or_default();
-                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| "claude".to_string());
+                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                    if REGISTERED_AGENTS.contains(&session.agent.as_str()) {
+                        session.agent.clone()
+                    } else {
+                        "claude".to_string()
+                    }
+                });
+                let model = optional_str(obj, "model", 120)?;
+                if let Some(m) = &model && !crate::chat::valid_model(m) {
+                    return Err(format!("invalid model: {m}"));
+                }
+                let effort = optional_str(obj, "effort", 20)?.map(|e| e.to_ascii_lowercase());
+                if let Some(e) = &effort && !EFFORTS.contains(&e.as_str()) {
+                    return Err(format!("invalid effort: {e}"));
+                }
                 if !REGISTERED_AGENTS.contains(&agent.as_str()) {
                     return Err(format!("unsupported agent: {agent}"));
                 }
@@ -4308,6 +4344,8 @@ impl McpEngine {
                         last_messages,
                         transcript,
                         from_chat: session.chat.as_ref().map_or_else(|| session.slug.clone(), |chat| chat.id.clone()),
+                        model,
+                        effort,
                     }),
                 })
             }
