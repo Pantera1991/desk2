@@ -936,6 +936,180 @@ pub fn flow_peek(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     app.state::<App>().sessions.capture(&slug, 0).map(|s| last_lines(&s, PEEK))
 }
 
+/// A pending permission request Desk knows in full and can let the owner approve/deny on the Swarm screen (N-15).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowApproval {
+    pub role: String,
+    pub slug: String,
+    pub request_id: String,
+    pub tool: String,
+    pub input: String,
+    pub can_allow: bool,
+}
+
+fn dialog_request_id(agent: &str, body: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    agent.hash(&mut h);
+    body.hash(&mut h);
+    format!("dialog:{:016x}", h.finish())
+}
+
+fn read_approval(app: &App, tmux: &Tmux, role: &str, slug: &str) -> Option<FlowApproval> {
+    let now_s = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+    if let Some(ev) = crate::hooks::read_pending_requests(&app.hooks.state_dir, now_s)
+        .into_iter()
+        .find(|e| e.slug == slug)
+    {
+        let can_allow = ev.tool.is_some() && ev.input.is_some() && !ev.input_truncated;
+        let input = ev.input.or(ev.message).unwrap_or_default();
+        if !input.is_empty() || ev.tool.is_some() {
+            return Some(FlowApproval {
+                role: role.into(),
+                slug: slug.into(),
+                request_id: format!("hook:{}", ev.id),
+                tool: ev.tool.unwrap_or_default(),
+                input,
+                can_allow,
+            });
+        }
+    }
+    let home = crate::env::home();
+    let pane = tmux.chat_pane(slug, &home).ok()?;
+    let (title, screen) = tmux.chat_screen(&pane).ok()?;
+    if pane.agent == "claude" {
+        let ev = crate::hooks::read_permission_request(&app.hooks.state_dir.join(format!("{slug}.json")))?;
+        if !crate::mirror::shows_permission_dialog(&screen) {
+            return None;
+        }
+        let can_allow = ev.tool.is_some()
+            && ev.input.is_some()
+            && !ev.input_truncated
+            && crate::mirror::selected_permission_is_once(&screen);
+        let input = ev.input.or(ev.message).unwrap_or_default();
+        if input.is_empty() && ev.tool.is_none() {
+            return None;
+        }
+        return Some(FlowApproval {
+            role: role.into(),
+            slug: slug.into(),
+            request_id: format!("term:{}", ev.id),
+            tool: ev.tool.unwrap_or_default(),
+            input,
+            can_allow,
+        });
+    }
+    let dialog = crate::mirror::dialog::Dialog::read(&pane.agent, &title, &screen)?;
+    Some(FlowApproval {
+        role: role.into(),
+        slug: slug.into(),
+        request_id: dialog_request_id(&pane.agent, dialog.body()),
+        tool: pane.agent,
+        input: dialog.body().to_string(),
+        can_allow: dialog.allows_once(),
+    })
+}
+
+/// Pending permission prompts Desk can show in full on the Swarm screen.
+#[tauri::command(async)]
+pub fn flow_approvals(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, run: String) -> Result<Vec<FlowApproval>, String> {
+    unlocked(&lock)?;
+    let Some(run) = flows.0.runs().into_iter().find(|r| r.id == run) else {
+        return Ok(Vec::new());
+    };
+    let state = app.state::<App>();
+    let Ok(tmux) = state.sessions.chat_tmux() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for (role_id, r) in &run.roles {
+        let waiting = r.phase == Phase::Approval || (r.phase == Phase::Opening && r.turn == TurnState::Approval);
+        if waiting
+            && let Some(slug) = &r.slug
+            && let Some(item) = read_approval(&state, &tmux, role_id, slug)
+        {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves a waiting swarm agent's permission prompt directly from the Swarm screen (only on explicit human click).
+#[tauri::command(async)]
+pub fn flow_approve(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, run: String, role: String, request_id: String, allow: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    let expired = || -> String {
+        tr!(
+            "To pytanie o zgodę nie jest już aktualne. Otwórz sesję, żeby sprawdzić jej stan.",
+            "This permission prompt is no longer active. Open the session to check its state."
+        )
+        .into()
+    };
+    let slug = flows
+        .0
+        .runs()
+        .into_iter()
+        .find(|r| r.id == run)
+        .and_then(|r| {
+            let entry = r.roles.get(&role)?;
+            let waiting = entry.phase == Phase::Approval || (entry.phase == Phase::Opening && entry.turn == TurnState::Approval);
+            waiting.then(|| entry.slug.clone()).flatten()
+        })
+        .ok_or_else(expired)?;
+    let state = app.state::<App>();
+    if let Some(id) = request_id.strip_prefix("hook:") {
+        let now_s = u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default();
+        if !crate::hooks::read_pending_requests(&state.hooks.state_dir, now_s)
+            .iter()
+            .any(|e| e.id == id && e.slug == slug)
+        {
+            return Err(expired());
+        }
+        return crate::hooks::answer_request(&state.hooks.state_dir, id, allow, now_s);
+    }
+    let tmux = state.sessions.chat_tmux()?;
+    let pane = tmux.chat_pane(&slug, &crate::env::home())?;
+    if let Some(req_id) = request_id.strip_prefix("term:") {
+        let hook_file = state.hooks.state_dir.join(format!("{slug}.json"));
+        let current = crate::hooks::read_permission_request(&hook_file).ok_or_else(expired)?;
+        if current.id != req_id {
+            return Err(expired());
+        }
+        if allow && (current.tool.is_none() || current.input.is_none() || current.input_truncated) {
+            return Err(tr!("Pełna treść pytania nie jest znana. Odpowiedz w sesji.", "The full prompt is not shown. Answer in the session.").into());
+        }
+        return tmux.answer_chat_permission(&pane, if allow { "Enter" } else { "Escape" }, |_, screen| {
+            let live = crate::hooks::read_permission_request(&hook_file).ok_or_else(expired)?;
+            if live.id != req_id
+                || !crate::mirror::shows_permission_dialog(screen)
+                || (allow && !crate::mirror::selected_permission_is_once(screen))
+            {
+                return Err(expired());
+            }
+            Ok(())
+        });
+    }
+    if request_id.starts_with("dialog:") {
+        let (title, screen) = tmux.chat_screen(&pane)?;
+        let dialog = crate::mirror::dialog::Dialog::read(&pane.agent, &title, &screen).ok_or_else(expired)?;
+        if dialog_request_id(&pane.agent, dialog.body()) != request_id {
+            return Err(expired());
+        }
+        let key = dialog.key(&pane.agent, allow).ok_or_else(|| {
+            tr!("Ten wybór nie jest jednorazowy. Odpowiedz w Terminalu.", "This choice is not a one-time approval. Answer in Terminal.").to_string()
+        })?;
+        return tmux.answer_chat_permission(&pane, key, |t, s| {
+            if crate::mirror::dialog::Dialog::read(&pane.agent, t, s).as_ref() == Some(&dialog) {
+                Ok(())
+            } else {
+                Err(expired())
+            }
+        });
+    }
+    Err(expired())
+}
+
 /// The session to change a workflow in: the one that wrote it, or a new one that is told about it.
 #[tauri::command(async)]
 pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String) -> Result<String, String> {

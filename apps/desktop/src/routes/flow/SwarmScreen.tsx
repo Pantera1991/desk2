@@ -1,5 +1,5 @@
-import { agentToShow, changeOf, clockAt, ownAnswer, spanText, swarmFill as fill, swarmOf, swarmRow, swarmTroubles, type AgentInfo, type FlowQuestion, type FlowRun, type SwarmAgent, type SwarmTone, type SwarmTrouble } from "@desk2/protocol";
-import { useQuery } from "@tanstack/react-query";
+import { agentToShow, changeOf, clockAt, ownAnswer, spanText, swarmFill as fill, swarmOf, swarmRow, swarmTroubles, type AgentInfo, type FlowApproval, type FlowQuestion, type FlowRun, type SwarmAgent, type SwarmTone, type SwarmTrouble } from "@desk2/protocol";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageSquare, Play, Square, SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -111,7 +111,7 @@ function fallbackAgentOptions(q: FlowQuestion, agents: AgentInfo[], tr: (text: s
   return out;
 }
 
-function Trouble({ trouble: t, agent, agents, busy, onAnswer, onOwn, onPick, onOpen }: { trouble: SwarmTrouble; agent?: SwarmAgent; agents: AgentInfo[]; busy: boolean; onAnswer: (text: string) => void; onOwn: () => void; onPick: () => void; onOpen: (slug: string) => void }) {
+function Trouble({ trouble: t, agent, agents, approval, busy, onAnswer, onApprove, onOwn, onPick, onOpen }: { trouble: SwarmTrouble; agent?: SwarmAgent; agents: AgentInfo[]; approval?: FlowApproval; busy: boolean; onAnswer: (text: string) => void; onApprove: (approval: FlowApproval, allow: boolean) => void; onOwn: () => void; onPick: () => void; onOpen: (slug: string) => void }) {
   const tr = useTr();
   const head = (
     <header>
@@ -131,6 +131,23 @@ function Trouble({ trouble: t, agent, agents, busy, onAnswer, onOwn, onPick, onO
         {head}
         <p>{t.title}</p>
         {t.text && <p className="muted">{t.text}</p>}
+        {t.kind === "approval" && approval && (
+          <>
+            <pre className="mono rj-zgoda-kod">
+              <code>{[approval.tool, approval.input].filter(Boolean).join("\n")}</code>
+            </pre>
+            <div className="row wrap rj-odpowiedzi">
+              {approval.canAllow && (
+                <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => onApprove(approval, true)}>
+                  {tr("Zezwól")}
+                </button>
+              )}
+              <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => onApprove(approval, false)}>
+                {tr("Odmów")}
+              </button>
+            </div>
+          </>
+        )}
       </article>
     );
   const options = fallbackAgentOptions(t.question, agents, tr);
@@ -167,6 +184,7 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
   const tr = useTr();
   const words = useSwarmWords();
   const { agents = [] } = useDesk();
+  const qc = useQueryClient();
   const now = useNow();
   const openSession = useOpenSession();
   const { busy, run: perform } = useCommand();
@@ -190,6 +208,21 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
   const picked = swarm.agents.find((a) => a.id === wanted) ?? swarm.agents.find((a) => a.id === agentToShow(swarm));
   const choose = onAgent ?? setOwn;
   const live = moment == null && !swarm.over;
+  const hasApproval = live && troubles.some((t) => t.kind === "approval");
+  const { data: approvals = [] } = useQuery({
+    queryKey: ["flow-approvals", run.id],
+    queryFn: () => api.flowApprovals(run.id),
+    enabled: hasApproval,
+    refetchInterval: 2_000,
+    retry: false,
+  });
+  const approve = (approval: FlowApproval, allow: boolean) => {
+    void perform(async () => {
+      await api.flowApprove(run.id, approval.role, approval.requestId, allow);
+      void qc.invalidateQueries({ queryKey: ["flow-approvals", run.id] });
+      void qc.invalidateQueries({ queryKey: ["flows"] });
+    });
+  };
   const inChange = Boolean(change) && view === "change" && at == null;
 
   const latest = useRef({ run, perform });
@@ -296,19 +329,25 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
           <>
             {troubles.length > 0 && (
               <section className="rj-klopoty" aria-label={tr("Kłopoty")} data-ile={troubles.length}>
-                {troubles.map((t) => (
-                  <Trouble
-                    key={t.key}
-                    trouble={t}
-                    agent={swarm.agents.find((a) => a.id === t.who)}
-                    agents={agents}
-                    busy={busy}
-                    onAnswer={(text) => void perform(() => api.flowAnswer(run.id, t.question!.id, text))}
-                    onOwn={() => write({ kind: "question", id: t.question!.id })}
-                    onPick={() => t.who && choose(t.who)}
-                    onOpen={open}
-                  />
-                ))}
+                {troubles.map((t) => {
+                  const matchedAgent = swarm.agents.find((a) => a.id === t.who);
+                  const approval = t.kind === "approval" && matchedAgent?.role ? approvals.find((a) => a.role === matchedAgent.role) : undefined;
+                  return (
+                    <Trouble
+                      key={t.key}
+                      trouble={t}
+                      agent={matchedAgent}
+                      agents={agents}
+                      approval={approval}
+                      busy={busy}
+                      onAnswer={(text) => void perform(() => api.flowAnswer(run.id, t.question!.id, text))}
+                      onApprove={approve}
+                      onOwn={() => write({ kind: "question", id: t.question!.id })}
+                      onPick={() => t.who && choose(t.who)}
+                      onOpen={open}
+                    />
+                  );
+                })}
               </section>
             )}
             <section className="fl-stage dot-grid" aria-label={tr("Kto co robi")}>

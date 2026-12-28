@@ -947,6 +947,16 @@ export interface FlowDef {
   tests?: string[];
 }
 
+/** A pending permission prompt Desk can display in full and resolve from the Swarm screen. */
+export interface FlowApproval {
+  role: string;
+  slug: string;
+  requestId: string;
+  tool: string;
+  input: string;
+  canAllow: boolean;
+}
+
 /** What the owner changed on the card before the start. */
 export interface FlowStartOptions {
   maxSessions?: number;

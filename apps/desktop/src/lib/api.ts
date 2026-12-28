@@ -80,7 +80,7 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowStartOptions, type FlowView } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowApproval, type FlowDraftEvent, type FlowRun, type FlowStartOptions, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
 import {
@@ -2232,6 +2232,10 @@ export const api = {
   flowDiff: async (run: string, path: string | null): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_diff", { run, path }) : flowFixture.diff(path)),
   /** The last lines of a session's terminal. */
   flowPeek: async (run: string, role: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_peek", { run, role }) : flowFixture.peek(role)),
+  flowApprovals: async (run: string): Promise<FlowApproval[]> => (isTauriRuntime() ? invoke<FlowApproval[]>("flow_approvals", { run }) : []),
+  flowApprove: async (run: string, role: string, requestId: string, allow: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("flow_approve", { run, role, requestId, allow });
+  },
   /** The session to change a workflow in; resolves to its slug. */
   flowEdit: async (project: string, id: string): Promise<string> => {
     if (!isTauriRuntime()) throw new Error("Zmiana workflow wymaga aplikacji desktopowej Desk.");

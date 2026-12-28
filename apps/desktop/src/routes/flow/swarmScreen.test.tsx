@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], agents: [] as { id: string; installed: boolean }[], usage: [] as unknown[], tmuxMissing: false }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], agents: [] as { id: string; installed: boolean }[], usage: [] as unknown[], approvals: [] as unknown[], tmuxMissing: false }));
 
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => false,
@@ -26,6 +26,8 @@ vi.mock("@/lib/api", () => ({
     flowFix: vi.fn(async () => {}),
     flowDiff: vi.fn(async () => "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-stara\n+<img src=x onerror=alert(1)>\n"),
     flowPeek: vi.fn(async () => "$ pnpm test\n 7 z 7 przechodzi"),
+    flowApprovals: vi.fn(async () => mocks.approvals),
+    flowApprove: vi.fn(async () => {}),
     flowEdit: vi.fn(async () => "kino-autor"),
     listSessions: vi.fn(async () => mocks.sessions),
     accountsUsage: vi.fn(async () => mocks.usage),
@@ -64,6 +66,7 @@ describe("the screen of a swarm", () => {
     mocks.accounts = [];
     mocks.agents = [];
     mocks.usage = [];
+    mocks.approvals = [];
     mocks.tmuxMissing = false;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     host = document.createElement("div");
@@ -499,6 +502,18 @@ describe("the screen of a swarm", () => {
       await render(<SwarmScreen run={run} />);
       await click("Użyj Claude Code", area("Kłopoty"));
       expect(api.flowAnswer).toHaveBeenCalledWith(run.id, 77, "Użyj Claude Code");
+    });
+
+    it("lets the owner allow or deny a waiting agent permission directly on the swarm screen when known (N-15)", async () => {
+      const run = swarmDemoRun("small", "work", NOW);
+      const roleKey = Object.keys(run.roles).find((k) => run.roles[k].slug)!;
+      run.roles[roleKey].phase = "approval";
+      run.roles[roleKey].turn = "approval";
+      mocks.approvals = [{ role: roleKey, slug: run.roles[roleKey].slug!, requestId: "term:req-1", tool: "Bash", input: "command: npm test", canAllow: true }];
+      await render(<SwarmScreen run={run} />);
+      expect(area("Kłopoty").textContent).toContain("npm test");
+      await click("Zezwól", area("Kłopoty"));
+      expect(api.flowApprove).toHaveBeenCalledWith(run.id, roleKey, "term:req-1", true);
     });
   });
 });

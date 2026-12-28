@@ -5713,6 +5713,8 @@ pub fn run() {
             flow::host::flow_say,
             flow::host::flow_answer,
             flow::host::flow_peek,
+            flow::host::flow_approvals,
+            flow::host::flow_approve,
             flow::host::flow_edit,
             artifacts::host::artifact_list,
             pictures::host::picture_view,

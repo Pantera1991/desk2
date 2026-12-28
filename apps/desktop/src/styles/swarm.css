@@ -102,6 +102,7 @@
 .rj-klopot[data-tone="bad"]{border-color:color-mix(in oklab,var(--rose) 45%,transparent)}
 .rj-klopot[data-tone="done"]{border-color:color-mix(in oklab,var(--emerald) 35%,transparent)}
 .rj-pyt{font-size:13px;font-weight:600}
+.rj-zgoda-kod{max-height:120px;margin:4px 0 0;padding:8px 12px;overflow:auto;border-radius:8px;background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .rj .rj-klopot .btn-ghost.rj-odp{max-width:100%;color:var(--fg);border-color:color-mix(in oklab,var(--amber) 55%,transparent)}
 /* The words of an agent can be long. */
 .rj .rj-odp,.rj .fl-answers .btn-ghost{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
