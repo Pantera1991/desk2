@@ -75,7 +75,7 @@ const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
 
 type Point = (f64, f64);
 /// Fails once the person stopped, paused or locked Desk.
-pub(super) type Check<'a> = &'a dyn Fn() -> Result<(), String>;
+pub(super) use super::platform::Check;
 
 fn tagged(event: &CGEvent) {
     event.set_integer_value_field(

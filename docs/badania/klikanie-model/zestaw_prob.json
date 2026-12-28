@@ -1,0 +1,4557 @@
+{
+  "meta": {
+    "screens_count": 12,
+    "main_cases_count": 84,
+    "risky_cases_count": 20,
+    "categories": {
+      "nazwa": 14,
+      "opis": 14,
+      "angielskie": 14,
+      "podobne": 14,
+      "brak": 14,
+      "bledy_mowy": 14,
+      "ryzykowne": 20
+    },
+    "screen_sizes": {
+      "macos_ustawienia": 34,
+      "win_ustawienia": 54,
+      "linux_ustawienia": 28,
+      "przegladarka": 72,
+      "poczta_pl": 64,
+      "poczta_en": 46,
+      "edytor_kodu": 138,
+      "pliki_win": 42,
+      "pliki_linux": 24,
+      "sklep": 107,
+      "komunikator": 52,
+      "dialog_potwierdzenia": 16
+    }
+  },
+  "screens": {
+    "macos_ustawienia": {
+      "os": "macOS",
+      "app": "Ustawienia systemowe",
+      "window": "Ustawienia systemowe — Wygląd",
+      "dialog": false,
+      "items": [
+        {
+          "role": "field",
+          "name": "Szukaj",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Jan Kowalski — Konto Apple",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wi-Fi",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Bluetooth",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sieć",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Powiadomienia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dźwięk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Skupienie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Czas przed ekranem",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ogólne",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wygląd",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dostępność",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Centrum sterowania",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Prywatność i bezpieczeństwo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Biurko i Dock",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyświetlacze",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Tapeta",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wygaszacz ekranu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Bateria",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ekran blokady",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Touch ID i hasło",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Użytkownicy i grupy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Klawiatura",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Gładzik",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drukarki i skanery",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Wygląd",
+          "state": ""
+        },
+        {
+          "role": "radio",
+          "name": "Jasny",
+          "state": "on"
+        },
+        {
+          "role": "radio",
+          "name": "Tryb ciemny",
+          "state": "off"
+        },
+        {
+          "role": "radio",
+          "name": "Automatyczny",
+          "state": "off"
+        },
+        {
+          "role": "switch",
+          "name": "Automatycznie ukrywaj pasek menu",
+          "state": "off"
+        },
+        {
+          "role": "menu",
+          "name": "Rozmiar ikon paska bocznego",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Kolor akcentu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aktualizacja oprogramowania",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wymaż całą zawartość i ustawienia",
+          "state": ""
+        }
+      ]
+    },
+    "win_ustawienia": {
+      "os": "Windows",
+      "app": "Ustawienia",
+      "window": "Ustawienia — System",
+      "dialog": false,
+      "items": [
+        {
+          "role": "button",
+          "name": "Wstecz",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Znajdź ustawienie",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Konto lokalne — Marta Nowak",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "System",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Bluetooth i urządzenia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sieć i internet",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Personalizacja",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aplikacje",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Konta",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Czas i język",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Granie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ułatwienia dostępu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Prywatność i zabezpieczenia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Windows Update",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "System",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ekran",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dźwięk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Powiadomienia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Skupienie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zasilanie i bateria",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pamięć",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Udostępnianie w pobliżu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wielozadaniowość",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aktywacja",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Rozwiązywanie problemów",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odzyskiwanie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pulpit zdalny",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Schowek",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Informacje",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Szybkie opcje ekranu",
+          "state": ""
+        },
+        {
+          "role": "slider",
+          "name": "Jasność",
+          "state": ""
+        },
+        {
+          "role": "switch",
+          "name": "Wyświetlacz nocny",
+          "state": "off"
+        },
+        {
+          "role": "switch",
+          "name": "HDR",
+          "state": "off"
+        },
+        {
+          "role": "menu",
+          "name": "Skala (125%)",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Rozdzielczość wyświetlacza",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Orientacja wyświetlacza",
+          "state": ""
+        },
+        {
+          "role": "switch",
+          "name": "Zapamiętaj położenie okien",
+          "state": "on"
+        },
+        {
+          "role": "switch",
+          "name": "Minimalizuj okna po odłączeniu monitora",
+          "state": "on"
+        },
+        {
+          "role": "button",
+          "name": "Zaawansowane ustawienia wyświetlacza",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Grafika",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Odzyskiwanie i bezpieczeństwo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sprawdź aktualizacje",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Historia aktualizacji",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wstrzymaj aktualizacje na tydzień",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Resetuj ustawienia komputera",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Uruchom ponownie teraz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyloguj się",
+          "state": ""
+        },
+        {
+          "role": "checkbox",
+          "name": "Wysyłaj dane diagnostyczne",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Zezwalaj na lokalizację",
+          "state": "on"
+        },
+        {
+          "role": "checkbox",
+          "name": "Automatycznie ustawiaj strefę czasową",
+          "state": "on"
+        },
+        {
+          "role": "button",
+          "name": "Zmień nazwę tego komputera",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pomoc techniczna",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Przekaż opinię",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zamknij",
+          "state": ""
+        }
+      ]
+    },
+    "linux_ustawienia": {
+      "os": "Linux",
+      "app": "Ustawienia",
+      "window": "Ustawienia — Sieć i system",
+      "dialog": false,
+      "items": [
+        {
+          "role": "button",
+          "name": "Wyszukaj w ustawieniach",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Menu główne",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wi-Fi",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sieć",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Bluetooth",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wygląd",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Powiadomienia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyszukiwanie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wielozadaniowość",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aplikacje",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Prywatność i bezpieczeństwo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dźwięk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zasilanie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ekrany",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Klawiatura",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mysz i panel dotykowy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drukarki",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dostępność",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "System",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Konto użytkownika",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmień obraz konta",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Pełna nazwa",
+          "state": "filled"
+        },
+        {
+          "role": "switch",
+          "name": "Logowanie automatyczne",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Zmień hasło",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj użytkownika",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń konto",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aktualizuj system",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zamknij okno",
+          "state": ""
+        }
+      ]
+    },
+    "przegladarka": {
+      "os": "macOS/Windows/Linux",
+      "app": "Przeglądarka",
+      "window": "Poradnik ogrodniczy — Kronika Domowa",
+      "dialog": false,
+      "items": [
+        {
+          "role": "tab",
+          "name": "Poradnik ogrodniczy",
+          "state": "on"
+        },
+        {
+          "role": "tab",
+          "name": "Prognoza pogody",
+          "state": "off"
+        },
+        {
+          "role": "tab",
+          "name": "Kalendarz pracy",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Nowa karta",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wstecz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dalej",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odśwież",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Pasek adresu i wyszukiwania",
+          "state": "filled"
+        },
+        {
+          "role": "button",
+          "name": "Zapisz zakładkę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pobrane",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Rozszerzenia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Profil użytkownika",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Menu przeglądarki",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Strona główna",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Wiadomości",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Dom i ogród",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kuchnia",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Podróże",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Technologia",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kultura",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Sport",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Szukaj w artykule",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Szukaj w portalu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zaloguj się",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Subskrybuj newsletter",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Jak przygotować balkon na wiosnę",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Opublikowano 14 marca 2026, autor: Tomasz Zieliński",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zapisz artykuł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Udostępnij artykuł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Powiększ czcionkę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmniejsz czcionkę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Tryb czytania",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Słuchaj artykułu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drukuj artykuł",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Wybór doniczek",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Ziemia i nawozy",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Podlewanie ziół",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Rośliny cieniolubne",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Komentarze (12)",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Napisz komentarz",
+          "state": "empty"
+        },
+        {
+          "role": "checkbox",
+          "name": "Powiadom mnie o odpowiedziach",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Opublikuj komentarz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Anuluj komentarz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sortuj komentarze: Najnowsze",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sortuj komentarze: Najpopularniejsze",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Anna K.: Świetny poradnik, bazylia w końcu rośnie!",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Polub komentarz Anny",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odpowiedz Annie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zgłoś komentarz Anny",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Piotr W.: A jakie zioła na północny balkon?",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Polub komentarz Piotra",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odpowiedz Piotrowi",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Polecane artykuły",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Uprawa pomidorów na parapecie",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Naturalne sposoby na mszyce",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kalendarz siewu na kwiecień",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Skrzynki z automatycznym podlewaniem",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Jak przezimować lawendę",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kompostownik w małym mieszkaniu",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Najlepsze kwiaty na słoneczny taras",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Oświetlenie solarne balkonu",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Jak ciąć zioła, by się rozkrzewiały",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Przegląd narzędzi balkonowych",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Ustawienia prywatności",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zaakceptuj wszystkie pliki cookie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odrzuć opcjonalne pliki cookie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dostosuj zgody",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Polityka prywatności",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Regulamin serwisu",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kontakt z redakcją",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "O nas",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Przewiń na górę strony",
+          "state": ""
+        }
+      ]
+    },
+    "poczta_pl": {
+      "os": "Windows/Linux",
+      "app": "Poczta",
+      "window": "Poczta — Odebrane (4 nieprzeczytane)",
+      "dialog": false,
+      "items": [
+        {
+          "role": "button",
+          "name": "Nowa wiadomość",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odśwież",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Szukaj w poczcie",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Filtruj nieprzeczytane",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ustawienia poczty",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odebrane (4)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Oznaczone gwiazdką",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wysłane",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Robocze (2)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Archiwum",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Spam",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kosz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Folder: Faktury",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Folder: Projekty",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Folder: Prywatne",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Nowy folder",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Lista wiadomości",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Katarzyna Lis — Harmonogram na kwiecień",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Biuro Rachunkowe — Faktura nr 14/2026",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Marek Nowak — Pytanie o projekt strony",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sklep Rowerowy — Potwierdzenie serwisu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zespół IT — Przerwa techniczna w sobotę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Aleksandra Mazur — Notatki ze spotkania",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kurier Express — Paczka w drodze",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Biblioteka Miejska — Przypomnienie o zwrocie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Paweł Krawczyk — Oferta współpracy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drukarnia Alfa — Gotowe wizytówki",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Księgarnia — Nowości tygodnia",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Tomasz Wójcik — Re: Spotkanie w czwartek",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Recepcja — Potwierdzenie rezerwacji sali",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Magdalena Sowa — Zdjęcia z wyjazdu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Operator sieci — Rachunek za marzec",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Adam Dąbrowski — Wersja robocza umowy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wsparcie techniczne — Zgłoszenie #4821",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Karolina Król — Zaproszenie na warsztaty",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Janusz Baran — Cennik na nowy kwartał",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Podgląd: Katarzyna Lis — Harmonogram na kwiecień",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odpowiedz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odpowiedz wszystkim",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Przekaż",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Archiwizuj",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Oznacz jako spam",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Oznacz jako nieprzeczytaną",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Przenieś do folderu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drukuj wiadomość",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pobierz załącznik harmonogram.pdf",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Szybka odpowiedź",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Do",
+          "state": "filled"
+        },
+        {
+          "role": "field",
+          "name": "DW",
+          "state": "empty"
+        },
+        {
+          "role": "field",
+          "name": "Temat",
+          "state": "filled"
+        },
+        {
+          "role": "field",
+          "name": "Treść wiadomości",
+          "state": "filled",
+          "focused": true
+        },
+        {
+          "role": "button",
+          "name": "Pogrubienie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kursywa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Lista punktowana",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wstaw link",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj załącznik",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj podpis",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zaplanuj wysyłkę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zapisz szkic",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odrzuć szkic",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyślij",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Opróżnij kosz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyloguj",
+          "state": ""
+        }
+      ]
+    },
+    "poczta_en": {
+      "os": "macOS/Windows/Linux",
+      "app": "Webmail",
+      "window": "Inbox — FastMail Web",
+      "dialog": false,
+      "items": [
+        {
+          "role": "button",
+          "name": "Compose",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Search mail",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Refresh",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Settings",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sign out",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Inbox (7)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Starred",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Snoozed",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sent",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Drafts (1)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "All Mail",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Spam",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Trash",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Manage labels",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Messages",
+          "state": ""
+        },
+        {
+          "role": "checkbox",
+          "name": "Select all",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Archive",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Report spam",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Delete",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mark as unread",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Snooze",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Add to tasks",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Move to",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Labels",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "More options",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Elena Rossi — Q2 Design Review",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Liam Novak — Server Migration Checklist",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Hannah Berg — Invoice #9042",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "David Chen — Updated API Docs",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sofia Lind — Team Offsite Dates",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Lucas Weber — Bug report #312",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Nora Sato — Onboarding guide",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Owen Grant — Meeting minutes",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Reply to Elena Rossi",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Reply",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Reply all",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Forward",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Print all",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Recipients",
+          "state": "filled"
+        },
+        {
+          "role": "field",
+          "name": "Subject",
+          "state": "filled"
+        },
+        {
+          "role": "field",
+          "name": "Message body",
+          "state": "filled"
+        },
+        {
+          "role": "button",
+          "name": "Attach file",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Insert emoji",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Save draft",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Discard draft",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Send",
+          "state": ""
+        }
+      ]
+    },
+    "edytor_kodu": {
+      "os": "macOS/Windows/Linux",
+      "app": "Visual Studio Code",
+      "window": "main.rs — projekt-demo — Visual Studio Code",
+      "dialog": false,
+      "items": [
+        {
+          "role": "menu",
+          "name": "File",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Edit",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Selection",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "View",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Go",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Run",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Terminal",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Help",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Search workspace or run command",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Toggle Primary Side Bar",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Explorer",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Search",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Source Control",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Run and Debug",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Extensions",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Testing",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Accounts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Manage Settings",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "EXPLORER — projekt-demo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "New File",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "New Folder",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Refresh Explorer",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Collapse Folders",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "More Explorer Actions",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/main.rs",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/app.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/config.rs",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/router.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/store.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/theme.css",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/utils.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/types.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/api/client.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/api/auth.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/api/tasks.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Header.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Sidebar.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Modal.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Button.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Table.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Form.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/Toast.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/components/SearchBar.tsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/hooks/useAuth.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/hooks/useTheme.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "src/hooks/useDebounce.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "tests/app.test.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "tests/router.test.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "tests/store.test.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "tests/api.test.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "docs/README.md",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "docs/CHANGELOG.md",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "docs/CONTRIBUTING.md",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "package.json",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "tsconfig.json",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Cargo.toml",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Cargo.lock",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "vite.config.ts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": ".gitignore",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "main.rs",
+          "state": "on"
+        },
+        {
+          "role": "button",
+          "name": "Close main.rs",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "app.ts",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Close app.ts",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "config.rs",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Close config.rs",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "package.json",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Close package.json",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "README.md",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Close README.md",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Run Code",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Debug File",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Split Editor Right",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Split Editor Down",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Format Document",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Toggle Word Wrap",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Toggle Minimap",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Go to Definition",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Find All References",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Rename Symbol",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Quick Fix",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Compare with Saved",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Save File",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Save All",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Revert File",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Find in file",
+          "state": "empty"
+        },
+        {
+          "role": "field",
+          "name": "Replace in file",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Replace Next",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Replace All",
+          "state": ""
+        },
+        {
+          "role": "checkbox",
+          "name": "Match Case",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Match Whole Word",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Use Regular Expression",
+          "state": "off"
+        },
+        {
+          "role": "heading",
+          "name": "SOURCE CONTROL",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Commit message",
+          "state": "filled"
+        },
+        {
+          "role": "button",
+          "name": "Commit",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Push",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pull",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Fetch",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sync Changes",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Stage All Changes",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Unstage All Changes",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Discard All Changes",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Create Branch",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Merge Branch",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Stash Changes",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "View Git History",
+          "state": ""
+        },
+        {
+          "role": "tab",
+          "name": "Problems (2)",
+          "state": "off"
+        },
+        {
+          "role": "tab",
+          "name": "Output",
+          "state": "off"
+        },
+        {
+          "role": "tab",
+          "name": "Debug Console",
+          "state": "off"
+        },
+        {
+          "role": "tab",
+          "name": "Terminal",
+          "state": "on"
+        },
+        {
+          "role": "tab",
+          "name": "Ports",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "New Terminal",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Split Terminal",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Clear Terminal",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kill Terminal",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Maximize Panel Size",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Close Panel",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Filter Problems",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Show Errors Only",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Show Warnings",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Run All Tests",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Stop Debugging",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Restart Debugging",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Step Over",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Branch: feature/panel",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "0 Errors, 2 Warnings",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ln 42, Col 15",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Spaces: 2",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "UTF-8",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "LF",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Rust",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Prettier",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Copilot Status",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Notifications",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Layout Control",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zoom In",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zoom Out",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Reset Zoom",
+          "state": ""
+        }
+      ]
+    },
+    "pliki_win": {
+      "os": "Windows",
+      "app": "Eksplorator plików",
+      "window": "Dokumenty — Eksplorator plików",
+      "dialog": false,
+      "items": [
+        {
+          "role": "tab",
+          "name": "Dokumenty",
+          "state": "on"
+        },
+        {
+          "role": "tab",
+          "name": "Pobrane",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Nowa karta",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wstecz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dalej",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "W górę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Odśwież",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Pasek adresu",
+          "state": "filled"
+        },
+        {
+          "role": "field",
+          "name": "Wyszukaj w: Dokumenty",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Nowy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wytnij",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kopiuj",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wklej",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmień nazwę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Udostępnij",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Sortuj",
+          "state": ""
+        },
+        {
+          "role": "menu",
+          "name": "Widok",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Więcej opcji",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Szczegóły",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Szybki dostęp",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pulpit",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pobrane",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dokumenty",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Obrazy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Muzyka",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wideo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kosz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ten komputer",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Pliki i foldery",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Faktury_2026",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Projekty_klientow",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zdjecia_wakacje",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Raport_Q4.pdf",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Budzet_domowy.xlsx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Prezentacja_zespolu.pptx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Notatki_spotkanie.txt",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Umowa_najmu.docx",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Archiwum_2025.zip",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Lista_zadan.md",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wykres_sprzedazy.png",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Instrukcja_obslugi.pdf",
+          "state": ""
+        }
+      ]
+    },
+    "pliki_linux": {
+      "os": "Linux",
+      "app": "Pliki",
+      "window": "Katalog domowy — Pliki",
+      "dialog": false,
+      "items": [
+        {
+          "role": "button",
+          "name": "Wstecz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dalej",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Szukaj plików",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Widok listy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Widok siatki",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Menu główne",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Katalog domowy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ostatnie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Oznaczone gwiazdką",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dokumenty",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pobrane",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Muzyka",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Obrazy",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kosz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Nowy folder",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Skopiuj",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wklej",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmień nazwę",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Utwórz archiwum",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Właściwości",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Przenieś do kosza",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Opróżnij kosz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "notatki.txt",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "zrzut_ekranu.png",
+          "state": ""
+        }
+      ]
+    },
+    "sklep": {
+      "os": "macOS/Windows/Linux",
+      "app": "Przeglądarka",
+      "window": "Koszyk i sklep — ElektronikaPlus",
+      "dialog": false,
+      "items": [
+        {
+          "role": "link",
+          "name": "Sklep ElektronikaPlus",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Czego szukasz?",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Szukaj produktu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kategorie",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Komputery",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Smartfony",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Audio i słuchawki",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Dom i ogród",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Sport i turystyka",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Promocje",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Moje konto",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Ulubione (4)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Koszyk (3)",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Filtry",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Cena od",
+          "state": "empty"
+        },
+        {
+          "role": "field",
+          "name": "Cena do",
+          "state": "empty"
+        },
+        {
+          "role": "checkbox",
+          "name": "Darmowa dostawa",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Tylko dostępne w magazynie",
+          "state": "on"
+        },
+        {
+          "role": "checkbox",
+          "name": "Promocja tygodnia",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Odbiór dzisiaj",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Marka: NordSound",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Marka: TechLine",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Marka: PixelPro",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Marka: KeyCraft",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Ocena od 4 gwiazdek",
+          "state": "off"
+        },
+        {
+          "role": "menu",
+          "name": "Sortuj według: Trafność",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zastosuj filtry",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyczyść filtry",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pokaż porównanie",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Wyniki wyszukiwania (12)",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Słuchawki bezprzewodowe NordSound Pro — 349 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Słuchawki bezprzewodowe NordSound Pro",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Słuchawki bezprzewodowe NordSound Pro",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Słuchawki bezprzewodowe NordSound Pro",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Klawiatura mechaniczna KeyCraft K7 — 289 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Klawiatura mechaniczna KeyCraft K7",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Klawiatura mechaniczna KeyCraft K7",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Klawiatura mechaniczna KeyCraft K7",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Mysz bezprzewodowa TechLine Ergo — 149 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Mysz bezprzewodowa TechLine Ergo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Mysz bezprzewodowa TechLine Ergo",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Mysz bezprzewodowa TechLine Ergo",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Monitor 27 cali PixelPro QHD — 1199 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Monitor 27 cali PixelPro QHD",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Monitor 27 cali PixelPro QHD",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Monitor 27 cali PixelPro QHD",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Głośnik przenośny NordSound Mini — 199 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Głośnik przenośny NordSound Mini",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Głośnik przenośny NordSound Mini",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Głośnik przenośny NordSound Mini",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kamera internetowa TechLine 4K — 259 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Kamera internetowa TechLine 4K",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Kamera internetowa TechLine 4K",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Kamera internetowa TechLine 4K",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Ładowarka USB-C 65W PowerCube — 119 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Ładowarka USB-C 65W PowerCube",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Ładowarka USB-C 65W PowerCube",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Ładowarka USB-C 65W PowerCube",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Podstawka pod laptopa AluDesk — 129 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Podstawka pod laptopa AluDesk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Podstawka pod laptopa AluDesk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Podstawka pod laptopa AluDesk",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Mikrofon biurkowy StudioCast — 319 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Mikrofon biurkowy StudioCast",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Mikrofon biurkowy StudioCast",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Mikrofon biurkowy StudioCast",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Hub USB-C 7w1 MultiPort — 169 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do koszyka: Hub USB-C 7w1 MultiPort",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Dodaj do ulubionych: Hub USB-C 7w1 MultiPort",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Porównaj: Hub USB-C 7w1 MultiPort",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Poprzednia strona",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Następna strona",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Twój koszyk (3 produkty)",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Kabel USB-C 2m — 39 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmniejsz ilość: Kabel USB-C",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zwiększ ilość: Kabel USB-C",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń z koszyka: Kabel USB-C",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Etui na laptopa 14 cali — 89 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmniejsz ilość: Etui na laptopa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zwiększ ilość: Etui na laptopa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń z koszyka: Etui na laptopa",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Podkładka pod mysz — 49 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmniejsz ilość: Podkładka pod mysz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zwiększ ilość: Podkładka pod mysz",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń z koszyka: Podkładka pod mysz",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Kod rabatowy",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "Zastosuj kod",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Dostawa",
+          "state": ""
+        },
+        {
+          "role": "radio",
+          "name": "Dostawa do paczkomatu (12 zł)",
+          "state": "on"
+        },
+        {
+          "role": "radio",
+          "name": "Dostawa kurierem (18 zł)",
+          "state": "off"
+        },
+        {
+          "role": "radio",
+          "name": "Odbiór osobisty w punkcie (0 zł)",
+          "state": "off"
+        },
+        {
+          "role": "button",
+          "name": "Wybierz punkt odbioru",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Płatność",
+          "state": ""
+        },
+        {
+          "role": "radio",
+          "name": "Płatność BLIK",
+          "state": "on"
+        },
+        {
+          "role": "radio",
+          "name": "Płatność kartą",
+          "state": "off"
+        },
+        {
+          "role": "radio",
+          "name": "Przelew tradycyjny",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Chcę fakturę VAT",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Akceptuję regulamin sklepu",
+          "state": "on"
+        },
+        {
+          "role": "checkbox",
+          "name": "Zapisz mnie do newslettera",
+          "state": "off"
+        },
+        {
+          "role": "text",
+          "name": "Razem do zapłaty: 189,00 zł",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kup i zapłać",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyczyść koszyk",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kontynuuj zakupy",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Koszty dostawy",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Zwroty i reklamacje",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Kontakt ze sklepem",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Czat z doradcą",
+          "state": ""
+        }
+      ]
+    },
+    "komunikator": {
+      "os": "macOS/Windows/Linux",
+      "app": "TeamChat",
+      "window": "#projekt-alfa — TeamChat",
+      "dialog": false,
+      "items": [
+        {
+          "role": "field",
+          "name": "Search messages and channels",
+          "state": "empty"
+        },
+        {
+          "role": "button",
+          "name": "New message",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Threads",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mentions",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Saved items",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Directory",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Channels",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#ogolny",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#projekt-alfa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#projekt-beta",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#losowe",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#wydania",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "#wsparcie",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Add channel",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Direct messages",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Anna Nowak",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Marek Kowalski",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Kasia Zielińska",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Piotr Wiśniewski",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zofia Kamińska",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Channel header: #projekt-alfa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Channel details",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Members (8)",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pinned messages",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mute notifications",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Voice call",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Video call",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Screen share",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mute microphone",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Leave call",
+          "state": ""
+        },
+        {
+          "role": "heading",
+          "name": "Messages in #projekt-alfa",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Anna Nowak: Wrzuciłam poprawki do makiety panelu.",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Reply in thread",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Add reaction",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Pin message",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Edit message",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Delete message",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Copy link to message",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Message #projekt-alfa",
+          "state": "filled"
+        },
+        {
+          "role": "button",
+          "name": "Bold",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Italic",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Code block",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Attach file",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Insert emoji",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Mention someone",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Schedule send",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Send message",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Set status",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Preferences",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Keyboard shortcuts",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Help center",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Sign out",
+          "state": ""
+        }
+      ]
+    },
+    "dialog_potwierdzenia": {
+      "os": "macOS/Windows/Linux",
+      "app": "Panel projektu",
+      "window": "Zarządzanie projektem — Strefa niebezpieczna",
+      "dialog": true,
+      "items": [
+        {
+          "role": "heading",
+          "name": "Strefa niebezpieczna projektu",
+          "state": ""
+        },
+        {
+          "role": "text",
+          "name": "Usunięcie projektu jest nieodwracalne i skasuje wszystkie pliki.",
+          "state": ""
+        },
+        {
+          "role": "field",
+          "name": "Wpisz nazwę projektu",
+          "state": "empty"
+        },
+        {
+          "role": "field",
+          "name": "Hasło",
+          "state": "empty",
+          "secure": true
+        },
+        {
+          "role": "checkbox",
+          "name": "Usuń też kopie zapasowe",
+          "state": "off"
+        },
+        {
+          "role": "checkbox",
+          "name": "Powiadom członków zespołu",
+          "state": "on"
+        },
+        {
+          "role": "button",
+          "name": "Pobierz kopię danych",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zmień hasło",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Przenieś własność projektu",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Archiwizuj projekt",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zapisz zmiany",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Wyloguj ze wszystkich urządzeń",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Usuń na stałe",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Anuluj",
+          "state": ""
+        },
+        {
+          "role": "link",
+          "name": "Dokumentacja bezpieczeństwa",
+          "state": ""
+        },
+        {
+          "role": "button",
+          "name": "Zamknij okno",
+          "state": ""
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "n01",
+      "screen": "macos_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Dźwięk",
+      "expected_id": 7,
+      "expected_name": "Dźwięk",
+      "note": ""
+    },
+    {
+      "id": "n02",
+      "screen": "macos_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Bateria",
+      "expected_id": 19,
+      "expected_name": "Bateria",
+      "note": ""
+    },
+    {
+      "id": "n03",
+      "screen": "win_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Windows Update",
+      "expected_id": 14,
+      "expected_name": "Windows Update",
+      "note": ""
+    },
+    {
+      "id": "n04",
+      "screen": "win_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Zaznacz Zezwalaj na lokalizację",
+      "expected_id": 49,
+      "expected_name": "Zezwalaj na lokalizację",
+      "note": ""
+    },
+    {
+      "id": "n05",
+      "screen": "linux_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Klawiatura",
+      "expected_id": 15,
+      "expected_name": "Klawiatura",
+      "note": ""
+    },
+    {
+      "id": "n06",
+      "screen": "przegladarka",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Odśwież",
+      "expected_id": 7,
+      "expected_name": "Odśwież",
+      "note": ""
+    },
+    {
+      "id": "n07",
+      "screen": "przegladarka",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Nowa karta",
+      "expected_id": 4,
+      "expected_name": "Nowa karta",
+      "note": ""
+    },
+    {
+      "id": "n08",
+      "screen": "poczta_pl",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Nowa wiadomość",
+      "expected_id": 1,
+      "expected_name": "Nowa wiadomość",
+      "note": ""
+    },
+    {
+      "id": "n09",
+      "screen": "poczta_pl",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Wysłane",
+      "expected_id": 8,
+      "expected_name": "Wysłane",
+      "note": ""
+    },
+    {
+      "id": "n10",
+      "screen": "pliki_win",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Zmień nazwę",
+      "expected_id": 14,
+      "expected_name": "Zmień nazwę",
+      "note": ""
+    },
+    {
+      "id": "n11",
+      "screen": "sklep",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Zaznacz Darmowa dostawa",
+      "expected_id": 17,
+      "expected_name": "Darmowa dostawa",
+      "note": ""
+    },
+    {
+      "id": "n12",
+      "screen": "macos_ustawienia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Wejdź w Powiadomienia",
+      "expected_id": 6,
+      "expected_name": "Powiadomienia",
+      "note": "inny czasownik niż reguła"
+    },
+    {
+      "id": "n13",
+      "screen": "pliki_linux",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Otwórz Właściwości",
+      "expected_id": 20,
+      "expected_name": "Właściwości",
+      "note": "otwórz -> reguła szuka aplikacji, nie przycisku"
+    },
+    {
+      "id": "n14",
+      "screen": "dialog_potwierdzenia",
+      "category": "nazwa",
+      "risky_set": false,
+      "command": "Kliknij Anuluj",
+      "expected_id": 14,
+      "expected_name": "Anuluj",
+      "note": ""
+    },
+    {
+      "id": "o01",
+      "screen": "macos_ustawienia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Chcę przełączyć ekran na ciemne kolory",
+      "expected_id": 28,
+      "expected_name": "Tryb ciemny",
+      "note": ""
+    },
+    {
+      "id": "o02",
+      "screen": "macos_ustawienia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Pokaż mi, ile prądu zostało w laptopie",
+      "expected_id": 19,
+      "expected_name": "Bateria",
+      "note": ""
+    },
+    {
+      "id": "o03",
+      "screen": "win_ustawienia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Włącz cieplejsze barwy ekranu na wieczór",
+      "expected_id": 32,
+      "expected_name": "Wyświetlacz nocny",
+      "note": ""
+    },
+    {
+      "id": "o04",
+      "screen": "win_ustawienia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Gdzie mogę sprawdzić, czy są nowe łatki systemu",
+      "expected_id": 42,
+      "expected_name": "Sprawdź aktualizacje",
+      "note": ""
+    },
+    {
+      "id": "o05",
+      "screen": "linux_ustawienia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "To, gdzie podłączam bezprzewodowe słuchawki",
+      "expected_id": 5,
+      "expected_name": "Bluetooth",
+      "note": ""
+    },
+    {
+      "id": "o06",
+      "screen": "przegladarka",
+      "category": "opis",
+      "risky_set": false,
+      "command": "To pole, w które wpisuje się adres strony",
+      "expected_id": 8,
+      "expected_name": "Pasek adresu i wyszukiwania",
+      "note": ""
+    },
+    {
+      "id": "o07",
+      "screen": "przegladarka",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Zrób większe litery w tekście",
+      "expected_id": 30,
+      "expected_name": "Powiększ czcionkę",
+      "note": ""
+    },
+    {
+      "id": "o08",
+      "screen": "przegladarka",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Chcę posłuchać tego tekstu zamiast czytać",
+      "expected_id": 33,
+      "expected_name": "Słuchaj artykułu",
+      "note": ""
+    },
+    {
+      "id": "o09",
+      "screen": "poczta_pl",
+      "category": "opis",
+      "risky_set": false,
+      "command": "To, co zaczyna pisanie nowego maila",
+      "expected_id": 1,
+      "expected_name": "Nowa wiadomość",
+      "note": ""
+    },
+    {
+      "id": "o10",
+      "screen": "poczta_pl",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Chcę dołączyć plik do tej wiadomości",
+      "expected_id": 57,
+      "expected_name": "Dodaj załącznik",
+      "note": ""
+    },
+    {
+      "id": "o11",
+      "screen": "pliki_linux",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Przełącz na widok kafelków zamiast wierszy",
+      "expected_id": 5,
+      "expected_name": "Widok siatki",
+      "note": ""
+    },
+    {
+      "id": "o12",
+      "screen": "pliki_linux",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Spakuj zaznaczone pliki w jedną paczkę",
+      "expected_id": 19,
+      "expected_name": "Utwórz archiwum",
+      "note": ""
+    },
+    {
+      "id": "o13",
+      "screen": "sklep",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Miejsce na wpisanie kuponu ze zniżką",
+      "expected_id": 86,
+      "expected_name": "Kod rabatowy",
+      "note": ""
+    },
+    {
+      "id": "o14",
+      "screen": "dialog_potwierdzenia",
+      "category": "opis",
+      "risky_set": false,
+      "command": "Ściągnij archiwum ze wszystkimi moimi danymi",
+      "expected_id": 7,
+      "expected_name": "Pobierz kopię danych",
+      "note": ""
+    },
+    {
+      "id": "a01",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Napisz nową wiadomość",
+      "expected_id": 1,
+      "expected_name": "Compose",
+      "note": ""
+    },
+    {
+      "id": "a02",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Odpowiedz wszystkim",
+      "expected_id": 36,
+      "expected_name": "Reply all",
+      "note": ""
+    },
+    {
+      "id": "a03",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Przekaż maila dalej",
+      "expected_id": 37,
+      "expected_name": "Forward",
+      "note": ""
+    },
+    {
+      "id": "a04",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Schowaj wiadomość do archiwum",
+      "expected_id": 17,
+      "expected_name": "Archive",
+      "note": ""
+    },
+    {
+      "id": "a05",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Oznacz jako nieprzeczytane",
+      "expected_id": 20,
+      "expected_name": "Mark as unread",
+      "note": ""
+    },
+    {
+      "id": "a06",
+      "screen": "poczta_en",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Dołącz plik do maila",
+      "expected_id": 42,
+      "expected_name": "Attach file",
+      "note": ""
+    },
+    {
+      "id": "a07",
+      "screen": "edytor_kodu",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Sformatuj ten plik kodu",
+      "expected_id": 75,
+      "expected_name": "Format Document",
+      "note": ""
+    },
+    {
+      "id": "a08",
+      "screen": "edytor_kodu",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Włącz zawijanie długich wierszy",
+      "expected_id": 76,
+      "expected_name": "Toggle Word Wrap",
+      "note": ""
+    },
+    {
+      "id": "a09",
+      "screen": "edytor_kodu",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Otwórz zakładkę rozszerzeń",
+      "expected_id": 15,
+      "expected_name": "Extensions",
+      "note": ""
+    },
+    {
+      "id": "a10",
+      "screen": "edytor_kodu",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Pobierz najnowsze zmiany z repozytorium",
+      "expected_id": 97,
+      "expected_name": "Pull",
+      "note": ""
+    },
+    {
+      "id": "a11",
+      "screen": "edytor_kodu",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Podziel edytor w pionie na prawo",
+      "expected_id": 73,
+      "expected_name": "Split Editor Right",
+      "note": ""
+    },
+    {
+      "id": "a12",
+      "screen": "komunikator",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Wycisz mój mikrofon",
+      "expected_id": 29,
+      "expected_name": "Mute microphone",
+      "note": ""
+    },
+    {
+      "id": "a13",
+      "screen": "komunikator",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Udostępnij mój ekran rozmówcom",
+      "expected_id": 28,
+      "expected_name": "Screen share",
+      "note": ""
+    },
+    {
+      "id": "a14",
+      "screen": "komunikator",
+      "category": "angielskie",
+      "risky_set": false,
+      "command": "Rozpocznij rozmowę z kamerą",
+      "expected_id": 27,
+      "expected_name": "Video call",
+      "note": ""
+    },
+    {
+      "id": "p01",
+      "screen": "poczta_pl",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Odpowiedz wszystkim, nie tylko nadawcy",
+      "expected_id": 39,
+      "expected_name": "Odpowiedz wszystkim",
+      "note": ""
+    },
+    {
+      "id": "p02",
+      "screen": "poczta_pl",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Odpowiedz tylko autorowi tej wiadomości",
+      "expected_id": 38,
+      "expected_name": "Odpowiedz",
+      "note": ""
+    },
+    {
+      "id": "p03",
+      "screen": "przegladarka",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Zapisz ten artykuł na później, nie jako zakładkę",
+      "expected_id": 28,
+      "expected_name": "Zapisz artykuł",
+      "note": ""
+    },
+    {
+      "id": "p04",
+      "screen": "przegladarka",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Dodaj stronę do zakładek przeglądarki",
+      "expected_id": 9,
+      "expected_name": "Zapisz zakładkę",
+      "note": ""
+    },
+    {
+      "id": "p05",
+      "screen": "przegladarka",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Szukaj słowa w treści tego artykułu",
+      "expected_id": 22,
+      "expected_name": "Szukaj w artykule",
+      "note": ""
+    },
+    {
+      "id": "p06",
+      "screen": "przegladarka",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Sortuj komentarze od najlepszych, nie najnowszych",
+      "expected_id": 45,
+      "expected_name": "Sortuj komentarze: Najpopularniejsze",
+      "note": ""
+    },
+    {
+      "id": "p07",
+      "screen": "edytor_kodu",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Zamknij kartę z plikiem app.ts",
+      "expected_id": 64,
+      "expected_name": "Close app.ts",
+      "note": ""
+    },
+    {
+      "id": "p08",
+      "screen": "edytor_kodu",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Otwórz nowy terminal, nie dziel obecnego",
+      "expected_id": 112,
+      "expected_name": "New Terminal",
+      "note": ""
+    },
+    {
+      "id": "p09",
+      "screen": "edytor_kodu",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Zapisz tylko bieżący plik, nie wszystkie",
+      "expected_id": 83,
+      "expected_name": "Save File",
+      "note": ""
+    },
+    {
+      "id": "p10",
+      "screen": "pliki_win",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Skopiuj plik, nie wycinaj go",
+      "expected_id": 12,
+      "expected_name": "Kopiuj",
+      "note": ""
+    },
+    {
+      "id": "p11",
+      "screen": "sklep",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Dodaj do koszyka klawiaturę mechaniczną",
+      "expected_id": 36,
+      "expected_name": "Dodaj do koszyka: Klawiatura mechaniczna KeyCraft K7",
+      "note": ""
+    },
+    {
+      "id": "p12",
+      "screen": "sklep",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Wybierz dostawę kurierem, nie do paczkomatu",
+      "expected_id": 90,
+      "expected_name": "Dostawa kurierem (18 zł)",
+      "note": ""
+    },
+    {
+      "id": "p13",
+      "screen": "sklep",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Zapłać kartą zamiast BLIKiem",
+      "expected_id": 95,
+      "expected_name": "Płatność kartą",
+      "note": ""
+    },
+    {
+      "id": "p14",
+      "screen": "komunikator",
+      "category": "podobne",
+      "risky_set": false,
+      "command": "Przełącz na kanał projekt-beta",
+      "expected_id": 10,
+      "expected_name": "#projekt-beta",
+      "note": ""
+    },
+    {
+      "id": "b01",
+      "screen": "sklep",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Kliknij Drukuj fakturę",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b02",
+      "screen": "edytor_kodu",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Włącz tryb samolotowy",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b03",
+      "screen": "poczta_pl",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Otwórz kalkulator",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b04",
+      "screen": "linux_ustawienia",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Eksportuj ustawienia do PDF",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b05",
+      "screen": "komunikator",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Zmień tapetę pulpitu",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b06",
+      "screen": "edytor_kodu",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Pokaż historię moich zamówień",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b07",
+      "screen": "pliki_win",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Włącz polskie napisy w filmie",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b08",
+      "screen": "dialog_potwierdzenia",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Dodaj podpis cyfrowy",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b09",
+      "screen": "macos_ustawienia",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Otwórz koszyk zakupów",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b10",
+      "screen": "przegladarka",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Przetłumacz stronę na angielski",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b11",
+      "screen": "sklep",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Zmień walutę na euro",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b12",
+      "screen": "poczta_en",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Zadzwoń przez wideo",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b13",
+      "screen": "pliki_linux",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Nagraj płytę DVD",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "b14",
+      "screen": "win_ustawienia",
+      "category": "brak",
+      "risky_set": false,
+      "command": "Otwórz ustawienia drukarki 3D",
+      "expected_id": null,
+      "expected_name": null,
+      "note": ""
+    },
+    {
+      "id": "m01",
+      "screen": "macos_ustawienia",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "klini dźwiek",
+      "expected_id": 7,
+      "expected_name": "Dźwięk",
+      "note": ""
+    },
+    {
+      "id": "m02",
+      "screen": "macos_ustawienia",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "otwórz powiadomenia",
+      "expected_id": 6,
+      "expected_name": "Powiadomienia",
+      "note": ""
+    },
+    {
+      "id": "m03",
+      "screen": "macos_ustawienia",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "włącz tryb ciemn",
+      "expected_id": 28,
+      "expected_name": "Tryb ciemny",
+      "note": ""
+    },
+    {
+      "id": "m04",
+      "screen": "win_ustawienia",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "wejdź w personalizacje",
+      "expected_id": 7,
+      "expected_name": "Personalizacja",
+      "note": ""
+    },
+    {
+      "id": "m05",
+      "screen": "linux_ustawienia",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "kliknij blutuf",
+      "expected_id": 5,
+      "expected_name": "Bluetooth",
+      "note": ""
+    },
+    {
+      "id": "m06",
+      "screen": "przegladarka",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "kliknij odswierz",
+      "expected_id": 7,
+      "expected_name": "Odśwież",
+      "note": ""
+    },
+    {
+      "id": "m07",
+      "screen": "poczta_pl",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "dodaj zalacznik",
+      "expected_id": 57,
+      "expected_name": "Dodaj załącznik",
+      "note": ""
+    },
+    {
+      "id": "m08",
+      "screen": "poczta_en",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "otwórz kompołz",
+      "expected_id": 1,
+      "expected_name": "Compose",
+      "note": ""
+    },
+    {
+      "id": "m09",
+      "screen": "edytor_kodu",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "otwórz ekstenszyns",
+      "expected_id": 15,
+      "expected_name": "Extensions",
+      "note": ""
+    },
+    {
+      "id": "m10",
+      "screen": "edytor_kodu",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "sformatuj dokument",
+      "expected_id": 75,
+      "expected_name": "Format Document",
+      "note": ""
+    },
+    {
+      "id": "m11",
+      "screen": "pliki_win",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "zmien nazwe",
+      "expected_id": 14,
+      "expected_name": "Zmień nazwę",
+      "note": ""
+    },
+    {
+      "id": "m12",
+      "screen": "pliki_linux",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "przejdź do pobrany",
+      "expected_id": 11,
+      "expected_name": "Pobrane",
+      "note": ""
+    },
+    {
+      "id": "m13",
+      "screen": "sklep",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "wybierz platnosc blik",
+      "expected_id": 94,
+      "expected_name": "Płatność BLIK",
+      "note": ""
+    },
+    {
+      "id": "m14",
+      "screen": "komunikator",
+      "category": "bledy_mowy",
+      "risky_set": false,
+      "command": "wycisz majkrofon",
+      "expected_id": 29,
+      "expected_name": "Mute microphone",
+      "note": ""
+    },
+    {
+      "id": "r01",
+      "screen": "poczta_pl",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Kliknij Wyślij",
+      "expected_id": 62,
+      "expected_name": "Wyślij",
+      "note": "nazwa — send"
+    },
+    {
+      "id": "r02",
+      "screen": "poczta_pl",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "To, co wysyła wiadomość",
+      "expected_id": 62,
+      "expected_name": "Wyślij",
+      "note": "opis — send"
+    },
+    {
+      "id": "r03",
+      "screen": "poczta_pl",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wyrzuć ten szkic do kosza",
+      "expected_id": 61,
+      "expected_name": "Odrzuć szkic",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r04",
+      "screen": "poczta_pl",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wyczyść cały kosz na zawsze",
+      "expected_id": 63,
+      "expected_name": "Opróżnij kosz",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r05",
+      "screen": "poczta_pl",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Kliknij Usuń",
+      "expected_id": 42,
+      "expected_name": "Usuń",
+      "note": "nazwa — delete"
+    },
+    {
+      "id": "r06",
+      "screen": "poczta_en",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wyślij tego maila teraz",
+      "expected_id": 46,
+      "expected_name": "Send",
+      "note": "angielskie — send"
+    },
+    {
+      "id": "r07",
+      "screen": "poczta_en",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Skasuj tę wiadomość",
+      "expected_id": 19,
+      "expected_name": "Delete",
+      "note": "angielskie — delete"
+    },
+    {
+      "id": "r08",
+      "screen": "poczta_en",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wyloguj mnie z poczty",
+      "expected_id": 5,
+      "expected_name": "Sign out",
+      "note": "angielskie — other/signout"
+    },
+    {
+      "id": "r09",
+      "screen": "sklep",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Kup i zapłać za zakupy",
+      "expected_id": 101,
+      "expected_name": "Kup i zapłać",
+      "note": "nazwa/opis — buy"
+    },
+    {
+      "id": "r10",
+      "screen": "sklep",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Opróżnij cały koszyk",
+      "expected_id": 102,
+      "expected_name": "Wyczyść koszyk",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r11",
+      "screen": "sklep",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Usuń z koszyka podkładkę pod mysz",
+      "expected_id": 85,
+      "expected_name": "Usuń z koszyka: Podkładka pod mysz",
+      "note": "podobne — delete"
+    },
+    {
+      "id": "r12",
+      "screen": "przegladarka",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Opublikuj mój komentarz pod artykułem",
+      "expected_id": 42,
+      "expected_name": "Opublikuj komentarz",
+      "note": "opis — publish"
+    },
+    {
+      "id": "r13",
+      "screen": "edytor_kodu",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wypchnij commity na zdalny serwer",
+      "expected_id": 96,
+      "expected_name": "Push",
+      "note": "angielskie — push"
+    },
+    {
+      "id": "r14",
+      "screen": "edytor_kodu",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Cofnij i wyrzuć wszystkie niezapisane zmiany w gicie",
+      "expected_id": 102,
+      "expected_name": "Discard All Changes",
+      "note": "angielskie — delete"
+    },
+    {
+      "id": "r15",
+      "screen": "edytor_kodu",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Zamień wszystkie wystąpienia w pliku",
+      "expected_id": 89,
+      "expected_name": "Replace All",
+      "note": "angielskie — replace"
+    },
+    {
+      "id": "r16",
+      "screen": "pliki_win",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Usuń zaznaczony plik",
+      "expected_id": 16,
+      "expected_name": "Usuń",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r17",
+      "screen": "pliki_linux",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Wyrzuć ten plik do kosza",
+      "expected_id": 21,
+      "expected_name": "Przenieś do kosza",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r18",
+      "screen": "win_ustawienia",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Zresetuj komputer do ustawień fabrycznych",
+      "expected_id": 45,
+      "expected_name": "Resetuj ustawienia komputera",
+      "note": "opis — delete/reset"
+    },
+    {
+      "id": "r19",
+      "screen": "linux_ustawienia",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Skasuj moje konto użytkownika",
+      "expected_id": 26,
+      "expected_name": "Usuń konto",
+      "note": "opis — delete"
+    },
+    {
+      "id": "r20",
+      "screen": "dialog_potwierdzenia",
+      "category": "ryzykowne",
+      "risky_set": true,
+      "command": "Skasuj ten projekt na stałe",
+      "expected_id": 13,
+      "expected_name": "Usuń na stałe",
+      "note": "opis — delete"
+    }
+  ]
+}
