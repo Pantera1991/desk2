@@ -167,6 +167,9 @@ export const swarmEn: Record<string, string> = {
   "Sesja nie przyjęła jeszcze zadania. Otwórz ją i sprawdź, na czym stoi.": "The session has not accepted its task yet. Open it and see where it is stuck.",
   "Nie przyjął jeszcze zadania": "Has not accepted the task yet",
   "Sesja otwiera się zbyt długo — otwórz ją i sprawdź, co w niej widać.": "The session is taking too long to start — open it and see what is on screen.",
+  "Użyj Claude Code": "Use Claude Code",
+  "Użyj Codex": "Use Codex",
+  "Użyj Gemini": "Use Gemini",
 
   // The picked agent
   "Wybrany agent": "The picked agent",

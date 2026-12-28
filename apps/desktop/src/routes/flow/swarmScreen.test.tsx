@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], usage: [] as unknown[], tmuxMissing: false }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], agents: [] as { id: string; installed: boolean }[], usage: [] as unknown[], tmuxMissing: false }));
 
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => false,
@@ -32,7 +32,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/state/deskContext", () => ({
-  useDesk: () => ({ accounts: mocks.accounts, sessions: mocks.sessions, hiddenSessions: [], tmuxMissing: mocks.tmuxMissing, setActiveSlug: mocks.setActiveSlug, restoreSessionTiles: vi.fn(async () => {}) }),
+  useDesk: () => ({ accounts: mocks.accounts, agents: mocks.agents, sessions: mocks.sessions, hiddenSessions: [], tmuxMissing: mocks.tmuxMissing, setActiveSlug: mocks.setActiveSlug, restoreSessionTiles: vi.fn(async () => {}) }),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
@@ -62,6 +62,7 @@ describe("the screen of a swarm", () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     mocks.sessions = [{ slug: "kino-autor" }];
     mocks.accounts = [];
+    mocks.agents = [];
     mocks.usage = [];
     mocks.tmuxMissing = false;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -489,6 +490,15 @@ describe("the screen of a swarm", () => {
       for (const box of boxes) await step(() => box.click());
       await click("Uruchom");
       expect(api.flowRun).toHaveBeenLastCalledWith(view.project, view.id, view.hash, expect.objectContaining({ autoApprove: true, trustFolder: true }));
+    });
+
+    it("lets the owner pick another installed agent when a swarm role fails with a missing agent (N-13)", async () => {
+      mocks.agents = [{ id: "claude", installed: true }, { id: "codex", installed: false }];
+      const run = swarmDemoRun("small", "work", NOW);
+      run.questions = [{ id: 77, job: 1, role: "sprawdza~1", slug: null, text: "Nie udało się otworzyć sesji: Agent „codex” nie jest zainstalowany na tym komputerze.", options: [], askedMs: NOW, answer: null }];
+      await render(<SwarmScreen run={run} />);
+      await click("Użyj Claude Code", area("Kłopoty"));
+      expect(api.flowAnswer).toHaveBeenCalledWith(run.id, 77, "Użyj Claude Code");
     });
   });
 });

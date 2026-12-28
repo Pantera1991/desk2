@@ -716,7 +716,7 @@ pub enum Event {
     /// Sessions as they are now, by slug.
     Tick(BTreeMap<String, Turn>),
     Opened { role: String, slug: String, dir: String, branch: Option<String> },
-    OpenFailed { role: String, error: String },
+    OpenFailed { role: String, error: String, alternatives: Vec<String> },
     /// The disk for the code copies is away: the run waits for it, and no try is lost.
     NoDisk { role: String, why: String },
     Sent { role: String },
@@ -1111,9 +1111,16 @@ impl Run {
             }
             Event::Sent { role } => self.sent(&role, false, now, &mut fx),
             Event::Heard { role } => self.sent(&role, true, now, &mut fx),
-            Event::OpenFailed { role, error } => {
+            Event::OpenFailed { role, error, alternatives } => {
                 let text = tr!(format!("Nie udało się otworzyć sesji: {error}"), format!("The session could not be opened: {error}"));
-                self.failed(&role, text, now, &mut fx);
+                if !alternatives.is_empty() {
+                    let options: Vec<String> = alternatives.iter().map(|a| switch_option(a)).collect();
+                    if !self.skip_account(&role, &text, now) {
+                        self.stuck(&role, text, options, After::Replace, now, &mut fx);
+                    }
+                } else {
+                    self.failed(&role, text, now, &mut fx);
+                }
             }
             Event::NoDisk { role, why } => {
                 if let Some(r) = self.roles.get_mut(&role) {
@@ -1662,17 +1669,67 @@ impl Run {
         if q.answer.is_some() {
             return Err(tr!("Na to pytanie już jest odpowiedź.", "This question has already been answered.").into());
         }
-        let (job, role) = (q.job, q.role.clone());
+        let (job, role, switch_allowed) = (
+            q.job,
+            q.role.clone(),
+            q.options.iter().any(|o| o == &text)
+                || q.text.contains("nie jest zainstalowany")
+                || q.text.contains("is not installed"),
+        );
         let about_tests = self.may_run(question, &text)?;
+        let switched = if !about_tests && switch_allowed {
+            chosen_agent(&text).inspect(|agent| self.switch_role_agent(&role, agent))
+        } else {
+            None
+        };
         let event = self.say(now, BusKind::Answer, None, Some(&role), text.clone());
         event.question = Some(question);
         let seq = event.seq;
         if let Some(q) = self.questions.iter_mut().find(|q| q.id == question) {
-            q.answer = Some(text);
+            q.answer = Some(text.clone());
             q.owner_answer_seq = Some(seq);
+        }
+        if switched.is_some() {
+            // One click switches the missing role and revives every part blocked on the same missing agent.
+            let target_base = base(&role).to_string();
+            let siblings: Vec<(u32, u32)> = self
+                .questions
+                .iter()
+                .filter(|other| {
+                    other.id != question
+                        && other.answer.is_none()
+                        && base(&other.role) == target_base
+                        && (other.text.contains("nie jest zainstalowany") || other.text.contains("is not installed"))
+                })
+                .map(|other| (other.id, other.job))
+                .collect();
+            for (other_id, other_job) in siblings {
+                if let Some(other) = self.questions.iter_mut().find(|q| q.id == other_id) {
+                    other.answer = Some(text.clone());
+                    other.owner_answer_seq = Some(seq);
+                }
+                self.revive(other_job);
+            }
         }
         if about_tests { self.wake() } else { self.revive(job) }
         Ok(())
+    }
+
+    /// Replaces the missing agent on `role`'s base definition with an installed one chosen by the owner.
+    fn switch_role_agent(&mut self, role: &str, agent: &str) {
+        let target = base(role).to_string();
+        if let Some(def_role) = self.def.roles.iter_mut().find(|r| r.id == target) {
+            def_role.agent = agent.into();
+            def_role.account = None;
+            def_role.model = None;
+            def_role.effort = None;
+        }
+        for (id, r) in &mut self.roles {
+            if base(id) == target {
+                r.seat = 0;
+                r.account.clear();
+            }
+        }
     }
 
     /// The owner has said something: a run that waited for it goes on.
@@ -2621,6 +2678,26 @@ impl Run {
         let m = self.say(now, BusKind::Handover, Some(from), Some(&to), report.summary.clone());
         m.result = Some(report.result.clone());
         m.items = items;
+    }
+}
+
+/// Label for a quick-pick option that switches a role to an installed agent (N-13).
+fn switch_option(agent: &str) -> String {
+    match agent {
+        "claude" => tr!("Użyj Claude Code", "Use Claude Code").into(),
+        "codex" => tr!("Użyj Codex", "Use Codex").into(),
+        "gemini" => tr!("Użyj Gemini", "Use Gemini").into(),
+        other => format!("{} {other}", tr!("Użyj", "Use")),
+    }
+}
+
+/// Maps a quick-pick agent switch answer back to the canonical workflow agent id.
+fn chosen_agent(text: &str) -> Option<&'static str> {
+    match text.trim() {
+        "Użyj Claude Code" | "Use Claude Code" | "claude" => Some("claude"),
+        "Użyj Codex" | "Use Codex" | "codex" => Some("codex"),
+        "Użyj Gemini" | "Use Gemini" | "gemini" => Some("gemini"),
+        _ => None,
     }
 }
 

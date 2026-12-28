@@ -1,4 +1,4 @@
-import { agentToShow, changeOf, clockAt, ownAnswer, spanText, swarmFill as fill, swarmOf, swarmRow, swarmTroubles, type FlowRun, type SwarmAgent, type SwarmTone, type SwarmTrouble } from "@desk2/protocol";
+import { agentToShow, changeOf, clockAt, ownAnswer, spanText, swarmFill as fill, swarmOf, swarmRow, swarmTroubles, type AgentInfo, type FlowQuestion, type FlowRun, type SwarmAgent, type SwarmTone, type SwarmTrouble } from "@desk2/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { MessageSquare, Play, Square, SquareTerminal } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
@@ -7,6 +7,7 @@ import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { agentName } from "@/lib/projectView";
 import { swarmReady } from "@/lib/swarmReady";
+import { useDesk } from "@/state/deskContext";
 import { useCommand, useNow, useOpenSession } from "./flowData";
 import { SwarmBus, type SwarmTarget } from "./SwarmBus";
 import { SwarmChange } from "./SwarmChange";
@@ -98,7 +99,19 @@ function Panel({ run, agent: a, at, live, held, busy, onStop, onWrite, onOpen }:
   );
 }
 
-function Trouble({ trouble: t, agent, busy, onAnswer, onOwn, onPick, onOpen }: { trouble: SwarmTrouble; agent?: SwarmAgent; busy: boolean; onAnswer: (text: string) => void; onOwn: () => void; onPick: () => void; onOpen: (slug: string) => void }) {
+/** Quick-pick installed agents for an older stuck missing-agent question that had no `options` yet (N-13). */
+function fallbackAgentOptions(q: FlowQuestion, agents: AgentInfo[], tr: (text: string) => string): string[] {
+  if (q.options.length > 0) return q.options;
+  if (!q.text.includes("nie jest zainstalowany") && !q.text.includes("is not installed")) return [];
+  const has = (id: string) => (id === "gemini" ? agents.some((a) => (a.id === "antigravity" || a.id === "gemini") && a.installed) : agents.some((a) => a.id === id && a.installed));
+  const out: string[] = [];
+  if (has("claude")) out.push(tr("Użyj Claude Code"));
+  if (has("codex")) out.push(tr("Użyj Codex"));
+  if (has("gemini")) out.push(tr("Użyj Gemini"));
+  return out;
+}
+
+function Trouble({ trouble: t, agent, agents, busy, onAnswer, onOwn, onPick, onOpen }: { trouble: SwarmTrouble; agent?: SwarmAgent; agents: AgentInfo[]; busy: boolean; onAnswer: (text: string) => void; onOwn: () => void; onPick: () => void; onOpen: (slug: string) => void }) {
   const tr = useTr();
   const head = (
     <header>
@@ -120,6 +133,7 @@ function Trouble({ trouble: t, agent, busy, onAnswer, onOwn, onPick, onOpen }: {
         {t.text && <p className="muted">{t.text}</p>}
       </article>
     );
+  const options = fallbackAgentOptions(t.question, agents, tr);
   return (
     <article className="rj-klopot surface" data-tone="wait">
       {head}
@@ -128,7 +142,7 @@ function Trouble({ trouble: t, agent, busy, onAnswer, onOwn, onPick, onOpen }: {
         {t.text && <p className="muted">{t.text}</p>}
       </div>
       <div className="row wrap rj-odpowiedzi">
-        {t.question.options.map((o) => (
+        {options.map((o) => (
           <button key={o} type="button" className="btn-ghost btn-sm rj-odp" disabled={busy} onClick={() => onAnswer(o)}>
             {o}
           </button>
@@ -152,6 +166,7 @@ const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? 
 export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: FlowRun; lead?: ReactNode; title?: ReactNode; extra?: ReactNode; agent?: string | null; onAgent?: (id: string) => void }) {
   const tr = useTr();
   const words = useSwarmWords();
+  const { agents = [] } = useDesk();
   const now = useNow();
   const openSession = useOpenSession();
   const { busy, run: perform } = useCommand();
@@ -286,6 +301,7 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
                     key={t.key}
                     trouble={t}
                     agent={swarm.agents.find((a) => a.id === t.who)}
+                    agents={agents}
                     busy={busy}
                     onAnswer={(text) => void perform(() => api.flowAnswer(run.id, t.question!.id, text))}
                     onOwn={() => write({ kind: "question", id: t.question!.id })}

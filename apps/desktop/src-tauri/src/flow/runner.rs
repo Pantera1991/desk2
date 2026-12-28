@@ -928,10 +928,22 @@ impl Flows {
             Effect::Approach => Event::Approached(copies::approach(run)),
             Effect::Forward { before, tip } => Event::Forwarded(copies::move_main(Path::new(&run.project), &before, &tip, true)),
             Effect::Back { before, tip } => Event::Reverted(copies::move_main(Path::new(&run.project), &tip, &before, false)),
-            Effect::Open { role } => match self.host.open(run, &run.to_open(&role)?) {
-                Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
-                Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
-                Err(error) => Event::OpenFailed { role, error },
+            Effect::Open { role } => match run.to_open(&role) {
+                Some(spec) => match self.host.open(run, &spec) {
+                    Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
+                    Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
+                    Err(error) => {
+                        let available = self.host.available_agents();
+                        let missing = !available.is_empty() && !available.iter().any(|a| a.agent == spec.agent && a.installed);
+                        let alternatives = if missing {
+                            available.into_iter().filter(|a| a.installed).map(|a| a.agent).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        Event::OpenFailed { role, error, alternatives }
+                    }
+                },
+                None => return None,
             },
             Effect::Send { role, slug, text } => match self.host.send(&slug, &text) {
                 Ok(()) => Event::Sent { role },
