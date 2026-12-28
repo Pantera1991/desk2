@@ -82,6 +82,8 @@ export interface LiveDeps {
   /** True when a supported browser's active document matches this address. */
   pageMatches?(url: string): Promise<boolean>;
   capture(): Promise<ScreenCapture>;
+  /** True on a system where Desk takes no pictures at all: a short command is then asked about in words only. */
+  blind?(): Promise<boolean>;
   /**
    * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
    * `agreed`: the window that the person has just allowed it for; null when nobody was asked or can tell. For "open":
@@ -289,6 +291,11 @@ function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string 
   if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
   return now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about ? CHANGED : null;
 }
+
+/** Stands for the picture of a question asked in words only. */
+const noPicture = (plan: QuickPlan): ScreenCapture => ({
+  path: `words:${plan.id}`, width: 1, height: 1, screenX: plan.x, screenY: plan.y, screenWidth: 1, screenHeight: 1, pngBase64: "",
+});
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
@@ -883,11 +890,12 @@ export class LiveSession {
       let shot: ScreenCapture | null = null;
       // A picture only to show where the step goes: for the question, or for the preview.
       if (needed || (this.opts.preview && plan.asks)) {
-        shot = await this.deps.capture();
+        const words = this.deps.blind ? await this.deps.blind() : false;
+        shot = words ? noPicture(plan) : await this.deps.capture();
         if (!this.alive(id)) return "done";
         if (!this.current(id, epoch)) return "interrupted";
-        if (action.type === "click") action = { ...action, ...toPicturePoint(plan, shot) };
-        this.set({ shot });
+        if (action.type === "click") action = { ...action, ...(words ? { x: plan.x, y: plan.y } : toPicturePoint(plan, shot)) };
+        if (!words) this.set({ shot });
       }
       if (this.opts.preview) {
         if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
@@ -951,18 +959,19 @@ export class LiveSession {
   private consent(
     action: LiveAction, shot: ScreenCapture, target: LiveTarget | null, risk: LiveRisk | null,
   ): Promise<"allow" | "always" | "deny" | "cancel"> {
+    const words = shot.path.startsWith("words:");
     this.set({
       consent: {
         action,
         text: consentText(action),
         frame: shot.path,
-        display: `${shot.screenWidth}x${shot.screenHeight}`,
+        display: words ? "" : `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
         at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
-      cursor: action.type === "click" ? percent(action, shot) : null,
+      cursor: action.type === "click" && !words ? percent(action, shot) : null,
     });
     return new Promise((resolve) => {
       this.consentWake = (v) => {

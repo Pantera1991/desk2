@@ -445,6 +445,20 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it("asks in words where Desk takes no pictures, and presses nothing without a yes", async () => {
+    const r = rules({ click: planned({ id: 7, asks: "click", risk: "delete", label: "Usuń", x: 80, y: 120, app: "Pliki" }) });
+    const t = setup([], { rules: r.deps, blind: async () => true, capture: async () => { throw new Error("no pictures"); } });
+    await t.session.start(opts);
+    t.session.say("kliknij Usuń");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent).toMatchObject({ action: { x: 80, y: 120, why: "Usuń" }, display: "", target: { app: "Pliki" }, risk: { kind: "delete" } });
+    expect(r.ran).toEqual([]);
+    t.session.allow();
+    await until(() => r.ran.length === 1);
+    expect(r.ran).toEqual([7]);
+    t.session.stop();
+  });
+
   it("asks before a press it found itself, and shows the place", async () => {
     const r = rules({ click: planned({ asks: "click", label: "Zapisz", x: 80, y: 120, app: "Notatki", window: "Lista" }) });
     const t = setup([], { rules: r.deps });
