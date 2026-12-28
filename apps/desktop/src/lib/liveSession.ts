@@ -58,7 +58,15 @@ export interface LiveRisk {
 }
 
 /** Native proof of an ordinary step's receiver, separate from a risky step's full window mark. */
-export type LiveAssessment = LiveRisk | { local: string; opens?: string };
+export type LiveAssessment = LiveRisk | {
+  local: string;
+  opens?: string;
+  /** Plain words in the browser's address bar or a program's search field, or Return in that bar: never asked about. */
+  plain?: boolean;
+};
+
+/** `seen` of a program that has no window to read (a game): a yes holds for the same window number only. */
+const BLIND = "blind";
 
 /**
  * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "yielded": the person has
@@ -249,6 +257,26 @@ function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string 
 }
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
+const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
+const proofIn = (a: LiveAssessment | null): string | null => (a && "local" in a ? a.local : null);
+
+/** One sentence for the person: what to do by hand, when Desk could not check the step after a yes and so does not ask. */
+function byHand(action: LiveAction, risk: LiveRisk | null): string {
+  switch (action.type) {
+    case "click": {
+      const what = oneLine(risk?.label || action.why || "", MAX_NAME_CHARS);
+      return what
+        ? `Kliknij sam „${what}”: Desk nie może sprawdzić tego miejsca, więc nie pyta o zgodę.`
+        : "Kliknij sam w zaznaczone miejsce: Desk nie może go sprawdzić, więc nie pyta o zgodę.";
+    }
+    case "type":
+      return `Wpisz sam „${oneLine(action.text, MAX_NAME_CHARS)}”: Desk nie może sprawdzić tego pola, więc nie pyta o zgodę.`;
+    case "key":
+      return `Naciśnij sam ${action.key}: Desk nie może sprawdzić, co to zrobi, więc nie pyta o zgodę.`;
+    default:
+      return "Zrób ten krok sam: Desk nie może go sprawdzić, więc nie pyta o zgodę.";
+  }
+}
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
   a?.id != null && b?.id != null ? a.id === b.id && a.app === b.app : a?.app === b?.app && a?.window === b?.window;
@@ -338,9 +366,9 @@ interface Run {
   opened: Opened | null;
   /**
    * What ended it before the plan did: "cut" by the person or a setting, "view" for the agent to look again, "refused" by
-   * the Mac, "denied" by the person.
+   * the Mac, "denied" by the person, "handed" to the person because Desk could not keep a yes to it.
    */
-  stopped: "cut" | "view" | "refused" | "denied" | null;
+  stopped: "cut" | "view" | "refused" | "denied" | "handed" | null;
 }
 
 type Opened = { apps: string[] } | { url: string; target: LiveTarget };
@@ -693,6 +721,18 @@ export class LiveSession {
   }
 
   /**
+   * Whether Desk can check after a yes what it would ask about now, by the same rules as the check after the yes. A risky
+   * step needs the mark of its whole window (or of a program without any, with the window's number). An ordinary one
+   * from the list is checked again on the list; one from the picture needs the native mark of its element.
+   */
+  private keepable(risk: LiveRisk | null, assessment: LiveAssessment | null, list: ScreenLook | null, agreed: LiveTarget | null): boolean {
+    if (!this.deps.risk) return true;
+    if (risk) return !!risk.seen && (risk.seen !== BLIND || agreed?.id != null);
+    if (proofIn(assessment)) return agreed?.id != null && !!agreed.app;
+    return !!list || !assessment;
+  }
+
+  /**
    * What the core can do by itself. "agent": not such a command, or nothing was done and an agent may try. After a
    * step whose end nobody knows there is no second try.
    */
@@ -956,7 +996,9 @@ export class LiveSession {
 
         idleSteps = run.executed ? 0 : idleSteps + 1;
         const refusedByPerson = run.stopped === "denied" && reply.done;
-        continuing = !done && !refusedByPerson && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
+        // Handed to the person: the task waits for them, not for another turn of the agent.
+        const handed = run.stopped === "handed";
+        continuing = !done && !refusedByPerson && !handed && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
         // Something new said in the meantime replaces the task: it goes on without an ending.
         if (!continuing && !this.pending) this.set({ outcome: this.outcome(task, done || refusedByPerson) });
         if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
@@ -1243,23 +1285,45 @@ export class LiveSession {
       const judged = touches && action.type !== "open";
       // What may send, publish, buy or delete is asked about in every mode.
       const assess = () => judged && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
-      let assessment = await assess();
-      let risk = assessment && "kind" in assessment ? assessment : null;
-      if (!here()) return end("cut");
-      const consents = risk !== null || (touches && this.asks(action.type));
-      if (consents && oldShot) {
-        // The person sees the place on a picture of the screen as it is, and answers for that picture.
-        const shot = await this.deps.capture();
-        if (!here()) return end("cut");
-        view.shot = shot;
-        this.set({ shot });
-        if (!put()) return end("view", lost(step, "none"));
+      let assessment: LiveAssessment | null = null;
+      let risk: LiveRisk | null = null;
+      let consents = false;
+      let agreed: LiveTarget | null = null;
+      /** Desk would not keep a yes to this step: it says what to do by hand, and asks nothing. */
+      const handOver = (): Run => {
+        const say = byHand(action, risk);
+        this.line("Desk", say, "ln-a");
+        task.say = say;
+        if (action.type === "click") this.set({ cursor: percent(action, view.shot) });
+        return end("handed", `Desk nie zapytał o zgodę i nie wykonał: ${consentText(action)}, bo nie może sprawdzić tego kroku po zgodzie. Nie ponawiaj go: użytkownik dostał prośbę, żeby zrobił to sam.`);
+      };
+      // Whether a yes can be kept is known before the question: one more reading, and then no question at all.
+      for (let reading = 0; ; reading++) {
+        const decide = () => {
+          const found = riskIn(assessment);
+          const plain = !found && !!assessment && "local" in assessment && assessment.plain === true;
+          return { found, asks: found !== null || (touches && !plain && this.asks(action.type)) };
+        };
         assessment = await assess();
         if (!here()) return end("cut");
-        risk = assessment && "kind" in assessment ? assessment : null;
+        ({ found: risk, asks: consents } = decide());
+        if (consents && oldShot) {
+          // The person sees the place on a picture of the screen as it is, and answers for that picture.
+          const shot = await this.deps.capture();
+          if (!here()) return end("cut");
+          view.shot = shot;
+          oldShot = false;
+          this.set({ shot });
+          if (!put()) return end("view", lost(step, "none"));
+          assessment = await assess();
+          if (!here()) return end("cut");
+          ({ found: risk, asks: consents } = decide());
+        }
+        agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
+        if (!here()) return end("cut");
+        if (!consents || this.keepable(risk, assessment, asked, agreed)) break;
+        if (reading >= 1) return handOver();
       }
-      const agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
-      if (!here()) return end("cut");
       const askedAt = this.deps.now();
       if (consents) {
         oldShot = true;
@@ -1275,13 +1339,18 @@ export class LiveSession {
         this.ownHand = true;
       }
       const refuse = (why: string) => {
+        // A yes that Desk cannot keep after all: the person is told what to do by hand, and the agent does not retry.
+        if (why === UNVERIFIED_RISK) return handOver();
         this.line("Desk", why, "ln-a");
-        return end("view", why === UNVERIFIED_RISK ? `${why} Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.` : why);
+        return end("view", why);
       };
       try {
         let partial = false;
         if (consents && asked && action.type !== "open") {
-          const glance = await this.glance(view.shot);
+          let glance = await this.glance(view.shot);
+          if (!here()) return end("cut");
+          // One more reading: half of a big window is often read a moment later.
+          if (!glance?.whole) glance = await this.glance(view.shot);
           if (!here()) return end("cut");
           if (glance?.whole) {
             const came = surprise(view.now!, glance.look, null, step, asked);
@@ -1306,16 +1375,17 @@ export class LiveSession {
           if (consents && this.deps.risk) {
             const now = await this.riskOf(action, view.shot);
             if (!here()) return end("cut");
-            const nowRisk = now && "kind" in now ? now : null;
+            const nowRisk = riskIn(now);
             const elapsed = this.deps.now() - askedAt;
             if (risk) {
-              const why = partial ? UNVERIFIED_RISK : spoiled(risk, nowRisk, elapsed);
+              // The native mark of the whole window is the proof: a half-read list adds nothing to it.
+              const why = risk.seen === BLIND && gets?.id == null ? UNVERIFIED_RISK : spoiled(risk, nowRisk, elapsed);
               if (why) return refuse(why);
             } else if (nowRisk) {
               return refuse("Desk nie wykonał kroku, bo po zgodzie okazał się ryzykowny.");
             } else {
-              const proof = assessment && "local" in assessment ? assessment.local : null;
-              const checked = now && "local" in now ? now.local : null;
+              const proof = proofIn(assessment);
+              const checked = proofIn(now);
               if (proof || partial || (assessment && !asked)) {
                 if (!proof || !checked || agreed?.id == null || !agreed.app) return refuse(UNVERIFIED_RISK);
                 if (proof !== checked || elapsed > SURE_MS) return refuse(CHANGED);

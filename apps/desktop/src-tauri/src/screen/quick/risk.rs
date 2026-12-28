@@ -41,18 +41,32 @@ pub enum Assessment {
         local: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         opens: Option<String>,
+        /// Plain words in the browser's address bar or in a program's search field, or Return in that address bar:
+        /// they only look something up, so Desk does not ask about them in any mode.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        plain: bool,
     },
 }
 
 impl Assessment {
     fn local(local: Option<String>) -> Self {
-        Self::Local { local: local.unwrap_or_default(), opens: None }
+        Self::Local { local: local.unwrap_or_default(), opens: None, plain: false }
     }
 }
 
-/// What stands in the window that is asked about, in short. Empty when it was not all read.
+/// The mark of an application that answers that it has no window at all (a game, a canvas of its own). Nothing in it
+/// can be read, so a yes holds only for the same window number and the same point, which the page compares.
+const BLIND: &str = "blind";
+
+/// What stands in the window that is asked about, in short. Empty when it was not all read: a yes cannot be checked
+/// then. `BLIND` when the application answers that it has no window.
 fn mark(pid: i32, window: Option<&Node>) -> String {
-    let (Some(app), Some(window)) = (app_of(pid), window) else { return String::new() };
+    let Some(app) = app_of(pid) else { return String::new() };
+    let Some(window) = window else {
+        // A read that failed proves nothing.
+        let none = app.read("AXWindows").is_ok_and(|list| list.as_ref().map(Node::all).unwrap_or_default().is_empty());
+        return if none { BLIND.into() } else { String::new() };
+    };
     let view = tree::read(&app, Duration::from_millis(1500)).view;
     let at = view.windows.iter().position(|w| w.key == window.key());
     let Some(asked) = at.and_then(|i| judge::asked(&view, i)) else { return String::new() };
@@ -176,7 +190,7 @@ pub fn click(pid: i32, dock: bool, at: (f64, f64), single_left: bool) -> Assessm
             && let Some(local) = local_mark(pid, None, &node, &role, &names, Some(at))
         {
             // The input adapter also binds this point to the Dock's actual CG window.
-            return Assessment::Local { local, opens: Some(opens) };
+            return Assessment::Local { local, opens: Some(opens), plain: false };
         }
         let press = node.can_press();
         if names.is_empty() && press {
@@ -291,7 +305,8 @@ fn browser_shortcut(app_id: &str, key: &str, mods: keys::Modifiers) -> bool {
 
 /// A key or a text in the application in front. `app_id`: its bundle identifier.
 pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Assessment>, String> {
-    let kind = match act {
+    // `bare`: Return or Enter alone, without a modifier.
+    let (kind, focus, bare) = match act {
         Act::Key { key } => {
             let (_, mods) = keys::parse_combo(key)?;
             let name = keys::key_name(key);
@@ -307,16 +322,16 @@ pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Assessment>, St
             let focus = (!mods.cmd && matches!(name.as_str(), "return" | "enter" | "space" | "delete" | "backspace"))
                 .then(|| focused(pid, app_id)).flatten();
             let kind = judge::risk_key(&name, mods.cmd, mods.shift, focus.as_ref());
-            (kind, focus)
+            let bare = !mods.cmd && !mods.ctrl && !mods.alt && !mods.shift && matches!(name.as_str(), "return" | "enter");
+            (kind, focus, bare)
         }
         Act::Type { text } => {
             let focus = text.contains([' ', '\r', '\n']).then(|| focused(pid, app_id)).flatten();
             let kind = judge::risk_text(text, focus.as_ref());
-            (kind, focus)
+            (kind, focus, false)
         }
         Act::Click { .. } => return Ok(None),
     };
-    let (kind, focus) = kind;
     let app = app_of(pid);
     let window = app.as_ref().and_then(|app| app.node("AXFocusedWindow"));
     if let Some(kind) = kind {
@@ -325,11 +340,21 @@ pub fn typed(pid: i32, app_id: &str, act: &Act) -> Result<Option<Assessment>, St
     let local = window.and_then(|window| {
         let node = app?.node("AXFocusedUIElement")?.answer_within(0.2);
         let role = answered(&node, "AXRole")?;
-        let (names, all) = names(&node);
+        let (mut names, all) = names(&node);
         if node.secret() || !all || !matches!(role.as_str(), "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox") {
             return None;
         }
-        local_mark(pid, Some(&window), &node, &role, &names, None)
+        let local = local_mark(pid, Some(&window), &node, &role, &names, None)?;
+        // Fields of the program itself, never of a page: a page names its own fields as it likes.
+        let outside = !in_page(&node);
+        names.extend(answered(&node, "AXPlaceholderValue").filter(|text| !text.is_empty()));
+        let address = outside && role != "AXTextArea" && super::apps::is_browser(app_id) && judge::address_bar(&names);
+        let search = outside && (role == "AXSearchField" || node.text("AXSubrole") == "AXSearchField");
+        let plain = match act {
+            Act::Type { text } => judge::looks_up(text) && (address || search),
+            _ => bare && address,
+        };
+        Some(Assessment::Local { local, opens: None, plain })
     });
-    Ok(Some(Assessment::local(local)))
+    Ok(Some(local.unwrap_or_else(|| Assessment::local(None))))
 }

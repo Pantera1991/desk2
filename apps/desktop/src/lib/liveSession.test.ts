@@ -662,17 +662,39 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
-  it("does not act on a yes when nobody can compare what was asked about", async () => {
-    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
-      risk: async () => ({ kind: "unnamed", label: "", about: "", seen: "" }),
+  it("reads once more and, when it still could not keep a yes, asks nothing and says what to do by hand", async () => {
+    let readings = 0;
+    const t = setup([reply([click(40, 60, "Wyślij")]), reply([], true, "Gotowe")], {
+      risk: async () => (readings++, { kind: "unnamed", label: "", about: "", seen: "" }),
     });
     await t.session.start({ ...opts, ask: false, free: true });
     t.session.say("zrób to");
-    await until(() => t.session.getState().consent !== null);
-    t.session.allow();
-    await until(() => t.prompts.length === 2);
+    await until(() => t.session.getState().outcome !== null);
+    expect(readings).toBe(2);
+    expect(t.session.getState().consent).toBeNull();
     expect(t.executed).toEqual([]);
+    expect(t.session.getState().outcome).toMatchObject({ done: false, say: expect.stringContaining("Kliknij sam „Wyślij”") });
+    // The task waits for the person, not for another turn of the agent.
+    expect(t.prompts).toHaveLength(1);
+    t.session.say("dalej");
+    await until(() => t.prompts.length === 2);
     expect(t.prompts[1]).toContain("Nie ponawiaj");
+    t.session.stop();
+  });
+
+  it("asks when the second reading can be kept", async () => {
+    const readings: LiveRisk[] = [
+      { kind: "unnamed", label: "", about: "", seen: "" },
+      { kind: "send", label: "Wyślij", about: "", seen: "okno 1" },
+      { kind: "send", label: "Wyślij", about: "", seen: "okno 1" },
+    ];
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], { risk: async () => readings.shift() ?? null });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("wyślij");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent?.risk?.kind).toBe("send");
+    t.session.allow();
+    await until(() => t.executed.length === 1);
     t.session.stop();
   });
 
@@ -694,23 +716,49 @@ describe("LiveSession", () => {
     expect(t.session.getState().consent).toMatchObject({ target: { app: "Dock", id: 70 }, risk: null });
     local = after;
     t.session.allow();
-    await until(() => t.prompts.length === 2);
+    await until(() => t.prompts.length === 2 || t.session.getState().outcome !== null);
     expect(t.executed).toHaveLength(executed);
     t.session.stop();
   });
 
-  it("asks when the core cannot tell what a step does", async () => {
+  it("plain words in the browser's address bar go without a question, also when Desk asks before typing", async () => {
+    const t = setup([reply([{ type: "type", text: "allegro.pl" }]), reply([{ type: "key", key: "return" }]), reply([], true, "Gotowe")], {
+      risk: async () => ({ local: "pasek", plain: true }),
+    });
+    await t.session.start(opts);
+    t.session.say("wejdź na allegro");
+    await until(() => t.executed.length === 2);
+    expect(t.session.getState().consent).toBeNull();
+    t.session.stop();
+  });
+
+  it("a click in a program without any window holds for the same window number only", async () => {
+    const blind = { kind: "unnamed" as const, label: "", about: "", seen: "blind" };
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
+      under: async () => ({ app: "Gra", window: "", id: 9 }),
+      risk: async () => blind,
+    });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("kliknij");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it("hands the step to the person when the core cannot tell what it does, without a question", async () => {
+    let readings = 0;
     const t = setup([reply([click()]), reply([], true, "Gotowe")], {
       risk: async () => {
+        readings++;
         throw new Error("no permission");
       },
     });
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij");
-    await until(() => t.session.getState().consent !== null);
-    expect(t.session.getState().consent?.risk).toEqual({ kind: "unnamed", label: "", about: "" });
-    t.session.deny();
-    await until(() => t.prompts.length === 2);
+    await until(() => t.session.getState().outcome !== null);
+    expect(readings).toBe(2);
+    expect(t.session.getState().consent).toBeNull();
     expect(t.executed).toEqual([]);
     t.session.stop();
   });

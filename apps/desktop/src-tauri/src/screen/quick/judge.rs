@@ -758,6 +758,35 @@ pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) ->
     }
 }
 
+/// How the browser's own address bar is named, in its window and not in a page: the first words, or words inside.
+const ADDRESS_STARTS: &[&str] =
+    &["pasek adresu", "adres i pasek", "address and search", "address bar", "smart search", "inteligentne pole", "search or enter"];
+const ADDRESS_WORDS: &[&str] = &["enter address", "wpisz adres"];
+
+/// The names of a focused field of a browser say that it is its address bar.
+pub fn address_bar(names: &[String]) -> bool {
+    names.iter().any(|name| {
+        let name = format!(" {} ", norm(name));
+        ADDRESS_STARTS.iter().any(|words| name.starts_with(&format!(" {words} ")))
+            || ADDRESS_WORDS.iter().any(|words| name.contains(&format!(" {words} ")))
+    })
+}
+
+/// Words that only look something up or name a page: one line, no tab, and no run of digits that may be a card.
+pub fn looks_up(text: &str) -> bool {
+    let mut digits = 0;
+    let mut card = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+            card |= digits >= 12;
+        } else if !matches!(c, ' ' | '-') {
+            digits = 0;
+        }
+    }
+    !card && !text.trim().is_empty() && !text.contains(['\n', '\r', '\t'])
+}
+
 /// A text of an agent: a new line in it presses Return, a space presses the
 /// button that has the keyboard.
 pub fn risk_text(text: &str, focused: Option<&Focused>) -> Option<Kind> {
@@ -1284,6 +1313,23 @@ mod tests {
         assert_eq!(risk_text("dzień dobry", Some(&message)), None);
         assert_eq!(risk_text("dzień dobry\n", Some(&message)), Some(Kind::Send));
         assert_eq!(risk_text("a\tb\n", Some(&search)), Some(Kind::Send));
+    }
+
+    #[test]
+    fn only_plain_words_in_the_address_bar_go_without_a_question() {
+        let names = |name: &str| vec![name.to_string()];
+        for bar in ["Adres i pasek wyszukiwania", "Address and search bar", "Smart Search Field", "Search with Google or enter address"] {
+            assert!(address_bar(&names(bar)), "{bar}");
+        }
+        for field in ["Szukaj", "Napisz wiadomość", "Adres dostawy", "Hasło", ""] {
+            assert!(!address_bar(&names(field)), "{field}");
+        }
+        for plain in ["allegro.pl", "pogoda kraków", "https://example.com/a?b=1", "tel 600 700 800"] {
+            assert!(looks_up(plain), "{plain}");
+        }
+        for not in ["4111 1111 1111 1111", "4111-1111-1111-1111", "allegro.pl\n", "a\tb", " "] {
+            assert!(!looks_up(not), "{not:?}");
+        }
     }
 
     fn after_press(before: &View, after: &View) -> Seen {
