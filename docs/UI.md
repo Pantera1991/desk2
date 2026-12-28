@@ -107,6 +107,8 @@ Domyślnie element pochodzi z zestawu i dostaje nasze role kolorów, nasze rozmi
 | [AI Elements](https://github.com/vercel/ai-elements), Apache-2.0 | rozmowa: wiadomość, pole pisania, krok, plan, kolejka, zgoda, pytanie, kontekst, testy | `styles/kit-ai.css`, `components/kit/ai` |
 | [AffectUI](https://github.com/flohoeller/affectui), MIT, bez „Pro” | linia pracy, skrzynka decyzji, kroki postępu, ikona kopiowania | `components/kit/affectui`, `styles/kit-affect.css` |
 
+Elementy pracy agentów (tok pracy, plan, pomocnicy, zgoda, kontekst, kondensacja, „Czeka na Ciebie”) są nasze: `components/kit/work`. Do wpięcia w etapach 3 i 4, opis w `docs/mockups/elementy-premium.md`.
+
 - Skopiowany kod ma na górze pliku źródło, licencję i to, co zmieniliśmy, oraz wpis w `THIRD_PARTY_NOTICES.md`.
 - Zachowanie (klawisze, Escape, fokus) jest nasze. Nowa biblioteka wymaga zgody właściciela.
 - Aktualna lista z powodami: `docs/mockups/wyglad-2/origin.js`.
