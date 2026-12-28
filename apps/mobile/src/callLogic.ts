@@ -86,7 +86,7 @@ export type CallEvent =
   | { type: 'heard'; text: string; typed?: boolean; fromStream?: boolean }
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
-  | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean }
+  | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean; thinking?: boolean }
   | { type: 'speaking' }
   | { type: 'voice_route'; route: CallVoiceRoute | null }
   | { type: 'reply'; text: string }
@@ -202,8 +202,11 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     }
     case 'progress': {
       if (!LIVE.has(s.phase)) return s;
-      if (s.phase !== 'thinking' && !s.streaming && !s.working && !s.streamLineId) return s;
       const activity = e.activity !== undefined ? (e.activity?.trim() || null) : s.activity;
+      if (e.thinking && activity && !s.streaming) {
+        return { ...s, phase: 'thinking', activity, working: false };
+      }
+      if (s.phase !== 'thinking' && !s.streaming && !s.working && !s.streamLineId) return s;
       const partial = e.text?.trim() ?? '';
       let next: CallState = activity === s.activity ? s : { ...s, activity };
       if (partial) next = upsertStreamLine(next, partial);

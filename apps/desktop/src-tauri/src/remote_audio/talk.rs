@@ -540,8 +540,11 @@ impl Talk {
     }
 
     fn follow(&self, ended: &AtomicBool, probe: Option<&TimingProbe>) -> Reading {
+        const WAIT_SPEECH_DELAY: Duration = Duration::from_secs(2);
         let mut reading = Reading::default();
         let (mut last_activity, mut last_text) = (None, String::new());
+        let mut wait_since = Instant::now();
+        let mut spoke_waiting = false;
         while !ended.load(Ordering::Acquire) {
             if let Some(turn) = self.work.lock().unwrap().turn.as_ref()
                 && !turn.outdated()
@@ -549,6 +552,8 @@ impl Talk {
             {
                 reading = Reading { round: Some(turn.round), speech: self.voice.begin(), sentences: 0 };
                 last_text.clear();
+                wait_since = Instant::now();
+                spoke_waiting = false;
             }
             std::thread::park_timeout(Duration::from_millis(250));
             // What a noise put back must not wait for the next sentence. An answer that was cut off says nothing more.
@@ -563,21 +568,36 @@ impl Talk {
                 last_activity = progress.activity.clone();
                 send_event(&self.out, json!({ "kind": "activity", "text": progress.activity }));
             }
-            let Some(partial) = progress.text.filter(|text| !text.trim().is_empty()) else { continue };
-            if let Some(p) = probe {
-                p.mark_reply();
-            }
-            if partial != last_text {
-                last_text = partial.clone();
-                send_event(&self.out, json!({ "kind": "reply", "text": partial, "final": false }));
-            }
-            let ready = completed_sentences(&partial);
-            if ready.len() > reading.sentences {
-                let next = ready[reading.sentences..].join(" ");
-                reading.sentences = ready.len();
-                if self.read(reading.speech, &next, probe).is_err() {
-                    send_event(&self.out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
-                    break;
+            if let Some(partial) = progress.text.filter(|text| !text.trim().is_empty()) {
+                if let Some(p) = probe {
+                    p.mark_reply();
+                }
+                if partial != last_text {
+                    last_text = partial.clone();
+                    send_event(&self.out, json!({ "kind": "reply", "text": partial, "final": false }));
+                }
+                let ready = completed_sentences(&partial);
+                if ready.len() > reading.sentences {
+                    let next = ready[reading.sentences..].join(" ");
+                    reading.sentences = ready.len();
+                    if self.read(reading.speech, &next, probe).is_err() {
+                        send_event(&self.out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
+                        break;
+                    }
+                }
+            } else if !spoke_waiting
+                && reading.sentences == 0
+                && wait_since.elapsed() >= WAIT_SPEECH_DELAY
+            {
+                spoke_waiting = true;
+                let cue = last_activity
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| tr!("Sprawdzam.", "Checking."));
+                let _ = self.read(reading.speech, cue, None);
+                if !ended.load(Ordering::Acquire) {
+                    send_event(&self.out, json!({ "kind": "activity", "text": cue }));
                 }
             }
         }

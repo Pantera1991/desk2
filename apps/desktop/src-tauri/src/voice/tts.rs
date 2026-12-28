@@ -1817,6 +1817,9 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
             bot_words_need_openai: None,
         });
     }
+    if let Some(tts) = app.try_state::<Tts>() {
+        tts.warm_remote_reverb();
+    }
     let _ = app.emit_to("main", CALL_INCOMING_EVENT, call);
 }
 

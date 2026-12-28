@@ -1750,5 +1750,14 @@ describe('single-accept incoming call, double-tap safety, cleanup, and voice lev
     audioEvent({ kind: 'voice', engine: 'codex', reason: 'codex_active' });
     await flush();
     expect(view().state.voiceRoute).toEqual({ engine: 'codex', reason: 'codex_active', resetAt: null });
+
+    // After a brief spoken "Checking" cue, a stream activity event switches the UI to thinking ("Myślę").
+    audioEvent({ kind: 'speaking', gen: 1 });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+    audioEvent({ kind: 'activity', text: 'Sprawdzam pliki…' });
+    await flush();
+    expect(view().state.phase).toBe('thinking');
+    expect(view().state.activity).toBe('Sprawdzam pliki…');
   });
 });

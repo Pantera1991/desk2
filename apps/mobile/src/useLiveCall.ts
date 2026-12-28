@@ -569,7 +569,7 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
           send({ type: 'heard', text: ev.text, typed: true, fromStream: true });
           break;
         case 'activity':
-          send({ type: 'progress', activity: ev.text });
+          send({ type: 'progress', activity: ev.text, thinking: !!ev.text?.trim() });
           break;
         case 'reply':
           if (ev.final) {

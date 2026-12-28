@@ -246,12 +246,22 @@ impl PhonePush for IrohPhonePush<'_> {
                 bot_openai_consent_needed: None,
                 bot_words_need_openai: None,
             });
-        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock).
+        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock)
+        // and pre-warm local TTS/STT while the phone is ringing so fallback starts with zero cold load.
         let app = self.0.clone();
         std::thread::spawn(move || {
             if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
                 let _ = remote.push().enable_calls();
                 let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
+            }
+            #[cfg(feature = "voice")]
+            {
+                if let Some(tts) = app.try_state::<crate::voice::tts::Tts>() {
+                    tts.warm_remote_reverb();
+                }
+                if let Some(stt) = app.try_state::<crate::voice::stt::Stt>() {
+                    stt.warm(&app);
+                }
             }
         });
         Ok(())

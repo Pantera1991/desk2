@@ -303,6 +303,10 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
             let _ = remote.push().enable_calls();
             let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
         }
+        #[cfg(feature = "voice")]
+        if let Some(tts) = app.try_state::<crate::voice::tts::Tts>() {
+            tts.warm_remote_reverb();
+        }
     }
     if matches!(destination, Destination::Mac | Destination::Both) {
         let _ = app.emit_to("main", "call://incoming", serde_json::json!({

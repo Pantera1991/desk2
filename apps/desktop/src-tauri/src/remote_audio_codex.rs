@@ -1854,7 +1854,9 @@ fn spawn_handoff_agent(
             handoff_cancel.clone(),
         );
         let poller = std::thread::spawn(move || {
+            let started = Instant::now();
             let mut last_activity: Option<String> = None;
+            let mut sent_slow_thinking = false;
             while !p_done.load(Ordering::Acquire)
                 && !p_sc.load(Ordering::Acquire)
                 && !p_hc.load(Ordering::Acquire)
@@ -1872,6 +1874,16 @@ fn spawn_handoff_agent(
                 {
                     last_activity = progress.activity.clone();
                     send_phone_event(&p_out, json!({ "kind": "activity", "text": progress.activity }));
+                    if progress.activity.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                        sent_slow_thinking = true;
+                    }
+                } else if !sent_slow_thinking && started.elapsed() >= Duration::from_secs(2) {
+                    sent_slow_thinking = true;
+                    let text = last_activity
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Sprawdzam…");
+                    send_phone_event(&p_out, json!({ "kind": "activity", "text": text }));
                 }
             }
         });
