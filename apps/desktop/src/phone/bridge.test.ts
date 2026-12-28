@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
   automationsMemory: vi.fn(async () => ""), automationsWorkspace: vi.fn(async () => "/bots/b1"), automationsRuns: vi.fn(async () => []),
   automationsTemplates: vi.fn(async (): Promise<BotTemplate[]> => []), chatDir: vi.fn(async () => "/talks"),
-  sessionHistory: vi.fn(), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
+  sessionHistoryListing: vi.fn(), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
 }));
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
@@ -72,7 +72,7 @@ beforeEach(() => {
   api.automationsList.mockResolvedValue([bot()]);
   api.automationsUpdate.mockImplementation(async (id: string, spec: Bot) => ({ ...spec, id }));
   api.automationsCreate.mockImplementation(async (spec: Bot) => ({ ...spec, id: "b2" }));
-  api.sessionHistory.mockResolvedValue([{ id: "s9", agent: "codex", account: "", path: "/talks", title: "Dawna", last: { mine: false, text: "koniec" }, model: null, branch: null, messages: null, modifiedMs: 5, tile: null } satisfies HistorySession]);
+  api.sessionHistoryListing.mockResolvedValue({ sessions: [{ id: "s9", agent: "codex", account: "", path: "/talks", title: "Dawna", last: { mine: false, text: "koniec" }, model: null, branch: null, messages: null, modifiedMs: 5, tile: null } satisfies HistorySession], botSessions: [] });
 });
 
 describe("sessions", () => {
@@ -688,6 +688,21 @@ describe("conversations without a project", () => {
     expect(first.turns[0].user).toBe("stare pytanie");
     expect(second.rev).toBe(first.rev);
     expect(store.getSnapshot()).toHaveLength(1);
+  });
+
+  it("hides and rejects a bot run already opened as a conversation", async () => {
+    const { bridge, chat, store } = setup();
+    store.create({
+      id: "old-run", cwd: "/talks", projectPath: null, projectName: "",
+      title: "Raport automatyczny", sessionId: "bot-run-session",
+    });
+    store.handleEvent({ chatId: "old-run", type: "user_message", text: "Zrób raport" });
+    store.flush();
+    api.sessionHistoryListing.mockResolvedValue({ sessions: [], botSessions: ["bot-run-session"] });
+    const { talks } = await bridge.answer({ kind: "talks" }) as { talks: PhoneTalk[] };
+    expect(talks).toEqual([]);
+    await expect(chat("talk:old-run")).rejects.toThrow();
+    await expect(chat("talk:session:bot-run-session")).rejects.toThrow();
   });
 
   it("does not reach a tile or a bot through the list of conversations", async () => {

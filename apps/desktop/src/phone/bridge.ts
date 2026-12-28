@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Account, Bot, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, configureChat, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
@@ -869,25 +869,27 @@ export class PhoneBridge {
 
   private cleanDir = () => this.p.qc.fetchQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
 
-  private async transcripts(): Promise<HistorySession[]> {
+  private async talkHistory() {
     const [dir, all] = await Promise.all([
       this.cleanDir(),
-      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), staleTime: 10_000 }).catch(() => []),
+      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: 10_000 }).catch(() => undefined),
     ]);
-    return all.filter((s) => s.path === dir);
+    return { transcripts: (all?.sessions ?? []).filter((s) => s.path === dir), botSessions: new Set(all?.botSessions) };
   }
 
   private async talks(): Promise<PhoneTalk[]> {
     const { store, kept } = this.p;
-    const transcripts = await this.transcripts();
-    const threads = store.getSnapshot().filter((t) => isLoose(t) && !t.meta.temporary && t.chat.turns.length > 0);
+    const { transcripts, botSessions } = await this.talkHistory();
+    const threads = store.getSnapshot().filter((t) => isLoose(t) && !t.meta.temporary && t.chat.turns.length > 0 && !botSessions.has(t.chat.sessionId ?? ""));
+    const records = kept.loose().filter((r) => !botSessions.has(r.sessionId ?? ""));
+    const transcriptById = new Map(transcripts.map((s) => [s.id, s]));
     const agents = new Map([
       ...transcripts.map((t) => [TRANSCRIPT_ROW + t.id, t.agent as string] as const),
-      ...kept.loose().map((r) => [r.id, r.agent] as const),
+      ...records.map((r) => [r.id, r.agent] as const),
     ]);
-    return looseRows(threads, kept.loose(), transcripts).map((r) => {
+    return looseRows(threads, records, transcripts).map((r) => {
       const thread = store.get(r.id);
-      const last = transcripts.find((t) => t.id === r.sessionId)?.last;
+      const last = transcriptById.get(r.sessionId ?? "")?.last;
       return {
         id: `talk:${r.id}`,
         title: r.title,
@@ -914,19 +916,23 @@ export class PhoneBridge {
   private async openTalk(id: string): Promise<string> {
     const { store, kept, desk } = this.p;
     const { tr, layout } = desk();
+    const { transcripts, botSessions } = await this.talkHistory();
     const known = id.startsWith(TRANSCRIPT_ROW) ? undefined : id;
     if (known) {
       // Only a conversation from this list: a tile or a bot has a slug of its own, and a temporary one is for nobody else.
       const thread = store.get(known);
-      if (thread ? isLoose(thread) && !thread.meta.temporary : kept.loose().some((r) => r.id === known) && kept.open(known)) return known;
+      const record = kept.loose().find((r) => r.id === known);
+      if (!botSessions.has(thread?.chat.sessionId ?? record?.sessionId ?? "")
+        && (thread ? isLoose(thread) && !thread.meta.temporary : record && kept.open(known))) return known;
       throw new Error(tr("Nie ma już zapisu tej rozmowy."));
     }
     const sessionId = id.slice(TRANSCRIPT_ROW.length);
+    if (botSessions.has(sessionId)) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
     const before = this.resumed.get(sessionId)
       ?? store.getSnapshot().find((t) => isLoose(t) && !t.meta.temporary && t.chat.sessionId === sessionId)?.meta.id
       ?? kept.loose().find((r) => r.sessionId === sessionId)?.id;
     if (before && kept.open(before)) return before;
-    const session = (await this.transcripts()).find((s) => s.id === sessionId);
+    const session = transcripts.find((s) => s.id === sessionId);
     if (!session) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
     const { agent, account, path, title } = session;
     const { turns, usage } = pastChat(await api.sessionTranscript(agent, account, sessionId), session);

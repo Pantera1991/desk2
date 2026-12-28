@@ -31,8 +31,9 @@ vi.mock("@/state/resume", () => ({ useResumeSession: () => fake.go }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.go }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));
 vi.mock("@/components/file-panel/FilePanel", () => ({ FilePanelLayout: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: { threadId: string }) => <div data-thread={threadId} /> }));
+vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: { threadId: string }) => <div data-thread={threadId}><textarea aria-label="Wiadomość" /></div> }));
 
+import { Component } from "./dc/rozmowa.logic";
 import { ConversationsView } from "./rozmowa";
 
 const backend = () => ({
@@ -109,7 +110,7 @@ beforeEach(async () => {
   localStorage.clear();
   takeLoose();
   vi.spyOn(api, "chatDir").mockResolvedValue("/chat");
-  vi.spyOn(api, "sessionHistory").mockResolvedValue([]);
+  vi.spyOn(api, "sessionHistoryListing").mockResolvedValue({ sessions: [], botSessions: [] });
   vi.spyOn(api, "onHandoff").mockResolvedValue(() => {});
   vi.spyOn(api, "tempChatCreate").mockImplementation(async (id) => ({ id, cwd: `/tmp/${id}` }) as never);
   vi.spyOn(api, "tempChatClose").mockResolvedValue(undefined as never);
@@ -284,6 +285,60 @@ describe("Rozmowy: cards only for what the owner opened", () => {
     await act(async () => showLoose("bot:x"));
     await settle();
     expect([cards(), shown()]).toEqual([["Pierwsza"], "c1"]);
+  });
+
+  it("hides a previously opened and pinned bot run from cards, results and search", async () => {
+    await talk("human", "Pytanie człowieka");
+    await talk("old-run", "Raport automatyczny");
+    await open("Raport automatyczny");
+    const previous = fake.desk.layout.saved;
+    fake.desk.layout.saved = { "/chat": { "s-old-run": "Zapisany raport" } };
+    try {
+      vi.mocked(api.sessionHistoryListing).mockResolvedValue({ sessions: [], botSessions: ["s-old-run"] });
+      await restart();
+      expect(cards()).not.toContain("Raport automatyczny");
+      expect(listed()).toEqual(["Pytanie człowieka"]);
+      expect(host.textContent).not.toContain("Zapisany raport");
+      const field = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "raport");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(listed()).toEqual([]);
+    } finally {
+      fake.desk.layout.saved = previous;
+    }
+  });
+
+  it("opens a new composer and accepts input while history is still pending", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof api.sessionHistoryListing>>) => void;
+    vi.mocked(api.sessionHistoryListing).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await leave();
+    await draw();
+    await newChat();
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Wiadomość"]')!;
+    await act(async () => {
+      composer.value = "Piszę w trakcie odczytu";
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(composer.value).toBe("Piszę w trakcie odczytu");
+    await act(async () => finish({ sessions: [], botSessions: [] }));
+    expect(composer.value).toBe("Piszę w trakcie odczytu");
+  });
+
+  it("does not draw the list anew with every word of an answer, only when something in it changes", async () => {
+    await talk("c1", "Pierwsza");
+    await working("c2", "Długa odpowiedź");
+    await open("Długa odpowiedź");
+    const draws = vi.spyOn(Component.prototype, "renderVals");
+    for (let i = 0; i < 20; i++) await act(async () => emit("c2", "text_delta", { text: "słowo " }));
+    expect(draws).not.toHaveBeenCalled();
+    await act(async () => emit("c2", "turn_end", { sessionId: "s-c2", interrupted: false }));
+    expect(draws).toHaveBeenCalled();
+    expect(host.querySelector('.conv[data-status="working"]')).toBeNull();
+    // What the list calls is of the newest render, also after draws that were left out.
+    await open("Pierwsza");
+    expect([cards(), shown()]).toEqual([["Długa odpowiedź", "Pierwsza"], "c1"]);
   });
 
   it("keeps the + button out of the strip that scrolls", () => {

@@ -18,7 +18,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,7 +68,7 @@ const SHOWN_BYTES: u64 = 8 * 1024 * 1024;
 const TITLE_CHARS: usize = 120;
 const SAID_CHARS: usize = 240;
 const MAX_SESSIONS: usize = 1000;
-const WORKERS: usize = 6;
+const WORKERS: usize = 4;
 
 struct Transcript {
     agent: &'static str,
@@ -86,6 +86,8 @@ struct Summary {
     program: bool,
     /// The person wrote more than once: a conversation, whoever started it.
     answered: bool,
+    bot_run: bool,
+    continued_run: bool,
     title: Option<String>,
     first: String,
     last: Option<Said>,
@@ -102,6 +104,8 @@ struct Known {
     modified_ms: u64,
     size: u64,
     summary: Option<Summary>,
+    run_scan: RunScan,
+    owner: Owner,
     /// Messages in the whole lines up to this byte.
     counted: Option<(u64, u32)>,
 }
@@ -112,6 +116,8 @@ static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Known>>> = LazyLock::new(Mutex::de
 const OWN: &str = "chat-sessions.txt";
 /// How the chat of an answer beside the work is called ("Odpowiedz teraz", messageQueue.ts).
 const SIDE_CHAT: &str = "side-";
+/// A headless run, distinct from a conversation held on the Bots screen.
+pub const BOT_RUN: &str = "bot-run:";
 
 /// Session id → the chat of Desk that held it.
 pub fn own(support: &Path) -> HashMap<String, String> {
@@ -227,21 +233,60 @@ pub fn exists(accounts: &[Account], agent: &str, id: &str) -> bool {
     transcripts(&own).iter().any(|file| file.id == id)
 }
 
-/// Newest first. The CLIs mark Desk's own chats (`own`) as run by a program,
-/// and other such runs are left out unless someone went on talking in them.
-/// `loose` is the folder of Rozmowy, where only people talk. A bot keeps its
-/// conversation on its own screen, and an answer given beside the work ends up
-/// in the conversation it was about.
-pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, count: bool) -> Vec<Session> {
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub sessions: Vec<Session>,
+    pub bot_sessions: Vec<String>,
+}
+
+/// Whose a session is, by what Desk wrote down when it began.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Owner {
+    /// From a terminal, or of a Desk that did not write it down yet: its first message may tell.
+    #[default]
+    Unknown,
+    Bot,
+    Person,
+}
+
+impl Owner {
+    fn may_be_bot(self, run_prompt: bool) -> bool {
+        self == Self::Bot || (self == Self::Unknown && run_prompt)
+    }
+}
+
+fn bot_chat(chat: &str) -> bool {
+    chat.starts_with("bot:") || chat.starts_with("bot-team:")
+}
+
+/// Newest first. The CLIs mark Desk's own chats as started by a program.
+/// The folder of Rozmowy also contains old Desk chats with no recorded owner.
+pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, count: bool) -> Listing {
     let files = transcripts(accounts);
     let names = codex_names(accounts);
     let folders = Mutex::new(HashMap::<String, bool>::new());
+    let bots = Mutex::new(own.iter()
+        .filter(|(_, chat)| bot_chat(chat) || chat.starts_with(BOT_RUN))
+        .map(|(id, _)| id.clone()).collect::<HashSet<_>>());
+    let continued = Mutex::new(HashSet::new());
     let mut found: Vec<Session> = each(&files, |file| {
         let chat = own.get(&file.id);
-        if chat.is_some_and(|chat| chat.starts_with("bot:") || chat.starts_with(SIDE_CHAT)) {
+        if chat.is_some_and(|chat| bot_chat(chat) || chat.starts_with(SIDE_CHAT)) {
             return None;
         }
-        let summary = summary_of(file)?;
+        let summary = summary_of(file, match chat {
+            None => Owner::Unknown,
+            Some(chat) if chat.starts_with(BOT_RUN) => Owner::Bot,
+            Some(_) => Owner::Person,
+        })?;
+        if summary.bot_run {
+            bots.lock().unwrap().insert(file.id.clone());
+            return None;
+        }
+        if summary.continued_run {
+            continued.lock().unwrap().insert(file.id.clone());
+        }
         let mine = !summary.program || summary.answered || chat.is_some() || Path::new(&summary.path) == loose;
         // Desk keeps a tile's transcript readable even when its worktree is gone.
         // Unrelated transcripts still need a folder in which they can continue.
@@ -279,8 +324,12 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
     found.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| a.id.cmp(&b.id)));
     let mut ids = HashSet::new();
     found.retain(|s| ids.insert(s.id.clone()));
+    let bots = bots.into_inner().unwrap();
+    let mut bot_sessions: Vec<String> = bots.difference(&continued.into_inner().unwrap()).cloned().collect();
+    bot_sessions.sort_unstable();
+    found.retain(|session| bot_sessions.binary_search(&session.id).is_err());
     found.truncate(MAX_SESSIONS);
-    found
+    Listing { sessions: found, bot_sessions }
 }
 
 /// The end of one conversation, to show it before the agent runs again.
@@ -379,22 +428,30 @@ fn codex_names(accounts: &[Account]) -> HashMap<String, String> {
     names
 }
 
-fn summary_of(file: &Transcript) -> Option<Summary> {
+fn summary_of(file: &Transcript, owner: Owner) -> Option<Summary> {
     let known = KNOWN.lock().unwrap().get(&file.path).cloned();
-    if let Some(known) = known.filter(|k| k.modified_ms == file.modified_ms && k.size == file.size) {
-        return known.summary;
+    if let Some(known) = known.as_ref().filter(|k| k.modified_ms == file.modified_ms && k.size == file.size && k.owner == owner) {
+        return known.summary.clone();
     }
+    let mut run_scan = known.filter(|k| k.size < file.size && k.owner == owner)
+        .map_or_else(RunScan::default, |k| k.run_scan);
     let summary = File::open(&file.path).ok().and_then(|mut open| match file.agent {
-        "codex" => codex(&mut open),
-        _ => claude(&mut open, file.path.parent()?.file_name()?.to_str()?),
+        "codex" => codex(&mut open, file.size, &mut run_scan, owner),
+        _ => claude(&mut open, file.size, &mut run_scan, owner, file.path.parent()?.file_name()?.to_str()?),
     });
     let mut all = KNOWN.lock().unwrap();
     let known = all.entry(file.path.clone()).or_default();
-    // A file that got shorter was written anew.
-    if known.size > file.size {
-        (known.counted, known.manager) = (None, false);
+    // A concurrent request may already have seen a later write.
+    if (known.modified_ms, known.size) <= (file.modified_ms, file.size) {
+        if known.size >= file.size && known.modified_ms != file.modified_ms {
+            (known.counted, known.manager) = (None, false);
+        }
+        known.modified_ms = file.modified_ms;
+        known.size = file.size;
+        known.summary = summary.clone();
+        known.run_scan = run_scan;
+        known.owner = owner;
     }
-    (known.modified_ms, known.size, known.summary) = (file.modified_ms, file.size, summary.clone());
     summary
 }
 
@@ -404,9 +461,15 @@ fn messages_of(file: &Transcript, count: bool) -> Option<u32> {
         return counted.map(|(_, messages)| messages);
     }
     let (from, before) = counted.unwrap_or_default();
-    let (to, more, manager) = count_messages(&file.path, from, file.agent).ok()?;
+    if from >= file.size {
+        return Some(before);
+    }
+    let (to, more, manager) = count_messages(&file.path, from, file.size, file.agent).ok()?;
     let total = before + more;
-    if let Some(known) = KNOWN.lock().unwrap().get_mut(&file.path) {
+    if let Some(known) = KNOWN.lock().unwrap().get_mut(&file.path)
+        && known.size >= file.size
+        && known.counted.is_none_or(|(at, _)| at <= to)
+    {
         known.counted = Some((to, total));
         known.manager |= manager;
     }
@@ -415,10 +478,10 @@ fn messages_of(file: &Transcript, count: bool) -> Option<u32> {
 
 /// Messages of the person and answers of the agent in the whole lines after `from`, where the last of them ends, and
 /// whether Manager mode was on in one. Lines are only searched, not parsed: a long history has gigabytes.
-fn count_messages(path: &Path, from: u64, agent: &str) -> io::Result<(u64, u32, bool)> {
+fn count_messages(path: &Path, from: u64, size: u64, agent: &str) -> io::Result<(u64, u32, bool)> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(from))?;
-    let mut lines = BufReader::with_capacity(1024 * 1024, file);
+    let mut lines = BufReader::with_capacity(1024 * 1024, file.take(size.saturating_sub(from)));
     let has = |needle: &'static [u8]| {
         let finder = memmem::Finder::new(needle);
         move |line: &[u8]| finder.find(line).is_some()
@@ -512,11 +575,70 @@ fn claude_typed(entry: &Value) -> Option<String> {
     message_text(entry).as_deref().and_then(typed).map(str::to_string)
 }
 
-fn claude(file: &mut File, dir: &str) -> Option<Summary> {
+/// A run with a recognized Desk prompt may have been resumed by a person.
+/// Keep the position of the last complete line so a live log is only scanned once.
+#[derive(Clone, Default)]
+struct RunScan {
+    at: u64,
+    continued: bool,
+    first: Option<Arc<str>>,
+}
+
+impl RunScan {
+    fn bot_only(
+        &mut self,
+        file: &mut File,
+        size: u64,
+        candidate: impl Fn(&[u8]) -> bool,
+        user_text: impl Fn(&Value) -> Option<String>,
+    ) -> io::Result<bool> {
+        if self.continued {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::Start(self.at))?;
+        let mut lines = BufReader::with_capacity(256 * 1024, file.take(size.saturating_sub(self.at)));
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = lines.read_until(b'\n', &mut line)?;
+            if line.last() != Some(&b'\n') {
+                return Ok(true);
+            }
+            if candidate(&line) {
+                let entry = serde_json::from_slice::<Value>(&line)?;
+                if let Some(text) = user_text(&entry).filter(|text| !text.starts_with(REPORT)) {
+                    match self.first.as_deref() {
+                        None => self.first = Some(text.into()),
+                        Some(first) if first != text && !crate::automations::is_run_prompt(&text) => {
+                            self.continued = true;
+                            self.first = None;
+                            return Ok(false);
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+            self.at += read as u64;
+        }
+    }
+}
+
+fn claude_user_candidate(line: &[u8]) -> bool {
+    memmem::find(line, br#""user""#).is_some()
+        && (!has_tool_result(line) || memmem::find(line, br#""text""#).is_some())
+}
+
+fn has_tool_result(line: &[u8]) -> bool {
+    memmem::find(line, br#""type":"tool_result""#).is_some()
+        || memmem::find(line, br#""type": "tool_result""#).is_some()
+}
+
+fn claude(file: &mut File, size: u64, scan: &mut RunScan, owner: Owner, dir: &str) -> Option<Summary> {
     let mut found = Summary::default();
     // Claude keeps a transcript in the folder named after the one the session belongs to, which an agent can leave.
     let mut places: Vec<String> = Vec::new();
     let mut first_id = None;
+    let mut run_prompt = false;
     for line in BufReader::new(Read::by_ref(file).take(HEAD_BYTES)).lines().take(HEAD_LINES) {
         let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
         places.extend(entry["cwd"].as_str().map(str::to_string));
@@ -525,6 +647,7 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
             found.manager |= message_text(&entry).is_some_and(|raw| has_manager_note(&raw));
             if found.first.is_empty() {
                 found.program = entry["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"));
+                run_prompt = found.program && crate::automations::is_run_prompt(text);
                 found.branch = branch(&entry["gitBranch"]);
                 first_id = entry["uuid"].as_str().map(str::to_string);
             }
@@ -536,6 +659,13 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
             }
         }
     }
+    if owner.may_be_bot(run_prompt) {
+        found.bot_run = scan.bot_only(file, size, claude_user_candidate, claude_typed).unwrap_or(owner == Owner::Bot);
+        found.continued_run = scan.continued;
+        if found.bot_run {
+            return Some(found);
+        }
+    }
     for bytes in TAILS {
         let (text, cut) = tail(file, bytes).ok()?;
         let (mut custom, mut ai, mut moved, mut typed_before) = (None, None, None, None);
@@ -543,7 +673,9 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
         let (mut last, mut model, mut on) = (None, None, None);
         for line in text.lines().rev() {
             let kinds = [r#""type":"assistant""#, r#""type":"user""#, r#"-title""#, r#""last-prompt""#, r#""relocated""#];
-            if !kinds.iter().any(|kind| line.contains(kind)) {
+            if !kinds.iter().any(|kind| line.contains(kind))
+                || (line.contains(r#""type":"user""#) && !claude_user_candidate(line.as_bytes()))
+            {
                 continue;
             }
             let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
@@ -578,7 +710,7 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
             found.first = typed_before.as_deref().and_then(typed).unwrap_or_default().into();
         }
         prompts.insert(first_id);
-        found.answered = prompts.len() > 1;
+        found.answered = scan.continued || prompts.len() > 1;
         found.title = custom.or(ai);
         found.last = last;
         found.model = model;
@@ -617,7 +749,7 @@ fn codex_text(entry: &Value) -> Option<String> {
     Some(texts.join(" "))
 }
 
-fn codex(file: &mut File) -> Option<Summary> {
+fn codex(file: &mut File, size: u64, scan: &mut RunScan, owner: Owner) -> Option<Summary> {
     let mut lines = BufReader::new(Read::by_ref(file).take(TAILS[1])).lines();
     let head: Value = serde_json::from_str(&lines.next()?.ok()?).ok()?;
     let meta = &head["payload"];
@@ -631,11 +763,15 @@ fn codex(file: &mut File) -> Option<Summary> {
         branch: branch(&meta["git"]["branch"]),
         ..Summary::default()
     };
+    let mut run_prompt = false;
     for line in lines.take(HEAD_LINES) {
         let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
         if let Some((true, text)) = codex_message(&entry) {
             found.manager |= codex_text(&entry).is_some_and(|raw| has_manager_note(&raw));
             let text = topic(&text);
+            if found.first.is_empty() {
+                run_prompt = found.program && crate::automations::is_run_prompt(text);
+            }
             if found.first.is_empty() || tells(text) {
                 found.first = text.into();
             }
@@ -646,6 +782,16 @@ fn codex(file: &mut File) -> Option<Summary> {
     }
     if found.first.is_empty() {
         return None;
+    }
+    if owner.may_be_bot(run_prompt) {
+        found.bot_run = scan.bot_only(file, size,
+            |line| memmem::find(line, br#""user""#).is_some() && memmem::find(line, br#""response_item""#).is_some(),
+            |entry| codex_message(entry).and_then(|(mine, text)| mine.then_some(text)),
+        ).unwrap_or(owner == Owner::Bot);
+        found.continued_run = scan.continued;
+        if found.bot_run {
+            return Some(found);
+        }
     }
     for bytes in TAILS {
         let (text, cut) = tail(file, bytes).ok()?;
@@ -664,7 +810,7 @@ fn codex(file: &mut File) -> Option<Summary> {
             }
         }
         if found.last.is_some() || !cut {
-            found.answered = prompts > 1;
+            found.answered = scan.continued || prompts > 1;
             break;
         }
     }
@@ -711,7 +857,7 @@ mod tests {
             for (id, chat) in chats {
                 remember(&support, id, chat).unwrap();
             }
-            list(accounts, &own(&support), &self.folder("rozmowa"), count)
+            list(accounts, &own(&support), &self.folder("rozmowa"), count).sessions
         }
     }
 
@@ -781,6 +927,82 @@ mod tests {
         assert_eq!(ids(&[(A, "seschat:app-claude-1"), (D, "bot:reports")]), [C, B, A]);
         assert_eq!(ids(&[(A, "c2"), ("not a session", "c3")]), [C, B, A]);
         assert_eq!(fs::read_to_string(desk.folder("support").join(OWN)).unwrap(), format!("{A} seschat:app-claude-1\n{D} bot:reports\n"));
+    }
+
+    #[test]
+    fn recognized_bot_runs_are_hidden_even_in_rozmowy_and_do_not_hide_older_chats() {
+        let desk = Desk::new();
+        let claude = desk.account("claude", "claude-default");
+        let codex = desk.account("codex", "codex-default");
+        let (loose, project) = (desk.folder("rozmowa"), desk.folder("project"));
+        let prompt = format!("Write a report.\n\n(Triggered by: schedule){}", crate::automations::REPORT_SHAPE_EN);
+        write(&claude_file(&claude, &loose, A), 1, &[typed_line(1, &loose, "sdk-cli", &prompt), answer(2, &loose, "Ready.")]);
+        write(&claude_file(&claude, &loose, B), 2, &[typed_line(1, &loose, "sdk-cli", "Old Desk chat without an owner record")]);
+        write(&claude_file(&claude, &loose, C), 3, &[typed_line(1, &loose, "cli", "Question from the terminal")]);
+        rollout(&codex, D, 4, &project, json!("exec"), &[("user", &prompt), ("assistant", "Ready.")]);
+        let found = list(&[claude, codex], &HashMap::new(), &loose, false);
+        assert_eq!(found.bot_sessions, [A, D]);
+        assert_eq!(found.sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [C, B]);
+    }
+
+    #[test]
+    fn runs_from_before_the_report_shape_are_hidden_and_a_chat_of_the_person_never_is() {
+        let desk = Desk::new();
+        let claude = desk.account("claude", "claude-default");
+        let loose = desk.folder("rozmowa");
+        let old = "Watch the prices.\n\n(Triggered by: schedule)";
+        write(&claude_file(&claude, &loose, A), 1, &[typed_line(1, &loose, "sdk-cli", old), answer(2, &loose, "Ready.")]);
+        write(&claude_file(&claude, &loose, B), 2, &[typed_line(1, &loose, "sdk-cli", old), answer(2, &loose, "Ready.")]);
+        write(&claude_file(&claude, &loose, C), 3, &[typed_line(1, &loose, "sdk-cli", "What does \"(Triggered by: schedule)\" mean?"), answer(2, &loose, "It is a note.")]);
+        write(&claude_file(&claude, &loose, D), 4, &[typed_line(1, &loose, "cli", old), answer(2, &loose, "Pasted in a terminal.")]);
+        let own = HashMap::from([(B.to_string(), "talk".to_string())]);
+        let found = list(&[claude], &own, &loose, false);
+        assert_eq!(found.bot_sessions, [A]);
+        assert_eq!(found.sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), [D, C, B]);
+    }
+
+    #[test]
+    fn a_person_can_continue_a_bot_run_even_if_the_message_is_behind_a_long_tool_result() {
+        let desk = Desk::new();
+        let claude = desk.account("claude", "claude-default");
+        let project = desk.folder("project");
+        let path = claude_file(&claude, &project, A);
+        let prompt = format!("Write a report.\n\n(Triggered by: manual){}", crate::automations::REPORT_SHAPE_EN);
+        write(&path, 1, &[typed_line(1, &project, "sdk-cli", &prompt), answer(2, &project, "Ready.")]);
+        let accounts = [claude];
+        let tracked = HashMap::from([(A.into(), format!("{BOT_RUN}reports"))]);
+        let loose = desk.folder("rozmowa");
+        assert_eq!(list(&accounts, &HashMap::new(), &loose, false).bot_sessions, [A]);
+        assert_eq!(list(&accounts, &tracked, &loose, false).bot_sessions, [A]);
+
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let follow_up = typed_line(3, &project, "cli", "Please explain the result.").to_string();
+        write!(file, "{follow_up}").unwrap();
+        assert_eq!(list(&accounts, &tracked, &loose, false).bot_sessions, [A]);
+        writeln!(file).unwrap();
+        let tool = json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x".repeat(256 * 1024)}]}});
+        for _ in 0..18 {
+            writeln!(file, "{tool}").unwrap();
+        }
+        writeln!(file, "{}", answer(4, &project, "Explanation.")).unwrap();
+        for own in [&tracked, &HashMap::new()] {
+            let found = list(&accounts, own, &loose, false);
+            assert!(found.bot_sessions.is_empty());
+            assert_eq!(found.sessions[0].id, A);
+        }
+    }
+
+    #[test]
+    fn tracked_runs_do_not_depend_on_the_prompt_or_folder() {
+        let desk = Desk::new();
+        let codex = desk.account("codex", "codex-default");
+        let (loose, project) = (desk.folder("rozmowa"), desk.folder("project"));
+        rollout(&codex, A, 1, &loose, json!("exec"), &[("user", "Write a report.")]);
+        rollout(&codex, B, 2, &project, json!("exec"), &[("user", "Write a report."), ("user", "What did you find?")]);
+        let known = HashMap::from([(A.into(), "bot-run:reports".into()), (B.into(), "bot-run:reports".into())]);
+        let found = list(&[codex], &known, &loose, true);
+        assert_eq!(found.bot_sessions, [A]);
+        assert_eq!(found.sessions[0].id, B);
     }
 
     #[test]
@@ -1031,6 +1253,53 @@ mod tests {
         assert!(read(&[account], "claude", "someone-else", A).is_err());
     }
 
+    #[test]
+    #[ignore = "synthetic history timing, run with --ignored --nocapture"]
+    fn synthetic_history_timing() {
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let cwd = desk.folder("rozmowa");
+        let report = format!("Check the queue.\n\n(Triggered by: schedule){}", crate::automations::REPORT_SHAPE_EN);
+        let mut growing = Vec::new();
+        let noise = format!("{}\n", json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "read", "content": "x".repeat(256 * 1024)}
+        ]}}));
+        for n in 0..400 {
+            let id = format!("a0000000-0000-4000-8000-{n:012}");
+            let path = claude_file(&account, &cwd, &id);
+            if n < 6 {
+                write(&path, n + 1, &[typed_line(1, &cwd, "sdk-cli", &report), answer(2, &cwd, "Working.")]);
+                let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+                for _ in 0..(160 + (n % 3) * 80) {
+                    file.write_all(noise.as_bytes()).unwrap();
+                }
+                growing.push(file);
+            } else {
+                write(&path, n + 1, &[typed_line(1, &cwd, "cli", "A human conversation."), answer(2, &cwd, "Ready.")]);
+            }
+        }
+        let scanning = std::sync::Barrier::new(2);
+        let writing = std::sync::atomic::AtomicBool::new(true);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                scanning.wait();
+                while writing.load(Ordering::Relaxed) {
+                    for file in &mut growing {
+                        file.write_all(noise.as_bytes()).unwrap();
+                    }
+                    std::thread::park_timeout(Duration::from_millis(10));
+                }
+            });
+            scanning.wait();
+            for count in [false, false, false, true, true] {
+                let start = std::time::Instant::now();
+                let sessions = desk.list(std::slice::from_ref(&account), &[], count);
+                println!("count={count} sessions={} elapsed={:?}", sessions.len(), start.elapsed());
+            }
+            writing.store(false, Ordering::Relaxed);
+        });
+    }
+
     /// Prints only numbers: how long the list of this Mac takes.
     #[test]
     #[ignore = "reads the transcripts of this computer"]
@@ -1039,7 +1308,7 @@ mod tests {
         let accounts = crate::accounts::list(&home.join("Library/Application Support/desk-dev"), &home);
         for count in [false, false, true, true] {
             let started = std::time::Instant::now();
-            let found = list(&accounts, &HashMap::new(), Path::new("/"), count);
+            let found = list(&accounts, &HashMap::new(), Path::new("/"), count).sessions;
             let counted: u32 = found.iter().filter_map(|s| s.messages).sum();
             println!("{} sessions, {counted} messages, {:?}", found.len(), started.elapsed());
         }

@@ -1,8 +1,8 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useSideList } from "@/components/SideListToggle";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api, isTauriRuntime } from "@/lib/api";
 import { BACKGROUND_KEY, backgroundApi, wakesIn, workingIn } from "@/lib/background";
@@ -24,8 +24,15 @@ import { conversationState, conversationTime, dayGroup, useToday } from "@/lib/c
 import "@/components/notices/notices.css";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
-import { Component, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
+import { cardOf, Component, type RozmowaProps, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
 import template from "./dc/rozmowa.tpl.html?raw";
+
+/** The value of the render before, while nothing in it is different: what is drawn from it need not be drawn again. */
+function useUnchanged<T>(value: T): T {
+  const last = useRef(value);
+  last.current = replaceEqualDeep(last.current, value);
+  return last.current;
+}
 
 /** Rozmowy (Rozmowa.dc.html) on the chat backend: every conversation that is not a Sesje tile or a bot. */
 export function ConversationsView() {
@@ -43,13 +50,15 @@ export function ConversationsView() {
   const changesOpen = useChangesPane(activeId).open;
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
-  const threads = useMemo(() => all.filter(isLoose), [all]);
+  const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false) });
+  const botSessions = useMemo(() => new Set(history?.botSessions), [history?.botSessions]);
+  const threads = useMemo(() => all.filter((t) => isLoose(t) && !botSessions.has(t.chat.sessionId ?? "")), [all, botSessions]);
   const tabs = useMemo(() => cards.ids.flatMap((id) => threads.find((t) => t.meta.id === id) ?? []), [cards.ids, threads]);
   // Chats that go on by themselves with a queued task, as one string: the queue has its own changes.
   const queued = useSyncExternalStore(queue.subscribe, () => threads.filter((t) => taskWaits(queue, t.meta.id)).map((t) => t.meta.id).join("\n"));
-  const records = useSyncExternalStore(kept.subscribe, kept.loose);
+  const keptRecords = useSyncExternalStore(kept.subscribe, kept.loose);
+  const records = useMemo(() => keptRecords.filter((r) => !botSessions.has(r.sessionId ?? "")), [keptRecords, botSessions]);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
-  const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
   const { data: background } = useQuery({ queryKey: BACKGROUND_KEY, queryFn: backgroundApi.view, enabled: isTauriRuntime() && !locked, refetchInterval: 3_000, retry: false });
 
   // One the owner asked for elsewhere: in the history of sessions, by a notification, with the held Fn key.
@@ -58,12 +67,12 @@ export function ConversationsView() {
       const id = takeLoose();
       // A session from the history may be one of a bot: that one has no card here.
       const thread = id && kept.open(id) ? store.get(id) : undefined;
-      if (thread && isLoose(thread)) kept.tabs.show(thread.meta.id);
+      if (thread && isLoose(thread) && !botSessions.has(thread.chat.sessionId ?? "")) kept.tabs.show(thread.meta.id);
     };
     show();
     window.addEventListener(SHOW_LOOSE, show);
     return () => window.removeEventListener(SHOW_LOOSE, show);
-  }, [kept, store]);
+  }, [kept, store, botSessions]);
   // The card shown is brought into a strip that has more than it can hold.
   useEffect(() => {
     document.querySelector('.dc-talk .ptab[data-on="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -74,12 +83,12 @@ export function ConversationsView() {
     const own = new Set([...threads.map((t) => t.chat.sessionId), ...records.map((r) => r.sessionId)]);
     const out = new Map<string, { path: string; name: string }>();
     for (const [path, names] of Object.entries(layout?.saved ?? {})) {
-      for (const [id, name] of Object.entries(names)) if (path === cleanDir || own.has(id)) out.set(id, { path, name });
+      for (const [id, name] of Object.entries(names)) if (!botSessions.has(id) && (path === cleanDir || own.has(id))) out.set(id, { path, name });
     }
     return out;
-  }, [layout?.saved, cleanDir, threads, records]);
+  }, [layout?.saved, cleanDir, threads, records, botSessions]);
   // Those held in a terminal or by an earlier version of Desk.
-  const transcripts = useMemo(() => (history ?? []).filter((s) => s.path === cleanDir), [history, cleanDir]);
+  const transcripts = useMemo(() => (history?.sessions ?? []).filter((s) => s.path === cleanDir), [history?.sessions, cleanDir]);
 
   const active = threads.find((t) => t.meta.id === activeId);
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
@@ -135,7 +144,7 @@ export function ConversationsView() {
   };
 
   const rows = useMemo(() => looseRows(threads, records, transcripts), [threads, records, transcripts]);
-  const rz = useMemo(() => {
+  const rz = useUnchanged(useMemo(() => {
     const now = Date.now();
     const byId = new Map(threads.map((t) => [t.meta.id, t]));
     const goingOn = new Set(queued.split("\n"));
@@ -147,7 +156,8 @@ export function ConversationsView() {
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
     // `today`: after midnight the same conversations fall into other days.
-  }, [rows, savedNames, threads, queued, notices, today, background]);
+  }, [rows, savedNames, threads, queued, notices, today, background]));
+  const shownCards = useUnchanged(useMemo(() => tabs.map(cardOf), [tabs]));
 
   /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {
@@ -218,6 +228,33 @@ export function ConversationsView() {
     resumeInTile: () => void resumeInTile(),
   };
 
+  // The list has hundreds of rows, and this component renders with every piece of an answer: the list is drawn anew only
+  // when something in it changed. What it calls is always of the last render.
+  const latest = useRef({ actions, toast, hide: list.hide, open: list.open });
+  latest.current = { actions, toast, hide: list.hide, open: list.open };
+  const { show, drawer } = list;
+  const view = useMemo(() => {
+    const now = () => latest.current.actions;
+    const stable: RozmowaProps["actions"] = {
+      newChat: () => now().newChat(), newTempChat: () => now().newTempChat(), keepTemp: () => now().keepTemp(), openHandoff: () => now().openHandoff(),
+      pick: (id) => now().pick(id), closeTab: (id) => now().closeTab(id), open: (id) => now().open(id), remove: (id) => now().remove(id),
+      save: (id) => now().save(id), openSaved: (id) => now().openSaved(id), renameSaved: (id, name) => now().renameSaved(id, name), removeSaved: (id) => now().removeSaved(id),
+      pinActive: () => now().pinActive(), resumeInTile: () => now().resumeInTile(), isPinned: pinned, canResume,
+    };
+    return (
+      <DcView
+        template={template}
+        logic={Component}
+        props={{
+          threads: shownCards, activeId, ...rz, keys: layout?.keys, actions: stable, tr, handoff, changesOpen,
+          list: { show, drawer, hide: () => latest.current.hide(), open: () => latest.current.open() },
+          toast: (text: string) => latest.current.toast(text), toggleChanges: () => toggleChanges(activeId),
+        }}
+        tr={tr}
+      />
+    );
+  }, [shownCards, activeId, rz, show, drawer, layout?.keys, pinned, canResume, tr, handoff, changesOpen]);
+
   // The shared chat pane renders into the `.chat-host` the template leaves for it.
   useEffect(() => {
     const root = document.querySelector(".dc-talk");
@@ -236,12 +273,7 @@ export function ConversationsView() {
     <FilePanelLayout sessionKey={active?.meta.id ?? ""} root={active?.meta.cwd ?? ""} base={active?.meta.fileBase} turns={active?.chat.turns}
       conversation={active?.chat.sessionId} temporary={active?.meta.temporary}
       review={active?.meta.projectPath ? { thread: active.meta.id } : undefined}>
-      <DcView
-        template={template}
-        logic={Component}
-        props={{ threads: tabs, activeId, ...rz, list, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
-        tr={tr}
-      />
+      {view}
       {host && active && createPortal(<ChatPane threadId={active.meta.id} go={(to) => go(to === "pliki" ? "pliki" : "workflow")} />, host)}
     </FilePanelLayout>
   );

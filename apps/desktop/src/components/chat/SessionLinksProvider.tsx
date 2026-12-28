@@ -22,8 +22,8 @@ function Past({ slug, conversation, title }: PastProps) {
   const tr = useTr();
   const toast = useToast();
   const resume = useResumeSession();
-  const { data } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), staleTime: 30_000 });
-  const past = data?.find((s) => s.id === conversation);
+  const { data } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), staleTime: 30_000 });
+  const past = data?.sessions.find((s) => s.id === conversation);
   if (!past) return slug;
   return (
     <SessionButton

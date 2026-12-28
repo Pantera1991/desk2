@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Scheduled, event-triggered and manual bot runs stay on Bots, including runs by fallback agents. Desk hides recognized older runs from Conversations, session history, search, tabs and the phone, and keeps runs a person continued.
+- The list in Conversations is drawn anew only when something in it changes, not with every piece of an answer, which slowed typing down with hundreds of conversations.
+- Conversation history and transcript reads run off the async runtime's workers. History skips counting bot output and checks only new complete lines of growing bot transcripts.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

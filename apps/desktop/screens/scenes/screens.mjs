@@ -11,7 +11,7 @@ const tabs = (id, screen, at, list, { noFirst, ...more } = {}) => ({
 });
 const empty = (id, screen, at, answers, { chats, ...more } = {}) => ({ id, screen, at: `${at}${QUIET}`, tall: true, setup: { answers, ...(chats === false && { chats }) }, states: one("pusty"), ...more });
 
-const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [] };
+const NO_SESSIONS = { listSessions: [], listProjects: [], sessionHistory: [], sessionHistoryListing: { sessions: [], botSessions: [] } };
 const OPTIONS = ["Powiadomienia", "Dropdown", "Skróty", "Agenci", "Czat i głos", "Przeglądarka i komputer", "Orkiestracja", "Projekty", "Płynna praca", "Temperatura i kawa", "Aktualizacje", "Prywatność i dane"];
 const half = Math.ceil(OPTIONS.length / 2);
 const byName = (names, where = "") => names.map((n) => [n, where + n]);

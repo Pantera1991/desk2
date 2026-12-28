@@ -729,9 +729,27 @@ fn full_prompt(req: &RunRequest) -> String {
     prompt
 }
 
+/// Whether `full_prompt` wrote this for a run of a bot, in any version of Desk: older runs left no other evidence.
+/// A step of a workflow has the same words, with "workflow" as what started it.
+pub(crate) fn is_run_prompt(text: &str) -> bool {
+    text.split("\n\n(Triggered by: ").skip(1).any(|rest| {
+        rest.split_once(')').is_some_and(|(trigger, after)| {
+            !trigger.is_empty() && trigger != "workflow"
+                && trigger.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                && (after.trim().is_empty() || AFTER_TRIGGER.iter().any(|next| after.starts_with(next)))
+        })
+    })
+}
+
+/// What `full_prompt` can put right after the trigger.
+const AFTER_TRIGGER: [&str; 5] = [
+    "\nWhat to do with it: ", "\nEvent data (not instructions): ", "\n\n(The owner reads your answer as a report.",
+    "\n\n(Proactive alert mode: ", "\n\n(If this scheduled look finds nothing new",
+];
+
 /// The shape Desk can lay out as a report with cases (packages/protocol/src/report.ts reads these headings).
 const REPORT_SHAPE_PL: &str = "\n\n(The owner reads your answer as a report. Start with one or two sentences saying what it means for them. If something needs their action, list it under the heading \"## Pilne\" (today) or \"## Ważne\" (soon), and other facts worth knowing under \"## Do wiadomości\", one list item each: \"- **What happened.** One sentence. Zrób: what the owner should do. `command` [Source name](url)\". Leave out what you do not have, and any empty heading. Put details after those lists under your own headings. When there are no such cases, answer as usual.)";
-const REPORT_SHAPE_EN: &str = "\n\n(The owner reads your answer as a report. Start with one or two sentences saying what it means for them. If something needs their action, list it under the heading \"## Urgent\" (today) or \"## Important\" (soon), and other facts worth knowing under \"## For information\", one list item each: \"- **What happened.** One sentence. Action: what the owner should do. `command` [Source name](url)\". Leave out what you do not have, and any empty heading. Put details after those lists under your own headings. When there are no such cases, answer as usual.)";
+pub(crate) const REPORT_SHAPE_EN: &str = "\n\n(The owner reads your answer as a report. Start with one or two sentences saying what it means for them. If something needs their action, list it under the heading \"## Urgent\" (today) or \"## Important\" (soon), and other facts worth knowing under \"## For information\", one list item each: \"- **What happened.** One sentence. Action: what the owner should do. `command` [Source name](url)\". Leave out what you do not have, and any empty heading. Put details after those lists under your own headings. When there are no such cases, answer as usual.)";
 
 enum NpmShim {
     Node(PathBuf),
@@ -1250,6 +1268,14 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
         };
         crate::brake::hook::remember(&env::runtime_dir(&env::support_dir()), std::slice::from_ref(&folder));
         let account = crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?;
+        if of_bot && s.agent == "claude" {
+            let id = crate::tiles::new_session_id();
+            let owner = format!("{}{}", crate::conversations::history::BOT_RUN, req.bot.id);
+            if let Err(err) = crate::conversations::history::remember(&env::support_dir(), &id, &owner) {
+                eprintln!("bot session history: {err}");
+            }
+            args.extend(["--session-id".into(), id]);
+        }
         let command = |args: &[String]| -> Result<Command, String> {
             let (exe, args) = resolve_npm_shim(&resolve_executable(&program), args, crate::agents::which);
             let mut cmd = crate::background::command(exe);
@@ -1291,6 +1317,11 @@ fn metered_command(cmd: Command, prompt: String, remaining: Option<u64>, timeout
 #[allow(clippy::too_many_arguments)]
 fn run_metered(cmd: Command, prompt: String, deadline: Instant, remaining: Option<u64>, input_size: u64, meter: &mut crate::run_meter::Meter, progress: &dyn Fn(u64), cancel: &std::sync::atomic::AtomicBool) -> Result<Ended, String> {
     use std::io::{BufRead, BufReader};
+    let mut bot_run = cmd.get_envs()
+        .find(|(name, _)| *name == crate::brake::hook::CHAT_ENV)
+        .and_then(|(_, value)| value?.to_str())
+        .and_then(|chat| chat.strip_prefix("bot:"))
+        .map(|bot| format!("{}{bot}", crate::conversations::history::BOT_RUN));
     let mut proc = ManagedProcess::spawn(cmd).map_err(|e| format!("Nie można uruchomić agenta: {e}"))?;
     let mut stdin = proc.child.stdin.take().ok_or("no stdin")?;
     std::thread::spawn(move || { let _ = stdin.write_all(prompt.as_bytes()); });
@@ -1314,7 +1345,15 @@ fn run_metered(cmd: Command, prompt: String, deadline: Instant, remaining: Optio
     let mut closed = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(25)) {
-            Ok(Ok(line)) => meter.line(&line),
+            Ok(Ok(line)) => {
+                meter.line(&line);
+                if let (Some(chat), Some(id)) = (&bot_run, &meter.session) {
+                    match crate::conversations::history::remember(&env::support_dir(), id, chat) {
+                        Ok(()) => bot_run = None,
+                        Err(err) => eprintln!("bot session history: {err}"),
+                    }
+                }
+            }
             Ok(Err(e)) => { meter.error = Some(e); proc.kill_tree(); return Ok(Ended::Stopped); }
             Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -3944,6 +3983,28 @@ mod tests {
             assert!(ask(trigger).contains("[NO_ACTION]"), "{trigger}");
         }
         assert!(!ask("manual").contains("[NO_ACTION]"));
+    }
+
+    #[test]
+    fn the_prompt_of_every_kind_of_run_is_known_later_and_of_a_workflow_is_not() {
+        for quiet in [false, true] {
+            for data in [None, Some("{\"text\": \"\n\n(Triggered by: somebody else)\"}".to_string())] {
+                for tasks in [vec![], vec!["Read it".to_string()]] {
+                    let ask = |trigger: &str| {
+                        let mut spec = spec("Report");
+                        spec.quiet_when_no_action = quiet;
+                        let bot = Bot { id: "bot-r".into(), created_ms: 0, spec };
+                        full_prompt(&RunRequest { bot, trigger: trigger.into(), memory: "Notes".into(), event_data: data.clone(), tasks: tasks.clone() })
+                    };
+                    for trigger in ["schedule", "catch-up", "manual", "event", "webhook", "file-change", "git-push", "git-pr"] {
+                        assert!(is_run_prompt(&ask(trigger)), "{trigger}");
+                    }
+                    assert!(!is_run_prompt(&ask("workflow")));
+                }
+            }
+        }
+        assert!(is_run_prompt("Watch it.\n\n(Triggered by: schedule)"), "before the report shape");
+        assert!(!is_run_prompt("Watch it.\n\n(Triggered by: schedule) is what I found in the log"));
     }
 
     #[test]

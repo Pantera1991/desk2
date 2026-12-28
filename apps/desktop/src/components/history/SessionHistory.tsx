@@ -56,14 +56,14 @@ function HistoryWindow({ path, search }: HistoryRequest) {
   const [busy, setBusy] = useState("");
 
   const { data: looseDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
-  const listed = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
+  const listed = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false) });
   // Counting messages reads whole conversations: the list does not wait for it.
-  const counted = useQuery({ queryKey: ["session-history", "counted"], queryFn: () => api.sessionHistory(true), enabled: listed.isSuccess });
+  const counted = useQuery({ queryKey: ["session-history", "counted"], queryFn: () => api.sessionHistoryListing(true), enabled: listed.isSuccess });
   const closed = useClosedRecords();
   const [onlyManagers, setOnlyManagers] = useState(false);
 
   const sessions = useMemo(
-    () => withManagers(listed.data ?? NONE, counted.data, knownChats(threads, kept.all(), closed, layout?.titles), keyOf),
+    () => withManagers(listed.data?.sessions ?? NONE, counted.data?.sessions, knownChats(threads, kept.all(), closed, layout?.titles), keyOf),
     [listed.data, counted.data, threads, kept, closed, layout?.titles],
   );
   const titles = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions]);

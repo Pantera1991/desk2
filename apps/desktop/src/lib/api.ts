@@ -1198,6 +1198,12 @@ const FALLBACK_MCP_LOG: McpActionLogEntry[] = [
 
 const FALLBACK_MCP_PLAN: McpPlanItem[] = [];
 
+export interface HistoryListing {
+  sessions: HistorySession[];
+  /** Also used to hide a bot run already saved or opened as a conversation. */
+  botSessions: string[];
+}
+
 export const api = {
   bootstrap: async (): Promise<Bootstrap> => {
     if (!isTauriRuntime()) {
@@ -1276,8 +1282,10 @@ export const api = {
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
   /** Every conversation on this Mac, newest first. `count` also counts the messages (slow the first time). */
-  sessionHistory: async (count: boolean): Promise<HistorySession[]> =>
-    isTauriRuntime() ? invoke<HistorySession[]>("session_history", { count }) : (await import("./historyFixture")).fixtureHistory(FIX_ROOT, count),
+  sessionHistoryListing: async (count: boolean): Promise<HistoryListing> =>
+    isTauriRuntime()
+      ? invoke<HistoryListing>("session_history", { count })
+      : { sessions: (await import("./historyFixture")).fixtureHistory(FIX_ROOT, count), botSessions: [] },
   sessionTranscript: async (agent: string, account: string, id: string): Promise<PastEvent[]> =>
     isTauriRuntime() ? invoke<PastEvent[]>("session_transcript", { agent, account, id }) : (await import("./historyFixture")).fixtureTranscript(id),
   projectFiles: async (path: string): Promise<string[]> =>

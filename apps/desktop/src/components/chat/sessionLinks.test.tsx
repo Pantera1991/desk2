@@ -19,7 +19,7 @@ import { SessionLinksProvider } from "./SessionLinksProvider";
 const fake = vi.hoisted(() => ({
   navigate: vi.fn(),
   toast: vi.fn(),
-  api: { listSessions: vi.fn(), sessionHistory: vi.fn(), chatDir: vi.fn(), conversationTile: vi.fn(), sessionTranscript: vi.fn() },
+  api: { listSessions: vi.fn(), sessionHistoryListing: vi.fn(), chatDir: vi.fn(), conversationTile: vi.fn(), sessionTranscript: vi.fn() },
   chats: {} as { store: ChatStore; kept: KeptChats },
   desk: {} as Record<string, any>,
 }));
@@ -61,7 +61,7 @@ beforeEach(() => {
     setActiveSlug: vi.fn(), restoreSessionTiles: vi.fn(noop), openProjectSession: vi.fn(async () => "desk2-claude6-44444444"),
   };
   fake.api.listSessions.mockResolvedValue([session(OPEN), session(HIDDEN)]);
-  fake.api.sessionHistory.mockResolvedValue([past("c-closed")]);
+  fake.api.sessionHistoryListing.mockResolvedValue({ sessions: [past("c-closed")], botSessions: [] });
   fake.api.chatDir.mockResolvedValue("/tmp/desk-chat");
   fake.api.conversationTile.mockResolvedValue(null);
   fake.api.sessionTranscript.mockResolvedValue([]);
@@ -249,7 +249,7 @@ describe("a closed session", () => {
 
   it("asks for the history only when a closed session is named", async () => {
     await say(`${OPEN} ${UNKNOWN}`);
-    expect(fake.api.sessionHistory).not.toHaveBeenCalled();
+    expect(fake.api.sessionHistoryListing).not.toHaveBeenCalled();
   });
 
   it("is not looked for when the session still runs but is off the list", async () => {

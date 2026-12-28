@@ -13,9 +13,19 @@ import { treeStatusMeta } from "./sessions.logic";
 export type RzConversation = LooseRow & ConversationState & { time: string; group: DayGroup };
 export interface RzSaved { id: string; name: string; description: string }
 
+/** What a card shows. Not the whole thread: that one changes with every word of an answer. */
+export interface RzCard {
+  meta: Pick<Thread["meta"], "id" | "title" | "temporary" | "modelIdx" | "projectPath" | "createdAt">;
+  chat: Pick<Thread["chat"], "sessionId" | "busy"> & { error: boolean; pending: boolean };
+}
+export const cardOf = ({ meta, chat }: Thread): RzCard => ({
+  meta: { id: meta.id, title: meta.title, temporary: meta.temporary, modelIdx: meta.modelIdx, projectPath: meta.projectPath, createdAt: meta.createdAt },
+  chat: { sessionId: chat.sessionId, busy: chat.busy, error: !!chat.error, pending: !!chat.pending },
+});
+
 export interface RozmowaProps {
   /** The cards: conversations the owner opened and has not closed, in their order. */
-  threads: Thread[];
+  threads: RzCard[];
   activeId: string;
   /** Every conversation of Rozmowy, open or not, newest first. */
   rows: RzConversation[];
@@ -70,7 +80,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const q = s.query.trim().toLowerCase();
     const match = (...xs: (string | null | undefined)[]) => !q || xs.some((x) => (x ?? "").toLowerCase().includes(q));
     const active = threads.find((t) => t.meta.id === activeId);
-    const model = (t: Thread) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
+    const model = (t: RzCard) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
     const savedIds = new Set(saved.map((p) => p.id));
     const state = (r?: ConversationState) => {
@@ -111,7 +121,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const tabs = threads.map((t) => ({
       title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
       av: model(t).agent,
-      state: mapAvatarState({ error: t.chat.error, waitingForApproval: !!t.chat.pending, busy: t.chat.busy }),
+      state: mapAvatarState({ error: t.chat.error, waitingForApproval: t.chat.pending, busy: t.chat.busy }),
       on: t.meta.id === activeId,
       canClose: true,
       pick: () => actions.pick(t.meta.id),

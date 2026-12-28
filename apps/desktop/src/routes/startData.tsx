@@ -103,8 +103,8 @@ export function NativeStartView() {
   } : morningFixtureActs), [nights, store, queue, tr, sessions, hiddenSessions, states]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const quiet = !parts.waiting.length && !work.length;
-  const history = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), enabled: quiet });
-  const recent = useMemo(() => [...(history.data ?? [])].filter(s => !s.lead).sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, RECENT), [history.data]);
+  const history = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistoryListing(false), enabled: quiet });
+  const recent = useMemo(() => [...(history.data?.sessions ?? [])].filter(s => !s.lead).sort((a, b) => b.modifiedMs - a.modifiedMs).slice(0, RECENT), [history.data]);
 
   const queries = [bots, tasks, usage, ...runs];
   const snapshot = buildStartSnapshot({

@@ -72,7 +72,7 @@ beforeEach(async () => {
   setPrefs({ lang: "pl" });
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   vi.spyOn(api, "chatDir").mockResolvedValue(LOOSE);
-  vi.spyOn(api, "sessionHistory").mockImplementation(async (count) => rows.map((s, i) => ({ ...s, messages: count ? i + 1 : null })));
+  vi.spyOn(api, "sessionHistoryListing").mockImplementation(async (count) => ({ sessions: rows.map((s, i) => ({ ...s, messages: count ? i + 1 : null })), botSessions: [] }));
   Element.prototype.scrollIntoView = vi.fn();
   fake.desk = { layout: {}, projects: [project("/p/crm"), project("/p/crm-wt", "/p/crm"), project("/p/shop")], paletteOpen: false };
   fake.threads = [];
@@ -182,7 +182,7 @@ describe("the history of sessions", () => {
   });
 
   it("says that a conversation without its folder is there to read (M-38)", async () => {
-    vi.mocked(api.sessionHistory).mockResolvedValue([session("a", "/p/crm"), session("j", "/p/crm-worktrees/mcp/zadanie-j", { gone: true })]);
+    vi.mocked(api.sessionHistoryListing).mockResolvedValue({ sessions: [session("a", "/p/crm"), session("j", "/p/crm-worktrees/mcp/zadanie-j", { gone: true })], botSessions: [] });
     await open("/p/crm");
     expect(titles()).toEqual(["Sesja a", "Sesja j"]);
     expect(options()[1].textContent).toContain("bez folderu");
@@ -228,7 +228,7 @@ describe("the history of sessions", () => {
       session("kid", "/p/crm", { lead: "boss" }), session("a", "/p/crm"),
       session("boss", "/p/crm", { manager: true, children: 2 }), session("far", "/p/shop", { lead: "boss" }), session("lost", "/p/shop", { lead: "gone" }),
     ];
-    beforeEach(() => { vi.mocked(api.sessionHistory).mockResolvedValue(team); });
+    beforeEach(() => { vi.mocked(api.sessionHistoryListing).mockResolvedValue({ sessions: team, botSessions: [] }); });
 
     it("has the crown, the word and the number of its sessions, with them under it or named after it", async () => {
       await open();
@@ -291,7 +291,7 @@ describe("the history of sessions", () => {
   });
 
   it("says when the history cannot be read", async () => {
-    vi.mocked(api.sessionHistory).mockRejectedValue("brak dostępu");
+    vi.mocked(api.sessionHistoryListing).mockRejectedValue("brak dostępu");
     await open("/p/crm");
     expect(panel()!.querySelector(".sh-none")!.textContent).toBe("Nie udało się wczytać historii: brak dostępu");
   });

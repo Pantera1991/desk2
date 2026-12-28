@@ -9,6 +9,7 @@ pub struct Meter {
     /// Tool calls Mistral Vibe reported, and which tools they were: what a run cut short had done.
     pub steps: u32,
     pub used: Vec<String>,
+    pub session: Option<String>,
     messages: std::collections::BTreeMap<String, u64>,
     chars: u64,
     /// Calls the safety brake refused. The bot has its permissions, and each of these waits on Start by itself.
@@ -50,6 +51,15 @@ impl Meter {
             return;
         }
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if self.session.is_none() {
+            let id = match kind {
+                "system" if v["subtype"] == "init" => v["session_id"].as_str(),
+                "result" => v["session_id"].as_str(),
+                "thread.started" => v["thread_id"].as_str(),
+                _ => None,
+            };
+            self.session = id.filter(|id| crate::conversations::is_session_id(id)).map(str::to_owned);
+        }
         if matches!(kind, "error" | "turn.failed") || v.get("is_error").and_then(Value::as_bool) == Some(true) {
             self.error = Some(v.get("error").and_then(Value::as_str)
                 .or_else(|| v.pointer("/error/message").and_then(Value::as_str))
@@ -107,6 +117,19 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn knows_the_session_of_each_history_provider_before_it_answers() {
+        let id = "0f096eef-0a11-4750-93d4-7f09562dc824";
+        for (kind, key) in [("system", "session_id"), ("thread.started", "thread_id")] {
+            let mut meter = Meter::default();
+            meter.line(&format!(r#"{{"type":"{kind}","subtype":"init","{key}":"invalid"}}"#));
+            assert!(meter.session.is_none());
+            meter.line(&format!(r#"{{"type":"{kind}","subtype":"init","{key}":"{id}"}}"#));
+            assert_eq!(meter.session.as_deref(), Some(id));
+            assert!(meter.text.is_empty());
+        }
+    }
+
     #[test]
     fn usage_stops_at_reported_limit_and_text_is_not_an_error() {
         let mut m = Meter::default();

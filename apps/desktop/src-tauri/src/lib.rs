@@ -1392,34 +1392,40 @@ fn recent_conversations(path: String, saved: Vec<String>) -> Vec<conversations::
 
 /// `/resume`: every conversation with Claude Code or Codex on this computer. `count` adds
 /// the numbers of messages, which takes a few seconds the first time.
-#[tauri::command(async)]
-fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::Session> {
-    let support = env::support_dir();
-    let loose = support.join("rozmowa");
-    let loose = loose.canonicalize().unwrap_or(loose);
-    let mut found = conversations::history::list(
-        &accounts::list(&support, &env::home()), &conversations::history::own(&support), &loose, count,
-    );
-    // A temporary chat leaves no trace.
-    let temporary = temp_chat::list(&support);
-    found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
-    conversations::history::add_leads(&mut found, &conversations::history::keep_leads(&support, &app.hooks.state_dir));
-    conversations::history::mark_gone(&mut found, &app.hooks.state_dir);
-    for info in app.terminals() {
-        if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
-            && let Some(session) = found.iter_mut().find(|s| s.id == id)
-        {
-            session.tile = Some(info.slug);
+#[tauri::command]
+async fn session_history(handle: AppHandle, count: bool) -> Result<conversations::history::Listing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.state::<App>();
+        let support = env::support_dir();
+        let loose = support.join("rozmowa");
+        let loose = loose.canonicalize().unwrap_or(loose);
+        let mut listing = conversations::history::list(
+            &accounts::list(&support, &env::home()), &conversations::history::own(&support), &loose, count,
+        );
+        let found = &mut listing.sessions;
+        // A temporary chat leaves no trace.
+        let temporary = temp_chat::list(&support);
+        found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
+        conversations::history::add_leads(found, &conversations::history::keep_leads(&support, &app.hooks.state_dir));
+        conversations::history::mark_gone(found, &app.hooks.state_dir);
+        for info in app.terminals() {
+            if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
+                && let Some(session) = found.iter_mut().find(|s| s.id == id)
+            {
+                session.tile = Some(info.slug);
+            }
         }
-    }
-    found
+        listing
+    }).await.map_err(|e| e.to_string())
 }
 
 /// The end of one conversation from the history, to show it before its agent runs again.
-#[tauri::command(async)]
-fn session_transcript(lock: State<lock::Lock>, agent: String, account: String, id: String) -> Result<Vec<mirror::Past>, String> {
+#[tauri::command]
+async fn session_transcript(lock: State<'_, lock::Lock>, agent: String, account: String, id: String) -> Result<Vec<mirror::Past>, String> {
     unlocked(&lock)?;
-    conversations::history::read(&accounts::list(&env::support_dir(), &env::home()), &agent, &account, &id)
+    tauri::async_runtime::spawn_blocking(move || {
+        conversations::history::read(&accounts::list(&env::support_dir(), &env::home()), &agent, &account, &id)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
