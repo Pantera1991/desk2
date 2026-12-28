@@ -5,6 +5,7 @@
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
 import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
 import { parseQuick, webAddress, type QuickIntent } from "./quickCommands";
+import { spokenKind } from "./liveWords";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
   actionNote,
@@ -44,6 +45,8 @@ export interface LiveConsent {
   target: LiveTarget | null;
   /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
   risk?: LiveRisk | null;
+  /** When it was put in front of the person (`LiveDeps.now`): only an answer begun after that counts. */
+  at?: number;
 }
 
 /** Why a step is asked about whatever the person has chosen (`judge::Kind` in the core). */
@@ -160,6 +163,15 @@ export interface LiveOutcome {
   denied: boolean;
   /** Finished, and seen on the screen to be so; false when the agent only ran out of ideas or nobody knows. */
   done: boolean;
+  /** The person said "stop". */
+  stopped?: boolean;
+}
+
+/** What the person has said and Desk has not taken up yet: a task of its own, or words for the task that runs. */
+export interface LiveWaiting {
+  id: number;
+  text: string;
+  kind: "task" | "fix";
 }
 
 export interface LiveState {
@@ -178,6 +190,8 @@ export interface LiveState {
   /** Set while the session waits after a task, until the next one. */
   outcome: LiveOutcome | null;
   lines: LiveLine[];
+  /** Heard and not yet taken up, in the order it was said. */
+  waiting: LiveWaiting[];
   /** Who is responsible for the current step. */
   source: string | null;
   steps: number;
@@ -203,6 +217,7 @@ export const IDLE_STATE: LiveState = {
   doing: null,
   outcome: null,
   lines: [],
+  waiting: [],
   source: null,
   steps: 0,
   actions: 0,
@@ -242,6 +257,8 @@ const CALM_MS = 4500;
 
 const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
 const NEW_WORDS = "Użytkownik powiedział coś nowego. Reszta poprzedniego planu nie została wykonana.";
+const STOPPED = "Użytkownik powiedział „stop”: poprzednie zadanie przerwano, reszta planu nie została wykonana.";
+const MOVED_ON = "Użytkownik podał nowe polecenie przed odpowiedzią na pytanie o zgodę. Poprzedni krok nie został wykonany.";
 const CHANGED = "Nic nie wykonano, bo okno lub element zmienił się od pytania o zgodę.";
 const OTHER_WINDOW = "Desk nie wykonał kroku, bo zmieniło się okno docelowe.";
 const UNREADABLE = "Desk nie może teraz odczytać tego okna. Reszta planu nie została wykonana.";
@@ -386,6 +403,11 @@ export class LiveSession {
   private runId = 0;
   private startedAt = 0;
   private pending: string | null = null;
+  /** Tasks said while another one ran, in the order they were said. */
+  private queue: { id: number; text: string }[] = [];
+  private heardCount = 0;
+  /** The person said "stop": the task that runs is over, whatever the loop was doing. */
+  private dropTask = false;
   private wake: (() => void) | null = null;
   private resumeWake: (() => void) | null = null;
   private consentWake: ((v: "allow" | "always" | "deny" | "cancel") => void) | null = null;
@@ -393,7 +415,7 @@ export class LiveSession {
   private trusted = false;
   private epoch = 0;
   /** What has cut the work short last. */
-  private cutBy: "hands" | "words" = "hands";
+  private cutBy: "hands" | "words" | "stop" | "queue" = "hands";
   private expected: { x: number; y: number } | null = null;
   private lastActionAt = 0;
   /** Desk itself moves the pointer or types, or the person has just agreed to it with the mouse in their hand. */
@@ -430,7 +452,7 @@ export class LiveSession {
     this.lastActionAt = this.deps.now();
   }
   /** Nothing that was begun before may happen from now on. */
-  private cut(by: "hands" | "words" = "hands") {
+  private cut(by: "hands" | "words" | "stop" | "queue" = "hands") {
     this.epoch++;
     this.cutBy = by;
     this.consentWake?.("cancel");
@@ -486,6 +508,8 @@ export class LiveSession {
     const id = ++this.runId;
     this.startedAt = this.deps.now();
     this.pending = null;
+    this.queue = [];
+    this.dropTask = false;
     this.trusted = false;
     this.epoch = 0;
     this.expected = null;
@@ -499,19 +523,93 @@ export class LiveSession {
     void this.loop(id);
   }
 
-  /** What the person said (voice final or typed). New words in the middle of the work end the plan made before them. */
+  /**
+   * What the person said (voice final or typed). Nothing of it is lost, and no model is asked what it is for: "stop" ends
+   * the task at once and "czekaj" pauses it; words that change the task that runs ("nie, w Brave") end the plan made
+   * before them and go to it; anything else is a task of its own and waits its turn.
+   */
   say(text: string) {
     const t = text.trim();
     if (!t || !this.active) return;
-    this.pending = this.pending ? `${this.pending} ${t}` : t;
-    if (this.state.status === "listening") this.set({ status: "looking", outcome: null, source: null });
-    else if (this.state.phase === "running") this.cut("words");
+    const kind = spokenKind(t);
+    const { phase, status } = this.state;
+    const idle = phase === "running" && status === "listening";
+    if (kind === "stop") return this.stopTask();
+    if (kind === "wait") {
+      if (!idle) this.pause();
+      return;
+    }
+    if (kind === "resume" && phase === "paused") return this.resume();
+    if (!idle && this.deps.rules) {
+      const quick = parseQuick(t);
+      // Volume does not touch windows, focus or pointer, so it can run right away without disturbing the active task.
+      if (quick?.kind === "do" && quick.intent.kind === "volume") {
+        void this.runSideCommand(this.runId, t, quick.intent);
+        return;
+      }
+    }
+    if (idle) {
+      this.queue.push({ id: ++this.heardCount, text: t });
+      this.set({ status: "looking", outcome: null, source: null });
+    } else if (kind === "fix") {
+      this.pending = this.pending ? `${this.pending} ${t}` : t;
+      if (phase === "running") this.cut("words");
+    } else {
+      this.queue.push({ id: ++this.heardCount, text: t });
+      // A new command said while a consent card is on screen dismisses the card without counting as a refusal.
+      if (this.state.consent && phase === "running") this.cut("queue");
+    }
+    this.showWaiting();
     this.wake?.();
+  }
+
+  /** Runs a non-conflicting local command (e.g. volume) alongside an active task, without asking the model. */
+  private async runSideCommand(id: number, text: string, intent: QuickIntent): Promise<void> {
+    const rules = this.deps.rules;
+    if (!rules) return;
+    const found = await rules.plan(intent).catch(() => null);
+    if (!this.alive(id) || !found || "refused" in found || found.risk || found.asks) return;
+    const report = await rules.run(found.id).catch(() => null);
+    if (!this.alive(id) || !report || report.state === "ask" || report.state === "gone") return;
+    this.line("Ty", text, "ln-u");
+    if (report.text) this.line("Desk", report.text, "ln-a");
+    this.log.push(`Desk sam wykonał „${text}”: ${report.text}`);
+  }
+
+  /** Takes back what waits: one of it, or all. */
+  forget(id?: number) {
+    if (id === undefined || id === 0) this.pending = null;
+    this.queue = id === undefined ? [] : this.queue.filter((q) => q.id !== id);
+    this.showWaiting();
+  }
+
+  private showWaiting() {
+    const fix: LiveWaiting[] = this.pending ? [{ id: 0, text: this.pending, kind: "fix" }] : [];
+    this.set({ waiting: [...fix, ...this.queue.map((q) => ({ ...q, kind: "task" as const }))] });
+  }
+
+  /** "stop" said: the task that runs ends at once, with what waits after it. The session goes on listening. */
+  private stopTask() {
+    this.queue = [];
+    this.pending = null;
+    this.showWaiting();
+    const { phase, status } = this.state;
+    if (phase === "idle" || (phase === "running" && status === "listening")) return;
+    this.dropTask = true;
+    this.cut("stop");
+    this.deps.interrupt();
+    if (phase === "paused") {
+      this.handsOff();
+      this.goOn();
+    }
   }
 
   stop(reason: StopReason = "user") {
     if (!this.active) return;
     this.runId++;
+    this.pending = null;
+    this.queue = [];
+    this.dropTask = false;
     this.trusted = false;
     this.stopPoll?.();
     this.stopPoll = null;
@@ -686,15 +784,17 @@ export class LiveSession {
     return new Promise((resolve) => {
       const check = () => {
         if (!this.alive(id)) return resolve(null);
-        if (this.pending) {
-          const t = this.pending;
+        const next = this.pending ?? this.queue.shift()?.text ?? null;
+        if (next) {
           this.pending = null;
           this.wake = null;
-          return resolve(t);
+          this.showWaiting();
+          if (this.state.status === "listening") this.set({ status: "looking", outcome: null, source: null });
+          return resolve(next);
         }
       };
       this.wake = check;
-      if (!this.pending) {
+      if (!this.pending && !this.queue.length) {
         this.set({ status: "listening" });
         void this.watch("listening");
       }
@@ -750,7 +850,7 @@ export class LiveSession {
     if (!found) return "agent";
     const finish = (say: string, done = true) => {
       this.line("Desk", say, "ln-a");
-      this.set({ doing: null, ...(!this.pending && { outcome: this.outcome(task, done, say) }) });
+      this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, done, say) }) });
       return "done" as const;
     };
     if ("refused" in found) return finish(found.refused);
@@ -783,7 +883,7 @@ export class LiveSession {
         if (!this.alive(id)) return "done";
         if (verdict === "deny") {
           task.denied = true;
-          if (!this.pending) this.set({ outcome: this.outcome(task, true) });
+          if (!this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, true) });
           return "done";
         }
         if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
@@ -841,6 +941,7 @@ export class LiveSession {
         display: `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
+        at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
       cursor: action.type === "click" ? percent(action, shot) : null,
@@ -869,10 +970,28 @@ export class LiveSession {
     /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
     const goOn = async (): Promise<boolean> => {
       if (!(await this.untilRunning(id))) return false;
+      if (this.dropTask) {
+        // "stop": the task is over. The agent hears of it with the next task.
+        this.dropTask = false;
+        continuing = false;
+        unsent = null;
+        if (notes.at(-1) !== STOPPED) notes.push(STOPPED);
+        this.line("Desk", "Zatrzymane.", "ln-a");
+        this.set({ doing: null, consent: null, cursor: null, labels: [], outcome: { ...this.outcome(task, false, "Zatrzymane."), stopped: true } });
+        return true;
+      }
+      if (this.cutBy === "queue") {
+        // A new command arrived during a consent question: dismiss the question (not a denial) and start the next queued task.
+        continuing = false;
+        unsent = null;
+        if (notes.at(-1) !== MOVED_ON) notes.push(MOVED_ON);
+        this.set({ doing: null, consent: null, cursor: null, labels: [] });
+        return true;
+      }
       const why = this.cutBy === "words" ? NEW_WORDS : TAKEN;
       if (notes.at(-1) !== why) notes.push(why);
-      // New words make a new task, unless the agent has not heard the beginning of it yet.
-      continuing = !(this.pending && unsent === null);
+      // Words for the task that runs go to it; the agent hears them with the rest of the task when it has not yet.
+      continuing = true;
       return true;
     };
     try {
@@ -894,11 +1013,12 @@ export class LiveSession {
           this.line("Ty", this.pending, "ln-u");
           unsent = unsent ? `${unsent} ${this.pending}` : this.pending;
           this.pending = null;
+          this.showWaiting();
         }
         if (!(await this.untilRunning(id))) return;
         const epoch = this.epoch;
-        if (!this.current(id, epoch)) {
-          continuing = true;
+        if (this.dropTask || !this.current(id, epoch)) {
+          if (!(await goOn())) return;
           continue;
         }
 
@@ -999,8 +1119,8 @@ export class LiveSession {
         // Handed to the person: the task waits for them, not for another turn of the agent.
         const handed = run.stopped === "handed";
         continuing = !done && !refusedByPerson && !handed && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
-        // Something new said in the meantime replaces the task: it goes on without an ending.
-        if (!continuing && !this.pending) this.set({ outcome: this.outcome(task, done || refusedByPerson) });
+        // Something new said in the meantime replaces or follows the task: it goes on without an ending.
+        if (!continuing && !this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, done || refusedByPerson) });
         if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {

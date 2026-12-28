@@ -107,6 +107,22 @@ describe("the microphone of the Live screen", () => {
     expect(t.heard).toHaveLength(2);
   });
 
+  it("keeps an intentional repeat within REPEAT_MS when new speech began after the previous one", () => {
+    const t = setup();
+    t.open();
+    t.state(true, 7);
+    t.final("przewiń w dół", 7);
+    // Repeated intentionally with partial before final, 400 ms later.
+    vi.advanceTimersByTime(400);
+    t.partial("przewiń", 7);
+    vi.advanceTimersByTime(100);
+    t.final("przewiń w dół", 7);
+    // Repeated intentionally without partial, but duration shows speech began after the previous final.
+    vi.advanceTimersByTime(600);
+    t.mic.handleFinal({ text: "przewiń w dół", language: null, durationMs: 400, owner: "live", captureId: 7 });
+    expect(t.heard).toEqual(["przewiń w dół", "przewiń w dół", "przewiń w dół"]);
+  });
+
   it("ends the sentence after a pause when the dictation does not do it, then listens again", () => {
     const t = setup({ endsOnStop: true });
     t.open();

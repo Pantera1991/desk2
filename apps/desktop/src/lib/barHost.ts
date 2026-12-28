@@ -7,6 +7,7 @@ import type { EveningWords } from "./eveningWords";
 import type { LiveMic } from "./liveMic";
 import { QuickBar, type QuickDeps } from "./quickBar";
 import { plain, spokenAnswer } from "./spokenAnswer";
+import { spokenKind } from "./liveWords";
 import { IDLE_STATE, type LiveOutcome, type LiveSession, type LiveState } from "./liveSession";
 
 /** How long a task that is simply over stays on the screen. */
@@ -105,6 +106,10 @@ export class BarHost {
   private brought = false;
   /** Right ⌘ is down and what is said answers the question of the session. */
   private answering = false;
+  /** The microphone shows words of a sentence on its way. */
+  private hearing = false;
+  /** The current session has already shown a consent question before this one. */
+  private hadConsent = false;
 
   constructor(private deps: BarHostDeps) {
     if (deps.quick) {
@@ -251,6 +256,9 @@ export class BarHost {
           this.deps.talk?.close();
         } else this.deps.stop();
         break;
+      case "forget":
+        session.forget();
+        break;
       case "resume":
         session.resume();
         break;
@@ -358,6 +366,7 @@ export class BarHost {
     this.spoken = spoken;
     this.again = () => this.say(text, spoken);
     const { session, mic, settings } = this.deps;
+    if (!spoken && !this.foreign) mic.close();
     if (!settings().enabled) return mic.close();
     if (!session.active) {
       this.own = true;
@@ -368,7 +377,7 @@ export class BarHost {
   }
 
   /** `byItself`: nobody has pressed the microphone, so one that does not even start is not worth a card. */
-  private listen(byItself: boolean) {
+  private listen(byItself: boolean, fresh = false) {
     if (this.talking) return;
     const { session, talk } = this.deps;
     // A task that the bar has begun by itself goes on with the microphone it began with.
@@ -385,11 +394,11 @@ export class BarHost {
         this.refresh();
       });
     }
-    this.dictate(byItself);
+    this.dictate(byItself, false, undefined, fresh);
   }
 
   /** `local`: heard on this Mac, whatever dictation is chosen. `talkError`: why the live conversation fell back here. */
-  private dictate(byItself: boolean, local = false, talkError?: string) {
+  private dictate(byItself: boolean, local = false, talkError?: string, fresh = false) {
     if (this.silenced) {
       if (byItself) return;
       this.deps.mute(false);
@@ -401,22 +410,48 @@ export class BarHost {
       this.error = message || talkError || this.deps.tr("Mikrofon nie działa.");
       this.again = () => this.listen(false);
       this.refresh();
-    }, local);
+    }, local, fresh);
   }
 
-  private hear = (text: string) => {
+  /**
+   * A sentence of the microphone. `from`: when the person began to say it, or null when unknown. Nothing said is dropped
+   * while Desk works or asks, except a yes/no begun before the question was shown (or with unknown start): that answers nothing.
+   */
+  private hear = (text: string, from: number | null = Date.now()) => {
     const { session } = this.deps;
     const words = plain(text);
-    const { consent } = session.getState();
     if (!words) return;
-    if (STOP.includes(words)) return consent ? this.deps.stop() : this.shut();
-    if (!consent) return this.say(text, true);
-    // The person answers only what they see.
-    if (this.view?.mode !== "consent") return;
-    const answer = spokenAnswer(text, this.view.text, this.view.yes, this.view.no);
-    if (answer === "yes" || answer === "always") this.allow(answer === "always", consent.frame);
-    else if (answer) session.deny(consent.frame);
-    if (answer === "instead") session.say(text);
+    if (this.speaking) {
+      this.turn++;
+      this.speaking = false;
+      this.deps.hush();
+    }
+    const live = session.getState();
+    const { consent } = live;
+    if (consent && this.view?.mode === "consent") {
+      // The person answers only what they see, and only when speech started after the question appeared.
+      const answer = spokenAnswer(text, this.view.text, this.view.yes, this.view.no);
+      const late = consent.at !== undefined && (from === null || from < consent.at);
+      if (answer) {
+        if (late) return;
+        if (answer === "yes" || answer === "always") this.allow(answer === "always", consent.frame);
+        else session.deny(consent.frame);
+        if (answer === "instead") session.say(text);
+        return;
+      }
+    }
+    const kind = spokenKind(text);
+    const working = busy(live) || !!consent;
+    if (kind === "stop" || STOP.includes(words)) return working ? this.deps.stop() : this.shut();
+    if (kind === "wait") {
+      if (working) session.pause();
+      return;
+    }
+    if (kind === "resume" && live.phase === "paused") return session.resume();
+    if (!working || !session.active) return this.say(text, true);
+    // While Desk works or asks: words for its task go to it, anything else waits its turn (and dismisses any consent without refusal).
+    this.spoken = true;
+    session.say(text);
   };
 
   /** `always`: Desk does not ask any more, until the person switches it back. */
@@ -431,7 +466,15 @@ export class BarHost {
   }
 
   private micChanged = () => {
-    this.micWorked ||= this.deps.mic.getState().on;
+    const { on, heard } = this.deps.mic.getState();
+    this.micWorked ||= on;
+    // The person has begun to speak: Desk stops talking at once, and drops anything queued to speak.
+    if (heard && !this.hearing && this.speaking) {
+      this.turn++;
+      this.speaking = false;
+      this.deps.hush();
+    }
+    this.hearing = !!heard;
     this.refresh();
   };
 
@@ -449,10 +492,16 @@ export class BarHost {
       this.again = null;
       this.deps.talk?.close();
     } else if (now.consent && !before.consent) {
-      if (this.own && this.handsFree) this.listen(true);
+      const again = this.hadConsent;
+      this.hadConsent = true;
+      if (this.own && this.handsFree) {
+        if (!this.deps.mic.getState().on) this.listen(true);
+        else if (again && !this.deps.mic.getState().heard) this.listen(true, true);
+      }
     } else if (now.outcome && now.outcome !== before.outcome) void this.finished(now.outcome.say);
-    // Closed while Desk works, so that a late "tak" cannot answer the next question.
-    else if (busy(now) && !this.foreign) this.deps.mic.close();
+    // With the microphone on demand it is closed while Desk works, so that a late "tak" cannot answer the next
+    // question. Hands-free it stays open for the whole session: a yes counts only when begun after its question.
+    else if (busy(now) && !this.foreign && !this.handsFree) this.deps.mic.close();
     this.refresh();
   };
 
@@ -472,6 +521,7 @@ export class BarHost {
   }
 
   private ended({ stopReason, error, blocked }: LiveState) {
+    this.hadConsent = false;
     if (stopReason === "locked") return this.shut();
     if (this.own) this.deps.mic.close();
     this.own = false;
@@ -511,6 +561,7 @@ export class BarHost {
     this.open = false;
     this.brought = false;
     this.answering = false;
+    this.hadConsent = false;
     this.quickBar?.close();
     this.fresh();
     this.app = "";
@@ -542,8 +593,10 @@ export class BarHost {
     else if (quick) return;
     else if (this.view?.mode === "permissions") this.timer = setTimeout(() => void this.check(), CHECK_MS);
     else if (this.view?.mode === "done") this.timer = setTimeout(() => this.shut(), on ? DONE_LISTENING_MS : DONE_MS);
-    // Not closed at once: a dictation that shows no words on the way may be in the middle of a long sentence.
-    else if (on && !this.foreign) this.timer = setTimeout(() => mic.commit(), this.view?.mode === "consent" ? UNANSWERED_MIC_MS : UNUSED_MIC_MS);
+    // Not closed at once: a dictation that shows no words on the way may be in the middle of a long sentence. Hands-free
+    // it stays on while Desk works: whatever the person says then waits for its turn.
+    else if (on && !this.foreign && !(this.handsFree && busy(this.live)))
+      this.timer = setTimeout(() => mic.commit(), this.view?.mode === "consent" ? UNANSWERED_MIC_MS : UNUSED_MIC_MS);
   }
 
   private shownQuick() {
