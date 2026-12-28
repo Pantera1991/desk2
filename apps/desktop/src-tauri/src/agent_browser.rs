@@ -415,32 +415,33 @@ fn find_embed_browser(pref: &str) -> Option<Browser> {
     }
 }
 
-/// Use only with a fresh engine-specific profile. Imported profiles and
-/// existing bot pins depend on the original engine's profile format.
-fn isolated_engine(browser: Option<Browser>, headless: bool) -> Option<Browser> {
+fn find_background_engine(pref: &str) -> Option<Browser> {
     #[cfg(target_os = "macos")]
-    if headless && browser.as_ref().is_none_or(|b| b.name == "Chrome") {
-        return browser::chrome_for_testing().or(browser);
-    }
+    return browser::find_macos_background_engine(pref);
     #[cfg(not(target_os = "macos"))]
-    let _ = headless;
-    browser
+    find_embed_browser(pref).or_else(browser::find_any_chromium)
+}
+
+fn select_bot_engine<T>(
+    pinned: Option<&str>,
+    exact: impl FnOnce(&str) -> Option<T>,
+    fresh: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    match pinned {
+        // The directory is tied to this engine, including its sign-ins.
+        Some(id) => exact(id),
+        None => fresh(),
+    }
 }
 
 fn find_bot_browser(pinned: Option<&str>, pref: &str, headless: bool) -> Option<Browser> {
-    #[cfg(target_os = "macos")]
-    if pinned == Some("chrome-for-testing") {
-        return browser::chrome_for_testing();
-    }
-    if let Some(b) = pinned.and_then(browser::find_exact) {
-        return Some(b);
-    }
-    let browser = if !pref.is_empty() && pref != "auto" && pref != "system" {
-        browser::find(pref).or_else(browser::find_any_chromium)
-    } else {
-        browser::find_any_chromium()
-    };
-    isolated_engine(browser, headless)
+    select_bot_engine(pinned, browser::find_exact, || {
+        if headless {
+            find_background_engine(pref)
+        } else {
+            find_embed_browser(pref).or_else(browser::find_any_chromium)
+        }
+    })
 }
 
 /// Resolve the browser, user-data dir, profile directory name and Desk profile id.
@@ -1648,8 +1649,7 @@ impl Session {
         pref: &str,
     ) -> Vec<cdp::EmbedSessionSummary> {
         let mut sessions = Vec::with_capacity(1 + settings.profiles.len() + settings.bot_sessions.len());
-        let fallback_browser = find_embed_browser(pref)
-            .or_else(browser::find_any_chromium)
+        let fallback_browser = find_background_engine(pref)
             .map(|b| name(&b).to_string())
             .unwrap_or_else(|| "Chromium".to_string());
 
@@ -1766,8 +1766,7 @@ impl Session {
             EmbedTarget::Desk => {
                 let bname = running_entry
                     .map(|r| name(&r.browser).to_string())
-                    .or_else(|| find_embed_browser(pref).map(|b| name(&b).to_string()))
-                    .or_else(|| browser::find_any_chromium().map(|b| name(&b).to_string()));
+                    .or_else(|| find_background_engine(pref).map(|b| name(&b).to_string()));
                 (bname, tr!("Desk (główna)", "Desk (main)").to_string())
             }
             EmbedTarget::Imported(id) => {
@@ -1884,21 +1883,14 @@ impl Session {
         let (browser, profile, folder, target_id, port, ext_source_profile) = with_settings_lock(support, |settings| {
             match &target {
                 EmbedTarget::Desk => {
-                    // Keep the same engine and profile when showing the embedded
-                    // browser in a separate window.
-                    let browser = isolated_engine(
-                        find_embed_browser(pref).or_else(browser::find_any_chromium),
-                        true,
-                    ).ok_or_else(|| {
-                            tr!(
-                                "Nie znaleziono przeglądarki Chromium. Zainstaluj Chrome, Brave, Edge, Arc lub BrowserOS.",
-                                "No Chromium browser found. Install Chrome, Brave, Edge, Arc or BrowserOS."
-                            )
-                            .to_string()
-                        })?;
-                    if !visible_window {
-                        process::check_headless(&browser)?;
-                    }
+                    // A separate window uses the same engine-specific profile policy.
+                    let browser = find_background_engine(pref).ok_or_else(|| {
+                        tr!(
+                            "Nie znaleziono przeglądarki Chromium. Zainstaluj Chrome, Brave, Edge, Arc lub BrowserOS.",
+                            "No Chromium browser found. Install Chrome, Brave, Edge, Arc or BrowserOS."
+                        )
+                        .to_string()
+                    })?;
                     let ext_src = default_ext_source(settings, browser::id_of(&browser));
                     let dir = prepare_profile(support, &browser)?;
                     let (port, dirty) = settings.ensure_port()?;
@@ -1919,9 +1911,6 @@ impl Session {
                         )
                         .to_string()
                     })?;
-                    if !visible_window {
-                        process::check_headless(&browser)?;
-                    }
                     let chosen_id = browser::id_of(&browser).to_string();
                     let ext_src = default_ext_source(settings, &chosen_id);
                     if let Some(entry) = settings.bot_sessions.iter_mut().find(|b| b.id == *id)
@@ -2935,6 +2924,15 @@ mod tests {
             locked: false,
             access_blocked: false,
         }
+    }
+
+    #[test]
+    fn p1_bot_pinned_to_chrome_keeps_its_engine_and_sign_ins() {
+        let exact = |id: &str| (id == "chrome").then_some("Chrome");
+        let fresh = || Some("Chrome for Testing");
+        assert_eq!(select_bot_engine(Some("chrome"), exact, fresh), Some("Chrome"));
+        assert_eq!(select_bot_engine(None, exact, fresh), Some("Chrome for Testing"));
+        assert_eq!(select_bot_engine(Some("chrome"), |_| None, fresh), None);
     }
 
     #[test]

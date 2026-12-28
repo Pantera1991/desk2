@@ -173,13 +173,37 @@ mod tests {
 
     #[test]
     fn only_last_mcp_user_can_close_an_mcp_owned_process() {
+        use std::io::BufReader;
+
         let dir = tempfile::tempdir().unwrap();
+        let listener = reserve(0).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ws = format!("ws://127.0.0.1:{port}/devtools/browser/abc");
+        let body = serde_json::json!({ "webSocketDebuggerUrl": ws }).to_string();
+        let (requests, observed) = mpsc::channel();
+        // A fake DevTools endpoint observes the close connection without
+        // accepting a WebSocket or starting any browser.
+        let server = std::thread::spawn(move || {
+            for path in ["/json/version", "/devtools/browser/abc"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut lines = BufReader::new(&socket).lines();
+                let line = lines.next().unwrap().unwrap();
+                requests.send(line).unwrap();
+                while !lines.next().unwrap().unwrap().is_empty() {}
+                if path == "/json/version" {
+                    write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                } else {
+                    write!(socket, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+                }
+            }
+        });
         let entry = TrackedBrowser {
             profile_id: None,
             user_data_dir: dir.path().into(),
-            port: 0,
+            port,
             pid: 0,
-            ws: "ws://localhost/abc".into(),
+            ws,
         };
         let join = |created| Lease::join(dir.path(), entry.clone(), created).unwrap();
         assert!(join(false).is_none());
@@ -190,7 +214,13 @@ mod tests {
         Lease::expire(&mut first, IDLE);
         assert!(first.is_none());
         assert!(second.path.exists());
+        assert!(observed.try_recv().is_err());
         drop(second);
         assert!(join(false).is_none());
+        for path in ["/json/version", "/devtools/browser/abc"] {
+            let request = observed.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(request.starts_with(&format!("GET {path} ")));
+        }
+        server.join().unwrap();
     }
 }

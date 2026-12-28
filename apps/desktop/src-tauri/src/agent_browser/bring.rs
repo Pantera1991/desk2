@@ -197,10 +197,6 @@ fn copy_files(profile: &Path, to: &Path, mut copied: impl FnMut()) -> std::io::R
 
 /// Every cookie of a profile that the built-in browser can keep.
 fn read(support: &Path, browser: Browser, profile: &Path) -> Result<Vec<Cookie<'static>>, String> {
-    super::process::check_headless(&browser).map_err(|_| tr!(
-        "Aby zalogować się w Desku, użyj okna logowania. Logowania ze zwykłego Chrome można nadal otworzyć w widocznym profilu Chrome.",
-        "Use the sign-in window to sign in to Desk. You can still use regular Chrome sign-ins in a visible Chrome profile."
-    ).to_string())?;
     let copy = Copy::new(support)?;
     let name = browser.name;
     let some = copy_files(profile, &copy.0.join("Default"), || {}).map_err(|e| match e.kind() {

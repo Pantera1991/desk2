@@ -7,8 +7,9 @@
 
 use super::bring;
 use super::profiles;
+#[cfg(test)]
 use super::process;
-use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, reserve};
+use super::{Running, cdp, ensure_agent_browser_path, find_background_engine, reserve};
 use crate::browser::{self, Browser};
 use crate::{env, layout, native_browser};
 use serde_json::{Value, json};
@@ -114,13 +115,32 @@ pub(super) fn cookie(raw: &Value) -> Option<Cookie<'static>> {
     Some(cookie.build())
 }
 
-/// The folder of the window. Regular sessions share the owner's folder; bots stay isolated.
-fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, String> {
+fn folder_name(browser: &Browser, session: &str) -> String {
     let key = native_browser::storage_session(session);
     let engine = browser::id_of(browser).replace('-', "_");
-    let name = format!("{engine}-{}", key.replace(':', "_"));
+    format!("{engine}-{}", key.replace(':', "_"))
+}
+
+/// The folder of the window. Regular sessions share the owner's folder; bots stay isolated.
+fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, String> {
+    let name = folder_name(browser, session);
     let dir = ensure_agent_browser_path(support, &["login", &name]).map_err(|e| e.to_string())?;
     std::path::absolute(dir).map_err(|e| e.to_string())
+}
+
+fn login_engine(support: &Path, pref: &str, session: &str) -> Option<Browser> {
+    #[cfg(target_os = "macos")]
+    if matches!(pref, "" | "auto" | "system" | "chrome")
+        && let Some(chrome) = browser::find_exact("chrome")
+        && support.join("agent-browser/login").join(folder_name(&chrome, session))
+            .join("Default/Preferences").is_file()
+    {
+        // Keep the sign-ins of an existing Chrome login window with Chrome.
+        return Some(chrome);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (support, session);
+    find_background_engine(pref)
 }
 
 /// A hidden start of the folder, only to read the cookies for `addresses`.
@@ -239,16 +259,9 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     let _turn = Turn::take()?;
     let support = env::support_dir();
     let pref = layout::load(&layout::desk2_path(&support)).browser;
-    let browser = super::isolated_engine(
-        find_embed_browser(&pref).or_else(browser::find_any_chromium),
-        true,
-    ).ok_or_else(|| {
+    let browser = login_engine(&support, &pref, &session).ok_or_else(|| {
         tr!("Do logowania potrzebna jest przeglądarka Chrome albo Brave.", "Signing in needs Chrome or Brave.").to_string()
     })?;
-    process::check_headless(&browser).map_err(|_| tr!(
-        "Aby otworzyć okno logowania, zainstaluj Chrome for Testing w folderze Aplikacje lub wybierz Brave w Opcjach Deska.",
-        "To open the sign-in window, install Chrome for Testing in Applications or select Brave in Desk Options."
-    ).to_string())?;
     let browser_name = browser.name;
     let profile = folder(&support, &browser, &session)?;
     profiles::check_source_unlocked(&profile, "Default", browser_name).map_err(|_| {

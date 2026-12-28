@@ -38,21 +38,6 @@ pub(super) fn reserve(port: u16) -> Result<TcpListener, String> {
     ))
 }
 
-pub(super) fn check_headless(browser: &Browser) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    if browser.name == "Chrome"
-        || front_check::chrome::is_regular_chrome(&browser::executable(browser))
-    {
-        return Err(tr!(
-            "Otwórz profil Chrome w osobnym oknie Deska. Do pracy Chrome w tle użyj osobnego profilu Chrome for Testing.",
-            "Open the Chrome profile in a separate Desk browser window. To run Chrome in the background, use a separate Chrome for Testing profile."
-        ).into());
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = browser;
-    Ok(())
-}
-
 #[cfg(target_os = "macos")]
 pub(super) mod macos;
 
@@ -82,6 +67,9 @@ fn command_with_mode(
             "--disable-features=MacAppCodeSignClone",
         ]);
     if headless {
+        // On macOS personal Chrome retains its Launch Services identity even
+        // in headless mode. Chrome-only installs and profiles pinned to Chrome
+        // still use it to keep browser tools and existing sign-ins available.
         #[cfg(target_os = "macos")]
         {
             use std::os::unix::process::CommandExt;
@@ -450,9 +438,6 @@ impl Running {
         headless: bool,
         cookie_reader_browser: Option<&'static str>,
     ) -> Result<Self, String> {
-        if headless {
-            check_headless(&browser)?;
-        }
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
@@ -662,7 +647,7 @@ impl Drop for Running {
 #[cfg(test)]
 pub(super) fn test_headless_engine() -> Browser {
     #[cfg(target_os = "macos")]
-    return browser::chrome_for_testing().or_else(|| browser::find_exact("brave")).unwrap();
+    return browser::find_macos_background_engine("auto").unwrap();
     #[cfg(not(target_os = "macos"))]
     return browser::find_any_chromium().unwrap();
 }
@@ -675,20 +660,30 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn p1_regular_chrome_cannot_start_hidden() {
+    fn p1_regular_chrome_can_start_hidden_with_its_own_profile() {
         let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("desk-chrome");
         let chrome = Browser { name: "Chrome", path: root.path().join("Google Chrome.app") };
-        // A different profile is insufficient. Neither the agent nor the sign-in
-        // readers may launch the user's Chrome bundle in the background.
-        let refused = check_headless(&chrome).unwrap_err();
-        assert_eq!(
-            Running::start_headless(chrome.clone(), root.path(), "Default", 0).err(),
-            Some(refused.clone()),
-        );
-        assert_eq!(Running::start_copy(chrome.clone(), root.path(), 0).err(), Some(refused.clone()));
-        assert_eq!(Running::start_to_read(chrome, root.path(), 0).err(), Some(refused));
-        let testing = Browser { name: "Chrome for Testing", path: root.path().join("Google Chrome for Testing.app") };
-        assert!(check_headless(&testing).is_ok());
+        for cmd in [
+            command_with_mode(&chrome, &profile, "Default", Some(0), true, "about:blank", &[]),
+            copy_command(&chrome, &profile, 0),
+            read_command(&chrome, &profile, 0),
+        ] {
+            assert_eq!(cmd.get_program(), browser::executable(&chrome).as_os_str());
+            assert!(cmd.get_args().any(|arg| arg == "--headless=new"));
+            assert!(cmd.get_args().any(|arg| arg == format!("--user-data-dir={}", profile.display()).as_str()));
+            assert!(cmd.get_args().any(|arg| arg == macos::GROUP_FLAG));
+        }
+        // The bundle is intentionally absent. Reaching the OS's missing
+        // executable error proves the launch path accepted ordinary Chrome.
+        let missing = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
+        for result in [
+            Running::start_headless(chrome.clone(), &profile, "Default", 0),
+            Running::start_copy(chrome.clone(), &profile, 0),
+            Running::start_to_read(chrome, &profile, 0),
+        ] {
+            assert!(result.err().is_some_and(|error| error.ends_with(&missing)));
+        }
     }
 
     #[test]

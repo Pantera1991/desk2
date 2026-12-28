@@ -380,25 +380,43 @@ pub(crate) fn chrome_for_testing() -> Option<Browser> {
 /// Exact browser lookup for the same-browser rule. On Linux, `chrome` does not
 /// fall back to `chromium` because their profile encryption keys differ.
 pub fn find_exact(source_id: &str) -> Option<Browser> {
+    #[cfg(target_os = "macos")]
+    if source_id == "chrome-for-testing" {
+        return chrome_for_testing();
+    }
     find_exact_for_source(source_id, None)
 }
 
-/// Find any installed Chromium-based browser suitable for Desk's headless/embedded
-/// engine and isolated per-bot sessions, preferring standard Chromium engines first.
+const CHROMIUM_ORDER: [&str; 10] = [
+    "chrome", "brave", "chromium", "edge", "vivaldi", "arc", "opera", "dia", "comet", "browseros",
+];
+
+/// Find any installed Chromium-based browser, preferring standard engines first.
 pub fn find_any_chromium() -> Option<Browser> {
-    const ORDER: [&str; 10] = [
-        "chrome",
-        "brave",
-        "chromium",
-        "edge",
-        "vivaldi",
-        "arc",
-        "opera",
-        "dia",
-        "comet",
-        "browseros",
-    ];
-    ORDER.iter().find_map(|id| find_exact(id))
+    CHROMIUM_ORDER.iter().find_map(|id| find_exact(id))
+}
+
+/// Select an engine for a fresh Desk profile, never a profile pinned to an engine.
+#[cfg(target_os = "macos")]
+pub(crate) fn find_macos_background_engine(pref: &str) -> Option<Browser> {
+    use front_check::chrome::{is_regular_chrome, running_executables, select_macos_engine};
+
+    let preferred = if matches!(pref, "" | "auto" | "system" | "chrome") {
+        None
+    } else {
+        find(pref).filter(|b| !is_regular_chrome(&executable(b)))
+    };
+    let testing = chrome_for_testing();
+    if preferred.is_some() || testing.is_some() {
+        return select_macos_engine(preferred, testing, [], None);
+    }
+    let running = running_executables();
+    let alternatives = CHROMIUM_ORDER[1..].iter().filter_map(|id| {
+        let browser = find_exact(id)?;
+        let exe = executable(&browser).canonicalize().ok()?;
+        (exe.is_file() && !is_regular_chrome(&exe)).then(|| (browser, running.contains(&exe)))
+    });
+    select_macos_engine(None, None, alternatives, find_exact("chrome"))
 }
 
 /// Select the exact installed browser path matching `source_id` (and for
