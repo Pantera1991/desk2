@@ -38,6 +38,10 @@ import { BotCallConsentNotice, CallVoiceConsentNotice } from "./CallVoiceConsent
 import { RestoredSessions } from "./RestoredSessions";
 import { watchClipNotices } from "@/lib/clipNotice";
 import { NoticesProvider, useNotices } from "@/state/notices";
+import { PeersProvider, usePeers } from "@/peer/peers";
+import { PeerDialogs, PeerScreen, PeerStrip } from "@/peer/PeerParts";
+import { newPeerSession, PeerSessions } from "@/peer/PeerSessions";
+import { fill } from "@/peer/peerWords";
 import { NoticeBox } from "./notices/NoticeBox";
 import { NoticeCards, TopRightStack } from "./notices/NoticeStack";
 import { SendSelection } from "./SendSelection";
@@ -88,7 +92,7 @@ export function AppShell() {
         <VoiceEngineNotice />
         <ChatHistoryErrorNotice />
         <UnsavedFilesCount />
-        <NoticesProvider><ShellInner /></NoticesProvider>
+        <PeersProvider><NoticesProvider><ShellInner /></NoticesProvider></PeersProvider>
         <Tooltips />
       </ToastProvider>
     </div>
@@ -120,6 +124,10 @@ function ShellInner() {
     newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName,
     autostartNotice, clearAutostartNotice, locked, setLocked,
   } = desk;
+
+  // With another computer on the screen the shortcuts and the palette do not start anything on this one.
+  const { on: afar, link: afarLink } = usePeers();
+  const onlyThere = useCallback(() => { if (afar) toast(fill(tr("Na razie tylko na {name}"), { name: afar.name })); }, [afar, toast, tr]);
 
   const [firstRun, setFirstRun] = useState(false);
   const onboarding = useFirstRun(locked, message => toast(message), () => setFirstRun(true));
@@ -389,13 +397,19 @@ function ShellInner() {
   const openNew = useCallback(
     (name = "") => {
       if (locked) return;
+      if (afar) {
+        setPaletteOpen(false);
+        go("sesje");
+        requestAnimationFrame(newPeerSession);
+        return;
+      }
       setPaletteOpen(false);
       setRunOpen(false);
       setDlg(null);
       setNewProjectName(name);
       setNewProjectOpen(true);
     },
-    [locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
+    [afar, go, locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
   );
 
   useEffect(() => watchClipNotices((notice) => toast(
@@ -404,11 +418,12 @@ function ShellInner() {
 
   const openRun = useCallback(() => {
     if (locked) return;
+    if (afar) return onlyThere();
     setPaletteOpen(false);
     setNewProjectOpen(false);
     setDlg(null);
     setRunOpen(true);
-  }, [locked, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [afar, locked, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   const runTarget = useCallback(
     (projectPath: string, target: RunTarget) => {
@@ -429,18 +444,21 @@ function ShellInner() {
   const bar = useBarButton();
   const { activeSlug, home, sessions, openProjectSession, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
+    if (afar) return onlyThere();
     const session = sessions.find((s) => s.slug === activeSlug);
     if (!session) { toast(t("account.selectTile")); return; }
     if (session.agent !== "claude") { toast(t("account.claudeOnly")); return; }
     desk.setAccountSwitchSlug(session.slug);
-  }, [activeSlug, desk.setAccountSwitchSlug, sessions, t, toast]);
+  }, [activeSlug, afar, desk.setAccountSwitchSlug, onlyThere, sessions, t, toast]);
 
   const openTerminal = useCallback(() => {
+    if (afar) return onlyThere();
     const path = sessions.find((session) => session.slug === activeSlug)?.path || home;
     if (!path) return;
     void openProjectSession(path, "shell").then(() => go("sesje")).catch((e) => toast(String(e)));
-  }, [activeSlug, go, home, openProjectSession, sessions, toast]);
+  }, [activeSlug, afar, go, home, onlyThere, openProjectSession, sessions, toast]);
   const openPreview = useCallback(() => {
+    if (afar) return onlyThere();
     setPaletteOpen(false);
     setRunOpen(false);
     setNewProjectOpen(false);
@@ -451,9 +469,9 @@ function ShellInner() {
     }
     setSessionPreviewRequested(true);
     go("sesje");
-  }, [active, go, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
+  }, [active, afar, go, onlyThere, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
   const closing = !!useClosing();
-  const reopenTerminal = useCallback(() => restoreClosed(), []);
+  const reopenTerminal = useCallback(() => { if (afar) onlyThere(); else restoreClosed(); }, [afar, onlyThere]);
 
   // --- shortcuts that need the shell (read from layout.keys; palette/1-9 live in DeskProvider) ---
   const keys = layout?.keys;
@@ -509,7 +527,7 @@ function ShellInner() {
     openTerminal,
     openPreview,
     reopenTerminal,
-    activeSlug: desk.activeSlug,
+    activeSlug: afar ? null : desk.activeSlug,
     sessions: desk.sessions,
     cycleKawa,
     go,
@@ -533,7 +551,7 @@ function ShellInner() {
     openTerminal,
     openPreview,
     reopenTerminal,
-    activeSlug: desk.activeSlug,
+    activeSlug: afar ? null : desk.activeSlug,
     sessions: desk.sessions,
     cycleKawa,
     go,
@@ -685,12 +703,15 @@ function ShellInner() {
           onQuit={() => setDlg({ kind: "quit" })}
         />
         <div className="panel">
+          <PeerStrip locked={locked} />
           <div className="main">
             <DeskLockedContext.Provider value={locked}>
               <GestureProvider>
                 <LiveProvider>
                   <SystemBar />
-                  <WakeProvider><Outlet /></WakeProvider>
+                  <WakeProvider>
+                    <PeerScreen version={desk.version} sessions={() => afar && afarLink && <PeerSessions key={afar.id} computer={afar} link={afarLink} />}><Outlet /></PeerScreen>
+                  </WakeProvider>
                 </LiveProvider>
               </GestureProvider>
             </DeskLockedContext.Provider>
@@ -726,9 +747,9 @@ function ShellInner() {
 
       {paletteOpen && !locked && (
         <PaletteWithBackground
-          projects={desk.projects}
-          hiddenProjects={hiddenProjectEntries(layout)}
-          sessions={desk.sessions}
+          projects={afar ? [] : desk.projects}
+          hiddenProjects={afar ? [] : hiddenProjectEntries(layout)}
+          sessions={afar ? [] : desk.sessions}
           states={desk.states}
           colors={layout?.colors ?? {}}
           projectColors={layout?.projectColors}
@@ -792,6 +813,7 @@ function ShellInner() {
           window.dispatchEvent(new CustomEvent("desk-open-transcription"));
         }}
       />}
+      <PeerDialogs locked={locked} />
       <SendSelection locked={locked} />
       <LinkMenu locked={locked} />
       <SessionHistory locked={locked} />

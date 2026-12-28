@@ -43,11 +43,11 @@ function Made({ picture, shape, tr, cls }: { picture: MadePicture; shape: string
   const env = useChatCardEnv();
   const locked = useDeskLocked();
   const { artifacts } = useArtifacts();
-  const artifact = artifacts.find((a) => a.id === id);
+  const artifact = env.madePicture ? undefined : artifacts.find((a) => a.id === id);
   const name = artifact?.name || picture.name || tr("Obrazek");
   const { data: url, isError } = useQuery({
-    queryKey: ["picture", id, version], enabled: !locked, retry: false, staleTime: Infinity, gcTime: 60_000,
-    queryFn: () => api.pictureView(id, version, WIDTH),
+    queryKey: ["picture", ...(env.madePicture ? [env.threadId] : []), id, version], enabled: !locked, retry: false, staleTime: Infinity, gcTime: 60_000,
+    queryFn: () => (env.madePicture ? env.madePicture(id) : api.pictureView(id, version, WIDTH)),
   });
   const [saved, setSaved] = useState<{ state: "saving" | "done" | "failed"; text: string } | null>(null);
   const save = async () => {

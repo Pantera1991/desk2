@@ -9,7 +9,7 @@ import { Mark } from "./bits";
  * An agent asks for a right: the question, exactly what will happen, the answers in one row. Long requests scroll inside, so the
  * answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
  */
-export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, onAllow, onAlways, onDeny, onReview }: {
+export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, disabled, onAllow, onAlways, onDeny, onReview }: {
   avatar: string;
   /** `askTitle`. */
   title: string;
@@ -27,6 +27,8 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
   always?: string;
   /** It has just come to a conversation on the screen. */
   enter?: boolean;
+  /** Nobody can take the answer now. */
+  disabled?: boolean;
   onAllow: () => void;
   onAlways?: () => void;
   onDeny: () => void;
@@ -58,9 +60,9 @@ export function ConsentCard({ avatar, title, place, request, raw, rawOpen = fals
         {always && onAlways && <p className="kw-soft">{always}</p>}
       </div>
       <footer className="kw-answers">
-        <button type="button" className="btn-primary" onClick={onAllow}>{tr("Zezwól")}</button>
-        {always && onAlways && <button type="button" className="btn-ghost" onClick={onAlways}>{tr("Zawsze")}</button>}
-        <button type="button" className="btn-ghost" onClick={onDeny}>{tr("Odrzuć")}</button>
+        <button type="button" className="btn-primary" disabled={disabled} onClick={onAllow}>{tr("Zezwól")}</button>
+        {always && onAlways && <button type="button" className="btn-ghost" disabled={disabled} onClick={onAlways}>{tr("Zawsze")}</button>}
+        <button type="button" className="btn-ghost" disabled={disabled} onClick={onDeny}>{tr("Odrzuć")}</button>
         {(more || onReview) && (
           <span className="kw-aside">
             {more && <button type="button" className="kw-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? tr("Ukryj pełne żądanie") : tr("Pokaż pełne żądanie")}</button>}

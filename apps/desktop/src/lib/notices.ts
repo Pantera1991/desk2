@@ -32,7 +32,7 @@ export const OPEN_TEXT: Record<NoticeKind, string> = {
 const OPEN_PLACE: [RegExp, string][] = [[/^flow:/, "Otwórz workflow"], [/^(disk|guardian):/, "Zobacz sesje"]];
 export const openText = (n: Pick<Notice, "chat" | "kind">): string => OPEN_PLACE.find(([of]) => of.test(n.chat))?.[1] ?? OPEN_TEXT[n.kind];
 /** Whether it is about something with a voice of its own, which can be muted. */
-export const canMute = (chat: string) => !/^(mockup|flow|disk|guardian|update|restart):/.test(chat);
+export const canMute = (chat: string) => !/^(peer|mockup|flow|disk|guardian|update|restart):/.test(chat);
 
 /** The run named by a bot notice, when its id is `bot:<run id>`; `chat` still names only the bot. */
 export const noticeRunId = (n: Pick<Notice, "id" | "chat">): string | undefined =>
@@ -122,6 +122,8 @@ const base = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? pat
 
 /** Under or beside the name: the project, or what else tells where it comes from. */
 export function placeOf(n: Notice, tr: Tr): string {
+  // First on which computer: the same project may be on both.
+  if (n.computer) return [n.computer, base(n.project)].filter(Boolean).join(" · ");
   if (n.kind === "summary") return tr("Kierownik");
   if (n.kind === "mockup") return tr("makieta, wersja {n}").replace("{n}", n.id.split(":").at(-1) ?? "1");
   if (n.child) return tr("podsesja");

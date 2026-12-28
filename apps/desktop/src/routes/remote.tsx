@@ -13,13 +13,16 @@ import { useToast } from "@/components/ui/toast";
 import type { RemoteDevice } from "@desk2/protocol";
 import { Component } from "./dc/remote.logic";
 import template from "./dc/remote.tpl.html?raw";
+import { PeerSection } from "@/peer/PeerParts";
+import { fixtureState } from "@/peer/peerFixture";
 import { NativeRemoteView } from "./remoteNative";
 import { deviceViews } from "./remoteModel";
 
 /** Zdalnie i telefon (Zdalnie.dc.html) on remote_* / cloudflared_* and the `remote://status` event. */
 export function RemoteView() {
   if (isTauriRuntime()) return <NativeRemoteView />;
-  return <PreviewRemoteView />;
+  // The preview has the section of the computers too, for the pictures of it.
+  return fixtureState() ? <div className="scr stage-bg" style={{ overflow: "auto", padding: 24 }}><PeerSection /></div> : <PreviewRemoteView />;
 }
 
 function PreviewRemoteView() {

@@ -51,6 +51,8 @@ import { InstallAgentDialog, type PendingAgentInstall } from "@/components/Insta
 import { agentName } from "@/lib/projectView";
 import { useChatThread, useQuietChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
+import { HostHead } from "@/peer/PeerParts";
+import { usePeers } from "@/peer/peers";
 import "@/components/notices/notices.css";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
 import { focusQuietly, isQuietFocus } from "@/lib/quietFocus";
@@ -83,6 +85,8 @@ import { FrontConnectedView } from "@/components/front";
 import { consumePendingOpenFront, type OpenFrontRequest } from "@/lib/frontSource";
 import "@/components/cloud.css";
 import template from "./dc/sessions.tpl.html?raw";
+
+const hostHead = (head: ComponentProps<typeof HostHead>) => <HostHead {...head} />;
 
 /** The panel beside the sessions follows every word of the open conversation; the screen around it does not. */
 function OpenFilePanel({ chat, ...props }: Omit<ComponentProps<typeof FilePanelLayout>, "turns"> & { chat?: string }) {
@@ -241,6 +245,8 @@ export function SessionsView() {
   const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
   const disk = useWorktreeDisk();
   const notices = useNotices();
+  // Without another computer the first row of the tree stays as it is.
+  const several = usePeers().computers.length > 0;
   const { dots } = notices.view;
   // Marked by hand, or something came that was not opened yet, here or on a phone.
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
@@ -799,6 +805,7 @@ export function SessionsView() {
         template={template}
         logic={Component}
         props={{
+          hostHead: several ? hostHead : undefined,
           model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
           startupRestoring,
           browserOpen,

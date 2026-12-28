@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Crown, Flame, RefreshCw, Repeat, Search, Sparkles, X, Zap } from "lucide-react";
+import type { AgentInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { decidingWindows } from "@/lib/limits";
@@ -181,8 +182,15 @@ function accountQuotaInfo(acc: Account, usageList: AccountUsage[]): { exhausted:
   };
 }
 
+/** Where the models, agents and accounts come from when it is not this computer. */
+export interface PickerSource {
+  id: string;
+  load: () => Promise<{ catalog: Catalog | null; agents: AgentInfo[]; accounts: Account[] }>;
+}
+
 export function ModelPicker({
   cwd,
+  from,
   account = "",
   agent,
   selected,
@@ -203,6 +211,7 @@ export function ModelPicker({
   known = [],
 }: {
   cwd: string;
+  from?: PickerSource;
   account?: string;
   agent?: ChatAgent;
   selected?: SelectedModel;
@@ -271,36 +280,40 @@ export function ModelPicker({
   // probe makes Codex and Antigravity reject the entire catalog request.
   // Keyed by provider/account (NOT cwd) + backed by localStorage so opening the picker is instant.
   const catalogAccount = agent ? account : "";
+  // Nothing of this computer may be offered for a conversation on another one.
+  const place = from ? ["peer", from.id] : [];
   const catalog = useQuery({
-    queryKey: ["chat-catalog", catalogAccount, agent ?? "all"],
-    queryFn: () => fetchChatCatalogCached(cwd, catalogAccount, agent, false),
-    initialData: () => readCachedCatalog(catalogAccount, agent),
-    initialDataUpdatedAt: () => readCachedCatalogTimestamp(catalogAccount, agent),
+    queryKey: [...place, "chat-catalog", catalogAccount, agent ?? "all"],
+    queryFn: async () => (from ? (await from.load()).catalog ?? { models: [], errors: [] } : fetchChatCatalogCached(cwd, catalogAccount, agent, false)),
+    initialData: () => (from ? undefined : readCachedCatalog(catalogAccount, agent)),
+    initialDataUpdatedAt: () => (from ? undefined : readCachedCatalogTimestamp(catalogAccount, agent)),
     placeholderData: (prev) => prev,
     staleTime: MODEL_CATALOG_STALE_MS,
     gcTime: MODEL_CATALOG_GC_MS,
     retry: false,
   });
   const installedAgents = useQuery({
-    queryKey: ["agents"],
-    queryFn: () => api.listAgents(),
+    queryKey: [...place, "agents"],
+    queryFn: async () => (from ? (await from.load()).agents : api.listAgents()),
     staleTime: 60_000,
     retry: false,
   });
   const accountsQuery = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () => api.accountsList(),
+    queryKey: [...place, "accounts"],
+    queryFn: async () => (from ? (await from.load()).accounts : api.accountsList()),
     staleTime: 30_000,
     retry: false,
   });
   const limits = useQuery({
-    queryKey: ["usage"],
+    queryKey: [...place, "usage"],
+    enabled: !from,
     queryFn: () => api.usage(["claude", "codex", "gemini", "agy"]),
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
   const accountUsageQuery = useQuery({
-    queryKey: ["accounts-usage", "picker"],
+    queryKey: [...place, "accounts-usage", "picker"],
+    enabled: !from,
     queryFn: () => api.accountsUsage(["claude", "codex", "gemini"]),
     staleTime: 30_000,
     refetchInterval: 60_000,

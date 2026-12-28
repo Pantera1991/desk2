@@ -65,7 +65,7 @@ export type AutostartNotice =
   | { kind: "failed"; path: string; error: string }
   | null;
 
-interface DeskContextValue {
+export interface DeskContextValue {
   home: string;
   ownerFirstName: string;
   version: string;
@@ -138,7 +138,8 @@ export function shouldHandleDeskShortcut(
   return !locked && hasDeskModifier(e);
 }
 
-const DeskContext = createContext<DeskContextValue | null>(null);
+/** Another computer puts its own sessions here (`peer/PeerSessions.tsx`). */
+export const DeskContext = createContext<DeskContextValue | null>(null);
 
 const ACTIVE_SLUG_KEY = "desk2.active-slug";
 

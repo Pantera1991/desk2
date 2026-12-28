@@ -1,0 +1,177 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import type { AgentInfo, Layout, PeerAsk, PeerFault, Project, SessionInfo } from "@desk2/protocol";
+
+vi.mock("@/lib/api", () => ({ api: {}, isTauriRuntime: () => false }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+import { ChatStore } from "@/lib/chatStore";
+import { sessionTileViews } from "@/lib/chatUi";
+import { KeptChats } from "@/lib/keptChats";
+import { MessageQueue } from "@/lib/messageQueue";
+import { TeamChannel } from "@/lib/teamChannel";
+import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "@/phone/bridge";
+import { fitTurns, packTurn } from "@/phone/peerHost";
+import type { PeerTransport } from "./peerApi";
+import { PeerLink } from "./peerLink";
+
+// The window of the computer with the agents is the real one: its store, queue and bridge. The asking side is the real one
+// too. Between them stands only what the core does (`src-tauri/src/peer/two_desks.rs` tests that part).
+
+const memory = () => {
+  const saved = new Map<string, string>();
+  return {
+    getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k),
+    key: (i: number) => [...saved.keys()][i] ?? null, get length() { return saved.size; },
+  };
+};
+
+function pc(disk = memory()) {
+  const backend = { start: vi.fn(async () => null), send: vi.fn(async (_id: string, _text: string) => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), answerQuestion: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+  const store = new ChatStore(backend);
+  const kept = new KeptChats(store, memory());
+  const queue = new MessageQueue(store, backend, null);
+  const team = new TeamChannel(store);
+  kept.connect(); queue.connect(); team.connect();
+  const sessions = [{ slug: "shop-claude-1", path: "C:\\shop", agent: "claude", instance: 0 }, { slug: "shop-claude-2", path: "C:\\shop", agent: "claude", instance: 1 }] as SessionInfo[];
+  const projects = [{ path: "C:\\shop", name: "shop", lastActiveMs: 0, isGit: true, worktreeOf: null, claudeSessions: 0 }] as Project[];
+  const now = {
+    sessions, hiddenSessions: [], states: [], branches: new Map(), dirtyCounts: new Map(), projects, home: "C:\\Users\\a", owner: "Ala", flows: new Map(), tr: (t: string) => t, model: () => null,
+    layout: { titles: {}, colors: {}, lanes: [], autostart: [], permDefault: "ask", browser: "secret-setting" } as unknown as Layout,
+    accounts: [{ id: "acc", agent: "claude", name: "Moje", dir: "C:\\Users\\a\\.claude", builtin: true, isDefault: true }],
+    agents: [{ id: "claude", name: "Claude", command: "claude", installed: true, installHint: "npm i" }] as AgentInfo[],
+  } as unknown as PhoneDesk;
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now }, disk);
+  const says = (event: Record<string, unknown>) => { store.handleEvent({ chatId: "seschat:shop-claude-1", ...event } as never); store.flush(); };
+  return { backend, store, queue, bridge, now, says, disk };
+}
+
+/** What `host.rs` makes of a request, over a cable that can be pulled out before or after the other side got it. */
+function wire(desk: { bridge: PhoneBridge }) {
+  const cable = { state: "in" as "in" | "out" | "loses-answers", cut: [] as (() => void)[] };
+  const offline: PeerFault = { code: "offline", message: "" };
+  const kinds = { board: "peerBoard", chats: "peerChats", older: "peerOlder", say: "peerSay", answer: "peerAnswer", configure: "peerConfigure", catalog: "peerCatalog", interrupt: "interrupt", queue: "queue" } as Record<string, string>;
+  const ask = async (_: string, what: PeerAsk) => {
+    if (cable.state === "out") throw offline;
+    const own = { files: [], ...("answers" in what || what.kind === "answer" ? { answers: {}, always: false } : {}), ...what, from: "mac", kind: kinds[what.kind] } as unknown as PhoneAskAction;
+    const answer = await Promise.race([desk.bridge.answer(own), new Promise<never>((_, no) => cable.cut.push(() => no(offline)))]);
+    if (cable.state !== "in") throw offline;
+    if ((answer as { stale?: boolean } | null)?.stale) throw { code: "stale", message: "" } satisfies PeerFault;
+    return { data: answer ?? { terminal: true }, route: { kind: "lan" as const, latencyMs: 5 } };
+  };
+  const about = { name: "PC", os: "windows" as const, locked: false, version: "2.0.21", peer: { protocol: 1, oldest: 1, can: [] }, rights: {} as never, route: null };
+  const transport: PeerTransport = { look: async () => { if (cable.state === "out") throw offline; return about; }, ask, sendFile: async (_i, path) => `there/${path}`, hold: async () => true };
+  return {
+    transport, cable,
+    pull: () => { cable.state = "out"; cable.cut.splice(0).forEach((no) => no()); },
+    plug: () => { cable.state = "in"; },
+  };
+}
+
+const SLUG = "shop-claude-1";
+const links: PeerLink[] = [];
+async function together() {
+  const desk = pc();
+  const line = wire(desk);
+  const disk = memory();
+  const link = new PeerLink("pc", line.transport, disk);
+  links.push(link);
+  link.start();
+  link.watch([SLUG]);
+  await vi.waitFor(() => expect(link.threads.get(SLUG)).toBeTruthy());
+  const texts = () => link.threads.get(SLUG)!.thread.chat.turns.map((t) => (t.role === "user" ? t.text : t.role === "agent" ? t.blocks.map((b) => (b.kind === "text" ? b.text : b.kind)).join("") : t.command));
+  return { ...desk, ...line, link, texts, macDisk: disk };
+}
+
+beforeEach(() => { localStorage.clear(); sessionTileViews.retain([]); });
+afterEach(() => { links.splice(0).forEach((l) => l.stop()); });
+
+describe("two Desks", () => {
+  it("shows the list and the conversation of the other one, and nothing of its settings", async () => {
+    const two = await together();
+    const { board } = two.link.getSnapshot();
+    expect(board!.sessions.map((s) => s.slug)).toEqual([SLUG, "shop-claude-2"]);
+    expect(JSON.stringify(board)).not.toMatch(/secret-setting|npm i|\.claude/);
+    await two.link.send(SLUG, "Popraw koszyk", []);
+    expect(two.backend.send).toHaveBeenCalledTimes(1);
+    two.says({ type: "text_delta", text: "Już " });
+    two.says({ type: "text_delta", text: "patrzę" });
+    await vi.waitFor(() => expect(two.texts()).toEqual(["Popraw koszyk", "Już patrzę"]));
+    expect(two.link.getSnapshot().outgoing).toEqual([]);
+    // The message of the owner is the same object as before: only the answer is drawn again.
+    const first = two.link.threads.get(SLUG)!.thread.chat.turns[0];
+    two.says({ type: "text_delta", text: " dalej" });
+    await vi.waitFor(() => expect(two.texts()[1]).toBe("Już patrzę dalej"));
+    expect(two.link.threads.get(SLUG)!.thread.chat.turns[0]).toBe(first);
+  });
+
+  it("loses no message and sends none twice when the connection goes in the middle", async () => {
+    const two = await together();
+    // It gets there, but the answer is lost.
+    two.cable.state = "loses-answers";
+    await two.link.send(SLUG, "Uruchom testy", []);
+    expect(two.backend.send).toHaveBeenCalledTimes(1);
+    expect(two.link.getSnapshot().outgoing).toMatchObject([{ text: "Uruchom testy", state: "unsure" }]);
+    expect(two.macDisk.getItem("desk2.peer-outbox.pc")).toContain("Uruchom testy");
+    two.pull();
+    await vi.waitFor(() => expect(two.link.getSnapshot().link).toBe("lost"));
+    // The work goes on without this side.
+    two.says({ type: "text_delta", text: "14 testów przeszło" });
+    two.says({ type: "turn_end", sessionId: "s", interrupted: false });
+    two.plug();
+    two.link.retry();
+    await vi.waitFor(() => expect(two.texts()).toEqual(["Uruchom testy", "14 testów przeszło"]));
+    await vi.waitFor(() => expect(two.link.getSnapshot().outgoing).toEqual([]));
+    expect(two.backend.send).toHaveBeenCalledTimes(1);
+    expect(two.link.getSnapshot()).toMatchObject({ link: "on", lostAt: null });
+  });
+
+  it("knows a message that came before the other Desk was started anew", async () => {
+    const disk = memory();
+    const say = { kind: "peerSay", key: "mac:1", slug: SLUG, text: "Raz", files: [] } satisfies PhoneAskAction;
+    const before = pc(disk);
+    await before.bridge.answer(say);
+    const after = pc(disk);
+    await after.bridge.answer(say);
+    expect([before.backend.send.mock.calls.length, after.backend.send.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it("gives a consent only to the request that stands there", async () => {
+    const two = await together();
+    await two.link.send(SLUG, "Wydaj", []);
+    const ask = (id: string) => two.says({ type: "permission_request", id, tool: "Bash", summary: "{\"command\":\"git push\"}" });
+    ask("r1");
+    await vi.waitFor(() => expect(two.link.threads.get(SLUG)!.thread.chat.pending?.id).toBe("r1"));
+    expect(await two.link.answer(SLUG, "r0", true, false)).toBe(false);
+    expect(two.backend.answer).not.toHaveBeenCalled();
+    // Somebody there is faster.
+    await two.store.answerPending("seschat:shop-claude-1", "r1", false);
+    expect(await two.link.answer(SLUG, "r1", true, false)).toBe(false);
+    expect(two.backend.answer).toHaveBeenCalledTimes(1);
+    ask("r2");
+    expect(await two.link.answer(SLUG, "r2", true, false)).toBe(true);
+    expect(two.backend.answer).toHaveBeenLastCalledWith("seschat:shop-claude-1", "r2", true, false);
+  });
+
+  it("holds one request for all open conversations, and a newer one ends the one before", async () => {
+    const { bridge } = pc();
+    const read = (slugs: string[], after: (string | null)[] = []) => bridge.answer({ kind: "peerChats", from: "mac", wait: 25, want: slugs.map((slug, i) => ({ slug, after: after[i] })) }) as Promise<{ chats: { slug: string; rev: string }[] }>;
+    const first = await read([SLUG, "shop-claude-2"]);
+    expect(first.chats.map((c) => c.slug)).toEqual([SLUG, "shop-claude-2"]);
+    const held = read([SLUG], [first.chats[0]!.rev]);
+    void read(["shop-claude-2"], [first.chats[1]!.rev]);
+    expect(await held).toEqual({ chats: [] });
+  });
+
+  it("keeps an answer within one frame, however long a turn is", () => {
+    const turn = (id: string, output: string) => ({ id, role: "agent" as const, blocks: [{ kind: "tool" as const, id: "t", name: "Bash", input: "{}", status: "ok" as const, output }], running: false, interrupted: false, at: 0, endedAt: 1, error: null });
+    const size = (all: { turn: unknown }[]) => new TextEncoder().encode(JSON.stringify(all)).length;
+    expect(size([packTurn(turn("a", "ż".repeat(3_000_000)))])).toBeLessThan(500_000);
+    const many = Array.from({ length: 100 }, (_, i) => turn(`t${i}`, "ż".repeat(25_000)));
+    const { from, packed } = fitTurns(many);
+    expect(size(packed)).toBeLessThan(900_000);
+    expect(packed.at(-1)!.turn.id).toBe("t99");
+    expect(from).toBeGreaterThan(0);
+  });
+});

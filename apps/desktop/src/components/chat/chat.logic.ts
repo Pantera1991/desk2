@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
-import { ModelPicker } from "./ModelPicker";
+import { ModelPicker, type PickerSource } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { CopyButton } from "./CopyButton";
@@ -49,8 +49,20 @@ import { fitMenu, roomOver } from "./fitMenu";
 import { QuestionBar } from "./QuestionBar";
 import { QueueBar } from "./QueueBar";
 
+/** The conversation is on another computer of the owner. */
+export interface ChatPeer {
+  name: string;
+  /** Why nothing can be sent or allowed now; empty when it can. */
+  off: string;
+  /** Why a button that works only there does nothing here. */
+  only: string;
+  /** Models, agents and accounts of that computer. */
+  source: PickerSource;
+}
+
 export interface ChatPaneProps {
   thread: Thread;
+  peer?: ChatPeer;
   ownerFirstName?: string;
   /** Project files for the @ menu and installed skills for the / menu. */
   files: string[];
@@ -1247,6 +1259,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       copyButton: copyText ? createElement(CopyButton, { onCopy: () => this.copy(copyText) }) : null,
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
+      noFork: !this.props.actions.fork,
+      forkTitle: this.props.peer?.only ?? this.tr("Nowa rozmowa stąd"),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
       asked: resolved ? createElement(ConsentAnswer, { allowed: resolved.allow, text: resolved.text }) : null,
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
@@ -1276,7 +1290,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (!at || at === document.body || at.closest?.(".kw-consent")) this.field?.focus();
     };
     const card = createElement(ConsentCard, {
-      key: pend.id, avatar, title: askTitle(pend, tr), place: pend.cwd, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
+      key: pend.id, avatar, title: askTitle(pend, tr), place: this.props.peer ? [this.props.peer.name, pend.cwd].filter(Boolean).join(" · ") : pend.cwd, disabled: !!this.props.peer?.off, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
       always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
       onAllow: () => answer(true, false), onAlways: () => answer(true, true), onDeny: () => answer(false, false), onReview: actions.openReview,
     });
@@ -1571,10 +1585,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       openAccounts: () => actions.openAccounts?.(),
       persistentBar: this.props.persistentBar ?? null,
       liveNotice: this.props.liveNotice ?? null,
-      hasPersistentToggle: !meta.mirror && Boolean(actions.togglePersistent),
+      hasPersistentToggle: !meta.mirror && Boolean(actions.togglePersistent || this.props.peer),
+      // They stay in their place and say why they do nothing.
+      toolsOff: !!this.props.peer,
+      persistentTitle: this.props.peer?.only ?? this.tr("Tryb wytrwały — dodatek działający z każdym modelem"),
+      swarmTitle: this.props.peer?.only ?? this.tr("Rój: kilku agentów robi to zadanie naraz"),
       persistentActive,
       togglePersistent: () => actions.togglePersistent?.(),
-      hasSwarmToggle: this.canSwarm,
+      hasSwarmToggle: this.canSwarm || !!this.props.peer,
       swarmActive: swarming,
       toggleSwarm: () => {
         this.setState((st) => ({ swarm: { ...st.swarm, [this.id]: !swarming } }));
@@ -1735,6 +1753,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             })
           : createElement(ModelPicker, {
               cwd: meta.cwd,
+              from: this.props.peer?.source,
               account: meta.account,
               agent: meta.tileAgent,
               // Nobody picked a model yet: the default one is in use, with its level.
@@ -1914,7 +1933,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,
-            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false), onHold: actions.holdOption,
+            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false), onHold: actions.holdOption, off: this.props.peer?.off,
           })
         : null,
       queueBar: actions.queue
@@ -1940,9 +1959,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         pick: () => { setChatView(id); this.setState({ menu: "" }); },
       })),
       // meta line
-      host: this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
+      host: this.props.peer?.name ?? this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
       hosts: [
-        { name: this.tr("Ten Mac"), note: this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
+        { name: this.props.peer?.name ?? this.tr("Ten Mac"), note: this.props.peer ? "" : this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
       ],
       folder: meta.projectName || (this.props.botName ? this.tr("Prywatny folder bota") : this.tr("rozmowa")), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
       showFolders: s.menu === "folders" && !folderFixed,

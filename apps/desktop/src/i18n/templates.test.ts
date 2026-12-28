@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { decodeEntities, parseTemplate, type DcNode } from "@/dc/parse";
 import { TRANSLATED_ATTRS } from "@/dc/render";
 import { cloudEn } from "./cloud";
+import { peerEn } from "./peer";
 import { screensEn } from "./screens.en";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
@@ -32,8 +33,10 @@ const sources = loadRaw([
   "../lib/notices.ts",
   "../components/notices/*.tsx",
   "../state/notices.tsx",
+  "../peer/*.tsx",
+  "../peer/peerWords.ts",
 ]);
-const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn), ...Object.keys(cloudEn)]);
+const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn), ...Object.keys(cloudEn), ...Object.keys(peerEn)]);
 /** Not words of a language, or the same in both: they need no translation. */
 const SAME = new Set([
   // Names, terms and units
@@ -85,5 +88,6 @@ it("keeps the placeholders of a phrase in both languages", () => {
   const en = tplEn as Record<string, string>;
   expect(Object.entries(tplPl as Record<string, string>).filter(([key, text]) => key in en && holes(text) !== holes(en[key])).map(([key]) => key)).toEqual([]);
   expect(Object.entries(screensEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
+  expect(Object.entries(peerEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
   expect(Object.entries(cloudEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
 });
