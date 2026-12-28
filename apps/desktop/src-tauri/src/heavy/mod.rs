@@ -1281,6 +1281,11 @@ mod tests {
         assert_eq!(view.waiting.len(), 1);
         assert_eq!((view.waiting[0].owner.as_str(), view.waiting[0].kind, view.waiting[0].reason), ("codex-tile", Kind::Test, Reason::Power));
         assert!(child.try_wait().unwrap().is_none());
+        // The shim looks every 0.1 s: let it say why it waits before the queue lets it go.
+        let mut stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+        let mut reason = String::new();
+        std::io::BufRead::read_line(&mut stderr, &mut reason).unwrap();
+        assert!(reason.contains("Desk:"), "{reason:?}");
 
         work.need_power(false);
         for _ in 0..200 {
@@ -1293,8 +1298,8 @@ mod tests {
         let out = child.wait_with_output().unwrap();
         assert_eq!(out.status.code(), Some(7));
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ran:test");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(stderr.lines().count(), 1, "{stderr:?}");
-        assert!(stderr.contains("Desk:"), "{stderr}");
+        let mut rest = String::new();
+        std::io::Read::read_to_string(&mut stderr, &mut rest).unwrap();
+        assert_eq!(rest, "", "one line only");
     }
 }
