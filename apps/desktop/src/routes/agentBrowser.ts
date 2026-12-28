@@ -226,7 +226,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
   if (!caps.click) {
     todo.push({
       tone: "amber",
-      text: t(isWayland ? "opt.computer.todoPortalUnsupported" : "opt.computer.todoXtest"),
+      text: t(isWayland ? "opt.computer.todoWayland" : "opt.computer.todoXtest"),
       main: caps.read,
       ...recheck,
     });
@@ -240,21 +240,12 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     tone: caps.read ? "emerald" : "amber",
   });
   if (isWayland) {
-    const portalOk = caps.click;
-    const hasConsent = caps.portalConsent === true;
     capabilities.push({
       id: "click",
       name: t("opt.computer.capClickWayland"),
-      hint: t(!portalOk ? "opt.computer.capClickWaylandNo" : hasConsent ? "opt.computer.capClickWaylandOk" : "opt.computer.capClickWaylandAsk"),
-      status: t(!portalOk ? "opt.computer.capMissing" : hasConsent ? "opt.computer.capWorks" : "opt.computer.capConsentNeeded"),
-      tone: portalOk ? "emerald" : "amber",
-    });
-    capabilities.push({
-      id: "wayland-limits",
-      name: t("opt.computer.capWaylandLimits"),
-      hint: t("opt.computer.capWaylandLimitsHint"),
-      status: t("opt.computer.capLimited"),
-      tone: "",
+      hint: t("opt.computer.capClickWaylandHint"),
+      status: t("opt.computer.capMissing"),
+      tone: "amber",
     });
   } else {
     capabilities.push({
@@ -269,7 +260,7 @@ export function computerCard(perms: ScreenPermissions | undefined, error: unknow
     {
       id: "stop",
       name: t("opt.computer.capStopWin"),
-      hint: t("opt.computer.capStopWinHint"),
+      hint: t(caps.stop ? "opt.computer.capStopWinHint" : "opt.computer.capStopWaylandHint"),
       status: t(caps.stop ? "opt.computer.capWorks" : "opt.computer.capMissing"),
       tone: caps.stop ? "emerald" : "amber",
     },

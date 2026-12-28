@@ -465,8 +465,6 @@ export interface ScreenCapabilities {
   read: boolean;
   click: boolean;
   stop: boolean;
-  portalConsent?: boolean | null;
-  portalSupported?: boolean | null;
 }
 
 export interface ScreenPermissions {

@@ -374,15 +374,15 @@ describe("other systems and languages", () => {
         reason: null,
         platform: "linux",
         session: "wayland-other",
-        capabilities: { read: false, click: false, stop: true, portalConsent: false, portalSupported: false },
+        capabilities: { read: false, click: false, stop: false },
       },
     );
     expect(state(1)).toBe("Wymaga konfiguracji");
     expect(todo(1).map(([text]) => text)).toEqual([
       "Włącz ułatwienia dostępu (AT-SPI) w ustawieniach systemu, aby Desk mógł czytać okna.",
-      "To środowisko Wayland nie obsługuje portalu RemoteDesktop, więc Desk nie może klikać.",
+      "Na Wayland Desk tylko czyta okna. Aby klikał, przy logowaniu wybierz sesję X11.",
     ]);
-    expect(fold("Co działa na tym systemie")!.textContent).toContain("Ograniczenia Wayland");
+    expect(fold("Co działa na tym systemie")!.textContent).toContain("nie usłyszy Esc Esc");
 
     client.clear();
     await act(async () => root.unmount());
@@ -397,13 +397,13 @@ describe("other systems and languages", () => {
         inputMonitoring: true,
         reason: null,
         platform: "linux",
-        session: "wayland-gnome",
-        capabilities: { read: true, click: true, stop: true, portalConsent: false, portalSupported: true },
+        session: "x11",
+        capabilities: { read: true, click: true, stop: true },
       },
     );
     expect(state(1)).toBe("Works");
-    expect(fact(1, "What works on this system")).toBe("Wayland (GNOME) · Core control works");
-    expect(fold("What works on this system")!.textContent).toContain("asks on first click");
+    expect(fact(1, "What works on this system")).toBe("X11 session · Core control works");
+    expect(fold("What works on this system")!.textContent).toContain("Clicking and typing (X11 XTest)");
     expect(host.textContent!.replace(/Praca|Testy|Osobisty/g, "")).not.toMatch(/[ąćęłńóśźż]/i);
   });
 });
