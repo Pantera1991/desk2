@@ -405,9 +405,14 @@ export interface StepInput {
   look?: ScreenLook;
 }
 
-export function buildStepPrompt(i: StepInput): string {
+/** A model has no clock: without this it answers "jaka jest dzisiaj data" from its memory. */
+const clock = (now: Date) =>
+  `Zegar komputera: ${new Intl.DateTimeFormat("pl-PL", { dateStyle: "full", timeStyle: "short" }).format(now)}. O datę i godzinę pytany odpowiadaj według niego.`;
+
+export function buildStepPrompt(i: StepInput, now = new Date()): string {
   const parts: string[] = [];
   if (i.first) parts.push(LIVE_PROTOCOL);
+  if (i.first || i.utterance) parts.push(clock(now));
   if (i.notes.length) parts.push(`Wynik poprzednich akcji:\n${i.notes.map((n) => `- ${n}`).join("\n")}`);
   if (i.look) parts.push(`Zamiast zrzutu: okno „${oneLine(i.look.window, MAX_LABEL_CHARS)}” programu ${oneLine(i.look.app, MAX_APP_CHARS)} (numer, rodzaj, nazwa, stan):\n${listLines(i.look.items)}`);
   parts.push(i.utterance ? `Użytkownik: ${i.utterance}` : "Użytkownik nic nie dodał. Kontynuuj zadanie na podstawie tego, co teraz widzisz.");

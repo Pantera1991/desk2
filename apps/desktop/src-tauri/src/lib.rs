@@ -9,6 +9,7 @@ pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 mod after_update;
+mod spoken_now;
 mod background;
 pub mod agents;
 pub mod agent_calls;

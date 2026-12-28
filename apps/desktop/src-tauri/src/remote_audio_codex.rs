@@ -2594,7 +2594,7 @@ where
         };
 
     // 5. Start realtime v3 session with WebRTC transport and clientManagedHandoffs.
-    let prompt = build_realtime_prompt(context.as_deref());
+    let prompt = format!("{} {}", build_realtime_prompt(context.as_deref()), crate::spoken_now::line());
     let start_params = json!({
         "threadId": thread_id,
         "outputModality": "audio",
