@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Screens of a project: when the start command or the config changed after your consent, Desk asks for it again and shows what changed. Before, after a run that failed or ended, the screen kept its old result, every new check was refused, and there was no button to allow it.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

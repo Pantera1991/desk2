@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, Clock, Info, Lock, RotateCcw, Wrench } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Info, Lock, Play, RotateCcw, ShieldAlert, Wrench } from "lucide-react";
 import type { FrontRun, FrontSkipped } from "@desk2/protocol";
+import type { FrontConsentChange } from "@/lib/api";
 import {
   changedCleanWithOpenSentence,
   countViews,
@@ -83,6 +84,80 @@ export function FrontFailedCard({
             {tr("Spróbuj ponownie")}
           </button>
         )}
+        {error && (
+          <span className="fr-action-err" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Asks for a new consent after an earlier run: Desk refuses to start the project until the owner gives it. */
+export function FrontConsentCard({
+  start,
+  change,
+  hasPreviousResults,
+  onAllowAndStart,
+  busy = false,
+  error = null,
+  tr,
+}: {
+  start: string;
+  change?: FrontConsentChange | null;
+  hasPreviousResults: boolean;
+  onAllowAndStart?: () => void;
+  busy?: boolean;
+  error?: string | null;
+  tr: (text: string) => string;
+}) {
+  const newStart = change?.currentStart ?? start;
+  return (
+    <section
+      className={hasPreviousResults ? "fr-notice is-amber" : "fr-edge-card"}
+      aria-label={tr("Potwierdź zgodę ponownie")}
+    >
+      <div className="fr-edge-head">
+        <span className="fr-edge-ico is-amber" aria-hidden="true">
+          <ShieldAlert size={18} />
+        </span>
+        <div className="fr-grow">
+          <h2>{tr("Potwierdź zgodę ponownie")}</h2>
+          <p>
+            {change
+              ? tr("Od ostatniej zgody zmieniło się to, co Desk uruchamia w tym projekcie. Przejrzyj zmiany, zanim pozwolisz.")
+              : tr("Desk nie uruchamia projektu bez Twojej zgody.")}
+          </p>
+        </div>
+      </div>
+
+      <p className="fr-notice-body">
+        <strong>{tr("Polecenie startowe")}:</strong>{" "}
+        {change && change.previousStart !== newStart && (
+          <>
+            <code className="fr-mono">{change.previousStart}</code> →{" "}
+          </>
+        )}
+        <code className="fr-mono">{newStart}</code>
+      </p>
+      {change && change.files.length > 0 && (
+        <p className="fr-notice-body">
+          <strong>{tr("Zmienione pliki")}:</strong> <span className="fr-mono">{change.files.join(", ")}</span>
+        </p>
+      )}
+      {change?.diff && (
+        <details className="fr-log-details">
+          <summary>{tr("Pokaż zmiany")}</summary>
+          <pre className="fr-log">{change.diff}</pre>
+        </details>
+      )}
+
+      <div className="fr-actions">
+        <button type="button" className="fr-btn is-primary" disabled={busy || !onAllowAndStart} onClick={onAllowAndStart}>
+          <Play size={14} aria-hidden="true" />
+          {busy ? tr("Uruchamianie…") : tr("Pozwól i uruchom")}
+        </button>
         {error && (
           <span className="fr-action-err" role="alert">
             {error}
