@@ -38,6 +38,8 @@ pub(crate) struct RawUiaNode {
     pub password: bool,
     pub focused: bool,
     pub parent: Option<usize>,
+    /// Its text cannot be changed: a page of a browser is such a document.
+    pub read_only: bool,
     /// Toggle state (`0` off, `1` on, `2` indeterminate) or selection state (`0`/`1`).
     pub state: Option<i64>,
     /// Text value of a non-password field. Must always be `None` when `password` is true.
@@ -106,6 +108,7 @@ pub(crate) fn build_view(
         let Some(role) = map_uia_role(node.control_type) else {
             continue;
         };
+        let role = if node.read_only && node.control_type == UIA_DOCUMENT { "AXWebArea" } else { role };
         let is_field = matches!(role, "AXTextField" | "AXTextArea" | "AXComboBox");
         let is_chosen = matches!(role, "AXCheckBox" | "AXRadioButton" | "AXTab");
         let secure = node.password;
@@ -288,6 +291,7 @@ mod tests {
             focused: false,
             parent: None,
             state: None,
+            read_only: false,
             text_value: None,
         }
     }

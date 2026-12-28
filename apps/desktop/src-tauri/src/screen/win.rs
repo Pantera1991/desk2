@@ -47,7 +47,7 @@ use windows::Win32::{
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
             UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
             UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
-            UIA_ValuePatternId, UIA_ValueValuePropertyId,
+            UIA_ValuePatternId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
         },
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
@@ -435,6 +435,7 @@ fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest,
             UIA_ProcessIdPropertyId,
             UIA_IsControlElementPropertyId,
             UIA_ValueValuePropertyId,
+            UIA_ValueIsReadOnlyPropertyId,
             UIA_ToggleToggleStatePropertyId,
             UIA_SelectionItemIsSelectedPropertyId,
         ] {
@@ -487,14 +488,13 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
     let focused = unsafe { el.CachedHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false);
 
     // Never inspect value patterns for password fields.
-    let text_value = if password {
+    let value = if password {
         None
     } else {
-        unsafe { el.GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
-            .ok()
-            .and_then(|pat| unsafe { pat.CachedValue() }.ok())
-            .map(|b| b.to_string())
+        unsafe { el.GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok()
     };
+    let read_only = value.as_ref().and_then(|v| unsafe { v.CachedIsReadOnly() }.ok()).is_some_and(|b| b.as_bool());
+    let text_value = value.and_then(|v| unsafe { v.CachedValue() }.ok()).map(|b| b.to_string());
 
     let state = unsafe { el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
         .ok()
@@ -532,6 +532,7 @@ fn extract_node(el: &IUIAutomationElement, parent: Option<usize>) -> RawUiaNode 
         focused,
         parent,
         state,
+        read_only,
         text_value,
     }
 }

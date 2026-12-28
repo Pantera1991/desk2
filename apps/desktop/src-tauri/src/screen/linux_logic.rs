@@ -207,7 +207,9 @@ pub(crate) fn map_atspi_role(role: AtspiRole) -> Option<&'static str> {
         AtspiRole::PageTab => Some("AXTab"),
         AtspiRole::PageTabList => Some("AXTabGroup"),
         AtspiRole::Entry | AtspiRole::PasswordText | AtspiRole::SpinButton => Some("AXTextField"),
-        AtspiRole::Text | AtspiRole::DocumentWeb | AtspiRole::DocumentText => Some("AXTextArea"),
+        AtspiRole::Text | AtspiRole::DocumentText => Some("AXTextArea"),
+        // A page is not a field: nothing is typed "into" it, and it has no text of its own that could change.
+        AtspiRole::DocumentWeb => Some("AXWebArea"),
         AtspiRole::ComboBox => Some("AXComboBox"),
         AtspiRole::Label | AtspiRole::Static => Some("AXStaticText"),
         AtspiRole::Heading => Some("AXHeading"),
