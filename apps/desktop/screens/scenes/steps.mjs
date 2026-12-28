@@ -14,3 +14,5 @@ export const ring = (call) => ({ act: "call", target: "ring", value: [call], wai
 /** Shortcuts of Desk, by their names in src/lib/keys.ts. */
 export const ACCOUNT = key("Meta+Shift+a");
 export const RUN = key("Meta+u");
+/** Draws the parts of a scene again with other props, as when an agent goes on. */
+export const parts = (list) => ({ act: "call", target: "parts", value: [list], wait: 400 });

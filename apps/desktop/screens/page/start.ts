@@ -3,6 +3,7 @@
 // This folder is laid over every commit that is photographed, so it uses only what all of them have.
 import { api } from "@/lib/api";
 import { setPrefs } from "@/state/prefs";
+import type { Shown } from "./parts";
 import { kept } from "./seed";
 
 type Json = null | string | number | boolean | Json[] | { [key: string]: Json };
@@ -21,11 +22,14 @@ const handle = {
   },
   /** An agent calls: what `call://incoming` brings. */
   ring: (call: Json) => (handle.api.voiceCallStart as (call: Json) => unknown)(call),
-  async start({ answers = {}, chats = true }: { answers?: Record<string, Json>; chats?: boolean } = {}) {
+  /** Parts of the window that no screen uses yet, by themselves: `[{ name, props, acts }]`. Again, to change what they are given. */
+  async parts(list: Shown[]) { (await import("./parts")).show(list); },
+  async start({ answers = {}, chats = true, parts }: { answers?: Record<string, Json>; chats?: boolean; parts?: Shown[] } = {}) {
     kept.seeded = chats;
     handle.answer(answers);
     await document.fonts.ready;
     await Promise.all([...document.fonts].map((font) => font.load().catch(() => null)));
+    if (parts) return handle.parts(parts);
     await import("../../src/main");
   },
 };

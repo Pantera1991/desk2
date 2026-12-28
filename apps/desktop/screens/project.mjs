@@ -45,7 +45,7 @@ export const DESK = {
     title: "Ściana ekranów Deska",
     note: "Desk sam otworzył każdy swój ekran, okno i menu, przeszedł ścieżki krok po kroku i zrobił zdjęcie każdego stanu. Wszystkie dane na zdjęciach są pokazowe. Kliknij miniaturę, żeby zobaczyć ją większą.",
     example: "np. blokada",
-    groups: ["ekrany", "czat", "okna i menu", "ścieżki"],
+    groups: ["ekrany", "czat", "okna i menu", "elementy", "ścieżki"],
     fonts: [400, 600].flatMap((weight) => [["latin", LATIN], ["latin-ext", LATIN_EXT]].map(([part, range]) => ({ family: "Inter", weight, file: `${INTER}${part}-${weight}-normal.woff2`, range }))),
   },
 };
