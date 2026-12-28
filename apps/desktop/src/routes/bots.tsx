@@ -591,7 +591,13 @@ export function BotsView() {
     [installedAgents],
   );
 
-  const roots = useMemo(() => projects.filter((p) => !p.worktreeOf), [projects]);
+  const roots = useMemo(() => {
+    const privateRoot = cleanDir.replaceAll("\\", "/").replace(/\/rozmowa$/, "/automations");
+    return projects.filter((project) => {
+      const path = project.path.replaceAll("\\", "/");
+      return !project.worktreeOf && (!privateRoot || (path !== privateRoot && !path.startsWith(`${privateRoot}/`)));
+    });
+  }, [projects, cleanDir]);
   const [selectedId, setSelectedId] = useState<string>("");
   const list = useSideList();
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > INSPECTOR_BESIDE);
