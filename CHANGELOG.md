@@ -11,6 +11,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - When an account reached its limit right after a message was sent, the next account got the message without what Desk had told the agent about it.
+- The "Conversation" button in the handoff banner now opens the exact source session or conversation, hides when the source no longer exists, and clears when switching to another session.
+- Replying to a ringing bot call now opens that bot's chat and scrolls to its report instead of navigating to an unrelated conversation.
+- In `/mcp`, enabling or reconnecting a server that enters the "Needs sign-in" state no longer shows a false "Claude declined this operation" error; real refusals are still reported.
+- `handoff_conversation` and `check_changed` ask for approval once instead of twice in Claude Ask mode (Desk's own MCP server approval remains the single gatekeeper). Handoff messages accurately describe project sessions vs loose conversations and summaries vs full transcripts, inherit the source session's model and effort when using the same agent, and format model names cleanly in the session list.
+- On computers without tmux, reopening Desk restores the previously active session once startup restore completes instead of sticking to a sleeping session, and unopened chat sessions keep their saved or default model names instead of showing "Claude Code #N" until clicked.
+- Removing an empty project from the Sessions list dismisses its tooltip with the row, Undo toasts no longer overlap the chat composer's microphone and send buttons, and the quit dialog warns about lost drafts only when a draft will actually be lost.
 
 ## [2.0.18] - 2026-12-28
 
