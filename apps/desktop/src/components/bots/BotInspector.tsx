@@ -570,7 +570,7 @@ export function BotInspector({
           <div className="between">
             <span className="bots-insp-lbl">MEMORY.md</span>
             <div className="row" style={{ gap: 6 }}>
-              <span className="muted mono" style={{ fontSize: 10}}>
+              <span className="muted mono" style={{ fontSize: 11}}>
                 {formatMemoryBytes(parsedMemory.bytes)}
               </span>
               <button

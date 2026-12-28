@@ -149,7 +149,7 @@
           <h2>Udostępniono</h2>
           <div class="row wrap"><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></sc-for></div>
           <h2>Tryb przekazania</h2><p>{{active.modeTitle}}</p>
-          <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
+          <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:8px">{{active.markdown}}</pre></sc-if>
         </article>
       </div>
       <sc-if value="{{active.editable}}" hint-placeholder-val="{{true}}"><footer style="border-top:1px solid var(--hairline)"><button class="btn-primary" style="width:100%" onClick="{{openEditor}}">Otwórz w edytorze ↗</button></footer></sc-if>

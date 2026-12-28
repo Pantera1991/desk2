@@ -233,7 +233,7 @@ export function Rail(p: RailProps) {
                         padding: 4,
                       }}
                     >
-                      <span style={{ width: 18, height: 6, borderRadius: 3, background: th.accent }} />
+                      <span style={{ width: 18, height: 6, borderRadius: 4, background: th.accent }} />
                     </span>
                     <span style={{ fontSize: 11, fontWeight: 500, color: th.dark ? "#F4F5F7" : "#0D1117" }}>{tr(th.name)}</span>
                   </button>

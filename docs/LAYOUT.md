@@ -32,17 +32,25 @@ Skąd: [Apple](https://developer.apple.com/design/human-interface-guidelines/lay
 
 | Token | px | Do czego |
 | --- | --- | --- |
-| `--text-micro` | 10 | liczniki, godziny, stopka |
+| `--text-micro` | 11 | liczniki, godziny, stopka |
 | `--text-caption` | 11 | dopiski |
 | `--text-ui` | 12 | przyciski, opisy |
 | `--text-body` | 13 | tekst, nazwy, wiadomości |
-| `--text-section` | 14 | nagłówek grupy |
+| `--text-section` | 14 | nagłówek grupy, treść rozmowy |
 | `--text-subheading` | 16 | nazwa w panelu |
 | `--text-heading` | 18 | nagłówek okienka |
 | `--text-title` | 24 | tytuł ekranu |
-| `--text-display` | 28 | ekrany powitalne |
+| `--text-display` | 24 | ekrany powitalne |
 
-Bez połówek (11,5, 12,5). Zwykły tekst 13 i najmniejszy 10 to wartości macOS z [Apple](https://developer.apple.com/design/human-interface-guidelines/typography).
+Bez połówek (11,5, 12,5). Zwykły tekst 13 to wartość macOS z [Apple](https://developer.apple.com/design/human-interface-guidelines/typography). Najmniejszy ma 11: 10 jest dozwolone, ale trudniej je przeczytać.
+
+## Rogi
+
+4 skrót i plakietka, 8 przycisk, pole i wiersz listy, 12 karta i menu, 16 okno i duża karta, pełne kropka i przełącznik. Innych nie ma. Pilnuje tego ten sam test.
+
+## Kolory
+
+Tylko role z `desk-proto.css`. Zielony (`--emerald`) znaczy „działa”, bursztynowy (`--amber`) „czeka albo się kończy”, czerwony (`--rose`) „błąd”.
 
 ## Cel kliknięcia
 

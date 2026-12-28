@@ -63,10 +63,10 @@
   left: 0;
   top: 0;
   opacity: 0;
-  filter: drop-shadow(0 0 10px #38bdf8);
+  filter: drop-shadow(0 0 10px var(--accent));
 }
 .live-stage-cursor path {
-  fill: #38bdf8;
+  fill: var(--accent);
   stroke: #fff;
   stroke-width: 1.8;
   stroke-linejoin: round;
@@ -96,7 +96,7 @@
   height: 32px;
   padding: 0 12px;
   border-radius: 9999px;
-  background: #dc2626;
+  background: var(--rose);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
@@ -161,25 +161,25 @@
 }
 
 .live-pill-btn[data-active="true"] {
-  background: rgba(56, 189, 248, 0.24);
-  border-color: rgba(56, 189, 248, 0.55);
-  color: #7dd3fc;
+  background: color-mix(in oklab, var(--accent) 24%, transparent);
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  color: var(--accent);
 }
 
 .live-pill-btn[data-muted="true"] {
-  background: rgba(244, 63, 94, 0.2);
-  border-color: rgba(244, 63, 94, 0.45);
+  background: color-mix(in oklab, var(--rose) 20%, transparent);
+  border-color: color-mix(in oklab, var(--rose) 45%, transparent);
   color: #fda4af;
 }
 
 .live-pill-btn.is-end {
-  background: #ef4444;
-  border-color: #f87171;
+  background: var(--rose);
+  border-color: var(--rose);
   color: #fff;
 }
 
 .live-pill-btn.is-end:hover {
-  background: #dc2626;
+  background: var(--rose);
 }
 
 /* ── Gemini Live / ChatGPT Advanced Voice Full-Screen Stage (legacy styles kept for drawer/error) ── */
@@ -253,9 +253,9 @@
 }
 
 .live-voice-chip.is-live {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: rgba(52, 211, 153, 0.38);
-  color: #6ee7b7;
+  background: color-mix(in oklab, var(--emerald) 16%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 38%, transparent);
+  color: var(--emerald);
 }
 
 /* ── Reactive Fluid Centerpiece Orb ─────────────────────────────────────── */
@@ -284,7 +284,7 @@
   position: absolute;
   inset: -38px;
   border-radius: 9999px;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.42), rgba(99, 102, 241, 0.14) 55%, transparent 74%);
+  background: radial-gradient(circle, color-mix(in oklab, var(--accent) 42%, transparent), rgba(99, 102, 241, 0.14) 55%, transparent 74%);
   filter: blur(26px);
   transition: transform 90ms ease-out, opacity 240ms ease;
 }
@@ -294,7 +294,7 @@
 }
 
 .live-voice-backdrop[data-mode="speaking"] .live-orb-aura {
-  background: radial-gradient(circle, rgba(52, 211, 153, 0.48), rgba(34, 211, 238, 0.2) 55%, transparent 74%);
+  background: radial-gradient(circle, color-mix(in oklab, var(--emerald) 48%, transparent), rgba(34, 211, 238, 0.2) 55%, transparent 74%);
 }
 
 .live-voice-backdrop[data-mode="muted"] .live-orb-aura {
@@ -325,10 +325,10 @@
   border-radius: 9999px;
   overflow: hidden;
   box-shadow:
-    0 0 60px rgba(56, 189, 248, 0.36),
+    0 0 60px color-mix(in oklab, var(--accent) 36%, transparent),
     inset 0 0 36px rgba(255, 255, 255, 0.45),
     inset -24px -28px 46px rgba(37, 99, 235, 0.65);
-  background: radial-gradient(circle at 34% 28%, #f8fbff 0%, #bae6fd 26%, #38bdf8 56%, #2563eb 86%, #1e1b4b 100%);
+  background: radial-gradient(circle at 34% 28%, #f8fbff 0%, #bae6fd 26%, var(--accent) 56%, #2563eb 86%, #1e1b4b 100%);
   transition: transform 95ms ease-out, box-shadow 260ms ease, filter 260ms ease;
   animation: live-orb-breathe 4.4s ease-in-out infinite;
 }
@@ -339,7 +339,7 @@
   position: absolute;
   inset: -24%;
   border-radius: 44% 56% 52% 48% / 48% 42% 58% 52%;
-  background: radial-gradient(circle at 40% 35%, rgba(255, 255, 255, 0.72), rgba(56, 189, 248, 0.22) 50%, transparent 72%);
+  background: radial-gradient(circle at 40% 35%, rgba(255, 255, 255, 0.72), color-mix(in oklab, var(--accent) 22%, transparent) 50%, transparent 72%);
   mix-blend-mode: screen;
   animation: live-orb-swirl 7s linear infinite;
 }
@@ -359,7 +359,7 @@
 }
 
 .live-voice-backdrop[data-mode="speaking"] .live-orb-sphere {
-  background: radial-gradient(circle at 34% 28%, #f0fdfa 0%, #99f6e4 26%, #2dd4bf 58%, #0284c7 90%);
+  background: radial-gradient(circle at 34% 28%, #f0fdfa 0%, #99f6e4 26%, #2dd4bf 58%, var(--accent) 90%);
   box-shadow:
     0 0 72px rgba(45, 212, 191, 0.52),
     inset 0 0 38px rgba(255, 255, 255, 0.5);
@@ -412,7 +412,7 @@
   gap: 8px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(239, 68, 68, 0.16);
+  background: color-mix(in oklab, var(--rose) 16%, transparent);
   border: 1px solid rgba(248, 113, 113, 0.35);
   color: #fecaca;
   font-size: 13px;
@@ -427,7 +427,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 16px;
-  border-radius: 18px;
+  border-radius: 16px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(18px);
@@ -447,8 +447,8 @@
   align-self: flex-end;
   max-width: 82%;
   padding: 8px 12px;
-  border-radius: 14px 14px 4px 14px;
-  background: rgba(56, 189, 248, 0.18);
+  border-radius: 12px 12px 4px 12px;
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
   color: #e0f2fe;
 }
 
@@ -456,7 +456,7 @@
   align-self: flex-start;
   max-width: 86%;
   padding: 8px 12px;
-  border-radius: 14px 14px 14px 4px;
+  border-radius: 12px 12px 12px 4px;
   background: rgba(255, 255, 255, 0.08);
   color: #f8fafc;
 }
@@ -493,9 +493,9 @@
 }
 
 .live-dock-btn[data-active="true"] {
-  background: rgba(52, 211, 153, 0.22);
-  border-color: rgba(52, 211, 153, 0.55);
-  color: #6ee7b7;
+  background: color-mix(in oklab, var(--emerald) 22%, transparent);
+  border-color: color-mix(in oklab, var(--emerald) 55%, transparent);
+  color: var(--emerald);
 }
 
 .live-dock-btn[data-muted="true"] {
@@ -507,14 +507,14 @@
 .live-dock-btn.is-end {
   width: 58px;
   height: 58px;
-  background: #ef4444;
-  border-color: #f87171;
+  background: var(--rose);
+  border-color: var(--rose);
   color: #fff;
-  box-shadow: 0 8px 26px rgba(239, 68, 68, 0.42);
+  box-shadow: 0 8px 26px color-mix(in oklab, var(--rose) 42%, transparent);
 }
 
 .live-dock-btn.is-end:hover {
-  background: #dc2626;
+  background: var(--rose);
 }
 
 @keyframes live-fade-in {

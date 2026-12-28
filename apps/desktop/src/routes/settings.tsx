@@ -272,7 +272,7 @@ function VoiceAndDictationSettings() {
                 style={{
                   textAlign: "left",
                   padding: "10px 12px",
-                  borderRadius: 10,
+                  borderRadius: 8,
                   cursor: "pointer",
                   border: active ? "1px solid var(--accent)" : "1px solid var(--hairline)",
                   background: active ? "color-mix(in oklab, var(--accent) 10%, var(--canvas))" : "var(--canvas)",
@@ -283,7 +283,7 @@ function VoiceAndDictationSettings() {
               >
                 <div className="between" style={{ gap: 6 }}>
                   <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span className="badge" style={{ fontSize: 10 }}>{tr(p.badge)}</span>
+                  <span className="badge" style={{ fontSize: 11 }}>{tr(p.badge)}</span>
                 </div>
                 <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
               </button>
@@ -553,7 +553,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
             <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
             <Stepper value={font} min={11} max={28} labels={stepper} suffix="px" onChange={(n) => void updateLayout({ fontSize: n })} />
           </div>
-          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "12px 16px", borderRadius: 9, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
+          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "12px 16px", borderRadius: 8, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
             <span style={{ opacity: 0.75 }}>{isTauriRuntime() ? t("opt.font") : "~/acme-crm"}</span><span style={{ opacity: 0.65 }}>(main)</span><span>$ pnpm dev</span>
             <i className="cursor" style={{ height: "1.15em", width: ".56em", flex: "none" }} />
           </div>

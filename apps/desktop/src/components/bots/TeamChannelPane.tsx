@@ -166,7 +166,7 @@ export function TeamChannelPane({
                     <div className="say-text">{m.text}</div>
                   </div>
                   <div className="turn-meta row" style={{ justifyContent: "flex-end", gap: 6 }}>
-                    <span className="muted mono" style={{ fontSize: 10}}>{fmtClock(m.createdAt)}</span>
+                    <span className="muted mono" style={{ fontSize: 11}}>{fmtClock(m.createdAt)}</span>
                   </div>
                 </div>
               ) : (
@@ -200,7 +200,7 @@ export function TeamChannelPane({
                             ))}
                         </div>
                       )}
-                      <span className="muted mono" style={{ fontSize: 10}}>{fmtClock(m.createdAt)}</span>
+                      <span className="muted mono" style={{ fontSize: 11}}>{fmtClock(m.createdAt)}</span>
                     </div>
                   </div>
                   <div className="md">

@@ -15,7 +15,7 @@
 </div>
 <div class="surface opt-float" style="height: {{s.height}}%; transform: translateY({{offset}}%); transition-duration: {{speed.value}}ms">
 <div class="between"><span class="ui-strong">Desk</span><span class="mono t-accent">{{s.height}}%</span></div>
-<div class="row grow" style="align-items: stretch"><div class="grow mono" style="padding: 4px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 6px">{{previewTerminal}} <i class="cursor"></i></div><div class="grow mono" style="padding: 4px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 6px">{{previewTerminal2}}</div></div>
+<div class="row grow" style="align-items: stretch"><div class="grow mono" style="padding: 4px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 8px">{{previewTerminal}} <i class="cursor"></i></div><div class="grow mono" style="padding: 4px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 8px">{{previewTerminal2}}</div></div>
 <i style="width: 46px; height: 3px; align-self: center; border-radius: 4px; background: var(--fg-muted)"></i>
 </div>
 </div>
@@ -45,7 +45,7 @@
 <sc-if value="{{wayland}}" hint-placeholder-val="{{false}}">
 <div class="surface card" role="note" data-wayland-notice="shortcuts">Na Waylandzie skróty działające poza Deskiem (Dropdown, globalne dyktowanie) są blokowane przez system. Ustaw je w Ustawieniach systemu → Klawiatura lub uruchom sesję X11.</div>
 </sc-if>
-<div class="surface" style="border-radius: 14px; overflow: auto">
+<div class="surface" style="border-radius: 12px; overflow: auto">
 <table class="data">
 <thead><tr><th scope="col">Akcja</th><th scope="col" style="width: 156px; text-align: center">Skrót</th><th scope="col" style="width: 88px; text-align: center">Domyślny</th></tr></thead>
 <tbody>
@@ -216,7 +216,7 @@
     <div class="surface card muted">Nie wykryto jeszcze zainstalowanych CLI agentów w PATH. Po zainstalowaniu (np. Claude Code, Codex, Gemini) pojawią się tutaj automatycznie.</div>
   </sc-if>
   <sc-if value="{{hasAvailableAgents}}" hint-placeholder-val="{{true}}">
-  <div class="surface" style="border-radius: 14px; overflow: auto">
+  <div class="surface" style="border-radius: 12px; overflow: auto">
     <table class="data">
       <thead>
         <tr>
