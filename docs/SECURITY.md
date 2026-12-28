@@ -89,7 +89,7 @@ One Desk works with the Desk of another computer over the same encrypted connect
 ## What never goes over the connection
 
 - Passwords, tokens, API keys, sign-in files of agents and the keys of the connection (`remote-key`, `peer-key`, mode 0600). Agents use the accounts that are signed in where they work; only the names of the accounts go over.
-- Attachments that are hidden, or lie in a hidden folder, or have the name of a key (`phone::secret_place`) are refused before they are read.
+- Attachments that are hidden, or lie in a hidden folder, or have the name of a key (`phone::secret_place`) are refused before they are read. Only files that the owner chose in this window are read at all: a path that the other computer names, for example in a message taken back out of its queue, goes back to it unread, and there only files that were sent to it count.
 - The limit of this promise: it goes by names. When an agent writes a secret into the conversation, the text goes with the conversation, as it does to a phone.
 
 ## The lock of the asking computer

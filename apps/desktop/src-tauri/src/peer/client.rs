@@ -306,6 +306,10 @@ impl Peers {
         use base64::Engine;
         use tokio::io::AsyncReadExt;
         let refused = || fault("secret", tr!("Desk nie wysyła kluczy, haseł i plików ukrytych.", "Desk does not send keys, passwords and hidden files."));
+        // Only looking at `\\host\share` would send the password hash of the owner there.
+        if !crate::preview::local_path(path) {
+            return Err(refused());
+        }
         let real = path.canonicalize().map_err(|e| fault("file", e.to_string()))?;
         if crate::phone::secret_place(path, &crate::env::home()) || crate::phone::secret_place(&real, &crate::env::home()) {
             return Err(refused());

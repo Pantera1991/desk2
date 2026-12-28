@@ -47,6 +47,9 @@ export class PeerLink {
   private run = 0;
   private chatRun = 0;
   private wanted: string[] = [];
+  /** The files that the owner chose in this window. A message taken back out of the other queue names files of that
+   *  computer: such a path must never open a file here. */
+  private chosen = new Set<string>();
   private tries = 0;
   private wake: (() => void) | null = null;
   private lines = new Map<string, Promise<void>>();
@@ -210,9 +213,11 @@ export class PeerLink {
   }
   private patch = (key: string, patch: Partial<Outgoing>) => this.outbox((all) => all.map((o) => (o.key === key ? { ...o, ...patch } : o)));
 
+  choose(files: readonly PickedAttachment[]) { for (const f of files) this.chosen.add(f.path); }
+
   /** The message stands in the conversation at once and stays until the other side has it. */
   send(slug: string, text: string, files: readonly PickedAttachment[]) {
-    const out: Outgoing = { key: newKey(), slug, text, files: files.map((f) => f.path), sent: [], at: this.now(), state: "sending", before: this.threads.count(slug, text) };
+    const out: Outgoing = { key: newKey(), slug, text, files: files.map((f) => f.path), here: files.map((f) => this.chosen.has(f.path)), sent: [], at: this.now(), state: "sending", before: this.threads.count(slug, text) };
     this.outbox((all) => [...all, out]);
     return this.deliver(out.key, slug);
   }
@@ -230,8 +235,9 @@ export class PeerLink {
     if (!item) return;
     if (item.state !== "sending") this.patch(key, { state: "sending", error: undefined });
     try {
-      for (const path of item.files.slice(item.sent.length)) {
-        const there = await this.transport.sendFile(this.id, path);
+      for (let i = item.sent.length; i < item.files.length; i++) {
+        const path = item.files[i]!;
+        const there = item.here?.[i] ? await this.transport.sendFile(this.id, path) : path;
         this.patch(key, { sent: [...(out()?.sent ?? []), there] });
       }
       const answer = await this.ask<{ terminal?: true }>({ kind: "say", key, slug: item.slug, text: item.text, files: out()?.sent ?? [] });

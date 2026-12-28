@@ -125,12 +125,13 @@ export function PeerChatPane({ link, computer, slug, layout, focusInput, onClose
         setFolder: nowhere, openFolder: nowhere, workflow: nowhere,
         pickFiles: async () => {
           if (!isTauriRuntime()) return [{ path: "zrzut-ekranu.png", external: true, image: null }];
-          try { return await preparePicked(await invoke("chat_pick_attachments", { cwd: "" })); } catch (e) { toast(String(e)); return []; }
+          try { const picked = await preparePicked(await invoke("chat_pick_attachments", { cwd: "" })); link.choose(picked); return picked; } catch (e) { toast(String(e)); return []; }
         },
         attachFiles: async (list, from, native) => {
           const paths = native ?? await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
           const { attachments, refused } = await attachFiles(list, paths, { cwd: "", keep: api.chatKeepImage, terminal: false });
           if (refused.length) toast(tr("Nie udało się dołączyć: {names}. Wybierz plik przez + → Załącznik.").replace("{names}", refused.join(", ")));
+          link.choose(attachments);
           return attachments;
         },
         improve: (text) => invoke<string>("chat_rewrite", { text }),

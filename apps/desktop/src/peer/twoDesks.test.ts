@@ -127,6 +127,19 @@ describe("two Desks", () => {
     expect(two.link.getSnapshot()).toMatchObject({ link: "on", lostAt: null });
   });
 
+  it("reads only files that were chosen here, never a path that the other computer names", async () => {
+    const two = await together();
+    const read = vi.spyOn(two.transport, "sendFile");
+    const said: string[][] = [];
+    const ask = two.transport.ask;
+    two.transport.ask = async (id, what) => { if (what.kind === "say") said.push(what.files ?? []); return ask(id, { ...what, ...(what.kind === "say" && { files: [] }) } as PeerAsk); };
+    const file = (path: string) => ({ path, external: true, image: null });
+    two.link.choose([file("/Users/a/zrzut.png")]);
+    await two.link.send(SLUG, "Popraw", [file("/Users/a/podatki.pdf"), file("/Users/a/zrzut.png")]);
+    expect(read.mock.calls.map(([, path]) => path)).toEqual(["/Users/a/zrzut.png"]);
+    expect(said).toEqual([["/Users/a/podatki.pdf", "there//Users/a/zrzut.png"]]);
+  });
+
   it("knows a message that came before the other Desk was started anew", async () => {
     const disk = memory();
     const say = { kind: "peerSay", key: "mac:1", slug: SLUG, text: "Raz", files: [] } satisfies PhoneAskAction;

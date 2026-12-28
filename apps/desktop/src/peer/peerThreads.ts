@@ -12,7 +12,7 @@ export interface PeerThread {
   more: boolean;
 }
 /** A message on its way. `unsure`: the connection went before the answer; it goes again with the same key. `old`: only the owner may send it now. */
-export interface Outgoing { key: string; slug: string; text: string; files: string[]; sent: string[]; at: number; state: "sending" | "unsure" | "old" | "failed"; error?: string;
+export interface Outgoing { key: string; slug: string; text: string; files: string[]; /** Of each file: it was chosen on this computer. The others are there already. */ here: boolean[]; sent: string[]; at: number; state: "sending" | "unsure" | "old" | "failed"; error?: string;
   /** How often this text stood there when it was sent: once more means that it has arrived. */
   before: number }
 

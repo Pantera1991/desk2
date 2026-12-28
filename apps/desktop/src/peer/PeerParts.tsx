@@ -83,6 +83,7 @@ function useComputersHere(): RemoteDevice[] {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const off = listen<RemoteDevice[]>("remote://status", (e) => qc.setQueryData(["remote-devices"], e.payload));
+    off.catch(() => {});
     return () => void off.then((fn) => fn()).catch(() => {});
   }, [qc]);
   return computersOf(data);
@@ -335,6 +336,7 @@ function LinkQuestion({ sample }: { sample?: PeerLinkAsk }) {
     let gone = false;
     const look = () => void peersApi.asked().then((now) => { if (!gone) setAsk(now); }).catch(() => {});
     const off = listen("remote://link", look, { target: "main" });
+    off.catch(() => {});
     look();
     return () => { gone = true; void off.then((fn) => fn()).catch(() => {}); };
   }, []);
