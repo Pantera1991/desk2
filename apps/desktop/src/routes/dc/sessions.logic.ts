@@ -1093,6 +1093,8 @@ export class Component extends DCLogic {
       const idx = focusShortcutIndex(e);
       const id = idx !== null ? `session${idx + 1}`
         : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys))
+        // The field of a chat has the focus right after a session is closed.
+        || (matchesKeyEvent(e, 'restore', keys) && 'restore')
         // With a text in the field these keys go to the start and the end of the line.
         || (tag !== 'select' && !e.target.value && ['prevProject', 'nextProject'].find((x) => matchesKeyEvent(e, x, keys)));
       if (id && this.runShortcutAction(id)) { e.preventDefault(); e.stopPropagation?.(); }

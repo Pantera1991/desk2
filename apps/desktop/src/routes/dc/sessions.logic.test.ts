@@ -739,6 +739,13 @@ describe("sessions.logic controller regressions", () => {
     expect(escape.defaultPrevented).toBe(false);
   });
 
+  it("brings back a closed session also from the field of a chat, which has the focus after closing", () => {
+    const restoreClosed = vi.fn();
+    const { c } = makeController({ restoreClosed });
+    c.handleKeyDown(makeKeyEvent({ key: "T", metaKey: true, shiftKey: true, target: { tagName: "TEXTAREA", value: "", closest: () => null } }));
+    expect(restoreClosed).toHaveBeenCalledTimes(1);
+  });
+
   it("⌘1–9 selects the matching session even if another tab is already selected", () => {
     const { c, actions } = makeController();
     const base = c.props.model;

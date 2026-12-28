@@ -174,7 +174,7 @@ function renderNodes(nodes: DcNode[], vals: Vals, scope: Scope, tr: Tr, parentTa
     } else if (n.t === "for") {
       const list = (lookup(vals, scope, n.path) as unknown[] | undefined) ?? [];
       list.forEach((item, k) => {
-        out.push(createElement(Fragment, { key: `${idx}.${k}` }, ...renderNodes(n.kids, vals, [...scope, { as: n.as, v: item }], tr, parentTag, inSvg)));
+        out.push(createElement(Fragment, { key: `${idx}.${n.by ? String((item as Record<string, unknown>)[n.by]) : k}` }, ...renderNodes(n.kids, vals, [...scope, { as: n.as, v: item }], tr, parentTag, inSvg)));
       });
     } else {
       out.push(renderElement(n, idx, vals, scope, tr, inSvg));

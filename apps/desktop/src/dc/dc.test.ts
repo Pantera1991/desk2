@@ -26,6 +26,14 @@ describe("dc template runtime", () => {
     expect(out).toBe("<div><b>a</b><i>a1</i><i>a2</i></div>");
   });
 
+  it("keeps the rows of a list with `by` when one before them goes, so that the list does not jump", () => {
+    const keys = (ids: string[]) => {
+      const rows = renderTemplate(parseTemplate('<sc-for list="{{rows}}" as="r" by="id"><i>{{r.id}}</i></sc-for>'), { rows: ids.map((id) => ({ id })) }) as { key: string }[];
+      return rows.map((row) => row.key);
+    };
+    expect(keys(["a", "c"])).toEqual(keys(["a", "b", "c"]).filter((_, i) => i !== 1));
+  });
+
   it("keeps booleans for aria and data, drops false elsewhere, handles style and svg", () => {
     const out = html(
       '<button aria-pressed="{{p}}" data-on="{{p}}" disabled="{{d}}" style="color: {{c}}; --x: 3px"><svg viewBox="0 0 24 24" stroke-width="1.75"><path d="{{d2}}"/></svg></button>',

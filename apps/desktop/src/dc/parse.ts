@@ -1,12 +1,13 @@
 // Parser for the mockup templates (`.dc.html` bodies): plain HTML plus
 //   <sc-if value="{{path}}">, <sc-for list="{{path}}" as="name"> and {{path}} holes.
+//   by="id" on sc-for: a row follows its item by that field when the list changes, not its place.
 // Kept dependency-free so it also runs in node tests.
 
 export type DcNode =
   | { t: "text"; s: string }
   | { t: "el"; tag: string; attrs: Record<string, string>; kids: DcNode[] }
   | { t: "if"; path: string; kids: DcNode[] }
-  | { t: "for"; path: string; as: string; kids: DcNode[] };
+  | { t: "for"; path: string; as: string; by?: string; kids: DcNode[] };
 
 const VOID = new Set(["input", "br", "img", "hr", "meta", "link", "source", "wbr", "col"]);
 
@@ -98,7 +99,7 @@ export function parseTemplate(src: string): DcNode[] {
     const lower = tag.toLowerCase();
     let node: DcNode;
     if (lower === "sc-if") node = { t: "if", path: hole(attrs.value), kids: [] };
-    else if (lower === "sc-for") node = { t: "for", path: hole(attrs.list), as: attrs.as ?? "item", kids: [] };
+    else if (lower === "sc-for") node = { t: "for", path: hole(attrs.list), as: attrs.as ?? "item", by: attrs.by, kids: [] };
     else {
       for (const k of Object.keys(attrs)) if (k.startsWith("hint-")) delete attrs[k];
       node = { t: "el", tag, attrs, kids: [] };
