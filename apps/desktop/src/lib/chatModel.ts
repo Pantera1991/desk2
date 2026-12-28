@@ -443,6 +443,15 @@ export function describeTool(name: string, input: string, tr?: (text: string) =>
     const { verb, target } = browserStep(input, tr);
     return { kind: "browser", label: name, verb, target };
   }
+  if (name === "mcp__desk__check_changed") {
+    const i = parseInput(input);
+    return {
+      kind: "mcp",
+      label: name,
+      verb: tr ? tr("Sprawdził zmienione pliki") : undefined,
+      target: tr ? (str(i.base) || tr("Sprawdź zmienione pliki")) : "desk · check_changed",
+    };
+  }
   const kind = TOOL_KINDS.find(([, names]) => names.test(name))?.[0] ?? "other";
   const i = parseInput(input);
   const path = kind === "edit" ? editedPaths(input)[0] : str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
@@ -617,7 +626,8 @@ export function approvalText(tool: string, summary: string, tr: (text: string) =
     return { title: ask, text: details };
   }
   const info = describeTool(tool, summary);
-  const asked = info.kind === "mcp" ? info.target
+  const asked = tool === "mcp__desk__check_changed" ? tr("sprawdzenie zmienionych plików")
+    : info.kind === "mcp" ? info.target
     : /^(?:commandExecution|execCommandApproval)$/.test(tool) ? tr("polecenie")
     : /^(?:fileChange|applyPatchApproval)$/.test(tool) ? tr("zmiany w plikach")
     : tool;

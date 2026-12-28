@@ -20,6 +20,7 @@ pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+pub mod check_changed;
 pub mod chatgpt_dot;
 pub mod ci_return;
 #[cfg(desk_computer)]
@@ -4009,6 +4010,26 @@ impl mcp::McpHost for DesktopMcpHost {
         front.0.mcp_run_changed(Path::new(project_path), dir)
     }
 
+    fn check_changed_slot_take(&self, id: &str, owner: &str) -> Result<(), heavy::Reason> {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.try_take_desk_test(id, owner)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_changed_slot_release(&self, id: &str) {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.release_desk_test(id);
+        }
+    }
+
+    fn check_changed_max_workers(&self) -> u32 {
+        let smooth = layout::load(&self.app.state::<App>().layout_path).smooth;
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+        heavy::vitest_max_workers(&smooth, cores).unwrap_or(2)
+    }
+
     fn is_locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
     }
@@ -4086,13 +4107,19 @@ impl mcp::McpHost for DesktopMcpHost {
         let open = if req.resume.is_none() { live() } else { Vec::new() };
         let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
         let project_dir = Path::new(&req.project_path);
-        let mut extra = req.task.as_deref().map(|task| agents::task_args_for(&req.agent, task, Some(project_dir))).transpose()?;
+        let term_has_mcp = saved.mcp_enabled && mcp::has_artifact_tools(&req.agent);
+        let chat_has_mcp = saved.mcp_enabled;
+        let mut extra = req
+            .task
+            .as_deref()
+            .map(|task| agents::task_args_for_agent(&req.agent, task, Some(project_dir), term_has_mcp))
+            .transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
             Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
                 .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
-                .then(|| agents::task_text_for(task, Some(project_dir))),
+                .then(|| agents::task_text_for_agent(task, Some(project_dir), chat_has_mcp)),
             None => None,
         };
         // A task must start an agent of its own, never land in a tile that is already there.
@@ -4249,7 +4276,24 @@ impl mcp::McpHost for DesktopMcpHost {
             return Err("desk is locked".into());
         }
         let child = own_child(&self.app, parent, slug)?;
-        phone_host::assign(&self.app, slug, &agents::task_text_for(task, Some(&child)))
+        let mcp_enabled = layout::load(&self.app.state::<App>().layout_path).mcp_enabled;
+        let in_chat = self
+            .app
+            .state::<chat::Chats>()
+            .info(&format!("{}{slug}", chat::TILE_CHAT));
+        let has_mcp = mcp_enabled
+            && match in_chat {
+                Some((_, _, chat::Permission::Read)) => false,
+                Some(_) => true,
+                None => self
+                    .child_session(parent, slug)
+                    .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
+            };
+        phone_host::assign(
+            &self.app,
+            slug,
+            &agents::task_text_for_agent(task, Some(&child), has_mcp),
+        )
     }
 
     fn create_worktree(
