@@ -576,6 +576,16 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (project_path, dir);
         Err("front_check_changed is not available".into())
     }
+    /// Reserves one Smooth work (`heavy`) test slot for `desk.check_changed`.
+    fn check_changed_slot_take(&self, _id: &str, _owner: &str) -> Result<(), crate::heavy::Reason> {
+        Ok(())
+    }
+    /// Releases a previously reserved Smooth work (`heavy`) test slot.
+    fn check_changed_slot_release(&self, _id: &str) {}
+    /// Worker limit for Vitest/Jest in `desk.check_changed`, derived from Smooth work settings.
+    fn check_changed_max_workers(&self) -> u32 {
+        2
+    }
     fn is_locked(&self) -> bool;
     fn is_known_project(&self, project_path: &str) -> bool;
     /// Returns whether `agent` is installed and safe to launch without running an installer.
@@ -1155,7 +1165,10 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 
 /// Whether Desk itself has a tool of this name.
 pub fn is_own_tool(tool: &str) -> bool {
-    tool == LOOK_TOOL || tool == crate::pictures::TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
+    tool == LOOK_TOOL
+        || tool == crate::pictures::TOOL
+        || tool == crate::check_changed::TOOL
+        || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
 }
 
 /// Hard-limit guard enforced in Rust for every MCP tool call.
@@ -1808,6 +1821,7 @@ fn session_tools(session: &ActiveSession) -> Value {
     if only_artifacts(session) {
         let mut tools = crate::artifacts::tools::definitions();
         tools.push(crate::pictures::definition());
+        tools.push(crate::check_changed::definition());
         if bot_may_ring(session) {
             tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
         }
@@ -1819,6 +1833,7 @@ fn session_tools(session: &ActiveSession) -> Value {
             list.extend(crate::flow::tools::definitions());
             list.extend(crate::artifacts::tools::definitions());
             list.push(crate::pictures::definition());
+            list.push(crate::check_changed::definition());
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
             }
@@ -2846,7 +2861,9 @@ impl McpEngine {
             if expected_generation != Some(g.guardian_generation) {
                 return Err("Ustawienia strażnika zmieniły się; polecenie anulowano.".into());
             }
-            if WRITE_TOOLS.contains(&tool) && (!allow_writes || !g.guardian_writes) {
+            if (WRITE_TOOLS.contains(&tool) || tool == crate::check_changed::TOOL)
+                && (!allow_writes || !g.guardian_writes)
+            {
                 return Err("Propozycje zapisu strażnika są wyłączone.".into());
             }
             g.guardian_session.clone().ok_or("Strażnik jest wyłączony.")?
@@ -2894,6 +2911,9 @@ impl McpEngine {
         }
         if tool == crate::pictures::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
+        }
+        if tool == crate::check_changed::TOOL {
+            return self.call_check_changed(session, args);
         }
         if only_artifacts(session) && !(tool == CALL_OWNER && bot_may_ring(session)) {
             return Err("This session only provides artifacts".into());
@@ -3160,9 +3180,217 @@ impl McpEngine {
         result
     }
 
+    /// Runs `desk.check_changed` strictly in the calling session's own worktree.
+    /// Enforces Desk lock, Read-only permission refusal, safety brake, owner approval in Ask/Edit
+    /// modes, Smooth work queue limits, and cancellation when the calling agent stops waiting.
+    fn call_check_changed(&self, session: &ActiveSession, args: &Value) -> Result<Value, String> {
+        let tool = crate::check_changed::TOOL;
+        let refuse = |decision, who: Option<&str>, reason: &str| {
+            self.log_action(session, tool, args, decision, who, false, reason);
+            Err(reason.to_owned())
+        };
+        if self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+        if session
+            .chat
+            .as_ref()
+            .is_some_and(|c| c.permission == crate::chat::Permission::Read)
+        {
+            let msg = tr!(
+                "Tryb „Tylko odczyt” nie pozwala uruchamiać sprawdzeń projektu (desk.check_changed).",
+                "Read-only mode cannot run project checks (desk.check_changed)."
+            );
+            return refuse(ActionDecision::Blocked, Some("read-only"), msg);
+        }
+        if session.project_path.trim().is_empty() {
+            return refuse(ActionDecision::Blocked, None, "This session has no project folder.");
+        }
+        let obj = match args.as_object() {
+            Some(obj) => obj,
+            None => return refuse(ActionDecision::Blocked, None, "Arguments must be an object"),
+        };
+        if let Err(err) = reject_unknown_keys(obj, &["base", "force", "list"]) {
+            return refuse(ActionDecision::Blocked, None, &err);
+        }
+        let base = match optional_str(obj, "base", 200) {
+            Ok(b) => b,
+            Err(err) => return refuse(ActionDecision::Blocked, None, &err),
+        };
+        let force = match obj.get("force") {
+            None | Some(Value::Null) => false,
+            Some(v) => match v.as_bool() {
+                Some(b) => b,
+                None => return refuse(ActionDecision::Blocked, None, "argument 'force' must be a boolean"),
+            },
+        };
+        let list = match obj.get("list") {
+            None | Some(Value::Null) => false,
+            Some(v) => match v.as_bool() {
+                Some(b) => b,
+                None => return refuse(ActionDecision::Blocked, None, "argument 'list' must be a boolean"),
+            },
+        };
+
+        let discover_opts = crate::check_changed::discover::DiscoverOptions {
+            max_workers: self.host.check_changed_max_workers(),
+            search_path: None,
+        };
+        let req = crate::check_changed::CheckRequest { base, force, list };
+        let prepared = match crate::check_changed::prepare(
+            Path::new(&session.project_path),
+            &self.support_dir,
+            req,
+            &discover_opts,
+        ) {
+            Ok(p) => p,
+            Err(err) => return refuse(ActionDecision::Blocked, None, &err),
+        };
+
+        if let Some(report) = crate::check_changed::immediate_report(&prepared) {
+            self.log_action(session, tool, args, ActionDecision::Automatic, None, report.ok, &report.summary);
+            return serde_json::to_value(report).map_err(|e| e.to_string());
+        }
+
+        // Apply the same safety brake that governs agent commands in this session.
+        let mut approved_by: Option<String> = None;
+        if let Some(stop) = crate::check_changed::check_safety_brake(&prepared, &self.support_dir) {
+            match stop {
+                crate::brake::Stop::Refuse(reason) => {
+                    return refuse(ActionDecision::Denied, Some("brake"), &reason);
+                }
+                crate::brake::Stop::Ask(hits) => {
+                    use crate::brake::hook::{self, Mode};
+                    let nobody = if session.computer_only {
+                        Some(Mode::Alone)
+                    } else {
+                        crate::brake::desk::is_quiet().then_some(Mode::Chat)
+                    };
+                    if let Some(mode) = nobody {
+                        let reason = hook::refused(&hits, mode, true);
+                        let chat_id = session.chat.as_ref().map_or(&session.slug, |c| &c.id).clone();
+                        let undone = hook::Stopped {
+                            hits,
+                            chat: chat_id,
+                            conversation: String::new(),
+                            cwd: session.project_path.clone(),
+                        };
+                        hook::note(&crate::env::runtime_dir(&self.support_dir), &undone);
+                        return refuse(ActionDecision::Denied, Some("brake"), &reason);
+                    }
+                    let summary_what = hits.iter().map(crate::brake::Hit::line).collect::<Vec<_>>().join("; ");
+                    let (_, details) = crate::check_changed::approval_details(&prepared);
+                    match self.wait_for_approval(
+                        session,
+                        tool,
+                        format!("{}: {summary_what}", session.agent),
+                        details,
+                    ) {
+                        Ok(d) if d.allow => approved_by = Some(d.decided_by),
+                        Ok(d) => {
+                            return refuse(
+                                ActionDecision::Denied,
+                                Some(d.decided_by.as_str()),
+                                "Owner denied desk.check_changed. Do not try it another way.",
+                            );
+                        }
+                        Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+                    }
+                }
+            }
+        }
+
+        // Honor the calling chat's permission mode: Ask and Edit ask the owner before executing commands.
+        let asks = session.chat.as_ref().is_some_and(|c| {
+            matches!(
+                c.permission,
+                crate::chat::Permission::Ask | crate::chat::Permission::Edit
+            )
+        });
+        if approved_by.is_none() && asks {
+            let (title, details) = crate::check_changed::approval_details(&prepared);
+            match self.wait_for_approval(
+                session,
+                tool,
+                format!("{} → {title}", session.agent),
+                details,
+            ) {
+                Ok(d) if d.allow => approved_by = Some(d.decided_by),
+                Ok(d) => {
+                    return refuse(
+                        ActionDecision::Denied,
+                        Some(d.decided_by.as_str()),
+                        "Owner denied desk.check_changed.",
+                    );
+                }
+                Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+            }
+        }
+
+        if let Err(reason) = self.check_session(session) {
+            return refuse(ActionDecision::Denied, Some("system"), &reason);
+        }
+        if self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+
+        struct HostSlot<'a>(&'a dyn McpHost);
+        impl crate::check_changed::runner::SlotHost for HostSlot<'_> {
+            fn try_take_slot(&self, id: &str, owner: &str) -> Result<(), crate::heavy::Reason> {
+                self.0.check_changed_slot_take(id, owner)
+            }
+            fn release_slot(&self, id: &str) {
+                self.0.check_changed_slot_release(id);
+            }
+            fn is_locked(&self) -> bool {
+                self.0.is_locked()
+            }
+        }
+
+        let owner = tile_of(session).unwrap_or_else(|| session.slug.clone());
+        let result = crate::check_changed::execute(
+            &prepared,
+            &owner,
+            &HostSlot(self.host.as_ref()),
+            &crate::check_changed::runner::RunLimits::default(),
+            &caller_left,
+        );
+        let decision = if approved_by.is_some() {
+            ActionDecision::Approved
+        } else {
+            ActionDecision::Automatic
+        };
+        match result {
+            Ok(report) => {
+                self.log_action(
+                    session,
+                    tool,
+                    args,
+                    decision,
+                    approved_by.as_deref(),
+                    report.ok,
+                    &report.summary,
+                );
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            }
+            Err(err) => {
+                self.log_action(
+                    session,
+                    tool,
+                    args,
+                    decision,
+                    approved_by.as_deref(),
+                    false,
+                    &err,
+                );
+                Err(err)
+            }
+        }
+    }
+
     fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
         let browser = tool == crate::browser_tool::NAME;
-        let refuse = |decision, who, reason: &str| {
+        let refuse = |decision, who: Option<&str>, reason: &str| {
             self.log_action(session, tool, args, decision, who, false, reason);
             Err(reason.to_owned())
         };
@@ -6208,7 +6436,11 @@ mod tests {
     }
 
     fn with_pictures(tools: &[&str]) -> Vec<String> {
-        tools.iter().chain([&crate::pictures::TOOL]).map(|t| t.to_string()).collect()
+        tools
+            .iter()
+            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL])
+            .map(|t| t.to_string())
+            .collect()
     }
 
     /// Every agent saves artifacts; those Desk gives nothing else to get nothing else.
@@ -8971,6 +9203,108 @@ mod tests {
 
         engine.shutdown();
         let _ = rt.block_on(server);
+    }
+
+    #[test]
+    fn check_changed_mcp_is_available_to_all_agents_and_enforces_read_only_lock_scope_and_ask_mode() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_millis(120));
+        let _ = engine.bind_loopback().unwrap();
+
+        // Set up a tiny git repo inside the host's known project folder.
+        let project = PathBuf::from(host.project_path());
+        let git = |args: &[&str]| {
+            let out = crate::background::command("git")
+                .arg("-C")
+                .arg(&project)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        std::fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
+        std::fs::write(
+            project.join("package.json"),
+            r#"{"name":"demo","devDependencies":{"vitest":"^3.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(project.join("src.js"), "export const x = 1;\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+        std::fs::write(project.join("src.js"), "export const x = 2;\n").unwrap();
+
+        // 1. Listed for all agent kinds (Claude, Codex, Gemini, OpenCode, Mistral Vibe), not computer_only.
+        let (_, _c_lease) = engine
+            .register_chat_session("seschat:p-claude-1", "claude", &host.project_path(), &home, &[], Permission::Yolo)
+            .unwrap()
+            .unwrap();
+        let claude_sess = engine.inner.lock().unwrap().sessions[&_c_lease.slug].clone();
+        assert!(session_tools(&claude_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        let (_, _v_lease) = engine
+            .register_chat_session("seschat:p-vibe-1", "mistral-vibe", &host.project_path(), &home, &[], Permission::Yolo)
+            .unwrap()
+            .unwrap();
+        let vibe_sess = engine.inner.lock().unwrap().sessions[&_v_lease.slug].clone();
+        assert!(session_tools(&vibe_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        let mut computer_sess = claude_sess.clone();
+        computer_sess.computer_only = true;
+        assert!(!session_tools(&computer_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        // 2. Unknown / path override arguments are strictly rejected (own worktree only).
+        assert!(engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "projectPath": "/etc" })).is_err());
+        assert!(engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "path": "/etc" })).is_err());
+
+        // 3. Read-only mode ("Tylko odczyt") cannot run check_changed (even via direct call_tool_authorized).
+        let mut read_only = claude_sess.clone();
+        read_only.chat = Some(ChatIdentity { id: "seschat:p-read-1".into(), permission: Permission::Read });
+        let err = engine.call_tool_authorized(&read_only, crate::check_changed::TOOL, &json!({})).unwrap_err();
+        assert!(err.contains("Tylko odczyt") || err.contains("Read-only"), "{err}");
+
+        // 4. Locked Desk refuses check_changed.
+        host.locked.store(true, Ordering::SeqCst);
+        let err = engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({})).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        host.locked.store(false, Ordering::SeqCst);
+
+        // 5. `list: true` works without executing or asking for approval.
+        let listed = engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "list": true })).unwrap();
+        assert_eq!(listed["status"], "listed");
+        assert!(host.approvals.lock().unwrap().is_empty());
+
+        // 6. Ask mode asks the owner before running a real command; Yolo runs without asking.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = project.join("node_modules/.bin/vitest");
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let (_, _ask_lease) = engine
+                .register_chat_session("seschat:p-ask-1", "claude", &host.project_path(), &home, &[], Permission::Ask)
+                .unwrap()
+                .unwrap();
+            let ask_sess = engine.inner.lock().unwrap().sessions[&_ask_lease.slug].clone();
+            // No owner approves within 120ms -> times out and does NOT run.
+            let ask_err = engine.call_tool_blocking(&ask_sess, crate::check_changed::TOOL, &json!({})).unwrap_err();
+            assert!(ask_err.contains("timed out") || ask_err.contains("Approval"), "{ask_err}");
+            assert!(!host.approvals.lock().unwrap().is_empty());
+
+            // Yolo runs immediately without adding a new approval card.
+            let before = host.approvals.lock().unwrap().len();
+            let res = engine.call_tool_blocking(&vibe_sess, crate::check_changed::TOOL, &json!({})).unwrap();
+            assert_eq!(res["ok"], true);
+            assert_eq!(res["status"], "passed");
+            assert_eq!(host.approvals.lock().unwrap().len(), before);
+        }
     }
 }
 
