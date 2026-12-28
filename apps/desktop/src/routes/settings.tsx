@@ -10,8 +10,10 @@ import { displayCombo } from "@/lib/keys";
 import { fmtHint, isMac } from "@/lib/platform";
 import {
   CALL_VOICE_STATUS_KEY,
+  CALL_VOICE_TIMINGS_KEY,
   callVoiceOptions,
   callVoiceStatusLine,
+  callVoiceTimingsLine,
   normalizeCallVoiceChoice,
   normalizeCallVoiceConsent,
   patchForCallVoiceChoice,
@@ -202,6 +204,13 @@ function VoiceAndDictationSettings() {
     staleTime: 60_000,
     retry: false,
   });
+  const { data: callVoiceTimings } = useQuery({
+    queryKey: CALL_VOICE_TIMINGS_KEY,
+    queryFn: () => api.callVoiceTimings(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const callTimingsLine = callVoiceTimingsLine(callVoiceTimings, tr);
   const botConsents = layout?.botCallOpenai ?? [];
   const { data: bots } = useQuery({
     queryKey: ["automations"],
@@ -385,6 +394,11 @@ function VoiceAndDictationSettings() {
             <span className="opt-hint" data-call-voice-status="">
               {callVoiceStatusLine(callVoiceStatus, callVoice, callVoiceConsent, tr, mac)}
             </span>
+            {callTimingsLine && (
+              <span className="opt-hint" data-call-voice-timings="">
+                {callTimingsLine}
+              </span>
+            )}
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
             <Seg

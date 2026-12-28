@@ -150,6 +150,7 @@
     "allow-pty-capture-restore",
     "allow-save-layout",
     "allow-call-voice-status",
+    "allow-call-voice-timings",
     "allow-tile-info",
     "allow-git-branches",
     "allow-lens-try",

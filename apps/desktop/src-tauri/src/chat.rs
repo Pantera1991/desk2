@@ -2437,6 +2437,20 @@ impl Chats {
         Some((chat.config.agent, chat.config.cwd.clone(), chat.config.permission))
     }
 
+    /// Agent and optional model name of an open chat (for latency metadata).
+    pub(crate) fn agent_and_model(&self, id: &str) -> Option<(String, String)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        let agent = match chat.config.agent {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+            Agent::Gemini => "gemini",
+            Agent::Opencode => "opencode",
+            Agent::Acp => "acp",
+        };
+        Some((agent.into(), chat.config.model.clone().unwrap_or_default()))
+    }
+
     /// Agent, model and effort of an open chat.
     pub(crate) fn model_selection(&self, id: &str) -> Option<(Agent, Option<String>, Option<String>)> {
         let chat = self.get(id).ok()?;

@@ -4,16 +4,24 @@ import { createRuntime, deferred, flush, type Runtime } from './testing/hookRunt
 const platform = vi.hoisted(() => ({ OS: 'ios' as 'ios' | 'android' }));
 const alerts = vi.hoisted(() => {
   const listeners = new Map<string, Array<(p: any) => void>>();
+  let pendingAction: any = null;
   return {
     start: vi.fn(),
     stop: vi.fn(),
     shown: vi.fn(),
+    dismissed: vi.fn(),
     silenced: vi.fn(async (_channel: string, _inFront: boolean) => false),
     route: vi.fn(async (_active: boolean, speaker: boolean): Promise<any> => ({
       active: _active,
       route: speaker ? 'speaker' : 'earpiece',
       loudspeaker: speaker,
     })),
+    consumeCallAction: vi.fn(async () => {
+      const next = pendingAction;
+      pendingAction = null;
+      return next;
+    }),
+    setPendingAction: (action: any) => { pendingAction = action; },
     addListener: vi.fn((ev: string, fn: (p: any) => void) => {
       const list = listeners.get(ev) ?? [];
       list.push(fn);
@@ -23,19 +31,25 @@ const alerts = vi.hoisted(() => {
     emit: (ev: string, payload: any) => {
       listeners.get(ev)?.slice().forEach((fn) => fn(payload));
     },
-    clearListeners: () => listeners.clear(),
+    clearListeners: () => { listeners.clear(); pendingAction = null; },
   };
 });
 vi.mock('./callAlerts', () => ({
   startCallAlert: () => { alerts.start(); return alerts.stop; },
   isRingSilenced: alerts.silenced,
-  loadCallAlerts: () => ({ setCallAudioRoute: alerts.route, addListener: alerts.addListener }),
+  loadCallAlerts: () => ({
+    setCallAudioRoute: alerts.route,
+    addListener: alerts.addListener,
+    consumeCallAction: alerts.consumeCallAction,
+  }),
 }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({ Platform: platform, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
-  dismissIncomingCallNotification: async () => {},
+  dismissIncomingCallNotification: async (id: string) => { alerts.dismissed(id); },
   presentIncomingCallNotification: async (n: { id: string }) => { alerts.shown(n.id); return 'notification'; },
+  registerIncomingCallNotificationCategory: async () => {},
+  subscribeToCallNotificationResponses: () => () => {},
 }));
 const voiceRef: { current: unknown } = { current: null };
 vi.mock('./callVoice', () => ({ CALL_LANG: 'pl-PL', loadCallVoice: () => voiceRef.current }));
@@ -1490,5 +1504,260 @@ describe('the call the user starts', () => {
         loudspeaker: speaker,
       }));
     }
+  });
+});
+
+describe('single-accept incoming call, double-tap safety, cleanup, and voice levels', () => {
+  afterEach(() => {
+    alerts.clearListeners();
+    alerts.dismissed.mockClear();
+  });
+
+  it('answering from a notification or full-screen ring goes straight to the call without a second ringing screen', async () => {
+    const startGate = deferred<{ callId: string; greeting: string | null }>();
+    const callStart = vi.fn(() => startGate.promise);
+    const pendingRing = { id: 'ring-1', agent: 'claude', title: 'Claude dzwoni', reason: 'Gotowe', project: null, initialPrompt: null, ts: 10 };
+    alerts.setPendingAction({ action: 'answer', id: 'ring-1' });
+    const { view } = mount(client({
+      pendingCalls: async () => [pendingRing],
+      callStart,
+    }));
+
+    view();
+    await flush();
+    // Never paused on a second 'ringing' screen: immediately connecting and calling callStart once.
+    expect(view().state.phase).toBe('connecting');
+    expect(callStart).toHaveBeenCalledTimes(1);
+    expect(callStart).toHaveBeenCalledWith({ incomingId: 'ring-1' });
+    expect(alerts.dismissed).toHaveBeenCalledWith('ring-1');
+
+    startGate.resolve({ callId: 'ring-1', greeting: 'Cześć!' });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+  });
+
+  it('double-tapping Answer or receiving a duplicate/late Decline never starts two calls or hangs up the first', async () => {
+    const startGate = deferred<{ callId: string; greeting: string | null }>();
+    const callStart = vi.fn(() => startGate.promise);
+    const callEnd = vi.fn(async () => {});
+    const pendingRing = { id: 'ring-dup', agent: 'claude', title: 'Claude dzwoni', reason: 'Hej', project: null, initialPrompt: null, ts: 11 };
+    const { view } = mount(client({
+      pendingCalls: async () => [pendingRing],
+      callStart,
+      callEnd,
+    }));
+
+    view();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+
+    // Rapid double-tap on Answer + duplicate native Answer + stray native Decline.
+    view().answer();
+    view().answer();
+    alerts.emit('onCallAction', { action: 'answer', id: 'ring-dup' });
+    alerts.emit('onCallAction', { action: 'decline', id: 'ring-dup' });
+    view().decline();
+    await flush();
+
+    expect(callStart).toHaveBeenCalledTimes(1);
+    expect(callEnd).not.toHaveBeenCalled();
+    expect(view().state.phase).toBe('connecting');
+
+    startGate.resolve({ callId: 'ring-dup', greeting: null });
+    await flush();
+    expect(view().state.phase).toBe('listening');
+    expect(callEnd).not.toHaveBeenCalled();
+  });
+
+  it('dismisses any call notification when ringing in foreground and when the call ends from either side', async () => {
+    const stopAudio = vi.fn(async () => {});
+    let audioEvent!: (ev: any) => void;
+    const pendingRing = { id: 'ring-clean', agent: 'claude', title: 'Claude dzwoni', reason: 'Sprawdź', project: null, initialPrompt: null, ts: 12 };
+    const { view } = mount(client({
+      pendingCalls: async () => [pendingRing],
+      callStart: async () => ({ callId: 'ring-clean', greeting: null, can: ['audio'] }),
+      openCallAudio: async (_id: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: stopAudio };
+      },
+    }));
+
+    // Foreground ring immediately dismisses any leftover system notification / DeskRingActivity.
+    view();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+    expect(alerts.dismissed).toHaveBeenCalledWith('ring-clean');
+
+    alerts.dismissed.mockClear();
+    view().answer();
+    await flush();
+    expect(view().state.phase).toBe('listening');
+
+    // Desktop ends the call remotely (fatal error): audio stops and notification/CallKit is dismissed.
+    alerts.dismissed.mockClear();
+    audioEvent({ kind: 'error', message: 'Rozmowa została zakończona na komputerze.', fatal: true });
+    await flush();
+    expect(view().state.phase).toBe('ended');
+    expect(stopAudio).toHaveBeenCalled();
+    expect(alerts.dismissed).toHaveBeenCalledWith('ring-clean');
+  });
+
+  it('routes both user uplink and agent downlink voice levels to CallGlow during continuous audio calls', async () => {
+    let audioEvent!: (ev: any) => void;
+    let audioLevel!: (lvl: number, source?: 'user' | 'agent') => void;
+    const { view } = mount(client({
+      callStart: async () => ({ callId: 'call-lvl', greeting: null, can: ['audio'] }),
+      openCallAudio: async (_id: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        audioLevel = cfg.onLevel;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: ok };
+      },
+    }));
+
+    const seen: number[] = [];
+    const off = view().onLevel((lvl) => seen.push(lvl));
+    view().open();
+    await flush();
+    expect(view().state.phase).toBe('listening');
+
+    // While listening: user voice passes through, stray agent level is ignored.
+    audioLevel(0.65, 'user');
+    audioLevel(0.9, 'agent');
+    expect(seen).toEqual([0.65]);
+
+    // Desk begins speaking directly from listening: transitions to speaking and forwards agent voice level.
+    seen.length = 0;
+    audioEvent({ kind: 'speaking', gen: 1 });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+    audioLevel(0.82, 'agent');
+    audioLevel(0.4, 'user');
+    expect(seen).toEqual([0.82]);
+    off();
+  });
+
+  it('asks explicitly for OpenAI bot consent only when desktop requires it, then connects the same ring once granted', async () => {
+    let consented = false;
+    const callStart = vi.fn(async ({ incomingId }: { incomingId?: string | null }) => {
+      if (!consented) {
+        throw new DeskRemoteError('call', 'Ten model może wysłać słowa rozmowy do OpenAI i wymaga Twojej zgody.');
+      }
+      return { callId: incomingId ?? 'bot-call-1', greeting: 'Cześć!' };
+    });
+    const botRing = { id: 'bot-call-1', agent: 'codex', title: 'Bot dzwoni', reason: 'Wynik', project: null, initialPrompt: null, ts: 20 };
+    const { view } = mount(client({
+      pendingCalls: async () => [botRing],
+      callStart,
+    }));
+
+    view();
+    await flush();
+    view().answer();
+    await flush();
+    expect(view().state.phase).toBe('ended');
+    expect(view().state.failure).toBe('openai_consent');
+    expect(view().state.ring?.id).toBe('bot-call-1');
+
+    // Once consent is remembered on Desk, retrying connects the exact bot ring with no further prompt.
+    consented = true;
+    view().answer();
+    await flush();
+    expect(callStart).toHaveBeenLastCalledWith({ incomingId: 'bot-call-1' });
+    expect(view().state.phase).toBe('speaking');
+  });
+
+  it('grants per-bot OpenAI consent in one tap on the ringing screen and preserves Codex WebRTC speaking state when final transcript arrives late', async () => {
+    const callAllowBotOpenai = vi.fn(async () => {});
+    let audioEvent!: (ev: any) => void;
+    let audioLevel!: (lvl: number, source?: 'user' | 'agent') => void;
+    const botRing = {
+      id: 'bot-call-live',
+      agent: 'claude',
+      title: 'Asystent dzwoni',
+      reason: 'Gotowe',
+      project: null,
+      initialPrompt: null,
+      ts: 30,
+      botOpenaiConsentNeeded: true,
+      botWordsNeedOpenai: false,
+    };
+    const { view } = mount(client({
+      pendingCalls: async () => [botRing],
+      callAllowBotOpenai,
+      callStart: async ({ incomingId }: { incomingId?: string | null }) => ({ callId: incomingId ?? 'bot-call-live', greeting: null, can: ['audio', 'codex'] }),
+      openCallAudio: async (_id: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        audioLevel = cfg.onLevel;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: ok };
+      },
+    }));
+
+    const seen: number[] = [];
+    const off = view().onLevel((lvl) => seen.push(lvl));
+    view();
+    await flush();
+    expect(view().state.phase).toBe('ringing');
+    expect(view().state.ring?.botOpenaiConsentNeeded).toBe(true);
+
+    // One tap on "Answer & allow": saves bot consent and starts the call immediately.
+    view().answer(false, { allowBotOpenai: true });
+    await flush();
+    expect(callAllowBotOpenai).toHaveBeenCalledWith('bot-call-live');
+    expect(view().state.phase).toBe('listening');
+
+    audioEvent({ kind: 'voice', engine: 'codex', reason: 'codex_active' });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'codex', reason: 'codex_active', resetAt: null });
+
+    // In ChatGPT WebRTC, assistant audio/speaking can start before UserTurnDone (`final`) arrives.
+    audioEvent({ kind: 'speaking', gen: 1 });
+    audioEvent({ kind: 'final', text: 'Sprawdź status' });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+    expect(view().state.lines.at(-1)).toMatchObject({ who: 'u', text: 'Sprawdź status' });
+    audioLevel(0.77, 'agent');
+    expect(seen).toEqual([0.77]);
+    off();
+  });
+
+  it('does not carry an old Codex rate-limit fallback reason into the next call once limit returns', async () => {
+    let audioEvent!: (ev: any) => void;
+    let callSeq = 0;
+    const { view } = mount(client({
+      callStart: async () => ({ callId: `c-${++callSeq}`, greeting: null, can: ['progress', 'audio', 'codex'] }),
+      openCallAudio: async (_callId: string, cfg: any) => {
+        audioEvent = cfg.onEvent;
+        return { setSpeaker: noop, setMuted: noop, bargeIn: noop, stop: ok };
+      },
+    }));
+
+    // Call 1: Codex limit exhausted -> shows local + rate_limited + resetAt.
+    view().open();
+    await flush();
+    audioEvent({ kind: 'voice', engine: 'local', reason: 'rate_limited', resetAt: 1700000600 });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'local', reason: 'rate_limited', resetAt: 1700000600 });
+
+    view().end();
+    view().close();
+    await flush();
+    expect(view().state.voiceRoute).toBeNull();
+
+    // Call 2: limit returned -> starts with no stale reason and switches cleanly to codex_active.
+    view().open();
+    await flush();
+    expect(view().state.voiceRoute).toBeNull();
+    audioEvent({ kind: 'voice', engine: 'codex', reason: 'codex_active' });
+    await flush();
+    expect(view().state.voiceRoute).toEqual({ engine: 'codex', reason: 'codex_active', resetAt: null });
+
+    // After a brief spoken "Checking" cue, a stream activity event switches the UI to thinking ("Myślę").
+    audioEvent({ kind: 'speaking', gen: 1 });
+    await flush();
+    expect(view().state.phase).toBe('speaking');
+    audioEvent({ kind: 'activity', text: 'Sprawdzam pliki…' });
+    await flush();
+    expect(view().state.phase).toBe('thinking');
+    expect(view().state.activity).toBe('Sprawdzam pliki…');
   });
 });

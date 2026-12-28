@@ -286,17 +286,17 @@ export function subscribeToApprovalNotificationResponses(
         defaultActionIdentifier,
       });
     }
+    return decision.type !== 'ignore';
   };
 
   try {
     const lastResponse = Notifications.getLastNotificationResponse();
-    if (lastResponse) {
+    if (lastResponse && handleResponse(lastResponse)) {
       try {
         Notifications.clearLastNotificationResponse();
       } catch {
         // Ignore clear errors.
       }
-      handleResponse(lastResponse);
     }
   } catch {
     // Ignore when getLastNotificationResponse is unavailable.

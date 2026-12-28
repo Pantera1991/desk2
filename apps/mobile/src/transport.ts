@@ -31,6 +31,7 @@ export type CallAudioEvent =
   | { kind: 'speaking'; gen: number }
   | { kind: 'listening' }
   | { kind: 'barge_in' }
+  | { kind: 'voice'; engine: 'codex' | 'codex_stt' | 'local'; reason: string; resetAt?: number | null }
   | { kind: 'error'; message: string; fatal?: boolean }
   | { kind: 'fallback'; reason: 'reverb_unavailable' | 'stt_unavailable' | 'weak_link' | 'stream_closed' };
 
@@ -73,11 +74,13 @@ export interface DeskTransport {
   openCallAudio?(
     callId: string,
     /** `phoneEars`: this phone may turn the words into text; without it only the computer does. */
-    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number): void },
+    opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number, source?: 'user' | 'agent'): void },
   ): Promise<CallAudioHandle>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;
   /** Confirms to the desktop that an incoming call is ringing on this phone (ignored by older Desks). */
   callRinging?(callId: string, blocked?: boolean): Promise<void>;
+  /** Grants remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call. */
+  callAllowBotOpenai?(callId: string): Promise<void>;
   pendingCalls(): Promise<RemotePendingCall[]>;
 }

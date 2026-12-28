@@ -166,6 +166,7 @@ Zadzwoń teraz (test)
 </div>
 <sc-if value="{{callVoiceUsesOpenAi}}" hint-placeholder-val="{{false}}"><p class="muted">Dźwięk rozmowy idzie do OpenAI i zużywa limit Codexa.</p></sc-if>
 <sc-if value="{{callVoiceStatusLine}}" hint-placeholder-val="{{false}}"><p class="muted">{{callVoiceStatusLine}}</p></sc-if>
+<sc-if value="{{callVoiceTimingsLine}}" hint-placeholder-val="{{false}}"><p class="muted">{{callVoiceTimingsLine}}</p></sc-if>
 <p class="muted">iPhone: przy zamkniętej aplikacji przychodzi zwykłe powiadomienie z dźwiękiem, gdy w „Zdalnie i telefon” włączono „Agent dzwoni”. Android: telefon dzwoni także przy zamkniętej aplikacji, a pełny ekran zależy od zgody systemu. Gdy na komputerze długo nic się nie dzieje, telefon oszczędza baterię i może przegapić niezapowiedziane połączenie.</p>
 <p class="muted">Odpowiedź trafia do sesji, która dzwoni. Gdy agent prosi o zgodę na narzędzie, użyj okna zatwierdzenia.</p>
 <sc-if value="{{phoneBlocked}}"><p class="t-amber">Telefon nie zadzwoni: w „Zdalnie i telefon” włącz przy nim „Terminal na telefonie”.</p></sc-if>

@@ -1,10 +1,11 @@
-import type { CallVoiceStatus, Layout } from "@desk2/protocol";
+import type { CallTimingEntry, CallVoiceStatus, Layout } from "@desk2/protocol";
 import { isMac } from "./platform";
 
 export type CallVoiceChoice = "auto" | "codex" | "local";
 export type CallVoiceConsent = "" | "allow" | "deny";
 
 export const CALL_VOICE_STATUS_KEY = ["call-voice-status"] as const;
+export const CALL_VOICE_TIMINGS_KEY = ["call-voice-timings"] as const;
 
 export function normalizeCallVoiceChoice(raw?: string | null): CallVoiceChoice {
   if (raw === "codex" || raw === "local") return raw;
@@ -131,4 +132,51 @@ export function fallbackCallVoiceStatus(
     needsConsent: false,
     codexReady: false,
   };
+}
+
+function medianMs(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function formatSec(ms: number, decimalSep: string): string {
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const whole = Math.floor(tenths / 10);
+  const frac = tenths % 10;
+  return `${whole}${decimalSep}${frac}`;
+}
+
+/**
+ * Formats the last recorded voice-call reply timings (up to 50) into one plain summary line,
+ * e.g. "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4".
+ */
+export function callVoiceTimingsLine(
+  entries: CallTimingEntry[] | undefined,
+  tr: (text: string) => string,
+): string {
+  if (!entries || entries.length === 0) return "";
+  const recent = entries.slice(-50);
+  const totals = recent.map((e) => e.totalMs).filter((n) => Number.isFinite(n) && n >= 0);
+  const total = medianMs(totals);
+  if (total === null) return "";
+
+  const isEn = tr("Zwykle") !== "Zwykle";
+  const sep = isEn ? "." : ",";
+  const stt = medianMs(recent.map((e) => e.sttMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+  const agent = medianMs(recent.map((e) => e.agentMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+  const tts = medianMs(recent.map((e) => e.ttsMs).filter((n): n is number => typeof n === "number" && Number.isFinite(n)));
+
+  const parts: string[] = [];
+  if (stt !== null) parts.push(`${tr("rozpoznanie")} ${formatSec(stt, sep)}`);
+  if (agent !== null) parts.push(`${tr("agent")} ${formatSec(agent, sep)}`);
+  if (tts !== null) parts.push(`${tr("głos")} ${formatSec(tts, sep)}`);
+
+  const totalLabel = `${tr("Zwykle")} ${formatSec(total, sep)} s`;
+  if (parts.length > 0) {
+    return `${totalLabel}: ${parts.join(", ")}`;
+  }
+  const allCodex = recent.every((e) => e.route === "codex");
+  return allCodex ? `${totalLabel} (${tr("ChatGPT przez Codexa")})` : totalLabel;
 }

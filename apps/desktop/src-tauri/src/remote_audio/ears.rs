@@ -248,9 +248,18 @@ impl Ears {
 
     /// The words of one sentence: from the phone when it heard them, from the `computer` otherwise. Never from both.
     pub fn words(&self, heard: Option<u32>, computer: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+        self.words_with_source(heard, computer).0
+    }
+
+    /// Same as `words`, also reporting whether recognition came from `"phone"` or `"whisper"`.
+    pub fn words_with_source(
+        &self,
+        heard: Option<u32>,
+        computer: impl FnOnce() -> Result<String, String>,
+    ) -> (Result<String, String>, &'static str) {
         match heard.and_then(|id| self.wait(id)) {
-            Some(text) => Ok(text),
-            None => computer(),
+            Some(text) => (Ok(text), "phone"),
+            None => (computer(), "whisper"),
         }
     }
 

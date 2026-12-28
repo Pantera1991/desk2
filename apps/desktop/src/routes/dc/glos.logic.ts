@@ -1,6 +1,6 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
-import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
+import { callVoiceOptions, callVoiceStatusLine, callVoiceTimingsLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
 import { isLinux, isMac } from "@/lib/platform";
 import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
 import { copyText } from "@/lib/clipboard";
@@ -841,6 +841,10 @@ export class Component extends DCLogic {
         normalizeCallVoiceConsent(this.props.callVoiceConsent),
         (text) => this.tr(text),
         this.props.isMac ?? isMac(),
+      ),
+      callVoiceTimingsLine: callVoiceTimingsLine(
+        this.props.callVoiceTimings,
+        (text) => this.tr(text),
       ),
       quiet:callRules.quiet, toggleQuiet:()=>saveRules({quiet:!callRules.quiet}),
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),

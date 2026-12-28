@@ -136,4 +136,51 @@ describe('CallGlow', () => {
     shown.all('Svg');
     expect(activeLoops.every((l) => l.stop.mock.calls.length >= 1)).toBe(true);
   });
+
+  it('reacts to live agent voice level in speak mode and resumes idle breathing after silence instead of freezing', () => {
+    vi.useFakeTimers();
+    try {
+      let emitLevel: ((n: number) => void) | undefined;
+      const onLevel = vi.fn((fn: (n: number) => void) => { emitLevel = fn; return () => { emitLevel = undefined; }; });
+      shown = mount(() => <DeskLightBars mode="speak" onLevel={onLevel} />);
+
+      expect(shown.all('Svg')).toHaveLength(12);
+      expect(onLevel).toHaveBeenCalledOnce();
+      const initialLoops = env.loops.length;
+      expect(initialLoops).toBe(11);
+
+      // Agent speaks loudly: pauses idle loops and animates all 11 bars on the native driver.
+      const before = env.timings.length;
+      emitLevel?.(0.75);
+      expect(env.timings.length).toBe(before + 11);
+      expect(env.timings.every((t) => t.config.useNativeDriver === true)).toBe(true);
+
+      // Silence follows: after the pause window, idle breathing resumes instead of staying frozen flat.
+      vi.advanceTimersByTime(400);
+      expect(env.loops.length).toBe(initialLoops + 11);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('animates incoming ring glow, stops on decline/missed (off), and stays static under reduced motion', () => {
+    let mode: 'ring' | 'off' = 'ring';
+    shown = mount(() => <DeskLightBars mode={mode} />);
+    expect(shown.all('Svg')).toHaveLength(12);
+    expect(env.loops).toHaveLength(11);
+    const ringLoops = [...env.loops];
+
+    // Decline / missed call transitions to off: every running ring loop stops immediately.
+    mode = 'off';
+    expect(shown.all('Svg')).toHaveLength(0);
+    expect(ringLoops.every((l) => l.stop.mock.calls.length >= 1)).toBe(true);
+    shown.unmount();
+
+    // Reduced motion: ring renders static bars with zero animation loops.
+    env.reset();
+    env.reducedMotion = true;
+    shown = mount(() => <DeskLightBars mode="ring" />);
+    expect(shown.all('Svg')).toHaveLength(12);
+    expect(env.loops).toHaveLength(0);
+  });
 });

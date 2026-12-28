@@ -15,6 +15,7 @@ pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
 pub mod brake;
+pub mod call_timings;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -666,10 +667,20 @@ impl remote::Bridge for AppBridge {
             // `call://remote-handled` goes out from `call_committed`, once the call is registered.
         }
         self.calls.lock().unwrap().insert(call_id.clone(), waiter);
-        // Pre-warm Claude while the user starts speaking so turn 1 does not wait for CLI startup.
+        // Pre-warm the call agent (and local voice engines if installed) while the user starts speaking
+        // so turn 1 does not wait for CLI or model startup.
         let (warm_app, warm_id) = (self.app.clone(), call_id.clone());
         std::thread::spawn(move || {
             let _ = warm_app.state::<Chats>().warm(&warm_id);
+            #[cfg(feature = "voice")]
+            {
+                if let Some(tts) = warm_app.try_state::<voice::tts::Tts>() {
+                    tts.warm_remote_reverb();
+                }
+                if let Some(stt) = warm_app.try_state::<voice::stt::Stt>() {
+                    stt.warm(&warm_app);
+                }
+            }
         });
         Ok(self.finish_started_call(remote::StartedCall {
             call_id,
@@ -831,13 +842,54 @@ impl remote::Bridge for AppBridge {
 
     fn call_voice_decision_for(&self, call: &str) -> remote_audio_codex::CallVoiceStatus {
         if bot_calls::is_call(call) && !bot_calls::allows_openai(&self.app, call) {
-            return remote_audio_codex::decide_call_voice(
+            let mut local = remote_audio_codex::decide_call_voice(
                 remote_audio_codex::CALL_VOICE_LOCAL,
                 "",
                 &remote_audio_codex::CodexProbe::default(),
             );
+            if self.call_voice_allows_openai() {
+                local.reason = "bot_no_consent".into();
+            }
+            return local;
+        }
+        // On a new call, if the previous cached probe reported an exhausted Codex rate limit,
+        // re-probe fresh so the call immediately returns to live voice once the limit resets.
+        let program = self.call_codex_program();
+        if let Some((account_id, _)) = resolve_codex_call_account()
+            && let Some(cached) =
+                remote_audio_codex::cached_codex_probe(program.as_deref(), &account_id)
+            && !cached.has_free_limit
+        {
+            remote_audio_codex::invalidate_probe_cache();
         }
         self.call_voice_decision()
+    }
+
+    fn call_codex_reset_at(&self) -> Option<u64> {
+        remote_audio_codex::last_rate_limit_reset_at()
+    }
+
+    fn call_allow_bot_openai(&self, call_id: &str) -> Result<(), String> {
+        bot_calls::allow_ring_openai(&self.app, call_id)
+    }
+
+    fn call_agent_meta(&self, call_id: &str) -> (String, String) {
+        if bot_calls::is_call(call_id) {
+            return bot_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        self.app
+            .state::<chat::Chats>()
+            .agent_and_model(call_id)
+            .unwrap_or_default()
+    }
+
+    fn call_record_timing(&self, entry: call_timings::CallTimingEntry) {
+        std::thread::spawn(move || {
+            call_timings::record(&env::support_dir(), entry);
+        });
     }
 
     fn call_voice_should_use_codex(&self) -> bool {
@@ -1033,7 +1085,12 @@ impl remote::Bridge for AppBridge {
     }
 
     fn pending_calls(&self) -> Vec<remote::PendingCall> {
-        self.app.state::<remote::PendingCalls>().list(remote::now())
+        let voice_openai = self.call_voice_allows_openai();
+        let mut list = self.app.state::<remote::PendingCalls>().list(remote::now());
+        for call in &mut list {
+            bot_calls::enrich_pending_call(&self.app, call, voice_openai);
+        }
+        list
     }
 
     fn phone(&self, node: &str, action: phone::Action) -> Result<serde_json::Value, String> {
@@ -3090,6 +3147,11 @@ async fn call_voice_status(
     )
     .await;
     remote_audio_codex::decide_call_voice(choice, consent, &probe)
+}
+
+#[tauri::command]
+fn call_voice_timings() -> Vec<call_timings::CallTimingEntry> {
+    call_timings::list(&env::support_dir())
 }
 
 #[tauri::command]
@@ -5423,6 +5485,7 @@ pub fn run() {
             pty_capture_restore,
             save_layout,
             call_voice_status,
+            call_voice_timings,
             tile_info,
             git_branches,
             lens_try,

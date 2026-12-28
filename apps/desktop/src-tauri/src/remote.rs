@@ -370,6 +370,8 @@ pub enum Request {
         #[serde(default)]
         blocked: bool,
     },
+    /// Grants remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call.
+    CallAllowBotOpenai { call_id: String },
     /// Calls the desktop is ringing the phone with.
     PendingCalls,
     PushSubscription,
@@ -548,6 +550,12 @@ pub struct PendingCall {
     /// The first thing the user said, sent as the first turn after answering.
     pub initial_prompt: Option<String>,
     pub ts: u64,
+    /// True when this bot does not yet have OpenAI consent and either its model or call voice uses OpenAI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_openai_consent_needed: Option<bool>,
+    /// True when the bot's own model may send words to OpenAI (false: local computer voice can answer without consent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_words_need_openai: Option<bool>,
 }
 
 /// What `call_start` hands back.
@@ -1045,6 +1053,20 @@ pub trait Bridge: Send + Sync {
     fn call_voice_should_use_codex(&self) -> bool {
         self.call_voice_decision().effective == crate::remote_audio_codex::CALL_VOICE_CODEX
     }
+    /// Optional unix timestamp (seconds) when an exhausted Codex quota window resets.
+    fn call_codex_reset_at(&self) -> Option<u64> {
+        None
+    }
+    /// Grants remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call.
+    fn call_allow_bot_openai(&self, _call_id: &str) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// Agent and model identifier for latency telemetry (no user content).
+    fn call_agent_meta(&self, _call_id: &str) -> (String, String) {
+        (String::new(), String::new())
+    }
+    /// Records one local-only call reply latency sample (durations and metadata only).
+    fn call_record_timing(&self, _entry: crate::call_timings::CallTimingEntry) {}
     /// Signals the desktop UI to show the one-time OpenAI consent notice while the call proceeds locally.
     fn call_voice_notify_consent_needed(&self) {}
     /// Optional intermediate STT fallback via Codex transcription (ChatGPT listens, Desk agent answers, Reverb speaks).
@@ -2241,6 +2263,15 @@ impl Core {
                 self.push.mark_call_reach(&call_id, reach);
                 Response::Done { data: serde_json::json!({ "ok": true }) }
             }
+            Request::CallAllowBotOpenai { call_id } => {
+                if !terminal_access {
+                    return error("forbidden", "terminal access is disabled for this device");
+                }
+                match self.bridge.call_allow_bot_openai(&call_id) {
+                    Ok(()) => Response::Done { data: serde_json::json!({ "ok": true }) },
+                    Err(e) => error("call", e),
+                }
+            }
             Request::PendingCalls => {
                 if !terminal_access {
                     return error("forbidden", "terminal access is disabled for this device");
@@ -3098,6 +3129,8 @@ mod tests {
                 project: None,
                 initial_prompt: None,
                 ts: 7,
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             }]
         }
         fn decline_pending_call(&self, id: &str) -> bool {
@@ -4424,6 +4457,8 @@ mod tests {
             project: None,
             initial_prompt: None,
             ts: 100,
+            bot_openai_consent_needed: None,
+            bot_words_need_openai: None,
         });
         assert!(p.peek("a", 101).is_some());
         assert!(p.peek("a", 101).is_some(), "peeking leaves it ringing");
@@ -4508,6 +4543,8 @@ mod tests {
             project: None,
             initial_prompt: None,
             ts,
+            bot_openai_consent_needed: None,
+            bot_words_need_openai: None,
         };
         let p = PendingCalls::default();
         p.push(ring("a", 100));
@@ -4741,6 +4778,8 @@ mod tests {
             project: None,
             initial_prompt: None,
             ts,
+            bot_openai_consent_needed: None,
+            bot_words_need_openai: None,
         }
     }
 
@@ -5229,6 +5268,7 @@ mod tests {
         bridge.pending.push(PendingCall {
             id: "ring-1".into(), agent: "claude".into(), title: "Bot dzwoni".into(),
             reason: "Wynik".into(), project: None, initial_prompt: None, ts: now(),
+            bot_openai_consent_needed: None, bot_words_need_openai: None,
         });
         let r = ask(t);
         assert!(r.get("rest").is_none());

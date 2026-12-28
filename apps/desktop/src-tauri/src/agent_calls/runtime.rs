@@ -243,13 +243,25 @@ impl PhonePush for IrohPhonePush<'_> {
                 project: Some(r.session.path.clone()),
                 initial_prompt: None,
                 ts: r.at,
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             });
-        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock).
+        // Wake push delivery immediately (on a background thread, since `dispatch` holds the engine lock)
+        // and pre-warm local TTS/STT while the phone is ringing so fallback starts with zero cold load.
         let app = self.0.clone();
         std::thread::spawn(move || {
             if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
                 let _ = remote.push().enable_calls();
                 let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
+            }
+            #[cfg(feature = "voice")]
+            {
+                if let Some(tts) = app.try_state::<crate::voice::tts::Tts>() {
+                    tts.warm_remote_reverb();
+                }
+                if let Some(stt) = app.try_state::<crate::voice::stt::Stt>() {
+                    stt.warm(&app);
+                }
             }
         });
         Ok(())
@@ -368,6 +380,17 @@ pub(crate) fn uses_codex(app: &AppHandle, id: &str) -> bool {
     // The chat can have been switched to another agent since. One that sleeps tells no agent: `bot_call_live` asks the
     // window for it before any word goes out.
     if a.target.is_chat() { super::chat::as_chat(app, a.session).agent == "codex" } else { a.target.agent == Agent::Codex }
+}
+
+/// Agent and model metadata for an active session call (for latency telemetry only).
+pub(crate) fn meta(app: &AppHandle, id: &str) -> Option<(String, String)> {
+    let active = app.state::<Calls>().active.lock().unwrap().get(id).cloned()?;
+    let agent = if active.target.is_chat() {
+        super::chat::as_chat(app, active.session).agent
+    } else {
+        active.session.agent
+    };
+    Some((agent, String::new()))
 }
 
 pub fn is_call(app: &AppHandle, id: &str) -> bool {

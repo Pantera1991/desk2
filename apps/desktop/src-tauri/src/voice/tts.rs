@@ -1813,7 +1813,12 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
             project: call.cwd.clone(),
             initial_prompt: call.initial_prompt.clone(),
             ts: crate::remote::now(),
+            bot_openai_consent_needed: None,
+            bot_words_need_openai: None,
         });
+    }
+    if let Some(tts) = app.try_state::<Tts>() {
+        tts.warm_remote_reverb();
     }
     let _ = app.emit_to("main", CALL_INCOMING_EVENT, call);
 }

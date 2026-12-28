@@ -934,6 +934,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const callTexts = useMemo(() => ({
     ringChannel: t.callRingChannel, ringTitle: (ring: { title: string }) => ring.title,
+    answerLabel: t.callAnswer, declineLabel: t.callDecline,
     noPermission: t.callNoPermission, noVoice: t.callNoVoice, voiceError: t.callVoiceError,
     voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
     locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
@@ -955,14 +956,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, []);
   openCall.current = () => { setSpeaker(ownSpeakerRef.current); showCall(); live.open(); };
   const { phase } = live.state;
-  const ringId = phase === 'ringing' ? live.state.ring?.id ?? null : null;
+  const ringId = live.state.ring?.id ?? null;
   const calling = top?.k === 'call';
   useEffect(() => {
     if (!ringId) return;
     // Answered incoming calls behave like a regular phone call (earpiece / headset by default).
     setSpeaker(false);
   }, [ringId]);
-  useEffect(() => { if (ringId && approvals.active && !calling) showCall(); }, [approvals.active, calling, ringId, showCall]);
+  const callNeedsScreen = (phase === 'ringing' && !!ringId) || phase === 'connecting' || phase === 'listening' || phase === 'thinking' || phase === 'speaking';
+  useEffect(() => { if (callNeedsScreen && approvals.active && !calling) showCall(); }, [approvals.active, callNeedsScreen, calling, showCall]);
   // An ended call stays when there is something to read or to do about it; else its screen closes by itself.
   const nothingLeft = phase === 'ended' && !live.state.lines.length && !live.state.failure && !live.state.error;
   useEffect(() => {

@@ -100,6 +100,46 @@ pub(crate) fn allows_openai(app: &AppHandle, call: &str) -> bool {
     bot.is_some_and(|bot| bot_has_consent(app, &bot))
 }
 
+/// Agent and model metadata for an active bot call (for latency telemetry only).
+pub(crate) fn meta(app: &AppHandle, call: &str) -> Option<(String, String)> {
+    let caller = line().active.get(call).map(|a| a.caller.clone())?;
+    let model = app
+        .try_state::<crate::automations::AppAutomations>()
+        .and_then(|store| store.0.list().into_iter().find(|entry| entry.id == caller.id))
+        .map(|entry| entry.spec.model)
+        .unwrap_or_default();
+    Some((caller.agent, model))
+}
+
+/// Annotates a pending bot ring with whether per-bot OpenAI consent is still missing
+/// (either because the bot's own model may send words to OpenAI, or because the owner's
+/// call voice uses OpenAI/Codex) so the phone can embed "Answer & allow" on the same screen.
+pub(crate) fn enrich_pending_call<R: Runtime>(app: &AppHandle<R>, call: &mut PendingCall, voice_allows_openai: bool) {
+    let Some(caller) = line().ringing.get(&call.id).map(|ring| ring.caller.clone()) else { return };
+    let words_need = configured_recipient(app, &caller.id) != Some(false);
+    let has_consent = bot_has_consent(app, &caller.id);
+    if !has_consent && (words_need || voice_allows_openai) {
+        call.bot_openai_consent_needed = Some(true);
+        call.bot_words_need_openai = Some(words_need);
+    }
+}
+
+/// Records remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call.
+pub(crate) fn allow_ring_openai(app: &AppHandle, id: &str) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let caller = line().ringing.get(id).map(|ring| ring.caller.clone())
+        .ok_or_else(|| tr!("To połączenie już nie dzwoni.", "This call is no longer ringing.").to_string())?;
+    let desk = app.state::<crate::App>();
+    let mut layout = crate::layout::load(&desk.layout_path);
+    if !layout.bot_call_openai.iter().any(|existing| existing == &caller.id) {
+        layout.bot_call_openai.push(caller.id);
+        let normalized = layout.normalized();
+        crate::layout::save(&desk.layout_path, &normalized).map_err(|e| e.to_string())?;
+        crate::remote_audio_codex::notify_call_voice_policy_changed();
+    }
+    Ok(())
+}
+
 fn check_ring(app: &AppHandle, id: &str) -> Result<(), String> {
     let caller = line().ringing.get(id).map(|ring| ring.caller.clone())
         .ok_or_else(|| tr!("To połączenie już nie dzwoni.", "This call is no longer ringing.").to_string())?;
@@ -256,11 +296,17 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
                 project: project.clone(),
                 initial_prompt: None,
                 ts: remote::now(),
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             });
         }
         if let Some(remote) = app.try_state::<remote::RemoteState>() {
             let _ = remote.push().enable_calls();
             let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
+        }
+        #[cfg(feature = "voice")]
+        if let Some(tts) = app.try_state::<crate::voice::tts::Tts>() {
+            tts.warm_remote_reverb();
         }
     }
     if matches!(destination, Destination::Mac | Destination::Both) {

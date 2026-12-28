@@ -10,6 +10,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -57,8 +58,98 @@ class DeskCallsModule : Module() {
     const val CALL_CHANNEL_ID = "desk-incoming-call-v1"
     const val ACTION_RING = "expo.modules.deskcalls.action.RING"
     const val ACTION_DISMISS_RING = "expo.modules.deskcalls.action.DISMISS_RING"
+    const val ACTION_DECLINE_CALL = "expo.modules.deskcalls.action.DECLINE_CALL"
+    const val ACTION_KEEPALIVE_DECLINE = "expo.modules.deskiroh.action.DECLINE_CALL"
     const val ACTION_TEST_RING = "expo.modules.deskcalls.action.TEST_RING"
+    const val KEEPALIVE_CALL_TAG = "desk-call"
+    const val KEEPALIVE_NOTICE_ID = 4202
     private const val TEST_RING_REQUEST_CODE = 4299
+    private const val ACTION_TTL_MS = 90_000L
+
+    private data class PendingCallAction(val action: String, val id: String, val atMs: Long)
+
+    @Volatile private var activeInstance: DeskCallsModule? = null
+    private val actionLock = Any()
+    private var pendingAction: PendingCallAction? = null
+    private val recentActions = LinkedHashMap<String, Pair<String, Long>>()
+
+    internal fun recordAndEmitAction(context: Context, action: String, ringId: String): Boolean {
+      val now = SystemClock.elapsedRealtime()
+      val key = ringId.ifBlank { "__any__" }
+      val accepted = synchronized(actionLock) {
+        val it = recentActions.entries.iterator()
+        while (it.hasNext()) {
+          if (now - it.next().value.second > ACTION_TTL_MS) it.remove()
+        }
+        val prev = recentActions[key]
+        if (prev != null && (prev.first == "answer" || prev.first == action)) {
+          false
+        } else {
+          recentActions[key] = action to now
+          while (recentActions.size > 32) {
+            val oldest = recentActions.entries.firstOrNull()?.key ?: break
+            recentActions.remove(oldest)
+          }
+          pendingAction = PendingCallAction(action, ringId, now)
+          true
+        }
+      }
+      if (!accepted) return false
+      if (action == "decline" && ringId.isNotBlank()) {
+        context.sendBroadcast(
+          Intent(ACTION_KEEPALIVE_DECLINE)
+            .setPackage(context.packageName)
+            .putExtra("ringId", ringId)
+        )
+      }
+      val instance = activeInstance
+      if (instance != null) {
+        try {
+          instance.sendEvent("onCallAction", mapOf("action" to action, "id" to ringId))
+        } catch (_: Throwable) {
+          // JS listener may not be ready yet; pendingAction will be consumed via consumeCallAction().
+        }
+      }
+      return true
+    }
+
+    internal fun consumePendingAction(): Map<String, String>? {
+      val now = SystemClock.elapsedRealtime()
+      val taken = synchronized(actionLock) {
+        val cur = pendingAction
+        pendingAction = null
+        cur
+      } ?: return null
+      if (now - taken.atMs > ACTION_TTL_MS) return null
+      return mapOf("action" to taken.action, "id" to taken.id)
+    }
+
+    internal fun dismissAllCallNotifications(context: Context, id: String? = null) {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      if (!id.isNullOrBlank()) {
+        manager.cancel("desk-call:$id", 1)
+      }
+      manager.cancel(KEEPALIVE_CALL_TAG, KEEPALIVE_NOTICE_ID)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        try {
+          for (active in manager.activeNotifications) {
+            val tag = active.tag
+            if (tag == KEEPALIVE_CALL_TAG || (tag != null && tag.startsWith("desk-call:"))) {
+              manager.cancel(tag, active.id)
+            }
+          }
+        } catch (_: Throwable) {
+          // Best-effort sweep.
+        }
+      }
+      context.sendBroadcast(Intent(ACTION_DISMISS_RING).setPackage(context.packageName))
+      activeInstance?.handler?.post { activeInstance?.stopTone() }
+    }
+
+    internal fun handleDeclineFromNotification(context: Context, ringId: String) {
+      dismissAllCallNotifications(context, ringId)
+      recordAndEmitAction(context, "decline", ringId)
+    }
 
     internal fun ensureCallChannel(context: Context, channelName: String): NotificationChannel? {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
@@ -84,6 +175,9 @@ class DeskCallsModule : Module() {
         return "unavailable"
       if (!manager.areNotificationsEnabled()) return "unavailable"
       ensureCallChannel(context, channelName)
+      // Replace any older ringing notification (including DeskKeepAliveService's) so two never stack.
+      manager.cancel(KEEPALIVE_CALL_TAG, KEEPALIVE_NOTICE_ID)
+      val polish = context.resources.configuration.locales[0]?.language == "pl"
       // An immutable launch intent only foregrounds the existing app. The JS side must
       // re-read pendingCalls over the paired transport; no caller or approval is trusted here.
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -96,6 +190,7 @@ class DeskCallsModule : Module() {
       val ringIntent = Intent(context, DeskRingActivity::class.java).apply {
         action = ACTION_RING
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        putExtra("ringId", id)
         putExtra("title", title.take(160))
         putExtra("body", body.take(300))
         putExtra("tag", "desk-call:$id")
@@ -103,6 +198,26 @@ class DeskCallsModule : Module() {
       }
       val fullScreenPending = PendingIntent.getActivity(
         context, (id.hashCode() xor 0x55aa), ringIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      val answerIntent = Intent(context, DeskRingActivity::class.java).apply {
+        action = ACTION_RING
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        putExtra("directAction", "answer")
+        putExtra("ringId", id)
+        putExtra("tag", "desk-call:$id")
+        putExtra("notificationId", 1)
+      }
+      val answerPending = PendingIntent.getActivity(
+        context, (id.hashCode() xor 0x33cc), answerIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      val declineIntent = Intent(context, DeskCallActionReceiver::class.java).apply {
+        action = ACTION_DECLINE_CALL
+        putExtra("ringId", id)
+      }
+      val declinePending = PendingIntent.getBroadcast(
+        context, (id.hashCode() xor 0x77ee), declineIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       )
       val fullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
@@ -129,6 +244,8 @@ class DeskCallsModule : Module() {
         .setContentIntent(tapPending)
         .setAutoCancel(true)
         .setTimeoutAfter(60_000)
+        .addAction(Notification.Action.Builder(null as Icon?, if (polish) "Odrzuć" else "Decline", declinePending).build())
+        .addAction(Notification.Action.Builder(null as Icon?, if (polish) "Odbierz" else "Answer", answerPending).build())
       if (fullScreen) builder.setFullScreenIntent(fullScreenPending, true)
       val built = builder.build()
       built.flags = built.flags or Notification.FLAG_INSISTENT
@@ -146,7 +263,13 @@ class DeskCallsModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DeskCalls")
-    Events("onCallSpeechDone", "onCallSpeechStopped", "onCallSpeechError", "onCallAudioRouteChanged")
+    Events("onCallSpeechDone", "onCallSpeechStopped", "onCallSpeechError", "onCallAudioRouteChanged", "onCallAction")
+    OnCreate {
+      activeInstance = this@DeskCallsModule
+    }
+    AsyncFunction("consumeCallAction") {
+      consumePendingAction()
+    }
     AsyncFunction("startRing") {
       stopTone()
       appContext.reactContext?.let { context ->
@@ -162,8 +285,7 @@ class DeskCallsModule : Module() {
     }
     AsyncFunction("dismiss") { id: String ->
       appContext.reactContext?.let { context ->
-        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel("desk-call:$id", 1)
-        context.sendBroadcast(Intent(ACTION_DISMISS_RING).setPackage(context.packageName))
+        dismissAllCallNotifications(context, id)
       }
     }
     AsyncFunction("readiness") { channelName: String ->
@@ -344,6 +466,7 @@ class DeskCallsModule : Module() {
       }
     }.runOnQueue(Queues.MAIN)
     OnDestroy {
+      if (activeInstance === this@DeskCallsModule) activeInstance = null
       handler.post {
         stopTone()
         callTts?.shutdown()

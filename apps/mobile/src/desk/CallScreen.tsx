@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { formatString, useI18n } from '../i18n';
+import { formatString, useI18n, type Messages } from '../i18n';
 import { FONTS, useTheme } from '../theme';
-import { callsBack, type PendingRing } from '../callLogic';
+import { callsBack, type CallVoiceRoute, type PendingRing } from '../callLogic';
 import type { LiveCall } from '../useLiveCall';
 import { CallAura, DeskLightBars, DockAura, type GlowMode } from './CallGlow';
 import { Act, CopyAct, Fade, Kard, NARROW, NUMBERS, Pair, Txt } from './chatKit';
@@ -47,6 +47,62 @@ const calledBy = (title?: string) => /^(.+) dzwoni$/.exec(title ?? '')?.[1];
 
 /** Bot calls carry the `bot-call-` id prefix from the desktop (or `agent === 'bot'`). */
 const isBotRing = (ring: PendingRing) => ring.id.startsWith('bot-call-') || ring.agent === 'bot';
+
+function formatResetClock(resetAt: number, locale: string): string {
+  const d = new Date(resetAt * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return locale === 'en' ? `${hh}:${mm}` : `${hh}:${mm}`;
+}
+
+/** Short muted line explaining which voice engine carries the call and why when on fallback. */
+export function formatVoiceRoute(route: CallVoiceRoute | null, t: Messages, locale: string): string {
+  if (!route) return '';
+  if (route.engine === 'codex') return t.callVoiceCodex;
+  if (route.engine === 'codex_stt') return t.callVoiceCodexStt;
+  const base = route.engine === 'phone' ? t.callVoicePhone : t.callVoiceLocal;
+  const reason = (() => {
+    switch (route.reason) {
+      case null:
+      case undefined:
+      case '':
+      case 'choice_local':
+      case 'codex_active':
+        return '';
+      case 'rate_limited': {
+        const at = route.resetAt ? formatResetClock(route.resetAt, locale) : '';
+        return at ? formatString(t.callVoiceReasonRateLimitedUntil, { time: at }) : t.callVoiceReasonRateLimited;
+      }
+      case 'bot_no_consent':
+        return t.callVoiceReasonBotNoConsent;
+      case 'waiting_consent':
+      case 'consent_denied':
+        return t.callVoiceReasonNoConsent;
+      case 'not_chatgpt_plan':
+        return t.callVoiceReasonNotLoggedIn;
+      case 'codex_missing':
+        return t.callVoiceReasonMissing;
+      case 'custom_endpoint':
+        return t.callVoiceReasonCustomEndpoint;
+      case 'realtime_unsupported':
+        return t.callVoiceReasonUnsupported;
+      case 'connection_failed':
+      case 'disconnected':
+      case 'probe_failed':
+        return t.callVoiceReasonConnection;
+      case 'old_desk':
+        return t.callVoiceReasonOldDesk;
+      case 'reverb_missing':
+        return t.callVoiceReasonNoComputerVoice;
+      case 'weak_link':
+        return t.callVoiceReasonWeakLink;
+      default:
+        return '';
+    }
+  })();
+  return reason ? `${base} · ${reason}` : base;
+}
 
 /** Surface and high-contrast accents for Desk's Obsidian and Paper voice screen. */
 function useVoiceColors() {
@@ -123,8 +179,8 @@ const Sign = ({ d }: { d: string }) => (
   <View style={[s.sign, { backgroundColor: C.waitingTint }]}><Icon d={d} size={30} color={C.waiting} /></View>
 );
 
-/** Quiet top bar: single muted line on active voice screens, titled header on ended calls. */
-function Head({ meta, title, note, right }: { meta?: string; title?: string; note?: string; right?: ReactNode }) {
+/** Quiet top bar: single muted line on active voice screens (plus optional voice-route caption), titled header on ended calls. */
+function Head({ meta, sub, title, note, right }: { meta?: string; sub?: string; title?: string; note?: string; right?: ReactNode }) {
   const ios = Platform.OS === 'ios';
   const { tight } = useScale();
   if (title) {
@@ -143,6 +199,7 @@ function Head({ meta, title, note, right }: { meta?: string; title?: string; not
       {ios ? <View style={{ width: right ? 84 : MIN_TOUCH }} /> : null}
       <View style={{ flex: 1, minWidth: 0, alignItems: ios ? 'center' : 'flex-start' }}>
         {meta ? <Txt size="sm" muted one style={NUMBERS}>{meta}</Txt> : null}
+        {sub && !tight ? <Txt size="xs" muted one style={NUMBERS}>{sub}</Txt> : null}
       </View>
       {right ?? (ios ? <View style={{ width: MIN_TOUCH }} /> : null)}
     </View>
@@ -170,11 +227,10 @@ function Screen({ glow, onLevel, children }: { glow: GlowMode; onLevel?: Call['o
   );
 }
 
-/** Somebody calls the user (agent or bot): calm Desk canvas, sage-green light bars, clear decision. */
-function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>) {
+/** Incoming caller details rendered inside the shared voice canvas so answering transitions in-place without unmounting the glow. */
+function IncomingBody({ w, ring, computer }: { w: Words; ring: PendingRing; computer: string }) {
   const { t } = useI18n();
-  const { fontScale, large, small, tight } = useScale();
-  const ring = call.state.ring!;
+  const { large, tight } = useScale();
   const bot = isBotRing(ring);
   const agent = ring.agent ?? 'claude';
   const folder = ring.project ? folderName(ring.project) : '';
@@ -182,43 +238,29 @@ function Incoming({ w, call, computer }: Pick<Props, 'w' | 'call' | 'computer'>)
   const callerName = caller ?? agentName(agent, w);
 
   return (
-    <Screen glow="ring">
-      <Head meta={`Desk · ${computer}`} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={[s.ring, large && { gap: 10, paddingVertical: 14 }]}>
-        {tight ? null : (
-          <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 20 }]}>
-            {bot ? <Icon d={ICON.bot} size={large ? 30 : 38} color={C.accentText} /> : <AgentIcon agent={agent} size={large ? 30 : 38} />}
-          </View>
-        )}
-        {bot ? (
-          <View style={s.botBadge}><Txt size="xs" strong color={C.accentText}>{t.callBotBadge}</Txt></View>
-        ) : null}
-        <Text
-          accessibilityRole="header"
-          style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
-        >
-          {formatString(t.callCalling, { agent: callerName })}
-        </Text>
-        {folder ? <View style={s.chip}><Txt size="sm" mono>{folder}</Txt></View> : null}
-        {ring.title && !caller && ring.title !== ring.reason && ring.title !== folder ? (
-          <Txt size="sm" muted style={{ textAlign: 'center' }}>{ring.title}</Txt>
-        ) : null}
-        <Txt size={tight ? 'md' : 'lg'} strong style={{ textAlign: 'center', maxWidth: 320 }}>{ring.reason}</Txt>
-        {ring.initialPrompt?.trim() ? <View style={s.asks}><Txt size="sm" selectable>{ring.initialPrompt}</Txt></View> : null}
-        {tight ? null : <Txt size="sm" muted style={{ textAlign: 'center' }}>{formatString(t.callFrom, { computer })}</Txt>}
-      </ScrollView>
-      <View style={s.dock}>
-        <View style={s.dockWrap}>
-          <DockAura mode="ring" />
-          <DeskLightBars mode="ring" compact={small} />
-          <View style={s.pair}>
-            <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
-            <Big kind="good" d={ICON.call} label={t.callAnswer} onPress={() => call.answer()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
-          </View>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={[s.ring, large && { gap: 10, paddingVertical: 14 }]}>
+      {tight ? null : (
+        <View style={[s.caller, large && { width: 64, height: 64, borderRadius: 20 }]}>
+          {bot ? <Icon d={ICON.bot} size={large ? 30 : 38} color={C.accentText} /> : <AgentIcon agent={agent} size={large ? 30 : 38} />}
         </View>
-        <Act kind="text" d={ICON.keyboard} label={t.callReplyText} onPress={() => call.answer(true)} style={{ minHeight: MIN_TOUCH }} />
-      </View>
-    </Screen>
+      )}
+      {bot ? (
+        <View style={s.botBadge}><Txt size="xs" strong color={C.accentText}>{t.callBotBadge}</Txt></View>
+      ) : null}
+      <Text
+        accessibilityRole="header"
+        style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
+      >
+        {formatString(t.callCalling, { agent: callerName })}
+      </Text>
+      {folder ? <View style={s.chip}><Txt size="sm" mono>{folder}</Txt></View> : null}
+      {ring.title && !caller && ring.title !== ring.reason && ring.title !== folder ? (
+        <Txt size="sm" muted style={{ textAlign: 'center' }}>{ring.title}</Txt>
+      ) : null}
+      <Txt size={tight ? 'md' : 'lg'} strong style={{ textAlign: 'center', maxWidth: 320 }}>{ring.reason}</Txt>
+      {ring.initialPrompt?.trim() ? <View style={s.asks}><Txt size="sm" selectable>{ring.initialPrompt}</Txt></View> : null}
+      {tight ? null : <Txt size="sm" muted style={{ textAlign: 'center' }}>{formatString(t.callFrom, { computer })}</Txt>}
+    </ScrollView>
   );
 }
 
@@ -229,12 +271,13 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
   const { failure, error } = call.state;
   const again = () => call.open();
   return (
-    <Screen glow="off">
+    <>
       <Head meta={`Desk · ${computer}`} right={<IconTap d={ICON.close} label={t.callClose} onPress={onClose} />} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         {failure === 'mic' ? <Middle sign={tight ? null : <Sign d={ICON.micOff} />} title={t.callMicTitle} note={t.callMicBody} />
-          : failure === 'offline' ? <Middle sign={tight ? null : <Sign d={ICON.power} />} title={formatString(t.callOfflineTitle, { computer })} note={[t.callOfflineBody, note].filter(Boolean).join(' ')} />
-            : <Middle sign={tight ? null : <Sign d={ICON.alert} />} title={t.callProblemTitle} note={error ?? ''} />}
+          : failure === 'openai_consent' ? <Middle sign={tight ? null : <Sign d={ICON.bot} />} title={t.callOpenaiConsentTitle} note={formatString(t.callOpenaiConsentBody, { computer })} />
+            : failure === 'offline' ? <Middle sign={tight ? null : <Sign d={ICON.power} />} title={formatString(t.callOfflineTitle, { computer })} note={[t.callOfflineBody, note].filter(Boolean).join(' ')} />
+              : <Middle sign={tight ? null : <Sign d={ICON.alert} />} title={t.callProblemTitle} note={error ?? ''} />}
       </ScrollView>
       <View style={s.dock}>
         {failure === 'mic' ? (
@@ -242,6 +285,11 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
             <Big kind="main" label={t.callSettings} onPress={onSettings} />
             <Big d={ICON.keyboard} label={t.callInstead} onPress={() => call.open(true)} />
             <Act kind="text" label={t.callClose} onPress={onClose} style={{ minHeight: MIN_TOUCH }} />
+          </>
+        ) : failure === 'openai_consent' ? (
+          <>
+            <Big kind="main" label={t.callOpenaiConsentRetry} onPress={() => call.answer(false, { allowBotOpenai: true })} />
+            <Big label={t.callDecline} onPress={() => call.decline()} />
           </>
         ) : failure === 'offline' ? (
           <>
@@ -256,7 +304,7 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
           </View>
         )}
       </View>
-    </Screen>
+    </>
   );
 }
 
@@ -332,7 +380,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
   const { lines, sec, error } = call.state;
   const written = lines.map((l) => `${l.who === 'u' ? t.callYou : 'Desk'}: ${l.text}`).join('\n\n');
   return (
-    <Screen glow="off">
+    <>
       <Head title={t.callEndedTitle} note={`${clock(sec)} · ${computer}`} />
       <Talk w={w} call={call} onCopy={onCopy} onSettings={onSettings} />
       <View style={s.dock}>
@@ -343,7 +391,7 @@ function Ended({ w, call, computer, onCopy, onClose, onSettings }: Props) {
           <Big kind="main" d={ICON.mic} label={t.callAgain} onPress={() => call.open()} style={{ flexGrow: 1 }} />
         </View>
       </View>
-    </Screen>
+    </>
   );
 }
 
@@ -401,35 +449,36 @@ function StatusStrip({ w, call, connecting, silent }: Pick<Props, 'w' | 'call' |
 
 export function CallScreen(props: Props) {
   const { w, call, computer, owner, speaker, onSpeaker, onCopy, onSettings } = props;
-  const { t } = useI18n();
-  const { large, small, tight } = useScale();
+  const { t, locale } = useI18n();
+  const { fontScale, large, small, tight } = useScale();
   const vc = useVoiceColors();
   const [draft, setDraft] = useState('');
   const { state } = call;
   const { phase, typing, muted, lines, heard, error } = state;
 
-  if (phase === 'ringing' && state.ring) return <Incoming w={w} call={call} computer={computer} />;
-  if (phase === 'ended') {
-    if (state.failure || (!lines.length && state.error)) return <Stopped {...props} />;
-    return <Ended {...props} />;
-  }
-
-  // The user's own call passes through `ringing` on its way to the computer.
-  const connecting = phase === 'connecting' || phase === 'idle' || phase === 'ringing';
+  const incoming = phase === 'ringing' && !!state.ring;
+  const ended = phase === 'ended';
+  // The user's own call passes through `ringing` (with ring === null) on its way to the computer.
+  const connecting = !incoming && !ended && (phase === 'connecting' || phase === 'idle' || phase === 'ringing');
   const busy = connecting || phase === 'thinking' || !!state.working;
   const empty = !lines.length && !heard && !error;
   const caller = calledBy(state.ring?.title) ?? state.ring?.title;
   const who = caller || computer;
-  const meta = empty ? (caller || `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
+  const meta = incoming ? `Desk · ${computer}` : empty ? (caller || `Desk · ${computer}`) : `${who} · ${clock(state.sec)}`;
+  const voiceRouteLine = !incoming && !ended ? formatVoiceRoute(state.voiceRoute, t, locale) : '';
+  const botConsentOnRing = incoming && !!state.ring?.botOpenaiConsentNeeded;
+  const botCanUseLocalVoice = botConsentOnRing && state.ring?.botWordsNeedOpenai === false;
 
-  const glow: GlowMode = typing ? 'type'
-    : connecting ? 'connect'
-      : muted ? 'muted'
-        : error ? 'warn'
-          : phase === 'thinking' ? 'think'
-            : phase === 'speaking' ? 'speak'
-              : heard ? 'hear'
-                : 'listen';
+  const glow: GlowMode = ended ? 'off'
+    : incoming ? 'ring'
+      : typing ? 'type'
+        : connecting ? 'connect'
+          : muted ? 'muted'
+            : error ? 'warn'
+              : phase === 'thinking' ? 'think'
+                : phase === 'speaking' ? 'speak'
+                  : heard ? 'hear'
+                    : 'listen';
 
   const trimmedOwner = owner?.trim() ?? '';
   const greetLine1 = trimmedOwner ? formatString(t.callGreetName, { name: trimmedOwner }) : t.callGreet;
@@ -437,138 +486,170 @@ export function CallScreen(props: Props) {
   const send = () => { call.submitText(draft); setDraft(''); };
   const canSend = !busy && !!draft.trim();
 
+  // Keep one persistent `<Screen>`, `<CallAura>`, `<DockAura>`, and `<DeskLightBars>` across
+  // `ringing -> connecting -> speaking/listening` so answering transitions seamlessly without flicker.
   return (
     <Screen glow={glow} onLevel={call.onLevel}>
-      <Head
-        meta={meta}
-        right={typing ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t.callEnd} onPress={end} style={s.headEnd}>
-            <Txt size="sm" strong color={vc.endFg}>{t.callEnd}</Txt>
-          </Pressable>
-        ) : (
-          <IconTap
-            d={ICON.speaker}
-            label={t.callSpeaker}
-            selected={speaker}
-            back={speaker ? C.tint : undefined}
-            color={speaker ? C.accentText : C.text}
-            onPress={onSpeaker}
-          />
-        )}
-      />
-      <Keyboard>
-        <Talk w={w} call={call} onCopy={onCopy} onSettings={onSettings}>
-          {empty ? (
-            connecting ? (
-              <View style={s.welcome}>
-                <DeskMark size={tight ? 34 : 42} tileSize={tight ? 54 : 72} dimmed />
-                <Text
-                  accessibilityRole="header"
-                  style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
-                >
-                  {formatString(t.callConnectingTo, { computer })}
-                </Text>
-                <Txt muted style={{ textAlign: 'center' }}>{t.callConnectHint}</Txt>
-              </View>
+      {ended ? (
+        state.failure || (!lines.length && state.error) ? <Stopped {...props} /> : <Ended {...props} />
+      ) : (
+        <>
+          <Head
+            meta={meta}
+            sub={voiceRouteLine || undefined}
+            right={incoming ? undefined : typing ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={t.callEnd} onPress={end} style={s.headEnd}>
+                <Txt size="sm" strong color={vc.endFg}>{t.callEnd}</Txt>
+              </Pressable>
             ) : (
-              <View style={s.welcome}>
-                <DeskMark size={tight ? 34 : 44} tileSize={tight ? 54 : 72} />
-                <View style={{ alignItems: 'center', gap: 4 }}>
-                  <Text
-                    accessibilityRole="header"
-                    style={[s.greetMain, { color: C.text, fontSize: tight ? 22 : 28, lineHeight: tight ? 28 : 36 }]}
-                  >
-                    {greetLine1}
-                  </Text>
-                  <Text
-                    style={[s.greetSub, { color: C.muted, fontSize: tight ? 20 : 26, lineHeight: tight ? 26 : 34 }]}
-                  >
-                    {t.callGreetSub}
-                  </Text>
-                </View>
-              </View>
-            )
-          ) : null}
-        </Talk>
+              <IconTap
+                d={ICON.speaker}
+                label={t.callSpeaker}
+                selected={speaker}
+                back={speaker ? C.tint : undefined}
+                color={speaker ? C.accentText : C.text}
+                onPress={onSpeaker}
+              />
+            )}
+          />
+          <Keyboard>
+            {incoming ? (
+              <IncomingBody w={w} ring={state.ring!} computer={computer} />
+            ) : (
+              <Talk w={w} call={call} onCopy={onCopy} onSettings={onSettings}>
+                {empty ? (
+                  connecting ? (
+                    <View style={s.welcome}>
+                      <DeskMark size={tight ? 34 : 42} tileSize={tight ? 54 : 72} dimmed />
+                      <Text
+                        accessibilityRole="header"
+                        style={[s.greetMain, { color: C.text, fontSize: tight ? 20 : 24, lineHeight: tight ? 26 : 32 }]}
+                      >
+                        {formatString(t.callConnectingTo, { computer })}
+                      </Text>
+                      <Txt muted style={{ textAlign: 'center' }}>{t.callConnectHint}</Txt>
+                    </View>
+                  ) : (
+                    <View style={s.welcome}>
+                      <DeskMark size={tight ? 34 : 44} tileSize={tight ? 54 : 72} />
+                      <View style={{ alignItems: 'center', gap: 4 }}>
+                        <Text
+                          accessibilityRole="header"
+                          style={[s.greetMain, { color: C.text, fontSize: tight ? 22 : 28, lineHeight: tight ? 28 : 36 }]}
+                        >
+                          {greetLine1}
+                        </Text>
+                        <Text
+                          style={[s.greetSub, { color: C.muted, fontSize: tight ? 20 : 26, lineHeight: tight ? 26 : 34 }]}
+                        >
+                          {t.callGreetSub}
+                        </Text>
+                      </View>
+                    </View>
+                  )
+                ) : null}
+              </Talk>
+            )}
 
-        <View style={[s.dock, typing && { paddingBottom: 6, gap: 6 }]}>
-          {typing ? (
-            <>
-              <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10 }}>
-                {busy && !connecting
-                  ? (state.activity
-                      ? `${state.activity}, ${lasted((state.sec - state.since) * 1000, w)}`
-                      : formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }))
-                  : t.callTypingHint}
-              </Txt>
-              <View style={s.dockWrap}>
-                <DockAura mode="type" />
-                <View style={[s.barType, { borderColor: C.edge }]}>
-                  <IconTap d={ICON.mic} label={t.callTalk} back={vc.dockWell} onPress={() => call.setTyping(false)} />
-                  <TextInput
-                    accessibilityLabel={t.callField}
-                    placeholder={t.callField}
-                    placeholderTextColor={vc.askFg}
-                    autoFocus
-                    autoCorrect
-                    multiline
-                    value={draft}
-                    onChangeText={setDraft}
-                    style={s.field}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t.callSend}
-                    accessibilityState={{ disabled: !canSend }}
-                    disabled={!canSend}
-                    onPress={send}
-                    style={[s.sendBtn, !canSend && { opacity: 0.42 }]}
-                  >
-                    <Icon d={ICON.up} size={22} color={C.ink} width={2.2} />
-                  </Pressable>
-                </View>
-              </View>
-            </>
-          ) : (
-            <>
-              <StatusStrip w={w} call={call} connecting={connecting} silent={props.silent && !callsBack(state.callId ?? '')} />
+            <View style={[s.dock, !incoming && typing && { paddingBottom: 6, gap: 6 }]}>
+              {!incoming && typing ? (
+                <Txt size="sm" muted accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10 }}>
+                  {busy && !connecting
+                    ? (state.activity
+                        ? `${state.activity}, ${lasted((state.sec - state.since) * 1000, w)}`
+                        : formatString(t.callBusy, { time: lasted((state.sec - state.since) * 1000, w) }))
+                    : t.callTypingHint}
+                </Txt>
+              ) : !incoming ? (
+                <StatusStrip w={w} call={call} connecting={connecting} silent={props.silent && !callsBack(state.callId ?? '')} />
+              ) : null}
+
               <View style={s.dockWrap}>
                 <DockAura mode={glow} onLevel={call.onLevel} />
                 <DeskLightBars mode={glow} onLevel={call.onLevel} compact={small} />
-                <View style={[s.bar, { borderColor: C.edge }]}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={t.callType}
-                    onPress={() => call.setTyping(true)}
-                    style={({ pressed }) => [s.askBtn, { backgroundColor: vc.dockWell }, pressed && { opacity: 0.78 }]}
-                  >
-                    {large ? null : <Icon d={ICON.keyboard} size={20} color={vc.askFg} />}
-                    <Txt one color={vc.askFg} style={{ flexShrink: 1 }}>
-                      {large ? t.callAskShort : t.callAsk}
-                    </Txt>
-                  </Pressable>
-                  <IconTap
-                    d={muted ? ICON.micOff : ICON.mic}
-                    label={muted ? t.callUnmute : t.callMute}
-                    selected={muted}
-                    disabled={connecting}
-                    back={muted ? C.cta : vc.dockWell}
-                    color={muted ? C.ink : connecting ? C.muted : C.text}
-                    onPress={() => call.toggleMute()}
-                  />
-                  <IconTap
-                    d={ICON.close}
-                    label={t.callEnd}
-                    back={vc.endBg}
-                    color={vc.endFg}
-                    onPress={end}
-                  />
-                </View>
+                {incoming ? (
+                  botConsentOnRing ? (
+                    <View style={{ gap: 8 }}>
+                      <Txt size="sm" muted style={{ textAlign: 'center', paddingHorizontal: 8 }}>{t.callBotOpenaiNote}</Txt>
+                      <View style={s.pair}>
+                        <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                        <Big kind="good" d={ICON.call} label={t.callAnswerAllow} onPress={() => call.answer(false, { allowBotOpenai: true })} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                      </View>
+                      {botCanUseLocalVoice ? (
+                        <Big d={ICON.call} label={t.callAnswerLocal} onPress={() => call.answer(false)} />
+                      ) : null}
+                    </View>
+                  ) : (
+                    <View style={s.pair}>
+                      <Big turned kind="bad" d={ICON.call} label={t.callDecline} onPress={() => call.decline()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                      <Big kind="good" d={ICON.call} label={t.callAnswer} onPress={() => call.answer()} style={{ flexGrow: 1, flexBasis: 126 * fontScale }} />
+                    </View>
+                  )
+                ) : typing ? (
+                  <View style={[s.barType, { borderColor: C.edge }]}>
+                    <IconTap d={ICON.mic} label={t.callTalk} back={vc.dockWell} onPress={() => call.setTyping(false)} />
+                    <TextInput
+                      accessibilityLabel={t.callField}
+                      placeholder={t.callField}
+                      placeholderTextColor={vc.askFg}
+                      autoFocus
+                      autoCorrect
+                      multiline
+                      value={draft}
+                      onChangeText={setDraft}
+                      style={s.field}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.callSend}
+                      accessibilityState={{ disabled: !canSend }}
+                      disabled={!canSend}
+                      onPress={send}
+                      style={[s.sendBtn, !canSend && { opacity: 0.42 }]}
+                    >
+                      <Icon d={ICON.up} size={22} color={C.ink} width={2.2} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={[s.bar, { borderColor: C.edge }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.callType}
+                      onPress={() => call.setTyping(true)}
+                      style={({ pressed }) => [s.askBtn, { backgroundColor: vc.dockWell }, pressed && { opacity: 0.78 }]}
+                    >
+                      {large ? null : <Icon d={ICON.keyboard} size={20} color={vc.askFg} />}
+                      <Txt one color={vc.askFg} style={{ flexShrink: 1 }}>
+                        {large ? t.callAskShort : t.callAsk}
+                      </Txt>
+                    </Pressable>
+                    <IconTap
+                      d={muted ? ICON.micOff : ICON.mic}
+                      label={muted ? t.callUnmute : t.callMute}
+                      selected={muted}
+                      disabled={connecting}
+                      back={muted ? C.cta : vc.dockWell}
+                      color={muted ? C.ink : connecting ? C.muted : C.text}
+                      onPress={() => call.toggleMute()}
+                    />
+                    <IconTap
+                      d={ICON.close}
+                      label={t.callEnd}
+                      back={vc.endBg}
+                      color={vc.endFg}
+                      onPress={end}
+                    />
+                  </View>
+                )}
               </View>
-            </>
-          )}
-        </View>
-      </Keyboard>
+
+              {incoming && (!botConsentOnRing || botCanUseLocalVoice) ? (
+                <Act kind="text" d={ICON.keyboard} label={t.callReplyText} onPress={() => call.answer(true)} style={{ minHeight: MIN_TOUCH }} />
+              ) : null}
+            </View>
+          </Keyboard>
+        </>
+      )}
     </Screen>
   );
 }

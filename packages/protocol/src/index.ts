@@ -1688,6 +1688,10 @@ export interface RemotePendingCall {
   project: string | null;
   initialPrompt: string | null;
   ts: number;
+  /** True when this bot does not yet have remembered OpenAI consent (`botCallOpenai`) and either its model or call voice uses OpenAI. */
+  botOpenaiConsentNeeded?: boolean;
+  /** True when the bot's own model may send words to OpenAI (false: local computer voice can answer without OpenAI consent). */
+  botWordsNeedOpenai?: boolean;
 }
 
 export interface RemoteBotReply {
@@ -2247,6 +2251,8 @@ export type RemoteRequest =
   | { type: "callEnd"; callId: string }
   /** Phone confirms that an incoming call is actively ringing (or reports that system settings silenced it). */
   | { type: "callRinging"; callId: string; blocked?: boolean }
+  /** Grants remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call. */
+  | { type: "callAllowBotOpenai"; callId: string }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
   /**
@@ -2612,6 +2618,20 @@ export interface CallVoiceStatus {
     | "probe_failed";
   needsConsent: boolean;
   codexReady: boolean;
+}
+
+export type CallTimingRoute = "codex" | "codex_stt" | "phone" | "whisper";
+
+/** Local-only voice call reply timing (durations & metadata only, never speech text or audio). */
+export interface CallTimingEntry {
+  ts: number;
+  route: CallTimingRoute;
+  agent: string;
+  model: string;
+  sttMs?: number;
+  agentMs?: number;
+  ttsMs?: number;
+  totalMs: number;
 }
 
 export interface VoiceLiveEngineStatus {

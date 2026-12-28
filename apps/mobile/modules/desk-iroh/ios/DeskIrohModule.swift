@@ -81,7 +81,7 @@ public class DeskIrohModule: Module {
         speaker: speaker,
         phoneEars: phoneEars,
         onEvent: { [weak self] json in self?.sendEvent("onCallAudioEvent", ["json": json]) },
-        onLevel: { [weak self] level in self?.sendEvent("onCallAudioLevel", ["level": level]) }
+        onLevel: { [weak self] level, source in self?.sendEvent("onCallAudioLevel", ["level": level, "source": source]) }
       )
       do {
         try engine.start()
