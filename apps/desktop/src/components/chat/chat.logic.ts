@@ -719,7 +719,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       if (prevTurns !== nextTurns && prevTurns.length > 0 && nextTurns.length > prevTurns.length) {
         const prevFirstId = prevTurns[0]!.id;
         const prepended = nextTurns.findIndex((turn) => turn.id === prevFirstId);
-        if (prepended > 0) {
+        // Only expand the rendered window when the top of `prevTurns` was already visible;
+        // when scrolled at the bottom with hidden turns above, keep the viewport untouched.
+        if (prepended > 0 && this.state.visibleLimit >= prevTurns.length) {
           this.setState((st) => ({ visibleLimit: st.visibleLimit + prepended }));
         }
       }

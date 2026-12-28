@@ -3,6 +3,7 @@ import {
   activeHistoryBackend,
   ChatHistoryWriter,
   clearHistoryWindow,
+  corruptPathFromError,
   getHistoryWindow,
   INITIAL_DISK_WINDOW,
   LOAD_MORE_DISK_WINDOW,
@@ -280,6 +281,12 @@ export class KeptChats {
   private diskPrefix = new Map<string, number>();
   /** Ids currently hydrating their tail from disk (never overwrite disk with empty turns while in flight). */
   private hydrating = new Map<string, Promise<void>>();
+  /** Ids currently running initial transcript recovery (deduplicated per conversation). */
+  private recovering = new Map<string, Promise<void>>();
+  /** Last session id for which initial transcript recovery already completed in this launch. */
+  private recoveredSession = new Map<string, string>();
+  /** Ids currently prepending recovered/older turns into `store` (never trigger a redundant disk write). */
+  private applyingHistory = new Set<string>();
   /** Ids whose tail has been loaded from disk or created fresh during this session. */
   private loadedFromDisk = new Set<string>();
   /** `store.clearCount(id)` captured when `id` was opened/written, so `/clear` cancels stale async loads. */
@@ -340,6 +347,16 @@ export class KeptChats {
     this.index.set(entry.id, entry);
     this.records.set(entry.id, entryToRecord(entry));
     this.publish();
+    if (!this.history || !this.store.get(entry.id)) return;
+    if (!this.loadedFromDisk.has(entry.id) && !this.hydrating.has(entry.id)) {
+      void this.hydrate(entry.id);
+    } else if (!entry.recoveredComplete && !this.hydrating.has(entry.id)) {
+      void this.recoverIfNeeded(entry.id, {
+        owner: entry.owner,
+        sessionId: entry.sessionId,
+        knownRecoveredComplete: entry.recoveredComplete,
+      });
+    }
   }
 
   /** Syncs metadata index from disk (recovers the list if WebKit cleared localStorage or another window wrote). */
@@ -351,10 +368,22 @@ export class KeptChats {
     for (const entry of entries) {
       if (entry.kind !== "loose" && entry.kind !== "tile") continue;
       const prev = this.index.get(entry.id);
-      if (!prev || entry.updatedAt > prev.updatedAt || entry.turnCount > prev.turnCount) {
+      if (
+        !prev
+        || entry.updatedAt > prev.updatedAt
+        || entry.turnCount > prev.turnCount
+        || (entry.recoveredComplete && !prev.recoveredComplete)
+      ) {
         this.index.set(entry.id, entry);
         this.records.set(entry.id, entryToRecord(entry));
         changed = true;
+      }
+      if (this.store.get(entry.id) && !entry.recoveredComplete && !this.hydrating.has(entry.id)) {
+        void this.recoverIfNeeded(entry.id, {
+          owner: entry.owner,
+          sessionId: entry.sessionId,
+          knownRecoveredComplete: entry.recoveredComplete,
+        });
       }
     }
     if (changed) {
@@ -377,17 +406,17 @@ export class KeptChats {
     await this.writer.flush();
   }
 
-  /** Awaits initial disk hydration for `id` if it is in flight (used by phone bridge and update resume). */
+  /** Awaits initial disk hydration and transcript recovery for `id` if in flight (used by phone bridge and update resume). */
   async ensureLoaded(id: string): Promise<void> {
     if (!this.history) return;
     const pending = this.hydrating.get(id);
     if (pending) {
       await pending;
-      return;
-    }
-    if (!this.loadedFromDisk.has(id) && this.index.has(id) && this.store.get(id)) {
+    } else if (!this.loadedFromDisk.has(id) && this.index.has(id) && this.store.get(id)) {
       await this.hydrate(id);
     }
+    const recovering = this.recovering.get(id);
+    if (recovering) await recovering;
   }
 
   /** Loads the next older page of turns from disk (or the next transcript chunk) into `store`. */
@@ -395,13 +424,24 @@ export class KeptChats {
     if (!this.history) return 0;
     const inflight = this.hydrating.get(id);
     if (inflight) await inflight;
+    const recovering = this.recovering.get(id);
+    if (recovering) await recovering;
     const prefix = this.diskPrefix.get(id) ?? 0;
     const expectedClear = this.store.clearCount(id);
     if (prefix > 0) {
       setHistoryWindow(id, { loading: true });
       try {
         const page = await this.history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
-        if (!page || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return 0;
+        if (!page || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) {
+          setHistoryWindow(id, { loading: false });
+          return 0;
+        }
+        if (page.corruptPath) {
+          const beforeLen = this.store.get(id)?.chat.turns.length ?? 0;
+          await this.handleCorruptRead(id, page.corruptPath, expectedClear, page.owner, page.sessionId);
+          const afterLen = this.store.get(id)?.chat.turns.length ?? 0;
+          return Math.max(0, afterLen - beforeLen);
+        }
         const older = reopened(id, page.turns).turns;
         this.diskPrefix.set(id, page.startOffset);
         setHistoryWindow(id, {
@@ -410,11 +450,17 @@ export class KeptChats {
           loading: false,
         });
         if (older.length) {
-          this.store.prependTurns(id, older);
-          this.markWrittenSnapshot(id);
+          this.prependSilently(id, older);
         }
         return older.length;
-      } catch {
+      } catch (err) {
+        const corruptPath = corruptPathFromError(err);
+        if (corruptPath !== null) {
+          const beforeLen = this.store.get(id)?.chat.turns.length ?? 0;
+          await this.handleCorruptRead(id, corruptPath, expectedClear);
+          const afterLen = this.store.get(id)?.chat.turns.length ?? 0;
+          return Math.max(0, afterLen - beforeLen);
+        }
         setHistoryWindow(id, { loading: false });
         return 0;
       }
@@ -434,7 +480,10 @@ export class KeptChats {
         olderChunk: true,
         limit: LOAD_MORE_DISK_WINDOW,
       });
-      if (!res || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return 0;
+      if (!res || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) {
+        setHistoryWindow(id, { loading: false });
+        return 0;
+      }
       this.diskPrefix.set(id, res.startOffset);
       setHistoryWindow(id, {
         diskPrefix: res.startOffset,
@@ -443,8 +492,7 @@ export class KeptChats {
       });
       if (res.prependedTurns.length) {
         const older = reopened(id, res.prependedTurns).turns;
-        this.store.prependTurns(id, older);
-        this.markWrittenSnapshot(id);
+        this.prependSilently(id, older);
         return older.length;
       }
       return 0;
@@ -452,6 +500,140 @@ export class KeptChats {
       setHistoryWindow(id, { loading: false });
       return 0;
     }
+  }
+
+  private prependSilently(id: string, turns: Turn[]) {
+    if (!turns.length) return;
+    this.applyingHistory.add(id);
+    try {
+      this.store.prependTurns(id, turns);
+    } finally {
+      this.applyingHistory.delete(id);
+    }
+    this.markWrittenSnapshot(id);
+  }
+
+  private recoverIfNeeded(
+    id: string,
+    opts?: { owner?: SessionOwner; sessionId?: string | null; knownRecoveredComplete?: boolean; knownStartOffset?: number },
+  ): Promise<void> {
+    if (!this.history?.recover) return Promise.resolve();
+    const existing = this.recovering.get(id);
+    if (existing) return existing;
+    const cur = this.store.get(id);
+    if (!cur || cur.meta.temporary || cur.meta.mirror) return Promise.resolve();
+    const idx = this.index.get(id);
+    const sessionId = opts?.sessionId ?? cur.chat.sessionId ?? idx?.sessionId ?? null;
+    if (!sessionId) return Promise.resolve();
+    if (opts?.knownRecoveredComplete ?? idx?.recoveredComplete) return Promise.resolve();
+    const prefix = opts?.knownStartOffset ?? this.diskPrefix.get(id) ?? 0;
+    if (prefix > 0) return Promise.resolve();
+    if (this.recoveredSession.get(id) === sessionId) return Promise.resolve();
+
+    const expectedClear = this.store.clearCount(id);
+    this.knownClear.set(id, expectedClear);
+    const owner = opts?.owner ?? this.store.sessionOwner(id) ?? idx?.owner;
+
+    let job: Promise<void> | undefined;
+    job = (async () => {
+      try {
+        const res = await this.history!.recover!({
+          id,
+          agent: recoveryAgentOf(cur.meta, owner),
+          account: owner?.account ?? cur.meta.account ?? null,
+          cwd: cur.meta.cwd || null,
+          sessionId,
+          olderChunk: false,
+          limit: INITIAL_DISK_WINDOW,
+        }).catch(() => null);
+        if (!res || !this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
+        this.recoveredSession.set(id, sessionId);
+        this.diskPrefix.set(id, res.startOffset);
+        registerOlderLoader(id, () => this.loadOlder(id));
+        setHistoryWindow(id, {
+          diskPrefix: res.startOffset,
+          hasMoreTranscript: res.hasMoreInTranscript,
+          loading: false,
+        });
+        if (res.prependedTurns.length) {
+          this.prependSilently(id, reopened(id, res.prependedTurns).turns);
+        }
+        const latestIdx = this.index.get(id);
+        if (latestIdx) {
+          this.index.set(id, {
+            ...latestIdx,
+            turnCount: Math.max(latestIdx.turnCount, res.totalTurns),
+            recoveredComplete: res.complete,
+            hasMoreInTranscript: res.hasMoreInTranscript,
+          });
+          writeLocalIndex(this.storage, this.index);
+        }
+      } finally {
+        if (this.recovering.get(id) === job) this.recovering.delete(id);
+      }
+    })();
+    this.recovering.set(id, job);
+    return job;
+  }
+
+  private async handleCorruptRead(
+    id: string,
+    corruptPath: string,
+    expectedClear: number,
+    pageOwner?: SessionOwner,
+    pageSessionId?: string | null,
+  ): Promise<void> {
+    const cur = this.store.get(id);
+    if (!cur || cur.meta.temporary || cur.meta.mirror || this.store.clearCount(id) !== expectedClear) return;
+    const idx = this.index.get(id);
+    const sessionId = pageSessionId ?? cur.chat.sessionId ?? idx?.sessionId ?? null;
+    let noticePath = corruptPath;
+
+    if (sessionId && this.history?.recover) {
+      const owner = pageOwner ?? this.store.sessionOwner(id) ?? idx?.owner;
+      const res = await this.history.recover({
+        id,
+        agent: recoveryAgentOf(cur.meta, owner),
+        account: owner?.account ?? cur.meta.account ?? null,
+        cwd: cur.meta.cwd || null,
+        sessionId,
+        olderChunk: false,
+        limit: INITIAL_DISK_WINDOW,
+        repairCorrupt: true,
+      }).catch(() => null);
+      if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
+      if (res && res.foundTranscript && (res.addedTotal > 0 || res.prependedTurns.length > 0)) {
+        if (res.quarantinedPath) noticePath = res.quarantinedPath;
+        this.recoveredSession.set(id, sessionId);
+        this.diskPrefix.set(id, res.startOffset);
+        registerOlderLoader(id, () => this.loadOlder(id));
+        if (res.prependedTurns.length) {
+          this.prependSilently(id, reopened(id, res.prependedTurns).turns);
+        }
+        setHistoryWindow(id, {
+          diskPrefix: res.startOffset,
+          hasMoreTranscript: res.hasMoreInTranscript,
+          loading: false,
+          corruptNotice: { recovered: true, path: noticePath },
+        });
+        const latestIdx = this.index.get(id);
+        if (latestIdx) {
+          this.index.set(id, {
+            ...latestIdx,
+            turnCount: res.totalTurns,
+            recoveredComplete: res.complete,
+            hasMoreInTranscript: res.hasMoreInTranscript,
+          });
+          writeLocalIndex(this.storage, this.index);
+        }
+        return;
+      }
+    }
+
+    setHistoryWindow(id, {
+      loading: false,
+      corruptNotice: { recovered: false, path: noticePath },
+    });
   }
 
   private markWrittenSnapshot(id: string) {
@@ -484,6 +666,13 @@ export class KeptChats {
         if (!this.store.get(id) || this.store.clearCount(id) !== expectedClear) return;
         this.loadedFromDisk.add(id);
         if (page) {
+          if (page.corruptPath) {
+            if (page.turns.length) {
+              this.prependSilently(id, reopened(id, page.turns).turns);
+            }
+            await this.handleCorruptRead(id, page.corruptPath, expectedClear, page.owner, page.sessionId);
+            return;
+          }
           this.diskPrefix.set(id, page.startOffset);
           setHistoryWindow(id, {
             diskPrefix: page.startOffset,
@@ -492,49 +681,21 @@ export class KeptChats {
           });
           registerOlderLoader(id, () => this.loadOlder(id));
           if (page.turns.length) {
-            this.store.prependTurns(id, reopened(id, page.turns).turns);
-            this.markWrittenSnapshot(id);
+            this.prependSilently(id, reopened(id, page.turns).turns);
           }
-          const sessionId = page.sessionId ?? this.store.get(id)?.chat.sessionId ?? null;
-          if (sessionId && !page.recoveredComplete && page.startOffset === 0 && this.history!.recover) {
-            const cur = this.store.get(id);
-            if (cur && !cur.meta.temporary && !cur.meta.mirror) {
-              const res = await this.history!.recover({
-                id,
-                agent: recoveryAgentOf(cur.meta, page.owner ?? this.store.sessionOwner(id)),
-                account: page.owner?.account ?? this.store.sessionOwner(id)?.account ?? cur.meta.account ?? null,
-                cwd: cur.meta.cwd || null,
-                sessionId,
-                olderChunk: false,
-                limit: INITIAL_DISK_WINDOW,
-              }).catch(() => null);
-              if (res && this.store.get(id) && this.store.clearCount(id) === expectedClear) {
-                this.diskPrefix.set(id, res.startOffset);
-                setHistoryWindow(id, {
-                  diskPrefix: res.startOffset,
-                  hasMoreTranscript: res.hasMoreInTranscript,
-                  loading: false,
-                });
-                if (res.prependedTurns.length) {
-                  this.store.prependTurns(id, reopened(id, res.prependedTurns).turns);
-                  this.markWrittenSnapshot(id);
-                }
-                const idx = this.index.get(id);
-                if (idx) {
-                  this.index.set(id, {
-                    ...idx,
-                    turnCount: res.totalTurns,
-                    recoveredComplete: res.complete,
-                    hasMoreInTranscript: res.hasMoreInTranscript,
-                  });
-                  writeLocalIndex(this.storage, this.index);
-                }
-              }
-            }
-          }
+          await this.recoverIfNeeded(id, {
+            owner: page.owner,
+            sessionId: page.sessionId,
+            knownRecoveredComplete: page.recoveredComplete,
+            knownStartOffset: page.startOffset,
+          });
         }
-      } catch {
-        /* locked or missing file: keep whatever metadata/turns are already seeded */
+      } catch (err) {
+        const corruptPath = corruptPathFromError(err);
+        if (corruptPath !== null && this.store.get(id) && this.store.clearCount(id) === expectedClear) {
+          this.loadedFromDisk.add(id);
+          await this.handleCorruptRead(id, corruptPath, expectedClear);
+        }
       } finally {
         if (this.hydrating.get(id) === job) this.hydrating.delete(id);
         if (this.deferredWrite.delete(id)) {
@@ -552,6 +713,8 @@ export class KeptChats {
   private onForgotten = (id: string) => {
     this.writer?.cancel(id);
     this.hydrating.delete(id);
+    this.recovering.delete(id);
+    this.recoveredSession.delete(id);
     this.deferredWrite.delete(id);
     this.loadedFromDisk.delete(id);
     this.diskPrefix.delete(id);
@@ -656,6 +819,8 @@ export class KeptChats {
     if (this.store.get(id)) {
       if (this.history && !this.loadedFromDisk.has(id) && !this.hydrating.has(id) && this.index.has(id)) {
         void this.hydrate(id);
+      } else if (this.history && !this.hydrating.has(id) && this.index.has(id)) {
+        void this.recoverIfNeeded(id);
       }
       return true;
     }
@@ -808,11 +973,15 @@ export class KeptChats {
   revive(slug: string) {
     const id = tileChatId(slug);
     const now = this.store.get(id)?.chat;
-    if (now?.turns.length || now?.sessionId) return;
+    if (now?.turns.length || now?.sessionId) {
+      if (this.history && !this.hydrating.has(id) && this.index.has(id)) void this.recoverIfNeeded(id);
+      return;
+    }
     const stored = this.read(id);
     if (!stored) return;
     this.seed(id, stored);
     if (this.history && !stored.turns.length && this.index.has(id)) void this.hydrate(id);
+    else if (this.history && this.index.has(id)) void this.recoverIfNeeded(id);
   }
 
   /** Takes a conversation off the list (and deletes its disk file). Returns the way back. */
@@ -836,6 +1005,8 @@ export class KeptChats {
     void this.store.close(id);
     this.storage?.removeItem(PREFIX + id);
     this.hydrating.delete(id);
+    this.recovering.delete(id);
+    this.recoveredSession.delete(id);
     this.deferredWrite.delete(id);
     this.loadedFromDisk.delete(id);
     this.diskPrefix.delete(id);
@@ -899,11 +1070,21 @@ export class KeptChats {
         this.records.set(id, entryToRecord(entry));
         writeLocalIndex(this.storage, this.index);
         // Once verified on disk with all turns merged, legacy localStorage copy is safely retired.
+        let retiredLegacy = false;
         try {
           if (this.storage?.getItem(PREFIX + id) !== null && entry.turnCount >= (this.readLegacy(id)?.turns.length ?? 0)) {
             this.storage?.removeItem(PREFIX + id);
+            retiredLegacy = true;
           }
         } catch { /* ignore */ }
+        // If a live message beat background migration and retired the legacy key, still recover any truncated start once.
+        if (retiredLegacy && !entry.recoveredComplete) {
+          void this.recoverIfNeeded(id, {
+            owner: entry.owner,
+            sessionId: entry.sessionId,
+            knownRecoveredComplete: entry.recoveredComplete,
+          });
+        }
       },
     );
   }
@@ -920,6 +1101,8 @@ export class KeptChats {
         this.knownClear.set(id, curClear);
         this.writer?.cancel(id);
         this.hydrating.delete(id);
+        this.recovering.delete(id);
+        this.recoveredSession.delete(id);
         this.deferredWrite.delete(id);
         this.diskPrefix.delete(id);
         this.loadedFromDisk.add(id);
@@ -931,6 +1114,10 @@ export class KeptChats {
         this.written.delete(id);
         void this.history?.delete(id).catch(() => {});
         changed = true;
+      }
+      if (this.applyingHistory.has(id)) {
+        this.markWrittenSnapshot(id);
+        continue;
       }
       if (!t.chat.turns.length) {
         // Still hydrating from disk: never delete or overwrite with empty turns.
