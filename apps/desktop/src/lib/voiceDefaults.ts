@@ -297,9 +297,10 @@ export const LIVE_MODEL_OPTIONS: readonly { id: string; label: string }[] = CHAT
   .filter((m) => m.agent === "claude")
   .map((m) => ({ id: m.id, label: m.name }));
 
+/** Sonnet unless the person chose otherwise: a spoken answer is short, and Opus takes much more of the weekly limit. */
 export function getLiveModel(): string {
   const raw = readStorage(LIVE_MODEL_STORAGE_KEY);
-  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? LIVE_MODEL_OPTIONS[0].id;
+  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? "sonnet";
 }
 
 export function setLiveModel(model: string): void {

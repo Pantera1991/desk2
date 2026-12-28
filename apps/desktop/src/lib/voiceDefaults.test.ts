@@ -147,12 +147,12 @@ it("recommends one set, and one press sets voice while keeping TinyASR dictation
   expect(getDictationProvider()).toBe("claude");
 });
 
-it("a live conversation runs on Opus until the person picks another Claude model", () => {
-  expect(getLiveModel()).toBe("opus");
-  setLiveModel("sonnet");
+it("a live conversation runs on the cheaper Sonnet until the person picks another Claude model", () => {
   expect(getLiveModel()).toBe("sonnet");
-  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  setLiveModel("opus");
   expect(getLiveModel()).toBe("opus");
+  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  expect(getLiveModel()).toBe("sonnet");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });
 
