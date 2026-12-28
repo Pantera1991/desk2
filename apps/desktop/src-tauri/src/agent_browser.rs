@@ -1995,7 +1995,7 @@ pub fn cli_start(profile_id: Option<&str>) -> Result<String, String> {
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
-/// Start only the MCP server during discovery. The first tool call opens the browser.
+/// Answer discovery from what earlier sessions wrote down. The first tool call starts the MCP program and the browser.
 pub fn cli_mcp(profile_id: Option<&str>) -> Result<i32, String> {
     env::init_cli();
     let support = env::support_dir();
