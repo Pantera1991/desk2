@@ -766,6 +766,7 @@ enum Job {
     Raw {
         app: AppHandle,
         samples: Vec<f32>,
+        partial: bool,
         reply: mpsc::SyncSender<Result<String, String>>,
     },
 }
@@ -908,20 +909,24 @@ impl Stt {
                                 tr_pending.store(false, Ordering::Release);
                             }
                         }
-                        Job::Raw { app, samples, reply } => {
+                        Job::Raw { app, samples, partial, reply } => {
                             let res = if app.state::<crate::lock::Lock>().is_locked() {
                                 Err("Desk jest zablokowany".into())
                             } else {
                                 // The same care as for dictation: no hum, a quiet voice made louder, a rest after the last word.
-                                let audio =
-                                    super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE));
-                                let allow_retry = has_speech_energy(&samples);
+                                let audio = if partial {
+                                    super::mic::prepare_stt_audio(&samples, RATE)
+                                } else {
+                                    super::mic::with_rest(super::mic::prepare_stt_audio(&samples, RATE))
+                                };
+                                let mode = if partial { TinyMode::Partial } else { TinyMode::Final };
+                                let allow_retry = !partial && has_speech_energy(&samples);
                                 run_tiny_audio(
                                     &app,
                                     &mut tiny,
                                     &worker_runtime,
                                     &audio,
-                                    TinyMode::Final,
+                                    mode,
                                     allow_retry,
                                 )
                             };
@@ -1076,13 +1081,26 @@ impl Stt {
         }
         let (tx, rx) = mpsc::sync_channel(1);
         self.queue
-            .try_send(Job::Raw { app: app.clone(), samples, reply: tx })
+            .try_send(Job::Raw { app: app.clone(), samples, partial: false, reply: tx })
             .map_err(|e| match e {
                 mpsc::TrySendError::Full(_) => "Kolejka rozpoznawania mowy jest pełna".to_string(),
                 mpsc::TrySendError::Disconnected(_) => "Rozpoznawanie mowy zakończyło pracę".to_string(),
             })?;
         rx.recv_timeout(std::time::Duration::from_secs(30))
             .map_err(|_| "Przekroczono czas rozpoznawania mowy".to_string())?
+    }
+
+    /// Runs a fast non-retry TinyASR partial pass for live streaming dictation from a paired phone.
+    pub(crate) fn transcribe_pcm_partial(&self, app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
+        if samples.is_empty() {
+            return Ok(String::new());
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue
+            .try_send(Job::Raw { app: app.clone(), samples, partial: true, reply: tx })
+            .map_err(|_| String::new())?;
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| String::new())?
     }
 
     /// `spoken`: only at a pause and at the end, see `Pause`.
@@ -1333,7 +1351,7 @@ pub(crate) fn agent_text(raw: &str) -> Option<&str> {
         .then_some(command)
 }
 
-pub(super) fn silence(text: &str) -> bool {
+pub(crate) fn silence(text: &str) -> bool {
     text.trim_matches(|c: char| !c.is_alphanumeric()).is_empty()
 }
 

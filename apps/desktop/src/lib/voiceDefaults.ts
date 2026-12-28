@@ -33,8 +33,16 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
   requiresAnyAgent?: readonly string[];
 }[] = [
   {
+    id: "local",
+    label: "Lokalny (TinyASR, zalecane)",
+    agentId: "local",
+    hint: isMac()
+      ? "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu"
+      : "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym komputerze — działa lokalnie bez internetu",
+  },
+  {
     id: "claude",
-    label: "Claude (natywne /voice, zalecane)",
+    label: "Claude (natywne /voice)",
     agentId: "claude",
     hint: "Natywne dyktowanie Claude Code z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
     requiresAnyAgent: ["claude"],
@@ -52,12 +60,6 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
     agentId: "codex",
     hint: "Natywne dyktowanie Codex / ChatGPT z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
     requiresAnyAgent: ["codex"],
-  },
-  {
-    id: "local",
-    label: "Lokalny (TinyASR)",
-    agentId: "local",
-    hint: "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu",
   },
 ];
 
@@ -141,7 +143,6 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
       clickGrounder: "subscription",
       ttsMode: "auto",
     },
-    dictation: "claude",
   },
   {
     id: "hybrid",
@@ -354,7 +355,7 @@ const isDictationProvider = (raw: unknown): raw is DictationProvider =>
 
 export function getDictationProvider(): DictationProvider {
   const raw = readStorage(DICTATION_PROVIDER_STORAGE_KEY);
-  return isDictationProvider(raw) ? raw : startSet().dictation ?? "local";
+  return isDictationProvider(raw) ? raw : "local";
 }
 
 /** The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there. */

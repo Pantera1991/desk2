@@ -1021,6 +1021,31 @@ impl remote::Bridge for AppBridge {
         }
     }
 
+    fn dictation_audio_ready(&self) -> bool {
+        #[cfg(feature = "voice")]
+        {
+            voice::stt::Stt::has_local_model(&self.app)
+        }
+        #[cfg(not(feature = "voice"))]
+        false
+    }
+
+    fn dictation_audio_partial(&self, samples: Vec<f32>) -> Result<String, String> {
+        #[cfg(feature = "voice")]
+        {
+            let stt = self
+                .app
+                .try_state::<voice::stt::Stt>()
+                .ok_or_else(|| "Rozpoznawanie mowy nie jest gotowe".to_string())?;
+            return stt.transcribe_pcm_partial(&self.app, samples);
+        }
+        #[cfg(not(feature = "voice"))]
+        {
+            let _ = samples;
+            Err("Rozpoznawanie mowy nie jest dostępne".into())
+        }
+    }
+
     fn call_audio_synthesize(
         &self,
         call_id: &str,

@@ -521,7 +521,7 @@ function VoiceAndDictationSettings() {
         </div>
       </div>
 
-      <DictationSettingsCard />
+      <DictationSettingsCard voiceModels={voiceModels} />
     </div>
   );
 }
