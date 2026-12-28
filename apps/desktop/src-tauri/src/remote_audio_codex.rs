@@ -233,6 +233,9 @@ const TENTATIVE_SUSTAINED_BLOCKS: u8 = 5;
 /// Safety release for `UntilNextAssistantTurn`: if the interrupted assistant stream stays
 /// silent for this long after the user turn finished and new audio arrives without `turn.created`.
 const DOWNLINK_TURN_GAP: Duration = Duration::from_millis(1200);
+/// The same release when no user turn came at all: a long noise cut in, so ChatGPT never heard an
+/// interruption and may never announce a new turn. Without it the call would stay silent.
+const NO_USER_TURN_RELEASE: Duration = Duration::from_secs(4);
 /// Number of recent assistant replies kept for self-echo text matching.
 const RECENT_ASSISTANT_TEXTS: usize = 3;
 /// Maximum downlink PCM samples buffered while deciding cough vs real cut-in (~1.2 s).
@@ -1677,7 +1680,8 @@ impl BargeInState {
             } => {
                 let last_old = last_dropped_audible_at.unwrap_or(since);
                 if audible
-                    && user_turn_done_at.is_some()
+                    && (user_turn_done_at.is_some()
+                        || now.saturating_duration_since(since) >= NO_USER_TURN_RELEASE)
                     && now.saturating_duration_since(last_old) >= DOWNLINK_TURN_GAP
                 {
                     self.suppression = BargeSuppression::None;
@@ -3944,6 +3948,18 @@ mod tests {
         assert!(!b.is_suppressed(t0 + Duration::from_millis(2020), true));
     }
 
+    /// A noise without a user turn must not leave the call silent for good.
+    #[test]
+    fn a_cut_in_without_a_user_turn_does_not_silence_the_call_for_good() {
+        let t0 = Instant::now();
+        let mut b = BargeInState::new(1);
+        b.trigger_barge_in(t0);
+        for ms in (0..5000).step_by(500) {
+            assert!(b.is_suppressed(t0 + Duration::from_millis(ms), true), "the old answer goes on at {ms} ms");
+        }
+        assert!(!b.is_suppressed(t0 + Duration::from_millis(6000), true));
+    }
+
     /// Runs synthetic 16 kHz Codex downlink + phone uplink (with echo & delay) through
     /// `BargeInState` + `CutIn` in lock-step (matching live 20 ms downlink + 64 ms uplink blocks).
     /// Returns `(first_hush_after_secs, actions_after_at, confirmed_before_at)`.
@@ -4184,6 +4200,7 @@ mod tests {
                 matches!(act, BargeAction::ConfirmBargeIn { .. }),
                 "{word} must confirm barge-in, got {act:?}"
             );
+            assert!(b.is_suppressed(t0 + Duration::from_millis(1300), true));
             assert!(
                 b.is_suppressed(t0 + Duration::from_millis(2000), true),
                 "{word}: stale reply must stay suppressed until next assistant turn"
