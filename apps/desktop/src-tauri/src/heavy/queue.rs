@@ -13,6 +13,8 @@ const STARTS_WITHIN: Duration = Duration::from_secs(20);
 pub enum Reason {
     /// As many as may run at once.
     Full { used: u32, limit: u32 },
+    /// Another full test suite is already running in this project (including its worktrees).
+    Project,
     /// "I need the power" is on.
     Power,
     /// The processor is too hot.
@@ -27,6 +29,8 @@ pub struct Ask {
     pub id: String,
     pub owner: String,
     pub kind: Kind,
+    /// Canonical main project root (shared across worktrees of the same repo), when known.
+    pub project: Option<String>,
     pub since: Instant,
     /// Why it waits; None until it was first told to.
     pub reason: Option<Reason>,
@@ -36,7 +40,7 @@ pub struct Ask {
 pub struct Queue {
     waiting: Vec<Ask>,
     /// Let in, not seen running yet.
-    started: Vec<(String, Kind, Instant)>,
+    started: Vec<(String, Kind, Option<String>, Instant)>,
     running: Vec<Task>,
 }
 
@@ -49,9 +53,9 @@ impl Queue {
         &self.running
     }
 
-    pub fn ask(&mut self, id: String, owner: String, kind: Kind, now: Instant) {
+    pub fn ask(&mut self, id: String, owner: String, kind: Kind, project: Option<String>, now: Instant) {
         if !self.waiting.iter().any(|a| a.id == id) {
-            self.waiting.push(Ask { id, owner, kind, since: now, reason: None });
+            self.waiting.push(Ask { id, owner, kind, project, since: now, reason: None });
         }
     }
 
@@ -65,7 +69,7 @@ impl Queue {
         self.running = running;
         let mut taken = vec![false; self.running.len()];
         let running = &self.running;
-        self.started.retain(|(owner, kind, at)| {
+        self.started.retain(|(owner, kind, _, at)| {
             let age = now.duration_since(*at);
             let seen = running.iter().enumerate().position(|(i, t)| !taken[i] && t.kind == *kind && t.owner == *owner && t.secs <= age.as_secs() + 1);
             if let Some(i) = seen {
@@ -79,6 +83,12 @@ impl Queue {
         (self.running.iter().filter(|t| t.kind == kind).count() + self.started.iter().filter(|s| s.1 == kind).count()) as u32
     }
 
+    /// Whether a heavy task of `kind` is already running or starting in `project` (across all its worktrees).
+    pub fn project_busy(&self, kind: Kind, project: &str) -> bool {
+        self.running.iter().any(|t| t.kind == kind && t.project.as_deref() == Some(project))
+            || self.started.iter().any(|(_, k, p, _)| *k == kind && p.as_deref() == Some(project))
+    }
+
     /// No heavy work runs or is about to.
     pub fn idle(&self) -> bool {
         self.running.is_empty() && self.started.is_empty()
@@ -86,9 +96,12 @@ impl Queue {
 
     /// The first who waits only for a place goes although there is none.
     pub fn one_more(&mut self, now: Instant) -> Option<Ask> {
-        let i = self.waiting.iter().position(|a| matches!(a.reason, Some(Reason::Full { .. })))?;
+        let i = self.waiting.iter().position(|a| {
+            matches!(a.reason, Some(Reason::Full { .. }))
+                && !(a.kind == Kind::Test && a.project.as_deref().is_some_and(|p| self.project_busy(Kind::Test, p)))
+        })?;
         let ask = self.waiting.remove(i);
-        self.started.push((ask.owner.clone(), ask.kind, now));
+        self.started.push((ask.owner.clone(), ask.kind, ask.project.clone(), now));
         Some(ask)
     }
 
@@ -100,6 +113,12 @@ impl Queue {
         for mut ask in std::mem::take(&mut self.waiting) {
             let why = limits.and_then(|limits| {
                 held.filter(|why| *why != Reason::Memory || !self.idle()).or_else(|| {
+                    if ask.kind == Kind::Test
+                        && let Some(project) = ask.project.as_deref()
+                        && self.project_busy(Kind::Test, project)
+                    {
+                        return Some(Reason::Project);
+                    }
                     let (used, limit) = (self.used(ask.kind), limits.of(ask.kind));
                     // More may run than the limit says now: "3 of 2 taken" would look like a mistake.
                     (used >= limit).then_some(Reason::Full { used, limit: limit.max(used) })
@@ -111,7 +130,7 @@ impl Queue {
                     self.waiting.push(ask);
                 }
                 None => {
-                    self.started.push((ask.owner.clone(), ask.kind, now));
+                    self.started.push((ask.owner.clone(), ask.kind, ask.project.clone(), now));
                     go.push(ask);
                 }
             }
@@ -127,7 +146,11 @@ mod tests {
     const LIMITS: Option<Limits> = Some(Limits { builds: 1, tests: 2 });
 
     fn task(owner: &str, kind: Kind, secs: u64) -> Task {
-        Task { owner: owner.into(), kind, secs }
+        Task { owner: owner.into(), kind, secs, project: None }
+    }
+
+    fn project_task(owner: &str, kind: Kind, secs: u64, project: &str) -> Task {
+        Task { owner: owner.into(), kind, secs, project: Some(project.into()) }
     }
 
     fn ids(asks: &[Ask]) -> Vec<&str> {
@@ -140,11 +163,11 @@ mod tests {
         let at = |secs| start + Duration::from_secs(secs);
         let mut q = Queue::default();
         for (i, owner) in ["a", "b", "c", "d"].iter().enumerate() {
-            q.ask(format!("t{i}"), owner.to_string(), Kind::Test, start);
+            q.ask(format!("t{i}"), owner.to_string(), Kind::Test, None, start);
         }
         // Asking again does not take a second place.
-        q.ask("t3".into(), "d".into(), Kind::Test, start);
-        q.ask("b0".into(), "a".into(), Kind::Build, start);
+        q.ask("t3".into(), "d".into(), Kind::Test, None, start);
+        q.ask("b0".into(), "a".into(), Kind::Build, None, start);
         assert_eq!(ids(&q.decide(None, LIMITS, start)), ["t0", "t1", "b0"]);
         assert_eq!(ids(q.waiting()), ["t2", "t3"]);
         assert_eq!(q.waiting()[0].reason, Some(Reason::Full { used: 2, limit: 2 }));
@@ -161,8 +184,8 @@ mod tests {
     fn a_command_that_never_showed_up_frees_its_place() {
         let start = Instant::now();
         let mut q = Queue::default();
-        q.ask("b0".into(), "a".into(), Kind::Build, start);
-        q.ask("b1".into(), "a".into(), Kind::Build, start);
+        q.ask("b0".into(), "a".into(), Kind::Build, None, start);
+        q.ask("b1".into(), "a".into(), Kind::Build, None, start);
         assert_eq!(ids(&q.decide(None, LIMITS, start)), ["b0"]);
         // An older build of the same session is not the one just let in.
         let later = start + Duration::from_secs(5);
@@ -177,7 +200,7 @@ mod tests {
         let now = Instant::now();
         let mut q = Queue::default();
         for id in ["a", "b", "c"] {
-            q.ask(id.into(), id.into(), Kind::Test, now);
+            q.ask(id.into(), id.into(), Kind::Test, None, now);
         }
         assert_eq!(ids(&q.decide(Some(Reason::Memory), LIMITS, now)), ["a"]);
         assert!(q.waiting().iter().all(|a| a.reason == Some(Reason::Memory)));
@@ -185,7 +208,7 @@ mod tests {
         assert_eq!(q.one_more(now), None);
         assert_eq!(ids(&q.decide(None, LIMITS, now)), ["b"]);
         assert_eq!(q.one_more(now).map(|a| a.id).as_deref(), Some("c"));
-        q.ask("d".into(), "d".into(), Kind::Test, now);
+        q.ask("d".into(), "d".into(), Kind::Test, None, now);
         assert!(q.decide(None, LIMITS, now).is_empty());
         assert_eq!(q.waiting()[0].reason, Some(Reason::Full { used: 3, limit: 3 }));
     }
@@ -194,12 +217,33 @@ mod tests {
     fn holds_everybody_and_lets_everybody_go() {
         let now = Instant::now();
         let mut q = Queue::default();
-        q.ask("a".into(), "a".into(), Kind::Test, now);
-        q.ask("b".into(), "b".into(), Kind::Build, now);
+        q.ask("a".into(), "a".into(), Kind::Test, None, now);
+        q.ask("b".into(), "b".into(), Kind::Build, None, now);
         assert!(q.decide(Some(Reason::Power), LIMITS, now).is_empty());
         assert!(q.waiting().iter().all(|a| a.reason == Some(Reason::Power)));
         q.keep(|a| a.id != "a");
         // Turned off: no limits, no reasons.
         assert_eq!(ids(&q.decide(Some(Reason::Hot), None, now)), ["b"]);
+    }
+
+    #[test]
+    fn at_most_one_full_test_suite_runs_per_project_at_once() {
+        let start = Instant::now();
+        let mut q = Queue::default();
+        // Two sessions on the same project ("shop") and one on another project ("desk").
+        q.ask("shop-1".into(), "s1".into(), Kind::Test, Some("/work/shop".into()), start);
+        q.ask("shop-2".into(), "s2".into(), Kind::Test, Some("/work/shop".into()), start);
+        q.ask("desk-1".into(), "s3".into(), Kind::Test, Some("/work/desk".into()), start);
+        // Global limit is 2, so one from "shop" and one from "desk" start; second "shop" waits with Reason::Project.
+        assert_eq!(ids(&q.decide(None, LIMITS, start)), ["shop-1", "desk-1"]);
+        assert_eq!(ids(q.waiting()), ["shop-2"]);
+        assert_eq!(q.waiting()[0].reason, Some(Reason::Project));
+        // Spare CPU (`one_more`) never lets a second full test suite into the same project.
+        assert_eq!(q.one_more(start), None);
+        // Once s1's process appears and then finishes, s2 starts even while desk-1 still runs.
+        q.saw(vec![project_task("s1", Kind::Test, 2, "/work/shop"), project_task("s3", Kind::Test, 2, "/work/desk")], start + Duration::from_secs(3));
+        assert!(q.decide(None, LIMITS, start + Duration::from_secs(3)).is_empty());
+        q.saw(vec![project_task("s3", Kind::Test, 5, "/work/desk")], start + Duration::from_secs(6));
+        assert_eq!(ids(&q.decide(None, LIMITS, start + Duration::from_secs(6))), ["shop-2"]);
     }
 }

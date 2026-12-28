@@ -178,6 +178,9 @@ pub struct Task {
     /// The tile or the chat, as in cpu.rs.
     pub owner: String,
     pub secs: u64,
+    /// Canonical main project root (shared across git worktrees), used internally to serialize full test runs per project.
+    #[serde(skip)]
+    pub project: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -265,8 +268,39 @@ fn is_compiler(p: &Proc) -> bool {
     p.args.first().is_some_and(|a| matches!(classify::program(a).as_str(), "rustc" | "clippy-driver" | "rustdoc")) && p.args.iter().any(|a| a == "--crate-name")
 }
 
+/// Canonical project root for a working directory: git worktrees resolve to their shared main repository root
+/// so two sessions on different worktrees of the same project count as the same project.
+fn resolve_project_root(cwd: &Path) -> String {
+    if let Ok(common) = crate::orchestrator::git(cwd, &["rev-parse", "--git-common-dir"]) {
+        let common = common.trim();
+        if !common.is_empty() {
+            let git_dir = cwd.join(common);
+            let canonical = git_dir.canonicalize().unwrap_or(git_dir);
+            if let Some(root) = canonical.parent() {
+                return root.to_string_lossy().into_owned();
+            }
+        }
+    }
+    cwd.canonicalize()
+        .unwrap_or_else(|_| cwd.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn project_cached(cache: &mut HashMap<PathBuf, String>, cwd: &Path) -> String {
+    if let Some(found) = cache.get(cwd) {
+        return found.clone();
+    }
+    if cache.len() >= 256 {
+        cache.clear();
+    }
+    let root = resolve_project_root(cwd);
+    cache.insert(cwd.to_path_buf(), root.clone());
+    root
+}
+
 /// The heavy work under each root. What such work starts itself (`pnpm test` starts vitest) belongs to it.
-fn tasks(roots: &[(String, u32)], table: &[Proc]) -> Vec<Task> {
+fn tasks(roots: &[(String, u32)], table: &[Proc], mut project_for_pid: impl FnMut(u32) -> Option<String>) -> Vec<Task> {
     let by_pid: HashMap<u32, &Proc> = table.iter().map(|p| (p.pid, p)).collect();
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for p in table {
@@ -296,7 +330,10 @@ fn tasks(roots: &[(String, u32)], table: &[Proc]) -> Vec<Task> {
             None => None,
         };
         match kind {
-            Some(kind) => found.push(Task { kind, owner: owner.into(), secs: p.secs }),
+            Some(kind) => {
+                let project = (kind == Kind::Test).then(|| project_for_pid(pid)).flatten();
+                found.push(Task { kind, owner: owner.into(), secs: p.secs, project });
+            }
             None => stack.extend(children.get(&pid).into_iter().flatten().map(|c| (owner, *c))),
         }
     }
@@ -410,6 +447,8 @@ pub struct Work {
     queued_cargo: HashMap<String, PathBuf>,
     /// Build/test PIDs already lowered to `WORK_NICE`.
     niced: HashSet<u32>,
+    /// Cached `cwd -> canonical main project root` for per-project test serialization.
+    projects: HashMap<PathBuf, String>,
     compiling: u32,
     looked: Option<Instant>,
     power: Option<Instant>,
@@ -443,6 +482,7 @@ impl Work {
             limited: None,
             queued_cargo: HashMap::new(),
             niced: HashSet::new(),
+            projects: HashMap::new(),
             compiling: 0,
             looked: None,
             power: None,
@@ -501,7 +541,11 @@ impl Work {
 
     fn look(&mut self, roots: &[(String, u32)], now: Instant) -> Vec<Proc> {
         let table = processes();
-        self.queue.saw(tasks(roots, &table), now);
+        let projects = &mut self.projects;
+        let running = tasks(roots, &table, |pid| {
+            crate::shells::table::folder(pid).map(|dir| project_cached(projects, &dir))
+        });
+        self.queue.saw(running, now);
         self.compiling = table.iter().filter(|p| is_compiler(p)).count() as u32;
         self.looked = Some(now);
         table
@@ -584,7 +628,10 @@ impl Work {
                         {
                             self.queued_cargo.insert(q.id.clone(), cwd.clone());
                         }
-                        self.queue.ask(q.id.clone(), owner, kind, now);
+                        let project = (kind == Kind::Test)
+                            .then(|| q.cwd.as_deref().map(|dir| project_cached(&mut self.projects, dir)))
+                            .flatten();
+                        self.queue.ask(q.id.clone(), owner, kind, project, now);
                     }
                 }
             }
@@ -864,7 +911,7 @@ mod tests {
              301 300 00:20 rustc -vV\nbad line\n",
         );
         let roots = [("shop".to_string(), 100), ("chat".to_string(), 200)];
-        let found: Vec<_> = tasks(&roots, &table).into_iter().map(|t| (t.kind, t.owner, t.secs)).collect();
+        let found: Vec<_> = tasks(&roots, &table, |_| None).into_iter().map(|t| (t.kind, t.owner, t.secs)).collect();
         assert_eq!(found, [
             (Kind::Build, "shop".into(), 309),
             (Kind::Test, "shop".into(), 60),
@@ -923,7 +970,7 @@ mod tests {
         assert!(full(&mut work).is_empty());
         // Let in a moment ago, with no process yet: its place is taken.
         let now = Instant::now();
-        work.queue.ask("t".into(), "a".into(), Kind::Test, now);
+        work.queue.ask("t".into(), "a".into(), Kind::Test, None, now);
         assert_eq!(work.queue.decide(None, Some(gentle.limits()), now).len(), 1);
         assert_eq!(full(&mut work), [Kind::Test]);
         work.need_power(true);
@@ -1069,5 +1116,67 @@ mod tests {
         // Quitting: the next one does not wait at all.
         work.end();
         assert!(ask("cargo build").wait().unwrap().success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_test_suites_serialize_per_project_across_worktrees_while_single_files_proceed() {
+        let dir = tempfile::tempdir().unwrap();
+        let shop = dir.path().join("shop");
+        let wt = dir.path().join("shop-wt");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = crate::background::command("git")
+                .current_dir(cwd)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&shop, &["init", "-q"]);
+        git(&shop, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        git(&shop, &["worktree", "add", "-q", "-b", "feat-a", &wt.display().to_string()]);
+        // Main repo and its worktree resolve to the exact same canonical project root.
+        assert_eq!(resolve_project_root(&shop), resolve_project_root(&wt));
+        assert_ne!(resolve_project_root(&shop), resolve_project_root(&other));
+
+        let mut work = Work { compilers: None, ..Work::new(Smooth::default(), dir.path()) };
+        let queue = work.watched().unwrap();
+        struct KillOnDrop(std::process::Child);
+        impl Drop for KillOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let agent = KillOnDrop(crate::background::command("sleep").arg("600").spawn().unwrap());
+        let pid = agent.0.id();
+        let roots = || vec![("s1".to_string(), pid)];
+        let calm = Signs { busy: Some(30.0), load: Some(0.5), ..Signs::default() };
+        work.step(false, false, &calm, roots);
+
+        let ask = |id: &str, cwd: &Path, cmd: &str| {
+            std::fs::write(
+                queue.join(format!("{id}.req")),
+                format!("{pid}\n{}", serde_json::json!({ "cwd": cwd, "tool_input": { "command": cmd } })),
+            ).unwrap();
+        };
+        let let_in = |id: &str| queue.join(format!("{id}.go")).exists();
+
+        // Full test suite in main repo and another in its worktree -> second waits with Reason::Project;
+        // single-file / related run in the same worktree AND full suite in another project start at once.
+        ask("1", &shop, "pnpm test");
+        ask("2", &wt, "npx vitest run");
+        ask("3", &wt, "npx vitest related --run src/cart.ts");
+        ask("4", &other, "npx jest");
+        work.step(false, false, &calm, roots);
+        assert!(let_in("1"), "first full suite in shop starts");
+        assert!(!let_in("2"), "second full suite in shop worktree waits");
+        assert!(let_in("3"), "targeted related test never waits");
+        assert!(let_in("4"), "full suite in another project starts concurrently");
+        assert_eq!(work.view(false, 0, None, roots).waiting[0].reason, Reason::Project);
     }
 }

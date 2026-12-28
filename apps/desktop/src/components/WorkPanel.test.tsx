@@ -191,6 +191,21 @@ describe("the row of a waiting session", () => {
     rows.s1.open();
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "smooth" } });
   });
+
+  it("explains per-project full test wait in PL and EN", async () => {
+    now = { ...busy, waiting: [{ kind: "test", owner: "c1", secs: 45, reason: { why: "project" } }] };
+    let rows: ReturnType<typeof useQueued> = {};
+    const Probe = () => { rows = useQueued(true); return null; };
+    await draw(<Probe />);
+    await settle();
+    expect(rows.s1).toMatchObject({ text: "Testy czekają:", reason: "testy tego projektu już trwają", time: "45 s" });
+    setPrefs({ lang: "en" });
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await draw(<Probe />);
+    await settle();
+    expect(rows.s1).toMatchObject({ text: "The tests wait:", reason: "tests of this project are already running", time: "45 s" });
+  });
 });
 
 describe("Options → Płynna praca", () => {
@@ -204,6 +219,8 @@ describe("Options → Płynna praca", () => {
   it("changes the mode and the limits", async () => {
     await open(calm);
     expect(host.textContent).toContain("ok. 1/4 rdzeni");
+    expect(host.textContent).toContain("najwyżej jeden naraz na projekt");
+    expect(host.textContent).toContain("Vitest");
     const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].slice(0, 2).map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));

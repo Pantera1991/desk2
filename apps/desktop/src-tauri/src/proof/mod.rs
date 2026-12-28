@@ -323,6 +323,11 @@ fn reason_label(reason: crate::heavy::Reason) -> String {
             format!("Czeka w kolejce „Płynnej pracy” ({used}/{limit} testów w toku)."),
             format!("Waiting in Smooth work queue ({used}/{limit} tests running).")
         ),
+        crate::heavy::Reason::Project => tr!(
+            "Czeka w kolejce „Płynnej pracy”: testy tego projektu już trwają.",
+            "Waiting in Smooth work queue: tests of this project are already running."
+        )
+        .into(),
         crate::heavy::Reason::Power => tr!(
             "Wstrzymane: włączono „Potrzebuję mocy”.",
             "Paused: \"I need the power\" is on."

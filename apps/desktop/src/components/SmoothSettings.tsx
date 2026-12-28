@@ -95,7 +95,7 @@ export function SmoothSettings() {
         </div>
         <div className="surface opt-list pp-list" data-off={off}>
           {queue && work?.compilers && row("Kompilacje naraz", tr("Zmiana działa od razu, bez restartu. Trwające kompilacje zostają, następne czekają na miejsce."), stepper("Kompilacje naraz", "builds", builds))}
-          {queue && row("Testy naraz", tr(work && !work.compilers ? "Limit kompilacji pojawi się tu sam, gdy na komputerze będzie Rust." : "Pełne zestawy testów z sesji Deska. Zmiana też działa od razu."), stepper("Testy naraz", "tests", tests))}
+          {queue && row("Testy naraz", tr(work && !work.compilers ? "Limit kompilacji pojawi się tu sam, gdy na komputerze będzie Rust." : "Pełne zestawy testów z sesji Deska — najwyżej jeden naraz na projekt (pojedyncze pliki nie czekają). Steruje też limitem pracowników Vitest."), stepper("Testy naraz", "tests", tests))}
           {queue && row("Straż pamięci", tr("Gdy zostaje mało wolnej pamięci, nowe ciężkie zadania czekają."),
             <Switch label={tr("Straż pamięci")} checked={saved.memoryGuard} disabled={off} onChange={(memoryGuard) => save({ ...saved, memoryGuard })} />)}
           {work?.seesPerson && row("Najpierw Ty", tr("Gdy piszesz albo klikasz, a komputer jest przeciążony, zadania w sesjach idą wolniej. Pełna moc wraca, gdy odejdziesz od komputera."),
