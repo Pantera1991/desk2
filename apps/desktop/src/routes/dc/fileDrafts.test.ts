@@ -3,6 +3,9 @@ import { flushFileDrafts } from "@/lib/fileDrafts";
 import { Component as Files } from "./files.logic";
 import { Component as Sessions } from "./sessions.logic";
 
+// Node has no frames: what waits for one runs at once.
+globalThis.requestAnimationFrame = (run: FrameRequestCallback) => { run(0); return 0; };
+globalThis.cancelAnimationFrame = () => {};
 const disk = new Map<string, string>();
 const actions = () => ({
   readProjectFile: vi.fn(async (...a: string[]) => {

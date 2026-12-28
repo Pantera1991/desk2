@@ -22,6 +22,6 @@ function subscribe(listener: () => void): () => void {
 
 /** Text that counts seconds: every second it alone is drawn again, not the screen around it. */
 export function EverySecond({ children }: { children: () => ReactNode }) {
-  useSyncExternalStore(subscribe, () => beat);
+  useSyncExternalStore(subscribe, () => beat, () => beat);
   return children();
 }

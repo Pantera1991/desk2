@@ -239,6 +239,8 @@ describe("4. ChatPane turn windowing for long conversations", () => {
     };
 
     const logic = new Component(props);
+    // The first frame has fewer turns; the rest of the window follows by itself.
+    logic.setState({ visibleLimit: INITIAL_VISIBLE_TURNS });
     const vals1 = logic.renderVals();
     expect(vals1.hasOlderTurns).toBe(true);
     expect(vals1.olderTurnsLabel).toContain("20");

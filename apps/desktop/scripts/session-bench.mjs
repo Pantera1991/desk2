@@ -121,9 +121,7 @@ async function seed(turns) {
   window.location.hash = "#/sessions";
 }
 
-const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 const rowOf = (slug) => `.se-item-row[data-ctx-id="${slug}"] .se-item, .se-item[data-ctx-id="${slug}"]`;
-const median = (all) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)];
 const at = (all, q) => [...all].sort((a, b) => a - b)[Math.floor((all.length - 1) * q)];
 
 const browser = await webkit.launch({ headless: true });
@@ -162,15 +160,19 @@ try {
     const after = await page.evaluate(() => ({ scans: window.__seen.scans, observed: window.__seen.observed }));
     return { cpuMs, scans: after.scans - before.scans, observed: after.observed - before.observed };
   };
-  const switchTo = (slug) => page.evaluate(async ({ row, framesText }) => {
-    const waitFrames = (0, eval)(`(${framesText})`);
-    const el = document.querySelector(row);
+  /** Milliseconds from the click to the end of the frame that shows the chosen session. */
+  const switchTo = (slug) => page.evaluate(async ({ row, slug }) => {
+    const task = () => new Promise((done) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); done(); }; c.port2.postMessage(0); });
+    await new Promise(requestAnimationFrame);
+    await task();
     const from = performance.now();
-    el.click();
-    const sync = performance.now() - from;
-    await waitFrames();
-    return { sync, shown: performance.now() - from };
-  }, { row: rowOf(slug), framesText: frames.toString() });
+    document.querySelector(row).click();
+    do {
+      await new Promise(requestAnimationFrame);
+      await task();
+    } while (!document.querySelector(`.se-chat-host[data-chat="${slug}"] .turns > *`));
+    return performance.now() - from;
+  }, { row: rowOf(slug), slug });
 
   // Warm: both chats were drawn once.
   for (let i = 0; i < 6; i++) { await switchTo(`bench-${i % 2}`); await page.waitForTimeout(150); }
@@ -179,8 +181,9 @@ try {
   if (!shown) throw new Error("the chat of the chosen session is not on the screen");
 
   const times = [];
-  for (let i = 0; i < 40; i++) { times.push(await switchTo(`bench-${i % 2}`)); await page.waitForTimeout(80); }
-  out.switch = { clickMs: +median(times.map((t) => t.sync)).toFixed(1), shownMs: +median(times.map((t) => t.shown)).toFixed(1), shownP95: +at(times.map((t) => t.shown), 0.95).toFixed(1) };
+  // As far apart as a person clicks: what comes after the first frame is over by then.
+  for (let i = 0; i < 40; i++) { times.push(await switchTo(`bench-${i % 2}`)); await page.waitForTimeout(250); }
+  out.switchMs = { median: Math.round(at(times, 0.5)), p95: Math.round(at(times, 0.95)) };
 
   const say = (slug) => () => page.evaluate(async (chatId) => {
     for (let i = 0; i < 200; i++) {

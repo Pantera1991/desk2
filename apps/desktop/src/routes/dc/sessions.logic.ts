@@ -232,6 +232,7 @@ export class Component extends DCLogic {
     this.treeRef = listMotion('.se-proj, .se-work-row, .se-item-row, .se-helper');
     this.boardRef = listMotion('.frame, .sess', { settle: false });
     this.revealed = null;
+    this.revealing = 0;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
     this.appliedActiveSlug = null;
@@ -275,12 +276,18 @@ export class Component extends DCLogic {
     // What is folded has no row of its own: then the row that holds it.
     const project = [...tree.querySelectorAll('.se-proj')].find((el) => el.dataset.ctxId === sess.projId);
     const own = tree.querySelector('.se-item[aria-current=true],.se-work[aria-current=true],.se-under[data-holds=true]');
-    project?.scrollIntoView?.({ block: 'nearest' });
-    (own?.closest('.se-item-row,.se-work-row') ?? own)?.scrollIntoView?.({ block: 'nearest' });
+    const row = own?.closest('.se-item-row,.se-work-row') ?? own;
+    // Asked for now, the whole page would be measured in the middle of the switch and once more before it is drawn.
+    cancelAnimationFrame(this.revealing);
+    this.revealing = requestAnimationFrame(() => {
+      project?.scrollIntoView?.({ block: 'nearest' });
+      row?.scrollIntoView?.({ block: 'nearest' });
+    });
   }
 
   componentWillUnmount() {
     this.alive = false;
+    cancelAnimationFrame(this.revealing);
     this.pvLoadingProj = '';
     this.lastNativeKey = '';
     this.props.bindShortcutRef?.(null);
