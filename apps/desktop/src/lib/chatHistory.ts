@@ -89,6 +89,27 @@ export interface ChatHistoryStats {
   olderThan180dBytes: number;
 }
 
+export interface RecoverRequest {
+  id: string;
+  agent: string;
+  account?: string | null;
+  cwd?: string | null;
+  sessionId: string;
+  olderChunk?: boolean;
+  limit?: number;
+}
+
+export interface RecoverResult {
+  prependedTurns: Turn[];
+  addedTotal: number;
+  totalTurns: number;
+  startOffset: number;
+  hasMoreOnDisk: boolean;
+  hasMoreInTranscript: boolean;
+  complete: boolean;
+  foundTranscript: boolean;
+}
+
 export interface ChatHistoryBackend {
   list(): Promise<ChatHistoryIndexEntry[]>;
   read(id: string, opts?: { limit?: number; before?: number }): Promise<ChatHistoryPage | null>;
@@ -100,6 +121,7 @@ export interface ChatHistoryBackend {
   copy(fromId: string, toId: string, toKind: StoredKind, patch?: MetaPatch): Promise<ChatHistoryIndexEntry | null>;
   delete(id: string): Promise<boolean>;
   stats(): Promise<ChatHistoryStats | null>;
+  recover?(request: RecoverRequest): Promise<RecoverResult | null>;
 }
 
 export const CHAT_INDEX_KEY = "desk2.chat-index";
@@ -117,6 +139,7 @@ const tauriBackend: ChatHistoryBackend = {
   copy: (fromId, toId, toKind, patch) => api.chatHistoryCopy(fromId, toId, toKind, patch),
   delete: (id) => api.chatHistoryDelete(id),
   stats: () => api.chatHistoryStats(),
+  recover: (request) => api.chatHistoryRecover(request),
 };
 
 let overrideBackend: ChatHistoryBackend | null | undefined;

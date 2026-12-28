@@ -10,9 +10,11 @@
 //! - Temporary conversations (`meta.temporary == true`) are never persisted.
 //! - Directory is `0700` and every file is written atomically with `0600` on Unix.
 
-use crate::accounts::write_atomic;
+mod recovery;
+
+use crate::accounts::{self, Account, write_atomic};
 use crate::chat::unlocked;
-use crate::lock;
+use crate::{env, lock};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -199,6 +201,37 @@ pub struct MetaPatch {
     #[serde(default, deserialize_with = "deserialize_some")]
     pub move_from: Option<Option<Value>>,
     pub cwd: Option<String>,
+}
+
+/// Request to recover missing earlier turns from an agent's own transcript (read-only).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoverRequest {
+    pub id: String,
+    pub agent: String,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    pub session_id: String,
+    #[serde(default)]
+    pub older_chunk: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Outcome of read-only transcript recovery.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoverResult {
+    pub prepended_turns: Vec<Value>,
+    pub added_total: usize,
+    pub total_turns: usize,
+    pub start_offset: usize,
+    pub has_more_on_disk: bool,
+    pub has_more_in_transcript: bool,
+    pub complete: bool,
+    pub found_transcript: bool,
 }
 
 /// Disk-usage summary for optional owner-initiated cleanup (read-only; never deletes anything).
@@ -601,6 +634,188 @@ impl ChatHistory {
         }
         Ok(out)
     }
+
+    pub fn recover(
+        &self,
+        accounts_list: &[Account],
+        home: &Path,
+        req: RecoverRequest,
+    ) -> Result<RecoverResult, String> {
+        validate_id(&req.id)?;
+        if !crate::conversations::is_session_id(&req.session_id) {
+            return Ok(RecoverResult {
+                prepended_turns: Vec::new(),
+                added_total: 0,
+                total_turns: 0,
+                start_offset: 0,
+                has_more_on_disk: false,
+                has_more_in_transcript: false,
+                complete: true,
+                found_transcript: false,
+            });
+        }
+
+        let (existing_len, end_byte) = {
+            let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+            let existing = self.read_file_raw(&self.file_path(&req.id))?.map(|(r, _)| r);
+            let len = existing.as_ref().map_or(0, |r| r.turns.len());
+            if let Some(rec) = existing.as_ref().and_then(|r| r.recovered.as_ref())
+                && rec.session_id == req.session_id
+            {
+                if rec.complete {
+                    return Ok(RecoverResult {
+                        prepended_turns: Vec::new(),
+                        added_total: 0,
+                        total_turns: len,
+                        start_offset: 0,
+                        has_more_on_disk: false,
+                        has_more_in_transcript: false,
+                        complete: true,
+                        found_transcript: rec.transcript_path.is_some(),
+                    });
+                }
+                if req.older_chunk {
+                    if rec.byte_offset == 0 {
+                        return Ok(RecoverResult {
+                            prepended_turns: Vec::new(),
+                            added_total: 0,
+                            total_turns: len,
+                            start_offset: 0,
+                            has_more_on_disk: false,
+                            has_more_in_transcript: false,
+                            complete: true,
+                            found_transcript: true,
+                        });
+                    }
+                    (len, Some(rec.byte_offset))
+                } else {
+                    // Initial recovery already ran once for this session_id; older chunks wait for scroll-up.
+                    return Ok(RecoverResult {
+                        prepended_turns: Vec::new(),
+                        added_total: 0,
+                        total_turns: len,
+                        start_offset: 0,
+                        has_more_on_disk: false,
+                        has_more_in_transcript: rec.byte_offset > 0,
+                        complete: false,
+                        found_transcript: true,
+                    });
+                }
+            } else if req.older_chunk {
+                return Ok(RecoverResult {
+                    prepended_turns: Vec::new(),
+                    added_total: 0,
+                    total_turns: len,
+                    start_offset: 0,
+                    has_more_on_disk: false,
+                    has_more_in_transcript: false,
+                    complete: true,
+                    found_transcript: false,
+                });
+            } else {
+                (len, None)
+            }
+        };
+
+        let Some(source) = recovery::find_transcript(
+            accounts_list,
+            home,
+            &req.agent,
+            req.account.as_deref(),
+            req.cwd.as_deref(),
+            &req.session_id,
+        ) else {
+            return Ok(RecoverResult {
+                prepended_turns: Vec::new(),
+                added_total: 0,
+                total_turns: existing_len,
+                start_offset: 0,
+                has_more_on_disk: false,
+                has_more_in_transcript: false,
+                complete: true,
+                found_transcript: false,
+            });
+        };
+
+        let (past, next_byte, _) =
+            recovery::read_chunk(&source, &req.session_id, end_byte, recovery::DEFAULT_CHUNK_BYTES)?;
+        let id_prefix = format!("rec-{:x}-", next_byte);
+        let chunk_turns = recovery::past_to_turns(past, &source.agent, &source.account, &id_prefix);
+
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        ensure_dir(&self.dir)?;
+        let path = self.file_path(&req.id);
+        let mut record = match self.read_file_raw(&path)? {
+            Some((r, _)) => r,
+            None => StoredConversation {
+                version: SCHEMA_VERSION,
+                id: req.id.clone(),
+                kind: if req.id.starts_with("bot:") {
+                    "bot".into()
+                } else if req.id.starts_with("seschat:") {
+                    "tile".into()
+                } else {
+                    "loose".into()
+                },
+                meta: Value::Object(Default::default()),
+                session_id: Some(req.session_id.clone()),
+                usage: None,
+                turns: Vec::new(),
+                owner: None,
+                carry_over: None,
+                move_from: None,
+                cwd: req.cwd.clone(),
+                recovered: None,
+                updated_at: now_ms(),
+            },
+        };
+        if is_temporary_meta(&record.meta) {
+            return Err("temporary conversations are not stored".into());
+        }
+
+        let added = if req.older_chunk {
+            let n = chunk_turns.len();
+            let mut merged = Vec::with_capacity(n + record.turns.len());
+            merged.extend(chunk_turns);
+            merged.extend(record.turns);
+            record.turns = merged;
+            n
+        } else {
+            let (merged, n) = recovery::merge_recovered_turns(chunk_turns, record.turns);
+            record.turns = merged;
+            n
+        };
+
+        record.recovered = Some(RecoveredState {
+            session_id: req.session_id,
+            byte_offset: next_byte,
+            complete: next_byte == 0,
+            transcript_path: Some(source.path.display().to_string()),
+            agent: Some(source.agent),
+        });
+        record.updated_at = now_ms();
+
+        let bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
+        write_atomic(&path, &bytes)?;
+        let entry = index_entry_of(&record, bytes.len() as u64);
+        let mut index = self.load_or_rebuild_index()?;
+        index.entries.insert(record.id.clone(), entry);
+        self.save_index(&index)?;
+
+        let limit = req.limit.unwrap_or(60).max(1);
+        let slice_start = added.saturating_sub(limit);
+        let prepended_turns = record.turns[slice_start..added].to_vec();
+        Ok(RecoverResult {
+            prepended_turns,
+            added_total: added,
+            total_turns: record.turns.len(),
+            start_offset: slice_start,
+            has_more_on_disk: slice_start > 0,
+            has_more_in_transcript: next_byte > 0,
+            complete: next_byte == 0,
+            found_transcript: true,
+        })
+    }
 }
 
 fn guard_window_and_lock(webview: &tauri::Webview, lock: &lock::Lock) -> Result<(), String> {
@@ -698,6 +913,19 @@ pub fn chat_history_stats(
 ) -> Result<ChatHistoryStats, String> {
     guard_window_and_lock(&webview, &lock)?;
     history.stats(now_ms())
+}
+
+#[tauri::command(async)]
+pub fn chat_history_recover(
+    webview: tauri::Webview,
+    lock: State<lock::Lock>,
+    history: State<ChatHistory>,
+    request: RecoverRequest,
+) -> Result<RecoverResult, String> {
+    guard_window_and_lock(&webview, &lock)?;
+    let home = env::home();
+    let all_accounts = accounts::list(&env::support_dir(), &home);
+    history.recover(&all_accounts, &home, request)
 }
 
 #[cfg(test)]

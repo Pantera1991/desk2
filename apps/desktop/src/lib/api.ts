@@ -1899,6 +1899,10 @@ export const api = {
     isTauriRuntime() ? invoke("chat_history_delete", { id }) : Promise.resolve(false),
   chatHistoryStats: (): Promise<import("./chatHistory").ChatHistoryStats | null> =>
     isTauriRuntime() ? invoke("chat_history_stats") : Promise.resolve(null),
+  chatHistoryRecover: (
+    request: import("./chatHistory").RecoverRequest,
+  ): Promise<import("./chatHistory").RecoverResult | null> =>
+    isTauriRuntime() ? invoke("chat_history_recover", { request }) : Promise.resolve(null),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },

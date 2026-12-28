@@ -5536,6 +5536,7 @@ pub fn run() {
             chat_history::chat_history_copy,
             chat_history::chat_history_delete,
             chat_history::chat_history_stats,
+            chat_history::chat_history_recover,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -6242,6 +6243,7 @@ mod acl_tests {
             "chat_history_copy",
             "chat_history_delete",
             "chat_history_stats",
+            "chat_history_recover",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6443,6 +6445,7 @@ mod acl_tests {
             "chat_history_copy",
             "chat_history_delete",
             "chat_history_stats",
+            "chat_history_recover",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6541,6 +6544,7 @@ mod acl_tests {
             "chat_history_copy",
             "chat_history_delete",
             "chat_history_stats",
+            "chat_history_recover",
         ];
         let defs = crate::mcp::tool_definitions(true);
         let names: Vec<&str> = defs

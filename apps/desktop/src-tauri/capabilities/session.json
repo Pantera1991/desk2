@@ -185,6 +185,7 @@
     "allow-chat-history-copy",
     "allow-chat-history-delete",
     "allow-chat-history-stats",
+    "allow-chat-history-recover",
     "allow-chat-shared-mcp",
     "allow-routing-resolve",
     "allow-routing-limited",

@@ -129,20 +129,54 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
   const inflight = botHydrating.get(id);
   if (inflight) await inflight;
   const prefix = getHistoryWindow(id).diskPrefix;
-  if (prefix <= 0) return 0;
   const expectedClear = store.clearCount(id);
+  if (prefix > 0) {
+    setHistoryWindow(id, { loading: true });
+    try {
+      const page = await history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
+      if (!page || !store.get(id) || store.clearCount(id) !== expectedClear) return 0;
+      const older = reopened(id, page.turns).turns;
+      setHistoryWindow(id, {
+        diskPrefix: page.startOffset,
+        hasMoreTranscript: page.hasMoreInTranscript,
+        loading: false,
+      });
+      if (older.length) store.prependTurns(id, older);
+      return older.length;
+    } catch {
+      setHistoryWindow(id, { loading: false });
+      return 0;
+    }
+  }
+  const win = getHistoryWindow(id);
+  const thread = store.get(id);
+  const sessionId = thread?.chat.sessionId;
+  if (!win.hasMoreTranscript || !sessionId || !history.recover) return 0;
   setHistoryWindow(id, { loading: true });
   try {
-    const page = await history.read(id, { limit: LOAD_MORE_DISK_WINDOW, before: prefix });
-    if (!page || !store.get(id) || store.clearCount(id) !== expectedClear) return 0;
-    const older = reopened(id, page.turns).turns;
+    const owner = store.sessionOwner(id);
+    const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (thread.meta.autoModel ? "auto" : threadModel(thread.meta).agent);
+    const res = await history.recover({
+      id,
+      agent,
+      account: owner?.account ?? thread.meta.account ?? null,
+      cwd: thread.meta.cwd || null,
+      sessionId,
+      olderChunk: true,
+      limit: LOAD_MORE_DISK_WINDOW,
+    });
+    if (!res || !store.get(id) || store.clearCount(id) !== expectedClear) return 0;
     setHistoryWindow(id, {
-      diskPrefix: page.startOffset,
-      hasMoreTranscript: page.hasMoreInTranscript,
+      diskPrefix: res.startOffset,
+      hasMoreTranscript: res.hasMoreInTranscript,
       loading: false,
     });
-    if (older.length) store.prependTurns(id, older);
-    return older.length;
+    if (res.prependedTurns.length) {
+      const older = reopened(id, res.prependedTurns).turns;
+      store.prependTurns(id, older);
+      return older.length;
+    }
+    return 0;
   } catch {
     setHistoryWindow(id, { loading: false });
     return 0;
@@ -168,6 +202,33 @@ function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBa
         registerOlderLoader(id, () => loadOlderBotTurns(store, id, history));
         if (page.turns.length) {
           store.prependTurns(id, reopened(id, page.turns).turns);
+        }
+        const sessionId = page.sessionId ?? store.get(id)?.chat.sessionId ?? null;
+        if (sessionId && !page.recoveredComplete && page.startOffset === 0 && history.recover) {
+          const cur = store.get(id);
+          if (cur) {
+            const owner = page.owner ?? store.sessionOwner(id);
+            const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
+            const res = await history.recover({
+              id,
+              agent,
+              account: owner?.account ?? cur.meta.account ?? null,
+              cwd: cur.meta.cwd || null,
+              sessionId,
+              olderChunk: false,
+              limit: INITIAL_DISK_WINDOW,
+            }).catch(() => null);
+            if (res && store.get(id) && store.clearCount(id) === expectedClear) {
+              setHistoryWindow(id, {
+                diskPrefix: res.startOffset,
+                hasMoreTranscript: res.hasMoreInTranscript,
+                loading: false,
+              });
+              if (res.prependedTurns.length) {
+                store.prependTurns(id, reopened(id, res.prependedTurns).turns);
+              }
+            }
+          }
         }
       }
     } catch { /* ignore */ } finally {
