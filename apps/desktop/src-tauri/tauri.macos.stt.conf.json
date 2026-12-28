@@ -1,6 +1,10 @@
 {
   "bundle": {
-    "externalBin": ["binaries/reverb-tts-helper", "binaries/desk-fans", "binaries/desk-stt-helper"],
-    "resources": ["binaries/reverb-third-party.txt", "binaries/stt-third-party.txt"]
+    "externalBin": ["binaries/reverb-tts-helper", "binaries/desk-fans", "binaries/desk-stt-helper", "binaries/zonos3-tts-helper"],
+    "resources": {
+      "binaries/reverb-third-party.txt": "reverb-third-party.txt",
+      "binaries/stt-third-party.txt": "stt-third-party.txt",
+      "binaries/zonos3-third-party.txt": "zonos3-third-party.txt"
+    }
   }
 }

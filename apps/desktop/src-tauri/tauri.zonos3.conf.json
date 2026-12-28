@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/zonos3-tts-helper"],
+    "resources": {
+      "binaries/zonos3-third-party.txt": "zonos3-third-party.txt"
+    }
+  }
+}
