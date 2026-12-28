@@ -878,6 +878,9 @@ pub fn mac_shortcut_action(
 
 /// Atomic write: temp file in the same directory, then rename.
 pub fn save(path: &Path, layout: &Layout) -> std::io::Result<()> {
+    // Threads share the temporary file.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

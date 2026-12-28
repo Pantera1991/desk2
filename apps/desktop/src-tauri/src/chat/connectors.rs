@@ -23,7 +23,7 @@ fn shared(support: &Path) -> Result<Map<String, Value>, String> {
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn chat_shared_mcp(
     lock: tauri::State<'_, crate::lock::Lock>,
 ) -> Result<Vec<String>, String> {

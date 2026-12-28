@@ -298,7 +298,7 @@ pub fn temp_chat_keep(chats: tauri::State<crate::chat::Chats>, id: String) -> Re
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn temp_chat_close(id: String) -> Result<(), String> {
     crate::temp_chat::close(&crate::env::support_dir(), &crate::env::home(), &id)
 }

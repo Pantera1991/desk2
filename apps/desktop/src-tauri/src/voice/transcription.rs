@@ -2194,7 +2194,7 @@ pub async fn transcription_stop(app: AppHandle) -> Result<TranscriptionRecord, S
         .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcription_list(
     lock: State<crate::lock::Lock>,
     st: State<TranscriptionState>,
@@ -2211,7 +2211,7 @@ pub fn transcription_list(
     Ok(records)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transcription_get(
     lock: State<crate::lock::Lock>,
     st: State<TranscriptionState>,

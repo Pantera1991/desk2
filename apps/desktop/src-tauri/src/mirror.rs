@@ -970,7 +970,7 @@ fn app_state(app: &AppHandle) -> tauri::State<'_, crate::App> {
 }
 
 /// Shows the tile's conversation in its chat view and follows it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mirror_open(
     app: AppHandle,
     mirrors: State<Mirrors>,
@@ -1342,7 +1342,7 @@ pub fn mirror_set_mcp(
 }
 
 /// Esc in the pane: Claude stops the running turn.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mirror_interrupt(app: AppHandle, mirrors: State<Mirrors>, lock: State<crate::lock::Lock>, chat_id: String) -> Result<(), String> {
     crate::unlocked(&lock)?;
     let slug = slug_of(&chat_id)?;
@@ -1368,7 +1368,7 @@ pub(crate) fn selected_permission_is_once(screen: &str) -> bool {
 /// Only for the request the chat shows (`request_id`), while the hook still
 /// reports that prompt and the pane shows the dialog; otherwise refused, so a
 /// key never lands in the wrong dialog or in the prompt.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mirror_answer(
     app: AppHandle,
     mirrors: State<Mirrors>,

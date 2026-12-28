@@ -16,10 +16,14 @@ export type AskChecker = (word: string, lang: Lang) => Promise<string | null>;
 const KEPT_KEY = "desk2.autocorrect-kept";
 const KEPT_LIMIT = 500;
 /**
- * After this pause an unfinished word is asked about, so that Enter finds the answer. The checker works on the main thread
- * and takes up to 20 ms for a piece of a word (a whole word under 1 ms), so it is not asked between keys.
+ * An unfinished word is asked about after a pause, so that what sends the text finds the answer. The checker works on the
+ * main thread and takes up to 20 ms for a piece of a word (a whole word under 1 ms). In a message field Enter can wait
+ * for the answer, so there it is not asked between keys.
  */
-const PAUSE_MS = 150;
+const PAUSE_MS = 40;
+const COMPOSER_PAUSE_MS = 150;
+/** How long Enter waits for the checker at most. The message goes out then as it is. */
+const HOLD_MS = 150;
 
 /** Written without Polish letters they are words too, so the checker leaves them; here they are practically always these. */
 const COMMON: Record<string, string> = {
@@ -81,6 +85,9 @@ export function writesProse(el: EventTarget | null): el is Field {
   return el instanceof HTMLTextAreaElement && el.getAttribute("spellcheck") !== "false" && el.getAttribute("autocorrect") !== "off"
     && !/(?:^|\s)(?:mono|code|xterm-helper-textarea)(?:\s|$)/.test(el.className);
 }
+
+/** A message field takes Enter in its own code. In a one-line field the browser may send the form, which a repeated Enter would not. */
+const enterWaits = (el: Field) => el instanceof HTMLTextAreaElement && !!el.closest(".composer");
 
 /** The button that sends or saves what is written in the field. */
 function sends(target: EventTarget | null, el: Field): boolean {
@@ -207,7 +214,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     const at = wordBefore(el.value, finished ? caret - 1 : caret);
     if (!finished) {
       writing = el;
-      if (at) timer = setTimeout(() => void look(at.word, lang), PAUSE_MS);
+      if (at) timer = setTimeout(() => void look(at.word, lang), enterWaits(el) ? COMPOSER_PAUSE_MS : PAUSE_MS);
     } else {
       const word = caret - 1 - (/\S+$/.exec(el.value.slice(0, caret - 1))?.[0].length ?? 0);
       const now = at ? ready.get(`${lang}:${at.word}`) : null;
@@ -248,7 +255,39 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     const at = autocorrect && el.selectionStart === el.value.length && wordBefore(el.value, el.value.length);
     if (at) put(el, at, known(at.word, lang) ?? ready.get(`${lang}:${at.word}`));
   };
+  /** Enter that waits for the checker's word about the last word. Whatever else is done sends the message first. */
+  let held: { el: Field; timer: ReturnType<typeof setTimeout> } | null = null;
+  let resending = false;
+  const release = () => {
+    if (!held) return;
+    const { el } = held;
+    clearTimeout(held.timer);
+    held = null;
+    resending = true;
+    // The field itself sends on Enter. Gone from the page, it has kept its draft.
+    try { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); } finally { resending = false; }
+  };
+  const hold = (el: Field): boolean => {
+    if (resending || writing !== el || !enterWaits(el) || el.getAttribute("aria-activedescendant")) return false;
+    const { lang, autocorrect } = readPrefs();
+    const at = autocorrect && el.selectionStart === el.value.length && wordBefore(el.value, el.value.length);
+    if (!at || known(at.word, lang) || ready.has(`${lang}:${at.word}`)) return false;
+    const mine = held = { el, timer: setTimeout(release, HOLD_MS) };
+    void look(at.word, lang).then(() => { if (held === mine) release(); });
+    return true;
+  };
+
   const onKey = (e: KeyboardEvent) => {
+    if (held) {
+      const again = e.key === "Enter" && e.target === held.el;
+      release();
+      // Pressed twice, it is still one message.
+      if (again) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
     const last = done.at(-1);
     // Right after a correction Cmd+Z takes back only that; the editor alone would undo all the typing since the one before.
     if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && last && e.target === last.el && last.el.value === last.text) {
@@ -263,11 +302,18 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     // Only a new line there: the text is not sent yet.
     if (e.target instanceof HTMLElement && e.target.dataset.modEnter === "newline" && startsNewLine(e)) return;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (plain && writing && e.target === writing && hold(writing)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (writing && e.target === writing) beforeSend(writing);
     // Elsewhere plain Enter only starts a new line. A list of commands or people takes Enter for itself.
     if (typed && e.target === typed && (e.metaKey || e.ctrlKey || typed.closest(".composer")) && !typed.getAttribute("aria-activedescendant")) finish(typed);
   };
   const onPointer = (e: Event) => {
+    release();
     if (writing && e.target !== writing) beforeSend(writing);
     if (typed && sends(e.target, typed)) finish(typed);
   };
@@ -277,6 +323,7 @@ export function startAutocorrect(ask: AskChecker = askSystem): () => void {
   window.addEventListener("pointerdown", onPointer, true);
   return () => {
     clearTimeout(timer);
+    release();
     window.removeEventListener("input", onInput, true);
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("pointerdown", onPointer, true);

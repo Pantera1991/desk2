@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "inbox_act",
     "open_notification_settings",
     "autocorrect",
+    "stall_note",
     "bot_call_live",
     "bot_call_check_ring",
     "bot_call_progress",

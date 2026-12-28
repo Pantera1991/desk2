@@ -1,3 +1,4 @@
+import { mirrorReady, mirrorStep } from "./mirrorOrder";
 import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
@@ -1988,15 +1989,17 @@ export const api = {
   localWorkerTest: async (): Promise<string> => invoke<string>("local_worker_test"),
   // --- optional terminal transcript viewer (mirror.rs) ---
   mirrorOpen: async (chatId: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("mirror_open", { chatId });
+    if (isTauriRuntime()) await mirrorStep(chatId, () => invoke("mirror_open", { chatId }));
   },
   mirrorClose: async (chatId: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("mirror_close", { chatId });
+    if (isTauriRuntime()) await mirrorStep(chatId, () => invoke("mirror_close", { chatId }));
   },
   mirrorSend: async (chatId: string, text: string, attachments: string[], reviewPath?: string): Promise<void> => {
+    if (isTauriRuntime()) await mirrorReady(chatId);
     if (isTauriRuntime()) await invoke("mirror_send", { chatId, text, attachments, reviewPath });
   },
   mirrorSetMcp: async (chatId: string, name: string, enabled: boolean): Promise<void> => {
+    if (isTauriRuntime()) await mirrorReady(chatId);
     if (isTauriRuntime()) await invoke("mirror_set_mcp", { chatId, name, enabled });
   },
   mirrorInterrupt: async (chatId: string): Promise<void> => {
