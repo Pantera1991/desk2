@@ -1319,6 +1319,15 @@ impl Chat {
         let run_token = crate::shells::new_run_token();
         cmd.env(crate::shells::CHAT_MARK, self.background.id());
         cmd.env(crate::shells::RUN_MARK, &run_token);
+        let smooth = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir())).smooth;
+        let existing: Vec<(&str, &str)> = self
+            .config
+            .env
+            .iter()
+            .chain(&self.config.mcp.env)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        crate::heavy::apply_vitest_env(&mut cmd, &smooth, &existing);
         // CLI launchers (including npm shims) can have a child of their own.
         #[cfg(unix)]
         {

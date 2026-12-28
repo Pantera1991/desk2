@@ -1256,6 +1256,8 @@ fn cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64),
             if let Some(computer) = computer { computer.apply_env(&mut cmd); }
             cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).current_dir(&folder);
             cmd.envs(account.iter().map(|(key, value)| (key, value)));
+            let smooth = crate::layout::load(&crate::layout::desk2_path(&env::support_dir())).smooth;
+            crate::heavy::apply_vitest_env(&mut cmd, &smooth, &account);
             if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
             if of_bot { cmd.env(crate::brake::hook::CHAT_ENV, format!("bot:{}", req.bot.id)); }
             Ok(cmd)

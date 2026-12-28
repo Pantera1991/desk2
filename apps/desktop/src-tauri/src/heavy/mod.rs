@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 
 /// "I need the power" ends by itself after this long.
 pub const POWER: Duration = Duration::from_secs(3600);
+/// Environment variable that caps parallel Vitest worker processes for agent sessions.
+pub const VITEST_MAX_WORKERS: &str = "VITEST_MAX_WORKERS";
 /// A look at the processes serves for so long.
 const FRESH: Duration = Duration::from_millis(1500);
 const PULSE: Duration = Duration::from_secs(5);
@@ -116,6 +118,56 @@ impl Smooth {
             _ => 2,
         };
         Limits { builds: self.builds.unwrap_or(both), tests: self.tests.unwrap_or(both) }
+    }
+}
+
+/// Parallel Vitest worker limit for agents launched by Desk, derived from Options → Smooth work (`smooth.tests`).
+/// Returns `None` when Smooth work is turned off. Default (`balanced`, `tests = 2`): 3 on >= 12 cores, 2 otherwise.
+pub fn vitest_max_workers(smooth: &Smooth, cores: u32) -> Option<u32> {
+    let smooth = smooth.clone().normalized();
+    if !smooth.on {
+        return None;
+    }
+    let cores = cores.max(1);
+    let base = if cores >= 12 { 3 } else { 2 };
+    let tests = smooth.limits().tests;
+    let cap = (cores / 2).max(base);
+    let workers = match tests {
+        1 => (base - 1).max(1),
+        2 => base,
+        n => ((base * n) / 2).clamp(base, cap),
+    };
+    Some(workers.min(cores))
+}
+
+fn vitest_env_with(
+    smooth: &Smooth,
+    cores: u32,
+    os_value: Option<&std::ffi::OsStr>,
+    existing: &[(&str, &str)],
+) -> Option<(&'static str, String)> {
+    if os_value.is_some_and(|v| !v.is_empty()) {
+        return None;
+    }
+    if existing.iter().any(|(k, v)| *k == VITEST_MAX_WORKERS && !v.is_empty()) {
+        return None;
+    }
+    vitest_max_workers(smooth, cores).map(|n| (VITEST_MAX_WORKERS, n.to_string()))
+}
+
+/// Returns `("VITEST_MAX_WORKERS", value)` for an agent's environment when Smooth work is on
+/// and the variable is not already set in the OS environment or `existing`.
+pub fn vitest_env<K: AsRef<str>, V: AsRef<str>>(smooth: &Smooth, existing: &[(K, V)]) -> Option<(&'static str, String)> {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+    let os_value = std::env::var_os(VITEST_MAX_WORKERS);
+    let pairs: Vec<(&str, &str)> = existing.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).collect();
+    vitest_env_with(smooth, cores, os_value.as_deref(), &pairs)
+}
+
+/// Applies `VITEST_MAX_WORKERS` to an agent `Command` when Smooth work is on and it is not already set.
+pub fn apply_vitest_env<K: AsRef<str>, V: AsRef<str>>(cmd: &mut std::process::Command, smooth: &Smooth, existing: &[(K, V)]) {
+    if let Some((key, value)) = vitest_env(smooth, existing) {
+        cmd.env(key, value);
     }
 }
 
@@ -758,6 +810,36 @@ mod tests {
         assert_eq!(mode("what"), Limits { builds: 2, tests: 2 });
         let own: Smooth = serde_json::from_str(r#"{"builds":0,"tests":99}"#).unwrap();
         assert_eq!(own.normalized().limits(), Limits { builds: 1, tests: 8 });
+    }
+
+    #[test]
+    fn vitest_max_workers_follows_smooth_tests_cores_and_preserves_existing_env() {
+        let balanced = Smooth::default();
+        assert_eq!(vitest_max_workers(&balanced, 18), Some(3));
+        assert_eq!(vitest_max_workers(&balanced, 12), Some(3));
+        assert_eq!(vitest_max_workers(&balanced, 10), Some(2));
+        assert_eq!(vitest_max_workers(&balanced, 8), Some(2));
+        assert_eq!(vitest_max_workers(&balanced, 1), Some(1));
+        // Follows smooth.tests and modes.
+        let gentle = Smooth { mode: "gentle".into(), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&gentle, 18), Some(2));
+        assert_eq!(vitest_max_workers(&gentle, 8), Some(1));
+        let full = Smooth { mode: "full".into(), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&full, 18), Some(6));
+        assert_eq!(vitest_max_workers(&full, 8), Some(4));
+        let custom = Smooth { tests: Some(3), ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&custom, 18), Some(4));
+        assert_eq!(vitest_max_workers(&custom, 8), Some(3));
+        // Smooth work off -> Desk adds nothing.
+        let off = Smooth { on: false, ..Smooth::default() };
+        assert_eq!(vitest_max_workers(&off, 18), None);
+        assert_eq!(vitest_env_with(&off, 18, None, &[]), None);
+        // Existing OS or session env wins.
+        assert_eq!(vitest_env_with(&balanced, 18, Some(std::ffi::OsStr::new("6")), &[]), None);
+        assert_eq!(vitest_env_with(&balanced, 18, None, &[(VITEST_MAX_WORKERS, "5")]), None);
+        // Empty env value does not block setting the default.
+        assert_eq!(vitest_env_with(&balanced, 18, Some(std::ffi::OsStr::new("")), &[]), Some((VITEST_MAX_WORKERS, "3".into())));
+        assert_eq!(vitest_env_with(&balanced, 8, None, &[]), Some((VITEST_MAX_WORKERS, "2".into())));
     }
 
     #[test]

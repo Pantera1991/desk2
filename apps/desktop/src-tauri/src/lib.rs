@@ -1648,6 +1648,10 @@ fn start_terminal(
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    let smooth = layout::load(&app.layout_path).smooth;
+    if let Some(pair) = heavy::vitest_env(&smooth, &env) {
+        env.push(pair);
+    }
     permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
