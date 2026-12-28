@@ -1175,7 +1175,6 @@ fn task_text_in(task: &str, english: bool, has_vitest: bool, has_desk_mcp: bool)
 }
 
 /// How each agent takes its first message in a terminal and stays open afterwards.
-#[cfg(test)]
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
     task_args_for_agent(agent, task, None, false)
 }
