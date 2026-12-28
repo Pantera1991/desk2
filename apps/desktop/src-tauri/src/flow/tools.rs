@@ -220,13 +220,13 @@ fn known_agents(def: &Definition, available: &[AvailableAgent]) -> Result<(), St
     let mut errors: Vec<String> = Vec::new();
     for role in def.roles.iter().filter(|r| r.session.is_none()) {
         let who = &role.name;
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
         for seat in role.seats() {
-            if seen.contains(&seat.agent.as_str()) {
+            if seen.contains(&seat.agent) {
                 continue;
             }
             if !available.iter().any(|a| a.agent == seat.agent && a.installed) {
-                seen.push(seat.agent.as_str());
+                seen.push(seat.agent.clone());
                 let agent = &seat.agent;
                 errors.push(tr!(
                     format!("Sesja „{who}”: agent „{agent}” nie jest zainstalowany w tym Desku. {choices}"),

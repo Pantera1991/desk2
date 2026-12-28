@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-approvals"
+description = "Enables the flow_approvals command without any pre-configured scope."
+commands.allow = ["flow_approvals"]
+
+[[permission]]
+identifier = "deny-flow-approvals"
+description = "Denies the flow_approvals command without any pre-configured scope."
+commands.deny = ["flow_approvals"]

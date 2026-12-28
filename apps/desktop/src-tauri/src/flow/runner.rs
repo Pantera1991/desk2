@@ -1299,7 +1299,7 @@ pub(super) mod fake {
         }
         fn available_agents(&self) -> Vec<AvailableAgent> {
             self.available_agents.lock().unwrap().clone().unwrap_or_else(|| {
-                super::def::AGENTS
+                crate::flow::def::AGENTS
                     .iter()
                     .map(|a| AvailableAgent { agent: (*a).into(), installed: true, signed_in: true })
                     .collect()

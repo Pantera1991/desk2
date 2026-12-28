@@ -28,15 +28,17 @@ pub(crate) enum Screen {
 }
 
 pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
-    let strip_mark = |row: &str| match agent {
-        "claude" => row.strip_prefix('❯').or_else(|| row.strip_prefix('>')),
-        "codex" => row.strip_prefix('›'),
-        _ => row.strip_prefix('>'),
-    };
+    fn strip_mark<'a>(agent: &str, row: &'a str) -> Option<&'a str> {
+        match agent {
+            "claude" => row.strip_prefix('❯').or_else(|| row.strip_prefix('>')),
+            "codex" => row.strip_prefix('›'),
+            _ => row.strip_prefix('>'),
+        }
+    }
     let rows: Vec<&str> = look.screen.lines().collect();
     let rule = |row: &str| row.trim().starts_with("────────");
     let field = rows.iter().enumerate().rev().find_map(|(i, row)| {
-        let typed = strip_mark(row.trim_start())?.trim();
+        let typed = strip_mark(agent, row.trim_start())?.trim();
         // A menu marks its choice the same way: "› 1. Update now".
         let menu = typed.split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
         let framed = i > 0 && rule(rows[i - 1]);

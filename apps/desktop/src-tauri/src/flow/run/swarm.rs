@@ -572,7 +572,7 @@ fn whole_check_runs_once_after_all_parts_are_joined_and_tested() {
     s.report("calosc", "nie-przeszlo");
     assert_eq!(s.working(), ["robi~3"]);
     pass(&mut s, 3);
-    assert_eq!((s.tested, s.working()), (2, vec!["calosc".to_string()]));
+    assert_eq!((s.tested, s.working()), (2, vec!["calosc"]));
     s.report("calosc", "ok");
     assert_eq!(s.run.state, RunState::Done);
     assert!(s.run.copies["wspolna"].whole_checked);
