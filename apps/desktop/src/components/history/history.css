@@ -7,12 +7,12 @@
 .sh-find label svg { position:absolute; left:11px; top:10px; color:var(--fg-subtle); pointer-events:none }
 .sh-find .field { height:36px; padding-left:32px; font-size:13px }
 
-.seg.sh-tabs { display:inline-flex; flex:none; padding:2px; gap:2px; border-radius:10px; background:var(--canvas); border:1px solid var(--hairline) }
-.seg.sh-tabs button { height:28px; padding:0 12px; border-radius:7px; font-size:12px; line-height:18px; font-weight:400; color:var(--fg-muted); white-space:nowrap }
+.seg.sh-tabs { display:inline-flex; flex:none; padding:2px; gap:2px; border-radius:8px; background:var(--canvas); border:1px solid var(--hairline) }
+.seg.sh-tabs button { height:28px; padding:0 12px; border-radius:8px; font-size:12px; line-height:18px; font-weight:400; color:var(--fg-muted); white-space:nowrap }
 .seg.sh-tabs button:hover { color:var(--fg) }
 .seg.sh-tabs button[aria-pressed="true"] { background:color-mix(in oklab,var(--fg) 10%,var(--canvas)); color:var(--fg); font-weight:600; box-shadow:none }
 
-.sh-managers { flex:none; display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 12px; border-radius:10px; border:1px solid var(--hairline); background:var(--canvas); font-size:12px; color:var(--fg-muted) }
+.sh-managers { flex:none; display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 12px; border-radius:8px; border:1px solid var(--hairline); background:var(--canvas); font-size:12px; color:var(--fg-muted) }
 .sh-managers:hover { color:var(--fg) }
 .sh-managers[aria-pressed="true"] { background:color-mix(in oklab,var(--fg) 10%,var(--canvas)); color:var(--fg); font-weight:600 }
 .sh-managers[aria-pressed="true"] svg, .sh-crown { color:var(--amber) }
@@ -29,7 +29,7 @@
 .sh-group:hover { color:var(--fg) }
 .sh-group .sh-count { font-weight:500; color:var(--fg-subtle) }
 .sh-cut { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.sh-row { display:flex; flex-direction:column; gap:2px; width:100%; padding:8px 10px; border-radius:11px; border:1px solid transparent; text-align:left; cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 88px }
+.sh-row { display:flex; flex-direction:column; gap:2px; width:100%; padding:8px 10px; border-radius:12px; border:1px solid transparent; text-align:left; cursor:pointer; content-visibility:auto; contain-intrinsic-size:auto 88px }
 .sh-row:hover { background:color-mix(in oklab,var(--elevated-2) 60%,transparent) }
 .sh-row[aria-selected="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
 .sh-title { display:flex; align-items:center; gap:8px; font-size:14px; line-height:20px; font-weight:600 }

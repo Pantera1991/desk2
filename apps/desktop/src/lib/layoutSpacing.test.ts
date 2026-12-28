@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 
 // The scale and the reasons for it: docs/LAYOUT.md.
 const SPACING = new Set([0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 48, 64, 80]);
-const TYPE = new Set([10, 11, 12, 13, 14, 16, 18, 24, 28]);
+const TYPE = new Set([11, 12, 13, 14, 16, 18, 24]);
+const RADIUS = new Set([0, 1, 4, 8, 12, 16, 9999]);
 
 /** Every file under src with one of these endings, so a new screen is checked without a list to remember. */
 const files = (ending: RegExp) => (readdirSync(resolve(__dirname, ".."), { recursive: true }) as string[]).map((f) => f.replaceAll("\\", "/")).filter((f) => ending.test(f)).sort();
@@ -19,6 +20,8 @@ const EXCEPTIONS: [file: string, selector: RegExp, why: string][] = [
   ["components/chat/parts.css", /\.cx-skip/, "starts where the code starts, after 44 px of line numbers"],
   ["styles/desk-proto.css", /\.(nano|device)\b/, "a small picture of a phone and of a window"],
   ["styles/desk-proto.css", /\.wave\b/, "bars of the sound wave"],
+  ["styles/desk-proto.css", /\.av::after/, "the light under the face of an avatar"],
+  ["styles/workflow.css", /\.sa-corner \.av/, "an avatar as small as a letter"],
   ["styles/marks.css", /\.mk-/, "the point of the drawn pointer has to be where the agent points"],
 ];
 
@@ -28,6 +31,8 @@ const px = (value: string) => [...value.replace(/var\([^)]*\)/g, "").matchAll(/-
 /** Declarations outside the scale in a list of CSS declarations. */
 function offScale(declarations: string): string[] {
   const bad: string[] = [];
+  for (const [text, value] of declarations.matchAll(/(?<![\w-])border-(?:[a-z]+-[a-z]+-)?radius\s*:\s*([^;}"']+)/g)) if (px(value).some((n) => !RADIUS.has(n))) bad.push(text.trim());
+  if (/transition\s*:\s*all\b/.test(declarations)) bad.push("transition: all");
   for (const [text, property, value] of declarations.matchAll(/(?<![\w-])((?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap|font(?:-size)?)\s*:\s*([^;}"']+)/g)) {
     const type = property.startsWith("font");
     const scale = type ? TYPE : SPACING;

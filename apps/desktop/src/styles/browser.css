@@ -39,7 +39,7 @@
   gap: 4px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--fg-muted);
@@ -68,10 +68,10 @@
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--elevated-2);
   color: var(--fg-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-family: var(--font-mono);
   display: inline-grid;
   place-items: center;
@@ -90,7 +90,7 @@
   gap: 4px;
   height: 24px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--hairline-strong);
   background: var(--elevated);
   color: var(--fg-muted);
@@ -164,7 +164,7 @@
   color: var(--fg-muted);
 }
 .br-tab-ico img {
-  border-radius: 2px;
+  border-radius: 4px;
   display: block;
 }
 .br-tab-title {
@@ -177,7 +177,7 @@
 .br-tab-close {
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: 4px;
   display: grid;
   place-items: center;
   color: var(--fg-subtle);
@@ -194,7 +194,7 @@
   width: 26px;
   height: 26px;
   margin-left: 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   color: var(--fg-muted);
@@ -228,7 +228,7 @@
 .br-icon-btn {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   color: var(--fg-muted);
@@ -253,7 +253,7 @@
   gap: 6px;
   height: 30px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 1px solid var(--hairline-strong);
   background: var(--canvas);
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
@@ -287,7 +287,7 @@
 .br-omni-star {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
   color: var(--fg-subtle);
@@ -306,7 +306,7 @@
   align-items: center;
   gap: 1px;
   padding: 0 2px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
 }
@@ -347,7 +347,7 @@
   gap: 4px;
   height: 20px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--fg-muted);
   font-size: 11px;
   white-space: nowrap;
@@ -432,7 +432,7 @@
 .br-start-icon {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: 12px;
   display: grid;
   place-items: center;
   background: color-mix(in oklab, var(--accent) 16%, var(--elevated-2));
@@ -479,7 +479,7 @@
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
   color: var(--fg);
@@ -529,7 +529,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid color-mix(in oklab, var(--amber) 40%, transparent);
   background: color-mix(in oklab, var(--amber) 10%, var(--canvas));
   color: var(--fg);
@@ -557,7 +557,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
 }
@@ -642,7 +642,7 @@
 .br-profile-note {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
   line-height: 1.45;
@@ -670,7 +670,7 @@
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
   font-size: 12px;

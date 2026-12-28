@@ -789,7 +789,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: s
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">{x}</svg>
               </button>
             </div>
-            <div className="subtle mono" style={{ fontSize: 10 }}>{state.screenVision ? "Freefall · Głos + Ekran" : call.sessionSlug ? t("agentCalls.liveSession") : t("call.model")}</div>
+            <div className="subtle mono" style={{ fontSize: 11 }}>{state.screenVision ? "Freefall · Głos + Ekran" : call.sessionSlug ? t("agentCalls.liveSession") : t("call.model")}</div>
           </>
         )}
         {(call.sessionSlug || isActive) && typing && (

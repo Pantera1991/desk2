@@ -1,9 +1,9 @@
-.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:var(--space-2\.5) var(--space-3);border:1px solid var(--hairline-strong);border-radius:14px;background:var(--elevated);font-size:12px}
+.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:var(--space-2\.5) var(--space-3);border:1px solid var(--hairline-strong);border-radius:12px;background:var(--elevated);font-size:12px}
 .pm-bar.pm-composer-drawer{margin:0 0 6px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
 .pm-bar[data-state="active"]{border-color:color-mix(in oklab,var(--accent) 45%,var(--hairline-strong));background:color-mix(in oklab,var(--accent) 6%,var(--elevated))}
 .pm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .pm-grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pm-track{height:3px;border-radius:2px;background:var(--hairline);overflow:hidden}
+.pm-track{height:3px;border-radius:4px;background:var(--hairline);overflow:hidden}
 .pm-track>i{display:block;height:100%;background:var(--accent)}
 .pm-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .pm-form .wide{grid-column:1/-1}

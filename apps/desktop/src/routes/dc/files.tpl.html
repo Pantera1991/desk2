@@ -196,7 +196,7 @@
               </figure>
             </sc-if>
             <sc-if value="{{b.codeBlock}}" hint-placeholder-val="{{false}}">
-              <pre class="code" style="border-radius:10px; padding:12px 16px; margin:12px 0">{{b.codeText}}</pre>
+              <pre class="code" style="border-radius:8px; padding:12px 16px; margin:12px 0">{{b.codeText}}</pre>
             </sc-if>
           </sc-for>
         </article>
@@ -273,7 +273,7 @@
         <section class="site scroll grow {{designClass}}" aria-label="Witryna lokalna" onClickCapture="{{inspectClick}}" onKeyDown="{{inspectKey}}">
           <div class="between">
             <div class="row brand" data-inspect="brand" tabIndex="{{inspectTab}}" data-picked="{{picked.brand}}">
-              <span class="row" style="background:var(--accent); color:var(--stage); border-radius:10px; padding:8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg></span>
+              <span class="row" style="background:var(--accent); color:var(--stage); border-radius:8px; padding:8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg></span>
               <strong class="subheading">{{projectName}}</strong>
             </div>
             <button class="sbtn page-link" data-inspect="link" data-picked="{{picked.link}}" onClick="{{otherPage}}">{{otherPageName}} <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>

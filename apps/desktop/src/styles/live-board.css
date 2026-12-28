@@ -736,7 +736,7 @@
 
 .lb-conv-mini i {
   flex: 1;
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--elevated-2);
 }
 

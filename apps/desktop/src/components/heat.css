@@ -28,7 +28,7 @@
 .heat-resume:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
 
 .fan-chart{display:block;width:100%;max-width:640px;height:auto}
-.fan-chart text{font-size:10px;fill:var(--fg-subtle);font-variant-numeric:tabular-nums}
+.fan-chart text{font-size:11px;fill:var(--fg-subtle);font-variant-numeric:tabular-nums}
 .fan-chart text.mark{paint-order:stroke;stroke:var(--elevated);stroke-width:4px}
 .fan-chart .auto{fill:color-mix(in oklab,var(--fg) 5%,transparent)}
 .fan-chart .grid{stroke:var(--hairline)}

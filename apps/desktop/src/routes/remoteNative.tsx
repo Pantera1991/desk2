@@ -354,7 +354,7 @@ export function NativeRemoteView() {
                   <div className="device device--ios" data-theme="obsidian">
                     <div className="status">
                       <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 10 }}>P2P</span>
+                      <span className="mono muted" style={{ fontSize: 11 }}>P2P</span>
                     </div>
                     <div className="appbar">
                       <span className="row" style={{ gap: 6 }}>
@@ -397,7 +397,7 @@ export function NativeRemoteView() {
                   <div className="device device--android" data-theme="obsidian">
                     <div className="status">
                       <span className="mono">{new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                      <span className="mono muted" style={{ fontSize: 10 }}>E2E</span>
+                      <span className="mono muted" style={{ fontSize: 11 }}>E2E</span>
                     </div>
                     <div className="appbar">
                       <div className="row" style={{ gap: 6 }}>

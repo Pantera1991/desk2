@@ -6,9 +6,9 @@
 .desk-auto .subheading{font-size:13px;line-height:18px}
 .desk-auto .body{font-size:12px;line-height:18px}
 .desk-auto .page-head{align-items:center}
-.desk-auto .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:6px 12px;font-size:12px;border-radius:9px}
-.desk-auto .btn-ghost{padding:4px 10px;font-size:12px;border-radius:9px;border:1px solid var(--hairline-strong);color:var(--fg)}
-.desk-auto .btn-sm{font-size:11px;padding:4px 8px;border-radius:7px}
+.desk-auto .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:6px 12px;font-size:12px;border-radius:8px}
+.desk-auto .btn-ghost{padding:4px 10px;font-size:12px;border-radius:8px;border:1px solid var(--hairline-strong);color:var(--fg)}
+.desk-auto .btn-sm{font-size:11px;padding:4px 8px;border-radius:8px}
 .desk-auto .btn-ghost[aria-expanded="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
 .desk-auto .btn-ghost[aria-expanded="true"] .arrow{transform:rotate(180deg)}
 .desk-auto .switch{flex:none;border:1px solid var(--hairline-strong)}
@@ -61,7 +61,7 @@
 .desk-auto .bot{gap:10px;padding:12px 16px}
 .desk-auto .bot .bot-label{min-width:82px;font-size:11px;color:var(--fg-muted)}
 .desk-auto .bot .detail{display:flex;flex-direction:column;gap:6px;font-size:12px}
-.desk-auto .bot .doc{padding:12px;background:var(--rail);border-radius:10px;gap:10px}
+.desk-auto .bot .doc{padding:12px;background:var(--rail);border-radius:8px;gap:10px}
 .desk-auto .doc textarea{font:12px/18px var(--font-mono);min-height:84px;resize:vertical}
 .desk-auto .doc .lbl{color:var(--fg)}
 .desk-auto .bot-feed{padding:12px 16px}
@@ -200,7 +200,7 @@
   min-height: 220px;
   width: 100%;
   box-sizing: border-box;
-  border-radius: 11px;
+  border-radius: 12px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
   color: var(--fg);
@@ -235,7 +235,7 @@
   gap: 8px;
   padding: 0 8px 0 10px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--hairline-strong);
   background: var(--canvas);
 }
@@ -251,7 +251,7 @@
   width: 100%;
   height: 36px;
   padding: 0 28px 0 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--hairline-strong);
   background-color: var(--canvas);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -304,7 +304,7 @@
   background: var(--elevated);
   flex: none;
 }
-.desk-auto .nb-create-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px; }
+.desk-auto .nb-create-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 8px; }
 .desk-auto .nb-create-btn .kbd { background: color-mix(in oklab, var(--cta-fg) 14%, transparent); color: var(--cta-fg); border-color: transparent; font-size: 11px; }
 @media (max-width: 720px) {
   .desk-auto .auto-studio-body { grid-template-columns: 1fr; overflow-y: auto; }
