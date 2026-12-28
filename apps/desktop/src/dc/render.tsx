@@ -153,6 +153,9 @@ function renderDeskAvatar(n: Extract<DcNode, { t: "el" }>, key: number, vals: Va
     : createElement(AgentAvatar, { ...props, key });
 }
 
+/** Rows of the `keep` lists: React leaves alone what it gets as the same element again. */
+const keptRows = new WeakMap<unknown[], { node: DcNode; tr: Tr; rows: ReactNode[] }>();
+
 function renderNodes(nodes: DcNode[], vals: Vals, scope: Scope, tr: Tr, parentTag: string, inSvg: boolean): ReactNode[] {
   const out: ReactNode[] = [];
   nodes.forEach((n, idx) => {
@@ -173,9 +176,16 @@ function renderNodes(nodes: DcNode[], vals: Vals, scope: Scope, tr: Tr, parentTa
       if (lookup(vals, scope, n.path)) out.push(createElement(Fragment, { key: idx }, ...renderNodes(n.kids, vals, scope, tr, parentTag, inSvg)));
     } else if (n.t === "for") {
       const list = (lookup(vals, scope, n.path) as unknown[] | undefined) ?? [];
-      list.forEach((item, k) => {
-        out.push(createElement(Fragment, { key: `${idx}.${n.by ? String((item as Record<string, unknown>)[n.by]) : k}` }, ...renderNodes(n.kids, vals, [...scope, { as: n.as, v: item }], tr, parentTag, inSvg)));
-      });
+      const kept = n.keep ? keptRows.get(list) : undefined;
+      if (kept?.node === n && kept.tr === tr) {
+        out.push(...kept.rows);
+        return;
+      }
+      const rows = list.map((item, k) => (
+        createElement(Fragment, { key: `${idx}.${n.by ? String((item as Record<string, unknown>)[n.by]) : k}` }, ...renderNodes(n.kids, vals, [...scope, { as: n.as, v: item }], tr, parentTag, inSvg))
+      ));
+      if (n.keep) keptRows.set(list, { node: n, tr, rows });
+      out.push(...rows);
     } else {
       out.push(renderElement(n, idx, vals, scope, tr, inSvg));
     }

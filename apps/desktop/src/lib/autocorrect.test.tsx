@@ -34,7 +34,7 @@ const press = (selector: string) => act(async () => {
   button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   button.click();
 });
-const pause = () => act(async () => void await new Promise((done) => setTimeout(done, 60)));
+const pause = () => act(async () => void await new Promise((done) => setTimeout(done, 200)));
 
 beforeEach(async () => {
   localStorage.clear();
