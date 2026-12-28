@@ -40,6 +40,9 @@ function avatarForAgent(agent: string): string {
   return agent;
 }
 
+/** The sessions say `antigravity` or `gemini` for the program that the limits call `agy`. */
+const limitAgent = (agent: string) => (agent === "antigravity" || agent === "gemini" ? "agy" : agent);
+
 /** Read-only live data, independent of the currently open route. No demo fallbacks. */
 export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean }) {
   const desk = useDesk();
@@ -78,6 +81,8 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   }, tr);
   const heat = work ? <WorkChip work={work} heat={thermal ?? null} /> : thermal && (thermal.celsius !== null || thermal.halted) ? <CpuChip status={thermal} /> : null;
 
+  const working = new Set(desk.states.filter(s => s.state === "working").map(s => s.slug));
+  const atWork = new Set(desk.sessions.filter(s => working.has(s.slug)).map(s => limitAgent(s.agent)));
   const usageParts = parts.filter(p => p.id.startsWith("usage-"));
   const rightParts = parts.filter(p => !p.id.startsWith("usage-"));
 
@@ -87,7 +92,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     const dotClass = p.id === "active" ? "dot dot--emerald" : p.id === "update" ? "dot dot--accent" : p.id === "coffee" ? "dot dot--amber" : "";
     const content = (
       <>
-        {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" />}
+        {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" live={atWork.has(p.agent)} />}
         {dotClass && <span className={dotClass} aria-hidden="true" />}
         <span style={tone ? { color: tone } : undefined}>{p.text}</span>
       </>

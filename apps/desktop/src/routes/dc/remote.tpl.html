@@ -63,7 +63,7 @@
 <div class="remote-mobile">
 <sc-if value="{{ios.push}}" hint-placeholder-val="{{true}}">
 <div class="{{requestClass}}">
-<div class="row"><desk-avatar id="claude" size="sm" waiting="{{waiting}}"></desk-avatar><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
+<div class="row"><desk-avatar id="claude" size="sm"></desk-avatar><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
 <sc-if value="{{waiting}}" hint-placeholder-val="{{true}}">
 <div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber"></span>Czeka na Twoją zgodę</span>
 <strong class="ui-strong">Uruchomić testy logowania?</strong></div>
@@ -78,7 +78,7 @@
 <sc-if value="{{ios.muted}}" hint-placeholder-val="{{false}}">
 <div class="surface remote-box"><strong class="ui-strong">Powiadomienia o zgodach są wyłączone.</strong><button class="btn-ghost btn-sm" onClick="{{ios.allowPush}}">Włącz powiadomienia</button></div>
 </sc-if>
-<div class="row" style="padding: 2px 4px; gap: 10px"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="t-emerald">pracuje</span></div>
+<div class="row" style="padding: 2px 4px; gap: 10px"><desk-avatar id="codex" size="xs"></desk-avatar><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="t-emerald">pracuje</span></div>
 </div>
 </sc-if>
 <sc-if value="{{screen.chat}}" hint-placeholder-val="{{false}}">
@@ -100,7 +100,7 @@
 <sc-if value="{{screen.bus}}" hint-placeholder-val="{{false}}">
 <div class="remote-mobile" style="gap: 0; padding-top: 0">
 <div class="bus-msg"><div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><strong>Claude Code</strong><span class="muted">acme-crm</span></div><p>{{desktopStatus}}</p></div>
-<div class="bus-msg"><div class="row"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><strong>Codex</strong><span class="mono muted">wt/oauth-fix</span></div><p>{{busMessage}}</p></div>
+<div class="bus-msg"><div class="row"><desk-avatar id="codex" size="xs"></desk-avatar><strong>Codex</strong><span class="mono muted">wt/oauth-fix</span></div><p>{{busMessage}}</p></div>
 <sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}"><div class="bus-msg"><div class="row"><span class="av av--xs av--adam" aria-hidden="true"></span><strong>Adam</strong><span class="muted">acme-crm</span></div><p>Tak, sprawdź Google.</p></div></sc-if>
 </div>
 </sc-if>
@@ -138,7 +138,7 @@
 </div>
 <sc-if value="{{android.terminal}}" hint-placeholder-val="{{true}}">
 <div class="remote-log">
-<div class="row" style="padding: 2px 0 12px; gap: 8px"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><span class="t-accent">codex · wt/oauth-fix</span></div>
+<div class="row" style="padding: 2px 0 12px; gap: 8px"><desk-avatar id="codex" size="xs"></desk-avatar><span class="t-accent">codex · wt/oauth-fix</span></div>
 <div class="muted">~/acme-crm</div>
 <div>$ pnpm test oauth</div>
 <div class="t-emerald">✓ oauth.callback.test.ts</div>

@@ -6,11 +6,11 @@
     <button class="btn-ghost temp-chat" title="Rozmowa tymczasowa: znika po zamknięciu albo po 24 h" onClick="{{newTempChat}}">Tymczasowa</button>
     <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" autoCorrect="off" autoCapitalize="none" autoComplete="off" spellCheck="{{false}}" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
   </div>
-  <div class="list-scroll">
+  <div class="list-scroll" ref="{{listRef}}">
   <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
   <div>
     <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
-      <div class="saved" data-active="{{pin.active}}" data-unread="{{pin.unread}}">
+      <div class="saved" data-row="{{pin.id}}" data-active="{{pin.active}}" data-unread="{{pin.unread}}">
         <sc-if value="{{pin.named}}" hint-placeholder-val="{{true}}">
           <button class="grow row" style="padding:4px 2px" title="{{pin.description}}" onClick="{{pin.pick}}"><span class="t-accent row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></span><span class="clip">{{pin.name}}</span></button>
           <sc-if value="{{pin.status}}" hint-placeholder-val="{{false}}"><span class="se-state" data-status="{{pin.status}}" role="img" aria-label="{{pin.stateText}}" title="{{pin.stateText}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{pin.icon}}"/></svg></span></sc-if>
@@ -30,7 +30,7 @@
   <div class="overline thread-group">{{g.label}}</div>
   <div class="stack" style="gap:2px">
     <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
-      <div class="conv" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}">
+      <div class="conv" data-row="{{r.id}}" data-active="{{r.active}}" data-status="{{r.status}}" data-unread="{{r.unread}}">
         <button class="conv-main" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
           <span class="ui-strong clip">{{r.title}}</span>
           <sc-if value="{{r.project}}" hint-placeholder-val="{{false}}"><span class="mono muted clip">{{r.project}}</span></sc-if>

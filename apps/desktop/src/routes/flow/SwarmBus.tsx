@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
+import { listMotion } from "@/lib/listMotion";
 import { swarmReady } from "@/lib/swarmReady";
 
 /** Whom the next words are for: everyone, one agent, the question of an agent, or a correction of the finished change. */
@@ -28,6 +29,7 @@ export function SwarmBus({ run, swarm, words, at, open, target, busy, setTarget,
   const [filter, setFilter] = useState<SwarmFilter>("all");
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const [log] = useState(() => listMotion(".bus-msg", { settle: false }));
   const over = run.state === "done" || run.state === "stopped";
   // A finished change takes corrections until it is in main.
   const fixes = swarmReady().fix && run.state === "done" && Boolean(run.outcome) && run.main?.state !== "merged" && run.main?.state !== "testing";
@@ -86,10 +88,10 @@ export function SwarmBus({ run, swarm, words, at, open, target, busy, setTarget,
           ))}
         </div>
       </header>
-      <div className="fl-log">
+      <div className="fl-log" ref={log}>
         <div role="log">
           {posts.map((m) => (
-            <article key={m.seq} className="bus-msg" data-kind={m.kind === "error" ? "error" : "note"}>
+            <article key={m.seq} className="bus-msg" data-row={m.seq} data-kind={m.kind === "error" ? "error" : "note"}>
               <header>
                 <span className="row fl-sides">
                   <Side side={m.from} />

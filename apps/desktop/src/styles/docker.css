@@ -1,5 +1,5 @@
 /* Copied 1:1 from desk_2.0-design/proto/project/Docker.dc.html (source of truth: the mockup). */
-.scr.dkr{overflow:hidden;font-size:13px;line-height:1.5;background:var(--canvas);color:var(--fg);container-type:inline-size;animation:none}
+.scr.dkr{overflow:hidden;font-size:13px;line-height:1.5;background:var(--canvas);color:var(--fg);container-type:inline-size}
 .app .scr.dkr,.app2 .scr.dkr,.dropdown-win .scr.dkr{background:transparent;height:auto}
 .dkr .dkr-scroll{flex:1;min-height:0;overflow:auto}
 .dkr .page{max-width:1280px;gap:20px;padding:24px 28px 48px}

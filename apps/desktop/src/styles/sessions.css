@@ -182,7 +182,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-decision .se-tool{margin-left:auto;padding:0 4px}
 .se .sess:has(.se-chat-host){background:var(--canvas)}
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .se .sess:has(.se-chat-host){background:var(--canvas)}
-.se .se-reflow{animation:se-reflow .34s cubic-bezier(.16,.8,.25,1)}
+.se .se-reflow{animation:se-reflow var(--m-enter) var(--m-ease-out)}
 @keyframes se-reflow{0%{opacity:.55;transform:translateY(7px) scale(.98)}}
 
 .se .se-tabs{padding:var(--space-1\.5) var(--space-3) 0;align-items:center;gap:6px;flex:none;border-bottom:1px solid var(--hairline)}

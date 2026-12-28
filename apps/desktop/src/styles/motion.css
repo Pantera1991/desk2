@@ -7,7 +7,21 @@
   --m-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --m-ease-std: cubic-bezier(0.2, 0, 0, 1);
   --m-ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  /* One round of a face: at work, waiting for an answer, speaking without a sound level (styles/avatars.css). */
+  --m-face-work: 3.2s;
+  --m-face-wait: 3.6s;
+  --m-face-talk: 1.2s;
+  --m-ease-sway: cubic-bezier(0.45, 0.05, 0.55, 0.95);
 }
+
+/* A screen comes in as one piece: what is on it does not come in again by itself. It never starts from nothing,
+   or the window would blink empty between two screens. */
+.scr { animation: mScreenIn var(--m-base) var(--m-ease-out); }
+@keyframes mScreenIn { from { opacity: 0.3; transform: translateY(8px); } }
+
+/* What a click unfolds. The rows of a list settle by lib/listMotion.ts. */
+:is(.fold, .wn-fold, .kd-fold, .kd-rest, .kd-result, .remote-fold, .remote-adv, .fl-tasks)[open] > :not(summary) { animation: mUnfold var(--m-base) var(--m-ease-out); }
+@keyframes mUnfold { from { opacity: 0; transform: translateY(-4px); } }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -16,4 +30,5 @@
     --m-enter: 0ms;
     --m-count: 0ms;
   }
+  .scr { animation: kitFade 140ms ease-out; }
 }

@@ -3,6 +3,7 @@ import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
+import { listMotion } from "@/lib/listMotion";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
 import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
@@ -69,6 +70,8 @@ const DAYS: [DayGroup, string][] = [["today", "Dzisiaj"], ["yesterday", "Wczoraj
 
 /** Rozmowy sidebar and header (Rozmowa.dc.html); the conversation itself is the shared ChatPane portalled into `.chat-host`. */
 export class Component extends DCLogic<RozmowaProps, RzState> {
+  private listRef = listMotion(".saved, .conv");
+
   constructor(props: RozmowaProps) {
     super(props);
     this.state = { query: "", menu: "", editing: "", newName: "", fs: 15, width: 0 };
@@ -92,6 +95,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
     const list = shown
       .map((r) => ({
         ...state(r),
+        id: r.id,
         group: r.group,
         title: r.title || this.tr("Nowa rozmowa"),
         time: r.time,
@@ -113,7 +117,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       };
       return {
         ...state(rows.find((r) => r.sessionId === p.id)),
-        name: p.name, description: p.description, editing: s.editing === p.id, named: s.editing !== p.id, active: !!active && active.chat.sessionId === p.id,
+        id: `saved:${p.id}`, name: p.name, description: p.description, editing: s.editing === p.id, named: s.editing !== p.id, active: !!active && active.chat.sessionId === p.id,
         pick: () => actions.openSaved(p.id), rename: () => this.setState({ editing: p.id, newName: p.name }), remove: () => actions.removeSaved(p.id), save: commit,
         key: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") this.setState({ editing: "", newName: "" }); },
       };
@@ -140,6 +144,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         else if (mod && key === "0") { e.preventDefault(); setFs(15); }
         else if (matchesKeyEvent(e, "chat", this.props.keys)) { e.preventDefault(); actions.newChat(); }
       },
+      listRef: this.listRef,
       listShow: this.props.list?.show ?? true, listHidden: !(this.props.list?.show ?? true), listDrawer: !!this.props.list?.drawer,
       hideList: this.props.list?.hide, openList: this.props.list?.open,
       chatKey: displayCombo("chat", this.props.keys),

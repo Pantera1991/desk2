@@ -69,8 +69,8 @@ function RollingSeconds({ seconds, animate, unit = "s" }: { seconds: number; ani
 
 /**
  * Live thinking / working status line below `AnswerParts`:
- * carries the one mark of the window that moves by itself, and rolls fixed-width tabular digits
- * for elapsed seconds so the line never jitters.
+ * the face of the agent and the mark beside its words move while it works, and fixed-width tabular digits
+ * roll for elapsed seconds so the line never jitters.
  */
 export function WorkStatusLine({
   chatId,

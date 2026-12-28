@@ -5,6 +5,7 @@ import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { useChatsCore } from "@/state/chats";
 import { useTr } from "@/dc/useTr";
 import type { BotWorld } from "@/lib/botThread";
+import { listMotion } from "@/lib/listMotion";
 import { teamTargets } from "@/lib/teamChannel";
 
 export interface TeamChannelPaneProps {
@@ -33,6 +34,7 @@ export function TeamChannelPane({
   const busy = useSyncExternalStore(team.subscribe, team.busy);
   const [draft, setDraft] = useState("");
   const [selectedBotIds, setSelectedBotIds] = useState<string[]>([]);
+  const [turns] = useState(() => listMotion(".turn", { settle: false }));
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -121,7 +123,7 @@ export function TeamChannelPane({
               onClick={() => toggleSelectedBot(bot.id)}
               title={tr("Kliknij, aby przypiąć bota do odpowiedzi w kanale")}
             >
-              <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="xs" />
+              <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="xs" busy={messages.some((m) => m.botId === bot.id && m.status === "running")} />
               <span>@{bot.name}</span>
             </button>
           );
@@ -129,7 +131,7 @@ export function TeamChannelPane({
       </div>
 
       <div className="bots-dot-scroll grow">
-        <div className="content bots-dot-turns">
+        <div className="content bots-dot-turns" ref={turns}>
           {messages.length === 0 ? (
             <div className="bots-dot-empty">
               <div className="bots-team-hero-badge">
@@ -161,7 +163,7 @@ export function TeamChannelPane({
           ) : (
             messages.map((m) =>
               m.role === "user" ? (
-                <div key={m.id} className="turn user">
+                <div key={m.id} className="turn user" data-row={m.id}>
                   <div className="bubble say">
                     <div className="say-text">{m.text}</div>
                   </div>
@@ -170,7 +172,7 @@ export function TeamChannelPane({
                   </div>
                 </div>
               ) : (
-                <div key={m.id} className="turn agent bots-team-msg">
+                <div key={m.id} className="turn agent bots-team-msg" data-row={m.id}>
                   <div className="bots-team-msg-head between">
                     <button
                       type="button"

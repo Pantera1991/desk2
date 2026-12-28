@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Desk looks alive again. The face of an agent moves while it works, waits for your answer or speaks, each in its own calm way, on Start, in Sessions, Conversations, bots, swarms, notices and the status bar. Screens, new sessions, cards and messages come in briefly and smoothly, and so does what you fold and unfold. At rest and in a hidden window nothing moves, and "Reduce motion" in the system turns the faces and the sliding off.
+
 ### Fixed
 - "Watch live" and "See the run" on the card of a swarm in a chat open the screen of the swarm. Before, the click also chose the tile of the chat, which closed that screen at once.
 - An agent of a swarm no longer stays on the question about trusting the folder after you ticked "I trust the project and its working copies". When Claude drops the first key, Desk sends it again, only while the same question about the same folder is on the screen, and confirms only with "Yes" selected.

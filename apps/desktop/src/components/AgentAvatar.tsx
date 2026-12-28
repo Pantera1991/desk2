@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore, type CSSProperties } from "react";
+import { useId, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   AVATAR_PATHS,
   clampAudioLevel,
@@ -239,11 +239,19 @@ function getPageHiddenServerSnapshot(): boolean {
   return false;
 }
 
+/** When its round begins, 0 to 1.4 s: faces side by side do not move in step. */
+function lagOf(uid: string): number {
+  let sum = 0;
+  for (let i = 0; i < uid.length; i++) sum = (sum * 31 + uid.charCodeAt(i)) % 997;
+  return (sum % 8) / 5;
+}
+
 /**
  * Shared avatar component for desktop:
  * - Provider agents (`claude`, `codex`, `gemini`, `antigravity`, `grok`, `opencode`, `cursor`, `aider`, `shell`)
  *   render their crisp maker's brand mark with no character face/eyes.
- * - Bots render the animated Desk character avatar (matte silhouette, shimmer, breathing, blinking eyes).
+ * - Bots render the Desk character avatar (matte silhouette, eyes).
+ * Both move only while the agent works, speaks or waits (styles/avatars.css), so whoever shows a face says its state.
  */
 export function AgentAvatar({
   id,
@@ -281,6 +289,11 @@ export function AgentAvatar({
     working,
     live,
   });
+  // A face that has just stopped blinks once; one that a list shows for the first time does not.
+  const [first, setFirst] = useState({ id, state: resolvedState, changed: false });
+  if (first.id !== id) setFirst({ id, state: resolvedState, changed: false });
+  else if (!first.changed && first.state !== resolvedState) setFirst({ ...first, changed: true });
+  const changed = first.changed || undefined;
   const hasLevel = !pageHidden && typeof audioLevel === "number" && Number.isFinite(audioLevel);
   const clampedLevel = hasLevel ? clampAudioLevel(audioLevel) : 0;
   const isRound = round ?? (brand ? false : spec.isRound ?? false);
@@ -305,6 +318,7 @@ export function AgentAvatar({
     "--av-lo": spec.colorVar ? "color-mix(in srgb, var(--av-base) 66%, var(--canvas))" : spec.shadowColor,
     "--av-eye": spec.eyeColor,
     "--av-level": clampedLevel.toFixed(3),
+    "--av-lag": `${lagOf(uid)}s`,
     ...(typeof size === "number" && Number.isFinite(size) && size > 0 ? { "--av": `${size}px` } : {}),
     ...style,
   } as CSSProperties;
@@ -317,6 +331,7 @@ export function AgentAvatar({
         data-av-id={spec.id}
         data-av-brand={brand}
         data-state={resolvedState}
+        data-changed={changed}
         data-has-level={hasLevel ? "true" : "false"}
         data-paused={pageHidden ? "true" : "false"}
         data-live={resolvedState === "thinking" || resolvedState === "speaking" ? "true" : "false"}
@@ -352,6 +367,7 @@ export function AgentAvatar({
       data-av-shape={spec.shape}
       data-has-eyes="true"
       data-state={resolvedState}
+      data-changed={changed}
       data-has-level={hasLevel ? "true" : "false"}
       data-paused={pageHidden ? "true" : "false"}
       data-live={resolvedState === "thinking" || resolvedState === "speaking" ? "true" : "false"}
@@ -434,7 +450,7 @@ export function AgentAvatar({
               />
             </g>
           </svg>
-          <span className="desk-av__eyes" aria-hidden="true">
+          <span className="desk-av__eyes" style={{ transformOrigin: `50% ${ey}%` }} aria-hidden="true">
             <span className="desk-av__eye" style={eyeBaseStyle(e1x)} />
             <span className="desk-av__eye" style={eyeBaseStyle(e2x)} />
           </span>
