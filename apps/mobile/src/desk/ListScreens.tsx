@@ -29,7 +29,7 @@ export function Tabs({ w, tab, waiting, toReview, onOpen }: { w: Words; tab: Tab
             {on ? <View style={s.line} /> : null}
             <View style={[s.tabIcon, on && { backgroundColor: C.raised, borderColor: C.edge }]}>
               <Icon d={icon} color={on ? C.text : C.muted} />
-              {count ? <View style={[s.count, { backgroundColor: id === 'start' ? C.waiting : C.muted }]}><T color={C.bg} style={{ fontSize: 11, lineHeight: 17, ...STRONG }}>{count > 99 ? '99+' : String(count)}</T></View> : null}
+              {count ? <View style={[s.count, { backgroundColor: id === 'start' ? C.waiting : C.muted }]}><T color={C.bg} maxFontSizeMultiplier={1.1} style={{ fontSize: 11, lineHeight: 14, ...STRONG }}>{count > 99 ? '99+' : String(count)}</T></View> : null}
             </View>
             <T one color={on ? C.text : C.muted} maxFontSizeMultiplier={1.2} style={{ fontSize: 11.5, lineHeight: 14, ...MEDIUM }}>{name}</T>
           </Pressable>
@@ -238,7 +238,7 @@ const s = themed(() => StyleSheet.create({
   tab: { flex: 1, height: 57, alignItems: 'center', justifyContent: 'center', gap: 3 },
   line: { position: 'absolute', top: -1, width: 26, height: 2, borderRadius: 2, backgroundColor: C.text },
   tabIcon: { width: 52, height: 28, borderRadius: 9, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
-  count: { position: 'absolute', top: -4, right: 3, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center' },
+  count: { position: 'absolute', top: -4, right: 3, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   limit: { flexDirection: 'row', gap: 12, paddingVertical: 12, paddingHorizontal: 14 },
   track: { height: 4, borderRadius: 2, marginTop: 6, marginBottom: 5, backgroundColor: C.track, overflow: 'hidden' },
 }));
