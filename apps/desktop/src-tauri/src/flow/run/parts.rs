@@ -220,6 +220,8 @@ impl Run {
             if commit.is_some() {
                 c.commits += 1;
                 (c.untested, c.last) = (true, Some(part.role.clone()));
+                c.whole_pending = !self.def.whole_checks().is_empty();
+                c.whole_checked = false;
             }
         }
         let item = self.jobs.iter().find(|j| j.id == job).and_then(|j| j.item);
@@ -378,6 +380,100 @@ impl Run {
             self.note(now, tr!("Wszystko złączone. Desk uruchamia testy projektu.", "Everything is joined. Desk runs the tests of the project.").into());
         }
         self.copies.iter().any(|(name, c)| !c.retired && self.testing(name))
+    }
+
+    /// Starts post-merge whole-check (`afterJoin`) roles once all parts are joined and tested.
+    pub(super) fn review_whole(&mut self, now: i64) -> bool {
+        let checks: Vec<String> = self.def.whole_checks().into_iter().map(|r| r.id.clone()).collect();
+        if checks.is_empty() || self.closing.is_some() || self.asks_to_run(None).is_some() {
+            return false;
+        }
+        let due = self
+            .copies
+            .iter()
+            .find(|(name, c)| {
+                !c.retired
+                    && c.into.is_none()
+                    && c.commits > 0
+                    && c.whole_pending
+                    && !c.untested
+                    && !self.testing(name)
+                    && c.tests.as_ref().is_none_or(|t| t.state != TestState::Failed)
+            })
+            .map(|(name, _)| name.clone());
+        let Some(copy) = due else { return false };
+        if let Some(c) = self.copies.get_mut(&copy) {
+            c.whole_pending = false;
+            c.whole_checked = false;
+        }
+        let names: Vec<String> = checks.iter().map(|id| self.role_name(id)).collect();
+        self.note(
+            now,
+            tr!(
+                format!("Wszystko złączone. „{}” sprawdza całość.", names.join(", ")),
+                format!("Everything is joined. \"{}\" checks the whole.", names.join(", "))
+            ),
+        );
+        let boss = self.led_case();
+        for id in checks {
+            let need_renew = self.roles.get(&id).is_some_and(|r| r.copy != copy && r.slug.is_some());
+            if let Some(r) = self.roles.get_mut(&id) {
+                if need_renew {
+                    r.renew = true;
+                } else {
+                    r.copy.clone_from(&copy);
+                }
+            }
+            let j = self.add_job(&id, None, vec![]);
+            j.whole_copy = Some(copy.clone());
+            j.boss = boss;
+        }
+        true
+    }
+
+    /// Whole-check (`afterJoin`) found issues in the joined code: queue a repair part from the joined copy.
+    pub(super) fn repair_whole(&mut self, copy: &str, checker: &str, from: Handover, now: i64, fx: &mut Vec<Effect>) {
+        let Some(c) = self.copies.get(copy) else { return };
+        let linked = self
+            .def
+            .links
+            .iter()
+            .find(|l| l.from == base(checker) && l.on == from.result)
+            .map(|l| &l.to)
+            .filter(|id| self.def.role(id).is_some_and(|r| r.for_each && r.access == Access::Zmienia));
+        let fits = |id: &&String| self.def.role(id).is_some_and(|r| r.for_each && r.access == Access::Zmienia);
+        let other = || self.def.roles.iter().find(|r| r.for_each && r.access == Access::Zmienia).map(|r| &r.id);
+        let role = linked.or_else(|| c.last.as_ref().filter(fits)).or_else(other).unwrap_or(&self.def.start[0]).clone();
+        let repairs = c.whole_repairs;
+        let max = self.def.max_tries;
+        let given_up = repairs >= max;
+        if let Some(c) = self.copies.get_mut(copy) {
+            c.whole_repairs = if given_up { 0 } else { repairs + 1 };
+        }
+        let who = self.role_name(checker);
+        self.note(
+            now,
+            tr!(
+                format!("„{who}” odesłał całość do poprawy."),
+                format!("\"{who}\" sent the joined work back for repair.")
+            ),
+        );
+        let boss = self.led_case();
+        let summary = clip(&from.text, 500);
+        let job = {
+            let j = self.add_job(&role, None, vec![from]);
+            j.trouble = Some(Trouble { kind: story::TroubleKind::Check, text: summary.clone(), r#try: repairs.saturating_add(1), max });
+            j.boss = boss;
+            j.id
+        };
+        if given_up {
+            let times = plural(repairs.into(), tr!("raz", "time"), tr!("razy", "times"), tr!("razy", "times"));
+            let text = tr!(
+                format!("Po złączeniu zmian „{who}” odesłał całość już {repairs} {times}: {summary}. Co zrobić?"),
+                format!("After joining, \"{who}\" sent the whole back {repairs} {times}: {summary}. What should happen?")
+            );
+            self.ask_owner(job, &role, None, text, vec![], now, fx);
+        }
     }
 
     /// The joined work does not pass, or nobody could say whether it does.

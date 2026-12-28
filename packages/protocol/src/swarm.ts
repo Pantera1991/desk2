@@ -574,13 +574,23 @@ export function swarmOf(run: FlowRun, w: SwarmWords, now: number, at: number | n
     const stalled = at == null ? busyChecks.find((k) => openingStalled(run.roles[k], now)) : undefined;
     const halted = at == null && checkKeys.some((k) => run.roles[k]?.stopped);
     const what = about.length > 1 ? partsText(about.length, tr) : (about[0]?.name ?? tr("całość"));
-    const look: Look = over || (allIn && !busyChecks.length)
-      ? { tone: "done", text: over && !allIn ? tr("skończone") : tr("wszystko sprawdzone"), doing: over && !allIn ? tr("Rój skończył się przed końcem sprawdzania") : tr("Sprawdził każdą część i całość") }
+    const hasWhole = cast.checks.some((r) => r.afterJoin);
+    const wholeChecked = Object.values(run.copies).some((c) => !c.retired && c.wholeChecked);
+    const checkStarted = spans.length > 0 || Boolean(busyChecks.length) || checkKeys.some((k) => (run.roles[k]?.done ?? 0) > 0);
+    const look: Look = over && !allIn
+      ? checkStarted
+        ? { tone: "idle", text: tr("niedokończone"), doing: tr("Rój skończył się przed końcem sprawdzania") }
+        : { tone: "idle", text: tr("nie zaczął"), doing: tr("Rój skończył się przed sprawdzeniem") }
+      : over && allIn && hasWhole && !wholeChecked
+        ? { tone: "idle", text: tr("sprawdzone tylko części"), doing: tr("Sprawdził części, ale nie sprawdził złączonej całości") }
+      : (over || (allIn && !busyChecks.length && (!hasWhole || wholeChecked)))
+        ? { tone: "done", text: tr("wszystko sprawdzone"), doing: wholeChecked ? tr("Sprawdził każdą część i całość") : tr("Sprawdził każdą część") }
       : question ? lookOf({ is: "ask", since: question.askedMs, text: "" }, w, t, NOTHING)
         : halted || (stopped && busyChecks.length > 0) ? lookOf({ is: "stopped", since: null, text: "" }, w, t, NOTHING)
           : approval ? lookOf({ is: "approval", since, text: "" }, w, t, NOTHING)
             : stalled ? lookOf({ is: "stalled", since: run.roles[stalled]?.sinceMs ?? since, text: "" }, w, t, NOTHING)
           : busyChecks.length ? { tone: "work", text: what, doing: swarmFill(tr("Sprawdza: {n}"), what) }
+            : allIn && hasWhole && !wholeChecked ? { tone: "idle", text: tr("czeka na całość"), doing: tr("Czeka na sprawdzenie złączonej całości") }
             : { tone: "idle", text: tr("czeka na część"), doing: joined ? tr("Czeka na następną gotową część") : tr("Czeka na pierwszą gotową część") };
     const role = approval ?? stalled ?? busyChecks[0] ?? checkKeys.find((k) => run.roles[k]?.stopped) ?? null;
     check = {
@@ -747,7 +757,7 @@ export interface SwarmChange {
   title: string;
   done: string[];
   tests: { text: string; good: boolean };
-  checked: { agent: string; names: string } | null;
+  checked: { agent: string; names: string; partial?: boolean } | null;
   /** How many times something went back to be corrected. */
   found: number | null;
   files: FlowFile[];
@@ -769,11 +779,13 @@ export function changeOf(run: FlowRun, w: SwarmWords): SwarmChange | null {
       : typeof tests.passed === "number" && typeof tests.total === "number" ? swarmFill(tr("{n} z {m} przeszło"), tests.passed, tests.total)
         : tests.state === "passed" ? tr("wszystkie przeszły") : tr("nie przeszły");
   const names = [...new Set(out.checks.map((c) => w.agent(c.agent)))];
+  const hasWhole = castOf(run.def).checks.some((r) => r.afterJoin);
+  const wholeChecked = Object.values(run.copies).some((c) => !c.retired && c.wholeChecked);
   return {
     title: out.summary || run.def.goal || run.name,
     done: out.done,
     tests: { text, good: tests?.state === "passed" && !missingRequiredTests(run) },
-    checked: names.length ? { agent: out.checks[0].agent, names: names.join(", ") } : null,
+    checked: names.length ? { agent: out.checks[0].agent, names: names.join(", "), ...(hasWhole && !wholeChecked ? { partial: true } : {}) } : null,
     found: out.checks.length ? out.checks.reduce((n, c) => n + c.found, 0) : null,
     files: out.files,
     added: out.files.reduce((n, f) => n + f.added, 0),

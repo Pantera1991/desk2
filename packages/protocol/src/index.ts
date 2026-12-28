@@ -897,6 +897,8 @@ export interface FlowRole extends FlowSeat {
   pick?: boolean;
   /** A session the owner has open already: it is asked, never opened or closed. */
   session?: string;
+  /** Runs once on the joined copy after all parts are joined and tested. */
+  afterJoin?: boolean;
 }
 
 /** A piece of the work known before the start. */
@@ -1220,7 +1222,7 @@ export interface FlowRun {
   jobs: FlowJob[];
   items: FlowItem[];
   /** `into`: the copy of a part and where it is joined. `untested`: joined since the last tests. */
-  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number; into?: string | null; tests?: FlowTests | null; untested?: boolean }>;
+  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number; into?: string | null; tests?: FlowTests | null; untested?: boolean; retired?: boolean; wholeChecked?: boolean }>;
   bus: FlowBusMsg[];
   questions: FlowQuestion[];
   /** What is known about the limits of its accounts. */

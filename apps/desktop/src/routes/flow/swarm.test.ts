@@ -43,6 +43,22 @@ describe("a swarm at work", () => {
     expect(swarmRow(run, swarm, w, NOW).tone).toBe("wait");
   });
 
+  it("never claims the joined whole was checked when no whole-check ran", () => {
+    const run = swarmDemoRun("large", "done", NOW);
+    // Standard swarm without afterJoin: checked every part, does not claim "i całość".
+    expect(see(run).check?.doing).toBe("Sprawdził każdą część");
+    // Swarm with an afterJoin whole-check role whose wholeChecked flag is still false:
+    run.def.roles.push({ id: "calosc", name: "Sprawdza całość", agent: "claude", task: "Sprawdź całość.", access: "czyta", copy: "calosc", afterJoin: true });
+    const partial = see(run);
+    expect(partial.check).toMatchObject({ tone: "idle", text: "sprawdzone tylko części" });
+    expect(changeOf(run, w)?.checked?.partial).toBe(true);
+    // Once the joined copy is marked wholeChecked, it honestly reports both parts and the whole.
+    run.copies.calosc.wholeChecked = true;
+    const verified = see(run);
+    expect(verified.check).toMatchObject({ tone: "done", text: "wszystko sprawdzone", doing: "Sprawdził każdą część i całość" });
+    expect(changeOf(run, w)?.checked?.partial).toBeUndefined();
+  });
+
   it("never shows a green done badge for a finished run whose required tests did not run", () => {
     const run = swarmDemoRun("large", "done", NOW);
     run.def.tests = ["./test.sh"];

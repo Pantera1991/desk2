@@ -154,7 +154,11 @@ export function SwarmChange({ run, swarm, change, busy, perform, onFix, onReplay
                 tr("nikt osobno")
               )}
             </dd>
-            {change.found != null && <dd className="caption muted">{foundText(change.found, tr)}</dd>}
+            {change.checked?.partial ? (
+              <dd className="caption muted">{tr("Tylko części (całość niesprawdzona)")}</dd>
+            ) : (
+              change.found != null && <dd className="caption muted">{foundText(change.found, tr)}</dd>
+            )}
           </div>
           <div>
             <dt>{tr("Pliki")}</dt>

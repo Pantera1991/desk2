@@ -45,8 +45,16 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
         .results(&role.id)
         .into_iter()
         .map(|on| {
-            let next: Vec<String> = run.def.links.iter().filter(|l| l.from == base(&role.id) && l.on == on).map(|l| run.role_name(&l.to)).collect();
-            if next.is_empty() {
+            let next: Vec<String> = run
+                .def
+                .links
+                .iter()
+                .filter(|l| l.from == base(&role.id) && l.on == on && !(role.id.contains('~') && run.def.role(&l.to).is_some_and(|r| r.after_join)))
+                .map(|l| run.role_name(&l.to))
+                .collect();
+            if next.is_empty() && role.after_join && on == "nie-przeszlo" {
+                tr!("„nie-przeszlo” (do poprawy po złączeniu)", "\"nie-przeszlo\" (back for repair)").to_string()
+            } else if next.is_empty() {
                 tr!(format!("„{on}” (koniec)"), format!("\"{on}\" (the end)"))
             } else {
                 let next = next.join(", ");
@@ -646,6 +654,12 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
         out.push_str(tr!(
             "Pracujesz w osobnej kopii kodu, w bieżącym folderze. Nie wychodź poza niego.\n",
             "You work in a separate copy of the code, in the current folder. Stay inside it.\n"
+        ));
+    }
+    if job.whole_copy.is_some() {
+        out.push_str(tr!(
+            "Wszystkie części są już złączone w tym folderze. Sprawdź złączoną całość razem z testami.\n",
+            "All parts are already joined in this folder. Check the joined whole together with the tests.\n"
         ));
     }
     if run.part_of(job.id).is_some() {

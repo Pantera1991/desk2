@@ -248,6 +248,9 @@ pub struct Job {
     /// It repairs this: what the tests of the joined work wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// This job checks the joined whole (`afterJoin`) in this copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole_copy: Option<String>,
     /// Its number in the list of tasks, from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<u32>,
@@ -320,6 +323,7 @@ impl Job {
             version: None,
             chooses: None,
             failed: None,
+            whole_copy: None,
             task: None,
             boss: None,
             files: vec![],
@@ -397,6 +401,15 @@ pub struct CopyRun {
     /// A version that was not chosen: its folder goes, its branch stays.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spare: bool,
+    /// Joined work changed since the whole-check (`afterJoin`) last accepted it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_pending: bool,
+    /// Whole-check (`afterJoin`) has accepted the current joined work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_checked: bool,
+    /// Whole-check repairs in a row that did not pass.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub whole_repairs: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1923,10 +1936,40 @@ impl Run {
             return self.ask_owner(job, id, slug, text, vec![], now, fx);
         }
         let job = self.choose(job, id, report.pick, now).unwrap_or(job);
+        if let Some(whole_copy) = self.jobs.iter().find(|j| j.id == job).and_then(|j| j.whole_copy.clone()) {
+            let hand = Handover { role: id.into(), result: report.result.clone(), text: report.summary.clone(), items: report.items.clone().unwrap_or_default() };
+            let ok = report.result == "ok";
+            self.count_check(job, id, !ok);
+            self.done(job);
+            if ok {
+                let more = self.jobs.iter().any(|j| j.whole_copy.as_deref() == Some(whole_copy.as_str()) && j.state != JobState::Done);
+                if !more
+                    && let Some(c) = self.copies.get_mut(&whole_copy)
+                    && !c.whole_pending
+                {
+                    c.whole_checked = true;
+                    c.whole_repairs = 0;
+                    self.note(now, tr!(
+                        format!("„{}” sprawdził całość bez uwag.", self.role_name(id)),
+                        format!("\"{}\" checked the whole with no issues.", self.role_name(id))
+                    ));
+                }
+            } else {
+                if let Some(c) = self.copies.get_mut(&whole_copy) {
+                    c.whole_checked = false;
+                }
+                self.repair_whole(&whole_copy, id, hand, now, fx);
+            }
+            return;
+        }
         let links: Vec<Link> = self.def.links.iter().filter(|l| l.from == base(id) && l.on == report.result).cloned().collect();
-        let (back, forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.is_back(l));
+        let (back, mut forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.is_back(l));
         let Some(item) = self.jobs.iter().find(|j| j.id == job).map(|j| j.item) else { return };
         let case = self.case_of(job);
+        if self.part_of(case).is_some() {
+            // `afterJoin` roles run once on the joined copy after all parts are joined, never per part.
+            forward.retain(|l| self.def.role(&l.to).is_none_or(|r| !r.after_join));
+        }
         if self.def.role(id).is_some_and(|r| r.access == Access::Zmienia) {
             if let Some(j) = self.job_mut(case) {
                 j.work.clone_from(&report.summary);
@@ -2316,6 +2359,10 @@ impl Run {
             if self.prove(now) {
                 return;
             }
+            if self.review_whole(now) {
+                self.assign(now, fx);
+                return;
+            }
             if !self.wake_leader() {
                 self.close_round(now);
             }
@@ -2605,7 +2652,8 @@ impl Run {
         let Some((role, visits)) = self.jobs.iter().find(|j| j.id == id).map(|j| (self.worker(j), j.role.clone())) else { return };
         self.seat_on_part(&role, id);
         let apart = self.part_of(id).map(|p| p.copy.clone());
-        let new_copy = apart.clone().or_else(|| self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string()));
+        let whole = self.jobs.iter().find(|j| j.id == id).and_then(|j| j.whole_copy.clone());
+        let new_copy = apart.clone().or_else(|| whole.clone()).or_else(|| self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string()));
         let Some(r) = self.roles.get_mut(&role) else { return };
         if r.job.is_some() {
             return;
@@ -2619,9 +2667,9 @@ impl Run {
             (r.seat, r.parked) = (0, BTreeMap::new());
         }
         let Some(copy) = self.roles.get(&role).map(|r| r.copy.clone()) else { return };
-        // Several may read one part at once; its author works alone.
+        // Several may read one part (or the joined whole) at once; its author works alone.
         let reads = |id: &str| self.def.role(id).is_some_and(|r| r.access == Access::Czyta);
-        let beside = |other: &String| apart.is_some() && reads(&role) && reads(other);
+        let beside = |other: &String| (apart.is_some() || whole.is_some()) && reads(&role) && reads(other);
         let taken = self.roles.iter().any(|(other, o)| o.job.is_some() && o.copy == copy && !beside(other)) || self.testing(&copy);
         if taken || self.held(id) {
             return;

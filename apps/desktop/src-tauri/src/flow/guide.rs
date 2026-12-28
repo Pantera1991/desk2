@@ -72,6 +72,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - Części, które zmieniają to samo, wracają do autora, żeby połączył je ze złączoną pracą. Dlatego dziel zadanie tak, żeby części dotykały różnych plików.
 - Ile sesji pracuje naraz, mówi `maxSessions` (domyślnie 3, najwyżej 12). Reszta czeka w kolejce.
 - Po złączeniu wszystkiego Desk sam uruchamia testy projektu. Gdy nie przechodzą, zleca naprawę. `tests` w definicji to lista poleceń zamiast tych, które Desk znajdzie sam, np. `"tests": ["pnpm test koszyk"]`. Nie dodawaj sesji, która ma tylko łączyć zmiany albo uruchamiać testy na końcu.
+- Gdy właściciel prosi o sprawdzenie całości na końcu (po złączeniu wszystkich części), dodaj osobną sesję z `"afterJoin": true` i `"access": "czyta"` (bez `forEach`). Desk uruchomi ją raz po złączeniu wszystkich części i przejściu testów projektu, w złączonej kopii kodu. Jeśli odeśle `"nie-przeszlo"`, Desk zleci poprawkę i sprawdzi całość ponownie. Nigdy nie stawiaj roli sprawdzającej całość w łańcuchu części bez `"afterJoin": true`, bo uruchomiłaby się osobno dla każdej części przed złączeniem.
 - Gdy sesje zmienią skrypty albo ustawienia testów, Desk pokaże te pliki właścicielowi i uruchomi testy dopiero po jego zgodzie.
 - Przykład: `podziel` (czyta, oddaje listę części) → `robi` (`forEach`, zmienia) → `sprawdza` (czyta, `nie-przeszlo` wraca do `robi`).
 - To jest rój. Gdy właściciel pisze „rój”, „rojem”, „swarm” albo „kilku agentów naraz”, ułóż go tutaj i nie używaj w zamian własnych pomocników, zespołów ani worktree.
