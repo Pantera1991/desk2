@@ -164,3 +164,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Windows UI Automation & Win32 bindings (`windows`)
+
+On Windows, Desk reads active windows via UI Automation and sends pointer and
+keyboard input via Win32 `SendInput` using Microsoft's `windows` crate (`0.62`,
+`https://github.com/microsoft/windows-rs`), dual-licensed under **MIT OR Apache-2.0**.

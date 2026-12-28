@@ -35,6 +35,10 @@ pub(crate) mod quick;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod unlock;
+#[cfg(target_os = "windows")]
+mod win;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod win_logic;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 

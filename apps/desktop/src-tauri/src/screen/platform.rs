@@ -67,6 +67,19 @@ pub(crate) trait ScreenPlatform: Sync {
         check: Check,
     ) -> Result<(), String>;
 
+    /// Tries to activate a control through its native accessibility pattern
+    /// (e.g. Windows UIA Invoke/Toggle/SelectionItem or Linux AT-SPI Action).
+    /// Returns `Ok(true)` if invoked, `Ok(false)` to fall back to a pointer click.
+    fn invoke_control(
+        &self,
+        _app: &AppHandle,
+        _key: u64,
+        _center: (f64, f64),
+        _check: Check,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+
     /// Types Unicode text into the frontmost non-Desk application, refusing
     /// password fields and window switches.
     fn type_text(&self, text: &str, check: Check) -> Result<(), String>;
@@ -91,7 +104,11 @@ pub(crate) fn backend() -> &'static dyn ScreenPlatform {
     {
         &macos::MACOS
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        &super::win::WINDOWS
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         &unsupported::UNSUPPORTED_BACKEND
     }
@@ -233,7 +250,7 @@ mod macos {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod unsupported {
     use super::*;
     use crate::screen::UNSUPPORTED;
