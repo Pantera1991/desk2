@@ -57,6 +57,9 @@ export interface LiveRisk {
   seen?: string;
 }
 
+/** Native proof of an ordinary step's receiver, separate from a risky step's full window mark. */
+export type LiveAssessment = LiveRisk | { local: string };
+
 /**
  * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "yielded": the person has
  * the mouse and Desk will go on by itself, so a stop must still be seen. "returning": work again after that; unlike
@@ -82,7 +85,7 @@ export interface LiveDeps {
    * screen; null for an ordinary step. Without it, or when it fails, nothing is taken to be risky or ordinary by the
    * agent's word: a failure counts as "nobody can tell".
    */
-  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null>;
+  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null>;
   /**
    * The core's short commands (`screen_quick_plan` and `screen_quick_run`), which take no screenshot and no agent.
    * `plan` gives null when an agent has to look; a plan is run once, and asked about first when it says so.
@@ -226,14 +229,16 @@ const CALM_MS = 4500;
 
 const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
 const NEW_WORDS = "Użytkownik powiedział coś nowego. Reszta poprzedniego planu nie została wykonana.";
-const CHANGED = "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-const OTHER_WINDOW = "Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.";
+const CHANGED = "Nic nie wykonano, bo okno lub element zmienił się od pytania o zgodę.";
+const OTHER_WINDOW = "Desk nie wykonał kroku, bo zmieniło się okno docelowe.";
 const UNREADABLE = "Desk nie może teraz odczytać tego okna. Reszta planu nie została wykonana.";
 const UNCHECKED = "Desk nie sprawdził jeszcze, czy zadanie jest skończone. Zobacz to na tym widoku: jeśli tak, odpowiedz bez akcji i ustaw \"done\": true, a jeśli nie, dokończ.";
 
 /** Null when a yes to a risky step still holds; otherwise what the agent is told, and nothing is done. */
+const UNVERIFIED_RISK = "Desk nie wykonał kroku, bo nie może potwierdzić bezpieczeństwa tego elementu.";
+
 function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
-  if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
+  if (!asked.seen) return UNVERIFIED_RISK;
   if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
   return now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about ? CHANGED : null;
 }
@@ -241,7 +246,7 @@ function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
-  a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
+  a?.id != null && b?.id != null ? a.id === b.id && a.app === b.app : a?.app === b?.app && a?.window === b?.window;
 const message = (e: unknown): string => String(e instanceof Error ? e.message : e);
 const percent = (p: { x: number; y: number }, shot: ScreenCapture) => ({ x: (p.x / shot.width) * 100, y: (p.y / shot.height) * 100 });
 
@@ -666,7 +671,7 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
-  private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null> {
+  private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null> {
     return this.deps.risk ? this.deps.risk(action, shot).catch(NOBODY_CAN_TELL) : Promise.resolve(null);
   }
 
@@ -1194,7 +1199,9 @@ export class LiveSession {
       const touches = needsConsent(action);
       const judged = touches && action.type !== "open";
       // What may send, publish, buy or delete is asked about in every mode.
-      const risk = judged && !this.opts.preview ? await this.riskOf(action, view.shot) : null;
+      const assess = () => judged && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
+      let assessment = await assess();
+      let risk = assessment && "kind" in assessment ? assessment : null;
       if (!here()) return end("cut");
       const consents = risk !== null || (touches && this.asks(action.type));
       if (consents && oldShot) {
@@ -1204,6 +1211,9 @@ export class LiveSession {
         view.shot = shot;
         this.set({ shot });
         if (!put()) return end("view", lost(step, "none"));
+        assessment = await assess();
+        if (!here()) return end("cut");
+        risk = assessment && "kind" in assessment ? assessment : null;
       }
       const agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
       if (!here()) return end("cut");
@@ -1221,17 +1231,26 @@ export class LiveSession {
         // The hand that has pressed "Zezwól" still holds the mouse.
         this.ownHand = true;
       }
+      const refuse = (why: string) => {
+        this.line("Desk", why, "ln-a");
+        return end("view", why === UNVERIFIED_RISK ? `${why} Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.` : why);
+      };
       try {
+        let partial = false;
         if (consents && asked && action.type !== "open") {
           const glance = await this.glance(view.shot);
           if (!here()) return end("cut");
-          if (!glance?.whole) return end("view", CHANGED);
-          const came = surprise(view.now!, glance.look, null, step, asked);
-          const place = item && locate(step, glance.look, asked);
-          const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
-          if (came || moved) return end("view", came ? `${came.why} Nic nie wykonano.` : CHANGED);
-          view.now = glance.look;
-          view.at = glance.at;
+          if (glance?.whole) {
+            const came = surprise(view.now!, glance.look, null, step, asked);
+            const place = item && locate(step, glance.look, asked);
+            const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
+            if (came || moved) return refuse(CHANGED);
+            view.now = glance.look;
+            view.at = glance.at;
+          } else {
+            partial = true;
+            if (glance && surprise(view.now!, glance.look, null, step, asked)?.sure) return refuse(CHANGED);
+          }
         }
         if (consents) this.handsOff();
         if (await this.checkTakeover(epoch)) return end("cut");
@@ -1240,16 +1259,27 @@ export class LiveSession {
           const front = view.target && this.deps.target ? await this.deps.target().catch(() => null) : view.target;
           const gets = consents ? await this.receiver(action, view.shot, agreed) : agreed;
           if (!here()) return end("cut");
-          if (!sameTarget(view.target, front) || !sameTarget(agreed, gets)) return end("view", OTHER_WINDOW);
-          // The question was about the window as it was, and was answered at some time. What looked ordinary then
-          // may be risky now.
+          if (!sameTarget(view.target, front) || !sameTarget(agreed, gets)) return refuse(OTHER_WINDOW);
           if (consents && this.deps.risk) {
             const now = await this.riskOf(action, view.shot);
             if (!here()) return end("cut");
-            const why = risk
-              ? spoiled(risk, now, this.deps.now() - askedAt)
-              : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-            if (why) return end("view", why);
+            const nowRisk = now && "kind" in now ? now : null;
+            const elapsed = this.deps.now() - askedAt;
+            if (risk) {
+              const why = partial ? UNVERIFIED_RISK : spoiled(risk, nowRisk, elapsed);
+              if (why) return refuse(why);
+            } else if (nowRisk) {
+              return refuse("Desk nie wykonał kroku, bo po zgodzie okazał się ryzykowny.");
+            } else {
+              const proof = assessment && "local" in assessment ? assessment.local : null;
+              const checked = now && "local" in now ? now.local : null;
+              if (proof || partial || (assessment && !asked)) {
+                if (!proof || !checked || agreed?.id == null || !agreed.app) return refuse(UNVERIFIED_RISK);
+                if (proof !== checked || elapsed > SURE_MS) return refuse(CHANGED);
+              }
+            }
+          } else if (partial) {
+            return refuse(CHANGED);
           }
         }
         const before = view.now;

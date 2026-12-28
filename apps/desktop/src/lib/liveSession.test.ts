@@ -676,6 +676,29 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it.each([
+    ["same application tile", "dock:brave", 1],
+    ["different tile at the same point", "dock:other", 0],
+    ["unreadable tile", "", 0],
+  ])("binds a Dock approval to the %s on a screenshot", async (_, after, executed) => {
+    const front = { app: "Finder", window: "Pulpit", id: 33 };
+    let local = "dock:brave";
+    const t = setup([reply([click()]), reply([], true)], {
+      target: async () => front,
+      under: async () => ({ app: "Dock", window: "", id: 70 }),
+      risk: async () => ({ local }),
+    });
+    await t.session.start(opts);
+    t.session.say("Otwórz przeglądarkę");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent).toMatchObject({ target: { app: "Dock", id: 70 }, risk: null });
+    local = after;
+    t.session.allow();
+    await until(() => t.prompts.length === 2);
+    expect(t.executed).toHaveLength(executed);
+    t.session.stop();
+  });
+
   it("asks when the core cannot tell what a step does", async () => {
     const t = setup([reply([click()]), reply([], true, "Gotowe")], {
       risk: async () => {

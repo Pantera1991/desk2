@@ -329,13 +329,18 @@ mod desk {
     }
 
     /// Why Desk must ask before this step of an agent. An error counts as "nobody can tell".
-    pub fn risk(app: &AppHandle, act: &risk::Act) -> Result<Option<risk::Risk>, String> {
+    pub fn risk(app: &AppHandle, act: &risk::Act) -> Result<Option<risk::Assessment>, String> {
         let epoch = begin_unlocked(app)?;
         input::require_access()?;
         let found = match act {
-            risk::Act::Click { x, y } => {
+            risk::Act::Click { x, y, button, double } => {
                 let (pid, at) = input::receiver_of(app, *x, *y)?;
-                risk::click(pid, at)
+                let dock = objc2::rc::autoreleasepool(|_| {
+                    objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                        .and_then(|app| app.bundleIdentifier())
+                        .is_some_and(|id| id.to_string() == "com.apple.dock")
+                });
+                Some(risk::click(pid, dock, at, button == "left" && !double))
             }
             _ => {
                 let front = apps::front().ok_or("No frontmost application")?;
@@ -426,7 +431,7 @@ mod trial {
     }
 }
 
-/// Whether a step of an agent has to be asked about in every mode: `{ kind, label }` or null.
+/// Risk of an agent step, or a local identity for an ordinary step.
 #[tauri::command]
 pub async fn screen_risk(app: AppHandle, action: Json) -> Result<Json, String> {
     #[cfg(target_os = "macos")]

@@ -1,7 +1,7 @@
 import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
-import type { LiveRisk } from "./liveSession";
+import type { LiveAssessment } from "./liveSession";
 import type { QuickNumbers, QuickPlan, QuickReport } from "./quickBar";
 import type { QuickIntent } from "./quickCommands";
 import type { ScreenLook } from "./screenLive";
@@ -2890,10 +2890,10 @@ export const api = {
   },
   screenOpenApp: async (name: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("screen_open_app", { name }) : name,
-  /** Why the core wants this step asked about in every mode; null for an ordinary one. */
+  /** The risk or the native identity of an ordinary target. */
   screenRisk: async (
-    action: { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string },
-  ): Promise<LiveRisk | null> => (isTauriRuntime() ? invoke("screen_risk", { action }) : null),
+    action: { type: "click"; x: number; y: number; button: "left" | "right"; double: boolean } | { type: "type"; text: string } | { type: "key"; key: string },
+  ): Promise<LiveAssessment | null> => (isTauriRuntime() ? invoke("screen_risk", { action }) : null),
   screenGroundTarget: async (
     target: string,
     preferLocal = true,

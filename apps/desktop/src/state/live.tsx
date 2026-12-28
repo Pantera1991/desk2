@@ -213,7 +213,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (fixture) return null;
       if (a.type === "click") {
         const p = toScreenPoint(a, shot);
-        return api.screenRisk({ type: "click", x: p.x, y: p.y });
+        return api.screenRisk({ type: "click", x: p.x, y: p.y, button: a.button, double: a.double });
       }
       if (a.type === "type") return api.screenRisk({ type: "type", text: a.text });
       return a.type === "key" ? api.screenRisk({ type: "key", key: a.key }) : null;
