@@ -1,4 +1,4 @@
-import { agentsText, castOf, endHours, mostAtOnce, partsText, planOf, seatsOf, swarmFill as fill, type Account, type AccountUsage, type FlowDef, type FlowRun, type FlowSeat, type FlowView } from "@desk2/protocol";
+import { agentsText, castOf, endHours, mostAtOnce, partsText, planOf, seatsOf, swarmFill as fill, type Account, type AccountUsage, type AgentInfo, type FlowDef, type FlowRun, type FlowSeat, type FlowView } from "@desk2/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, GitMerge, Minus, Play, Plus } from "lucide-react";
@@ -28,23 +28,30 @@ export function usedOf(account: Account | undefined, usage: AccountUsage[]): num
   return windows.length ? Math.round(Math.max(...windows.map((w) => w.usedPercent))) : null;
 }
 
+function seatInstalled(agent: string, agents: AgentInfo[]): boolean {
+  if (!agents.length) return true;
+  if (agent === "gemini") return agents.some((a) => (a.id === "antigravity" || a.id === "gemini") && a.installed);
+  return agents.some((a) => a.id === agent && a.installed);
+}
+
 /** The accounts a swarm may use and how full each of them is now. */
 function Accounts({ def }: { def: FlowDef }) {
   const tr = useTr();
-  const { accounts } = useDesk();
+  const { accounts, agents = [] } = useDesk();
   const seats = seatsOf(def);
   const known = [...new Set(accounts.filter((a) => seats.some((s) => s.agent === a.agent)).map((a) => a.agent as string))].sort();
   const { data: usage = [] } = useQuery({ queryKey: ["accounts-usage", known], queryFn: () => api.accountsUsage(known), enabled: known.length > 0, staleTime: 60_000, retry: false });
   return (
     <dd className="wrap">
       {seats.map((s) => {
+        const installed = seatInstalled(s.agent, agents);
         const account = accountOf(s, accounts);
         const used = usedOf(account, usage);
         return (
           <span key={`${s.agent}:${s.account ?? ""}`} className="rj-konto">
             <AgentAvatar id={s.agent} size={16} />
             {s.account ?? account?.name ?? agentName(s.agent)}
-            <span className="muted">{used == null ? tr("nie wiadomo") : `${used}%`}</span>
+            <span className="muted">{!installed ? tr("niezainstalowany") : used == null ? tr("nie wiadomo") : `${used}%`}</span>
           </span>
         );
       })}

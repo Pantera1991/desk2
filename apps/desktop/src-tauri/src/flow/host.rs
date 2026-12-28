@@ -5,7 +5,7 @@ use super::def::{Definition, Role, Seat};
 use super::prompt::has_no_tools;
 use super::{brief, copies, limits};
 use super::run::{BUSY, CopyRun, Event, Limit, Phase, Run, Tested, Turn, TurnState};
-use super::runner::{AccountName, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
+use super::runner::{AccountName, AvailableAgent, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -286,6 +286,20 @@ impl Host for DeskHost {
         all.into_iter().map(|a| AccountName { agent: a.agent, id: a.id, name: a.name, is_default: a.is_default }).collect()
     }
 
+    fn available_agents(&self) -> Vec<AvailableAgent> {
+        let (support, home, layout) = (crate::env::support_dir(), crate::env::home(), self.layout());
+        let all_agents = agents::list(&layout.agents);
+        let all_accounts = accounts::list(&support, &home);
+        super::def::AGENTS
+            .iter()
+            .map(|agent| {
+                let resolved = installed(agent, &all_agents).ok();
+                let signed_in = resolved.is_some_and(|id| is_signed_in(id, &home, &all_accounts));
+                AvailableAgent { agent: (*agent).into(), installed: resolved.is_some(), signed_in }
+            })
+            .collect()
+    }
+
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn> {
         let app = self.app.state::<App>();
         let Ok(tmux) = app.sessions.chat_tmux() else { return BTreeMap::new() };
@@ -504,6 +518,67 @@ fn installed(agent: &str, all: &[agents::AgentInfo]) -> Result<&'static str, Str
     names.iter().copied().find(|n| all.iter().any(|a| a.id == *n && a.installed)).ok_or_else(|| {
         tr!(format!("Agent „{agent}” nie jest zainstalowany na tym komputerze."), format!("The agent \"{agent}\" is not installed on this computer."))
     })
+}
+
+/// Non-blocking local check of whether an installed CLI has a sign-in or API key.
+fn is_signed_in(id: &str, home: &Path, all: &[accounts::Account]) -> bool {
+    let has_env = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let keychain_has = |service: &str| -> bool {
+        if !cfg!(target_os = "macos") || cfg!(test) {
+            return false;
+        }
+        crate::background::command("/usr/bin/security")
+            .args(["find-generic-password", "-s", service])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let json_has = |path: PathBuf, key: &str| -> bool {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.get(key).cloned())
+            .is_some_and(|v| !v.is_null())
+    };
+    match id {
+        "claude" => {
+            has_env("ANTHROPIC_API_KEY")
+                || all.iter().filter(|a| a.agent == "claude").any(|a| {
+                    if a.api_provider.is_some() {
+                        return true;
+                    }
+                    let dir = Path::new(&a.dir);
+                    if json_has(dir.join(".credentials.json"), "claudeAiOauth")
+                        || json_has(dir.join(".claude.json"), "oauthAccount")
+                        || (a.builtin && json_has(home.join(".claude.json"), "oauthAccount"))
+                    {
+                        return true;
+                    }
+                    let custom = if a.builtin {
+                        std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+                    } else {
+                        Some(dir.to_path_buf())
+                    };
+                    keychain_has(&crate::usage::keychain_service(custom.as_deref()))
+                })
+        }
+        "codex" => {
+            has_env("OPENAI_API_KEY")
+                || all.iter().filter(|a| a.agent == "codex").any(|a| a.api_provider.is_some() || Path::new(&a.dir).join("auth.json").is_file())
+                || keychain_has("Codex Auth")
+        }
+        "antigravity" => home.join(".gemini/antigravity-cli/antigravity-oauth-token").is_file(),
+        "gemini" => {
+            has_env("GEMINI_API_KEY")
+                || all.iter().filter(|a| a.agent == "gemini").any(|a| {
+                    a.api_provider.is_some()
+                        || Path::new(&a.dir).join(".gemini/oauth_creds.json").is_file()
+                        || Path::new(&a.dir).join(".gemini/google_accounts.json").is_file()
+                })
+        }
+        _ => false,
+    }
 }
 
 /// What an agent needs so that no question stops it at night.

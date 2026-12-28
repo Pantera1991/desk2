@@ -41,7 +41,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 ```
 
 ## Sesje (`roles`, najwyżej 24)
-- `agent`: claude, codex albo gemini. Opcjonalnie `model`, `effort` (minimal, low, medium, high, xhigh, max) i `account` (identyfikator konta w Desku).
+- `agent`: claude, codex albo gemini — używaj wyłącznie agentów oznaczonych jako dostępni w sekcji „Agenci w tym Desku” na końcu tej instrukcji (szkic z niezainstalowanym agentem zostanie odrzucony). Opcjonalnie `model`, `effort` (minimal, low, medium, high, xhigh, max) i `account` (identyfikator konta w Desku).
 - `access`: `czyta` albo `zmienia`.
 - `copy`: nazwa kopii kodu. Sesje z tą samą nazwą widzą swoje zmiany i pracują w niej po kolei. Bez tego pola wszystkie mają jedną wspólną kopię. Daj osobne nazwy tylko sesjom, które mają zmieniać kod równocześnie.
 - Każda sesja to zwykła sesja Deska i zostaje otwarta między rundami, więc pamięta, co robiła.
@@ -68,7 +68,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 ## Praca obok siebie (`forEach`)
 - `"forEach": true` przy sesji: każda pozycja, która do niej trafi, dostaje osobną sesję i osobną kopię kodu, więc kilka robi się naraz. Desk sam łączy sprawdzone części w jedną gałąź. Użyj tego, gdy właściciel chce, żeby kilku agentów robiło części jednego zadania.
 - Dalsze sesje na drodze części (sprawdzająca) też są osobne dla każdej części. Nie dawaj im `forEach`.
-- Każdy wynik sesji z `forEach`, która zmienia kod, musi prowadzić do innej sesji, która część sprawdzi. Daj sprawdzającej innego agenta niż autorowi. Sprawdzająca odsyła część do autora wynikiem `nie-przeszlo`.
+- Każdy wynik sesji z `forEach`, która zmienia kod, musi prowadzić do innej sesji, która część sprawdzi. Gdy w tym Desku jest więcej niż jeden dostępny agent, daj sprawdzającej innego agenta niż autorowi; w przeciwnym razie użyj dostępnego agenta w osobnej sesji. Sprawdzająca odsyła część do autora wynikiem `nie-przeszlo`.
 - Części, które zmieniają to samo, wracają do autora, żeby połączył je ze złączoną pracą. Dlatego dziel zadanie tak, żeby części dotykały różnych plików.
 - Ile sesji pracuje naraz, mówi `maxSessions` (domyślnie 3, najwyżej 12). Reszta czeka w kolejce.
 - Po złączeniu wszystkiego Desk sam uruchamia testy projektu. Gdy nie przechodzą, zleca naprawę. `tests` w definicji to lista poleceń zamiast tych, które Desk znajdzie sam, np. `"tests": ["pnpm test koszyk"]`. Nie dodawaj sesji, która ma tylko łączyć zmiany albo uruchamiać testy na końcu.

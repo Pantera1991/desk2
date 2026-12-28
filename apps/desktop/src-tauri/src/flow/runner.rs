@@ -78,6 +78,14 @@ pub struct AccountName {
     pub is_default: bool,
 }
 
+/// Whether a workflow agent (`claude`, `codex`, `gemini`) is installed and signed in on this Desk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvailableAgent {
+    pub agent: String,
+    pub installed: bool,
+    pub signed_in: bool,
+}
+
 #[derive(Clone)]
 pub struct SessionIdentity {
     pub seat: Seat,
@@ -87,6 +95,13 @@ pub struct SessionIdentity {
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
     fn accounts(&self) -> Vec<AccountName>;
+    /// Which workflow agents are installed and signed in on this Desk.
+    fn available_agents(&self) -> Vec<AvailableAgent> {
+        super::def::AGENTS
+            .iter()
+            .map(|a| AvailableAgent { agent: (*a).into(), installed: true, signed_in: true })
+            .collect()
+    }
     /// What is known about the limits of the accounts of this run, by `Seat::key`.
     fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
@@ -1095,6 +1110,7 @@ pub(super) mod fake {
         pub changes: Mutex<u32>,
         pub answers: Mutex<BTreeMap<String, String>>,
         pub accounts: Mutex<Vec<AccountName>>,
+        pub available_agents: Mutex<Option<Vec<AvailableAgent>>>,
         pub limits: Mutex<BTreeMap<String, Limit>>,
         /// Desk goes down in the middle of pasting.
         pub dies: Mutex<bool>,
@@ -1230,6 +1246,14 @@ pub(super) mod fake {
         }
         fn accounts(&self) -> Vec<AccountName> {
             self.accounts.lock().unwrap().clone()
+        }
+        fn available_agents(&self) -> Vec<AvailableAgent> {
+            self.available_agents.lock().unwrap().clone().unwrap_or_else(|| {
+                super::def::AGENTS
+                    .iter()
+                    .map(|a| AvailableAgent { agent: (*a).into(), installed: true, signed_in: true })
+                    .collect()
+            })
         }
         fn limits(&self, _: &Run) -> BTreeMap<String, Limit> {
             self.log("limits");

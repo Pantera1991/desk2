@@ -4,7 +4,7 @@
 use super::def::{AGENTS, Definition, Reader, Task, parse, twice};
 use super::guide::guide;
 use super::run::{Ask, Post, Report, ReportItem};
-use super::runner::{AccountName, Flows};
+use super::runner::{AccountName, AvailableAgent, Flows};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -125,7 +125,9 @@ pub fn call(flows: &Flows, slug: &str, project: &Path, tool: &str, args: &Value)
             let project = flows.project_of(slug, project);
             let known = flows.store.of_project(&project);
             let mut text = guide();
-            text.push_str(&account_list(&flows.host.accounts()));
+            let available = flows.host.available_agents();
+            text.push_str(&agent_list(&available));
+            text.push_str(&account_list(&flows.host.accounts(), &available));
             if !known.is_empty() {
                 text.push_str(tr!(
                     "\n## Workflow już ułożone w tym projekcie\nPrzeczytaj plik, zanim coś w nim zmienisz. Nowy workflow musi mieć inne id.\n",
@@ -149,10 +151,34 @@ pub fn call(flows: &Flows, slug: &str, project: &Path, tool: &str, args: &Value)
     }
 }
 
+/// Which workflow agents are installed and signed in on this Desk, for the guide.
+fn agent_list(available: &[AvailableAgent]) -> String {
+    if available.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(tr!(
+        "\n## Agenci w tym Desku\nUżywaj tylko zainstalowanych agentów (najlepiej zalogowanych). Szkic z brakującym agentem zostanie odrzucony.\n",
+        "\n## Agents in this Desk\nUse only installed agents (prefer signed-in ones). A draft with a missing agent will be rejected.\n"
+    ));
+    for a in available {
+        let status = match (a.installed, a.signed_in) {
+            (true, true) => tr!("zainstalowany, zalogowany", "installed, signed in"),
+            (true, false) => tr!("zainstalowany, niezalogowany", "installed, not signed in"),
+            (false, _) => tr!("niezainstalowany — nie używaj", "not installed — do not use"),
+        };
+        out.push_str(&format!("- {}: {status}\n", a.agent));
+    }
+    out
+}
+
 /// The accounts by agent, for the guide. A name with an address in it stays out.
-fn account_list(all: &[AccountName]) -> String {
+/// Accounts of agents that are not installed are omitted so the drafter does not pick them.
+fn account_list(all: &[AccountName], available: &[AvailableAgent]) -> String {
     let mut out = String::new();
     for agent in AGENTS {
+        if !available.is_empty() && !available.iter().any(|a| a.agent == *agent && a.installed) {
+            continue;
+        }
         let own: Vec<String> = all
             .iter()
             .filter(|a| a.agent == *agent)
@@ -167,6 +193,49 @@ fn account_list(all: &[AccountName]) -> String {
         }
     }
     if out.is_empty() { out } else { format!("{}{out}", tr!("\n## Konta w tym Desku\n", "\n## Accounts in this Desk\n")) }
+}
+
+/// Rejects roles or relay seats that name an agent not installed on this Desk, listing what is available.
+fn known_agents(def: &Definition, available: &[AvailableAgent]) -> Result<(), String> {
+    if available.is_empty() {
+        return Ok(());
+    }
+    let ready: Vec<String> = available
+        .iter()
+        .filter(|a| a.installed)
+        .map(|a| {
+            let state = if a.signed_in { tr!("zalogowany", "signed in") } else { tr!("niezalogowany", "not signed in") };
+            format!("{} ({state})", a.agent)
+        })
+        .collect();
+    let choices = if ready.is_empty() {
+        tr!("W tym Desku nie ma teraz żadnego zainstalowanego agenta.", "No agent is installed in this Desk right now.").to_string()
+    } else {
+        let list = ready.join(", ");
+        tr!(
+            format!("Dostępni agenci: {list}. Popraw definicję i wyślij workflow_draft ponownie."),
+            format!("Available agents: {list}. Fix the definition and send workflow_draft again.")
+        )
+    };
+    let mut errors: Vec<String> = Vec::new();
+    for role in def.roles.iter().filter(|r| r.session.is_none()) {
+        let who = &role.name;
+        let mut seen: Vec<&str> = Vec::new();
+        for seat in role.seats() {
+            if seen.contains(&seat.agent.as_str()) {
+                continue;
+            }
+            if !available.iter().any(|a| a.agent == seat.agent && a.installed) {
+                seen.push(seat.agent.as_str());
+                let agent = &seat.agent;
+                errors.push(tr!(
+                    format!("Sesja „{who}”: agent „{agent}” nie jest zainstalowany w tym Desku. {choices}"),
+                    format!("The session \"{who}\": the agent \"{agent}\" is not installed in this Desk. {choices}")
+                ));
+            }
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
 /// A name nobody knows would come out only at night, when that account's turn comes.
@@ -203,6 +272,7 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
         return Err(tr!("Pole „definition” musi być obiektem JSON z workflow.", "The field \"definition\" must be a JSON object with the workflow.").into());
     }
     let def = parse(given).map_err(|errors| errors.join("\n"))?;
+    known_agents(&def, &flows.host.available_agents())?;
     known_accounts(&def, &flows.host.accounts())?;
     let (view, runs) = flows.draft(slug, project, &def)?;
     let mut next = tr!(
@@ -488,6 +558,30 @@ mod tests {
         let text = out.as_str().unwrap();
         assert!(text.contains("\n## Konta w tym Desku\n- claude: `claude-default` (Główne, domyślne), `firma2` (Firma), `k3`\n- codex: `codex-default` (Codex, domyślne)\n"), "{text}");
         assert!(!text[text.find("\n## Konta").unwrap()..].contains('@'));
+    }
+
+    #[test]
+    fn a_missing_agent_is_refused_with_the_available_ones() {
+        let d = with_accounts();
+        *d.host.available_agents.lock().unwrap() = Some(vec![
+            AvailableAgent { agent: "claude".into(), installed: true, signed_in: true },
+            AvailableAgent { agent: "codex".into(), installed: false, signed_in: false },
+            AvailableAgent { agent: "gemini".into(), installed: false, signed_in: false },
+        ]);
+        let guide = use_tool(&d, "claude-1", GUIDE, json!({})).unwrap();
+        let text = guide.as_str().unwrap();
+        assert!(text.contains("- claude: zainstalowany, zalogowany"), "{text}");
+        assert!(text.contains("- codex: niezainstalowany"), "{text}");
+        assert!(!text.contains("- codex: `codex-default`"), "accounts of missing agents stay out: {text}");
+        // Default sample uses codex for "Naprawia" -> rejected with available agents list.
+        let e = use_tool(&d, "claude-1", DRAFT, json!({ "definition": sample() })).unwrap_err();
+        assert!(e.contains("agent „codex” nie jest zainstalowany") && e.contains("Dostępni agenci: claude (zalogowany)"), "{e}");
+        assert_eq!(d.host.count("card"), 0);
+        // Fixing the role to use claude succeeds.
+        let mut def = sample();
+        def["roles"][1]["agent"] = json!("claude");
+        use_tool(&d, "claude-1", DRAFT, json!({ "definition": def })).unwrap();
+        assert_eq!(d.host.count("card"), 1);
     }
 
     #[test]
