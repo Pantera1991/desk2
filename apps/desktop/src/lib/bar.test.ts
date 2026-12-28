@@ -186,8 +186,15 @@ describe("what the bar shows", () => {
 
   it("shows the settings of this session, also after the person trusted it", () => {
     const options = { model: "Claude", ask: true, takeover: false, draw: true };
-    expect(view({ ...running, options }).options).toEqual({ ask: true, takeover: false, draw: true, shortcut: "⌥⇧Spacja" });
+    expect(view({ ...running, options }).options).toEqual({ ask: true, takeover: false, draw: true, shortcut: "⌥⇧Spacja", speech: "needed" });
     expect(view({ ...running, options, trusted: true }).options.ask).toBe(false);
+  });
+
+  it("shows Desk for rule steps and the model name only when a model worked", () => {
+    expect(view({ ...running, status: "acting", source: "Desk" }).corner).toBe("Desk");
+    expect(view({ ...running, status: "acting", source: "Claude" }).corner).toBe("Claude");
+    expect(view({ ...running, status: "thinking", source: null }).corner).toBeUndefined();
+    expect(view({ ...running, status: "listening", source: "Desk", outcome: { say: "Gotowe", acted: 1, denied: false, done: true } }).corner).toBe("Desk");
   });
 
   it("never carries the picture of the screen", () => {
@@ -232,7 +239,7 @@ describe("orders from the bar", () => {
     for (const order of [
       { type: "opened", voice: true }, { type: "leave" }, { type: "say", text: "wyślij" }, { type: "listen", on: false },
       { type: "typing" }, { type: "stop" }, { type: "forget" }, { type: "resume" }, { type: "retry" }, { type: "answer", allow: true, always: false, frame: "/tmp/live-1.png" },
-      { type: "options", ask: false }, { type: "permission", id: "screen" },
+      { type: "options", ask: false }, { type: "speech", mode: "muted" }, { type: "speech", mode: "always" }, { type: "permission", id: "screen" },
       { type: "settings", tab: "browser" }, { type: "settings", tab: "shortcuts" },
     ]) expect(parseOrder(JSON.stringify(order))).toEqual(order);
   });
@@ -241,7 +248,7 @@ describe("orders from the bar", () => {
     for (const text of [
       "", "nie JSON", "null", "[]", '{"type":"click"}', '{"type":"say"}', '{"type":"say","text":"  "}',
       '{"type":"answer","allow":"yes","always":false,"frame":"f"}', '{"type":"answer","allow":true,"always":false}',
-      '{"type":"options","ask":"false"}', '{"type":"permission","id":"camera"}', '{"type":"listen","on":1}', '{"type":"settings"}',
+      '{"type":"options","ask":"false"}', '{"type":"speech","mode":"loud"}', '{"type":"permission","id":"camera"}', '{"type":"listen","on":1}', '{"type":"settings"}',
     ]) expect(parseOrder(text), text).toBeNull();
   });
 

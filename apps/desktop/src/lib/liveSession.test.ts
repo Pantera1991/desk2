@@ -303,16 +303,16 @@ describe("LiveSession", () => {
     expect(t.session.getState().outcome).toBeNull();
     t.session.allow();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true, speak: "status" });
     t.session.say("czego brakuje?");
     expect(t.session.getState().outcome).toBeNull();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true, speak: "status" });
     t.session.say("wyślij jeszcze raz");
     await until(() => t.session.getState().consent !== null);
     t.session.deny();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true, speak: "status" });
     t.session.stop();
   });
 
@@ -425,7 +425,7 @@ describe("LiveSession", () => {
     expect(r.ran).toEqual([1]);
     expect(captures).toBe(0);
     expect(t.prompts).toEqual([]);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true, speak: "status" });
     for (const said of ["Halo, wejdź w Notatnik", "Otwórz Brave'a, wejdź na Allegro", "otwórz Brave i wejdź na Allegro"]) {
       t.session.say(said);
       await until(() => t.session.getState().outcome?.say === "Zrobione");
@@ -502,7 +502,7 @@ describe("LiveSession", () => {
     await t.session.start(opts);
     t.session.say("wpisz tajne");
     await until(() => t.session.getState().outcome !== null);
-    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true, speak: "trouble" });
     expect(t.prompts).toEqual([]);
     expect(r.ran).toEqual([]);
     t.session.stop();
@@ -918,6 +918,91 @@ describe("LiveSession", () => {
     await until(() => t.prompts.length === 2);
     expect(t.executed).toEqual([]);
     expect(t.prompts[1]).toContain("nie, w Brave");
+    t.session.stop();
+  });
+
+  it("skips a second model turn when Desk natively confirms opening an app or page with no follow-up", async () => {
+    // 1. Opening an app without follow-up: 1 model turn only.
+    let front: LiveTarget = { app: "Finder", window: "Pulpit", id: 10 };
+    const tApp = setup([reply([{ type: "open", app: "Safari", why: "Otwórz Safari" }], true, "Otwarto Safari.")], {
+      target: async () => front,
+      exec: async (a) => {
+        tApp.executed.push(a);
+        if (a.type === "open") front = { app: "Safari", window: "Start", id: 20 };
+      },
+    });
+    await tApp.session.start({ ...opts, ask: false });
+    tApp.session.say("otwórz przeglądarkę");
+    await until(() => tApp.session.getState().outcome !== null);
+    expect(tApp.prompts).toHaveLength(1);
+    expect(tApp.session.getState().outcome).toMatchObject({ done: true, acted: 1 });
+    expect(tApp.session.getState().source).toBe("Claude");
+    tApp.session.stop();
+
+    // 2. Opening a page (type URL + return) without follow-up: confirmed natively by pageMatches, no extra model turn.
+    const browser: LiveTarget = { app: "Brave Browser", window: "Nowa karta", id: 55 };
+    let onAllegro = false;
+    const tUrl = setup(
+      [
+        reply([{ type: "type", text: "allegro.pl" }], false, ""),
+        reply([{ type: "key", key: "return" }], true, "Otwarto Allegro."),
+      ],
+      {
+        target: async () => browser,
+        pageMatches: async (url) => onAllegro && url === "https://allegro.pl/",
+        exec: async (a) => {
+          tUrl.executed.push(a);
+          if (a.type === "key" && a.key === "return") onAllegro = true;
+        },
+      },
+    );
+    await tUrl.session.start({ ...opts, ask: false });
+    tUrl.session.say("wejdź na allegro.pl");
+    await until(() => tUrl.session.getState().outcome !== null);
+    expect(tUrl.prompts).toHaveLength(2);
+    expect(tUrl.session.getState().outcome).toMatchObject({ done: true, acted: 2 });
+    tUrl.session.stop();
+
+    // 3. When the command HAS a follow-up step ("i kliknij Ustawienia"), Desk still asks the model for the next turn.
+    let front2: LiveTarget = { app: "Finder", window: "Pulpit", id: 10 };
+    const tMore = setup(
+      [
+        reply([{ type: "open", app: "Safari", why: "Otwórz Safari" }], true, ""),
+        reply([], true, "Gotowe."),
+      ],
+      {
+        target: async () => front2,
+        exec: async (a) => {
+          tMore.executed.push(a);
+          if (a.type === "open") front2 = { app: "Safari", window: "Start", id: 21 };
+        },
+      },
+    );
+    await tMore.session.start({ ...opts, ask: false });
+    tMore.session.say("otwórz Safari i kliknij Ustawienia");
+    await until(() => tMore.prompts.length === 2 && tMore.session.getState().outcome !== null);
+    expect(tMore.prompts).toHaveLength(2);
+    tMore.session.stop();
+  });
+
+  it("attributes local rule steps to Desk and model steps to the model name only when the model worked", async () => {
+    const t = setup([reply([], true, "Widzę pulpit.")], {
+      rules: {
+        plan: async (intent) => (intent.kind === "open" ? { id: 1, label: intent.app, asks: null, risk: null, x: 0, y: 0, app: intent.app, window: "" } : null),
+        run: async () => ({ state: "done", text: "Otwarto Safari." }),
+      },
+    });
+    await t.session.start({ ...opts, model: "Claude Sonnet", ask: false });
+    t.session.say("otwórz Safari");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.session.getState().source).toBe("Desk");
+    expect(t.session.getState().lines.at(-1)).toMatchObject({ who: "Desk", text: "Otwarto Safari." });
+    expect(t.prompts).toHaveLength(0);
+
+    t.session.say("co widać na ekranie?");
+    await until(() => t.prompts.length === 1 && t.session.getState().outcome !== null);
+    expect(t.session.getState().source).toBe("Claude Sonnet");
+    expect(t.session.getState().lines.at(-1)).toMatchObject({ who: "Claude Sonnet", text: "Widzę pulpit." });
     t.session.stop();
   });
 
@@ -1666,7 +1751,7 @@ describe("a plan carried out by Desk", () => {
     expect(t.screen.clicked).toEqual(["Nowa", "Temat", "Zapisz"]);
     expect(t.screen.typed).toEqual(["Obiad"]);
     expect(t.screen.prompts).toHaveLength(1);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true, speak: "status" });
     t.session.stop();
   });
 

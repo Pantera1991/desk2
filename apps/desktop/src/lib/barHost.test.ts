@@ -16,7 +16,7 @@ const shot: ScreenCapture = {
   targetApp: "Poczta", targetWindow: "Plan",
 };
 const click = (why: string, more = {}) => ({ say: "", actions: [{ type: "click", x: 1, y: 1, why }], ...more });
-const answer = (say: string) => ({ say, actions: [], done: true });
+const answer = (say: string) => ({ say, actions: [], done: true, ...(say ? { answer: true } : {}) });
 
 const found = (over: Partial<QuickPlan> = {}): QuickPlan => ({
   id: 1, label: "Wyślij", asks: null, risk: null, x: 400, y: 300, app: "Poczta", window: "Plan", ...over,
@@ -431,6 +431,7 @@ describe("the bar and what stands behind it", () => {
 
   it("does not go away while it is still speaking, only a moment after that", async () => {
     const t = await opened();
+    await t.order({ type: "speech", mode: "always" });
     // The end counts once the agent has seen the screen after the click.
     t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }), answer(""));
     await t.order({ type: "options", ask: false });
@@ -442,6 +443,54 @@ describe("the bar and what stands behind it", () => {
     await t.said();
     await t.pass(4000);
     expect(t.closed()).toBe(1);
+  });
+
+  it("defaults to speaking only when needed (consent, explicit answer, trouble), stays quiet on status/legacy replies, and honors always/muted speaker modes", async () => {
+    // 1. Default ("needed"): ordinary click/open status and legacy replies without explicit answer field stay silent.
+    const quiet = await opened(true);
+    expect(quiet.bar().options.speech).toBe("needed");
+    await quiet.hear("otwórz Safari");
+    expect(quiet.done).toEqual(["open Safari"]);
+    expect(quiet.spoken).toEqual([]);
+    // Legacy reply without explicit `answer: true` does not guess from wording -> silent in "needed" mode.
+    quiet.replies.push({ say: "Czy to jest pytanie? Gotowe.", actions: [], done: true });
+    await quiet.hear("sprawdź");
+    expect(quiet.spoken).toEqual([]);
+    // Explicit `answer: true` IS spoken aloud.
+    quiet.replies.push({ say: "Jest 16:30.", actions: [], done: true, answer: true });
+    await quiet.hear("która godzina?");
+    expect(quiet.spoken).toEqual(["Jest 16:30."]);
+    await quiet.said();
+    // Consent question IS spoken aloud.
+    quiet.replies.push(click("Wyślij", { done: true }));
+    await quiet.hear("wyślij to");
+    expect(quiet.bar().mode).toBe("consent");
+    expect(quiet.spoken.at(-1)).toBe("Kliknąć „Wyślij”?");
+    // Trouble (session error) IS spoken aloud.
+    quiet.session.stop("error");
+    await quiet.pass();
+    expect(quiet.spoken.at(-1)).toContain("błąd");
+
+    // 2. "muted": nothing is spoken aloud (not even consent, answer, or trouble), while the consent card is still visible.
+    const muted = await opened(true);
+    await muted.order({ type: "speech", mode: "muted" });
+    expect(muted.bar().options.speech).toBe("muted");
+    muted.replies.push(click("Kup teraz", { done: true }));
+    await muted.hear("kup to");
+    expect(muted.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Kup teraz”?" });
+    expect(muted.spoken).toEqual([]);
+    muted.session.stop("error");
+    await muted.pass();
+    expect(muted.spoken).toEqual([]);
+
+    // 3. "always": even ordinary status replies are spoken aloud; switching to muted hushes immediately.
+    const always = await opened(true);
+    await always.order({ type: "speech", mode: "always" });
+    always.replies.push({ say: "Gotowe.", actions: [], done: true });
+    await always.hear("zrób");
+    expect(always.spoken).toEqual(["Gotowe."]);
+    await always.order({ type: "speech", mode: "muted" });
+    expect(always.cut()).toBe(1);
   });
 
   it("whoever writes, speaks, stops it or leaves is not spoken to any more", async () => {

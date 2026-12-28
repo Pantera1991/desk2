@@ -209,6 +209,7 @@ Zadzwoń teraz (test)
 <sc-if value="{{liveTalking}}" hint-placeholder-val="{{false}}"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></sc-if>
 <span class="grow"></span>
 <button class="icon-btn sl-ib" aria-pressed="{{liveMuted}}" aria-label="Wycisz mikrofon" onClick="{{toggleLiveMute}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+<button class="btn-ghost btn-sm sl-spk" aria-pressed="{{liveSpeechMuted}}" aria-label="{{liveSpeechAria}}" title="{{liveSpeechAria}}" onClick="{{cycleLiveSpeech}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg><span>{{liveSpeechLabel}}</span></button>
 <button class="icon-btn sl-ib" aria-pressed="{{livePaused}}" aria-label="Przejmij mysz (pauza)" onClick="{{toggleTakeover}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
 <button class="sl-stop" onClick="{{stopLive}}" aria-label="Zatrzymaj agenta">Stop</button>
 </div>
@@ -294,6 +295,12 @@ Zadzwoń teraz (test)
   <div class="bar"><i style="width: {{grounderPct}}; background: var(--accent); transition: width 0.3s"></i></div>
 </sc-if>
 <div class="between"><span>Proponuj akcje (pytaj przed kliknięciem i wpisaniem)</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{liveAsk}}" onClick="{{toggleLiveAsk}}"></button></div>
+<div class="stack" style="gap: 8px">
+  <span>Głośnik przy klikaniu</span>
+  <div class="seg" role="group" aria-label="Głośnik przy klikaniu">
+    <sc-for list="{{clickSpeechOptions}}" as="cs" hint-placeholder-count="3"><button aria-pressed="{{cs.active}}" onClick="{{cs.pick}}">{{cs.label}}</button></sc-for>
+  </div>
+</div>
 <div class="between"><span>Pauza, gdy przejmiesz mysz</span><button class="switch" role="switch" aria-label="Pauza, gdy przejmiesz mysz" aria-checked="{{liveTakeover}}" onClick="{{toggleLiveTakeoverOpt}}"></button></div>
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>

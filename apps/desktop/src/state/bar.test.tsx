@@ -415,6 +415,7 @@ describe("the bar over the system", () => {
   it("falls silent when the person starts to write", async () => {
     await render();
     await order({ type: "opened", voice: true });
+    chats.replies.push({ say: "Widać koszyk.", actions: [], done: true, answer: true });
     await hear("co tu widać?", 5);
     expect(api.voiceSpeak).toHaveBeenCalledOnce();
     expect(api.voiceSpeakStop).not.toHaveBeenCalled();
@@ -426,7 +427,7 @@ describe("the bar over the system", () => {
     await render();
     await order({ type: "opened", voice: true });
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
-    chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true });
+    chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true, answer: true });
     await hear("co tu widać?", 5);
     expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "piper");
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
