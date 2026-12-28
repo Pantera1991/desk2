@@ -51,7 +51,8 @@ const TRUST_MS: i64 = 15_000;
 const TRUST_AGAIN_MS: i64 = 1_500;
 
 /// Answers a trust dialog key by key. A dialog that has just been drawn may drop a key,
-/// so the key is repeated while the same question stays on the screen.
+/// so an arrow is repeated while the same question stays on the screen. `Enter` goes once
+/// and ends it: a second one could reach whatever the agent shows next.
 #[derive(Default)]
 struct TrustReply {
     until: Option<i64>,
@@ -72,7 +73,7 @@ impl TrustReply {
             return false;
         }
         self.until.get_or_insert(now + TRUST_MS);
-        let waits = self.sent.as_ref().is_some_and(|s| s.key == key && now - s.at < TRUST_AGAIN_MS);
+        let waits = self.sent.as_ref().is_some_and(|s| s.key == "Enter" || s.key == key && now - s.at < TRUST_AGAIN_MS);
         if !waits && let Some(question) = answer(self.sent.as_ref().map(|s| s.question.as_str())) {
             self.sent = Some(SentKey { key, at: now, question });
         }
@@ -1316,7 +1317,9 @@ mod tests {
         assert!(poll(6_000, &yes, &asks("/p/inny", true)));
         assert!(poll(8_000, &no, &asks("/p/inny", false)));
         assert!(poll(10_000, &yes, &yes));
-        // Then the question is left to the owner.
+        // No key after Enter, then the question is left to the owner.
+        assert!(poll(12_000, &yes, &yes));
+        assert!(poll(14_000, &no, &no));
         assert!(!poll(15_000, &yes, &yes));
         assert_eq!(keys, [(0, "Down"), (2_000, "Down"), (10_000, "Enter")]);
     }
