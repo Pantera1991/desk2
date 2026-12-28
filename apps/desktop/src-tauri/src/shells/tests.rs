@@ -456,8 +456,9 @@ fn real_session_cleanup_terminates_orphans_without_touching_identically_named_ot
     let token_b = new_run_token();
 
     // Session A spawns a detached grandchild (in its own process group) and immediately exits, leaving it orphaned (ppid 1).
+    // Not `/bin/sleep`: macOS shows nobody the environment of its own programs, so their mark cannot be read.
     let spawn_orphan = format!(
-        "python3 -c 'import os, subprocess, sys; p = subprocess.Popen([\"/bin/sleep\", \"60\"], start_new_session=True); open(sys.argv[1], \"w\").write(str(p.pid))' {}",
+        "python3 -c 'import subprocess, sys; p = subprocess.Popen([sys.executable, \"-c\", \"import time; time.sleep(60)\"], start_new_session=True); open(sys.argv[1], \"w\").write(str(p.pid))' {}",
         crate::tmux::shell_quote(&orphan_file.display().to_string())
     );
     let mut session_a = crate::background::command("/bin/sh")
@@ -468,9 +469,9 @@ fn real_session_cleanup_terminates_orphans_without_touching_identically_named_ot
     assert!(session_a.wait().unwrap().success());
     let orphan_pid: u32 = std::fs::read_to_string(&orphan_file).unwrap().trim().parse().unwrap();
 
-    // Session B runs an identically named `/bin/sleep 60` process under a different run token.
-    let other_session = crate::background::command("/bin/sleep")
-        .arg("60")
+    // Session B runs the same program under a different run token.
+    let other_session = crate::background::command("python3")
+        .args(["-c", "import time; time.sleep(60)"])
         .env(RUN_MARK, &token_b)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().unwrap();
