@@ -97,10 +97,12 @@ pub fn validate_dir(dir: &str) -> Result<(), String> {
 fn remote_dir(dir: &str) -> String {
     if dir.starts_with('/') { dir.to_string() } else { format!("\"$HOME\"/{dir}") }
 }
+/// SSH commands get a short PATH without the folders of Homebrew and MacPorts, where tmux of a Mac lies.
+const TOOLS: &str = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin\"";
 /// Shell prefix that runs the installed binary with its own state folder.
 fn remote_bin(dir: &str, args: &str) -> String {
     let d = remote_dir(dir);
-    format!("DESK_SERVE_HOME={d} {d}/bin/desk-serve {args}")
+    format!("{TOOLS} DESK_SERVE_HOME={d} {d}/bin/desk-serve {args}")
 }
 
 pub fn host_key_fingerprint(key_b64: &str) -> Result<String, String> {
@@ -230,12 +232,16 @@ fn must_ok(r: ExecOut, what: &str) -> Result<ExecOut, String> {
     if r.code == 0 { Ok(r) } else { Err(format!("{what} nie powiodło się (kod {}): {}", r.code, r.stderr.trim())) }
 }
 
-/// Where the per-platform server binaries are looked up.
+/// The servers inside this Desk (build.rs).
+const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/serve_files.rs"));
+
+/// The server for a platform: from a folder given on purpose, otherwise the one inside Desk.
 pub fn find_artifact(dirs: &[PathBuf], name: &str) -> Result<Vec<u8>, String> {
     for d in dirs {
         if let Ok(bytes) = std::fs::read(d.join(name)) { return Ok(bytes); }
     }
-    Err(format!("Brak pliku serwera {name}. Zbuduj go: cd apps/serve && cargo build --release (na tej platformie) i wskaż folder w DESK_SERVE_ARTIFACTS."))
+    EMBEDDED.iter().find(|(n, _)| *n == name).map(|(_, bytes)| bytes.to_vec())
+        .ok_or_else(|| format!("Ta wersja Deska nie ma pliku serwera {name}. Zainstaluj Deska ze strony albo zbuduj plik: node apps/desktop/scripts/serve-helper.mjs"))
 }
 
 pub struct Installed { pub version: String, pub token: String }
@@ -248,9 +254,16 @@ impl std::fmt::Debug for Installed {
 /// running, because they belong to tmux and not to the server process.
 pub fn install(t: &dyn Transport, host: &ServeHost, artifacts: &[PathBuf]) -> Result<Installed, String> {
     validate_dir(&host.dir)?;
-    let uname = must_ok(t.exec(host, "uname -sm", None)?, "Rozpoznanie systemu")?;
+    let uname = t.exec(host, "uname -sm", None)?;
+    if uname.code != 0 {
+        return Err("Serwer Desk działa na Linuksie i macOS, a ten komputer wygląda na Windowsa. Na Windowsie możesz go dodać przez WSL z włączonym SSH.".into());
+    }
     let name = artifact_name(uname.stdout.trim())?;
     let bytes = find_artifact(artifacts, &name)?;
+    // Sessions are tmux sessions: without it everything would install and no session would start.
+    if t.exec(host, &format!("{TOOLS} sh -c 'command -v tmux'"), None)?.code != 0 {
+        return Err("Na tym komputerze nie ma programu tmux, a bez niego sesje nie działają. Zainstaluj go tam (Linux: sudo apt install tmux, macOS: brew install tmux) i dodaj serwer ponownie.".into());
+    }
     let d = remote_dir(&host.dir);
     must_ok(t.exec(host, &format!("umask 077 && mkdir -p {d}/bin && cat > {d}/bin/desk-serve.new && chmod 700 {d}/bin/desk-serve.new"), Some(&bytes))?, "Wysłanie pliku")?;
     let sum = must_ok(t.exec(host, &format!("(sha256sum {d}/bin/desk-serve.new 2>/dev/null || shasum -a 256 {d}/bin/desk-serve.new) | cut -d' ' -f1"), None)?, "Weryfikacja pliku")?;
@@ -274,7 +287,7 @@ pub fn remove(t: &dyn Transport, host: &ServeHost, kill_sessions: bool) -> Resul
     validate_dir(&host.dir)?;
     let d = remote_dir(&host.dir);
     if kill_sessions {
-        let _ = t.exec(host, &format!("tmux -L desk-serve kill-server 2>/dev/null; true"), None);
+        let _ = t.exec(host, &format!("{TOOLS} tmux -L desk-serve kill-server 2>/dev/null; true"), None);
     }
     let _ = t.exec(host, &remote_bin(&host.dir, "stop"), None);
     must_ok(t.exec(host, &format!("rm -rf {d}"), None)?, "Usunięcie folderu")?;
@@ -310,7 +323,8 @@ pub fn attach_command(host: &ServeHost, known_hosts: &Path, session: &str) -> Re
     let mut parts = vec!["ssh".to_string(), "-t".into()];
     parts.extend(ssh_args(host, known_hosts).iter().map(|a| q(a)));
     parts.push(q(&host.host));
-    parts.push(q(&format!("tmux -L desk-serve attach-session -t ={session}")));
+    // In quotes: zsh, the shell of a Mac, reads a bare `=name` as the path of a program. `-u`: SSH may bring no UTF-8 locale.
+    parts.push(q(&format!("{TOOLS} tmux -u -L desk-serve attach-session -t \"={session}\"")));
     Ok(parts.join(" "))
 }
 
@@ -394,10 +408,6 @@ impl Store {
 pub fn artifact_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("DESK_SERVE_ARTIFACTS").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     v.push(crate::env::support_dir().join("serve").join("artifacts"));
-    if let Ok(exe) = std::env::current_exe() && let Some(dir) = exe.parent() {
-        v.push(dir.join("serve"));
-        v.push(dir.join("../Resources/serve"));
-    }
     v
 }
 
@@ -440,15 +450,16 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    struct Fake { calls: RefCell<Vec<(String, Option<Vec<u8>>)>>, uname: String, sum_override: Option<String>, status: String }
+    struct Fake { calls: RefCell<Vec<(String, Option<Vec<u8>>)>>, uname: String, sum_override: Option<String>, status: String, missing: &'static str }
     impl Fake {
-        fn new() -> Self { Self { calls: RefCell::new(vec![]), uname: "Linux x86_64".into(), sum_override: None, status: "{\"running\":true,\"port\":4000}".into() } }
+        fn new() -> Self { Self { calls: RefCell::new(vec![]), uname: "Linux x86_64".into(), sum_override: None, status: "{\"running\":true,\"port\":4000}".into(), missing: "no such command" } }
         fn cmds(&self) -> Vec<String> { self.calls.borrow().iter().map(|c| c.0.clone()).collect() }
     }
     impl Transport for Fake {
         fn exec(&self, _h: &ServeHost, remote: &str, stdin: Option<&[u8]>) -> Result<ExecOut, String> {
             self.calls.borrow_mut().push((remote.to_string(), stdin.map(|s| s.to_vec())));
             let ok = |s: &str| Ok(ExecOut { code: 0, stdout: s.into(), stderr: String::new() });
+            if remote.contains(self.missing) { return Ok(ExecOut { code: 127, stdout: String::new(), stderr: "not found".into() }); }
             if remote == "uname -sm" { return ok(&self.uname); }
             if remote.contains("sha256sum") { return ok(&self.sum_override.clone().unwrap_or_else(|| sha256_hex(b"BINARY"))); }
             if remote.ends_with(" token") { return ok(&"ab".repeat(32)); }
@@ -511,8 +522,9 @@ mod tests {
         assert_eq!(r.token.len(), 64);
         let c = f.cmds();
         assert_eq!(c[0], "uname -sm");
-        assert!(c[1].contains("umask 077") && c[1].contains("cat > \"$HOME\"/.desk-serve/bin/desk-serve.new"));
-        assert_eq!(f.calls.borrow()[1].1.as_deref(), Some(&b"BINARY"[..]));
+        assert!(c[1].contains("command -v tmux"));
+        assert!(c[2].contains("umask 077") && c[2].contains("cat > \"$HOME\"/.desk-serve/bin/desk-serve.new"));
+        assert_eq!(f.calls.borrow()[2].1.as_deref(), Some(&b"BINARY"[..]));
         let pos = |needle: &str| c.iter().position(|x| x.contains(needle)).unwrap_or_else(|| panic!("{needle}"));
         assert!(pos("sha256sum") < pos(" stop") && pos(" stop") < pos("mv -f") && pos("mv -f") < pos(" init") && pos(" init") < pos(" start"));
         assert!(!c.iter().any(|x| x.contains("sudo")));
@@ -531,6 +543,12 @@ mod tests {
         let mut f = Fake::new();
         f.uname = "Linux riscv64".into();
         assert!(install(&f, &host(), &dirs).unwrap_err().contains("architektura"));
+        for (missing, says) in [("command -v tmux", "tmux"), ("uname", "Windows")] {
+            let mut f = Fake::new();
+            f.missing = missing;
+            assert!(install(&f, &host(), &dirs).unwrap_err().contains(says));
+            assert!(!f.cmds().iter().any(|c| c.contains("cat >")), "nothing is sent");
+        }
         assert!(artifact_name("Darwin arm64").unwrap() == "desk-serve-darwin-aarch64");
         let mut bad = host();
         bad.dir = "/".into();
@@ -559,7 +577,7 @@ mod tests {
         assert_eq!(s[0].id, "build");
         assert_eq!(s[0].attached, 2);
         let cmd = attach_command(&host(), Path::new("/tmp/kh dir/known"), "build").unwrap();
-        assert!(cmd.starts_with("ssh -t ") && cmd.contains("StrictHostKeyChecking=yes") && cmd.contains("attach-session -t =build"));
+        assert!(cmd.starts_with("ssh -t ") && cmd.contains("StrictHostKeyChecking=yes") && cmd.contains("attach-session -t \"=build\""));
         assert!(cmd.contains("'UserKnownHostsFile=/tmp/kh dir/known'"));
         assert!(attach_command(&host(), Path::new("/tmp/kh"), "a;rm -rf /").is_err());
         assert!(new_session(&f, &host(), "x y", None).is_err());
@@ -608,10 +626,15 @@ mod tests {
         let gen_key = |name: &str| { assert!(crate::background::command(&keygen).args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(t.join(name)).status().unwrap().success()); };
         gen_key("hostkey"); gen_key("client");
         std::fs::copy(t.join("client.pub"), t.join("authorized_keys")).unwrap();
+        // The install asks for tmux; this machine may have none.
+        std::fs::create_dir(t.join("tools")).unwrap();
+        std::fs::write(t.join("tools/tmux"), "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(t.join("tools/tmux"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         let start_sshd = |hostkey: &str| -> std::process::Child {
             let cfg = t.join("sshd_config");
-            std::fs::write(&cfg, format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel ERROR\n", t.join(hostkey).display(), t.join("sshd.pid").display(), t.join("authorized_keys").display())).unwrap();
+            std::fs::write(&cfg, format!("Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel ERROR\nSetEnv PATH={}:/usr/bin:/bin\n", t.join(hostkey).display(), t.join("sshd.pid").display(), t.join("authorized_keys").display(), t.join("tools").display())).unwrap();
             let child = crate::background::command(&sshd).args(["-D", "-f"]).arg(&cfg).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
             for _ in 0..100 { if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() { return child; } std::thread::sleep(Duration::from_millis(50)); }
             panic!("sshd did not start");

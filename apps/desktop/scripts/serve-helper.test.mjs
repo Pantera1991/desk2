@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { SERVE_TARGETS, serveFilesCurrent } from "./serve-helper.mjs";
+
+const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+test("the server files count as current only when all four are there and come from this source", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "desk-serve-files-"));
+  try {
+    writeFileSync(path.join(dir, "stamp"), "abc\n");
+    const names = Object.keys(SERVE_TARGETS);
+    for (const name of names.slice(1)) writeFileSync(path.join(dir, name), "x");
+    assert.equal(serveFilesCurrent(dir, "abc"), false);
+    writeFileSync(path.join(dir, names[0]), "x");
+    assert.equal(serveFilesCurrent(dir, "abc"), true);
+    assert.equal(serveFilesCurrent(dir, "newer source"), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Desk 2.0.0 to 2.0.19 went out without the server, and "Dodaj serwer" ended with an error for everybody.
+test("no release can go out without the server files", () => {
+  const release = read("../../../.github/workflows/release.yml");
+  assert.match(release, /needs: serve/);
+  assert.match(release, /serve-helper\.mjs --check/);
+  assert.match(read("../../../scripts/release-mac.mjs"), /serve-helper\.mjs"\]/);
+  assert.match(read("../src-tauri/tauri.conf.json"), /serve-helper\.mjs --optional/);
+  const embedded = read("../src-tauri/build.rs");
+  for (const name of Object.keys(SERVE_TARGETS)) assert.ok(embedded.includes(`"${name}"`), name);
+});

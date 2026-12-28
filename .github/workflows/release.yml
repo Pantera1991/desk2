@@ -15,7 +15,30 @@ on:
 permissions: {}
 
 jobs:
+  # desk-serve for Linux and macOS goes inside every Desk; only a Mac can build all of it.
+  serve:
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - run: node apps/desktop/scripts/serve-helper.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desk-serve
+          path: apps/desktop/src-tauri/binaries/serve
+          if-no-files-found: error
+          retention-days: 7
+
   release:
+    needs: serve
     permissions:
       contents: write
     strategy:
@@ -166,6 +189,12 @@ jobs:
         run: |
           node apps/desktop/scripts/stt-helper.mjs --require
           node apps/desktop/scripts/zonos3-helper.mjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desk-serve
+          path: apps/desktop/src-tauri/binaries/serve
+      - name: Check that the servers for other computers are there
+        run: node apps/desktop/scripts/serve-helper.mjs --check
       - name: Build Tauri release config override
         id: release_cfg
         shell: bash

@@ -573,6 +573,7 @@ fn main() {
     println!("cargo:rerun-if-changed=capabilities/freefall-marks.json");
     println!("cargo:rerun-if-changed=capabilities/session.json");
     build_fan_helper();
+    embed_serve_files();
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -608,4 +609,23 @@ fn build_fan_helper() {
         .status()
         .expect("rustc did not start for desk-fans");
     assert!(status.success(), "desk-fans did not build");
+}
+
+/// desk-serve for every system it runs on, put inside Desk itself, so no installer can lose it.
+/// scripts/serve-helper.mjs makes the files. Without them Desk builds too, but cannot add servers;
+/// a release checks for them first.
+fn embed_serve_files() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/serve");
+    println!("cargo:rerun-if-changed=binaries/serve");
+    let mut list = String::from("&[\n");
+    for name in ["desk-serve-linux-x86_64", "desk-serve-linux-aarch64", "desk-serve-darwin-x86_64", "desk-serve-darwin-aarch64"] {
+        let file = dir.join(name);
+        println!("cargo:rerun-if-changed=binaries/serve/{name}");
+        if file.is_file() {
+            list.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", file.display().to_string()));
+        }
+    }
+    list.push(']');
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR")).join("serve_files.rs");
+    std::fs::write(out, list).expect("no list of desk-serve files");
 }

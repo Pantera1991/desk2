@@ -117,3 +117,30 @@ async fn serves_the_page_and_refuses_unauthenticated_commands() {
     let r = recv(&mut ws).await;
     assert_eq!(r["t"], "error");
 }
+
+/// The commands come over SSH, where no language is set. The list was empty then, with sessions running.
+#[test]
+fn a_session_is_listed_without_a_locale() {
+    if !have_tmux() {
+        eprintln!("tmux missing, skipped");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let socket = format!("desk-serve-test-locale-{}", std::process::id());
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_desk-serve"))
+            .args(args)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", home.path())
+            .env("DESK_SERVE_HOME", home.path())
+            .env("DESK_SERVE_SOCKET", &socket)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["new", "work", "/"]);
+    let list = run(&["list"]);
+    let _ = std::process::Command::new("tmux").args(["-L", &socket, "kill-server"]).output();
+    assert!(list.contains(r#""id":"work""#), "{list}");
+}

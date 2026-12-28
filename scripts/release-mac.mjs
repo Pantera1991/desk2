@@ -52,6 +52,7 @@ const steps = {
     const binaries = path.join(desktop, "src-tauri");
     requireSttHelper(binaries, "darwin", "arm64", target);
     requireZonos3Helper(binaries, "darwin", "arm64", target);
+    run(process.execPath, ["apps/desktop/scripts/serve-helper.mjs"]);
     const identity = developerId(read("security", ["find-identity", "-v", "-p", "codesigning"]));
     const config = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: identity } } };
     run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", "src-tauri/tauri.macos.stt.conf.json", "--config", JSON.stringify(config)], {

@@ -41,7 +41,8 @@ impl Tmux {
     }
     fn cmd(&self) -> Command {
         let mut c = Command::new(&self.bin);
-        c.arg("-L").arg(&self.socket).stdin(Stdio::null());
+        // SSH brings no locale, and without UTF-8 tmux prints the tabs between the fields of `list` as `_`.
+        c.arg("-u").arg("-L").arg(&self.socket).stdin(Stdio::null());
         c
     }
     async fn run(&self, args: &[&str]) -> Result<String, String> {

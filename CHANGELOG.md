@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - "Watch live" and "See the run" on the card of a swarm in a chat open the screen of the swarm. Before, the click also chose the tile of the chat, which closed that screen at once.
 - An agent of a swarm no longer stays on the question about trusting the folder after you ticked "I trust the project and its working copies". When Claude drops the first key, Desk sends it again, only while the same question about the same folder is on the screen, and confirms only with "Yes" selected.
+- Desk servers (Remote & phone): adding a server works in the installed app. No version so far carried the server program, so it always ended with an error; now Desk has it inside, for Linux and macOS on Intel and ARM.
+- Desk servers: running sessions show on the list. Over SSH, without a language set on the server, the list was always empty.
+- Desk servers on a Mac: tmux from Homebrew is found, and opening a session works in zsh. A computer without tmux, or with Windows, gets a clear message before anything is sent to it.
 
 ## [2.0.19] - 2026-12-28
 
