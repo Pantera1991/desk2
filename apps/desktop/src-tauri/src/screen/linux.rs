@@ -933,6 +933,8 @@ mod x11 {
         let pid = may_touch(pid)?;
         let mut place = None;
         for part in keys::parts(text) {
+            // This may take a moment, so whether to go on and the window are looked at after it.
+            keys::refuse_unless_field(focus(Some(pid), &mut place))?;
             check()?;
             let (now_win, now_pid, _) = front_window_raw()?;
             if now_win != win || now_pid != pid {
@@ -942,7 +944,6 @@ mod x11 {
                 )
                 .into());
             }
-            keys::refuse_unless_field(focus(Some(pid), &mut place))?;
             for ch in part.chars() {
                 send_keysym(&conn, root, char_to_keysym(ch))?;
             }
@@ -1280,6 +1281,8 @@ mod wayland {
         let initial = super::front_via_atspi()?;
         let mut place = None;
         for part in keys::parts(text) {
+            // This may take a moment, so whether to go on and the window are looked at after it.
+            keys::refuse_unless_field(focus(None, &mut place))?;
             check()?;
             let now = super::front_via_atspi()?;
             if now.id != initial.id || now.app != initial.app {
@@ -1289,7 +1292,6 @@ mod wayland {
                 )
                 .into());
             }
-            keys::refuse_unless_field(focus(None, &mut place))?;
             for ch in part.chars() {
                 within(PORTAL_LIMIT, send_keysym_portal(char_to_keysym(ch))).unwrap_or_else(|| Err(no_answer()))?;
             }

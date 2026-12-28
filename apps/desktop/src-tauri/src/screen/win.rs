@@ -856,6 +856,8 @@ impl ScreenPlatform for WindowsPlatform {
         }
         let (hwnd, pid) = foreground_window()?;
         for part in keys::parts(text) {
+            // This may take a moment, so whether to go on and the window are looked at after it.
+            keys::refuse_unless_field(focus())?;
             check()?;
             let (now_hwnd, now_pid) = foreground_window()?;
             if now_hwnd != hwnd || now_pid != pid {
@@ -865,7 +867,6 @@ impl ScreenPlatform for WindowsPlatform {
                 )
                 .into());
             }
-            keys::refuse_unless_field(focus())?;
             let mut batch = Vec::with_capacity(part.len() * 2);
             for unit in part.encode_utf16() {
                 match unit {
