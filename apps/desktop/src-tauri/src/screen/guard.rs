@@ -13,7 +13,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 const WINDOW: Duration = Duration::from_millis(600);
@@ -93,6 +95,13 @@ impl Session {
 
 pub(crate) fn stop_live() {
     LIVE.lock().unwrap().stopped = true;
+}
+
+/// True once the user stopped the active session (e.g. Esc Esc) so long OS tree
+/// reads can abort immediately.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn is_stopped() -> bool {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner()).stopped
 }
 
 fn live() -> Live {
@@ -250,10 +259,24 @@ pub fn require_live_guard(task: u64) -> Result<(), String> {
         )
         .into())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if live_task()? != task {
+            return Err(stopped());
+        }
+        if VIA_SHORTCUT.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa zatrzymywanie klawiszem Esc. Nic nie wykonano.",
+            "Stopping with the Esc key does not work. Nothing was done."
+        )
+        .into())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = task;
-        Err("Sterowanie jest dostępne tylko na macOS.".into())
+        Err("Sterowanie jest dostępne tylko na macOS, Windows i Linux.".into())
     }
 }
 
@@ -529,7 +552,7 @@ mod tests {
         assert!(!session.enter(Live::Returning));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
     fn after_a_stop_nothing_moves_until_the_person_gives_a_new_task() {
         let enter = |mode| assert!(LIVE.lock().unwrap().enter(mode));

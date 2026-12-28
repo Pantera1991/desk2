@@ -24,6 +24,10 @@ mod keys;
 mod input;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod input_target;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux_logic;
 #[cfg(target_os = "macos")]
 mod ocr;
 #[cfg(target_os = "macos")]
@@ -35,6 +39,10 @@ pub(crate) mod quick;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod unlock;
+#[cfg(target_os = "windows")]
+mod win;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+mod win_logic;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 
@@ -112,6 +120,18 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub read: bool,
+    pub click: bool,
+    pub stop: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portal_consent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portal_supported: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Permissions {
     pub supported: bool,
     pub accessibility: bool,
@@ -119,6 +139,12 @@ pub struct Permissions {
     /// Without it no key is heard while another application is in front.
     pub input_monitoring: bool,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
 }
 
 #[tauri::command]
@@ -713,6 +739,9 @@ mod tests {
             screen_recording: true,
             input_monitoring: false,
             reason: Some("missing accessibility".into()),
+            platform: None,
+            session: None,
+            capabilities: None,
         })
         .unwrap();
         assert_eq!(

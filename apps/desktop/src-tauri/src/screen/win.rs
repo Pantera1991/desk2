@@ -1,0 +1,880 @@
+//! Windows screen backend: UI Automation (`IUIAutomationCacheRequest`) for
+//! reading controls and invoking patterns, plus Win32 `SendInput` for mouse
+//! clicks and Unicode keyboard input across multi-monitor DPI layouts.
+use super::{
+    Activity, Button, Capabilities, Element, Front, Permissions, Snapshot,
+    frame::{self, Rect},
+    input_target::still_there,
+    keys,
+    platform::{Check, ScreenPlatform, WindowRead},
+    win_logic::{
+        RawUiaNode, allowed_win_pid, build_view, check_password, check_uipi, map_uia_role,
+        to_virtual_abs, win_vk,
+    },
+};
+use std::{
+    collections::VecDeque,
+    ffi::c_void,
+    hash::{DefaultHasher, Hash, Hasher},
+    mem::size_of,
+    path::Path,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use tauri::AppHandle;
+use windows::Win32::{
+    Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, RPC_E_CHANGED_MODE, S_FALSE, S_OK},
+    Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+    Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+    System::{
+        Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+        SystemInformation::GetTickCount,
+        Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        },
+    },
+    UI::{
+        Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement,
+            IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
+            IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Indeterminate,
+            ToggleState_On, TreeScope_Element, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
+            UIA_ControlTypePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
+            UIA_InvokePatternId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
+            UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
+            UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
+            UIA_ValuePatternId, UIA_ValueValuePropertyId,
+        },
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+            KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, LASTINPUTINFO, MOUSEEVENTF_ABSOLUTE,
+            MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput, VIRTUAL_KEY,
+            VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON,
+        },
+        WindowsAndMessaging::{
+            GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            WindowFromPoint,
+        },
+    },
+};
+use windows::core::{BOOL, PWSTR};
+
+pub(crate) struct WindowsPlatform;
+pub(crate) static WINDOWS: WindowsPlatform = WindowsPlatform;
+
+const MAX_NODES: usize = 6000;
+const MAX_AX_ELEMENTS: usize = 150;
+const MAX_TYPED: usize = 2000;
+const STEPS: u32 = 12;
+const STEP: Duration = Duration::from_millis(14);
+const ARRIVED: Duration = Duration::from_millis(40);
+const HELD: Duration = Duration::from_millis(30);
+const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
+const MOVES_ON: Duration = Duration::from_millis(150);
+
+fn taken() -> String {
+    tr!(
+        "Mysz się poruszyła, więc nic nie kliknięto.",
+        "The mouse moved, so nothing was clicked."
+    )
+    .into()
+}
+
+/// RAII guard for COM initialization on worker threads.
+struct ComGuard(bool);
+impl ComGuard {
+    fn init() -> Result<Self, String> {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if hr == S_OK || hr == S_FALSE {
+            Ok(Self(true))
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self(false))
+        } else {
+            Err(format!("COM initialization failed: {hr:?}"))
+        }
+    }
+}
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn create_uia() -> Result<IUIAutomation, String> {
+    unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+        .map_err(|e| format!("UI Automation unavailable: {e}"))
+}
+
+fn window_title(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; (len as usize) + 1];
+    let got = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if got <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..got as usize])
+}
+
+fn window_pid(hwnd: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+fn process_name(pid: u32) -> String {
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return String::new();
+    };
+    let mut buf = vec![0u16; 1024];
+    let mut size = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size)
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(handle) };
+    if !ok || size == 0 {
+        return String::new();
+    }
+    let full = String::from_utf16_lossy(&buf[..size as usize]);
+    Path::new(&full)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn is_handle_elevated(process: HANDLE) -> Option<bool> {
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.is_err() {
+        return None;
+    }
+    let mut elev = TOKEN_ELEVATION::default();
+    let mut ret_len = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&mut elev as *mut TOKEN_ELEVATION).cast::<c_void>()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut ret_len,
+        )
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(token) };
+    ok.then_some(elev.TokenIsElevated != 0)
+}
+
+fn desk_is_elevated() -> bool {
+    is_handle_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false)
+}
+
+fn target_is_elevated(pid: u32) -> bool {
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        // Access denied when opening a running process token indicates an elevated/protected target.
+        return true;
+    };
+    let elevated = is_handle_elevated(handle).unwrap_or(true);
+    let _ = unsafe { CloseHandle(handle) };
+    elevated
+}
+
+fn verify_target_pid(pid: u32) -> Result<u32, String> {
+    let pid = allowed_win_pid(std::process::id(), pid)?;
+    check_uipi(desk_is_elevated(), target_is_elevated(pid))?;
+    Ok(pid)
+}
+
+fn hwnd_id(hwnd: HWND) -> i64 {
+    hwnd.0 as isize as i64
+}
+
+fn foreground_window() -> Result<(HWND, u32), String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return Err(tr!(
+            "Nie można ustalić aktywnego okna. Nic nie wykonano.",
+            "Cannot determine the active window. Nothing was done."
+        )
+        .into());
+    }
+    let pid = verify_target_pid(window_pid(hwnd))?;
+    Ok((hwnd, pid))
+}
+
+fn receiver_at(at: (f64, f64)) -> Result<(i32, i64), String> {
+    let pt = POINT {
+        x: at.0.round() as i32,
+        y: at.1.round() as i32,
+    };
+    let hit = unsafe { WindowFromPoint(pt) };
+    if hit.0.is_null() {
+        return Err(tr!(
+            "Nie można ustalić okna docelowego. Nic nie wykonano.",
+            "Cannot determine the target window. Nothing was done."
+        )
+        .into());
+    }
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    let hwnd = if root.0.is_null() { hit } else { root };
+    let pid = verify_target_pid(window_pid(hwnd))?;
+    Ok((pid as i32, hwnd_id(hwnd)))
+}
+
+fn cursor_pos() -> Result<(f64, f64), String> {
+    let mut pt = POINT::default();
+    unsafe { GetCursorPos(&mut pt) }.map_err(|e| format!("GetCursorPos failed: {e}"))?;
+    Ok((f64::from(pt.x), f64::from(pt.y)))
+}
+
+fn virtual_metrics() -> ((i32, i32), (i32, i32)) {
+    unsafe {
+        (
+            (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)),
+            (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)),
+        )
+    }
+}
+
+unsafe extern "system" fn collect_monitor(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _clip: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let list = unsafe { &mut *(data.0 as *mut Vec<Rect>) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(hmon, &mut info) }.as_bool() {
+        let r = info.rcMonitor;
+        list.push(Rect {
+            x: f64::from(r.left),
+            y: f64::from(r.top),
+            w: f64::from(r.right - r.left),
+            h: f64::from(r.bottom - r.top),
+        });
+    }
+    BOOL(1)
+}
+
+fn displays() -> Vec<Rect> {
+    let mut list = Vec::new();
+    let ptr = (&mut list as *mut Vec<Rect>) as isize;
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(collect_monitor), LPARAM(ptr)) };
+    if list.is_empty() {
+        let ((vx, vy), (vw, vh)) = virtual_metrics();
+        if vw > 0 && vh > 0 {
+            list.push(Rect {
+                x: f64::from(vx),
+                y: f64::from(vy),
+                w: f64::from(vw),
+                h: f64::from(vh),
+            });
+        }
+    }
+    list
+}
+
+fn send_inputs(inputs: &[INPUT]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        return Err(tr!(
+            "Windows zablokował wysłanie zdarzenia wejścia (możliwe okno administratora).",
+            "Windows blocked the input event (possibly an elevated administrator window)."
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn mouse_input(dx: i32, dy: i32, flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: crate::computer::LIVE_EVENT_TAG as usize,
+            },
+        },
+    }
+}
+
+fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: crate::computer::LIVE_EVENT_TAG as usize,
+            },
+        },
+    }
+}
+
+fn put_pointer(at: (f64, f64)) -> Result<(), String> {
+    let (origin, size) = virtual_metrics();
+    let (dx, dy) = to_virtual_abs(at.0, at.1, origin, size)?;
+    let input = mouse_input(dx, dy, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+    send_inputs(&[input])
+}
+
+fn glide(to: (f64, f64), check: Check) -> Result<(), String> {
+    let screens = displays();
+    let mut placed = cursor_pos()?;
+    for step in frame::path(placed, to, STEPS, &screens) {
+        check()?;
+        if frame::moved_away(placed, cursor_pos()?) {
+            return Err(taken());
+        }
+        put_pointer(step)?;
+        placed = step;
+        sleep(STEP);
+    }
+    sleep(ARRIVED);
+    Ok(())
+}
+
+fn build_subtree_cache(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest, String> {
+    let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| format!("CreateCacheRequest: {e}"))?;
+    unsafe {
+        let cond = uia.CreateTrueCondition().map_err(|e| format!("CreateTrueCondition: {e}"))?;
+        req.SetTreeFilter(&cond).map_err(|e| format!("SetTreeFilter: {e}"))?;
+        req.SetTreeScope(TreeScope_Subtree).map_err(|e| format!("SetTreeScope: {e}"))?;
+        for prop in [
+            UIA_ControlTypePropertyId,
+            UIA_NamePropertyId,
+            UIA_HelpTextPropertyId,
+            UIA_BoundingRectanglePropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_HasKeyboardFocusPropertyId,
+            UIA_ProcessIdPropertyId,
+            UIA_IsControlElementPropertyId,
+            UIA_ValueValuePropertyId,
+            UIA_ToggleToggleStatePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
+        ] {
+            let _ = req.AddProperty(prop);
+        }
+        for pat in [
+            UIA_ValuePatternId,
+            UIA_TogglePatternId,
+            UIA_SelectionItemPatternId,
+            UIA_InvokePatternId,
+        ] {
+            let _ = req.AddPattern(pat);
+        }
+    }
+    Ok(req)
+}
+
+fn element_key(control_type: i32, name: &str, rect: &Rect, ordinal: usize) -> u64 {
+    let mut h = DefaultHasher::new();
+    control_type.hash(&mut h);
+    name.hash(&mut h);
+    (rect.x.round() as i64).hash(&mut h);
+    (rect.y.round() as i64).hash(&mut h);
+    ordinal.hash(&mut h);
+    h.finish()
+}
+
+fn extract_node(el: &IUIAutomationElement, parent: Option<usize>, ordinal: usize) -> RawUiaNode {
+    let control_type = unsafe { el.CachedControlType() }.map(|c| c.0).unwrap_or(0);
+    let name = unsafe { el.CachedName() }.map(|b| b.to_string()).unwrap_or_default();
+    let help = unsafe { el.CachedHelpText() }.map(|b| b.to_string()).unwrap_or_default();
+    let r = unsafe { el.CachedBoundingRectangle() }.unwrap_or_default();
+    let rect = Rect {
+        x: f64::from(r.left),
+        y: f64::from(r.top),
+        w: f64::from(r.right - r.left),
+        h: f64::from(r.bottom - r.top),
+    };
+    let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
+    let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
+    let password = unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false);
+    let focused = unsafe { el.CachedHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false);
+
+    // Never inspect value patterns for password fields.
+    let text_value = if password {
+        None
+    } else {
+        unsafe { el.GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+            .ok()
+            .and_then(|pat| unsafe { pat.CachedValue() }.ok())
+            .map(|b| b.to_string())
+    };
+
+    let state = unsafe { el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) }
+        .ok()
+        .and_then(|pat| unsafe { pat.CachedToggleState() }.ok())
+        .map(|s| {
+            if s == ToggleState_On {
+                1
+            } else if s == ToggleState_Indeterminate {
+                2
+            } else {
+                0
+            }
+        })
+        .or_else(|| {
+            unsafe {
+                el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(
+                    UIA_SelectionItemPatternId,
+                )
+            }
+            .ok()
+            .and_then(|pat| unsafe { pat.CachedIsSelected() }.ok())
+            .map(|b| i64::from(b.as_bool()))
+        });
+
+    let key = element_key(control_type, &name, &rect, ordinal);
+    RawUiaNode {
+        key,
+        control_type,
+        name,
+        help,
+        rect,
+        enabled,
+        offscreen,
+        password,
+        focused,
+        parent,
+        state,
+        text_value,
+    }
+}
+
+fn focused_is_password() -> Result<bool, String> {
+    let _com = ComGuard::init()?;
+    let uia = create_uia()?;
+    let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| format!("CreateCacheRequest: {e}"))?;
+    unsafe {
+        req.SetTreeScope(TreeScope_Element).map_err(|e| format!("SetTreeScope: {e}"))?;
+        let _ = req.AddProperty(UIA_IsPasswordPropertyId);
+        let _ = req.AddProperty(UIA_ProcessIdPropertyId);
+    }
+    let Ok(focused) = (unsafe { uia.GetFocusedElementBuildCache(&req) }) else {
+        return Ok(false);
+    };
+    Ok(unsafe { focused.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false))
+}
+
+fn read_window_nodes(hwnd: HWND, limit: Duration) -> Result<(Vec<RawUiaNode>, bool), String> {
+    let _com = ComGuard::init()?;
+    let uia = create_uia()?;
+    let req = build_subtree_cache(&uia)?;
+    let root = unsafe { uia.ElementFromHandleBuildCache(hwnd, &req) }
+        .map_err(|e| format!("UI Automation read failed: {e}"))?;
+
+    let until = Instant::now() + limit;
+    let mut raw = Vec::new();
+    let mut queue: VecDeque<(IUIAutomationElement, Option<usize>)> = VecDeque::new();
+    queue.push_back((root, None));
+    let mut complete = true;
+    let mut visited = 0usize;
+
+    while let Some((el, parent)) = queue.pop_front() {
+        visited += 1;
+        if visited > MAX_NODES || Instant::now() > until || super::guard::is_stopped() {
+            complete = false;
+            break;
+        }
+        let my_idx = raw.len();
+        let node = extract_node(&el, parent, my_idx);
+        let skip_children = node.password;
+        raw.push(node);
+        if skip_children {
+            continue;
+        }
+        if let Ok(children) = unsafe { el.GetCachedChildren() } {
+            let count = unsafe { children.Length() }.unwrap_or(0);
+            for i in 0..count {
+                if let Ok(child) = unsafe { children.GetElement(i) } {
+                    queue.push_back((child, Some(my_idx)));
+                }
+            }
+        }
+    }
+    Ok((raw, complete))
+}
+
+impl ScreenPlatform for WindowsPlatform {
+    fn supported(&self) -> bool {
+        true
+    }
+
+    fn permissions(&self) -> Permissions {
+        Permissions {
+            supported: true,
+            accessibility: true,
+            screen_recording: false,
+            input_monitoring: true,
+            reason: None,
+            platform: Some("windows"),
+            session: Some("win32"),
+            capabilities: Some(Capabilities {
+                read: true,
+                click: true,
+                stop: true,
+                portal_consent: None,
+                portal_supported: None,
+            }),
+        }
+    }
+
+    fn require_access(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn front(&self) -> Result<Front, String> {
+        let (hwnd, pid) = foreground_window()?;
+        Ok(Front {
+            app: process_name(pid),
+            window: window_title(hwnd),
+            id: Some(hwnd_id(hwnd)),
+        })
+    }
+
+    fn window_at(&self, _app: &AppHandle, x: f64, y: f64) -> Result<Front, String> {
+        let screens = displays();
+        let at = frame::on_desktop(x, y, &screens)?;
+        let pt = POINT {
+            x: at.0.round() as i32,
+            y: at.1.round() as i32,
+        };
+        let hit = unsafe { WindowFromPoint(pt) };
+        if hit.0.is_null() {
+            return Err(tr!(
+                "Nie można ustalić okna docelowego. Nic nie wykonano.",
+                "Cannot determine the target window. Nothing was done."
+            )
+            .into());
+        }
+        let root = unsafe { GetAncestor(hit, GA_ROOT) };
+        let hwnd = if root.0.is_null() { hit } else { root };
+        let pid = verify_target_pid(window_pid(hwnd))?;
+        Ok(Front {
+            app: process_name(pid),
+            window: window_title(hwnd),
+            id: Some(hwnd_id(hwnd)),
+        })
+    }
+
+    fn read_front_window(
+        &self,
+        limit: Duration,
+        skip_app: Option<&str>,
+    ) -> Result<Option<WindowRead>, String> {
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.0.is_null() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return Ok(None);
+        }
+        let raw_pid = window_pid(hwnd);
+        if raw_pid == 0 || raw_pid == std::process::id() {
+            return Ok(None);
+        }
+        check_uipi(desk_is_elevated(), target_is_elevated(raw_pid))?;
+        let pid = raw_pid;
+        let app_name = process_name(pid);
+        if skip_app == Some(app_name.as_str()) {
+            return Ok(None);
+        }
+        let title = window_title(hwnd);
+        let (raw, complete) = read_window_nodes(hwnd, limit)?;
+        let view = build_view(hwnd_id(hwnd) as u64, title, false, &raw, complete);
+        Ok(Some(WindowRead {
+            app: app_name,
+            view,
+        }))
+    }
+
+    fn ax_snapshot(&self) -> Result<Snapshot, String> {
+        let (hwnd, pid) = foreground_window()?;
+        let app_name = process_name(pid);
+        let title = window_title(hwnd);
+        let (raw, _) = read_window_nodes(hwnd, Duration::from_secs(2))?;
+        let mut elements = Vec::new();
+        for (i, node) in raw.iter().enumerate() {
+            if elements.len() >= MAX_AX_ELEMENTS {
+                break;
+            }
+            if node.offscreen || node.rect.w <= 0.0 || node.rect.h <= 0.0 || node.password {
+                continue;
+            }
+            let Some(role) = map_uia_role(node.control_type) else {
+                continue;
+            };
+            elements.push(Element {
+                id: format!("e{}", i + 1),
+                role: role.to_string(),
+                title: node.name.trim().to_string(),
+                x: node.rect.x,
+                y: node.rect.y,
+                w: node.rect.w,
+                h: node.rect.h,
+            });
+        }
+        Ok(Snapshot {
+            app: app_name,
+            window: title,
+            elements,
+        })
+    }
+
+    fn move_to(&self, x: f64, y: f64, check: Check) -> Result<(), String> {
+        let screens = displays();
+        let to = frame::on_desktop(x, y, &screens)?;
+        glide(to, check)
+    }
+
+    fn click(
+        &self,
+        _app: &AppHandle,
+        x: Option<f64>,
+        y: Option<f64>,
+        button: Button,
+        double: bool,
+        agreed: Option<i64>,
+        check: Check,
+    ) -> Result<(), String> {
+        let screens = displays();
+        let at = match (x, y) {
+            (Some(x), Some(y)) => frame::on_desktop(x, y, &screens)?,
+            (None, None) => cursor_pos()?,
+            _ => return Err("Specify both x and y, or neither".into()),
+        };
+        let meant = receiver_at(at)?;
+        glide(at, check)?;
+        let (origin, size) = virtual_metrics();
+        let (dx, dy) = to_virtual_abs(at.0, at.1, origin, size)?;
+        let (down_flag, up_flag) = match button {
+            Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        };
+        let base = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        for _ in 0..if double { 2 } else { 1 } {
+            check()?;
+            if frame::moved_away(at, cursor_pos()?) {
+                return Err(taken());
+            }
+            still_there(meant, agreed, receiver_at(at)?)?;
+            send_inputs(&[mouse_input(dx, dy, base | down_flag)])?;
+            sleep(HELD);
+            send_inputs(&[mouse_input(dx, dy, base | up_flag)])?;
+            sleep(BETWEEN_CLICKS);
+        }
+        Ok(())
+    }
+
+    fn invoke_control(
+        &self,
+        _app: &AppHandle,
+        _key: u64,
+        center: (f64, f64),
+        check: Check,
+    ) -> Result<bool, String> {
+        check()?;
+        let (hwnd, pid) = foreground_window()?;
+        let meant = receiver_at(center)?;
+        if meant.0 as u32 != pid || meant.1 != hwnd_id(hwnd) {
+            return Err(tr!(
+                "W tym miejscu pojawiło się inne okno. Desk go nie kliknął.",
+                "Another window has appeared there. Desk did not click it."
+            )
+            .into());
+        }
+        let _com = ComGuard::init()?;
+        let uia = create_uia()?;
+        let req = unsafe { uia.CreateCacheRequest() }.map_err(|e| format!("CreateCacheRequest: {e}"))?;
+        unsafe {
+            req.SetTreeScope(TreeScope_Element).map_err(|e| format!("SetTreeScope: {e}"))?;
+            let _ = req.AddProperty(UIA_IsPasswordPropertyId);
+            let _ = req.AddProperty(UIA_IsEnabledPropertyId);
+            let _ = req.AddProperty(UIA_ProcessIdPropertyId);
+            let _ = req.AddPattern(UIA_InvokePatternId);
+            let _ = req.AddPattern(UIA_TogglePatternId);
+            let _ = req.AddPattern(UIA_SelectionItemPatternId);
+        }
+        let pt = POINT {
+            x: center.0.round() as i32,
+            y: center.1.round() as i32,
+        };
+        let Ok(el) = (unsafe { uia.ElementFromPointBuildCache(pt, &req) }) else {
+            return Ok(false);
+        };
+        let el_pid = unsafe { el.CachedProcessId() }.unwrap_or(0) as u32;
+        if el_pid != pid {
+            return Ok(false);
+        }
+        if unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(false) {
+            return check_password(true).map(|()| false);
+        }
+        if !unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true) {
+            return Ok(false);
+        }
+        check()?;
+        if let Ok(pat) = unsafe { el.GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) } {
+            if unsafe { pat.Invoke() }.is_ok() {
+                return Ok(true);
+            }
+        }
+        if let Ok(pat) = unsafe { el.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) } {
+            if unsafe { pat.Toggle() }.is_ok() {
+                return Ok(true);
+            }
+        }
+        if let Ok(pat) = unsafe {
+            el.GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+        } {
+            if unsafe { pat.Select() }.is_ok() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn type_text(&self, text: &str, check: Check) -> Result<(), String> {
+        if text.chars().count() > MAX_TYPED {
+            return Err("Text is too long".into());
+        }
+        let (hwnd, pid) = foreground_window()?;
+        for part in keys::parts(text) {
+            check()?;
+            let (now_hwnd, now_pid) = foreground_window()?;
+            if now_hwnd != hwnd || now_pid != pid {
+                return Err(tr!(
+                    "Aktywne okno się zmieniło. Nic więcej nie wpisano.",
+                    "The active window changed. Nothing more was typed."
+                )
+                .into());
+            }
+            check_password(focused_is_password()?)?;
+            let mut batch = Vec::with_capacity(part.len() * 2);
+            for unit in part.encode_utf16() {
+                match unit {
+                    0x000D | 0x000A => {
+                        let vk = VIRTUAL_KEY(0x0D);
+                        batch.push(key_input(vk, 0, Default::default()));
+                        batch.push(key_input(vk, 0, KEYEVENTF_KEYUP));
+                    }
+                    0x0009 => {
+                        let vk = VIRTUAL_KEY(0x09);
+                        batch.push(key_input(vk, 0, Default::default()));
+                        batch.push(key_input(vk, 0, KEYEVENTF_KEYUP));
+                    }
+                    code => {
+                        batch.push(key_input(VIRTUAL_KEY(0), code, KEYEVENTF_UNICODE));
+                        batch.push(key_input(
+                            VIRTUAL_KEY(0),
+                            code,
+                            KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                        ));
+                    }
+                }
+            }
+            send_inputs(&batch)?;
+            if part.ends_with(['\t', '\n', '\r']) {
+                sleep(MOVES_ON);
+            }
+        }
+        Ok(())
+    }
+
+    fn press_key(&self, combo: &str, check: Check) -> Result<(), String> {
+        let (code, mods) = keys::parse_combo(combo)?;
+        let name = keys::key_name(combo);
+        let vk = win_vk(&name).ok_or_else(|| format!("Unknown key: {name}"))?;
+        let (hwnd, pid) = foreground_window()?;
+        check()?;
+        let (now_hwnd, now_pid) = foreground_window()?;
+        if now_hwnd != hwnd || now_pid != pid {
+            return Err(tr!(
+                "Aktywne okno się zmieniło. Nic nie wykonano.",
+                "The active window changed. Nothing was done."
+            )
+            .into());
+        }
+        let writes_paste = (mods.ctrl || mods.cmd) && name == "v";
+        if keys::writes(code, mods) || writes_paste {
+            check_password(focused_is_password()?)?;
+        }
+        let mut mod_keys = Vec::new();
+        if mods.ctrl {
+            mod_keys.push(VK_LCONTROL);
+        }
+        if mods.shift {
+            mod_keys.push(VK_LSHIFT);
+        }
+        if mods.alt {
+            mod_keys.push(VK_LMENU);
+        }
+        if mods.cmd {
+            mod_keys.push(VK_LWIN);
+        }
+        let mut seq = Vec::with_capacity(mod_keys.len() * 2 + 2);
+        for &m in &mod_keys {
+            seq.push(key_input(m, 0, Default::default()));
+        }
+        seq.push(key_input(VIRTUAL_KEY(vk), 0, Default::default()));
+        seq.push(key_input(VIRTUAL_KEY(vk), 0, KEYEVENTF_KEYUP));
+        for &m in mod_keys.iter().rev() {
+            seq.push(key_input(m, 0, KEYEVENTF_KEYUP));
+        }
+        send_inputs(&seq)
+    }
+
+    fn desk_is_frontmost(&self) -> bool {
+        let hwnd = unsafe { GetForegroundWindow() };
+        !hwnd.0.is_null() && window_pid(hwnd) == std::process::id()
+    }
+
+    fn activity(&self) -> Result<Activity, String> {
+        let (x, y) = cursor_pos()?;
+        let idle = self.idle_secs() as f64;
+        let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+            .into_iter()
+            .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0);
+        Ok(Activity {
+            x,
+            y,
+            key_idle_secs: idle,
+            click_idle_secs: idle,
+            scroll_idle_secs: idle,
+            held,
+        })
+    }
+
+    fn idle_secs(&self) -> u64 {
+        let mut info = LASTINPUTINFO {
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+            return 0;
+        }
+        let now = unsafe { GetTickCount() };
+        u64::from(now.wrapping_sub(info.dwTime) / 1000)
+    }
+}
