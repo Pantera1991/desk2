@@ -65,7 +65,7 @@
 <div class="{{requestClass}}">
 <div class="row"><desk-avatar id="claude" size="sm"></desk-avatar><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
 <sc-if value="{{waiting}}" hint-placeholder-val="{{true}}">
-<div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber"></span>Czeka na Twoją zgodę</span>
+<div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber is-ask"></span>Czeka na Twoją zgodę</span>
 <strong class="ui-strong">Uruchomić testy logowania?</strong></div>
 <div class="mono">pnpm test auth</div>
 <div class="row"><button class="btn-primary remote-approve" onClick="{{approve}}">Zatwierdź</button><button class="btn-ghost" onClick="{{reject}}">Odrzuć</button></div>
@@ -78,7 +78,7 @@
 <sc-if value="{{ios.muted}}" hint-placeholder-val="{{false}}">
 <div class="surface remote-box"><strong class="ui-strong">Powiadomienia o zgodach są wyłączone.</strong><button class="btn-ghost btn-sm" onClick="{{ios.allowPush}}">Włącz powiadomienia</button></div>
 </sc-if>
-<div class="row" style="padding: 2px 4px; gap: 10px"><desk-avatar id="codex" size="xs"></desk-avatar><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="t-emerald">pracuje</span></div>
+<div class="row" style="padding: 2px 4px; gap: 10px"><desk-avatar id="codex" size="xs" state="thinking"></desk-avatar><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="row t-emerald" style="gap: 6px"><span class="dot dot--emerald is-work"></span>pracuje</span></div>
 </div>
 </sc-if>
 <sc-if value="{{screen.chat}}" hint-placeholder-val="{{false}}">

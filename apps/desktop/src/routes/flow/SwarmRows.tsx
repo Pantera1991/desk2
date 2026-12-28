@@ -6,7 +6,7 @@ import { useTr } from "@/dc/useTr";
 import { showSwarm, useShownSwarm } from "@/lib/shownSwarm";
 import { treeStatusMeta } from "@/routes/dc/sessions.logic";
 import { useNow } from "./flowData";
-import { DOT, swarmFace } from "./SwarmScene";
+import { dotOf, swarmFace } from "./SwarmScene";
 import { useSwarmWords } from "./swarmOpen";
 
 /** Unfolded rows stay unfolded as the screen changes. */
@@ -84,7 +84,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
             <span className="cut grow">{a.name}</span>
             <span className="fl-status" data-tone={a.tone}>
               {short(a, words, now)}
-              <span className={`dot ${DOT[a.tone]}`} aria-hidden="true" />
+              <span className={dotOf(a.tone, a.asks)} aria-hidden="true" />
             </span>
           </button>
         ))}

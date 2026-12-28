@@ -263,6 +263,10 @@
 /* Waits for an answer: two small nods and a long pause. */
 .desk-av[data-state="waiting-for-approval"] :is(.desk-av__brand, .desk-av__body) { animation: avNod var(--m-face-wait) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
 
+/* The frame says the same as the mark in it. */
+.desk-av[data-state="thinking"] .desk-av__ring { animation: avRing var(--m-face-work) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+.desk-av[data-state="waiting-for-approval"] .desk-av__ring { animation: avRingAsk var(--m-face-wait) var(--m-ease-sway) var(--av-lag, 0s) infinite; }
+
 /* Speaks, but nobody measures the voice. With a level the voice itself moves the face. */
 .desk-av[data-state="speaking"][data-has-level="false"] :is(.desk-av__brand, .desk-av__body) { animation: avTalk var(--m-face-talk) var(--m-ease-sway) infinite; }
 
@@ -292,6 +296,11 @@
   0%, 12%, 24%, 100% { transform: none; }
   6% { transform: translateY(-16%); }
   18% { transform: translateY(-9%); }
+}
+@keyframes avRing { 50% { opacity: 0.3; } }
+@keyframes avRingAsk {
+  0%, 12%, 24%, 100% { opacity: 0.88; }
+  6%, 18% { opacity: 0.35; }
 }
 @keyframes avTalk {
   0%, 100% { transform: none; }

@@ -1285,7 +1285,7 @@ export function BotsView() {
                     <span
                       className="bots-state-dot"
                       data-state={isRunning ? "busy" : hasRoutine && !asleep?.idle ? "active" : "idle"}
-                      aria-hidden="true"
+                      {...(isRunning ? { role: "img", "aria-label": tr("pracuje"), title: tr("pracuje") } : { "aria-hidden": true })}
                     />
                   </span>
                   <span className="bots-row-meta grow">

@@ -7,15 +7,17 @@ import { agentName } from "@/lib/projectView";
 import { swarmReady } from "@/lib/swarmReady";
 import { linesOf, sceneOf, type Box } from "./swarmLayout";
 
-export const DOT: Record<SwarmTone, string> = { work: "dot--accent", done: "dot--emerald", wait: "dot--amber", bad: "dot--rose", idle: "" };
+const DOT: Record<SwarmTone, string> = { work: "dot--accent is-work", done: "dot--emerald", wait: "dot--amber", bad: "dot--rose is-bad", idle: "" };
+/** The sign of a state (motion.css). `asks`: it waits for the owner, not for a limit or for another agent. */
+export const dotOf = (tone: SwarmTone, asks = false) => `dot ${DOT[tone]}${tone === "wait" && asks ? " is-ask" : ""}`;
 
 /** What the face of an agent does: it works, or it asks the owner. Waiting for a limit or for another agent is rest. */
 export const swarmFace = (a: SwarmAgent) => (a.tone === "work" ? "thinking" : a.tone === "wait" && a.asks ? "waiting-for-approval" : "idle");
 
-export function SwarmStatus({ tone, text }: { tone: SwarmTone; text: string }) {
+export function SwarmStatus({ tone, text, asks }: { tone: SwarmTone; text: string; asks?: boolean }) {
   return (
     <span className="fl-status" data-tone={tone}>
-      <span className={`dot ${DOT[tone]}`} aria-hidden="true" />
+      <span className={dotOf(tone, asks)} aria-hidden="true" />
       <span className="rj-cut">{text}</span>
     </span>
   );
@@ -90,7 +92,7 @@ const Card = memo(function Card({ agent: a, box, picked, live, held, busy, onPic
           ))
         )}
       </span>
-      <SwarmStatus tone={a.tone} text={a.text} />
+      <SwarmStatus tone={a.tone} text={a.text} asks={a.asks} />
       <SwarmLimit agent={a} />
     </div>
   );

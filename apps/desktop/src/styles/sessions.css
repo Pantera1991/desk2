@@ -84,7 +84,7 @@
 .se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:var(--space-1);margin-top:1px;color:var(--fg-muted)}
 .se .se-cache-timer{margin-left:auto;padding:0 var(--space-1\.5);border-radius:9999px;font-size:11px;line-height:15px;color:var(--amber);background:color-mix(in oklab,var(--amber) 14%,transparent);border:1px solid color-mix(in oklab,var(--amber) 32%,transparent);white-space:nowrap}
-/* Also the state of a conversation in the list of Rozmowy (.dc-talk). */
+/* Also the state of a conversation in the list of Rozmowy (.dc-talk). Its motion: "The state" in motion.css. */
 :is(.se,.dc-talk) .se-state{width:14px;height:14px;display:grid;place-items:center;flex:none}
 :is(.se,.dc-talk) .se-state[data-status=working] svg{color:var(--amber)}
 :is(.se,.dc-talk) .se-state[data-status=idle] svg{color:var(--emerald)}
@@ -92,7 +92,7 @@
 :is(.se,.dc-talk) .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
 :is(.se,.dc-talk) .se-state:is([data-status=queued],[data-status=wakes]) svg{color:var(--fg-muted)}
 :is(.se,.dc-talk) .se-state[data-status=finished] svg{color:var(--emerald)}
-:is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose);fill:currentColor}
+:is(.se,.dc-talk) .se-state[data-status=error] svg{color:var(--rose)}
 .se .se-side-foot{flex:none;padding:var(--space-3);border-top:1px solid var(--hairline)}
 .se .se-side-foot button{width:100%;font-size:13px;font-weight:500;color:var(--fg);gap:8px}
 .se .se-actions{flex:none;padding:var(--space-3) var(--space-3) var(--space-2);border:0;border-bottom:1px solid var(--hairline);box-shadow:none;background:color-mix(in srgb,var(--rail) 45%,transparent);gap:8px}

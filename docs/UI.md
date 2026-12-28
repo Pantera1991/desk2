@@ -59,18 +59,29 @@ Czasy i krzywe są w `styles/motion.css` (`--m-fast`, `--m-base`, `--m-enter`, `
 - Rusza się tylko `transform`, `scale`, `translate` i `opacity`. Nigdy `transition: all`.
 - Menu wychodzi z przycisku, który je otworzył. Róg bierze się ze stylu `right:` i `bottom:` menu; gdy miejsce ustawia klasa, dopisz ją przy `--from` w `kit-coss.css`. Okno pojawia się na środku.
 - **Rusza się ten, kto coś robi. W spoczynku nic nie rusza się w pętli** (właściciel 28.12.2026: „żywe buźki i płynne wejścia”). W pętli wolno ruszać się tylko:
+  - **znakowi stanu. Stan pracy zawsze się rusza** (właściciel 28.12.2026: „stany nie działają”). Bez tego nie widać, kto pracuje, więc żadne sprzątanie nie może tego zabrać; pilnuje `styles/stateMotion.test.ts`. Każdy stan ma własny kształt i podpis, więc czyta się go też bez koloru i bez ruchu:
+
+    | Stan | Kształt | Ruch | Kropka `.dot` |
+    | --- | --- | --- | --- |
+    | pracuje | otwarte kółko | kręci się, 1,1 s | `is-work` |
+    | pracuje w tle | dwa łuki | kręci się wolniej, 2,6 s | `is-background` |
+    | czeka na Ciebie | pełna kropka | dwa uderzenia i długa przerwa | `is-ask` |
+    | błąd | wykrzyknik w kole, przy małej kropce krzyżyk | stoi | `is-bad` |
+    | skończone, bezczynne, w kolejce | ptaszek, kropka, zegar | stoi | bez klasy |
+
+    Czekanie na limit albo na innego agenta to nie czekanie na Ciebie: bez `is-ask`. W liście Sesji i w Rozmowach to samo robi `.se-state` z `data-status`,
   - buźce agenta (`AgentAvatar`), i to różnie: gdy pracuje, rozgląda się; gdy czeka na odpowiedź, kiwa dwa razy i robi długą przerwę; gdy mówi, porusza się w rytm głosu. Po pracy mruga raz i stoi. Kto pokazuje buźkę agenta, który może pracować, podaje jej stan (`state`, `status`, `live`, `waitingForApproval`). Buźka autora, konta albo modelu na liście wyboru stoi, tak samo buźka agenta, który czeka na limit albo na innego agenta,
   - znakowi `.typing` przy słowach agenta, który właśnie pisze,
   - krótkiemu wczytywaniu: ikona z klasą `.is-loading-icon`. Praca agenta to nie wczytywanie,
   - głosowi, gdy ktoś mówi albo Desk słucha, i dzwonieniu, dopóki nikt nie odbierze.
-- Nie wracają: pulsujące kropki, połysk na napisach, świecące ramki, iskry.
+- Nie wracają: kropki pulsujące bez powodu (połączone, włączone, zapisane), połysk na napisach, świecące ramki, iskry.
 - **To, co przychodzi, wchodzi raz, krótko (najwyżej 240 ms), i niczego nie wstrzymuje:**
   - ekran wchodzi w całości (`.scr` w `styles/motion.css`). To, co na nim jest, nie wchodzi już osobno: jedno wejście na pojemnik, bez kaskady,
   - nowy wiersz albo karta na liście, która już jest na ekranie, a także zwijanie i rozwijanie drzewa: `listMotion` z `lib/listMotion.ts` jako `ref` listy, a na wierszu `data-row`. Pierwsze pokazanie listy, szukanie i lista podmieniona na inną nie ruszają się,
   - nowa wiadomość w otwartej rozmowie. Historia tylko się pokazuje.
 - Bez animacji: szukanie, paleta, pisanie, przewijanie.
 - W ukrytym oknie wszystko stoi (`data-page-hidden` w `main.tsx`).
-- `prefers-reduced-motion`: buźki stoją, znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
+- `prefers-reduced-motion`: buźki i znaki stanu stoją, znika przesuwanie, skalowanie i kręcenie, zostaje przenikanie.
 
 ## Podpowiedzi
 

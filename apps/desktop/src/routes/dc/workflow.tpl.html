@@ -43,7 +43,7 @@
       <div class="wf-headrow">
         <div class="row wrap" style="gap:10px">
           <span class="sa-title">{{saRoot.title}}</span>
-          <span class="sa-status-badge" role="status"><span class="sa-dot-inline" style="background:{{saOverall.dotBg}}"></span><span style="color:{{saOverall.color}}">{{saOverall.text}}</span></span>
+          <span class="sa-status-badge" role="status"><span class="sa-dot-inline {{saOverall.sign}}" style="background:{{saOverall.dotBg}}"></span><span style="color:{{saOverall.color}}">{{saOverall.text}}</span></span>
         </div>
         <div class="seg" role="group" aria-label="Wybierz agenta">
           <sc-for list="{{saAgents}}" as="ag" hint-placeholder-count="3"><button aria-pressed="{{ag.active}}" onClick="{{ag.pick}}">{{ag.label}}</button></sc-for>
@@ -173,7 +173,7 @@
                 </span>
               </span>
               <span class="row" style="gap:4px;flex:none;font-size:11px;font-weight:500;color:{{saOverall.color}}">
-                <span class="sa-dot-inline" style="background:{{saOverall.dotBg}}"></span>{{saOverall.text}}
+                <span class="sa-dot-inline {{saOverall.sign}}" style="background:{{saOverall.dotBg}}"></span>{{saOverall.text}}
               </span>
             </span>
           </button>
@@ -197,7 +197,7 @@
               </span>
               <span class="between" style="gap:6px;margin-top:2px">
                 <span class="row" style="gap:4px;font-size:11px;font-weight:500;color:{{n.statusColor}}">
-                  <span class="sa-dot-inline" style="background:{{n.statusColor}}"></span>{{n.statusText}}
+                  <span class="sa-dot-inline {{n.sign}}" style="background:{{n.statusColor}}"></span>{{n.statusText}}
                 </span>
                 <span class="mono subtle" style="font-size:11px">{{n.model}}</span>
               </span>
@@ -261,7 +261,7 @@
           </sc-if>
           <span class="section" style="color:var(--fg)">{{saSel.title}}</span>
           <span class="mono muted" style="font-size:11px">{{saSel.model}}</span>
-          <span class="row" style="gap:4px;font-size:11px;font-weight:500;color:{{saSel.statusColor}}"><span class="sa-dot-inline" style="background:{{saSel.statusColor}}"></span>{{saSel.statusText}}</span>
+          <span class="row" style="gap:4px;font-size:11px;font-weight:500;color:{{saSel.statusColor}}"><span class="sa-dot-inline {{saSel.sign}}" style="background:{{saSel.statusColor}}"></span>{{saSel.statusText}}</span>
           <span class="mono subtle" style="font-size:11px">{{saSel.detailMetrics}}</span>
           <sc-if value="{{saSel.readOnly}}" hint-placeholder-val="{{false}}"><span class="sa-chip">tylko odczyt</span></sc-if>
           <sc-if value="{{saSel.worktree}}" hint-placeholder-val="{{false}}"><span class="sa-chip">worktree {{saSel.worktree}}</span></sc-if>
@@ -355,7 +355,7 @@
           <span class="heading" style="font-size:16px;line-height:22px">Bus agentów</span>
           <span class="caption muted">{{saBusTitle}}</span>
         </div>
-        <span class="sa-status-badge"><span class="sa-dot-inline" style="background:{{saBusStatus.dotBg}}"></span><span style="color:{{saBusStatus.color}}">{{saBusStatus.text}}</span></span>
+        <span class="sa-status-badge"><span class="sa-dot-inline {{saBusStatus.sign}}" style="background:{{saBusStatus.dotBg}}"></span><span style="color:{{saBusStatus.color}}">{{saBusStatus.text}}</span></span>
       </div>
       <div class="seg" aria-label="Filtr przekazań"><sc-for list="{{saBusFilters}}" as="f" hint-placeholder-count="3"><button aria-pressed="{{f.active}}" onClick="{{f.pick}}">{{f.name}}</button></sc-for></div>
     </header>

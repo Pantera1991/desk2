@@ -438,9 +438,9 @@ export class Component extends DCLogic {
           st === "success"
             ? "dot dot--emerald"
             : st === "failure" || st === "timed_out" || st === "cancelled"
-              ? "dot dot--rose"
+              ? "dot dot--rose is-bad"
               : st === "in_progress"
-                ? "dot dot--accent"
+                ? "dot dot--accent is-work"
                 : "dot dot--amber";
         const label =
           st === "success"

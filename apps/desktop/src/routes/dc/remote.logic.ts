@@ -294,7 +294,7 @@ export class Component extends DCLogic {
       resultClass: waiting ? 't-amber' : approved ? 't-emerald' : 't-rose',
       outcome: this.tr(approved ? 'Testy logowania uruchomione.' : 'Polecenie nie zostało uruchomione.'),
       requestClass: waiting ? 'remote-box amber-glow live-border is-amber' : 'remote-box surface',
-      requestDot: waiting ? 'dot dot--amber' : approved ? 'dot dot--emerald' : 'dot dot--rose',
+      requestDot: waiting ? 'dot dot--amber is-ask' : approved ? 'dot dot--emerald' : 'dot dot--rose',
       approve: () => decide(true), reject: () => decide(false), resetRequest: set({decision: '',tab: 'start',notice: ''}),
       chatSent: s.chat, chatReady: !s.chat, sendChat: isBrowserPreview() ? set({chat: true}) : soon,
       gitStatus: s.gitStatus, gitAction: this.tr(s.gitStatus ? 'Wyczyść terminal' : 'Uruchom git status'),

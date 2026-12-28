@@ -136,7 +136,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
         <form className="session-browser-address" onSubmit={submit}>
           <input value={address} aria-label={t("link.address")} spellCheck={false} autoComplete="off"
             ref={addressSelect} onChange={(e) => setAddress(e.target.value)} />
-          {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent" />{t("link.agent")}</span>}
+          {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent is-work" />{t("link.agent")}</span>}
         </form>
         <ExtensionButtons tab={active} open={panel === "extensions"} onToggle={() => toggle("extensions")} className="icon-btn" />
         <ProfileButton session={session} tab={active} open={panel === "profile"} onToggle={() => toggle("profile")} className="icon-btn" />
@@ -165,7 +165,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
           {tabs.map((tab) => (
             <div key={tab.id} className="session-browser-tab" data-active={tab.id === active?.id}>
               <button type="button" role="tab" aria-selected={tab.id === active?.id} title={tab.url} onClick={() => void show(nativeBrowser.activate(tab.id))}>
-                {tab.agent && <span className="dot dot--accent" role="img" aria-label={t("link.agentHint")} />}
+                {tab.agent && <span className="dot dot--accent is-work" role="img" aria-label={t("link.agentHint")} />}
                 <span className="clip">{tab.title || tab.url}</span>
               </button>
               <button type="button" aria-label={`${t("files.closeTab")}: ${tab.title || tab.url}`} onClick={() => closeTab(tab.id)}><X size={12} /></button>

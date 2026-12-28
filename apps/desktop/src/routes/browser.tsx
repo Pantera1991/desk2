@@ -733,7 +733,7 @@ export function BrowserView() {
                 title={`${tab.title}\n${tab.url}`}
               >
                 <span className="br-tab-ico">
-                  {tab.loading ? <Loader2 size={12} className="is-loading-icon" /> : tab.agent ? <span className="dot dot--accent" title={t("link.agentHint")} /> : <Globe size={12} />}
+                  {tab.loading ? <Loader2 size={12} className="is-loading-icon" /> : tab.agent ? <span className="dot dot--accent is-work" title={t("link.agentHint")} /> : <Globe size={12} />}
                 </span>
                 <span className="br-tab-title">{tab.title || domainFromUrl(tab.url) || tr("Nowa karta")}</span>
                 <button

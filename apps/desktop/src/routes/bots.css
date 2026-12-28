@@ -780,8 +780,21 @@
 .bots-state-dot[data-state="active"] {
   background: var(--emerald);
 }
+/* Works: the turning ring of motion.css, on a plate of its own so that it reads over the face. */
 .bots-state-dot[data-state="busy"] {
-  background: var(--amber);
+  right: -3px;
+  bottom: -3px;
+  width: 13px;
+  height: 13px;
+  background: var(--rail, var(--surface));
+}
+.bots-state-dot[data-state="busy"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--amber);
+  border-right-color: transparent;
 }
 
 .bots-model-pill--head {

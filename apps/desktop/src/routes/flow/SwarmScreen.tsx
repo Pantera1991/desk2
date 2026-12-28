@@ -13,7 +13,7 @@ import { SwarmBus, type SwarmTarget } from "./SwarmBus";
 import { SwarmChange } from "./SwarmChange";
 import { SwarmMark } from "./SwarmMark";
 import { SwarmReplay, useReplay } from "./SwarmReplay";
-import { DOT, swarmFace, SwarmScene, SwarmStatus } from "./SwarmScene";
+import { dotOf, swarmFace, SwarmScene, SwarmStatus } from "./SwarmScene";
 import { useSwarmWords } from "./swarmOpen";
 
 const BADGE: Record<SwarmTone, string> = { work: "badge--accent", done: "badge--emerald", wait: "badge--amber", bad: "badge--rose", idle: "" };
@@ -117,7 +117,7 @@ function Trouble({ trouble: t, agent, agents, approval, busy, onAnswer, onApprov
     <header>
       {agent && <AgentAvatar id={agent.agent} size={20} state={swarmFace(agent)} />}
       <span className="ui-strong rj-cut">{agent?.name ?? tr("Jedna zmiana")}</span>
-      <SwarmStatus tone={t.tone === "bad" ? "bad" : "wait"} text={t.badge} />
+      <SwarmStatus tone={t.tone === "bad" ? "bad" : "wait"} text={t.badge} asks={Boolean(t.question) || agent?.asks} />
       {!t.question && agent && (
         <button type="button" className="btn-ghost btn-sm" onClick={() => ((t.kind === "approval" || t.kind === "opening") && agent.slug ? onOpen(agent.slug) : onPick())}>
           {t.kind === "approval" || t.kind === "opening" ? tr("Otwórz sesję") : tr("Pokaż")}
@@ -263,7 +263,7 @@ export function SwarmScreen({ run, lead, title, extra, agent, onAgent }: { run: 
             <div className="row wrap fl-name">
               {title ?? <h1 className="title">{run.name}</h1>}
               <span className={`badge ${BADGE[tone]}`} role="status">
-                <span className={`dot ${DOT[tone]}`} aria-hidden="true" />
+                <span className={dotOf(tone, true)} aria-hidden="true" />
                 {moment != null ? fill(tr("Powtórka, {n}"), clockAt(moment)) : row.badge}
               </span>
             </div>

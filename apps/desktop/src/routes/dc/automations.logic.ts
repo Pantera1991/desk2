@@ -205,7 +205,7 @@ export class Component extends DCLogic<Props, State> {
         triggerInfo: job.webhookUrl || job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
         classes: live ? "live-border" : "",
         statusClass: live ? "badge--accent" : job.nightStatus || !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
-        dot: live ? "dot--accent" : !last || last.skipped ? "" : last.failed ? "dot--rose" : "dot--emerald",
+        dot: live ? "dot--accent is-work" : !last || last.skipped ? "" : last.failed ? "dot--rose is-bad" : "dot--emerald",
         history: job.history.map((record) => ({
           ...record, status: statusOf(record), tone: record.skipped ? "muted" : record.failed ? "t-rose" : "t-emerald",
           openLog: () => this.setState({ log: record }),

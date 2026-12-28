@@ -160,7 +160,7 @@ export class Component extends DCLogic {
         canEditSource:!!server.projectSource && !!this.props.onEditSource, editSource:() => editSource(server.projectSource),
         status:this.tr(server.testing ? 'Testuję' : server.connected ? 'Połączono' : server.tested ? 'Błąd połączenia' : nativePl["native.configured"]),
         badge:server.testing ? 'badge--accent' : server.connected ? 'badge--emerald' : '',
-        dot:server.testing ? 'dot--accent' : server.connected ? 'dot--emerald' : '',
+        dot:server.testing ? 'dot--accent is-work' : server.connected ? 'dot--emerald' : '',
         idle:!server.testing && !server.tested, testOk:!!server.tested && !!server.connected, testError:server.testError || '', test:() => this.test(server.name,server.id)};
     });
     const formPatch = patch => this.setState({form:{...s.form,...patch},error:''});
