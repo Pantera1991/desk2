@@ -232,7 +232,7 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(zonos3.clone());
     app.manage(reverb.clone());
     app.manage(piper.clone());
-    app.manage(tts::Tts::new(support, reverb, piper));
+    app.manage(tts::Tts::new(support, zonos3, reverb, piper));
     app.manage(Mic::default());
     app.manage(stt::Stt::new());
     app.manage(engine::EngineHub::new(
@@ -485,9 +485,12 @@ pub fn cancel(app: &AppHandle) {
     forget_page(app);
 }
 
-/// Stops every active capture and terminates the TinyASR helper before Desk exits.
+/// Stops every active capture and terminates local STT/TTS helpers before Desk exits.
 pub fn shutdown(app: &AppHandle) {
     cancel(app);
+    if let Some(tts) = app.try_state::<tts::Tts>() {
+        tts.shutdown();
+    }
     if let Some(stt) = app.try_state::<stt::Stt>() {
         stt.shutdown();
     }
