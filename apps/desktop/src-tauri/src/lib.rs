@@ -1629,8 +1629,10 @@ fn start_terminal(
     let (with_flags, permission_env) = agents::with_permission(agent, &command, perm_default);
     // After the permissions: a word of a task must not pass for a permission flag that the owner wrote.
     command = agents::with_arguments(with_flags, extra);
+    let run_token = shells::new_run_token();
     let env = [
         ("DESK_SLUG", slug.clone()),
+        (shells::RUN_MARK, run_token.clone()),
         ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
         // desk's --settings replaces the status line; the wrapper runs this one.
         (
@@ -1695,6 +1697,7 @@ fn start_terminal(
         }
         return Err(e);
     }
+    shells::here().session_started(slug, run_token);
     shells::here().look_soon();
     Ok(())
 }

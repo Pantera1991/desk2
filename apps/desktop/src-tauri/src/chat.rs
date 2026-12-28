@@ -1034,6 +1034,12 @@ struct Process {
     /// It started while Desk's tool server was off.
     without_desk: bool,
     _background: Option<background::Run>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    owner: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    run_token: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    background: background::Background,
     child: Child,
     input: Option<Writer>,
     images: Vec<tempfile::NamedTempFile>,
@@ -1046,22 +1052,35 @@ impl Drop for Process {
         if let Some(input) = self.input.take() {
             input.close("write chat: closed");
         }
-        if let Ok(Some(_)) = self.child.try_wait() {
-            return;
+        #[cfg(unix)]
+        let kept = self.background.kept_commands(&self.owner);
+        let root_pid = self.child.id();
+        let alive = matches!(self.child.try_wait(), Ok(None));
+        #[cfg(unix)]
+        let plan = crate::shells::here().prepare_cleanup(
+            &self.owner,
+            alive.then_some(root_pid),
+            Some(&self.run_token),
+            true,
+            &kept,
+        );
+        if alive {
+            #[cfg(unix)]
+            {
+                // SAFETY: process_group(0) made this unreaped child its group leader.
+                unsafe { libc::killpg(root_pid as i32, libc::SIGKILL) };
+            }
+            #[cfg(windows)]
+            {
+                let _ = crate::background::command("taskkill.exe")
+                    .args(["/T", "/F", "/PID", &root_pid.to_string()])
+                    .output();
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
         #[cfg(unix)]
-        {
-            // SAFETY: process_group(0) made this unreaped child its group leader.
-            unsafe { libc::killpg(self.child.id() as i32, libc::SIGKILL) };
-        }
-        #[cfg(windows)]
-        {
-            let _ = crate::background::command("taskkill.exe")
-                .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                .output();
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        crate::shells::here().finish_cleanup(plan, &self.owner, Some(&self.run_token), true, &kept);
     }
 }
 
@@ -1297,7 +1316,9 @@ impl Chat {
     }
 
     fn launch(&mut self, shared: &Shared, mut cmd: Command) -> std::io::Result<()> {
+        let run_token = crate::shells::new_run_token();
         cmd.env(crate::shells::CHAT_MARK, self.background.id());
+        cmd.env(crate::shells::RUN_MARK, &run_token);
         // CLI launchers (including npm shims) can have a child of their own.
         #[cfg(unix)]
         {
@@ -1319,6 +1340,9 @@ impl Chat {
             desk_mcp: None,
             without_desk: false,
             _background: tells.then(|| self.background.run()),
+            owner: self.background.id().to_string(),
+            run_token,
+            background: self.background.background(),
             child,
             input: None,
             images: vec![],
@@ -1437,6 +1461,16 @@ impl Chat {
             process.images.clear();
             if self.interrupting {
                 self.given.clear(); // withdrawn by `interrupt`
+                #[cfg(unix)]
+                {
+                    let owner = process.owner.clone();
+                    let root_pid = process.child.id();
+                    let run_token = process.run_token.clone();
+                    let kept = process.background.kept_commands(&owner);
+                    let _ = std::thread::Builder::new()
+                        .name("chat-interrupt-clean".into())
+                        .spawn(move || crate::shells::here().cleanup_turn(&owner, root_pid, &run_token, &kept));
+                }
             }
         }
         for event in events {

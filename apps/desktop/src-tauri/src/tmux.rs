@@ -850,6 +850,8 @@ impl Tmux {
     pub(crate) fn sleep(&self, slug: &str, note: &str) -> Result<(), String> {
         let target = Self::pane_target(slug);
         let pid = self.pane_pid(slug).filter(|pid| *pid > 1).ok_or("the session has no process")?;
+        let run_token = crate::shells::here().session_run(slug);
+        let plan = crate::shells::here().prepare_cleanup(slug, Some(pid), run_token.as_deref(), true, &[]);
         self.run(&["set-option", "-p", "-t", &target, "remain-on-exit", "on"])?;
         // Older tmux has only its own words for this.
         let _ = self.run(&["set-option", "-p", "-t", &target, "remain-on-exit-format", &literal(note)]);
@@ -874,6 +876,7 @@ impl Tmux {
         }
         let left: Vec<u32> = below.into_iter().filter(alive).collect();
         send(&left, libc::SIGKILL);
+        crate::shells::here().finish_cleanup(plan, slug, run_token.as_deref(), true, &[]);
         // tmux 3.4 on Linux can miss the end of the shell and then never writes the note. The end of any other child
         // makes it look again.
         let _ = self.run(&["run-shell", "true"]);
@@ -942,8 +945,17 @@ impl Tmux {
     }
 
     pub fn kill_session(&self, slug: &str) -> Result<(), String> {
-        self.run(&["kill-session", "-t", &format!("={slug}")])
-            .map(|_| ())
+        #[cfg(unix)]
+        let (run_token, plan) = {
+            let pid = self.pane_pid(slug);
+            let run_token = crate::shells::here().take_session_run(slug);
+            let plan = crate::shells::here().prepare_cleanup(slug, pid, run_token.as_deref(), true, &[]);
+            (run_token, plan)
+        };
+        let res = self.run(&["kill-session", "-t", &format!("={slug}")]).map(|_| ());
+        #[cfg(unix)]
+        crate::shells::here().finish_cleanup(plan, slug, run_token.as_deref(), true, &[]);
+        res
     }
 }
 
