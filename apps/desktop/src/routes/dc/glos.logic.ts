@@ -16,12 +16,10 @@ import { historyMeta } from "@/lib/screenLive";
 import { waitingLine } from "@/lib/bar";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
-  aimsLocally,
   CLICK_MODEL_OPTIONS,
   getClickSpeechMode,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
-  setClickGrounderMode,
   setClickSpeechMode,
   setDefaultClickModelIdx,
   setDefaultVoiceAgent,
@@ -99,7 +97,6 @@ export class Component extends DCLogic {
       liveAsk: true,
       liveTakeover: true,
       liveDraw: true,
-      hybridGrounder: aimsLocally(),
       autoDl: true,
     };
   }
@@ -117,7 +114,6 @@ export class Component extends DCLogic {
         model: idx >= 0 ? idx : 3,
         clickModel: getDefaultClickModelIdx(),
         clickSpeech: getClickSpeechMode(),
-        hybridGrounder: aimsLocally(),
       });
     };
     if (typeof window !== "undefined") {
@@ -738,12 +734,6 @@ export class Component extends DCLogic {
           setDefaultClickModelIdx(idx);
         },
       })),
-      hybridGrounder: s.hybridGrounder,
-      toggleHybridGrounder: () => {
-        const next = !s.hybridGrounder;
-        this.setState({ hybridGrounder: next });
-        setClickGrounderMode(next ? "hybrid" : "subscription");
-      },
       grounderMeta: (() => {
         const g = this.props.grounderStatus;
         if (!g) return this.tr("Sprawdzam wbudowany serwer lokalny Desk (Qwen3-VL-2B, ~1.5 GB)…");

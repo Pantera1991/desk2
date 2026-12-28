@@ -22,7 +22,6 @@ import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
 import { useDesk } from "./deskContext";
 import {
-  aimsLocally,
   CLICK_MODEL_OPTIONS,
   getClickApprovalMode,
   adoptDictationProvider,
@@ -208,11 +207,6 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         throw await because(e, "screenRecording");
       }
     };
-    const aim: LiveDeps["aim"] = async (click, shot) => {
-      if (fixture || !aimsLocally() || !shot.path || !click.why) return null;
-      const place = await api.localGrounderRefine(shot.path, click.why, shot.width, shot.height);
-      return place && isInDisplay(toScreenPoint(place, shot), shot) ? { x: place.x, y: place.y } : null;
-    };
     const risk: LiveDeps["risk"] = async (a, shot) => {
       if (fixture) return null;
       if (a.type === "click") {
@@ -234,7 +228,6 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       rules: fixture ? undefined : { plan: api.screenQuickPlan, run: api.screenQuickRun },
       look: fixture ? undefined : api.screenQuickLook,
       pageMatches: fixture ? undefined : api.screenQuickPageMatches,
-      aim,
       risk,
       ask,
       interrupt: () => talk.interrupt(),

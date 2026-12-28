@@ -5,10 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.19] - 2026-12-28
+
 ### Changed
+- The default local voice is ZONOS3-Mini "Piotr" (Apache-2.0, about 1.1 GB, downloaded after a click) on macOS, Windows and Linux; Marek, Anna and Kasia can be chosen. Whoever chose another voice keeps it. Reverb stays on macOS as an option marked "for non-commercial use only".
+- "Hey Desk" and the live screen run on Claude Sonnet by default; Opus can be chosen in Options.
+- The new look, part one: colours, corners, type, buttons and lists from one set of elements.
+- The "Hybrid" switch, set and option are gone: the small local model that corrected clicks missed most of the time. Claude points for those who had it on.
 - Local speech recognition now uses TinyASR (34 MB, ~60 ms latency, ~60–200 MB RAM) by default across all dictation inputs (chat, Conversations, bots, terminal/global shortcut, quick bar, and encrypted phone-to-Desk dictation), "Talk to Desk", "Hey Desk", phone call local fallback, and long meeting transcriptions, replacing Whisper and Parakeet. Polish (`pl/cs/sk`) is the primary speech recognition language from first launch and after updates regardless of interface or system language (and is never guessed from audio), while English dev terms (`commit`, `branch`, `worktree`, agent and project names) continue to work in Polish sentences through the Desk word hint list without switching language. Another language (starting with English `en/es/it/pt`) can be chosen manually in Voice settings—its 34 MB pack downloads only when selected, and the choice is preserved across restarts and updates. Anyone who manually selected a cloud dictation provider (`claude`, `antigravity`, `codex`) keeps that choice, and Settings clearly shows which engine is active. When updating from an earlier version with Whisper or Parakeet on disk, Desk downloads the configured 34 MB TinyASR model automatically (or explains when offline) and shows how much disk space the old models occupy with an explicit "Remove old models" button instead of deleting anything silently. When TinyASR misses a spoken sentence, Desk restarts the helper on crash, runs a second pass on empty speech, or notifies "Couldn't hear that" with a button to retry the same recording without inventing guessed text.
 
 ### Added
+- Spoken commands do more by themselves: opening applications and pages, searching in the address bar and clicking what is named, without a second turn of the model. You can speak while Desk clicks or talks: it stops talking, and what you say waits in a queue. A speaker button chooses whether Desk speaks while it clicks: only when needed, always or never.
 - Ten design and animation skills by Emil Kowalski (MIT) come with Desk for Claude, Codex, Gemini, Antigravity, Grok, OpenCode and Mistral Vibe: building and reviewing motion, gestures, Apple-style interfaces, testing a screen with difficult data, fixing layout shift, and mobile and Expo apps. Options → Agents has one switch for the whole set and one for each skill; they are on by default, and a change works from the agent's next session. A skill of your own with the same name stays untouched, and Options says so. Desk ships a fixed version and downloads nothing; commands that install packages and links that advertise were removed.
 - Local call latency telemetry (durations and engine/agent/model metadata only, never speech text or audio) stored for the last 50 voice-call replies and shown as a single summary line next to the call voice selector in Settings and Voice.
 - A "Swarm" button in the message field, next to Persistent mode: the next message goes to a swarm, and Desk shows how the work is split on a card before anything starts. It turns itself off after sending and stays with its own conversation. A message that waits in the queue keeps its swarm and says so. The button is there in session tiles and in conversations with a project folder, for agents that have Desk's tools (Claude, Codex, Gemini and Antigravity), not in "Read only", in bots or in the view of a terminal.
@@ -17,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Merging, undoing, consent to changed tests and answers to questions stay with you. The Manager hears when its swarm ends, stands still or asks something, and tells you.
 
 ### Fixed
+- Spoken commands put only words or a bare site into the address bar without a question. A full address with a path or parameters asks first.
+- The local assistant knows today's date.
+- Phone: eight fixes from a check of the Android and iPhone apps.
 - Desk starts far fewer helper processes. Its parts share one answer about open terminal sessions instead of each asking tmux every second, and on macOS git, ps and lsof start by their full path. With a dozen sessions Desk started tens of processes a second, which macOS had to check one by one and which could slow the whole Mac down.
 - Screens of a project: when the start command or the config changed after your consent, Desk asks for it again and shows what changed. Before, after a run that failed or ended, the screen kept its old result, every new check was refused, and there was no button to allow it.
 - Scheduled, event-triggered and manual bot runs stay on Bots, including runs by fallback agents. Desk hides recognized older runs from Conversations, session history, search, tabs and the phone, and keeps runs a person continued.

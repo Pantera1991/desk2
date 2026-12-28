@@ -7,14 +7,14 @@ import { SCREEN_MODEL } from "./screenLive";
 
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
 export type MicTriggerMode = "ptt" | "live";
-export type ClickGrounderMode = "hybrid" | "ax" | "subscription";
+export type ClickGrounderMode = "ax" | "subscription";
 export type ClickApprovalMode = "ask" | "safe" | "free" | "dry-run";
 export type TtsOutputMode = "auto" | "zonos3" | "piper" | "reverb" | "off";
 export type Zonos3VoiceId = "piotr" | "marek" | "anna" | "kasia";
 /** When Desk speaks aloud during screen control (bar and Live screen). Does not affect voice calls or phone. */
 export type ClickSpeechMode = "needed" | "always" | "muted";
 export type ClickSpeechReason = "consent" | "answer" | "trouble" | "status";
-export type VoicePresetId = "claude" | "hybrid" | "local" | "subscription" | "custom";
+export type VoicePresetId = "claude" | "local" | "subscription" | "custom";
 export type DictationProvider = "claude" | "antigravity" | "codex" | "local";
 
 export const VOICE_AGENT_STORAGE_KEY = "desk2.voice.cliAgent";
@@ -28,7 +28,6 @@ export const ZONOS3_VOICE_STORAGE_KEY = "desk2.voice.zonos3Voice";
 export const REVERB_NON_COMMERCIAL_NOTICE_KEY = "desk2.voice.reverbNonCommercialNoticeSeen";
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
-const LOCAL_AIM_STORAGE_KEY = "desk2.hybrid.grounder";
 const START_SET_STORAGE_KEY = "desk2.voice.startSet";
 export const VOICE_DEFAULTS_EVENT = "desk2:voice-defaults-changed";
 
@@ -105,7 +104,6 @@ export const MIC_MODE_OPTIONS: readonly { id: MicTriggerMode; label: string; hin
 ];
 
 export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: string; hint: string; recommended?: true }[] = [
-  { id: "hybrid", label: "AX + Lokalny 2B", hint: "Mały model lokalny poprawia miejsce kliknięcia. Zawodny: w próbie trafił 1 raz na 8, około 1,2 s na kliknięcie" },
   { id: "ax", label: "Tylko AX (0 ms)", hint: "Wyłącznie drzewko dostępności macOS bez modelu wizyjnego" },
   { id: "subscription", label: "AX + Subskrypcja", hint: "Miejsce kliknięcia wskazuje Claude. W próbie trafił 6 razy na 6, około 1,5 s na krok", recommended: true },
 ];
@@ -193,28 +191,15 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
     },
   },
   {
-    id: "hybrid",
-    label: "Hybryda",
-    badge: "Mieszany",
-    desc: "Ciągły nasłuch bez klikania + Antigravity (subskrypcja) + klikanie AX i Lokalny 2B, który często nie trafia.",
-    config: {
-      micMode: "live",
-      voiceAgent: "gemini",
-      clickModelIdx: LOCAL_CLICK_MODEL,
-      clickGrounder: "hybrid",
-      ttsMode: "auto",
-    },
-  },
-  {
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: `Ciągły TinyASR + Serwer Desk 2B + AX/2B + ZONOS3-Mini. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
+    desc: `Ciągły TinyASR + Serwer Desk 2B + ZONOS3-Mini. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
     config: {
       micMode: "live",
       voiceAgent: "local",
       clickModelIdx: LOCAL_CLICK_MODEL,
-      clickGrounder: "hybrid",
+      clickGrounder: "subscription",
       ttsMode: "zonos3",
     },
   },
@@ -265,7 +250,7 @@ function startSet() {
 export function rememberInstalledAgents(agents: readonly { id: string; installed: boolean }[] | undefined): void {
   if (!agents?.length) return;
   const has = (...ids: string[]) => agents.some((a) => a.installed && ids.includes(a.id));
-  const id: VoicePresetId = has("claude") ? "claude" : has("agy", "antigravity", "gemini") ? "hybrid" : "local";
+  const id: VoicePresetId = has("claude") ? "claude" : has("agy", "antigravity", "gemini") ? "subscription" : "local";
   if (id !== startSet().id) writeStorage(START_SET_STORAGE_KEY, id);
 }
 
@@ -298,18 +283,12 @@ export function setMicTriggerMode(mode: MicTriggerMode): void {
 
 export function getClickGrounderMode(): ClickGrounderMode {
   const raw = readStorage(CLICK_GROUNDER_STORAGE_KEY);
-  return raw === "ax" || raw === "subscription" || raw === "hybrid" ? raw : startSet().config.clickGrounder;
+  // "hybrid", the small model that moved clicks and mostly missed, is gone: Claude points for those who had it.
+  return raw === "ax" || raw === "subscription" ? raw : "subscription";
 }
 
 export function setClickGrounderMode(mode: ClickGrounderMode): void {
   writeStorage(CLICK_GROUNDER_STORAGE_KEY, mode);
-  writeStorage(LOCAL_AIM_STORAGE_KEY, mode === "hybrid" ? "1" : "0");
-}
-
-/** The small local model corrects the place of a click; what the switch in Głos and the choice in Options come to. */
-export function aimsLocally(): boolean {
-  const chosen = readStorage(LOCAL_AIM_STORAGE_KEY);
-  return chosen === null ? getClickGrounderMode() === "hybrid" : chosen !== "0";
 }
 
 export function getClickApprovalMode(): ClickApprovalMode {
@@ -529,7 +508,6 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
     localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, c.clickGrounder);
     localStorage.setItem(TTS_MODE_STORAGE_KEY, c.ttsMode);
     if (preset.dictation) localStorage.setItem(DICTATION_PROVIDER_STORAGE_KEY, preset.dictation);
-    localStorage.setItem(LOCAL_AIM_STORAGE_KEY, c.clickGrounder === "hybrid" ? "1" : "0");
   } catch { /* ignore */ }
   emitChanged();
 }

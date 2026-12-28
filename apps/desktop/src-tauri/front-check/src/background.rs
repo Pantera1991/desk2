@@ -3,8 +3,7 @@ use std::{ffi::OsStr, process::Command};
 
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[cfg(target_os = "macos")]
-    let child = Command::new(in_path(program.as_ref()));
-    #[cfg(not(target_os = "macos"))]
+    let program = in_path(program.as_ref());
     let child = Command::new(program);
     #[cfg(windows)]
     let child = {

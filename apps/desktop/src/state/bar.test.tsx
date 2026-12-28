@@ -64,7 +64,6 @@ const api = vi.hoisted(() => {
     screenOpenApp: vi.fn(async (name: string) => name),
     screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
-    localGrounderRefine: async () => null,
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
     freefallOrders: vi.fn(async () => world.orders.splice(0)),
     freefallShow: async (view: string) => void world.views.push(JSON.parse(view)),
