@@ -35,7 +35,7 @@
     <div class="row wrap" style="gap:28px">
       <div class="row" style="gap:12px">
         <span class="muted">{{fileCount}}</span>
-        <div class="stack pop-in" style="gap:4px">
+        <div class="stack" style="gap:4px">
           <div class="mono" style="font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.03em"><span class="t-emerald">+{{added}}</span> <span class="subtle" style="font-size:14px">/</span> <span class="t-rose">-{{deleted}}</span></div>
           <div class="bar" style="height:4px;background:var(--rose)"><i style="background:var(--emerald);width:{{addRatio}}%"></i></div>
         </div>
@@ -81,7 +81,7 @@
             <sc-if value="{{noFiles}}" hint-placeholder-val="{{false}}">
               <div class="rv-empty-box">{{emptyFilesText}}</div>
             </sc-if>
-            <div class="stagger stack" style="gap:2px">
+            <div class="stack" style="gap:2px">
               <sc-for list="{{files}}" as="f" hint-placeholder-count="4">
                 <div class="rv-file-wrap">
                   <button type="button" class="rv-file" aria-pressed="{{f.active}}" title="{{f.path}}" onClick="{{f.open}}">
@@ -268,7 +268,7 @@
             <sc-if value="{{prsEmpty}}" hint-placeholder-val="{{false}}">
               <span class="muted caption">Brak otwartych pull requestów.</span>
             </sc-if>
-            <div class="stack stagger" style="gap:8px">
+            <div class="stack" style="gap:8px">
               <sc-for list="{{prs}}" as="pr" hint-placeholder-count="2">
                 <button type="button" class="rv-comment rv-pr-btn stack tile surface" aria-pressed="{{pr.active}}" onClick="{{pr.select}}">
                   <div class="between" style="width:100%">

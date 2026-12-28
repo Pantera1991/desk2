@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
+import { hasFollowUp, LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveRisk, type LiveTarget } from "./liveSession";
 import type { LiveAction, LiveHistoryEntry, LookItem } from "./screenLive";
 import type { QuickIntent } from "./quickCommands";
 import type { QuickPlan, QuickReport } from "./quickBar";
@@ -303,16 +303,16 @@ describe("LiveSession", () => {
     expect(t.session.getState().outcome).toBeNull();
     t.session.allow();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Gotowe. Wiadomość wysłana.", acted: 1, denied: false, done: true, speak: "status" });
     t.session.say("czego brakuje?");
     expect(t.session.getState().outcome).toBeNull();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Brakuje godziny.", acted: 0, denied: false, done: true, speak: "status" });
     t.session.say("wyślij jeszcze raz");
     await until(() => t.session.getState().consent !== null);
     t.session.deny();
     await until(waiting);
-    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Nie klikam.", acted: 0, denied: true, done: true, speak: "status" });
     t.session.stop();
   });
 
@@ -416,21 +416,32 @@ describe("LiveSession", () => {
   }
 
   it("does what it can by itself, without a screenshot and without the agent", async () => {
-    const r = rules({ open: planned() });
+    const r = rules({ open: planned(), browse: planned() });
     let captures = 0;
     const t = setup([reply([], true, "Tu jest raport.")], { rules: r.deps, capture: async () => (captures++, shot) });
     await t.session.start(opts);
-    t.session.say("otwórz Safari");
+    t.session.say("Otwórz przeglądarkę");
     await until(() => t.session.getState().outcome !== null);
     expect(r.ran).toEqual([1]);
     expect(captures).toBe(0);
     expect(t.prompts).toEqual([]);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione", acted: 1, denied: false, done: true, speak: "status" });
+    for (const said of ["Halo, wejdź w Notatnik", "Otwórz Brave'a, wejdź na Allegro", "otwórz Brave i wejdź na Allegro"]) {
+      t.session.say(said);
+      await until(() => t.session.getState().outcome?.say === "Zrobione");
+    }
+    expect(r.asked.slice(2)).toEqual([
+      { kind: "browse", url: "https://allegro.pl/", label: "Allegro", browser: "Brave'a" },
+      { kind: "browse", url: "https://allegro.pl/", label: "Allegro", browser: "Brave" },
+    ]);
+    expect(r.ran).toHaveLength(4);
+    expect(t.prompts).toEqual([]);
+    expect(captures).toBe(0);
     t.session.say("co tu widać");
     await until(() => t.session.getState().outcome?.say === "Tu jest raport.");
-    // The agent has not heard anything yet, so it gets the protocol now, and what Desk has done meanwhile.
+    // The first prompt starts the protocol without sharing the local commands.
     expect(t.prompts[0]).toContain('"say"');
-    expect(t.prompts[0]).toContain("Desk sam wykonał „otwórz Safari”: Zrobione");
+    expect(t.prompts[0]).not.toMatch(/przeglądarkę|Notatnik|Brave|Allegro|Zrobione/u);
     t.session.stop();
   });
 
@@ -491,7 +502,7 @@ describe("LiveSession", () => {
     await t.session.start(opts);
     t.session.say("wpisz tajne");
     await until(() => t.session.getState().outcome !== null);
-    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "To pole hasła. Desk nic w nim nie wpisuje.", acted: 0, denied: false, done: true, speak: "trouble" });
     expect(t.prompts).toEqual([]);
     expect(r.ran).toEqual([]);
     t.session.stop();
@@ -651,32 +662,386 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
-  it("does not act on a yes when nobody can compare what was asked about", async () => {
-    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
-      risk: async () => ({ kind: "unnamed", label: "", about: "", seen: "" }),
+  it("reads once more and, when it still could not keep a yes, asks nothing and says what to do by hand", async () => {
+    let readings = 0;
+    const t = setup([reply([click(40, 60, "Wyślij")]), reply([], true, "Gotowe")], {
+      risk: async () => (readings++, { kind: "unnamed", label: "", about: "", seen: "" }),
     });
     await t.session.start({ ...opts, ask: false, free: true });
     t.session.say("zrób to");
-    await until(() => t.session.getState().consent !== null);
-    t.session.allow();
-    await until(() => t.prompts.length === 2);
+    await until(() => t.session.getState().outcome !== null);
+    expect(readings).toBe(2);
+    expect(t.session.getState().consent).toBeNull();
     expect(t.executed).toEqual([]);
+    expect(t.session.getState().outcome).toMatchObject({ done: false, say: expect.stringContaining("Kliknij sam „Wyślij”") });
+    // The task waits for the person, not for another turn of the agent.
+    expect(t.prompts).toHaveLength(1);
+    t.session.say("dalej");
+    await until(() => t.prompts.length === 2);
     expect(t.prompts[1]).toContain("Nie ponawiaj");
     t.session.stop();
   });
 
-  it("asks when the core cannot tell what a step does", async () => {
+  it("asks when the second reading can be kept", async () => {
+    const readings: LiveRisk[] = [
+      { kind: "unnamed", label: "", about: "", seen: "" },
+      { kind: "send", label: "Wyślij", about: "", seen: "okno 1" },
+      { kind: "send", label: "Wyślij", about: "", seen: "okno 1" },
+    ];
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], { risk: async () => readings.shift() ?? null });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("wyślij");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent?.risk?.kind).toBe("send");
+    t.session.allow();
+    await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it.each([
+    ["same application tile", "dock:brave", 1],
+    ["different tile at the same point", "dock:other", 0],
+    ["unreadable tile", "", 0],
+  ])("binds a Dock approval to the %s on a screenshot", async (_, after, executed) => {
+    const front = { app: "Finder", window: "Pulpit", id: 33 };
+    let local = "dock:brave";
+    const t = setup([reply([click()]), reply([], true)], {
+      target: async () => front,
+      under: async () => ({ app: "Dock", window: "", id: 70 }),
+      risk: async () => ({ local }),
+    });
+    await t.session.start(opts);
+    t.session.say("Otwórz przeglądarkę");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.session.getState().consent).toMatchObject({ target: { app: "Dock", id: 70 }, risk: null });
+    local = after;
+    t.session.allow();
+    await until(() => t.prompts.length === 2 || t.session.getState().outcome !== null);
+    expect(t.executed).toHaveLength(executed);
+    t.session.stop();
+  });
+
+  it("plain words in the browser's address bar go without a question, also when Desk asks before typing", async () => {
+    const t = setup([reply([{ type: "type", text: "allegro.pl" }]), reply([{ type: "key", key: "return" }]), reply([], true, "Gotowe")], {
+      risk: async () => ({ local: "pasek", plain: true }),
+    });
+    await t.session.start(opts);
+    t.session.say("wejdź na allegro");
+    await until(() => t.executed.length === 2);
+    expect(t.session.getState().consent).toBeNull();
+    t.session.stop();
+  });
+
+  it("with ask disabled (Proponuj akcje off), ordinary clicks run without asking while risky clicks still ask", async () => {
+    const assessments = [
+      { local: "row:bateria" },
+      { kind: "buy" as const, label: "Kup teraz", about: "", seen: "okno 1" },
+      { kind: "buy" as const, label: "Kup teraz", about: "", seen: "okno 1" },
+    ];
+    const t = setup([reply([click(20, 20, "Bateria")]), reply([click(40, 40, "Kup teraz")]), reply([], true, "Gotowe")], {
+      risk: async () => assessments.shift() ?? null,
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("kliknij baterię i kup");
+    await until(() => t.session.getState().consent !== null);
+    expect(t.executed).toHaveLength(1);
+    expect(t.executed[0]).toMatchObject({ why: "Bateria" });
+    expect(t.session.getState().consent?.risk?.kind).toBe("buy");
+    t.session.allow();
+    await until(() => t.executed.length === 2);
+    t.session.stop();
+  });
+
+  it("queues two commands spoken while the model thinks and runs them in order without losing either", async () => {
+    let resolveFirst!: (s: string) => void;
+    const prompts: string[] = [];
+    const opened: string[] = [];
+    const t = setup([], {
+      ask: async (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) return new Promise<string>((r) => (resolveFirst = r));
+        return reply([], true, "Gotowe");
+      },
+      rules: {
+        plan: async (intent) => (intent.kind === "open" ? { id: opened.length + 1, label: intent.app, asks: null, risk: null, x: 0, y: 0, app: intent.app, window: "" } : null),
+        run: async (id) => {
+          opened.push(id === 1 ? "Notatki" : "Safari");
+          return { state: "done", text: "Otwarto" };
+        },
+      },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("sprawdź pocztę");
+    await until(() => prompts.length === 1);
+    // Two commands said while the model is still thinking.
+    t.session.say("otwórz Notatki");
+    t.session.say("otwórz Safari");
+    expect(t.session.getState().waiting.map((w) => w.text)).toEqual(["otwórz Notatki", "otwórz Safari"]);
+    resolveFirst(reply([], true, "Sprawdzone"));
+    await until(() => opened.length === 2 && t.session.getState().status === "listening");
+    expect(opened).toEqual(["Notatki", "Safari"]);
+    // Both queued commands ran locally without calling the model again.
+    expect(prompts).toHaveLength(1);
+    t.session.stop();
+  });
+
+  it("keeps a command spoken while clicking and runs it right after the click finishes", async () => {
+    let finishClick!: () => void;
+    const executed: string[] = [];
+    const t = setup([reply([click(10, 10, "Dalej")]), reply([], true, "Gotowe")], {
+      exec: async (a) => {
+        if (a.type === "click") {
+          await new Promise<void>((r) => (finishClick = r));
+          executed.push("click Dalej");
+        }
+      },
+      rules: {
+        plan: async (intent) => (intent.kind === "open" ? { id: 7, label: intent.app, asks: null, risk: null, x: 0, y: 0, app: intent.app, window: "" } : null),
+        run: async () => {
+          executed.push("open Notatki");
+          return { state: "done", text: "Otwarto" };
+        },
+      },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("kliknij dalej");
+    await until(() => finishClick !== undefined);
+    // Spoken in the middle of the click: click completes cleanly, then the queued command runs.
+    t.session.say("otwórz Notatki");
+    expect(t.session.getState().waiting.map((w) => w.text)).toEqual(["otwórz Notatki"]);
+    finishClick();
+    await until(() => executed.length === 2 && t.session.getState().status === "listening");
+    expect(executed).toEqual(["click Dalej", "open Notatki"]);
+    t.session.stop();
+  });
+
+  it("runs a non-conflicting local volume command immediately while the model is thinking, without interrupting it", async () => {
+    let resolveAsk!: (s: string) => void;
+    const ran: string[] = [];
+    const t = setup([], {
+      ask: async () => new Promise<string>((r) => (resolveAsk = r)),
+      rules: {
+        plan: async (intent) => (intent.kind === "volume" ? { id: 9, label: "Ciszej", asks: null, risk: null, x: 0, y: 0, app: "", window: "" } : null),
+        run: async () => {
+          ran.push("volume");
+          return { state: "done", text: "Ciszej" };
+        },
+      },
+    });
+    await t.session.start({ ...opts, ask: false });
+    t.session.say("sprawdź raport");
+    await until(() => resolveAsk !== undefined);
+    t.session.say("ciszej");
+    await until(() => ran.length === 1);
+    expect(t.calls.interrupt).toBe(0);
+    expect(t.session.getState().waiting).toEqual([]);
+    resolveAsk(reply([], true, "Gotowe"));
+    await until(() => t.session.getState().outcome?.say === "Gotowe");
+    t.session.stop();
+  });
+
+  it("stops immediately on 'stop' in every state (looking, thinking, acting, consent, paused) and clears the queue", async () => {
+    // 1. Looking (during capture)
+    let resolveCapture!: (s: ScreenCapture) => void;
+    const tLook = setup([], {
+      capture: () => new Promise<ScreenCapture>((r) => (resolveCapture = r)),
+    });
+    await tLook.session.start({ ...opts, ask: false });
+    tLook.session.say("sprawdź");
+    await until(() => resolveCapture !== undefined);
+    tLook.session.say("otwórz Safari");
+    tLook.session.say("stop");
+    resolveCapture(shot);
+    await until(() => tLook.session.getState().status === "listening");
+    expect(tLook.session.getState().waiting).toEqual([]);
+    expect(tLook.prompts).toHaveLength(0);
+    tLook.session.stop();
+
+    // 2. Thinking
+    const tThink = setup([]);
+    await tThink.session.start({ ...opts, ask: false });
+    tThink.session.say("sprawdź");
+    await until(() => tThink.prompts.length === 1);
+    tThink.session.say("otwórz Notatki");
+    tThink.session.say("stop");
+    await until(() => tThink.session.getState().status === "listening");
+    expect(tThink.calls.interrupt).toBeGreaterThanOrEqual(1);
+    expect(tThink.session.getState().waiting).toEqual([]);
+    tThink.session.stop();
+
+    // 3. Acting
+    let releaseExec!: () => void;
+    const tAct = setup([reply([click(1, 1, "Pierwszy"), click(2, 2, "Drugi")])], {
+      exec: async (a) => {
+        tAct.executed.push(a);
+        await new Promise<void>((r) => (releaseExec = r));
+      },
+    });
+    await tAct.session.start({ ...opts, ask: false });
+    tAct.session.say("kliknij oba");
+    await until(() => releaseExec !== undefined);
+    tAct.session.say("stop");
+    releaseExec();
+    await until(() => tAct.session.getState().status === "listening");
+    expect(tAct.executed).toHaveLength(1);
+    tAct.session.stop();
+
+    // 4. Consent
+    const tConsent = setup([reply([click(1, 1, "Wyślij")])]);
+    await tConsent.session.start(opts);
+    tConsent.session.say("wyślij");
+    await until(() => tConsent.session.getState().consent !== null);
+    tConsent.session.say("stop");
+    await until(() => tConsent.session.getState().status === "listening");
+    expect(tConsent.session.getState().consent).toBeNull();
+    expect(tConsent.executed).toEqual([]);
+    tConsent.session.stop();
+
+    // 5. Paused
+    const tPause = setup([]);
+    await tPause.session.start({ ...opts, ask: false });
+    tPause.session.say("sprawdź");
+    await until(() => tPause.prompts.length === 1);
+    tPause.session.say("czekaj");
+    expect(tPause.session.getState().phase).toBe("paused");
+    tPause.session.say("stop");
+    await until(() => tPause.session.getState().phase === "running" && tPause.session.getState().status === "listening");
+    tPause.session.stop();
+  });
+
+  it("routes a correction to the active task without asking the model what it is", async () => {
+    const t = setup([reply([click(10, 10, "Chrome")]), reply([], true, "Otwarto w Brave")]);
+    await t.session.start(opts);
+    t.session.say("otwórz stronę");
+    await until(() => t.session.getState().consent !== null);
+    t.session.say("nie, w Brave");
+    await until(() => t.prompts.length === 2);
+    expect(t.executed).toEqual([]);
+    expect(t.prompts[1]).toContain("nie, w Brave");
+    t.session.stop();
+  });
+
+  it("skips a second model turn when Desk natively confirms opening an app or page with no follow-up", async () => {
+    // 1. Opening an app without follow-up: 1 model turn only.
+    let front: LiveTarget = { app: "Finder", window: "Pulpit", id: 10 };
+    const tApp = setup([reply([{ type: "open", app: "Safari", why: "Otwórz Safari" }], true, "Otwarto Safari.")], {
+      target: async () => front,
+      exec: async (a) => {
+        tApp.executed.push(a);
+        if (a.type === "open") front = { app: "Safari", window: "Start", id: 20 };
+      },
+    });
+    await tApp.session.start({ ...opts, ask: false });
+    tApp.session.say("otwórz przeglądarkę");
+    await until(() => tApp.session.getState().outcome !== null);
+    expect(tApp.prompts).toHaveLength(1);
+    expect(tApp.session.getState().outcome).toMatchObject({ done: true, acted: 1 });
+    expect(tApp.session.getState().source).toBe("Claude");
+    tApp.session.stop();
+
+    // 2. Opening a page (type URL + return) without follow-up: confirmed natively by pageMatches, no extra model turn.
+    const browser: LiveTarget = { app: "Brave Browser", window: "Nowa karta", id: 55 };
+    let onAllegro = false;
+    const tUrl = setup(
+      [
+        reply([{ type: "type", text: "allegro.pl" }], false, ""),
+        reply([{ type: "key", key: "return" }], true, "Otwarto Allegro."),
+      ],
+      {
+        target: async () => browser,
+        pageMatches: async (url) => onAllegro && url === "https://allegro.pl/",
+        exec: async (a) => {
+          tUrl.executed.push(a);
+          if (a.type === "key" && a.key === "return") onAllegro = true;
+        },
+      },
+    );
+    await tUrl.session.start({ ...opts, ask: false });
+    tUrl.session.say("wejdź na allegro.pl");
+    await until(() => tUrl.session.getState().outcome !== null);
+    expect(tUrl.prompts).toHaveLength(2);
+    expect(tUrl.session.getState().outcome).toMatchObject({ done: true, acted: 2 });
+    tUrl.session.stop();
+
+    // 3. When the command HAS a follow-up step ("i kliknij Ustawienia"), Desk still asks the model for the next turn.
+    let front2: LiveTarget = { app: "Finder", window: "Pulpit", id: 10 };
+    const tMore = setup(
+      [
+        reply([{ type: "open", app: "Safari", why: "Otwórz Safari" }], true, ""),
+        reply([], true, "Gotowe."),
+      ],
+      {
+        target: async () => front2,
+        exec: async (a) => {
+          tMore.executed.push(a);
+          if (a.type === "open") front2 = { app: "Safari", window: "Start", id: 21 };
+        },
+      },
+    );
+    await tMore.session.start({ ...opts, ask: false });
+    tMore.session.say("otwórz Safari i kliknij Ustawienia");
+    await until(() => tMore.prompts.length === 2 && tMore.session.getState().outcome !== null);
+    expect(tMore.prompts).toHaveLength(2);
+    tMore.session.stop();
+  });
+
+  it("a further step in the sentence is seen also when its word ends with a Polish letter", () => {
+    for (const more of ["otwórz Safari i znajdź pogodę", "otwórz Safari, wejdź na onet.pl", "otwórz Notatki i zrób listę"])
+      expect(hasFollowUp(more, "app"), more).toBe(true);
+    for (const more of ["wejdź na allegro.pl i znajdź lampę", "wejdź na allegro.pl, sprawdź koszyk"])
+      expect(hasFollowUp(more, "url"), more).toBe(true);
+    expect(hasFollowUp("otwórz przeglądarkę", "app")).toBe(false);
+    expect(hasFollowUp("otwórz Brave'a i wejdź na allegro.pl", "url")).toBe(false);
+  });
+
+  it("attributes local rule steps to Desk and model steps to the model name only when the model worked", async () => {
+    const t = setup([reply([], true, "Widzę pulpit.")], {
+      rules: {
+        plan: async (intent) => (intent.kind === "open" ? { id: 1, label: intent.app, asks: null, risk: null, x: 0, y: 0, app: intent.app, window: "" } : null),
+        run: async () => ({ state: "done", text: "Otwarto Safari." }),
+      },
+    });
+    await t.session.start({ ...opts, model: "Claude Sonnet", ask: false });
+    t.session.say("otwórz Safari");
+    await until(() => t.session.getState().outcome !== null);
+    expect(t.session.getState().source).toBe("Desk");
+    expect(t.session.getState().lines.at(-1)).toMatchObject({ who: "Desk", text: "Otwarto Safari." });
+    expect(t.prompts).toHaveLength(0);
+
+    t.session.say("co widać na ekranie?");
+    await until(() => t.prompts.length === 1 && t.session.getState().outcome !== null);
+    expect(t.session.getState().source).toBe("Claude Sonnet");
+    expect(t.session.getState().lines.at(-1)).toMatchObject({ who: "Claude Sonnet", text: "Widzę pulpit." });
+    t.session.stop();
+  });
+
+  it("a click in a program without any window holds for the same window number only", async () => {
+    const blind = { kind: "unnamed" as const, label: "", about: "", seen: "blind" };
+    const t = setup([reply([click()]), reply([], true, "Gotowe")], {
+      under: async () => ({ app: "Gra", window: "", id: 9 }),
+      risk: async () => blind,
+    });
+    await t.session.start({ ...opts, ask: false, free: true });
+    t.session.say("kliknij");
+    await until(() => t.session.getState().consent !== null);
+    t.session.allow();
+    await until(() => t.executed.length === 1);
+    t.session.stop();
+  });
+
+  it("hands the step to the person when the core cannot tell what it does, without a question", async () => {
+    let readings = 0;
     const t = setup([reply([click()]), reply([], true, "Gotowe")], {
       risk: async () => {
+        readings++;
         throw new Error("no permission");
       },
     });
     await t.session.start({ ...opts, ask: false });
     t.session.say("kliknij");
-    await until(() => t.session.getState().consent !== null);
-    expect(t.session.getState().consent?.risk).toEqual({ kind: "unnamed", label: "", about: "" });
-    t.session.deny();
-    await until(() => t.prompts.length === 2);
+    await until(() => t.session.getState().outcome !== null);
+    expect(readings).toBe(2);
+    expect(t.session.getState().consent).toBeNull();
     expect(t.executed).toEqual([]);
     t.session.stop();
   });
@@ -880,7 +1245,7 @@ describe("LiveSession", () => {
     t.session.allow();
     await until(() => t.prompts.length === 2);
     expect(t.executed).toHaveLength(0);
-    expect(t.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 
@@ -1002,7 +1367,7 @@ describe("LiveSession", () => {
     t.session.allow();
     await until(() => t.prompts.length === 2);
     expect(t.executed).toHaveLength(0);
-    expect(t.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 
@@ -1395,7 +1760,7 @@ describe("a plan carried out by Desk", () => {
     expect(t.screen.clicked).toEqual(["Nowa", "Temat", "Zapisz"]);
     expect(t.screen.typed).toEqual(["Obiad"]);
     expect(t.screen.prompts).toHaveLength(1);
-    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true });
+    expect(t.session.getState().outcome).toEqual({ say: "Zrobione.", acted: 4, denied: false, done: true, speak: "status" });
     t.session.stop();
   });
 
@@ -1614,7 +1979,7 @@ describe("a plan carried out by Desk", () => {
     t.screen.finish(plan([action]));
     await until(() => t.screen.prompts.length === 2);
     expect(t.executed).toEqual([]);
-    expect(t.screen.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.screen.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 

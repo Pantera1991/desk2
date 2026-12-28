@@ -40,6 +40,7 @@ pub enum MenuItem {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Intent {
     Open { app: String },
+    Browse { url: String, browser: Option<String> },
     Click { name: String },
     Check { name: String, on: bool },
     Type { text: String, field: Option<String> },
@@ -351,6 +352,20 @@ fn near_name(query: &str, cand: &str) -> bool {
     diffs == 1
 }
 
+/// Strips a stray ASR tail ("?", ".pl", " per") so callers can try an exact match without it.
+pub fn strip_asr_tail(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let without_q = trimmed.trim_end_matches('?').trim_end();
+    let tail = if without_q.len() >= 3 && without_q.as_bytes()[without_q.len() - 3..].eq_ignore_ascii_case(b".pl") {
+        without_q[..without_q.len() - 3].trim_end()
+    } else if without_q.len() >= 4 && without_q.as_bytes()[without_q.len() - 4..].eq_ignore_ascii_case(b" per") {
+        without_q[..without_q.len() - 4].trim_end()
+    } else {
+        without_q
+    };
+    (!tail.is_empty() && tail != trimmed).then_some(tail)
+}
+
 impl View {
     pub fn inside(&self, thing: usize, of: usize) -> bool {
         let mut at = self.things[thing].parent;
@@ -365,8 +380,8 @@ impl View {
 
     /// The one thing of this kind with exactly this name, or — when no exact match exists —
     /// the single safe non-risky control within a small speech typo on words of 5+ characters.
-    fn only(&self, name: &str, fits: impl Fn(&Thing) -> bool) -> Option<usize> {
-        let name = norm(name);
+    fn only(&self, raw_name: &str, fits: impl Fn(&Thing) -> bool) -> Option<usize> {
+        let name = norm(raw_name);
         if name.is_empty() || !self.complete {
             return None;
         }
@@ -376,11 +391,20 @@ impl View {
             let found = *own.next()?;
             (own.next().is_none() && self.things[found].enabled && !self.things[found].secure).then_some(found)
         };
-        let exact: Vec<usize> = (0..self.things.len())
-            .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| norm(n) == name))
-            .collect();
-        if !exact.is_empty() {
-            return one(exact);
+        let exact = |target: &str| -> Vec<usize> {
+            (0..self.things.len())
+                .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| norm(n) == target))
+                .collect()
+        };
+        let found = exact(&name);
+        if !found.is_empty() {
+            return one(found);
+        }
+        if let Some(base) = strip_asr_tail(raw_name).map(norm).filter(|b| !b.is_empty() && b != &name) {
+            let trimmed = exact(&base);
+            if !trimmed.is_empty() {
+                return one(trimmed);
+            }
         }
         let near: Vec<usize> = (0..self.things.len())
             .filter(|&i| fits(&self.things[i]) && self.things[i].names.iter().any(|n| near_name(&name, &norm(n))))
@@ -755,6 +779,42 @@ pub fn risk_key(key: &str, cmd: bool, shift: bool, focused: Option<&Focused>) ->
         Some(names) => of_button(names, around),
         None => (!focused.plain_return && !searches).then_some(Kind::Unnamed),
     }
+}
+
+/// How the browser's own address bar is named, in its window and not in a page: the first words, or words inside.
+const ADDRESS_STARTS: &[&str] =
+    &["pasek adresu", "adres i pasek", "address and search", "address bar", "smart search", "inteligentne pole", "search or enter"];
+const ADDRESS_WORDS: &[&str] = &["enter address", "wpisz adres"];
+
+/// The names of a focused field of a browser say that it is its address bar.
+pub fn address_bar(names: &[String]) -> bool {
+    names.iter().any(|name| {
+        let name = format!(" {} ", norm(name));
+        ADDRESS_STARTS.iter().any(|words| name.starts_with(&format!(" {words} ")))
+            || ADDRESS_WORDS.iter().any(|words| name.contains(&format!(" {words} ")))
+    })
+}
+
+/// Words that only look something up or name a site: one line, no tab, and no run of digits that may be a card. A path,
+/// a query or another scheme can do something or carry data away, so an address with any of them is asked about.
+pub fn looks_up(text: &str) -> bool {
+    let site = text.trim();
+    let site = site.strip_prefix("https://").unwrap_or(site);
+    let site = site.strip_suffix(['/', '?']).unwrap_or(site);
+    if site.contains([':', '/', '?', '#', '@', '\\', '%']) {
+        return false;
+    }
+    let mut digits = 0;
+    let mut card = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+            card |= digits >= 12;
+        } else if !matches!(c, ' ' | '-') {
+            digits = 0;
+        }
+    }
+    !card && !text.trim().is_empty() && !text.contains(['\n', '\r', '\t'])
 }
 
 /// A text of an agent: a new line in it presses Return, a space presses the
@@ -1231,6 +1291,18 @@ mod tests {
         assert_eq!(at(&[under("AXTextArea", "", false)]), None);
         assert_eq!(at(&[under("AXStaticText", "Przepis na chleb", false), under("AXWebArea", "", false)]), None);
         assert_eq!(at(&[under("AXStaticText", "faktura.pdf", false), under("AXRow", "", false)]), None);
+        assert_eq!(
+            at(&[under("AXStaticText", "Bateria", false), under("AXCell", "Bateria", false), under("AXRow", "Bateria", false), under("AXOutline", "", false)]),
+            None
+        );
+        assert_eq!(
+            at(&[under("AXImage", "", false), under("AXCell", "Bateria", false), under("AXRow", "Bateria", false), under("AXOutline", "", false)]),
+            None
+        );
+        assert_eq!(
+            at(&[under("AXImage", "", false), under("AXCell", "Usuń konto", false), under("AXRow", "Usuń konto", false), under("AXOutline", "", false)]),
+            Some(Kind::Delete)
+        );
         for blind in [&[][..], &[under("AXGroup", "", false)], &[under("AXWindow", "Gra", false)], &[under("AXImage", "", false)]] {
             assert_eq!(at(blind), Some(Kind::Unnamed), "{blind:?}");
         }
@@ -1283,6 +1355,24 @@ mod tests {
         assert_eq!(risk_text("dzień dobry", Some(&message)), None);
         assert_eq!(risk_text("dzień dobry\n", Some(&message)), Some(Kind::Send));
         assert_eq!(risk_text("a\tb\n", Some(&search)), Some(Kind::Send));
+    }
+
+    #[test]
+    fn only_plain_words_in_the_address_bar_go_without_a_question() {
+        let names = |name: &str| vec![name.to_string()];
+        for bar in ["Adres i pasek wyszukiwania", "Address and search bar", "Smart Search Field", "Search with Google or enter address"] {
+            assert!(address_bar(&names(bar)), "{bar}");
+        }
+        for field in ["Szukaj", "Napisz wiadomość", "Adres dostawy", "Hasło", ""] {
+            assert!(!address_bar(&names(field)), "{field}");
+        }
+        for plain in ["allegro.pl", "pogoda kraków", "https://allegro.pl/", "jaka pogoda?", "tel 600 700 800"] {
+            assert!(looks_up(plain), "{plain}");
+        }
+        for not in ["4111 1111 1111 1111", "4111-1111-1111-1111", "allegro.pl\n", "a\tb", " ", "https://example.com/a?b=1", "example.com/usun", "javascript:alert(1)",
+            "file:///etc/hosts", "ktos@example.com", "example.com?q=dane"] {
+            assert!(!looks_up(not), "{not:?}");
+        }
     }
 
     fn after_press(before: &View, after: &View) -> Seen {

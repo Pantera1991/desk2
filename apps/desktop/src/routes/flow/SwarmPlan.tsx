@@ -114,7 +114,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
           <span className="caption muted">{parts.length ? `${agentsText(count, tr)}, ${partsText(parts.length, tr)}` : view.projectName}</span>
         </span>
         <span className={own ? "badge badge--accent" : "badge"} role="status">
-          {own && <span className="dot dot--accent live-dot" aria-hidden="true" />}
+          {own && <span className="dot dot--accent" aria-hidden="true" />}
           {run?.manager && run.hash === view.hash ? tr("Uruchomił Kierownik") : own ? tr("Pracuje") : tr("Propozycja")}
         </span>
       </header>

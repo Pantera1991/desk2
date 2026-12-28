@@ -9,7 +9,7 @@
 </button></sc-if>
 </header>
 
-<section class="dv-hero pop-in">
+<section class="dv-hero">
 <div class="dv-center">
 <div class="dv-orbit">
 <svg class="dv-ripples" viewBox="0 0 400 210" preserveAspectRatio="none" fill="none" aria-hidden="true">
@@ -60,9 +60,9 @@
 </div>
 <span class="muted" style="font-size: 12px">Włączone <span class="mono">{{enabledCount}} / {{total}}</span></span>
 </div>
-<div class="dv-library stagger">
+<div class="dv-library">
 <sc-for list="{{gestures}}" as="g" hint-placeholder-count="3">
-<article class="card surface lift stack dv-gesture" data-off="{{g.off}}">
+<article class="card surface stack dv-gesture" data-off="{{g.off}}">
 <div class="between">
 <span class="dv-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.icon}}"/></svg></span>
 <button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" onClick="{{g.toggle}}"></button>
@@ -209,9 +209,17 @@ Zadzwoń teraz (test)
 <sc-if value="{{liveTalking}}" hint-placeholder-val="{{false}}"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></sc-if>
 <span class="grow"></span>
 <button class="icon-btn sl-ib" aria-pressed="{{liveMuted}}" aria-label="Wycisz mikrofon" onClick="{{toggleLiveMute}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+<button class="btn-ghost btn-sm sl-spk" aria-pressed="{{liveSpeechMuted}}" aria-label="{{liveSpeechAria}}" title="{{liveSpeechAria}}" onClick="{{cycleLiveSpeech}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg><span>{{liveSpeechLabel}}</span></button>
 <button class="icon-btn sl-ib" aria-pressed="{{livePaused}}" aria-label="Przejmij mysz (pauza)" onClick="{{toggleTakeover}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
 <button class="sl-stop" onClick="{{stopLive}}" aria-label="Zatrzymaj agenta">Stop</button>
 </div>
+
+<sc-if value="{{liveWaiting}}" hint-placeholder-val="{{false}}">
+<div class="sl-wait" role="status">
+<span class="sl-wait-text">{{liveWaiting}}</span>
+<button class="btn-ghost btn-sm" onClick="{{forgetWaiting}}">Usuń</button>
+</div>
+</sc-if>
 
 <sc-if value="{{showConsent}}" hint-placeholder-val="{{false}}">
 <div class="sl-consent" role="alertdialog" aria-label="Propozycja kliknięcia">
@@ -237,9 +245,9 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 
-<div class="dv-models stagger" role="group" aria-label="Agent w tle do rozmowy">
+<div class="dv-models" role="group" aria-label="Agent w tle do rozmowy">
 <sc-for list="{{models}}" as="m" hint-placeholder-count="4">
-<button class="dv-model stack lift" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
+<button class="dv-model stack" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
 <span class="between"><span class="subheading">{{m.place}}</span><span class="dv-pick" aria-hidden="true">{{m.check}}</span></span>
 <span>{{m.name}}</span>
 <span class="between wrap"><span class="mono t-accent">~{{m.ms}} ms</span><span class="{{m.tone}}">{{m.note}}</span></span>
@@ -273,10 +281,9 @@ Zadzwoń teraz (test)
 <div class="hr"></div>
 <div class="between">
   <span class="stack" style="gap: 2px">
-    <b>Hybryda: Mózg + mały celownik 2B</b>
+    <b>Lokalny model do rozmowy bez internetu</b>
     <span class="muted caption">{{grounderMeta}}</span>
   </span>
-  <button class="switch" role="switch" aria-label="Hybrydowy celownik 2B" aria-checked="{{hybridGrounder}}" onClick="{{toggleHybridGrounder}}"></button>
 </div>
 <sc-if value="{{grounderCanPull}}" hint-placeholder-val="{{false}}">
   <div class="row wrap" style="gap: 8px">
@@ -287,6 +294,12 @@ Zadzwoń teraz (test)
   <div class="bar"><i style="width: {{grounderPct}}; background: var(--accent); transition: width 0.3s"></i></div>
 </sc-if>
 <div class="between"><span>Proponuj akcje (pytaj przed kliknięciem i wpisaniem)</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{liveAsk}}" onClick="{{toggleLiveAsk}}"></button></div>
+<div class="stack" style="gap: 8px">
+  <span>Głośnik przy klikaniu</span>
+  <div class="seg" role="group" aria-label="Głośnik przy klikaniu">
+    <sc-for list="{{clickSpeechOptions}}" as="cs" hint-placeholder-count="3"><button aria-pressed="{{cs.active}}" onClick="{{cs.pick}}">{{cs.label}}</button></sc-for>
+  </div>
+</div>
 <div class="between"><span>Pauza, gdy przejmiesz mysz</span><button class="switch" role="switch" aria-label="Pauza, gdy przejmiesz mysz" aria-checked="{{liveTakeover}}" onClick="{{toggleLiveTakeoverOpt}}"></button></div>
 <div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
 </div>
@@ -315,7 +328,7 @@ Zadzwoń teraz (test)
 <sc-for list="{{speechLanguages}}" as="sl" hint-placeholder-count="2"><button aria-pressed="{{sl.active}}" onClick="{{sl.pick}}">{{sl.name}}</button></sc-for>
 </div>
 </div>
-<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Pakiet angielski (en/es/it/pt) pobiera się dopiero po ręcznym wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów bez przełączania języka. Do głosu agentów zalecany jest Piper PL (64 MB, MIT, &lt; 50 ms).</div>
+<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Domyślny lokalny głos agentów to ZONOS3-Mini (Piotr, ok. 1,1 GB, Apache-2.0 — do pracy i dla klientów).</div>
 <sc-if value="{{hasLegacyModels}}" hint-placeholder-val="{{false}}">
 <div class="between wrap" style="gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--hairline)">
 <span class="muted" style="font-size: 13px">{{legacyModelsNote}}</span>
@@ -323,11 +336,11 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 <div class="list">
-<sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="4">
+<sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="5">
 <div class="li" style="gap: 12px; align-items: center">
 <div class="grow" style="min-width: 0">
-<div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
-<div class="muted" style="margin-top: 2px">{{sm.note}}</div>
+<div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><sc-if value="{{sm.nonCommercial}}" hint-placeholder-val="{{false}}"><span class="badge badge--amber">Tylko do użytku niekomercyjnego</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
+<div class="muted" style="margin-top: 2px">{{sm.note}}<sc-if value="{{sm.nonCommercial}}" hint-placeholder-val="{{false}}"> <a href="{{sm.licenseUrl}}" target="_blank" rel="noreferrer">Zobacz licencję (CC BY-NC 4.0)</a></sc-if></div>
 <sc-if value="{{sm.busy}}" hint-placeholder-val="{{false}}"><div class="bar" style="margin-top: 8px"><i style="width: {{sm.pct}}; background: var(--accent); transition: width 0.35s"></i></div></sc-if>
 </div>
 <span class="mono muted" style="min-width: 70px; text-align: right">{{sm.size}}</span>
@@ -370,7 +383,7 @@ Zadzwoń teraz (test)
 <span class="mono muted">{{pointCountLabel}}</span>
 </div>
 </sc-if>
-<div class="row"><i class="dot dot--accent live-dot"></i><b>{{poseTitle}}</b></div>
+<div class="row"><i class="dot dot--accent"></i><b>{{poseTitle}}</b></div>
 <p class="muted">{{previewNote}}</p>
 </aside>
 </sc-if>

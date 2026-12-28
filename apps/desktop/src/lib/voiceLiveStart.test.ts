@@ -11,10 +11,10 @@ beforeEach(() => { localStorage.clear(); invoke.mockClear(); });
 
 it("every live conversation with Claude starts on the chosen model", async () => {
   await api.voiceLiveStart("claude", "/rozmowy");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", cwd: "/rozmowy", model: "opus" });
-  setLiveModel("sonnet");
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", cwd: "/rozmowy", model: "sonnet" });
+  setLiveModel("opus");
   await api.voiceLiveStart("claude");
-  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "sonnet" });
+  expect(invoke).toHaveBeenLastCalledWith("voice_live_start", { provider: "claude", model: "opus" });
 });
 
 it("other assistants do not get a Claude model", async () => {

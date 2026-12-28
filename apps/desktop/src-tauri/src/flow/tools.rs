@@ -43,7 +43,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             START,
-            "Start the swarm this conversation has just made with workflow_draft. Works only for a Manager with YOLO in its own project, right after a message of the owner, with one such swarm in a project at a time. Otherwise nothing starts: the card waits for the owner's click and the answer says why. Do not call it when the owner wants to see the plan first. Merging, undoing, consent to changed tests and answers to questions stay with the owner.",
+            "Start the swarm this conversation has just made with workflow_draft. Pass its startArgs object unchanged, with both id and hash. Works only for a Manager with YOLO in its own project, right after a message of the owner, with one such swarm in a project at a time. Otherwise nothing starts: the card waits for the owner's click and the answer says why. Do not call it when the owner wants to see the plan first. Merging, undoing, consent to changed tests and answers to questions stay with the owner.",
             json!({
                 "id": { "type": "string", "description": "From the answer of workflow_draft." },
                 "hash": { "type": "string", "description": "From the same answer." }
@@ -276,8 +276,8 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
     known_accounts(&def, &flows.host.accounts())?;
     let (view, runs) = flows.draft(slug, project, &def)?;
     let mut next = tr!(
-        "Karta jest już pokazana właścicielowi. Nie uruchamiaj niczego sam, chyba że jesteś Kierownikiem: rój uruchomisz przez workflow_start. Poprawki wyślij ponownie z tym samym id.",
-        "The card is already shown to the owner. Do not start anything yourself unless you are a Manager: a swarm starts with workflow_start. Send corrections again with the same id."
+        "Karta jest już pokazana właścicielowi. Nie uruchamiaj niczego sam, chyba że jesteś Kierownikiem: rój uruchomisz przez workflow_start, przekazując cały obiekt startArgs (id i hash). Poprawki wyślij ponownie z tym samym id.",
+        "The card is already shown to the owner. Do not start anything yourself unless you are a Manager: to start a swarm, pass the whole startArgs object (id and hash) to workflow_start. Send corrections again with the same id."
     )
     .to_string();
     if runs {
@@ -288,6 +288,7 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
     }
     Ok(json!({
         "id": view.id, "hash": view.hash, "card": true, "project": view.project,
+        "startArgs": { "id": view.id, "hash": view.hash },
         "settings": { "start": def.start, "end": def.end, "stuck": def.stuck, "maxSessions": def.max_sessions, "maxTries": def.max_tries },
         "warnings": view.warnings,
         "next": next,

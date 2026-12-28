@@ -60,7 +60,15 @@ export function FrontConnectedView({
     const switchFn = onSwitchAccount ?? (getSrc().switchAccount ? () => getSrc().switchAccount!(projectPath) : undefined);
     return {
       onAllowAndStart: () => getSrc().allowAndStart(projectPath, dir),
-      onStartCheck: () => getSrc().startCheck(projectPath, "all", dir),
+      onStartCheck: async () => {
+        try {
+          await getSrc().startCheck(projectPath, "all", dir);
+        } catch (err) {
+          // The refusal may mean that the consent expired after this screen was read: read it again.
+          getFrontStore(projectPath).refresh();
+          throw err;
+        }
+      },
       onStopCheck: () => getSrc().stopCheck(projectPath, dir),
       onFixProblem: (problemId: string) => getSrc().fixProblem(projectPath, problemId, dir),
       onFixAll: (problemIds: string[]) => getSrc().fixAll(projectPath, problemIds, dir),
@@ -99,6 +107,7 @@ export function FrontConnectedView({
   return (
     <FrontScreensView
       state={entry.state}
+      consentChanged={entry.consentChanged}
       getShotImage={getShotImage}
       loadShotImage={loadShotImage}
       shotCacheScope={shotCacheScope}

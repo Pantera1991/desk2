@@ -16,7 +16,6 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .session-browser-resize:focus-visible{outline:2px solid var(--accent)}
 .session-browser-bar{display:flex;align-items:center;gap:2px;height:46px;padding:0 8px;border-bottom:1px solid var(--hairline);flex:none}
 .session-browser-bar .icon-btn{flex:none}
-.session-browser-bar .icon-btn:disabled{opacity:.4;cursor:default}
 .session-browser-address{position:relative;flex:1;min-width:0;margin:0 6px}
 .session-browser-address input{width:100%;height:30px;padding:0 12px;border-radius:9999px;border:1px solid var(--hairline-strong);background:var(--elevated);color:var(--fg);font-size:12px;text-overflow:ellipsis}
 .session-browser-address:has(.session-browser-agent) input{padding-right:80px}
@@ -34,7 +33,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .login-bar>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .login-bar>svg,.login-bar>button{flex:none}
 .login-bar>svg{color:var(--fg-muted)}
-.login-bar .btn-primary{padding:6px 12px;border-radius:var(--radius-lg);background:var(--cta-bg);color:var(--cta-fg);font-size:12px;font-weight:600}
+.login-bar .btn-primary{padding:6px 12px;font-size:12px}
 /* Profiles of Chrome: on the start page and in place of a page */
 .profile-button{padding:0;justify-content:center}
 .profile-button[aria-expanded="true"]{background:var(--elevated-2);color:var(--fg)}
@@ -97,8 +96,6 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .extension-end button:disabled,.extension-quiet:disabled{opacity:.5;cursor:default}
 .extension-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--hairline);border-radius:8px;background:var(--canvas)}
 .extension-row[data-open]{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
-.extension-row .switch{flex:none}
-.extension-row .switch:disabled{opacity:.5;cursor:default}
 .extension-name{flex:1;min-width:0;display:flex;align-items:center;gap:10px;text-align:left}
 .extension-name>span:last-child{min-width:0}
 .extension-name strong{display:block;color:var(--fg);font-size:13px;font-weight:600}
@@ -123,9 +120,7 @@ body:has(.session-browser) [data-top-right-stack]{top:54px !important;max-height
 .session-browser .br-start{height:auto;min-height:100%;padding:16px;grid-template-columns:minmax(0,1fr)}
 .session-browser .br-start:has(.profile-rows){align-items:start}
 .session-browser .br-start-card{padding:20px 16px}
-.session-browser-spin{animation:session-browser-spin .9s linear infinite}
-@keyframes session-browser-spin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.session-browser-spin{animation:none}}
+
 /* No room for the chat, the page and the bot's details: the details come back when the page closes. */
 @media (max-width:1440px){.bots-body-split:has(>.session-browser)>.bots-inspector{display:none}}
 /* Narrow window: the page takes the place of the session, ✕ brings the session back. */

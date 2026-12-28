@@ -29,7 +29,7 @@
     </button>
   </div>
 
-  <div class="overview stagger">
+  <div class="overview">
     <section class="surface card stack" style="justify-content:space-between">
       <div class="between wrap">
         <h2 class="subheading">Zużycie w tym tygodniu</h2>
@@ -38,7 +38,7 @@
       <sc-if value="{{usageUnavailable}}"><p class="muted">{{usageNote}}</p></sc-if>
       <div class="usage">
         <div class="stack stat" style="gap:4px">
-          <div class="big-num pop-in">{{chartPercent}}</div>
+          <div class="big-num">{{chartPercent}}</div>
           <span class="ui-strong">{{chartLabel}}</span>
           <span class="muted mono-caption">{{chartNote}}</span>
         </div>
@@ -89,7 +89,7 @@
         <span class="row"><span class="dot dot--amber"></span>Bursztyn od 70%, <span class="dot dot--rose"></span>czerwień od 90%</span>
       </div>
     </div>
-    <div class="accounts stagger">
+    <div class="accounts">
       <sc-for list="{{accounts}}" as="acct" hint-placeholder-count="5">
         <article class="account surface card {{acct.classes}}" data-open="{{acct.menu}}">
           <div class="row" style="gap:12px">

@@ -3,18 +3,16 @@ import { Component as Glos } from "@/routes/dc/glos.logic";
 import { CHAT_MODELS } from "./chatCatalog";
 import { liveThreadOptions } from "./screenLive";
 import {
-  adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getDictationProvider, rememberAsking,
-  setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
+  adoptDictationProvider, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getClickSpeechMode, getDictationProvider, rememberAsking,
+  setClickApprovalMode, setClickSpeechMode, setDictationProvider, shouldSpeak, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
-  getTtsOutputMode, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
+  getTtsOutputMode, resolveTtsEngineForAgent, ttsEngineToSave, ttsModeOptions, TTS_MODE_STORAGE_KEY, voiceAgentOptions, voicePresets,
   getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
 
 const glos = () => new Glos({ tr: (s: string) => s }).renderVals() as unknown as {
   clickModels: { name: string }[];
-  hybridGrounder: boolean;
-  toggleHybridGrounder(): void;
 };
 
 beforeEach(() => localStorage.clear());
@@ -22,7 +20,6 @@ beforeEach(() => localStorage.clear());
 it("starts with the recommended set when nobody has chosen anything", () => {
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
   expect(getDictationProvider()).toBe("local");
-  expect(aimsLocally()).toBe(false);
 });
 
 it("starts with a set that works when there is no Claude on the computer, and keeps local TinyASR dictation by default", () => {
@@ -30,10 +27,10 @@ it("starts with a set that works when there is no Claude on the computer, and ke
   rememberInstalledAgents([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
   expect(set()).toEqual(["local", "local"]);
   rememberInstalledAgents([{ id: "claude", installed: false }, { id: "agy", installed: true }]);
-  expect(set()).toEqual(["hybrid", "local"]);
+  expect(set()).toEqual(["subscription", "local"]);
   // The list has not come yet.
   rememberInstalledAgents([]);
-  expect(set()).toEqual(["hybrid", "local"]);
+  expect(set()).toEqual(["subscription", "local"]);
   rememberInstalledAgents([{ id: "claude", installed: true }]);
   expect(set()).toEqual(["claude", "local"]);
 });
@@ -66,48 +63,37 @@ it("a model that Desk no longer offers for clicks gives way to Claude, and its p
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("subscription");
 });
 
-it("remembers who looks at the screen, and what a preset says about the place of a click", () => {
+it("remembers who looks at the screen", () => {
   setDefaultClickModelIdx(0);
   expect(getDefaultClickModelIdx()).toBe(0);
   setDefaultClickModelIdx(4);
   expect(getDefaultClickModelIdx()).toBe(4);
-  for (const [preset, local] of [["subscription", false], ["hybrid", true], ["subscription", false], ["local", true]] as const) {
-    applyVoicePreset(preset);
-    expect(aimsLocally(), preset).toBe(local);
-  }
 });
 
-it("the switch in Głos and the choice in Options are one setting", () => {
-  setClickGrounderMode("hybrid");
-  expect(glos().hybridGrounder).toBe(true);
-  setClickGrounderMode("ax");
-  expect(glos().hybridGrounder).toBe(false);
-  glos().toggleHybridGrounder();
-  expect(getClickGrounderMode()).toBe("hybrid");
-  glos().toggleHybridGrounder();
-  // Without the local model the agent's own place stays, and that is what this choice in Options says.
+it("whoever had the small model that moved clicks gets Claude instead, and a set stays a set", () => {
+  localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, "hybrid");
   expect(getClickGrounderMode()).toBe("subscription");
-});
-
-it("a choice made in Options before there was a switch in Głos counts there too", () => {
-  for (const [stored, local] of [["ax", false], ["subscription", false], ["hybrid", true]] as const) {
-    localStorage.clear();
-    localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, stored);
-    expect(aimsLocally(), stored).toBe(local);
-  }
+  applyVoicePreset("local");
+  localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, "hybrid");
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("local");
+  expect(CLICK_GROUNDER_OPTIONS.map((o) => o.id)).toEqual(["ax", "subscription"]);
 });
 
 it("dictation defaults to local TinyASR and preserves a manually chosen cloud provider", () => {
-  adoptDictationProvider(undefined);
+  // The first start of the version with TinyASR leaves the cloud that an old preset had chosen, in both places.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("codex")).toBe(true);
   expect(getDictationProvider()).toBe("local");
-  adoptDictationProvider("claude");
+  // A choice made after that is the person's own.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("claude")).toBe(false);
   expect(getDictationProvider()).toBe("claude");
   // The newer choice stays.
   setDictationProvider("codex");
   adoptDictationProvider("local");
   expect(getDictationProvider()).toBe("codex");
   localStorage.clear();
-  adoptDictationProvider("something else");
+  expect(adoptDictationProvider("something else")).toBe(false);
   expect(getDictationProvider()).toBe("local");
 });
 
@@ -132,8 +118,6 @@ it("recommends one set, and one press sets voice while keeping TinyASR dictation
   applyVoicePreset("claude");
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
   expect(getDictationProvider()).toBe("local");
-  // The small local model would only spoil the place that Claude has found.
-  expect(aimsLocally()).toBe(false);
   const { clickGrounder, ttsMode } = getVoicePipelineConfig();
   expect(CLICK_GROUNDER_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([clickGrounder]);
   expect(TTS_MODE_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([ttsMode]);
@@ -143,20 +127,47 @@ it("recommends one set, and one press sets voice while keeping TinyASR dictation
   expect(getDictationProvider()).toBe("claude");
 });
 
-it("a live conversation runs on Opus until the person picks another Claude model", () => {
-  expect(getLiveModel()).toBe("opus");
-  setLiveModel("sonnet");
+it("a live conversation runs on the cheaper Sonnet until the person picks another Claude model", () => {
   expect(getLiveModel()).toBe("sonnet");
-  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  setLiveModel("opus");
   expect(getLiveModel()).toBe("opus");
+  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  expect(getLiveModel()).toBe("sonnet");
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });
 
-it("offers Reverb only on macOS, the one system whose package can run it (L-12)", () => {
+it("remembers the click speaker mode separately from voice calls and defaults to only when needed", () => {
+  expect(getClickSpeechMode()).toBe("needed");
+  expect(shouldSpeak("needed", "consent")).toBe(true);
+  expect(shouldSpeak("needed", "answer")).toBe(true);
+  expect(shouldSpeak("needed", "trouble")).toBe(true);
+  expect(shouldSpeak("needed", "status")).toBe(false);
+  expect(shouldSpeak("always", "status")).toBe(true);
+  expect(shouldSpeak("muted", "consent")).toBe(false);
+  expect(shouldSpeak("muted", "answer")).toBe(false);
+  expect(shouldSpeak("muted", "trouble")).toBe(false);
+
+  setClickSpeechMode("muted");
+  expect(getClickSpeechMode()).toBe("muted");
+  // Does not mute voice calls / phone TTS.
+  expect(resolveTtsEngineForAgent("claude")).not.toBeNull();
+  expect(resolveTtsEngineForAgent("local", true)).not.toBeNull();
+});
+
+it("hands a voice chosen before ZONOS3-Mini over to the saved layout, and leaves everyone else on the default", () => {
+  expect(ttsEngineToSave(undefined)).toBeNull();
+  localStorage.setItem(TTS_MODE_STORAGE_KEY, "auto");
+  expect(ttsEngineToSave("")).toBeNull();
+  localStorage.setItem(TTS_MODE_STORAGE_KEY, "piper");
+  expect(ttsEngineToSave("")).toBe("piper");
+  expect(ttsEngineToSave("piper")).toBeNull();
+});
+
+it("offers Reverb only on macOS and uses ZONOS3-Mini across all three systems (L-12)", () => {
   const offered = (mac: boolean) => JSON.stringify([ttsModeOptions(mac), voiceAgentOptions(mac), voicePresets(mac)]);
   expect(offered(true)).toMatch(/reverb/i);
   expect(offered(false)).not.toMatch(/reverb/i);
-  expect(voicePresets(false).find((p) => p.id === "local")!.config.ttsMode).toBe("piper");
+  expect(voicePresets(false).find((p) => p.id === "local")!.config.ttsMode).toBe("zonos3");
   localStorage.setItem(TTS_MODE_STORAGE_KEY, "reverb");
-  expect([getTtsOutputMode(true), getTtsOutputMode(false)]).toEqual(["reverb", "piper"]);
+  expect([getTtsOutputMode(true), getTtsOutputMode(false)]).toEqual(["reverb", "zonos3"]);
 });

@@ -193,14 +193,6 @@
 .fr-dot.is-accent { background: var(--accent); }
 .fr-dot.is-muted { background: var(--fg-subtle); }
 
-@keyframes frPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
-.fr-dot.is-live {
-  animation: frPulse 1.4s ease-in-out infinite;
-}
 
 .fr-pill {
   min-height: 28px;
@@ -461,6 +453,12 @@
   background: color-mix(in srgb, var(--rose) 14%, transparent);
   color: var(--rose);
   border: 1px solid color-mix(in srgb, var(--rose) 36%, transparent);
+}
+
+.fr-edge-ico.is-amber {
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--amber);
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, transparent);
 }
 
 .fr-log-details {
@@ -1094,17 +1092,10 @@
 
 /* ---- Reduced motion & hidden tab: zero animation ---- */
 @media (prefers-reduced-motion: reduce) {
-  .fr-dot.is-live {
-    animation: none !important;
-  }
   .fr-btn,
   .fr-prob-item {
     transition: none !important;
   }
-}
-
-[data-page-hidden="true"] .fr-dot.is-live {
-  animation: none !important;
 }
 
 /* ---- Inline action error & Przed|Po switcher ---- */

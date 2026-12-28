@@ -497,7 +497,7 @@
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -512,7 +512,7 @@
   border-radius: 16px;
   border: 1px solid var(--hairline-strong);
   background: var(--elevated);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-dialog);
 }
 .br-modal-head {
   display: flex;
@@ -681,9 +681,3 @@
   flex: none;
 }
 
-.br-spin {
-  animation: br-spin 0.9s linear infinite;
-}
-@keyframes br-spin {
-  to { transform: rotate(360deg); }
-}

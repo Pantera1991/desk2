@@ -83,6 +83,9 @@ export function stripNativeCpuFlags(rustflags = "") {
     .trim();
 }
 
+// On Windows "tar" can be the one of Git, which takes the "D:" of a path for the name of a computer.
+const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+
 function run(program, args, cwd = root, env = process.env) {
   const out = spawnSync(program, args, { stdio: "inherit", cwd, env });
   if (out.error) throw out.error;
@@ -175,7 +178,7 @@ async function prepareHelperSource() {
   }
   await writeFile(archive, bytes);
   await mkdir(extractDir, { recursive: true });
-  run("tar", ["-xzf", archive, "-C", extractDir, "--strip-components=1"]);
+  run(TAR, ["-xzf", archive, "-C", extractDir, "--strip-components=1"]);
   return extractDir;
 }
 

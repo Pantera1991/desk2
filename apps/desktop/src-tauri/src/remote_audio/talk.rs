@@ -459,7 +459,7 @@ impl Talk {
     }
 
     /// The live connection closed while the agent was answering. Register the turn
-    /// before listening for additions and let Reverb read the existing result.
+    /// before listening for additions and let the local voice read the existing result.
     pub fn resume(self: &Arc<Self>, pending: crate::remote_audio_codex::PendingHandoff, opening: Option<String>) {
         let ask = pending.request();
         self.work.lock().unwrap().turn = Some(Turn { ask: ask.clone(), ..Turn::default() });

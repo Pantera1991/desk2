@@ -6,7 +6,7 @@
   <div class="content stack turns" ref="{{turnsRef}}">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
-      <div class="stack pop-in chat-empty" style="align-items:center; text-align:center; gap:12px">
+      <div class="stack chat-empty" style="align-items:center; text-align:center; gap:12px">
         <desk-avatar id="{{agent}}" size="lg"></desk-avatar>
         <span class="overline">{{model}}</span>
         <div class="hero-title">{{greeting}}</div>
@@ -40,7 +40,7 @@
             <sc-if value="{{t.ask}}">
               <div class="{{t.askBarClass}}">
                 <div class="stack" style="gap:6px; min-width:0; flex:1 1 100%">
-                  <span class="row section"><span class="dot dot--amber live-dot"></span>{{t.askTitle}}</span>
+                  <span class="row section"><span class="dot dot--amber"></span>{{t.askTitle}}</span>
                   <sc-if value="{{t.askHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{t.askCwd}}</span></sc-if>
                   <pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:160px; overflow:auto">{{t.askSummary}}</pre>
                   <sc-if value="{{t.askHasRaw}}"><button class="sbtn" style="align-self:flex-start" onClick="{{t.askToggle}}" aria-expanded="{{t.askOpen}}">{{t.askToggleLabel}}</button></sc-if>

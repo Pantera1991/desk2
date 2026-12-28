@@ -5,7 +5,7 @@ import { useTr } from "@/dc/useTr";
 import { agentName } from "@/lib/projectView";
 import { CARD, doing, fill, isOver, layoutIn, limitOf, liveLinks, roleStatus, seatOf, type FlowEdge, type Tone } from "./flowModel";
 
-const DOT: Record<Tone, string> = { work: "dot--accent live-dot", done: "dot--emerald", wait: "dot--amber", idle: "" };
+const DOT: Record<Tone, string> = { work: "dot--accent", done: "dot--emerald", wait: "dot--amber", idle: "" };
 
 export function StatusText({ tone, text }: { tone: Tone; text: string }) {
   return (

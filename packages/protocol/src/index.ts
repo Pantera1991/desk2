@@ -260,6 +260,10 @@ export interface Layout {
   dictationProvider?: string;
   /** Speech recognition language chosen manually in Voice settings: `"pl"` (default) or `"en"`. */
   speechLanguage?: "pl" | "en" | string;
+  /** Preferred local TTS engine: `""` / `"auto"` / `"zonos3"` (default), `"reverb"`, `"piper"`, or `"off"`. */
+  ttsEngine?: string;
+  /** Selected synthetic Polish ZONOS3-Mini voice: `"piotr"` (default), `"marek"`, `"anna"`, or `"kasia"`. */
+  ttsVoice?: "piotr" | "marek" | "anna" | "kasia" | string;
   /** Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local), `"codex"`, or `"local"`. */
   callVoice?: "auto" | "codex" | "local";
   /** Remembered answer to the one-time OpenAI call audio consent prompt: `""` (unset), `"allow"`, or `"deny"`. */
@@ -1463,6 +1467,16 @@ export interface VoiceAgentEvent {
   captureId?: number;
 }
 
+/** Payload of voice://barge-in: the human interrupted Desk's speech; clear TTS queues. */
+export interface VoiceBargeInEvent {
+  owner?: MicOwner | null;
+  captureId?: number;
+  /** Milliseconds from the human's first loud speech block to silencing Desk. */
+  leadMs: number;
+  /** True when confirmed immediately by an explicit interruption word ("stop", "czekaj"). */
+  byWord?: boolean;
+}
+
 /** Owner of the active microphone capture for transcript routing. */
 export type MicOwner = "call" | "live" | "hold" | "wake" | "chat";
 
@@ -1475,6 +1489,7 @@ export interface VoiceEvents {
   /** Final utterance with its leading "Desk," or "Desk " removed. */
   "voice://agent": VoiceAgentEvent;
   "voice://speaking": VoiceSpeakingEvent;
+  "voice://barge-in": VoiceBargeInEvent;
   "voice://output-level": VoiceOutputLevelEvent;
   "voice://engine": VoiceEngineStatus;
   /** `held`: a hold-to-talk session (Fn or the shortcut kept down). */
@@ -1582,7 +1597,7 @@ export interface VoiceScreenCommands {
   /** The number of the recording: `captureId` in the events about it. */
   voice_start(args?: { language?: string | null; modelId?: string | null; wakeWord?: string | null }): number;
   voice_stop(): void;
-  voice_speak(args: { text: string }): void;
+  voice_speak(args: { text: string; engine?: "zonos3" | "reverb" | "piper" }): void;
   voice_speak_stop(): void;
   voice_call_start(args: { call: IncomingCallEvent }): void;
   voice_shortcut(): VoiceShortcut;
@@ -2599,6 +2614,7 @@ export const VOICE_FINAL_EVENT = "voice://final";
 export const VOICE_STATE_EVENT = "voice://state";
 export const VOICE_DOWNLOAD_EVENT = "voice://download";
 export const VOICE_SPEAKING_EVENT = "voice://speaking";
+export const VOICE_BARGE_IN_EVENT = "voice://barge-in";
 export const VOICE_OUTPUT_LEVEL_EVENT = "voice://output-level";
 export const VOICE_LIVE_EVENT = "voice://live";
 export const CALL_INCOMING_EVENT = "call://incoming";
@@ -2647,10 +2663,14 @@ export interface VoiceModelStatus {
 }
 
 export interface VoiceEngineStatus {
-  engine: "reverb" | "piper-pl" | "system" | "unavailable";
+  engine: "zonos3" | "reverb" | "piper-pl" | "system" | "unavailable";
   reason: "helper_missing" | "weights_missing" | "start_failed" | "unsupported_platform" | null;
   /** This build can run Reverb, whichever engine speaks now. */
   reverb?: boolean;
+  /** This build can run ZONOS3-Mini, whichever engine speaks now. */
+  zonos3?: boolean;
+  /** Selected synthetic Polish ZONOS3-Mini voice ("piotr" | "marek" | "anna" | "kasia"). */
+  voice?: "piotr" | "marek" | "anna" | "kasia";
 }
 
 export type VoiceEngineChoice = "auto" | "local" | "openai" | "gemini" | "claude";

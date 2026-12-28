@@ -11,6 +11,7 @@ import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
 import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
 import { LiveAsk } from "@/lib/liveAsk";
+import { spokenAnswer } from "@/lib/spokenAnswer";
 import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
@@ -21,7 +22,6 @@ import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
 import { useDesk } from "./deskContext";
 import {
-  aimsLocally,
   CLICK_MODEL_OPTIONS,
   getClickApprovalMode,
   adoptDictationProvider,
@@ -29,6 +29,7 @@ import {
   rememberAsking,
   rememberInstalledAgents,
   getGlobalDictationEnabled,
+  ttsEngineToSave,
   useVoiceDefaults,
 } from "@/lib/voiceDefaults";
 
@@ -111,6 +112,8 @@ export interface ScreenLiveValue {
   resume(): void;
   allow(always: boolean, frame?: string): void;
   deny(frame?: string): void;
+  /** Takes back what was heard and waits for its turn. */
+  forget(): void;
   /** Browser fixtures only. */
   holdFn(down: boolean): void;
 }
@@ -120,7 +123,7 @@ const Ctx = createContext<ScreenLiveValue | null>(null);
 /** Ekran na żywo and the hold-Fn question, app-wide: they must keep running when the person leaves Głos. */
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const { store: chats } = useChats();
-  const { layout, agents } = useDesk();
+  const { layout, agents, updateLayout } = useDesk();
   const toast = useToast();
   const computerVoice = useMemo(() => new ComputerVoice(computer.request), []);
   const navigate = useNavigate();
@@ -204,16 +207,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         throw await because(e, "screenRecording");
       }
     };
-    const aim: LiveDeps["aim"] = async (click, shot) => {
-      if (fixture || !aimsLocally() || !shot.path || !click.why) return null;
-      const place = await api.localGrounderRefine(shot.path, click.why, shot.width, shot.height);
-      return place && isInDisplay(toScreenPoint(place, shot), shot) ? { x: place.x, y: place.y } : null;
-    };
     const risk: LiveDeps["risk"] = async (a, shot) => {
       if (fixture) return null;
       if (a.type === "click") {
         const p = toScreenPoint(a, shot);
-        return api.screenRisk({ type: "click", x: p.x, y: p.y });
+        return api.screenRisk({ type: "click", x: p.x, y: p.y, button: a.button, double: a.double });
       }
       if (a.type === "type") return api.screenRisk({ type: "type", text: a.text });
       return a.type === "key" ? api.screenRisk({ type: "key", key: a.key }) : null;
@@ -229,7 +227,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       },
       rules: fixture ? undefined : { plan: api.screenQuickPlan, run: api.screenQuickRun },
       look: fixture ? undefined : api.screenQuickLook,
-      aim,
+      pageMatches: fixture ? undefined : api.screenQuickPageMatches,
       risk,
       ask,
       interrupt: () => talk.interrupt(),
@@ -259,8 +257,20 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const hear = useCallback(
-    (text: string) => {
-      if (session.active && !mutedRef.current) session.say(text);
+    (text: string, from: number | null = Date.now()) => {
+      if (!session.active || mutedRef.current) return;
+      // Here a question is answered with its buttons; a spoken no still holds, and a no with something to do instead
+      // goes to the agent. An answer begun before the question (or with unknown start) is ignored; a new command goes to the queue.
+      const { consent } = session.getState();
+      const answer = consent ? spokenAnswer(text, consent.text, "Kliknij", "Odrzuć") : null;
+      const late = consent?.at !== undefined && (from === null || from < consent.at);
+      if (consent && answer) {
+        if (late) return answer === "instead" ? session.say(text) : undefined; // "nie, w Brave" approves nothing and must not get lost
+        if (answer === "no" || answer === "instead") session.deny(consent.frame);
+        if (answer === "instead") session.say(text);
+        return;
+      }
+      session.say(text);
     },
     [session],
   );
@@ -529,8 +539,19 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => rememberInstalledAgents(agents), [agents]);
-  useEffect(() => adoptDictationProvider(layout?.dictationProvider), [layout?.dictationProvider]);
-  const { clickApproval } = useVoiceDefaults();
+  const settingsRead = !!layout;
+  useEffect(() => {
+    if (settingsRead && adoptDictationProvider(layout?.dictationProvider)) void updateLayout({ dictationProvider: "local" });
+  }, [settingsRead, layout?.dictationProvider, updateLayout]);
+  const { clickApproval, ttsMode } = useVoiceDefaults();
+  // One try per choice: a failed save puts the old layout back, which would start this again.
+  const triedTts = useRef<string | null>(null);
+  useEffect(() => {
+    const engine = settingsRead ? ttsEngineToSave(layout?.ttsEngine) : null;
+    if (!engine || triedTts.current === engine) return;
+    triedTts.current = engine;
+    void updateLayout({ ttsEngine: engine }).catch(console.warn);
+  }, [settingsRead, layout?.ttsEngine, ttsMode, updateLayout]);
   useEffect(() => {
     if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));
   }, [fixture, session, layout?.computerUse, layout?.computerPause, clickApproval, finish]);
@@ -590,6 +611,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       resume: () => session.resume(),
       allow: (always, frame) => session.allow(always, frame),
       deny: (frame) => session.deny(frame),
+      forget: () => session.forget(),
       holdFn: (down) => api.fixtureHoldFn(down),
     }),
     [state, history, fixture, fnOn, fnHold, muted, start, finish, session, mic, qc, toast],

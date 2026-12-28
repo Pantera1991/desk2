@@ -235,6 +235,14 @@ pub fn find(app: Option<&App>, intent: &Intent, speaker: &dyn Speaker) -> Option
             let name = path.file_stem()?.to_string_lossy().into_owned();
             found(Plan { app: Some(path), ..plan(intent, name) })
         }
+        Intent::Browse { url, browser } => {
+            let url = apps::web_url(url)?;
+            let app = match browser {
+                Some(name) => Some(apps::browser(name)?),
+                None => None,
+            };
+            found(Plan { app, ..plan(intent, url.host_str()?.into()) })
+        }
         Intent::Arrange { left, right } => {
             let sides = sides(left.as_deref(), right.as_deref())?;
             found(Plan { sides: sides.clone(), ..plan(intent, placed(&sides)) })
@@ -341,6 +349,15 @@ pub fn run(plan: Plan, app: Option<&App>, speaker: &dyn Speaker, check: Check, a
                 }
                 None => (Report::unsure(&what), vec![did(what, Back::Never)]),
             })
+        }
+        Intent::Browse { url, .. } => {
+            let Some(url) = apps::web_url(url) else { return gone() };
+            check()?;
+            if !apps::open_web(&url, plan.app.as_deref()) {
+                return Ok((Report::unsure(&plan.label), vec![]));
+            }
+            let text = tr!(format!("Otwarto {}", plan.label), format!("Opened {}", plan.label));
+            Ok((Report::new(State::Done, text), vec![did(plan.label, Back::Never)]))
         }
         Intent::Arrange { .. } => {
             let Some(area) = plan.area else { return gone() };

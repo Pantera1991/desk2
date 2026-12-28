@@ -7,12 +7,12 @@ import { AGENTS, BUS_FILTERS, MODES, STATUS, STEP_KINDS, agentName, buildRealSub
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SA_STATUS = {
-  done:    {text:'skończył',   color:'var(--emerald)',   dotBg:'var(--emerald)',   pulse:false},
-  running: {text:'pracuje',    color:'var(--amber)',     dotBg:'var(--amber)',     pulse:true},
-  waiting: {text:'czeka',      color:'var(--amber)',     dotBg:'var(--amber)',     pulse:true},
-  failed:  {text:'błąd',       color:'var(--rose)',      dotBg:'var(--rose)',      pulse:false},
-  stopped: {text:'zatrzymany', color:'var(--rose)',      dotBg:'var(--rose)',      pulse:false},
-  queued:  {text:'w kolejce',  color:'var(--fg-subtle)', dotBg:'var(--fg-subtle)', pulse:false}
+  done:    {text:'skończył',   color:'var(--emerald)',   dotBg:'var(--emerald)'},
+  running: {text:'pracuje',    color:'var(--amber)',     dotBg:'var(--amber)'},
+  waiting: {text:'czeka',      color:'var(--amber)',     dotBg:'var(--amber)'},
+  failed:  {text:'błąd',       color:'var(--rose)',      dotBg:'var(--rose)'},
+  stopped: {text:'zatrzymany', color:'var(--rose)',      dotBg:'var(--rose)'},
+  queued:  {text:'w kolejce',  color:'var(--fg-subtle)', dotBg:'var(--fg-subtle)'}
 };
 const SA_AGENTS = [
   {id:'claude', label:'Claude Code · Opus 5.5', short:'Claude', full:'Claude Code'},
@@ -515,7 +515,7 @@ class Component extends DCLogic {
       return {
         ...n, ...saTypeFlags(n.type, 'is'),
         parentAv:saSet.root.av,
-        statusColor:st.color, statusText:st.text, dotCls:st.pulse ? 'live-dot' : '',
+        statusColor:st.color, statusText:st.text,
         isRunning, autoClosedBadge,
         hasBadges:!!(n.readOnly || n.worktree || autoClosedBadge),
         metricsLabel:n.elapsed === null || n.tokensK === null ? unknownMetrics : n.status === 'queued' ? '— · 0 tok.' : fmtSec(n.elapsed) + ' · ' + fmtTokShort(n.tokensK),
@@ -538,7 +538,7 @@ class Component extends DCLogic {
       parentAv:saSet.root.av,
       title:pickedSub ? pickedSub.type + ' · ' + pickedSub.task : saSet.root.title,
       model:rawSel.model,
-      statusColor:selSt.color, statusText:selSt.text, dotCls:selSt.pulse ? 'live-dot' : '',
+      statusColor:selSt.color, statusText:selSt.text,
       detailMetrics:pickedSub
         ? (pickedSub.elapsed === null || pickedSub.tokensK === null ? unknownMetrics : pickedSub.status === 'queued' ? '0 tok.' : fmtSec(pickedSub.elapsed) + ' · ' + fmtTokFull(pickedSub.tokensK))
         : totalTokK === null ? unknownMetrics : (saSet.root.baseElapsed === null ? '' : fmtSec(saSet.root.baseElapsed) + ' · ') + fmtTokFull(totalTokK),
@@ -625,7 +625,7 @@ class Component extends DCLogic {
     };
     const saBusStatus = {
       text:saRun ? 'Na żywo' : saFailed ? 'Wymaga uwagi' : saStopped ? 'Zatrzymano' : 'Zakończono',
-      color:saOverall.color, dotBg:saOverall.dotBg, dotCls:saOverall.pulse ? 'live-dot' : ''
+      color:saOverall.color, dotBg:saOverall.dotBg
     };
     const modePickTeam = () => {
       this.cancel('sa-elapsed');

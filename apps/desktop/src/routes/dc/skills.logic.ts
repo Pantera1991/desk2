@@ -160,8 +160,8 @@ export class Component extends DCLogic {
         canEditSource:!!server.projectSource && !!this.props.onEditSource, editSource:() => editSource(server.projectSource),
         status:this.tr(server.testing ? 'Testuję' : server.connected ? 'Połączono' : server.tested ? 'Błąd połączenia' : nativePl["native.configured"]),
         badge:server.testing ? 'badge--accent' : server.connected ? 'badge--emerald' : '',
-        dot:server.testing ? 'dot--accent live-dot' : server.connected ? 'dot--emerald' : '',
-        effect:server.testing ? 'sweep' : '', idle:!server.testing && !server.tested, testOk:!!server.tested && !!server.connected, testError:server.testError || '', test:() => this.test(server.name,server.id)};
+        dot:server.testing ? 'dot--accent' : server.connected ? 'dot--emerald' : '',
+        idle:!server.testing && !server.tested, testOk:!!server.tested && !!server.connected, testError:server.testError || '', test:() => this.test(server.name,server.id)};
     });
     const formPatch = patch => this.setState({form:{...s.form,...patch},error:''});
     const keys = s.form.keys.map((k,i) => ({
@@ -196,7 +196,7 @@ export class Component extends DCLogic {
       toggle:() => { this.update('plugins',i,{on:!p.on}); notify(this.tr(p.on ? 'Odinstalowano · {name}' : 'Zainstalowano · {name}',{name:p.name})); }}));
     return {
       previewOnly:isBrowserPreview(), nativePlugins:this.tr(nativePl["native.plugins"]), pluginsEmpty:!s.plugins.length, metrics:metrics.map(m => ({...m,name:this.tr(m.name)})), sync, syncing:s.syncing, syncLabel:s.syncing ? this.tr('Odświeżam…') : isBrowserPreview() ? this.tr('Synchronizuj z Claude') : this.tr('Odśwież'),
-      spin:s.syncing ? 'sk-spin' : '', lastSync:s.lastSync || this.tr('jeszcze nie w tej sesji'),
+      spin:s.syncing ? 'is-loading-icon' : '', lastSync:s.lastSync || this.tr('jeszcze nie w tej sesji'),
       lastSyncLabel:this.tr(isBrowserPreview() ? 'Ostatnia synchronizacja:' : 'Ostatni odczyt:'),
       tabs:['Skille','Serwery MCP','Wtyczki'].map((name,i) => ({name:this.tr(name),count:counts[i],selected:s.tab === i,show:() => this.setState({tab:i})})),
       showSkills:s.tab === 0, showSearch:s.tab === 0 && rows.length > 0, showServers:s.tab === 1, showPlugins:s.tab === 2, agents, modes:MODES.map(value => ({value,label:this.tr(value)})),

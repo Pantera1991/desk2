@@ -22,9 +22,9 @@ export type ViewState = "queued" | "live" | "done" | "wait" | "paused" | "failed
 export interface StatusLook { text: string; color: string; dot: string; badge: string }
 export const STATUS: Record<ViewState, StatusLook> = {
   queued: { text: "W kolejce", color: "var(--fg-muted)", dot: "", badge: "" },
-  live: { text: "Na żywo", color: "var(--accent)", dot: "dot--accent live-dot", badge: "badge--accent" },
+  live: { text: "Na żywo", color: "var(--accent)", dot: "dot--accent", badge: "badge--accent" },
   done: { text: "Gotowe", color: "var(--emerald)", dot: "dot--emerald", badge: "badge--emerald" },
-  wait: { text: "Czeka", color: "var(--amber)", dot: "dot--amber live-dot", badge: "badge--amber" },
+  wait: { text: "Czeka", color: "var(--amber)", dot: "dot--amber", badge: "badge--amber" },
   paused: { text: "Wstrzymano", color: "var(--amber)", dot: "dot--amber", badge: "badge--amber" },
   failed: { text: "Błąd", color: "var(--rose)", dot: "dot--rose", badge: "t-rose" },
   stopped: { text: "Zatrzymano", color: "var(--rose)", dot: "dot--rose", badge: "t-rose" },

@@ -27,6 +27,8 @@ export interface CallAlerts {
   readiness?(channelName: string): Promise<NativeCallReadiness>;
   /** Android: opens the exact system settings page for a missing call permission. Never bypasses DND. */
   openCallSetting?(target: CallSettingTarget, channelName: string): Promise<boolean>;
+  /** Android: persists the in-app language ('pl' | 'en') so call notification actions match the app UI. */
+  setLocale?(locale: string): void;
   /** Android: schedules a real delayed ring via AlarmManager so the user has time to lock the phone. */
   scheduleTestRing?(delaySeconds: number, title: string, body: string, channelName: string): Promise<boolean>;
   /** Android: cancels a pending delayed test ring and dismisses its notification. */

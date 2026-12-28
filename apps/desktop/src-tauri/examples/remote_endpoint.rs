@@ -521,6 +521,8 @@ async fn main() {
                 project: None,
                 initial_prompt: None,
                 ts: now(),
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             });
         });
     }

@@ -206,7 +206,7 @@ export function TeamChannelPane({
                   <div className="md">
                     {m.status === "running" && !m.text ? (
                       <div className="row muted" style={{ gap: 6, fontSize: 12 }}>
-                        <Loader2 size={13} className="bots-spin" />
+                        <Loader2 size={13} className="is-loading-icon" />
                         <span>{tr("{name} przygotowuje odpowiedź…").replace("{name}", m.botName || "Bot")}</span>
                       </div>
                     ) : (
@@ -275,7 +275,7 @@ export function TeamChannelPane({
               aria-label={tr("Wyślij do zespołu")}
               onClick={sendToTeam}
             >
-              {busy ? <Loader2 size={14} className="bots-spin" /> : <ArrowUp size={15} />}
+              {busy ? <Loader2 size={14} className="is-loading-icon" /> : <ArrowUp size={15} />}
             </button>
           </div>
         </div>

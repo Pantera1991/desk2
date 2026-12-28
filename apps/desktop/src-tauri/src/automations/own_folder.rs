@@ -125,10 +125,18 @@ fn spellings(from: &[&Path], to: &Path, home: &Path) -> Vec<(String, String)> {
 
 /// The full paths of the copied files lead to the copies.
 fn lead_to_copies(text: &str, files: &[String], folders: &[(String, String)]) -> String {
+    lead(text, files, folders, cfg!(windows))
+}
+
+fn lead(text: &str, files: &[String], folders: &[(String, String)], windows: bool) -> String {
     let mut text = text.to_string();
     for (old, new) in folders {
-        for file in files {
-            let (old, new) = (format!("{old}/{file}"), format!("{new}/{file}"));
+        for (file, slash) in files.iter().flat_map(|file| [(file, "/"), (file, "\\")]) {
+            if slash != "/" && !windows {
+                continue;
+            }
+            let file = file.replace('/', slash);
+            let (old, new) = (format!("{old}{slash}{file}"), format!("{new}{slash}{file}"));
             let mut out = String::with_capacity(text.len());
             let mut rest = text.as_str();
             while let Some(at) = rest.find(&old) {
@@ -205,8 +213,17 @@ fn base(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
+/// Windows writes a path with "\\" as well; the files here are with "/".
+fn with_slashes(text: &str, windows: bool) -> String {
+    if windows { text.replace('\\', "/") } else { text.to_string() }
+}
+
 /// What of `files` the bot uses, by its prompt and its memory (`text`). `others`: what the other bots there are told.
 fn plan(text: &str, files: &[Found], folders: &[(String, String)], others: &[String]) -> Plan {
+    let plain = |text: &str| with_slashes(text, cfg!(windows));
+    let text = &plain(text);
+    let folders: &[(String, String)] = &folders.iter().map(|(old, new)| (plain(old), plain(new))).collect::<Vec<_>>();
+    let others: &[String] = &others.iter().map(|other| plain(other)).collect::<Vec<_>>();
     let told = |text: &str, path: &str| {
         names(text, path, folders)
             // "reports/" is the whole folder.
@@ -550,6 +567,19 @@ mod tests {
         let e = desk.start();
         assert_eq!(fs::read_to_string(own.join("history.md")).unwrap(), "written by the bot");
         assert_eq!(bot(&e, &id).spec, spec);
+    }
+
+    #[test]
+    fn a_path_as_windows_writes_it_leads_to_the_copy_too() {
+        let folders = [(r"C:\Desk\rozmowa".to_string(), r"C:\Desk\bot".to_string())];
+        let files = ["full.md".to_string(), "reports/may.md".to_string()];
+        let text = r"Add to `C:\Desk\rozmowa\full.md`, C:\Desk\rozmowa\reports\may.md and C:\Desk\rozmowa/full.md, not C:\Desk\rozmowa\full.md.bak";
+        assert_eq!(
+            lead(text, &files, &folders, true),
+            r"Add to `C:\Desk\bot\full.md`, C:\Desk\bot\reports\may.md and C:\Desk\bot/full.md, not C:\Desk\rozmowa\full.md.bak"
+        );
+        assert_eq!(with_slashes(r"reports\may.md", true), "reports/may.md");
+        assert_eq!(with_slashes(r"a\ b", false), r"a\ b");
     }
 
     #[test]

@@ -257,7 +257,7 @@ export function RoutineForm({ bot, edit, mode: startMode = "event", focus, onAdd
               </label>
               <div className="between bz-noc">
                 <span>{tr("W nocy zbieraj, obudź rano")}</span>
-                <button type="button" className="bots-switch" role="switch" aria-checked={wake.night} aria-label={tr("W nocy zbieraj, obudź rano")} onClick={() => setWake({ ...wake, night: !wake.night })} />
+                <button type="button" className="switch" role="switch" aria-checked={wake.night} aria-label={tr("W nocy zbieraj, obudź rano")} onClick={() => setWake({ ...wake, night: !wake.night })} />
               </div>
             </div>
           </details>

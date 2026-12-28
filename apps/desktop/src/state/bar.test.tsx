@@ -39,6 +39,7 @@ const api = vi.hoisted(() => {
     onVoiceFinal: listen("final"),
     onVoiceError: listen("error"),
     onVoiceSpeaking: listen("speaking"),
+    onVoiceBargeIn: listen("barge-in"),
     onFreefallOrders: listen("orders"),
     onVoiceQuick: listen("quick"),
     freefallAppear: vi.fn(async () => {}),
@@ -63,7 +64,6 @@ const api = vi.hoisted(() => {
     screenOpenApp: vi.fn(async (name: string) => name),
     screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
-    localGrounderRefine: async () => null,
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
     freefallOrders: vi.fn(async () => world.orders.splice(0)),
     freefallShow: async (view: string) => void world.views.push(JSON.parse(view)),
@@ -121,7 +121,7 @@ const evening = vi.hoisted(() => ({
   end: vi.fn(async () => {}),
 }));
 vi.mock("./evening", () => ({ useEvening: () => evening }));
-vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout }) }));
+vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout, updateLayout: async () => {} }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
@@ -152,15 +152,17 @@ const order = async (o: object) => {
 };
 const view = () => world.views.at(-1) as BarView;
 /** What the person says to the open microphone. */
-const hear = async (text: string, captureId: number) => {
+const hear = async (text: string, captureId: number, durationMs = 10) => {
   await emit("state", { listening: true, held: false, owner: "live", captureId });
-  await emit("final", { text, owner: "live", captureId });
+  await emit("final", { text, durationMs, owner: "live", captureId });
 };
 
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
   localStorage.clear();
+  // The one move to TinyASR is behind this window: a cloud choice in the settings is the person's own.
+  localStorage.setItem("desk2.voice.ownEars", "1");
   Object.assign(world, { native: true, locked: false, orders: [], views: [], listeners: {} });
   world.layout = { computerUse: true, computerAsk: true, computerPause: true };
   chats.replies.length = 0;
@@ -412,6 +414,7 @@ describe("the bar over the system", () => {
   it("falls silent when the person starts to write", async () => {
     await render();
     await order({ type: "opened", voice: true });
+    chats.replies.push({ say: "Widać koszyk.", actions: [], done: true, answer: true });
     await hear("co tu widać?", 5);
     expect(api.voiceSpeak).toHaveBeenCalledOnce();
     expect(api.voiceSpeakStop).not.toHaveBeenCalled();
@@ -419,16 +422,18 @@ describe("the bar over the system", () => {
     expect(api.voiceSpeakStop).toHaveBeenCalledOnce();
   });
 
-  it("answers out loud what it was asked out loud, and listens again only when it has finished", async () => {
+  it("answers out loud what it was asked out loud, and keeps the hands-free mic open throughout", async () => {
     await render();
     await order({ type: "opened", voice: true });
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
-    chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true });
+    chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true, answer: true });
     await hear("co tu widać?", 5);
-    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "piper");
+    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "zonos3");
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
+    expect(view()).toMatchObject({ mode: "answer", listening: true });
     await emit("speaking", { state: "end", text: "Widać koszyk." });
-    expect(api.voiceStart).toHaveBeenCalledTimes(2);
+    expect(api.voiceStart).toHaveBeenCalledTimes(1);
+    expect(view()).toMatchObject({ mode: "answer", listening: true });
   });
 
   it("stays silent when the person has chosen text only", async () => {
@@ -437,9 +442,9 @@ describe("the bar over the system", () => {
     await order({ type: "opened", voice: true });
     chats.replies.push({ say: "Widać koszyk.", actions: [], done: true });
     await hear("co tu widać?", 5);
-    expect(view()).toMatchObject({ mode: "answer", text: "Widać koszyk." });
+    expect(view()).toMatchObject({ mode: "answer", text: "Widać koszyk.", listening: true });
     expect(api.voiceSpeak).not.toHaveBeenCalled();
-    expect(api.voiceStart).toHaveBeenCalledTimes(2);
+    expect(api.voiceStart).toHaveBeenCalledTimes(1);
   });
 
   it("speaks the language of Desk", async () => {
@@ -490,7 +495,8 @@ describe("the bar over the system", () => {
     chats.replies.push({ say: "", actions: [{ type: "click", x: 1, y: 1, why: "Zapisz" }], done: true });
     await hear("zapisz to", 5);
     expect(view().mode).toBe("consent");
-    await hear("tak, i nie pytaj więcej", 6);
+    // Hands-free keeps the same capture (5) open through the session.
+    await hear("tak, i nie pytaj więcej", 5);
     expect(api.screenClick).toHaveBeenCalledTimes(1);
     // Desk has started again.
     await act(async () => root.unmount());

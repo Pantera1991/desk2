@@ -24,6 +24,10 @@ jobs:
         os: ${{ fromJSON(inputs.macos && '["macos-latest", "ubuntu-22.04", "windows-latest"]' || '["ubuntu-22.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     environment: release
+    env:
+      # The source of the GPL speech helper, published on its own: https://github.com/knehrybecki/desk-stt-helper
+      DESK_STT_HELPER_URL: https://codeload.github.com/knehrybecki/desk-stt-helper/tar.gz/73283adefad95b355a53d0b12eb07d186f52d9e9
+      DESK_STT_HELPER_SHA256: 676842aed8ec670a3218f9e526231b74b749df19f9d7355780a46af9a69ae3e8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -146,6 +150,22 @@ jobs:
             Write-Host "Windows signing secrets missing or incomplete; building unsigned."
           }
 
+      - name: Cache speech helpers (TinyASR and ZONOS3-Mini)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            apps/desktop/src-tauri/binaries/desk-stt-helper-*
+            apps/desktop/src-tauri/binaries/stt-third-party.txt
+            apps/desktop/src-tauri/binaries/zonos3-tts-helper-*
+            apps/desktop/src-tauri/binaries/zonos3-third-party.txt
+            .voice-work/stt-helper-*.stamp
+            .voice-work/zonos3-helper-*.stamp
+          key: speech-helpers-v1-${{ matrix.os }}-${{ runner.arch }}-${{ env.DESK_STT_HELPER_SHA256 }}-${{ hashFiles('apps/desktop/scripts/stt-helper.mjs', 'apps/desktop/scripts/zonos3-helper.mjs', 'apps/desktop/src-tauri/zonos3-helper/**') }}
+      - name: Build speech helpers (TinyASR and ZONOS3-Mini)
+        shell: bash
+        run: |
+          node apps/desktop/scripts/stt-helper.mjs --require
+          node apps/desktop/scripts/zonos3-helper.mjs
       - name: Build Tauri release config override
         id: release_cfg
         shell: bash

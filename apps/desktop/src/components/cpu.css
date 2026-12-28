@@ -1,6 +1,6 @@
 .desk-statusbar .cpu-chip{border:1px solid color-mix(in oklab,currentColor 38%,transparent);font-variant-numeric:tabular-nums}
 
-.cpu-panel{--cpu-system:color-mix(in oklab,var(--fg-muted) 75%,transparent);position:fixed;z-index:90;width:min(380px,calc(100vw - 16px));overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;border:1px solid var(--hairline-strong);border-radius:var(--radius-xl);background:var(--elevated);box-shadow:0 20px 50px rgba(0,0,0,.42);color:var(--fg);font-family:var(--font-sans);font-size:12px;line-height:18px}
+.cpu-panel{--cpu-system:color-mix(in oklab,var(--fg-muted) 75%,transparent);position:fixed;z-index:90;width:min(380px,calc(100vw - 16px));overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;border:1px solid var(--hairline-strong);border-radius:var(--radius-xl);background:var(--elevated);box-shadow:var(--shadow-menu);color:var(--fg);font-family:var(--font-sans);font-size:12px;line-height:18px}
 /* The panel takes the focus only so that a screen reader starts in it. */
 .cpu-panel:focus-visible{outline:none}
 .cpu-panel h2,.cpu-panel h3,.cpu-panel p,.cpu-panel ol,.cpu-panel figure{margin:0;padding:0;list-style:none}

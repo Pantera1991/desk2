@@ -41,7 +41,6 @@ const api = vi.hoisted(() => {
     screenQuickRun: vi.fn(async (_id: number): Promise<unknown> => ({ state: "done", text: "Gotowe" })),
     screenQuickLook: vi.fn(async (): Promise<unknown> => null),
     screenRisk: vi.fn(async (): Promise<unknown> => null),
-    localGrounderRefine: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
     screenClick: vi.fn(async (..._args: unknown[]) => {}),
     screenMove: vi.fn(async (_x: number, _y: number) => {}),
     screenType: vi.fn(async (_text: string) => {}),
@@ -94,7 +93,7 @@ vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));
 
 import { FN_GRACE_MS } from "@/lib/fnQuestion";
 import { takeLoose } from "@/lib/keptChats";
-import { getDefaultVoiceAgent, setClickApprovalMode, setClickGrounderMode, setDictationProvider, setGlobalDictationEnabled } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, setClickApprovalMode, setDictationProvider, setGlobalDictationEnabled } from "@/lib/voiceDefaults";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 
 let root: Root;
@@ -210,38 +209,16 @@ describe("a Live session on the Mac", () => {
     expect(chats.create).not.toHaveBeenCalled();
   });
 
-  it("asks about the very place that gets the click, corrected before the question", async () => {
-    api.localGrounderRefine.mockResolvedValue({ x: 120, y: 60 });
+  it("asks about the very place that gets the click", async () => {
     chats.replies.push({ say: "Klikam", actions: [{ type: "click", x: 100, y: 50, why: "Zapisz" }] });
     api.screenWindowAt.mockResolvedValue({ app: "Finder", window: "Pobrane", id: 9 });
     await task("zapisz to");
-    expect(live.state.cursor).toEqual({ x: 12, y: 12 });
+    expect(live.state.cursor).toEqual({ x: 10, y: 10 });
     expect(live.state.consent?.target).toEqual({ app: "Finder", window: "Pobrane", id: 9 });
-    expect(api.screenWindowAt).toHaveBeenCalledWith(240, 120);
+    expect(api.screenWindowAt).toHaveBeenCalledWith(200, 100);
     act(() => live.allow(false));
     await wait(20);
-    expect(api.screenClick).toHaveBeenCalledWith(240, 120, "left", false, 9);
-    expect(api.localGrounderRefine).toHaveBeenCalledOnce();
-  });
-
-  it("leaves the agent's place alone when the person has chosen so, or when there is no better one on the display", async () => {
-    api.localGrounderRefine.mockResolvedValue({ x: 5000, y: 60 });
-    const click = { say: "Klikam", actions: [{ type: "click", x: 100, y: 50, why: "Zapisz" }], done: true };
-    chats.replies.push(click);
-    await task("zapisz to");
-    expect(live.state.cursor).toEqual({ x: 10, y: 10 });
-    act(() => live.stop());
-    api.localGrounderRefine.mockClear();
-    // Nobody knows what to look for there.
-    chats.replies.push({ say: "Klikam", actions: [{ type: "click", x: 100, y: 50 }], done: true });
-    await task("zapisz to");
-    expect(live.state.cursor).toEqual({ x: 10, y: 10 });
-    act(() => live.stop());
-    act(() => setClickGrounderMode("ax"));
-    chats.replies.push(click);
-    await task("zapisz to");
-    expect(live.state.cursor).toEqual({ x: 10, y: 10 });
-    expect(api.localGrounderRefine).not.toHaveBeenCalled();
+    expect(api.screenClick).toHaveBeenCalledWith(200, 100, "left", false, 9);
   });
 
   it("stops at the first refusal when macOS does not let Desk click", async () => {

@@ -53,12 +53,45 @@ describe("quick commands", () => {
     expect(parseQuick("Otwórz Właściwości.")).toEqual(does({ kind: "open", app: "Właściwości" }));
     expect(parseQuick("Wejdź w Powiadomienia.")).toEqual(does({ kind: "open", app: "Powiadomienia" }));
     expect(parseQuick("wejdź do ustawień")).toEqual(does({ kind: "open", app: "ustawień" }));
+    for (const said of ["Halo, wejdź w Notatnik.", "hej desk, otwórz mi Notatnik", "Dobra, przejdź do Notatnik", "Weź notatnik.", "Wiecie, notatnik."]) {
+      const command = parseQuick(said);
+      expect(command?.kind === "do" && command.intent.kind === "open" && command.intent.app.toLowerCase(), said).toBe("notatnik");
+    }
+    expect(parseQuick("halo")).toBeNull();
     expect(parseQuick("uruchom aplikację Żółwik")).toEqual(does({ kind: "open", app: "Żółwik" }));
     expect(parseQuick("kliknij „Zapisz”")).toEqual(does({ kind: "click", name: "Zapisz" }));
     expect(parseQuick("naciśnij przycisk Zaloguj się")).toEqual(does({ kind: "click", name: "Zaloguj się" }));
     expect(parseQuick("wpisz Dzień dobry, pani Zosiu.")).toEqual(does({ kind: "type", text: "Dzień dobry, pani Zosiu" }));
     expect(parseQuick("wpisz Jan w polu Imię")).toEqual(does({ kind: "type", text: "Jan", field: "Imię" }));
     expect(parseQuick("wpisz moje hasło")).toEqual(does({ kind: "type", text: "moje hasło" }));
+  });
+
+  it("routes websites and encodes searches without opening other schemes or credentials", () => {
+    for (const [said, label, url] of [
+      ["Wejdź na Allegro", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro Per", "Allegro", "https://allegro.pl/"],
+      ["Wejdź na Allegro Per", "Allegro", "https://allegro.pl/"],
+      ["Otwórz Allegro?", "Allegro", "https://allegro.pl/"],
+      ["Otwórz stronę onet.pl", "onet.pl", "https://onet.pl/"],
+      ["Wejdź na YouTube", "YouTube", "https://youtube.com/"],
+      ["Wejdź na Bursztynowy Sklep", "Bursztynowy Sklep", "https://www.google.com/search?q=Bursztynowy+Sklep"],
+      ["Wyszukaj C++ & Rust w Google", "C++ & Rust", "https://www.google.com/search?q=C%2B%2B+%26+Rust"],
+    ]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "browse", url, label }));
+    }
+    expect(parseQuick("Otwórz przeglądarkę.pl")).toEqual(does({ kind: "open", app: "przeglądarkę" }));
+    expect(parseQuick("Otwórz Spotify")).toEqual(does({ kind: "open", app: "Spotify" }));
+    expect(parseQuick("Otwórz Nowy folder?")).toEqual(does({ kind: "open", app: "Nowy folder" }));
+    expect(parseQuick("Kliknij Nowy folder?")).toEqual(does({ kind: "click", name: "Nowy folder" }));
+    // Stray tail is stripped only when the name without it matches an exact known target.
+    expect(parseQuick("Otwórz nieznany Per")).toEqual(does({ kind: "open", app: "nieznany Per" }));
+    for (const said of [
+      "wejdź na http://onet.pl", "wejdź na https://user:pass@onet.pl", "wejdź na onet.pl@allegro.pl",
+      "otwórz Brave i wejdź na Bursztynowy Sklep", "otwórz Brave, wejdź na Allegro i usuń konto",
+    ]) {
+      expect(parseQuick(said), said).toBeNull();
+    }
   });
 
   it("knows the menu of the program in front and its tabs", () => {

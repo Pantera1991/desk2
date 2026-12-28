@@ -87,14 +87,14 @@ describe("first-run view and real rail progress", () => {
     expect(theme.match(/role="radio"/g)).toHaveLength(12);
     expect(theme).toContain('data-theme="obsidian"');
   });
-  it("offers the shared resumable Reverb download only after voice is switched on on macOS", () => {
+  it("offers the shared resumable ZONOS3-Mini download only after voice is switched on across all platforms", () => {
     const data = fresh();
     data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: null };
-    expect(render(data)).not.toContain("data-reverb-download");
+    expect(render(data)).not.toContain("data-zonos3-download");
     data.state.voiceEnabled = true;
-    expect(render(data)).toContain("data-reverb-download");
+    expect(render(data)).toContain("data-zonos3-download");
     for (const platform of ["linux", "windows"] as const) {
-      expect(render({ ...data, platform })).not.toContain("data-reverb-download");
+      expect(render({ ...data, platform })).toContain("data-zonos3-download");
     }
   });
   it("offers real pairing only on action and an explicit skip, never a fictional QR", () => {

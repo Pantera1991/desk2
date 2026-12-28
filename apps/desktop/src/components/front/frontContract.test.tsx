@@ -372,4 +372,79 @@ describe("Desktop Front real Tauri contract (items 2, 4, 5, 6, 7)", () => {
     expect(store.getSnapshot().state?.run?.checked).toBe(99);
     unsub();
   });
+
+  describe("consent that expired after a change of the start command or config", () => {
+    const change = {
+      files: ["package.json", "apps/web/vite.config.ts"],
+      diff: "-    port: 5173,\n+    port: 1420,",
+      previousStart: "pnpm dev",
+      currentStart: "pnpm dev --host",
+    };
+    function expired(withResults: boolean): FrontStateEnvelope {
+      const snap = makeSnapshot("/proj/consent", "");
+      return {
+        seq: 1,
+        snapshot: {
+          ...snap,
+          project: { ...snap.project, allowed: false },
+          run: { ...snap.run!, phase: "failed", reason: "packages", log: "EPERM uv_cwd" },
+          states: withResults ? snap.states : [],
+          views: withResults ? snap.views : [],
+        },
+        meta: makeMeta({ consentChanged: change }),
+      };
+    }
+    const flush = () =>
+      act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+    const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(text));
+
+    it.each([false, true])("asks again after a failed run instead of only showing the failure (earlier results: %s)", async (withResults) => {
+      const allowed: FrontStateEnvelope = { seq: 2, snapshot: makeSnapshot("/proj/consent", "", "run-2"), meta: makeMeta() };
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "front_state") return expired(withResults);
+        if (cmd === "front_allow") return allowed;
+        return null;
+      });
+      act(() => root.render(<FrontConnectedView projectPath="/proj/consent" />));
+      await flush();
+
+      expect(host.textContent).toContain("Confirm consent again");
+      expect(host.textContent).toContain("apps/web/vite.config.ts");
+      expect(host.textContent).toContain("pnpm dev --host");
+      expect(host.textContent).toContain("port: 1420");
+      expect(host.textContent).not.toContain("Project frontend failed to start");
+      expect(host.innerHTML.includes("Wall of views")).toBe(withResults);
+      expect(invokeMock.mock.calls.some(([cmd]) => cmd === "front_allow")).toBe(false);
+
+      act(() => button("Allow and run")!.click());
+      await flush();
+      expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "front_allow")).toHaveLength(1);
+      expect(host.textContent).not.toContain("Confirm consent again");
+    });
+
+    it("shows the request when a check is refused because the config changed while the screen was open", async () => {
+      let changed = false;
+      invokeMock.mockImplementation(async (cmd: string) => {
+        if (cmd === "front_state") {
+          return changed
+            ? { ...expired(true), seq: 1 }
+            : { seq: 1, snapshot: makeSnapshot("/proj/consent", ""), meta: makeMeta() };
+        }
+        if (cmd === "front_run") {
+          changed = true;
+          throw new Error("potwierdź zgodę ponownie");
+        }
+        return null;
+      });
+      act(() => root.render(<FrontConnectedView projectPath="/proj/consent" />));
+      await flush();
+      expect(host.textContent).not.toContain("Confirm consent again");
+
+      act(() => button("Check again")!.click());
+      await flush();
+      expect(host.textContent).toContain("Confirm consent again");
+    });
+  });
 });

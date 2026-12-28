@@ -13,13 +13,14 @@ import { pl } from "@/i18n/pl";
 import { cameraPill, isStopPhrase, FACE_UNLOCK_GESTURE, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
+import { waitingLine } from "@/lib/bar";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
-  aimsLocally,
   CLICK_MODEL_OPTIONS,
+  getClickSpeechMode,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
-  setClickGrounderMode,
+  setClickSpeechMode,
   setDefaultClickModelIdx,
   setDefaultVoiceAgent,
   VOICE_DEFAULTS_EVENT,
@@ -43,7 +44,7 @@ import {
   voiceCommands,
 } from "../glosModel";
 
-const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
+const IDLE_LIVE = { phase: "idle", status: "idle", shot: null, labels: [], cursor: null, consent: null, lines: [], waiting: [], source: null, steps: 0, actions: 0, stopReason: null, error: null, options: { model: "", ask: true, takeover: true, draw: true }, trusted: false };
 
 export class Component extends DCLogic {
   constructor(props) {
@@ -91,11 +92,11 @@ export class Component extends DCLogic {
       barge: true,
       liveMuted: false,
       clickModel: getDefaultClickModelIdx(),
+      clickSpeech: getClickSpeechMode(),
       liveWithScreen: true,
       liveAsk: true,
       liveTakeover: true,
       liveDraw: true,
-      hybridGrounder: aimsLocally(),
       autoDl: true,
     };
   }
@@ -112,7 +113,7 @@ export class Component extends DCLogic {
       this.setState({
         model: idx >= 0 ? idx : 3,
         clickModel: getDefaultClickModelIdx(),
-        hybridGrounder: aimsLocally(),
+        clickSpeech: getClickSpeechMode(),
       });
     };
     if (typeof window !== "undefined") {
@@ -460,7 +461,7 @@ export class Component extends DCLogic {
     const pipeline = rawPipeline.map((p) => ({
       ...p,
       ms:isBrowserPreview() ? p.ms : "—",
-      label: !preview && p.label === "Reverb-TTS" ? this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…") : this.tr(p.label),
+      label: !preview && (p.label === "ZONOS3-Mini" || p.label === "Reverb-TTS") ? this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…") : this.tr(p.label),
       detail: this.tr(p.detail),
     }));
 
@@ -643,7 +644,7 @@ export class Component extends DCLogic {
         live.phase === "idle"
           ? live.error || this.tr("Mikrofon i ekran wyłączone")
           : this.tr("{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", {
-              model: liveOpts.model,
+              model: live.source || "Desk",
               steps: live.steps,
               actions: live.actions,
             }),
@@ -661,9 +662,14 @@ export class Component extends DCLogic {
       liveCursorTop: live.cursor ? `${live.cursor.y}%` : "0",
       liveLines: live.lines.map((l) => ({
         cls: l.cls,
-        who: l.who === "Ty" ? this.tr("Ty") : agentName,
+        who: l.who === "Ty" ? this.tr("Ty") : l.who === "Desk" ? "Desk" : (l.who && l.who !== "Agent" ? l.who : agentName),
         text: l.text,
       })),
+      // Heard while it worked and not taken up yet: one line, which the person may take back.
+      liveWaiting: live.phase === "idle" ? "" : waitingLine(live.waiting, (text, vars) => this.tr(text, vars)),
+      forgetWaiting: () => {
+        if (sl) sl.forget();
+      },
       startLive: () => {
         if (sl) sl.start({ ask: liveAsk, takeover: liveTakeover, draw: liveDraw });
       },
@@ -677,6 +683,35 @@ export class Component extends DCLogic {
         this.setState({ liveMuted: !liveMuted });
         if (sl) sl.setMuted(!liveMuted);
       },
+      liveSpeechMuted: s.clickSpeech === "muted",
+      liveSpeechLabel: this.tr(
+        s.clickSpeech === "always" ? "Zawsze" : s.clickSpeech === "muted" ? "Cicho" : "Tylko gdy trzeba",
+      ),
+      liveSpeechAria: this.tr(
+        s.clickSpeech === "always"
+          ? "Głośnik: zawsze"
+          : s.clickSpeech === "muted"
+            ? "Głośnik: cicho"
+            : "Głośnik: tylko gdy trzeba",
+      ),
+      cycleLiveSpeech: () => {
+        const order = ["needed", "always", "muted"];
+        const next = order[(order.indexOf(s.clickSpeech) + 1) % order.length];
+        this.setState({ clickSpeech: next });
+        setClickSpeechMode(next);
+      },
+      clickSpeechOptions: [
+        { id: "needed", label: this.tr("Tylko gdy trzeba") },
+        { id: "always", label: this.tr("Zawsze") },
+        { id: "muted", label: this.tr("Cicho") },
+      ].map(({ id, label }) => ({
+        label,
+        active: s.clickSpeech === id,
+        pick: () => {
+          this.setState({ clickSpeech: id });
+          setClickSpeechMode(id);
+        },
+      })),
       toggleTakeover: () => {
         if (sl) live.phase === "paused" ? sl.resume() : sl.pause();
       },
@@ -699,12 +734,6 @@ export class Component extends DCLogic {
           setDefaultClickModelIdx(idx);
         },
       })),
-      hybridGrounder: s.hybridGrounder,
-      toggleHybridGrounder: () => {
-        const next = !s.hybridGrounder;
-        this.setState({ hybridGrounder: next });
-        setClickGrounderMode(next ? "hybrid" : "subscription");
-      },
       grounderMeta: (() => {
         const g = this.props.grounderStatus;
         if (!g) return this.tr("Sprawdzam wbudowany serwer lokalny Desk (Qwen3-VL-2B, ~1.5 GB)…");

@@ -1,0 +1,98 @@
+{
+  "top": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Desk mniej obciąża komputer",
+        "text": "Przy wielu otwartych sesjach Desk uruchamiał dziesiątki małych programów na sekundę, co mogło spowalniać cały komputer. Teraz pyta raz i dzieli się odpowiedzią."
+      },
+      "en": {
+        "title": "Desk is lighter on your computer",
+        "text": "With many open sessions Desk started dozens of small programs a second, which could slow the whole computer down. Now it asks once and shares the answer."
+      }
+    },
+    {
+      "pl": {
+        "title": "Szybsze rozpoznawanie mowy po polsku",
+        "text": "Mówisz, a tekst pojawia się prawie od razu. Mowa jest zamieniana na tekst na Twoim komputerze, bez wysyłania nagrania do internetu.",
+        "limit": "Kto wybrał rozpoznawanie w chmurze, zostaje przy nim."
+      },
+      "en": {
+        "title": "Faster speech recognition",
+        "text": "You speak and the text is there almost at once. Speech becomes text on your computer, and no recording goes to the internet.",
+        "limit": "Whoever chose recognition in the cloud keeps it."
+      }
+    },
+    {
+      "pl": {
+        "title": "Nowy polski głos: Piotr",
+        "text": "Desk mówi naturalniejszym głosem na Macu, Windows i Linuksie. Do wyboru są też Marek, Anna i Kasia.",
+        "limit": "Głos pobierasz raz, około 1,1 GB."
+      },
+      "en": {
+        "title": "A new Polish voice: Piotr",
+        "text": "Desk speaks with a more natural voice on Mac, Windows and Linux. You can also choose Marek, Anna or Kasia.",
+        "limit": "You download the voice once, about 1.1 GB."
+      }
+    },
+    {
+      "pl": {
+        "title": "Mów, kiedy Desk klika albo mówi",
+        "text": "Możesz wejść mu w słowo, a kolejne polecenia czekają na swoją kolej. Aplikacje i strony otwiera od razu po poleceniu.",
+        "limit": "Sterowanie ekranem działa na Macu."
+      },
+      "en": {
+        "title": "Speak while Desk clicks or talks",
+        "text": "You can interrupt it, and further commands wait for their turn. Applications and pages open right after you ask.",
+        "limit": "Control of the screen works on a Mac."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Rozmowy wracają w całości",
+        "text": "Po aktualizacji, restarcie i zmianie konta widzisz całą historię rozmowy, także bardzo długiej."
+      },
+      "en": {
+        "title": "Conversations come back whole",
+        "text": "After an update, a restart or a change of account you see the whole history, also of a very long conversation."
+      }
+    }
+  ],
+  "phone": [
+    {
+      "pl": {
+        "title": "Odbieranie jednym dotknięciem",
+        "text": "Połączenie od Deska odbierasz albo odrzucasz prosto z powiadomienia lub zablokowanego ekranu.",
+        "limit": "Wymaga nowej wersji aplikacji na telefonie."
+      },
+      "en": {
+        "title": "Answer with one tap",
+        "text": "You answer or decline a call from Desk right from the notification or the locked screen.",
+        "limit": "Needs the new version of the app on the phone."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Boty pracują we własnych folderach, a ich przebiegi nie mieszają się z Twoimi rozmowami.",
+      "en": "Bots work in folders of their own, and their runs do not mix with your conversations."
+    },
+    {
+      "pl": "Gdy zmieni się polecenie startu projektu, „Ekrany” znowu proszą o zgodę, zamiast stać w miejscu.",
+      "en": "When the start command of a project changes, “Screens” asks for consent again instead of standing still."
+    },
+    {
+      "pl": "Zniknął przełącznik „Hybryda”: mały model poprawiał miejsce kliknięcia, ale zwykle nie trafiał.",
+      "en": "The “Hybrid” switch is gone: the small model corrected clicks but mostly missed."
+    },
+    {
+      "pl": "Lokalny asystent podaje dzisiejszą datę.",
+      "en": "The local assistant knows today's date."
+    },
+    {
+      "pl": "Serwer MCP, który czeka na logowanie, nie pokazuje już fałszywego błędu.",
+      "en": "An MCP server that waits for sign-in no longer shows a false error."
+    }
+  ]
+}

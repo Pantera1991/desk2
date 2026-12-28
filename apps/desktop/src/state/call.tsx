@@ -39,7 +39,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceStop: api.voiceStop,
           voiceSpeak: api.voiceSpeak,
           voiceSpeakStop: api.voiceSpeakStop,
-          voiceWarm: () => api.voiceSpeak("", "reverb"),
+          voiceWarm: () => api.voiceSpeak("", "zonos3"),
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
           botCallCheckRing: api.botCallCheckRing,
@@ -83,6 +83,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     track(api.onVoiceFinal(engine.handleVoiceFinal));
     track(api.onVoiceLevel(engine.handleVoiceLevel));
     track(api.onVoiceSpeaking(engine.handleVoiceSpeaking));
+    track(api.onVoiceBargeIn(engine.handleVoiceBargeIn));
     track(api.onVoiceError(engine.handleVoiceError));
     track(api.onChatEvent(engine.handleChatEvent));
     let lastBotRoute: object | undefined;

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 const COMMAND_WINDOW_MS: u64 = 7_000;
 const DEFAULT_PHRASE: &str = "hej desk";
-/// Common Parakeet v3 Polish/English ASR variants for "hej desk".
+/// Common local ASR variants for Polish "hej desk" (including TinyASR initial /h/ confusions).
 const DEFAULT_VARIANTS: &[&str] = &[
     "hejdesk",
     "hey desk",
@@ -12,6 +12,9 @@ const DEFAULT_VARIANTS: &[&str] = &[
     "hej deska",
     "hej dysk",
     "hey desku",
+    "ej desk",
+    "tej desk",
+    "okej desk",
 ];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -115,6 +118,9 @@ mod tests {
             assert_eq!(gate.accept(text, Duration::ZERO), None, "{text}");
         }
         assert_eq!(gate.accept(" Hejdesk. Otwórz ustawienia.", Duration::ZERO), Some("Otwórz ustawienia.".into()));
+        assert_eq!(gate.accept("Tej desk, otwórz przeglądarkę.", Duration::ZERO), Some("otwórz przeglądarkę.".into()));
+        assert_eq!(gate.accept("Ej desk, zablokuj.", Duration::ZERO), Some("zablokuj.".into()));
+        assert_eq!(gate.accept("Tej deski nie ruszaj.", Duration::ZERO), None);
         let mut configured = WakeGate::new(phrase(Some("dzień dobry")).unwrap());
         assert_eq!(configured.accept("Hejdesk. Otwórz ustawienia.", Duration::ZERO), None);
     }

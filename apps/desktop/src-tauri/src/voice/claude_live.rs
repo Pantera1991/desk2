@@ -196,7 +196,7 @@ pub fn run(
         "--effort",
         "low",
         "--append-system-prompt",
-        PROMPT,
+        &format!("{PROMPT} {}", crate::spoken_now::line()),
         "--settings",
         r#"{"permissions":{"allow":["mcp__desk__look_at_screen"]},"language":"polish","prefersReducedMotion":true}"#,
     ]);

@@ -291,7 +291,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
       <StatusBar style={look === 'light' ? 'dark' : 'light'} />
       <DemoBar w={w} onExit={onExit}>
         <View style={{ flex: 1 }}>{screen()}</View>
-        {whole ? null : <Tabs w={w} tab={top ? 'more' : tab} waiting={waiting.length} toReview={0} onOpen={toTab} />}
+        {whole ? null : <Tabs w={w} tab={tab} waiting={waiting.length} toReview={0} onOpen={toTab} />}
         {themes ? (
           <ListSheet
             w={w} title={w.theme} note={w.themeNote} onClose={() => setThemes(false)}

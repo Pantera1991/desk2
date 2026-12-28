@@ -81,11 +81,6 @@
 .bots-row-acts .icon-btn {
   width: 24px;
   height: 24px;
-  color: var(--fg-muted);
-}
-.bots-row-acts .icon-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
 }
 /* The question before a bot is removed: under its row, or under the header of the open bot. */
 .bots-ask {
@@ -254,14 +249,6 @@
 .bots-insp-top .icon-btn {
   width: 30px;
   height: 30px;
-  border-radius: 9999px;
-  background: var(--elevated);
-  border: 1px solid var(--hairline);
-  color: var(--fg-muted);
-}
-.bots-insp-top .icon-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
 }
 
 .bots-insp-hero {
@@ -360,32 +347,6 @@
   color: var(--danger, var(--rose));
 }
 
-.bots-switch {
-  position: relative;
-  width: 36px;
-  height: 21px;
-  border-radius: 9999px;
-  border: 0;
-  background: var(--hairline-strong);
-  cursor: pointer;
-  flex: none;
-  transition: background-color 0.16s ease;
-}
-.bots-switch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: transform 0.16s ease;
-}
-.bots-switch[aria-checked="true"] {
-  background: var(--amber);
-}
 .bots-switch[aria-checked="true"]::after {
   transform: translateX(15px);
 }
@@ -768,13 +729,6 @@
   font-size: var(--text-caption);
   color: var(--fg-subtle);
 }
-.bots-spin {
-  animation: bots-spin-kf 0.9s linear infinite;
-}
-@keyframes bots-spin-kf {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
 
 /* ── OpenBot + Orca upgraded Bots workspace (tabs, memory, runs, team channel) ── */
 .bots-search-wrap {
@@ -828,11 +782,6 @@
 }
 .bots-state-dot[data-state="busy"] {
   background: var(--amber);
-  animation: bots-pulse-kf 1.3s ease-in-out infinite;
-}
-@keyframes bots-pulse-kf {
-  0%, 100% { transform: scale(1); opacity: 1; }
-  50% { transform: scale(1.28); opacity: 0.65; }
 }
 
 .bots-model-pill--head {
@@ -891,7 +840,7 @@
 .bots-insp-tab[aria-selected="true"] {
   background: var(--surface);
   color: var(--fg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-control);
 }
 .bots-insp-tab-badge {
   font-size: var(--text-micro);
@@ -907,7 +856,7 @@
   flex: none;
 }
 .bots-insp-tab-dot.is-err { background: var(--rose); }
-.bots-insp-tab-dot.is-live { background: var(--amber); animation: bots-pulse-kf 1.3s ease-in-out infinite; }
+.bots-insp-tab-dot.is-live { background: var(--amber); }
 
 .bots-insp-body {
   flex: 1;

@@ -2,17 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import type { VoiceModelInfo } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { usePrefs } from "@/state/prefs";
+import { ReverbNonCommercialNotice } from "./ReverbNonCommercialBanner";
 
 const text = {
   pl: {
-    license: "Reverb-TTS: CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego. Dekoder audio podlega także warunkom Higgs Audio 2. Pobranie nie zmienia tych licencji.",
     contents: "Pełny lokalny model i dekoder audio (około 1 GB). Pliki pobiera Desk; nie trzeba nic instalować ręcznie.",
     download: "Pobierz pełny model Reverb", resume: "Wznów pobieranie", pause: "Wstrzymaj pobieranie", ready: "Gotowy", checking: "Sprawdzanie plików…",
     downloading: "Pobieranie modelu Reverb-TTS…", stopped: "Pobieranie wstrzymane", missing: "Nie pobrano",
     paused: "Przerwane pobieranie zachowuje poprawną część pliku. Desk sprawdzi całą sumę SHA-256 przed użyciem.",
   },
   en: {
-    license: "Reverb-TTS: CC BY-NC 4.0, for non-commercial use only. The audio decoder is also subject to Higgs Audio 2 terms. Downloading does not change these licenses.",
     contents: "Complete local model and audio decoder (about 1 GB). Desk downloads the files; no manual installation is needed.",
     download: "Download the complete Reverb model", resume: "Resume download", pause: "Pause download", ready: "Ready", checking: "Checking files…",
     downloading: "Downloading Reverb-TTS model…", stopped: "Download paused", missing: "Not downloaded",
@@ -70,16 +69,16 @@ export function ReverbDownloadPanel({ initial, onReady }: { initial?: VoiceModel
 
   return (
     <section className="reverb-panel stack" data-reverb-download="true">
-      <div className="reverb-copy">
-        <p className="muted">{copy.contents}</p>
-        <p className="caption muted">{copy.license}</p>
+      <div className="reverb-copy stack" style={{ gap: 6 }}>
+        <ReverbNonCommercialNotice />
+        <p className="muted" style={{ margin: 0 }}>{copy.contents}</p>
       </div>
 
       {model ? (
         <div className="reverb-progress-card" role="status" aria-live="polite" data-downloading={isDownloading ? "true" : "false"} data-ready={isReady ? "true" : "false"}>
           <div className="between">
             <span className="row" style={{ gap: 8 }}>
-              <span className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent live-dot" : ""}`} aria-hidden="true" />
+              <span className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent" : ""}`} aria-hidden="true" />
               <span className={isReady ? "ui-strong t-emerald" : "ui-strong"}>{statusLabel}</span>
             </span>
             {!isReady && <span className="mono reverb-pct">{pct}%</span>}

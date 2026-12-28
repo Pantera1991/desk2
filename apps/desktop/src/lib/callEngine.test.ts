@@ -110,14 +110,14 @@ describe("the voice of an agent that calls", () => {
   };
   afterEach(() => localStorage.clear());
 
-  it("is Reverb, which gets ready while the phone still rings, and hears the whole text at once", async () => {
+  it("is ZONOS3-Mini by default, gets ready while the phone still rings, and hears the whole text at once", async () => {
     const a = listen();
     a.engine.handleIncoming(incoming({ sessionSlug: "p", reason: "Testy przeszły. Scalić?" }));
     expect(a.warmed).toEqual(["reverb"]);
     a.engine.handleIncoming(incoming({ id: "c2", sessionSlug: "p" })); // busy: nothing to get ready for
     expect(a.warmed).toHaveLength(1);
     await a.engine.answer();
-    expect(a.said).toEqual([["Testy przeszły. Scalić?", "reverb"]]);
+    expect(a.said).toEqual([["Testy przeszły. Scalić?", "zonos3"]]);
   });
 
   it("stays the one chosen in Options", async () => {
@@ -131,12 +131,12 @@ describe("the voice of an agent that calls", () => {
     }
   });
 
-  it("does not change a conversation that the person starts", async () => {
+  it("uses the default local voice (ZONOS3-Mini) for a conversation that the person starts", async () => {
     const a = listen();
     a.engine.handleIncoming(incoming());
     a.engine.decline();
     await a.engine.startLive(incoming({ id: "l1" }), undefined, { greeting: "Słucham." });
-    expect(a.said).toEqual([["Słucham.", "piper"]]);
+    expect(a.said).toEqual([["Słucham.", "zonos3"]]);
     a.engine.end();
   });
 });

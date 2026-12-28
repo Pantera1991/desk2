@@ -13,7 +13,7 @@ it('Android declares full-screen permission, private ringing channel and checks 
  expect(manifest).toContain('expo.modules.deskcalls.DeskCallActionReceiver');
  expect(manifest).toContain('android:showWhenLocked="true"');
  expect(manifest).toContain('android:turnScreenOn="true"');
- for(const flag of ['canUseFullScreenIntent','setFullScreenIntent','USAGE_NOTIFICATION_RINGTONE','VISIBILITY_PRIVATE','IMPORTANCE_HIGH','FLAG_IMMUTABLE','FLAG_INSISTENT','POST_NOTIFICATIONS','setTimeoutAfter(60_000)','readiness','openCallSetting','scheduleTestRing','canBypassDnd','onCallAction','consumeCallAction','dismissAllCallNotifications'])expect(kotlin).toContain(flag);
+ for(const flag of ['canUseFullScreenIntent','setFullScreenIntent','USAGE_NOTIFICATION_RINGTONE','VISIBILITY_PRIVATE','IMPORTANCE_HIGH','FLAG_IMMUTABLE','FLAG_INSISTENT','POST_NOTIFICATIONS','setTimeoutAfter(60_000)','readiness','openCallSetting','scheduleTestRing','canBypassDnd','onCallAction','consumeCallAction','dismissAllCallNotifications','setLocale','isPolish'])expect(kotlin).toContain(flag);
  expect(kotlin).not.toContain('requestPermissions');
  expect(kotlin).not.toContain('setBypassDnd');
  expect(ringActivity).toContain('requestDismissKeyguard');

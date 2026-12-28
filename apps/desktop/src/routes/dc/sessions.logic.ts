@@ -114,12 +114,12 @@ function splitSlot(state, id) {
 }
 
 function statusMeta(st) {
-  if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
+  if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald' };
   // A build or a test suite of it stands in the queue of heavy work.
-  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false, badge: 'badge se-status', dot: 'dot dot--emerald live-dot' };
+  if (st === 'background') return { icon: IC_SPIN, stateText: 'pracuje w tle', working: false, badge: 'badge se-status', dot: 'dot dot--emerald' };
   if (st === 'wakes') return { icon: IC_CLOCK, stateText: '', working: false, badge: 'badge se-status', dot: 'dot' };
   if (st === 'queued') return { icon: IC_CLOCK, stateText: 'w kolejce', working: false, badge: 'badge se-status', dot: 'dot' };
-  if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
+  if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber' };
   if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false, badge: 'badge se-status badge--rose', dot: 'dot dot--rose' };
   if (st === 'finished') return { icon: IC_CHECK, stateText: 'zakończony', working: false, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald' };
   return { icon: IC_CHECK, stateText: 'bezczynny', working: false, badge: 'badge se-status', dot: 'dot' };

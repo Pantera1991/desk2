@@ -299,6 +299,46 @@ jobs:
   # Passes only when `changes` succeeded and every other job either succeeded or
   # was explicitly skipped by `changes` (gate == "false"). Failed, cancelled, or
   # unexpectedly skipped jobs fail this job.
+  # A release builds these programs from source on every system: a full run shows before the tag that it can.
+  speech_helpers:
+    name: Speech helpers (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # The source of the GPL speech helper, published on its own: https://github.com/knehrybecki/desk-stt-helper
+      DESK_STT_HELPER_URL: https://codeload.github.com/knehrybecki/desk-stt-helper/tar.gz/73283adefad95b355a53d0b12eb07d186f52d9e9
+      DESK_STT_HELPER_SHA256: 676842aed8ec670a3218f9e526231b74b749df19f9d7355780a46af9a69ae3e8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Cache speech helpers (TinyASR and ZONOS3-Mini)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            apps/desktop/src-tauri/binaries/desk-stt-helper-*
+            apps/desktop/src-tauri/binaries/stt-third-party.txt
+            apps/desktop/src-tauri/binaries/zonos3-tts-helper-*
+            apps/desktop/src-tauri/binaries/zonos3-third-party.txt
+            .voice-work/stt-helper-*.stamp
+            .voice-work/zonos3-helper-*.stamp
+          key: speech-helpers-v1-${{ matrix.os }}-${{ runner.arch }}-${{ env.DESK_STT_HELPER_SHA256 }}-${{ hashFiles('apps/desktop/scripts/stt-helper.mjs', 'apps/desktop/scripts/zonos3-helper.mjs', 'apps/desktop/src-tauri/zonos3-helper/**') }}
+      - name: Build speech helpers (TinyASR and ZONOS3-Mini)
+        shell: bash
+        run: |
+          node apps/desktop/scripts/stt-helper.mjs --require
+          node apps/desktop/scripts/zonos3-helper.mjs
+
   check:
     name: Check
     if: ${{ always() }}
@@ -307,6 +347,7 @@ jobs:
       - js_check
       - js_test
       - rust
+      - speech_helpers
       - android
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -322,5 +363,6 @@ jobs:
               | all(to_entries[];
                   .key == "changes"
                   or .value.result == "success"
+                  or (.key == "speech_helpers" and .value.result == "skipped" and $gates.full != "true")
                   or (.value.result == "skipped" and $gates[.key] == "false")))
           ' > /dev/null

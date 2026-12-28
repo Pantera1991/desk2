@@ -18,7 +18,7 @@ import { nextCaption } from "@/lib/liveStage";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { isMac } from "@/lib/platform";
-import { getDefaultVoiceAgent, rememberAsking,resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, rememberAsking, resolveTtsEngineForAgent, setClickSpeechMode, useVoiceDefaults } from "@/lib/voiceDefaults";
 import { useDesk } from "./deskContext";
 import { useEveningWords } from "./eveningWords";
 import { useScreenLive } from "./live";
@@ -48,14 +48,14 @@ export function SystemBar() {
   const locked = useDeskLocked();
   const navigate = useNavigate();
   const tr = useTr();
-  const { clickApproval, micMode } = useVoiceDefaults();
+  const { clickApproval, micMode, clickSpeech } = useVoiceDefaults();
   const { enabled, preview } = computerPolicy(layout, clickApproval);
   const shortcut = useBarKeys();
   const { lang } = usePrefs();
   const evening = useEveningWords();
   const toast = useToast();
 
-  const now = { live, navigate, tr, toast, settings: { enabled, preview, listens: micMode === "live", shortcut, lang } };
+  const now = { live, navigate, tr, toast, settings: { enabled, preview, listens: micMode === "live", shortcut, lang, speech: clickSpeech } };
   const latest = useRef(now);
   latest.current = now;
   const host = useRef<BarHost | null>(null);
@@ -89,6 +89,7 @@ export function SystemBar() {
       },
       stop: () => latest.current.live.stop(true),
       remember: rememberAsking,
+      rememberSpeech: setClickSpeechMode,
       muted: () => latest.current.live.isMuted(),
       mute: (on) => latest.current.live.setMuted(on),
       front: async () => (await api.screenFront()).app,
@@ -162,6 +163,7 @@ export function SystemBar() {
         hear(ev as Parameters<typeof hear>[0]);
       }),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
+      ...(api.onVoiceBargeIn ? [api.onVoiceBargeIn(() => speech.hush())] : []),
       api.onVoiceError((ev) => speech.handleError(ev)),
     ];
     read();
@@ -173,7 +175,7 @@ export function SystemBar() {
     };
   }, [session, mic, evening]);
 
-  useEffect(() => host.current?.refresh(), [enabled, muted, shortcut, tr]);
+  useEffect(() => host.current?.refresh(), [enabled, muted, shortcut, tr, clickSpeech]);
   useEffect(() => {
     if (locked) host.current?.lock();
   }, [locked]);

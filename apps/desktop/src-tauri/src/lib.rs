@@ -9,6 +9,7 @@ pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 mod after_update;
+mod spoken_now;
 mod background;
 pub mod agents;
 pub mod agent_calls;
@@ -1064,19 +1065,19 @@ impl remote::Bridge for AppBridge {
                 .app
                 .try_state::<voice::tts::Tts>()
                 .ok_or_else(|| "Silnik głosu nie jest gotowy".to_string())?;
-            return tts.synthesize_reverb_16k(call_id, text, alive, on_pcm);
+            return tts.synthesize_local_16k(call_id, text, alive, on_pcm);
         }
         #[cfg(not(feature = "voice"))]
         {
             let _ = (call_id, text, alive, on_pcm);
-            Err("Reverb-TTS nie jest dostępny".into())
+            Err("Lokalny głos nie jest dostępny".into())
         }
     }
 
     fn call_audio_cancel_tts(&self, call_id: &str) {
         #[cfg(feature = "voice")]
         if let Some(tts) = self.app.try_state::<voice::tts::Tts>() {
-            tts.cancel_remote_reverb_for(call_id);
+            tts.cancel_remote_tts_for(call_id);
         }
         #[cfg(not(feature = "voice"))]
         let _ = call_id;
@@ -3255,6 +3256,13 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         || prev.bot_call_openai != normalized.bot_call_openai
     {
         remote_audio_codex::notify_call_voice_policy_changed();
+    }
+    #[cfg(feature = "voice")]
+    if prev.tts_engine != normalized.tts_engine || prev.tts_voice != normalized.tts_voice {
+        if let Some(tts) = handle.try_state::<voice::tts::Tts>() {
+            tts.set_preferences(&normalized.tts_engine, &normalized.tts_voice);
+            let _ = handle.emit_to("main", "voice://engine", tts.status());
+        }
     }
     #[cfg(feature = "voice")]
     if prev.speech_language != normalized.speech_language {

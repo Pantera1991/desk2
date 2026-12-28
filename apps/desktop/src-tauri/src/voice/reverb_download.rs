@@ -113,7 +113,7 @@ pub(super) fn transfer<R: Read>(
             if attempt == 0 && range.is_some() && matches!(response.status, 206 | 416) {
                 discard(part, dir)?; range = None; continue;
             }
-            return Err(format!("Pobieranie Reverb: HTTP {} lub nieprawidłowy zakres", response.status));
+            return Err(format!("Pobieranie modelu: HTTP {} lub nieprawidłowy zakres", response.status));
         }
         let mut size = if append { range.as_ref().unwrap().start } else { 0 };
         if !append { discard(part, dir)?; }
@@ -147,7 +147,7 @@ pub(super) fn transfer<R: Read>(
         }
         return publish(part, dir);
     }
-    Err("Nie udało się wznowić pobierania Reverb".into())
+    Err("Nie udało się wznowić pobierania modelu".into())
 }
 
 #[cfg(test)]

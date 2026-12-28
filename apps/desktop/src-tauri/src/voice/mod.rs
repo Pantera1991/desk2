@@ -24,6 +24,8 @@ mod transcription_flow;
 pub mod tts;
 pub(crate) mod vad;
 mod wake;
+pub(crate) mod zonos3_model;
+pub(crate) mod zonos3_session;
 
 use model::{TINYASR_EN_MODEL_ID, TINYASR_MODEL_ID, TinyAsrEnModel, TinyAsrModel};
 use std::{
@@ -49,7 +51,8 @@ pub enum MicOwner {
 }
 
 impl MicOwner {
-    /// Does not listen while Desk itself speaks.
+    /// Protected against Desk's own speaker output via `CutIn` barge-in (bypassed on headphones).
+    /// Hold-to-talk (`Hold`) is never gated.
     fn deaf_to_desk(self) -> bool {
         self != Self::Hold
     }
@@ -214,19 +217,23 @@ struct Mic(Mutex<Controls>);
 pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(TinyAsrModel::new(support));
     app.manage(TinyAsrEnModel::new(support));
+    let zonos3 = Arc::new(zonos3_model::Zonos3Model::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
     let piper = Arc::new(tts::PiperModel::new(support));
+    let zonos3_check = zonos3.clone();
     let reverb_check = reverb.clone();
     let piper_check = piper.clone();
     let _ = thread::Builder::new()
         .name("voice-tts-check".into())
         .spawn(move || {
+            let _ = zonos3_check.refresh_ready();
             let _ = reverb_check.refresh_ready();
             let _ = piper_check.refresh_ready();
         });
+    app.manage(zonos3.clone());
     app.manage(reverb.clone());
     app.manage(piper.clone());
-    app.manage(tts::Tts::new(support, reverb, piper));
+    app.manage(tts::Tts::new(support, zonos3, reverb, piper));
     app.manage(Mic::default());
     app.manage(stt::Stt::new());
     app.manage(engine::EngineHub::new(
@@ -237,8 +244,11 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(native_dictate::NativeDictateHub::default());
     transcription::setup(app, support);
     shortcuts::setup(app, support);
-    // About 60 MB for as long as Desk runs, so only when asked for; otherwise it is read while the key is held.
-    if std::env::var_os("DESK_WARM_SPEECH").is_some() {
+    // Keep TinyASR (~60 MB) warm from launch so the first spoken command never waits
+    // on process startup or model loading; allow opting out via `DESK_WARM_SPEECH=0`.
+    let warm_opt_out = std::env::var_os("DESK_WARM_SPEECH")
+        .is_some_and(|v| matches!(v.to_str(), Some("0" | "false" | "FALSE")));
+    if !warm_opt_out {
         app.state::<stt::Stt>().warm(app);
     }
     // Seamless upgrade for people who had Whisper or Parakeet on disk: fetch the configured
@@ -291,6 +301,20 @@ fn listening(
 /// The recording has ended by itself after a sentence, and the sentence is on its way.
 fn sentence_over(app: &AppHandle, capture_id: u64, owner: Option<MicOwner>) {
     crate::freefall::emit_ui(app, "voice://state", over(capture_id, owner));
+}
+
+/// Emitted on `voice://barge-in` when the user interrupts Desk's speech so every window
+/// clears its TTS queue and stops waiting on the interrupted reply.
+pub(super) fn barge_in(app: &AppHandle, session: &Session, lead_ms: u32, by_word: bool) {
+    let mut payload = serde_json::json!({
+        "leadMs": lead_ms,
+        "captureId": session.id,
+        "owner": session.owner,
+    });
+    if by_word {
+        payload["byWord"] = serde_json::json!(true);
+    }
+    crate::freefall::emit_ui(app, "voice://barge-in", payload);
 }
 
 fn over(capture_id: u64, owner: Option<MicOwner>) -> serde_json::Value {
@@ -479,9 +503,12 @@ pub fn cancel(app: &AppHandle) {
     forget_page(app);
 }
 
-/// Stops every active capture and terminates the TinyASR helper before Desk exits.
+/// Stops every active capture and terminates local STT/TTS helpers before Desk exits.
 pub fn shutdown(app: &AppHandle) {
     cancel(app);
+    if let Some(tts) = app.try_state::<tts::Tts>() {
+        tts.shutdown();
+    }
     if let Some(stt) = app.try_state::<stt::Stt>() {
         stt.shutdown();
     }

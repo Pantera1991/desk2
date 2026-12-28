@@ -7,6 +7,10 @@ import {
   sttHelperBinaryNameForTriple,
   sttHelperPresentForTriple,
 } from "../apps/desktop/scripts/stt-helper.mjs";
+import {
+  zonos3HelperBinaryNameForTriple,
+  zonos3HelperPresentForTriple,
+} from "../apps/desktop/scripts/zonos3-helper.mjs";
 
 const desktopDir = fileURLToPath(new URL("../apps/desktop/", import.meta.url));
 const tauriDir = path.join(desktopDir, "src-tauri");
@@ -97,6 +101,19 @@ export function requireSttHelper(
   );
 }
 
+export function requireZonos3Helper(
+  dir = tauriDir,
+  platform = process.platform,
+  arch = process.arch,
+  targetTriple = resolveTargetTriple(platform, arch),
+) {
+  if (zonos3HelperPresentForTriple(dir, targetTriple)) return;
+  const name = zonos3HelperBinaryNameForTriple(targetTriple) ?? "zonos3-tts-helper";
+  throw new Error(
+    `Release build requires the ZONOS3-Mini sidecar (${name} and zonos3-third-party.txt in apps/desktop/src-tauri/binaries). Build it first with: node apps/desktop/scripts/zonos3-helper.mjs`,
+  );
+}
+
 function hasSttConfig(args) {
   return args.some((a) => typeof a === "string" && /tauri(?:\.macos)?\.stt\.conf\.json$/.test(a));
 }
@@ -107,6 +124,7 @@ function buildAndBundle(platform, args) {
   // tauri-build reads resources during compilation. Run Cargo first so Windows
   // can add the downloaded DLLs as resources only when generating installers.
   runTauri(["build", ...args, "--no-bundle"]);
+  requireZonos3Helper(tauriDir, platform, process.arch, targetTriple);
   const libraries = findSherpaLibraries(platform);
   if (platform === "win32") {
     // The bundler may sign these DLLs. Stage copies to leave sherpa-rs's

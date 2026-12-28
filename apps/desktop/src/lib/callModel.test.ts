@@ -202,8 +202,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
       title: "Claude dzwoni",
     });
     expect(backend.voiceStart).toHaveBeenCalledWith({ language: "pl-PL", owner: "call" });
-    // Reverb splits the text itself, and gets the next sentence ready while it says the one before.
-    expect(backend.voiceSpeak).toHaveBeenCalledExactlyOnceWith("Testy przeszły. Czy uruchomić migrację?", "reverb");
+    // ZONOS3-Mini splits/streams the text itself in one call.
+    expect(backend.voiceSpeak).toHaveBeenCalledExactlyOnceWith("Testy przeszły. Czy uruchomić migrację?", "zonos3");
 
     engine.handleVoiceFinal({ text: "Tak, sprawdź staging.", language: "pl-PL", durationMs: 900 });
     await Promise.resolve();
@@ -212,8 +212,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Jasne. " });
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Uruchamiam" });
     engine.handleChatEvent({ chatId: "chat-live", type: "turn_end", sessionId: "s1", interrupted: false });
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.", "reverb");
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam", "reverb");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.", "zonos3");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam", "zonos3");
 
     // Barge-in during TTS stops speaking and keeps listening.
     engine.handleVoiceSpeaking({ state: "start", text: "Jasne." });

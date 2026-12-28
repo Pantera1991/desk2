@@ -65,6 +65,29 @@ class DeskCallsModule : Module() {
     const val KEEPALIVE_NOTICE_ID = 4202
     private const val TEST_RING_REQUEST_CODE = 4299
     private const val ACTION_TTL_MS = 90_000L
+    private const val PREFS_NAME = "desk-calls-prefs"
+    private const val KEY_LOCALE = "locale"
+
+    internal fun saveAppLocale(context: Context, locale: String) {
+      val clean = locale.trim().lowercase()
+      if (clean != "pl" && clean != "en") return
+      context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_LOCALE, clean)
+        .apply()
+    }
+
+    internal fun isPolish(context: Context): Boolean {
+      val saved = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_LOCALE, null)
+      return when (saved) {
+        "pl" -> true
+        "en" -> false
+        else -> context.resources.configuration.locales[0]?.language == "pl"
+      }
+    }
 
     private data class PendingCallAction(val action: String, val id: String, val atMs: Long)
 
@@ -177,7 +200,7 @@ class DeskCallsModule : Module() {
       ensureCallChannel(context, channelName)
       // Replace any older ringing notification (including DeskKeepAliveService's) so two never stack.
       manager.cancel(KEEPALIVE_CALL_TAG, KEEPALIVE_NOTICE_ID)
-      val polish = context.resources.configuration.locales[0]?.language == "pl"
+      val polish = isPolish(context)
       // An immutable launch intent only foregrounds the existing app. The JS side must
       // re-read pendingCalls over the paired transport; no caller or approval is trusted here.
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -195,6 +218,7 @@ class DeskCallsModule : Module() {
         putExtra("body", body.take(300))
         putExtra("tag", "desk-call:$id")
         putExtra("notificationId", 1)
+        putExtra("polish", polish)
       }
       val fullScreenPending = PendingIntent.getActivity(
         context, (id.hashCode() xor 0x55aa), ringIntent,
@@ -207,6 +231,7 @@ class DeskCallsModule : Module() {
         putExtra("ringId", id)
         putExtra("tag", "desk-call:$id")
         putExtra("notificationId", 1)
+        putExtra("polish", polish)
       }
       val answerPending = PendingIntent.getActivity(
         context, (id.hashCode() xor 0x33cc), answerIntent,
@@ -269,6 +294,9 @@ class DeskCallsModule : Module() {
     }
     AsyncFunction("consumeCallAction") {
       consumePendingAction()
+    }
+    Function("setLocale") { locale: String ->
+      appContext.reactContext?.let { saveAppLocale(it, locale) }
     }
     AsyncFunction("startRing") {
       stopTone()

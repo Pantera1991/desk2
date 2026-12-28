@@ -124,9 +124,6 @@ function TasksBlock({
                 <div className="lb-task-body">
                   <div className="lb-task-title">{item.title}</div>
                   {item.subtitle && <div className="lb-task-sub">{item.subtitle}</div>}
-                  <div className="lb-run-track" aria-hidden="true">
-                    <div className="lb-run-fill" />
-                  </div>
                 </div>
               </div>
             ))}
@@ -352,11 +349,6 @@ function NoteBlock({
       {element.title && <h3>{element.title}</h3>}
       {element.text && <p className="lb-num">{element.text}</p>}
       {element.statusLabel && <span className="lb-note-status">{element.statusLabel}</span>}
-      {working && (
-        <div className="lb-run-track" aria-hidden="true">
-          <div className="lb-run-fill" />
-        </div>
-      )}
     </aside>
   );
 }

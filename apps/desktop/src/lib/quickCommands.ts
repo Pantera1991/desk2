@@ -7,6 +7,7 @@ export type ScrollTo = "up" | "down" | "top" | "bottom";
 export type QuickIntent =
   | { kind: "volume"; level?: number; step?: number; mute?: boolean }
   | { kind: "open"; app: string }
+  | { kind: "browse"; url: string; label: string; browser?: string }
   | { kind: "click"; name: string }
   | { kind: "type"; text: string; field?: string }
   | { kind: "scroll"; to: ScrollTo }
@@ -29,6 +30,8 @@ const FOLDED: Record<string, string> = { ą: "a", ć: "c", ę: "e", ł: "l", ń:
 /** Lowercase without Polish marks, letter for letter, so that places in it are places in the sentence. */
 const fold = (text: string) => text.toLocaleLowerCase("pl").replace(/[ąćęłńóśźż]/gu, (c) => FOLDED[c]);
 
+/** What people say before a command: "halo", "hej desk", "dobra". Never the whole sentence. */
+const OPENING = /^(?:(?:halo|hej|hey|desk|ok|okej|dobra|dobrze|słuchaj|no|a) )+(?=\S)/iu;
 /** Without what dictation adds: quotes, commas, the full stop, "proszę". */
 const clean = (raw: string) =>
   raw
@@ -37,6 +40,7 @@ const clean = (raw: string) =>
     .replace(/[.!?…:]+(?=\s|$)/gu, " ")
     .replace(/\s+/gu, " ")
     .trim()
+    .replace(OPENING, "")
     .replace(/^(?:proszę|prosze) | (?:proszę|prosze)$/giu, "");
 
 const ONES = "zero jeden dwa trzy cztery piec szesc siedem osiem dziewiec".split(" ");
@@ -165,7 +169,75 @@ function arrange(said: string, text: string): QuickIntent | null {
 
 // "włącz" is not here: "włącz tryb ciemny" is not the name of an application.
 // "otwórz X" and "wejdź w X" open the application when one exists, or click the only control called so in the front window.
-const OPEN = /^(?:(?:otworz|uruchom|odpal) (?:(?:aplikacje|apke|program) )?|wejdz (?:w|do) )(.+)$/du;
+const OPEN = /^(?:otworz|uruchom|odpal|(?:wejdz|wejsc) (?:mi )?(?:w|do)|(?:wez|wiecie|wejdzcie)(?: w)?|przejdz do) (?:mi )?(?:(?:aplikacje|aplikacji|apke|apki|program|programu) )?(.+)$/du;
+const SITES = new Map(Object.entries({
+  allegro: "allegro.pl", youtube: "youtube.com", google: "google.com", gmail: "mail.google.com",
+  facebook: "facebook.com", messenger: "messenger.com", instagram: "instagram.com", x: "x.com",
+  linkedin: "linkedin.com", github: "github.com", chatgpt: "chatgpt.com", claude: "claude.ai",
+  wikipedia: "pl.wikipedia.org", "mapy google": "maps.google.com", tlumacz: "translate.google.com",
+  olx: "olx.pl", onet: "onet.pl", wp: "wp.pl", netflix: "netflix.com", spotify: "open.spotify.com",
+}));
+/** Entries in SITES that are also desktop apps: "Otwórz Spotify" opens the app, "Wejdź na Spotify" opens the site. */
+const APP_SITES = new Set(["spotify", "messenger", "chatgpt", "claude"]);
+/** Known desktop app names and Polish aliases (folded), so a stray ASR ".pl" or " per" tail does not turn them into a URL. */
+const KNOWN_APPS = new Set([
+  "safari", "przegladarka", "przegladarke", "przegladarki", "chrome", "google chrome", "brave", "brave browser",
+  "arc", "firefox", "finder", "pliki mac", "terminal", "konsola", "konsole", "terminala", "iterm", "iterm2",
+  "notatki", "notatek", "notatnik", "notatnika", "notes", "kalkulator", "kalkulatora", "calculator",
+  "kalendarz", "kalendarza", "calendar", "poczta", "poczte", "poczty", "mail", "maila",
+  "wiadomosci", "messages", "ustawienia", "ustawien", "ustawienia systemowe", "ustawien systemowych", "system settings",
+  "spotify", "muzyka", "word", "slack", "discord", "figma", "cursor", "vscode", "vs code", "visual studio code", "code",
+  "xcode", "whatsapp", "telegram", "notion", "linear", "messenger", "chatgpt", "claude",
+]);
+const BROWSE = /^(?:(?:wejdz|przejdz) na|otworz (?:strone|witryne)(?: internetowa)?) (.+)$/du;
+const SEARCH = /^wyszukaj (.+?)(?: w google)?$/du;
+const TWO_STEPS = /^(otworz .+?)(?: i |[,;] *(?:i )?| )(?:a )?((?:wejdz na|przejdz na|otworz strone|wyszukaj) .+)$/du;
+const OTHER_STEP = /(?:^| )(?:otworz|wejdz|przejdz|wyszukaj|kliknij|wpisz|wyslij|usun|opublikuj|zaplac)(?: |$)/u;
+
+/** Strips a stray ASR tail ("?", ".pl", " per") so callers can check an exact match without it. */
+function stripAsrTail(label: string): string | null {
+  const trimmed = label.trim();
+  const next = trimmed.replace(/\?+$/u, "").trim().replace(/(?:\.pl| per)$/iu, "").trim();
+  return next && next !== trimmed ? next : null;
+}
+
+export function webAddress(label: string): string | null {
+  if (!/^(?:https:\/\/)?[\p{L}\d-]+(?:\.[\p{L}\d-]+)+(?::\d+)?(?:[/?#][^\s\\]*)?$/iu.test(label)) return null;
+  try {
+    const url = new URL(/^https:\/\//iu.test(label) ? label : `https://${label}`);
+    return url.username || url.password ? null : url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** A paired instruction may only use a recognized destination or an explicit search. */
+function browse(said: string, browser?: string): QuickIntent | null {
+  const text = fold(said);
+  const search = SEARCH.exec(text);
+  const match = search ?? BROWSE.exec(text);
+  if (!match) return null;
+  const label = named(said, match, 1)!;
+  // Do not execute the first half of a longer instruction.
+  if (OTHER_STEP.test(fold(label)) || (!search && SENTENCE.test(fold(label)))) return null;
+  const known = SITES.get(fold(label));
+  let url = !search && (known ? `https://${known}/` : webAddress(label));
+  let shownLabel = label;
+  if (!search && !url) {
+    const bare = stripAsrTail(label);
+    const bareKnown = bare ? SITES.get(fold(bare)) : undefined;
+    if (bare && bareKnown) {
+      url = `https://${bareKnown}/`;
+      shownLabel = bare;
+    }
+  }
+  if (url) return { kind: "browse", url, label: shownLabel, ...(browser && { browser }) };
+  if (!search && (browser || /[.@:/\\]/u.test(label))) return null;
+  const google = new URL("https://www.google.com/search");
+  google.searchParams.set("q", label);
+  return { kind: "browse", url: google.href, label, ...(browser && { browser }) };
+}
+
 const CLICK = /^(?:kliknij|nacisnij|wcisnij|wybierz) (?:na )?(?:(?:przycisk|ikone|link|zakladke|pole) )?(.+)$/du;
 const TYPE_INTO = /^wpisz (.+) w pol[eu] (.+)$/du;
 const TYPE = /^wpisz (.+)$/du;
@@ -244,6 +316,36 @@ export function parseQuick(raw: string): QuickCommand | null {
     const name = named(said, box, 2)!;
     return isName(name) ? run({ kind: "check", name, on: box[1] === "zaznacz" }) : null;
   }
+  // Keep the comma for the paired form and keep punctuation inside URLs and searches.
+  const navigation = raw.trim().replace(/^[„"«]|[”"»]$/gu, "").replace(/[.!?…]+$/u, "")
+    .replace(/^(?:(?:halo|hej|desk|proszę|prosze)[, ]+)+/iu, "").trim();
+  const paired = TWO_STEPS.exec(fold(navigation));
+  if (paired) {
+    const first = named(navigation, paired, 1)!;
+    const browser = OPEN.exec(fold(first));
+    const app = browser && named(first, browser, 1);
+    return app && isName(app) ? run(browse(named(navigation, paired, 2)!, app)) : null;
+  }
+  if (BROWSE.test(fold(navigation)) || SEARCH.test(fold(navigation))) return run(browse(navigation));
+  // Known website ("Otwórz Allegro", "Otwórz Allegro Per") or a known desktop app with a stray ASR tail ("Otwórz przeglądarkę.pl").
+  const openNav = OPEN.exec(fold(navigation));
+  if (openNav) {
+    const target = named(navigation, openNav, 1)!;
+    const foldedTarget = fold(target);
+    const bare = stripAsrTail(target);
+    const foldedBare = bare ? fold(bare) : "";
+    const siteName = SITES.has(foldedTarget) && !APP_SITES.has(foldedTarget)
+      ? target
+      : bare && SITES.has(foldedBare) && !APP_SITES.has(foldedBare) && !webAddress(target)
+        ? bare
+        : null;
+    if (siteName) return run({ kind: "browse", url: `https://${SITES.get(fold(siteName))}/`, label: siteName });
+    if (bare && KNOWN_APPS.has(foldedBare)) return run({ kind: "open", app: bare });
+  }
+  // "Otwórz onet.pl" is also an address, while "Otwórz Spotify" opens the app.
+  const address = /^otworz (\S+\.\S+)$/du.exec(fold(navigation));
+  if (address) return run(browse(`otwórz stronę ${named(navigation, address, 1)}`));
+
   const open = OPEN.exec(text);
   if (open) {
     const app = named(said, open, 1)!;
@@ -273,6 +375,8 @@ export function sayQuick(command: QuickCommand): string {
       return sign(intent.mute);
     case "open":
       return `Otwórz ${intent.app}`;
+    case "browse":
+      return intent.browser ? `Otwórz ${intent.browser} i wejdź na ${intent.label}` : `Otwórz ${intent.label}`;
     case "click":
       return `Kliknij ${intent.name}`;
     case "type":

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Play, RotateCcw, Square, Wrench, Zap } from "lucide-react";
 import type { FrontDataMode, FrontProblem, FrontSize, FrontView } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
+import type { FrontConsentChange } from "@/lib/api";
 import { usePrefs } from "@/state/prefs";
 import {
   DEFAULT_FRONT_FILTERS,
@@ -43,6 +44,7 @@ import {
   FrontAiLimitBanner,
   FrontChangedCleanWithOpenBanner,
   FrontCleanBanner,
+  FrontConsentCard,
   FrontFailedCard,
   FrontIncompleteViewsBanner,
   FrontRepairedBanner,
@@ -71,6 +73,8 @@ export interface FrontActions {
 
 export interface FrontScreensViewProps {
   state: FrontStoreState;
+  /** What changed since the owner allowed the project, when that consent expired. */
+  consentChanged?: FrontConsentChange | null;
   /** Resolves an image URL strictly by shot.name / before.name (sync fast-path for demo/preview). */
   getShotImage?: (shotName: string) => string;
   /** Async shot loader backed by `api.frontShot` (thumb on wall, full in details). */
@@ -123,6 +127,7 @@ function problemStatusBadge(
  */
 export function FrontScreensView({
   state,
+  consentChanged = null,
   getShotImage,
   loadShotImage,
   shotCacheScope,
@@ -220,7 +225,26 @@ export function FrontScreensView({
 
   const hasPreviousResults = state.viewOrder.length > 0 || state.problemOrder.length > 0;
 
-  // 2. Failed run with NO prior results: show the failure card alone
+  // 2. Consent missing or expired after an earlier run: Desk would refuse every start, so ask first
+  const needsConsent =
+    !state.project.allowed && (run?.phase === "failed" || run?.phase === "done" || run?.phase === "stopped");
+  if (needsConsent && !hasPreviousResults) {
+    return (
+      <div className="fr-root">
+        <FrontConsentCard
+          start={state.project.start}
+          change={consentChanged}
+          hasPreviousResults={false}
+          onAllowAndStart={actions.onAllowAndStart ? () => void runAction("allow", actions.onAllowAndStart) : undefined}
+          busy={Boolean(busyActions.allow)}
+          error={actionErrors.allow ?? null}
+          tr={tr}
+        />
+      </div>
+    );
+  }
+
+  // 3. Failed run with NO prior results: show the failure card alone
   if (run?.phase === "failed" && !hasPreviousResults) {
     return (
       <div className="fr-root">
@@ -250,6 +274,8 @@ export function FrontScreensView({
   // Screen-reader status summary in natural words
   const srStatus = !run
     ? ""
+    : needsConsent
+      ? tr("Potwierdź zgodę ponownie")
     : run.phase === "failed"
       ? tr("Front projektu się nie uruchamia")
       : isMapping
@@ -315,7 +341,18 @@ export function FrontScreensView({
       </div>
 
       {/* Failed run when previous results exist: banner at top, wall & problems stay visible below */}
-      {run?.phase === "failed" && hasPreviousResults && (
+      {needsConsent && (
+        <FrontConsentCard
+          start={state.project.start}
+          change={consentChanged}
+          hasPreviousResults={true}
+          onAllowAndStart={actions.onAllowAndStart ? () => void runAction("allow", actions.onAllowAndStart) : undefined}
+          busy={Boolean(busyActions.allow)}
+          error={actionErrors.allow ?? null}
+          tr={tr}
+        />
+      )}
+      {run?.phase === "failed" && hasPreviousResults && !needsConsent && (
         <FrontFailedCard
           run={run}
           hasPreviousResults={true}

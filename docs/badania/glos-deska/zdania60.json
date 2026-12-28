@@ -1,0 +1,482 @@
+[
+  {
+    "id": "k01",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": true,
+    "tekst": "Klikam Zapisz.",
+    "oczekiwane": "Klikam Zapisz."
+  },
+  {
+    "id": "k02",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Gotowe.",
+    "oczekiwane": "Gotowe."
+  },
+  {
+    "id": "k03",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": true,
+    "tekst": "Otwieram ustawienia.",
+    "oczekiwane": "Otwieram ustawienia."
+  },
+  {
+    "id": "k04",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Sprawdzam logi.",
+    "oczekiwane": "Sprawdzam logi."
+  },
+  {
+    "id": "k05",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Klikam Wyślij.",
+    "oczekiwane": "Klikam Wyślij."
+  },
+  {
+    "id": "k06",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Zamykam okno.",
+    "oczekiwane": "Zamykam okno."
+  },
+  {
+    "id": "k07",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Słucham.",
+    "oczekiwane": "Słucham."
+  },
+  {
+    "id": "k08",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Chwileczkę.",
+    "oczekiwane": "Chwileczkę."
+  },
+  {
+    "id": "k09",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Przerwane.",
+    "oczekiwane": "Przerwane."
+  },
+  {
+    "id": "k10",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie", "diakrytyki"],
+    "sample8": false,
+    "tekst": "Włączam podgląd.",
+    "oczekiwane": "Włączam podgląd."
+  },
+  {
+    "id": "k11",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie", "diakrytyki"],
+    "sample8": false,
+    "tekst": "Błąd kompilacji.",
+    "oczekiwane": "Błąd kompilacji."
+  },
+  {
+    "id": "k12",
+    "grupa": "krotkie",
+    "kategorie": ["klikanie"],
+    "sample8": false,
+    "tekst": "Testy przeszły.",
+    "oczekiwane": "Testy przeszły."
+  },
+  {
+    "id": "k13",
+    "grupa": "krotkie",
+    "kategorie": ["pytanie"],
+    "sample8": false,
+    "tekst": "Czy kontynuować?",
+    "oczekiwane": "Czy kontynuować?"
+  },
+  {
+    "id": "k14",
+    "grupa": "krotkie",
+    "kategorie": ["pytanie", "diakrytyki"],
+    "sample8": false,
+    "tekst": "Zapisać zmiany?",
+    "oczekiwane": "Zapisać zmiany?"
+  },
+  {
+    "id": "k15",
+    "grupa": "krotkie",
+    "kategorie": ["tech"],
+    "sample8": false,
+    "tekst": "Scalam branch.",
+    "oczekiwane": "Scalam branch."
+  },
+  {
+    "id": "s01",
+    "grupa": "srednie",
+    "kategorie": ["godziny", "daty"],
+    "sample8": true,
+    "tekst": "Spotkanie w biurze zaczyna się o 14:30 w dniu 28.12.2026.",
+    "oczekiwane": "Spotkanie w biurze zaczyna się o czternastej trzydzieści w dniu dwudziestego ósmego grudnia dwa tysiące dwudziestego szóstego."
+  },
+  {
+    "id": "s02",
+    "grupa": "srednie",
+    "kategorie": ["godziny", "liczby"],
+    "sample8": false,
+    "tekst": "Budzik zadzwoni o 7:05, a pociąg odjeżdża o 8:15 z peronu 4.",
+    "oczekiwane": "Budzik zadzwoni o siódmej zero pięć, a pociąg odjeżdża o ósmej piętnaście z peronu czwartego."
+  },
+  {
+    "id": "s03",
+    "grupa": "srednie",
+    "kategorie": ["daty", "liczby"],
+    "sample8": false,
+    "tekst": "Termin oddania projektu mija 15 stycznia 2027 roku o północy.",
+    "oczekiwane": "Termin oddania projektu mija piętnastego stycznia dwa tysiące dwudziestego siódmego roku o północy."
+  },
+  {
+    "id": "s04",
+    "grupa": "srednie",
+    "kategorie": ["kwoty", "skroty"],
+    "sample8": true,
+    "tekst": "Faktura na 149,99 zł jest gotowa, tzn. możesz ją wysłać już dziś.",
+    "oczekiwane": "Faktura na sto czterdzieści dziewięć złotych dziewięćdziesiąt dziewięć groszy jest gotowa, to znaczy możesz ją wysłać już dziś."
+  },
+  {
+    "id": "s05",
+    "grupa": "srednie",
+    "kategorie": ["kwoty", "liczby"],
+    "sample8": false,
+    "tekst": "Rachunek za serwer wyniósł 2450 PLN, czyli o 12 procent mniej niż w listopadzie.",
+    "oczekiwane": "Rachunek za serwer wyniósł dwa tysiące czterysta pięćdziesiąt złotych, czyli o dwanaście procent mniej niż w listopadzie."
+  },
+  {
+    "id": "s06",
+    "grupa": "srednie",
+    "kategorie": ["kwoty", "liczby"],
+    "sample8": false,
+    "tekst": "Abonament kosztuje 19,50 euro miesięcznie albo 210 euro za cały rok.",
+    "oczekiwane": "Abonament kosztuje dziewiętnaście pięćdziesiąt euro miesięcznie albo dwieście dziesięć euro za cały rok."
+  },
+  {
+    "id": "s07",
+    "grupa": "srednie",
+    "kategorie": ["skroty", "liczby"],
+    "sample8": false,
+    "tekst": "Możesz użyć np. krótszej nazwy pliku, ok. 20 znaków, bez spacji itd.",
+    "oczekiwane": "Możesz użyć na przykład krótszej nazwy pliku, około dwudziestu znaków, bez spacji i tak dalej."
+  },
+  {
+    "id": "s08",
+    "grupa": "srednie",
+    "kategorie": ["skroty", "tech"],
+    "sample8": false,
+    "tekst": "Sprawdź adres URL w pliku JSON, bo klucz API wygasł przed chwilą.",
+    "oczekiwane": "Sprawdź adres URL w pliku JSON, bo klucz API wygasł przed chwilą."
+  },
+  {
+    "id": "s09",
+    "grupa": "srednie",
+    "kategorie": ["tech"],
+    "sample8": true,
+    "tekst": "Claude sprawdził nowy commit, a Codex scalił branch bez konfliktów.",
+    "oczekiwane": "Claude sprawdził nowy commit, a Codex scalił branch bez konfliktów."
+  },
+  {
+    "id": "s10",
+    "grupa": "srednie",
+    "kategorie": ["tech"],
+    "sample8": false,
+    "tekst": "Otwórz nowy branch w worktree i przygotuj pull request na GitHubie.",
+    "oczekiwane": "Otwórz nowy branch w worktree i przygotuj pull request na GitHubie."
+  },
+  {
+    "id": "s11",
+    "grupa": "srednie",
+    "kategorie": ["tech"],
+    "sample8": false,
+    "tekst": "Codex skończył budowanie wersji 2.0.19 i czeka na twoją decyzję.",
+    "oczekiwane": "Codex skończył budowanie wersji dwa zero dziewiętnaście i czeka na twoją decyzję."
+  },
+  {
+    "id": "s12",
+    "grupa": "srednie",
+    "kategorie": ["tech"],
+    "sample8": false,
+    "tekst": "Claude poprawił błąd w TypeScripcie, więc testy jednostkowe już nie padają.",
+    "oczekiwane": "Claude poprawił błąd w TypeScripcie, więc testy jednostkowe już nie padają."
+  },
+  {
+    "id": "s13",
+    "grupa": "srednie",
+    "kategorie": ["tech", "skroty"],
+    "sample8": false,
+    "tekst": "Na procesorze CPU bez karty GPU model zużywa 450 MB pamięci RAM.",
+    "oczekiwane": "Na procesorze CPU bez karty GPU model zużywa czterysta pięćdziesiąt megabajtów pamięci RAM."
+  },
+  {
+    "id": "s14",
+    "grupa": "srednie",
+    "kategorie": ["nazwy", "skroty"],
+    "sample8": false,
+    "tekst": "Przesyłka dotarła na ul. Świętokrzyską 18 w Warszawie o godz. 11:20.",
+    "oczekiwane": "Przesyłka dotarła na ulicę Świętokrzyską osiemnaście w Warszawie o godzinie jedenastej dwadzieścia."
+  },
+  {
+    "id": "s15",
+    "grupa": "srednie",
+    "kategorie": ["diakrytyki", "nazwy"],
+    "sample8": true,
+    "tekst": "Żółta łódź płynęła z Gdańska do Wrocławia przez Łódź i Świętokrzyskie.",
+    "oczekiwane": "Żółta łódź płynęła z Gdańska do Wrocławia przez Łódź i Świętokrzyskie."
+  },
+  {
+    "id": "s16",
+    "grupa": "srednie",
+    "kategorie": ["diakrytyki"],
+    "sample8": false,
+    "tekst": "Zażółć gęślą jaźń, a potem sprawdź dokładność polskich znaków i akcentu.",
+    "oczekiwane": "Zażółć gęślą jaźń, a potem sprawdź dokładność polskich znaków i akcentu."
+  },
+  {
+    "id": "s17",
+    "grupa": "srednie",
+    "kategorie": ["diakrytyki", "nazwy"],
+    "sample8": false,
+    "tekst": "Małgorzata i Błażej wrócili z Krakowa późnym wieczorem w piątek.",
+    "oczekiwane": "Małgorzata i Błażej wrócili z Krakowa późnym wieczorem w piątek."
+  },
+  {
+    "id": "s18",
+    "grupa": "srednie",
+    "kategorie": ["diakrytyki"],
+    "sample8": false,
+    "tekst": "Włączę cichszy dźwięk powiadomień, żeby nie przerywać ci ważnej rozmowy.",
+    "oczekiwane": "Włączę cichszy dźwięk powiadomień, żeby nie przerywać ci ważnej rozmowy."
+  },
+  {
+    "id": "s19",
+    "grupa": "srednie",
+    "kategorie": ["nazwy"],
+    "sample8": false,
+    "tekst": "Kamil wysłał wiadomość do Zosi z prośbą o sprawdzenie nowej wersji Deska.",
+    "oczekiwane": "Kamil wysłał wiadomość do Zosi z prośbą o sprawdzenie nowej wersji Deska."
+  },
+  {
+    "id": "s20",
+    "grupa": "srednie",
+    "kategorie": ["liczby"],
+    "sample8": false,
+    "tekst": "Zapisano 37 zmian w 9 plikach, a usunięto 128 zbędnych linii kodu.",
+    "oczekiwane": "Zapisano trzydzieści siedem zmian w dziewięciu plikach, a usunięto sto dwadzieścia osiem zbędnych linii kodu."
+  },
+  {
+    "id": "s21",
+    "grupa": "srednie",
+    "kategorie": ["liczby"],
+    "sample8": false,
+    "tekst": "Temperatura na zewnątrz spadła do minus 6 stopni, a wiatr wieje z zachodu.",
+    "oczekiwane": "Temperatura na zewnątrz spadła do minus sześciu stopni, a wiatr wieje z zachodu."
+  },
+  {
+    "id": "s22",
+    "grupa": "srednie",
+    "kategorie": ["pytanie"],
+    "sample8": true,
+    "tekst": "Czy mam uruchomić testy przed wdrożeniem poprawki na serwer?",
+    "oczekiwane": "Czy mam uruchomić testy przed wdrożeniem poprawki na serwer?"
+  },
+  {
+    "id": "s23",
+    "grupa": "srednie",
+    "kategorie": ["pytanie", "tech"],
+    "sample8": false,
+    "tekst": "Który commit mam cofnąć, ten z wczoraj czy ostatni z tego brancha?",
+    "oczekiwane": "Który commit mam cofnąć, ten z wczoraj czy ostatni z tego brancha?"
+  },
+  {
+    "id": "s24",
+    "grupa": "srednie",
+    "kategorie": ["pytanie"],
+    "sample8": false,
+    "tekst": "Czy słyszysz mnie wyraźnie, czy mam mówić trochę wolniej?",
+    "oczekiwane": "Czy słyszysz mnie wyraźnie, czy mam mówić trochę wolniej?"
+  },
+  {
+    "id": "s25",
+    "grupa": "srednie",
+    "kategorie": ["pytanie", "nazwy"],
+    "sample8": false,
+    "tekst": "Czy połączyć cię teraz z agentem w projekcie Desk, czy później?",
+    "oczekiwane": "Czy połączyć cię teraz z agentem w projekcie Desk, czy później?"
+  },
+  {
+    "id": "s26",
+    "grupa": "srednie",
+    "kategorie": ["skroty"],
+    "sample8": false,
+    "tekst": "Licencja MIT pozwala na darmowe użycie w firmie bez dodatkowych opłat.",
+    "oczekiwane": "Licencja MIT pozwala na darmowe użycie w firmie bez dodatkowych opłat."
+  },
+  {
+    "id": "s27",
+    "grupa": "srednie",
+    "kategorie": ["liczby", "tech"],
+    "sample8": false,
+    "tekst": "Dźwięk przez telefon idzie w próbkowaniu 16 kHz w krótkich ramkach po 20 ms.",
+    "oczekiwane": "Dźwięk przez telefon idzie w próbkowaniu szesnastu kiloherców w krótkich ramkach po dwadzieścia milisekund."
+  },
+  {
+    "id": "s28",
+    "grupa": "srednie",
+    "kategorie": ["diakrytyki"],
+    "sample8": false,
+    "tekst": "Źrebak przeskoczył przez gęsty żywopłot i pobiegł w stronę łąki.",
+    "oczekiwane": "Źrebak przeskoczył przez gęsty żywopłot i pobiegł w stronę łąki."
+  },
+  {
+    "id": "s29",
+    "grupa": "srednie",
+    "kategorie": ["klikanie", "tech"],
+    "sample8": false,
+    "tekst": "Klikam przycisk Połącz w prawym górnym rogu okna przeglądarki.",
+    "oczekiwane": "Klikam przycisk Połącz w prawym górnym rogu okna przeglądarki."
+  },
+  {
+    "id": "s30",
+    "grupa": "srednie",
+    "kategorie": ["daty", "godziny"],
+    "sample8": false,
+    "tekst": "Kopia zapasowa wykonała się automatycznie 3 maja o 22:45 bez błędów.",
+    "oczekiwane": "Kopia zapasowa wykonała się automatycznie trzeciego maja o dwudziestej drugiej czterdzieści pięć bez błędów."
+  },
+  {
+    "id": "d01",
+    "grupa": "dlugie",
+    "kategorie": ["diakrytyki"],
+    "sample8": true,
+    "tekst": "Znalazłem przyczynę błędu w konfiguracji sieci. Jeśli chcesz, przygotuję krótką poprawkę, sprawdzę ją na dwóch testach i dam znać, gdy wszystko będzie gotowe.",
+    "oczekiwane": "Znalazłem przyczynę błędu w konfiguracji sieci. Jeśli chcesz, przygotuję krótką poprawkę, sprawdzę ją na dwóch testach i dam znać, gdy wszystko będzie gotowe."
+  },
+  {
+    "id": "d02",
+    "grupa": "dlugie",
+    "kategorie": ["tech", "liczby"],
+    "sample8": false,
+    "tekst": "Agent zakończył analizę repozytorium i wykrył 3 ostrzeżenia w module logowania. Claude przygotował już commit na osobnym branchu, więc możesz przejrzeć różnice przed scaleniem.",
+    "oczekiwane": "Agent zakończył analizę repozytorium i wykrył trzy ostrzeżenia w module logowania. Claude przygotował już commit na osobnym branchu, więc możesz przejrzeć różnice przed scaleniem."
+  },
+  {
+    "id": "d03",
+    "grupa": "dlugie",
+    "kategorie": ["godziny", "daty", "kwoty"],
+    "sample8": false,
+    "tekst": "Przypominam o rozmowie z zespołem jutro o 10:15. Do 31.12.2026 trzeba jeszcze rozliczyć fakturę na 3890,50 zł i potwierdzić przelew w banku.",
+    "oczekiwane": "Przypominam o rozmowie z zespołem jutro o dziesiątej piętnaście. Do trzydziestego pierwszego grudnia dwa tysiące dwudziestego szóstego trzeba jeszcze rozliczyć fakturę na trzy tysiące osiemset dziewięćdziesiąt złotych pięćdziesiąt groszy i potwierdzić przelew w banku."
+  },
+  {
+    "id": "d04",
+    "grupa": "dlugie",
+    "kategorie": ["tech", "pytanie"],
+    "sample8": false,
+    "tekst": "Codex zgłosił wyczerpanie dziennego limitu rozmów na żywo, dlatego Desk przełączył się automatycznie na głos lokalny. Czy mam kontynuować czytanie raportu w tym trybie?",
+    "oczekiwane": "Codex zgłosił wyczerpanie dziennego limitu rozmów na żywo, dlatego Desk przełączył się automatycznie na głos lokalny. Czy mam kontynuować czytanie raportu w tym trybie?"
+  },
+  {
+    "id": "d05",
+    "grupa": "dlugie",
+    "kategorie": ["skroty", "liczby"],
+    "sample8": false,
+    "tekst": "Na komputerze z Windows i Linuksem silnik działa wyłącznie na procesorze, bez karty graficznej, tzn. potrzebuje ok. 400 MB dysku i startuje w mniej niż 1 sekundę.",
+    "oczekiwane": "Na komputerze z Windows i Linuksem silnik działa wyłącznie na procesorze, bez karty graficznej, to znaczy potrzebuje około czterystu megabajtów dysku i startuje w mniej niż jedną sekundę."
+  },
+  {
+    "id": "d06",
+    "grupa": "dlugie",
+    "kategorie": ["diakrytyki", "nazwy"],
+    "sample8": false,
+    "tekst": "Po południu przejedziemy przez Żoliborz, Pragę i Mokotów, żeby odebrać dokumenty z ul. Pięknej, a wieczorem wrócimy pociągiem do Poznania.",
+    "oczekiwane": "Po południu przejedziemy przez Żoliborz, Pragę i Mokotów, żeby odebrać dokumenty z ulicy Pięknej, a wieczorem wrócimy pociągiem do Poznania."
+  },
+  {
+    "id": "d07",
+    "grupa": "dlugie",
+    "kategorie": ["tech", "skroty"],
+    "sample8": false,
+    "tekst": "Gdy klikasz ekran na żywo, agent powinien mówić krótko i bez opóźnień, np. przy ważnych przyciskach, a przy oczywistych krokach lepiej zachować ciszę.",
+    "oczekiwane": "Gdy klikasz ekran na żywo, agent powinien mówić krótko i bez opóźnień, na przykład przy ważnych przyciskach, a przy oczywistych krokach lepiej zachować ciszę."
+  },
+  {
+    "id": "d08",
+    "grupa": "dlugie",
+    "kategorie": ["liczby", "kwoty"],
+    "sample8": false,
+    "tekst": "W trzecim kwartale koszty chmury spadły z 1240 dolarów do 780 dolarów miesięcznie, głównie dzięki przeniesieniu rozpoznawania mowy na komputer użytkownika.",
+    "oczekiwane": "W trzecim kwartale koszty chmury spadły z tysiąca dwustu czterdziestu dolarów do siedmiuset osiemdziesięciu dolarów miesięcznie, głównie dzięki przeniesieniu rozpoznawania mowy na komputer użytkownika."
+  },
+  {
+    "id": "d09",
+    "grupa": "dlugie",
+    "kategorie": ["pytanie", "diakrytyki"],
+    "sample8": false,
+    "tekst": "Nie jestem pewien, czy usunąć stare pliki tymczasowe z poprzedniego tygodnia, ponieważ zajmują prawie 4 gigabajty. Chcesz, żebym je najpierw zarchiwizował?",
+    "oczekiwane": "Nie jestem pewien, czy usunąć stare pliki tymczasowe z poprzedniego tygodnia, ponieważ zajmują prawie cztery gigabajty. Chcesz, żebym je najpierw zarchiwizował?"
+  },
+  {
+    "id": "d10",
+    "grupa": "dlugie",
+    "kategorie": ["tech"],
+    "sample8": false,
+    "tekst": "Wszystkie cztery zadania w tle zakończyły się pomyślnie. Zaktualizowałem dokumentację, sprawdziłem typy w TypeScripcie i zostawiłem gotowy commit bez wypychania na serwer.",
+    "oczekiwane": "Wszystkie cztery zadania w tle zakończyły się pomyślnie. Zaktualizowałem dokumentację, sprawdziłem typy w TypeScripcie i zostawiłem gotowy commit bez wypychania na serwer."
+  },
+  {
+    "id": "d11",
+    "grupa": "dlugie",
+    "kategorie": ["godziny", "skroty", "nazwy"],
+    "sample8": false,
+    "tekst": "Dzwoni agent z projektu Płatności. O godz. 16:40 serwer testowy w Gdańsku przestał odpowiadać na zapytania HTTP, więc wstrzymałem automatyczne wdrożenie.",
+    "oczekiwane": "Dzwoni agent z projektu Płatności. O godzinie szesnastej czterdzieści serwer testowy w Gdańsku przestał odpowiadać na zapytania HTTP, więc wstrzymałem automatyczne wdrożenie."
+  },
+  {
+    "id": "d12",
+    "grupa": "dlugie",
+    "kategorie": ["diakrytyki"],
+    "sample8": false,
+    "tekst": "Ciężka burza przeszła w nocy nad Śląskiem i Małopolską, ale rano niebo się przejaśniło, więc podróż służbowa odbyła się bez większych opóźnień.",
+    "oczekiwane": "Ciężka burza przeszła w nocy nad Śląskiem i Małopolską, ale rano niebo się przejaśniło, więc podróż służbowa odbyła się bez większych opóźnień."
+  },
+  {
+    "id": "d13",
+    "grupa": "dlugie",
+    "kategorie": ["liczby", "skroty"],
+    "sample8": false,
+    "tekst": "Plik wynikowy WAV ma długość 2 minuty i 15 sekund, waży dokładnie 5,4 MB i jest zapisany w formacie mono 24 kHz bez kompresji.",
+    "oczekiwane": "Plik wynikowy WAV ma długość dwie minuty i piętnaście sekund, waży dokładnie pięć przecinek cztery megabajta i jest zapisany w formacie mono dwadzieścia cztery kiloherce bez kompresji."
+  },
+  {
+    "id": "d14",
+    "grupa": "dlugie",
+    "kategorie": ["tech", "pytanie"],
+    "sample8": false,
+    "tekst": "Na gałęzi głównej pojawiły się dwa nowe commity od innego członka zespołu. Czy mam najpierw zrobić rebase twojego brancha, czy poczekać do końca przeglądu kodu?",
+    "oczekiwane": "Na gałęzi głównej pojawiły się dwa nowe commity od innego członka zespołu. Czy mam najpierw zrobić rebase twojego brancha, czy poczekać do końca przeglądu kodu?"
+  },
+  {
+    "id": "d15",
+    "grupa": "dlugie",
+    "kategorie": ["daty", "nazwy", "diakrytyki"],
+    "sample8": false,
+    "tekst": "Od 1 lutego zmieniamy domyślny głos asystenta na lekki model działający lokalnie na Macu, Windowsie i Linuksie, żeby rozmowy zawsze brzmiały jednakowo wyraźnie.",
+    "oczekiwane": "Od pierwszego lutego zmieniamy domyślny głos asystenta na lekki model działający lokalnie na Macu, Windowsie i Linuksie, żeby rozmowy zawsze brzmiały jednakowo wyraźnie."
+  }
+]

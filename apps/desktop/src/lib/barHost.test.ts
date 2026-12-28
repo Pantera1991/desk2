@@ -16,7 +16,7 @@ const shot: ScreenCapture = {
   targetApp: "Poczta", targetWindow: "Plan",
 };
 const click = (why: string, more = {}) => ({ say: "", actions: [{ type: "click", x: 1, y: 1, why }], ...more });
-const answer = (say: string) => ({ say, actions: [], done: true });
+const answer = (say: string) => ({ say, actions: [], done: true, ...(say ? { answer: true } : {}) });
 
 const found = (over: Partial<QuickPlan> = {}): QuickPlan => ({
   id: 1, label: "Wyślij", asks: null, risk: null, x: 400, y: 300, app: "Poczta", window: "Plan", ...over,
@@ -336,6 +336,8 @@ describe("the bar and what stands behind it", () => {
     answered.mac.startMic = broken;
     answered.replies.push(answer("Lista zadań na dziś."));
     await answered.hear("co tu widać?");
+    // Simulate the mic stopping externally so finished() has to reopen it by itself.
+    answered.mic.handleState({ listening: false, held: false, owner: "live", captureId: answered.capture() });
     await answered.said();
     expect(answered.bar()).toMatchObject({ mode: "answer", listening: false });
     const asked = await opened(true);
@@ -395,18 +397,19 @@ describe("the bar and what stands behind it", () => {
     expect(t.started()).toBe(1);
   });
 
-  it("answers a spoken question out loud, and listens again when it has finished speaking", async () => {
+  it("answers a spoken question out loud, and keeps listening hands-free while speaking", async () => {
     const t = await opened(true);
     t.replies.push(answer("Lista zadań na dziś."), answer("Stopka."), answer("Nic."));
     await t.hear("co tu widać?");
-    expect(t.bar()).toMatchObject({ mode: "answer", listening: false });
+    // Hands-free keeps the mic open even while Desk speaks so the person can interrupt or queue the next command.
+    expect(t.bar()).toMatchObject({ mode: "answer", listening: true });
     await t.order({ type: "options", draw: false });
     expect(t.spoken).toEqual(["Lista zadań na dziś."]);
     await t.said();
     expect(t.bar()).toMatchObject({ mode: "answer", listening: true });
     await t.hear("a niżej?");
     expect(t.spoken).toHaveLength(2);
-    // Whoever writes does not want to be spoken to.
+    // Whoever writes does not want to be spoken to, and typing closes the mic.
     await t.order(say("a z boku?"));
     expect(t.bar()).toMatchObject({ text: "Nic.", listening: false });
     expect(t.spoken).toHaveLength(2);
@@ -421,13 +424,14 @@ describe("the bar and what stands behind it", () => {
     await t.pass();
     expect(t.spoken).toEqual(["Lista zadań na dziś.", "Stopka."]);
     expect(t.cut()).toBe(1);
-    expect(t.bar()).toMatchObject({ text: "Stopka.", listening: false });
+    expect(t.bar()).toMatchObject({ text: "Stopka.", listening: true });
     await t.said();
     expect(t.bar()).toMatchObject({ text: "Stopka.", listening: true });
   });
 
   it("does not go away while it is still speaking, only a moment after that", async () => {
     const t = await opened();
+    await t.order({ type: "speech", mode: "always" });
     // The end counts once the agent has seen the screen after the click.
     t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }), answer(""));
     await t.order({ type: "options", ask: false });
@@ -439,6 +443,54 @@ describe("the bar and what stands behind it", () => {
     await t.said();
     await t.pass(4000);
     expect(t.closed()).toBe(1);
+  });
+
+  it("defaults to speaking only when needed (consent, explicit answer, trouble), stays quiet on status/legacy replies, and honors always/muted speaker modes", async () => {
+    // 1. Default ("needed"): ordinary click/open status and legacy replies without explicit answer field stay silent.
+    const quiet = await opened(true);
+    expect(quiet.bar().options.speech).toBe("needed");
+    await quiet.hear("otwórz Safari");
+    expect(quiet.done).toEqual(["open Safari"]);
+    expect(quiet.spoken).toEqual([]);
+    // Legacy reply without explicit `answer: true` does not guess from wording -> silent in "needed" mode.
+    quiet.replies.push({ say: "Czy to jest pytanie? Gotowe.", actions: [], done: true });
+    await quiet.hear("sprawdź");
+    expect(quiet.spoken).toEqual([]);
+    // Explicit `answer: true` IS spoken aloud.
+    quiet.replies.push({ say: "Jest 16:30.", actions: [], done: true, answer: true });
+    await quiet.hear("która godzina?");
+    expect(quiet.spoken).toEqual(["Jest 16:30."]);
+    await quiet.said();
+    // Consent question IS spoken aloud.
+    quiet.replies.push(click("Wyślij", { done: true }));
+    await quiet.hear("wyślij to");
+    expect(quiet.bar().mode).toBe("consent");
+    expect(quiet.spoken.at(-1)).toBe("Kliknąć „Wyślij”?");
+    // Trouble (session error) IS spoken aloud.
+    quiet.session.stop("error");
+    await quiet.pass();
+    expect(quiet.spoken.at(-1)).toContain("błąd");
+
+    // 2. "muted": nothing is spoken aloud (not even consent, answer, or trouble), while the consent card is still visible.
+    const muted = await opened(true);
+    await muted.order({ type: "speech", mode: "muted" });
+    expect(muted.bar().options.speech).toBe("muted");
+    muted.replies.push(click("Kup teraz", { done: true }));
+    await muted.hear("kup to");
+    expect(muted.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Kup teraz”?" });
+    expect(muted.spoken).toEqual([]);
+    muted.session.stop("error");
+    await muted.pass();
+    expect(muted.spoken).toEqual([]);
+
+    // 3. "always": even ordinary status replies are spoken aloud; switching to muted hushes immediately.
+    const always = await opened(true);
+    await always.order({ type: "speech", mode: "always" });
+    always.replies.push({ say: "Gotowe.", actions: [], done: true });
+    await always.hear("zrób");
+    expect(always.spoken).toEqual(["Gotowe."]);
+    await always.order({ type: "speech", mode: "muted" });
+    expect(always.cut()).toBe(1);
   });
 
   it("whoever writes, speaks, stops it or leaves is not spoken to any more", async () => {
@@ -532,11 +584,14 @@ describe("the bar and what stands behind it", () => {
       expect(t.done, no).toEqual([]);
       expect(t.bar(), no).toMatchObject({ mode: "done", ok: false });
     }
-    // Somebody else talking in the room answers nothing.
+    // A sentence that is neither yes nor a refusal neither clicks nor tells the model "użytkownik odrzucił":
+    // the question goes away and the sentence enters the queue as a new utterance.
     for (const other of ["taksówka już czeka", "no wiesz, jutro"]) {
       const t = await asked(other);
       expect(t.done, other).toEqual([]);
-      expect(t.bar().mode, other).toBe("consent");
+      expect(t.bar().mode, other).not.toBe("consent");
+      expect(t.told.join("\n"), other).not.toContain("użytkownik odrzucił");
+      expect(t.told.at(-1), other).toContain(other);
     }
     expect((await asked("stop")).bar()).toMatchObject({ mode: "done", text: "Zatrzymane" });
     // Whoever writes the task can still say the answer, unless they want the microphone on demand.
@@ -601,6 +656,103 @@ describe("the bar and what stands behind it", () => {
     await t.hear("tak", first);
     expect(t.done).toEqual(["click Dalej"]);
     expect(t.bar().mode).toBe("consent");
+  });
+
+  it("rejects a yes begun before consent (via partial or duration) or with unknown duration, and accepts a yes begun after consent", async () => {
+    // 0. Partial "tak" started while clicking, BEFORE the next consent card appears (same open stream).
+    const t0 = await opened(true);
+    let releaseClick: (() => void) | null = null;
+    t0.mac.run = async () => {
+      await new Promise<void>((r) => (releaseClick = r));
+    };
+    t0.replies.push(click("Dalej"), click("Kup teraz", { done: true }));
+    await t0.hear("zamów to");
+    await t0.order({ type: "answer", allow: true, always: false, frame: t0.bar().frame });
+    expect(t0.bar()).toMatchObject({ mode: "working", listening: true });
+    // Person begins saying "tak" while "Dalej" is still clicking.
+    await t0.partial("tak");
+    await t0.pass(100);
+    releaseClick!();
+    await t0.pass(50);
+    expect(t0.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Kup teraz”?" });
+    // Even with a tiny durationMs, firstHeard was before consent.at -> must NOT approve.
+    t0.mic.handleFinal({ text: "tak", durationMs: 20, language: null, owner: "live", captureId: t0.capture() });
+    await t0.pass();
+    expect(t0.done).toEqual(["click Dalej"]);
+    expect(t0.bar().mode).toBe("consent");
+    t0.host.dispose();
+
+    const t = await opened(true);
+    t.replies.push(click("Kup teraz", { done: true }), answer("Gotowe"));
+    await t.hear("kup to");
+    expect(t.bar()).toMatchObject({ mode: "consent", listening: true });
+    // 1. Duration longer than time since consent (started before the question appeared).
+    await t.pass(100);
+    t.mic.handleFinal({ text: "tak", durationMs: 500, language: null, owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.done).toEqual([]);
+    expect(t.bar().mode).toBe("consent");
+    // 2. Unknown start of speech (no partial, durationMs = 0).
+    t.mic.handleFinal({ text: "tak", durationMs: 0, language: null, owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.done).toEqual([]);
+    expect(t.bar().mode).toBe("consent");
+    // 3. Speech begun clearly AFTER the question appeared counts.
+    await t.pass(500);
+    await t.partial("tak");
+    await t.pass(200);
+    t.mic.handleFinal({ text: "tak", durationMs: 200, language: null, owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.done).toEqual(["click Kup teraz"]);
+  });
+
+  it("a correction begun before the question approves nothing and still reaches the agent", async () => {
+    const t = await opened(true);
+    t.replies.push(click("Kup teraz"), answer("Dobrze"));
+    await t.hear("kup to");
+    expect(t.bar().mode).toBe("consent");
+    await t.pass(100);
+    t.mic.handleFinal({ text: "nie, w Brave", durationMs: 900, language: null, owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.done).toEqual([]);
+    expect(t.told.at(-1)).toContain("nie, w Brave");
+  });
+
+  it("hushes Desk speech as soon as the person starts speaking in hands-free mode, and keeps on-demand mic closed while speaking", async () => {
+    const handsFree = await opened(true);
+    handsFree.replies.push(answer("Bardzo długa odpowiedź do przeczytania na głos."));
+    await handsFree.hear("co tu widać?");
+    expect(handsFree.spoken).toHaveLength(1);
+    expect(handsFree.cut()).toBe(0);
+    await handsFree.partial("otwórz");
+    expect(handsFree.cut()).toBe(1);
+
+    const onDemand = await opened(false);
+    onDemand.replies.push(answer("Krótka odpowiedź."));
+    await onDemand.order({ type: "listen", on: true });
+    await onDemand.hear("co tu widać?");
+    expect(onDemand.bar()).toMatchObject({ mode: "answer", listening: false });
+  });
+
+  it("keeps hands-free mic open during work, shows the queued line, lets the person remove it, and runs a new command during consent without refusal", async () => {
+    const t = await opened(true);
+    // Model is thinking (no reply pushed yet): mic stays open and collects two commands.
+    await t.hear("sprawdź pocztę");
+    expect(t.bar()).toMatchObject({ mode: "working", listening: true });
+    await t.hear("otwórz Safari");
+    await t.hear("otwórz Notatki");
+    expect(t.bar().queued).toBe("Czeka: „otwórz Safari” i jeszcze 1");
+    await t.order({ type: "forget" });
+    expect(t.bar().queued).toBe("");
+
+    // New command said during a consent card dismisses the card without refusal and runs locally.
+    const c = await opened(true);
+    c.replies.push(click("Wyślij", { done: true }));
+    await c.hear("wyślij to");
+    expect(c.bar().mode).toBe("consent");
+    await c.hear("otwórz Safari");
+    expect(c.done).toEqual(["open Safari"]);
+    expect(c.told.join("\n")).not.toContain("użytkownik odrzucił");
   });
 
   it("Stop ends the work at once, says so and the bar goes away", async () => {
@@ -842,7 +994,8 @@ describe("the bar and what stands behind it", () => {
     const t = await opened();
     await t.order({ type: "options", ask: false });
     expect(t.bar().options.ask).toBe(false);
-    t.replies.push(click("Wyślij", { done: true }));
+    // The end counts once the agent has seen the screen after the click: a task said before that waits for it.
+    t.replies.push(click("Wyślij", { done: true }), answer(""));
     await t.order({ type: "leave" });
     await t.order(open);
     await t.order(say("wyślij to"));

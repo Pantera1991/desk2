@@ -38,6 +38,8 @@ import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Component as OptionsLogic } from "./dc/options.logic";
 import { BrowserComputerSection } from "./BrowserComputerSection";
+import { ReverbNonCommercialBanner, ReverbNonCommercialNotice } from "@/components/ReverbNonCommercialBanner";
+import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { OPTION_GROUPS as GROUPS, linkedTab, type OptionTab as Tab } from "@/lib/optionTabs";
@@ -47,6 +49,8 @@ import {
   CLICK_MODEL_OPTIONS,
   MIC_MODE_OPTIONS,
   TTS_MODE_OPTIONS,
+  ZONOS3_VOICE_OPTIONS,
+  normalizeZonos3Voice,
   useVoiceDefaults,
   VOICE_AGENT_OPTIONS,
   LIVE_MODEL_OPTIONS,
@@ -58,6 +62,7 @@ import {
   type DefaultVoiceAgent,
   type MicTriggerMode,
   type TtsOutputMode,
+  type Zonos3VoiceId,
 } from "@/lib/voiceDefaults";
 import { DesignSkillsSection } from "./DesignSkillsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
@@ -157,7 +162,7 @@ export function SettingsView() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <nav aria-label={t("opt.categories")} className="stagger">
+        <nav aria-label={t("opt.categories")}>
           {filteredGroups.map((g) => (
             <div key={g.name}>
               <div className="overline">{t(g.name)}</div>
@@ -273,11 +278,31 @@ function VoiceAndDictationSettings() {
     setClickApproval,
     ttsMode,
     setTtsMode,
+    zonos3Voice,
+    setZonos3Voice,
   } = useVoiceDefaults();
+  const activeZonos3Voice = normalizeZonos3Voice(layout?.ttsVoice || zonos3Voice);
+  const zonos3Model = voiceModels?.models.find((m) => m.id === "zonos3");
+  const pickTtsMode = (next: TtsOutputMode) => {
+    setTtsMode(next);
+    void updateLayout({ ttsEngine: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const pickZonos3Voice = (next: Zonos3VoiceId) => {
+    setZonos3Voice(next);
+    void updateLayout({ ttsVoice: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
   const liveModel = useLiveModel();
-  const marked = <T extends string>(o: { id: T; label: string; recommended?: true }) => ({
+  const marked = <T extends string>(o: { id: T; label: string; recommended?: true; nonCommercial?: true }) => ({
     id: o.id,
-    label: o.recommended ? `${o.label} (${tr("zalecane")})` : o.label,
+    label: o.recommended
+      ? `${o.label} (${tr("zalecane")})`
+      : o.nonCommercial
+        ? `${o.label} (${tr("tylko niekomercyjnie")})`
+        : o.label,
   });
 
   return (
@@ -298,7 +323,7 @@ function VoiceAndDictationSettings() {
               <button
                 key={p.id}
                 type="button"
-                className="surface lift"
+                className="surface"
                 aria-pressed={active}
                 onClick={() => applyPreset(p.id)}
                 style={{
@@ -403,18 +428,59 @@ function VoiceAndDictationSettings() {
           />
         </div>
 
-        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-          <div>
-            <span>{tr("4. Głos wyjściowy (TTS)")}</span>
-            <span className="opt-hint">{TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint}</span>
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("4. Głos wyjściowy (TTS)")}</span>
+              <span className="opt-hint">{tr(TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint ?? "")}</span>
+            </div>
+            <Seg
+              label={tr("Silnik głosu wyjściowego")}
+              value={ttsMode}
+              onChange={(v) => pickTtsMode(v as TtsOutputMode)}
+              options={TTS_MODE_OPTIONS.map(marked)}
+            />
           </div>
-          <Seg
-            label={tr("Silnik głosu wyjściowego")}
-            value={ttsMode}
-            onChange={(v) => setTtsMode(v as TtsOutputMode)}
-            options={TTS_MODE_OPTIONS.map(marked)}
+          {ttsMode === "reverb" && <ReverbNonCommercialNotice />}
+          <ReverbNonCommercialBanner
+            ttsMode={ttsMode}
+            activeEngine={voiceModels?.tts?.engine}
+            onSwitchToZonos3={() => {
+              pickTtsMode("zonos3");
+              pickZonos3Voice("piotr");
+              if (zonos3Model?.state !== "ready") {
+                void api.voiceModelDownload("zonos3")
+                  .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+                  .catch((e) => toast(String(e)));
+              }
+            }}
           />
         </div>
+
+        {(ttsMode === "auto" || ttsMode === "zonos3") && (
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+              <div>
+                <span>{tr("4a. Głos ZONOS3-Mini")}</span>
+                <span className="opt-hint">
+                  {tr(ZONOS3_VOICE_OPTIONS.find((o) => o.id === activeZonos3Voice)?.hint ?? "")}
+                </span>
+              </div>
+              <Seg
+                label={tr("Wybór głosu ZONOS3-Mini")}
+                value={activeZonos3Voice}
+                onChange={(v) => pickZonos3Voice(v as Zonos3VoiceId)}
+                options={ZONOS3_VOICE_OPTIONS.map(marked)}
+              />
+            </div>
+            {zonos3Model?.state !== "ready" && (
+              <Zonos3DownloadPanel
+                initial={zonos3Model}
+                onReady={() => void qc.invalidateQueries({ queryKey: ["voice-models"] })}
+              />
+            )}
+          </div>
+        )}
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
@@ -579,7 +645,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
   return (
     <section className="opt-panel" aria-label={t("opt.t.general")}>
-      <div className="page view-fade">
+      <div className="page">
         <h1 className="hero-title">{t("opt.t.general")}</h1>
         <div className="between">
           <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
@@ -596,11 +662,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <h2 className="section">{t("opt.windowTheme")}</h2>
-          <div className="opt-themes stagger" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+          <div className="opt-themes" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
             {WINDOW_THEMES.map((skin) => {
               const selected = windowTheme === skin.id;
               return (
-                <button key={skin.id} type="button" className="opt-choice lift" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
+                <button key={skin.id} type="button" className="opt-choice" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
                   <WindowThemePreview theme={skin} selected={selected} />
                 </button>
               );
@@ -610,11 +676,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <div className="between"><h2 className="section">{t("opt.terminalTheme")}</h2><span className="mono muted" aria-live="polite">{terminal.name}</span></div>
-          <div className="opt-terms stagger" role="group" aria-label={t("opt.terminalTheme")}>
+          <div className="opt-terms" role="group" aria-label={t("opt.terminalTheme")}>
             {TERMINAL_THEMES.map((sw) => {
               const selected = terminal.id === sw.id;
               return (
-                <button key={sw.id} type="button" className="opt-choice lift" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
+                <button key={sw.id} type="button" className="opt-choice" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
                   <span className="mono opt-prompt" style={{ background: sw.bg, color: sw.fg }} aria-hidden="true">
                     <span style={{ opacity: 0.7 }}>$</span> ls <i />
                     {selected && <IconCheck width={14} height={14} />}

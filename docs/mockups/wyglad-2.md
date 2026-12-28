@@ -11,6 +11,7 @@ Gałąź próbna `wf/pomysly/wyglad-opus`, stan wyjściowy 2.0.19 (77c90455). Ni
 | `wyglad-2/build-page.mjs`, `vite.config.mjs` | buduje całe okno Deska jako jeden skrypt, na danych z `pnpm screens` |
 | `wyglad-2/pack.mjs` | składa obie wersje w jeden plik HTML (ok. 3 MB, poza repozytorium) |
 | `wyglad-2/buttons.mjs` | zbiera przyciski z obu wersji; błąd, gdy któregoś dzisiejszego brakuje |
+| `wyglad-2/all-buttons.mjs` | to samo na wszystkich ekranach z `pnpm screens`, dla dwóch wersji Deska |
 | `wyglad-2/look.mjs` | otwiera makietę pod zakazami artefaktu i robi zdjęcia (Chrome albo WebKit) |
 | `wyglad-2/origin.js` | lista elementów: z którego zestawu, gdzie i dlaczego nasze; z niej są znaczniki i tabela |
 | `wyglad-2/marks.mjs` | sprawdza, że każdy element z listy widać na którymś ekranie |
