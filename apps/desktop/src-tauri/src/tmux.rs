@@ -218,6 +218,12 @@ impl Recent {
     }
 }
 
+/// tmux's words for "nothing runs here": an empty list, which is an answer and not a failure.
+fn no_server(error: &str) -> bool {
+    error.starts_with("no server running on ")
+        || (error.starts_with("error connecting to ") && error.ends_with("(No such file or directory)"))
+}
+
 /// Only reads, or types into a pane: the list of sessions stays as it was.
 fn keeps_sessions(args: &[&str]) -> bool {
     matches!(args.first(), Some(&("list-sessions" | "list-panes" | "display-message" | "capture-pane" | "has-session"
@@ -337,7 +343,7 @@ impl Tmux {
 
     /// A question about all sessions that many parts of Desk ask at the same time. Never for a check before typing.
     fn ask_shared(&self, args: &[&str]) -> Result<String, String> {
-        self.recent.get(&args.join(" "), || self.run(args))
+        self.recent.get(&args.join(" "), || self.run(args).or_else(|e| if no_server(&e) { Ok(String::new()) } else { Err(e) }))
     }
 
     pub fn list_sessions(&self) -> Vec<SessionInfo> {
@@ -1280,6 +1286,29 @@ mod tests {
         // Another question has an answer of its own, and a failure is not kept.
         assert!(recent.get("panes", || Err("no server".into())).is_err());
         assert_eq!(recent.get("panes", || Ok("now".into())).unwrap(), "now");
+    }
+
+    #[test]
+    fn only_a_missing_server_counts_as_no_sessions() {
+        assert!(super::no_server("no server running on /tmp/tmux-501/desk"));
+        assert!(super::no_server("error connecting to /private/tmp/tmux-501/desk (No such file or directory)"));
+        for real in ["error connecting to /tmp/tmux-501/desk (Permission denied)", "server exited unexpectedly", "tmux: timed out", ""] {
+            assert!(!super::no_server(real), "{real}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_a_server_the_answer_is_kept_and_a_new_session_shows_at_once() {
+        let dir = std::env::temp_dir().join(format!("desk-tmux-none-{}", std::process::id()));
+        let tmux = super::Tmux::private_for_chat_test(&dir);
+        assert!(tmux.list_sessions().is_empty());
+        assert!(tmux.recent.0.lock().unwrap().values().any(|(_, text)| text.is_empty()), "asked again each time");
+        tmux.run(&["new-session", "-d", "-s", "first", "/bin/sleep", "60"]).unwrap();
+        let seen = tmux.list_sessions().len();
+        let _ = tmux.run(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen, 1);
     }
 
     #[test]
