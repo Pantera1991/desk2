@@ -29,6 +29,7 @@ use windows::Win32::{
     Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
     System::{
         Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+        StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop},
         SystemInformation::GetTickCount,
         Threading::{
             GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -224,8 +225,22 @@ fn program_pid(hwnd: HWND) -> u32 {
     if hosted.found == 0 { pid } else { hosted.found }
 }
 
+/// The lock screen and the question of UAC stand on a desktop of their own, which no program of the person may open.
+fn require_own_desktop() -> Result<(), String> {
+    let desktop = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }.map_err(|_| -> String {
+        tr!(
+            "Ekran jest zablokowany albo Windows pyta o zgodę administratora. Desk nic nie wykonał.",
+            "The screen is locked, or Windows asks for the consent of an administrator. Desk did nothing."
+        )
+        .into()
+    })?;
+    let _ = unsafe { CloseDesktop(desktop) };
+    Ok(())
+}
+
 /// The process of a window that Desk may touch, and the name of its program.
 fn verify_window(hwnd: HWND) -> Result<(u32, String), String> {
+    require_own_desktop()?;
     let pid = allowed_win_pid(std::process::id(), window_pid(hwnd))?;
     let program = program_pid(hwnd);
     check_uipi(desk_is_elevated(), target_is_elevated(program))?;
