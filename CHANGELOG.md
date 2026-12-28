@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Bot calls ask for consent when the recipient may send words to OpenAI. After a limit, Desk can switch to a provider outside OpenAI without consent. OpenAI audio still requires consent. Revoke a bot’s consent in Chat and Voice settings.
 - The gesture library and shortcuts show gestures that Desk recognizes on this system.
-- On macOS, system quit asks about unsaved files and warns which drafts will be lost.
+- On macOS, system quit asks about unsaved files and warns which drafts will be lost. Repeated quit requests share the dialog, unresponsive pages time out, and update restarts proceed directly. A locked Desk does not hold up logout when nothing would be lost.
 - Proof cards show appearance as unchecked when the worktree lacks a launch command or dependencies.
 
 ## [2.0.17] - 2026-12-28

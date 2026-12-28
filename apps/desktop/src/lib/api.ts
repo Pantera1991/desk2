@@ -1429,6 +1429,9 @@ export const api = {
   openCameraSettings: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_camera_settings");
   },
+  systemQuitDialogShown: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("system_quit_dialog_shown");
+  },
   cancelSystemQuit: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("cancel_system_quit");
   },

@@ -1394,11 +1394,21 @@ fn cancel_system_quit(_app: AppHandle) {
     mac_quit::resolve(&_app, false);
 }
 
+#[tauri::command]
+fn system_quit_dialog_shown() {
+    #[cfg(target_os = "macos")]
+    mac_quit::dialog_shown();
+}
+
 fn show_quit_dialog(window: &tauri::Window) {
+    show_quit_dialog_for(window, "quit");
+}
+
+fn show_quit_dialog_for(window: &tauri::Window, shortcut: &str) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
-    let _ = window.emit("shortcut", "quit");
+    let _ = window.emit("shortcut", shortcut);
 }
 
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
@@ -5599,6 +5609,7 @@ pub fn run() {
             session_history, session_transcript, session_limit,
             quit_desk,
             cancel_system_quit,
+            system_quit_dialog_shown,
             automations_list,
             automations_create,
             automations_update,
@@ -5745,7 +5756,8 @@ pub fn run() {
             if let RunEvent::Ready = event {
                 mac_quit::install(handle);
             }
-            if let RunEvent::ExitRequested { api, .. } = &event
+            if let RunEvent::ExitRequested { api, code, .. } = &event
+                && *code != Some(tauri::RESTART_EXIT_CODE)
                 && handle.state::<lock::Lock>().is_locked()
             {
                 api.prevent_exit();
