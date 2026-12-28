@@ -2,7 +2,7 @@ import { agentsText, castOf, endHours, mostAtOnce, partsText, planOf, seatsOf, s
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, GitMerge, Minus, Play, Plus } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useState, type MouseEvent } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
@@ -89,6 +89,11 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
   const show = (id: string) => {
     showSwarm(id);
     void navigate({ to: SCREEN_ROUTE.sesje });
+  };
+  // The tile of a chat chooses its session on a click, which brings the tiles back: without this the swarm would close at once.
+  const look = (e: MouseEvent, id: string) => {
+    e.stopPropagation();
+    show(id);
   };
   const start = () => {
     setRefused("");
@@ -251,7 +256,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
                 {tr("Zastosuj od następnego kroku")}
               </button>
             )}
-            <button type="button" className="btn-primary" onClick={() => show(run!.id)}>
+            <button type="button" className="btn-primary" onClick={(e) => look(e, run!.id)}>
               <Eye size={14} aria-hidden="true" />
               {tr("Zobacz na żywo")}
             </button>
@@ -263,7 +268,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
               {run ? tr("Uruchom jeszcze raz") : tr("Uruchom")}
             </button>
             {run && (
-              <button type="button" className="btn-ghost" onClick={() => show(run.id)}>
+              <button type="button" className="btn-ghost" onClick={(e) => look(e, run.id)}>
                 <Eye size={14} aria-hidden="true" />
                 {tr("Zobacz przebieg")}
               </button>

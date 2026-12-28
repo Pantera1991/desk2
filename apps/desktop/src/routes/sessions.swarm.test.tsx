@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // A swarm on the sessions screen: one row in place of the sessions of its agents, and its screen in place of the tiles.
-import { swarmDemoRun, type FlowRun } from "@desk2/protocol";
+import { swarmDemoRun, swarmDemoView, type FlowRun } from "@desk2/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,10 +8,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { showSwarm } from "@/lib/shownSwarm";
 import { setPrefs } from "@/state/prefs";
+import { SwarmPlan } from "./flow/SwarmPlan";
 import { SessionsView } from "./sessions";
 
 const desk = vi.hoisted(() => ({}) as Record<string, any>);
-const flows = vi.hoisted(() => ({ runs: [] as unknown[] }));
+const flows = vi.hoisted(() => ({ runs: [] as unknown[], card: null as (() => unknown) | null }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => desk }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
@@ -26,7 +27,7 @@ vi.mock("@/lib/programStatus", () => {
   return { useProgramStatuses: () => none };
 });
 vi.mock("@/components/file-panel/FilePanel", () => ({ FilePanelLayout: ({ children }: any) => children }));
-vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: any) => <textarea data-composer={threadId} /> }));
+vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: any) => <><textarea data-composer={threadId} />{flows.card?.() as any}</> }));
 vi.mock("@/components/TerminalTile", () => ({ TerminalTile: ({ session }: any) => <textarea data-term={session.slug} /> }));
 
 let root: Root;
@@ -59,6 +60,7 @@ beforeEach(async () => {
   setPrefs({ lang: "pl" });
   run = swarmDemoRun("large", "work", Date.now());
   flows.runs = [run];
+  flows.card = null;
   const boot = await api.bootstrap();
   const session = (slug: string, path = run.project) => ({ slug, path, agent: "claude", instance: 0, view: "chat" });
   const theirs = Object.values(run.roles).flatMap((r) => (r.slug ? [session(r.slug, `${run.project}-worktrees/${r.copy}`)] : []));
@@ -105,6 +107,21 @@ it("shows its screen in place of the tiles, and a session brings the tiles back"
   await click(host.querySelector('.se-item-row[data-ctx-slug="kino-1"] .se-item'));
   expect(board()).toBeNull();
   expect(host.querySelector('[data-composer$="kino-1"]')).toBeTruthy();
+});
+
+it.each([["work", "Zobacz na żywo"], ["done", "Zobacz przebieg"]] as const)("opens from its card in a chat (%s), and a click in the chat still chooses the tile", async (moment, label) => {
+  const view = swarmDemoView("large", Date.now());
+  const shown = { ...swarmDemoRun("large", moment, Date.now()), hash: view.hash };
+  flows.runs = [shown];
+  flows.card = () => <SwarmPlan view={view} def={view.def!} run={shown} />;
+  await render();
+  await click([...host.querySelectorAll(".chat-tile button")].find((b) => b.textContent?.trim() === label));
+  expect(board()?.getAttribute("data-swarm")).toBe(shown.id);
+  await click(host.querySelector('.se-item-row[data-ctx-slug="kino-1"] .se-item'));
+  expect(board()).toBeNull();
+  desk.setActiveSlug.mockClear();
+  await click(host.querySelector(".chat-tile header"));
+  expect(desk.setActiveSlug).toHaveBeenCalledWith("kino-1");
 });
 
 it("has a number like a session, and the shortcuts of a tile do nothing while it is shown", async () => {

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- "Watch live" and "See the run" on the card of a swarm in a chat open the screen of the swarm. Before, the click also chose the tile of the chat, which closed that screen at once.
+
 ## [2.0.19] - 2026-12-28
 
 ### Changed
