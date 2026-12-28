@@ -163,7 +163,7 @@ function PlanRow({ w, text, status }: { w: Words; text: string; status: 'pending
   prevStatusRef.current = status;
   const on = status === 'running';
   const mark = on
-    ? <Spinner size={20} color={C.accent} />
+    ? <Spinner size={20} color={C.done} />
     : <Icon d={status === 'done' ? ICON.check : status === 'failed' ? ICON.close : ICON.clock} color={status === 'done' ? C.done : status === 'failed' ? C.minusText : C.muted} />;
   return (
     <View accessible accessibilityLabel={`${text}, ${w.conv.planStates[status]}`} style={{ flexDirection: 'row', gap: 12 }}>
@@ -208,7 +208,7 @@ function Work({ w, turn, now, typing, fresh = false, onSteps, onStop }: { w: Wor
           accessibilityRole={more || steps ? 'button' : 'text'} accessibilityLabel={[title, note, more ? w.conv.plan : steps ? w.conv.steps : ''].filter(Boolean).join(', ')} accessibilityState={more ? { expanded: open } : undefined}
           disabled={!more && !steps} onPress={press} style={[s.workText, under ? { alignSelf: 'stretch' } : { flex: 1 }]}
         >
-          <Spinner size={24} color={C.accent} />
+          <Spinner size={24} color={C.done} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <MotionPulse active={motion}><Txt strong one>{title}</Txt></MotionPulse>
             {note ? (
@@ -221,9 +221,9 @@ function Work({ w, turn, now, typing, fresh = false, onSteps, onStop }: { w: Wor
         </Pressable>
         {!onStop ? null : typing && fontScale > 1.2 && width < NARROW ? <Tap tone d={ICON.stop} size={16} label={w.stopAgent} onPress={onStop} /> : <Act label={w.conv.stop} say={w.stopAgent} onPress={onStop} />}
       </View>
-      {!at || typing ? null : plan.length > BARS ? <Meter percent={((at - 0.5) / plan.length) * 100} style={{ width: '100%' }} /> : (
+      {!at || typing ? null : plan.length > BARS ? <Meter live percent={((at - 0.5) / plan.length) * 100} style={{ width: '100%' }} /> : (
         <View style={{ flexDirection: 'row', gap: 4, paddingHorizontal: 4 }}>
-          {plan.map((p, i) => <Meter key={i} percent={p.status === 'done' ? 100 : p.status === 'running' ? 50 : 0} style={{ flex: 1 }} />)}
+          {plan.map((p, i) => <Meter live key={i} percent={p.status === 'done' ? 100 : p.status === 'running' ? 50 : 0} style={{ flex: 1 }} />)}
         </View>
       )}
       {open ? (
@@ -490,15 +490,15 @@ const s = themed(() => StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', padding: 4 },
   title: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', justifyContent: Platform.OS === 'ios' ? 'center' : 'flex-start', gap: 8 },
   list: { flexGrow: 1, justifyContent: 'flex-end', gap: 16, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 24 },
-  mine: { alignSelf: 'flex-end', maxWidth: '84%', gap: 4, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 24, borderBottomRightRadius: 4, backgroundColor: C.said },
+  mine: { alignSelf: 'flex-end', maxWidth: '84%', gap: 4, paddingVertical: 12, paddingHorizontal: 16, borderRadius: 12, backgroundColor: C.said },
   quoted: { paddingLeft: 12, borderLeftWidth: 4, borderLeftColor: C.p3 },
   quiet: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: TOUCH, marginBottom: -12, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  peer: { gap: 8, padding: 16, borderRadius: 16, backgroundColor: C.p1 },
+  peer: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.p1 },
   acts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginHorizontal: -12, marginBottom: -8 },
-  work: { gap: 12, padding: 12, borderRadius: 28, backgroundColor: C.p1 },
-  workTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 4 },
+  work: { gap: 8, padding: 8, paddingLeft: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.p1 },
+  workTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workText: { minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 12 },
   toEnd: { position: 'absolute', bottom: 16, alignSelf: 'center', zIndex: 2 },
-  cards: { flexGrow: 0, flexShrink: 1, borderRadius: 28 },
-  dock: { flexShrink: 1, gap: 8, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 4 },
+  cards: { flexGrow: 0, flexShrink: 1, borderRadius: 12 },
+  dock: { flexShrink: 1, gap: 8, paddingTop: 8, paddingHorizontal: 12, paddingBottom: 8 },
 }));

@@ -13,7 +13,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('../theme', () => ({ FONTS: {} }));
 vi.mock('./BotFace', () => env.names('BotFace'));
 vi.mock('./BotForm', () => env.names('BotForm'));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', ...env.names('Button', 'Empty', 'Group', 'Icon', 'IconButton', 'Mark', 'Page', 'Row', 'Scroll', 'Top') }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', ...env.names('Button', 'Empty', 'Group', 'Icon', 'IconButton', 'Mark', 'Page', 'Row', 'Scroll', 'Top') }));
 
 import { limitOf } from './chatLogic';
 import { Limits, UsageScreen } from './ListScreens';

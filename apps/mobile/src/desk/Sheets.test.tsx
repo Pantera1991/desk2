@@ -10,7 +10,7 @@ vi.mock('./AskCard', () => ({ AskCard: 'AskCard' }));
 vi.mock('./chatKit', () => Object.fromEntries(['Act', 'LowSheet', 'Pos', 'Stack', 'Txt'].map((n) => [n, n])));
 vi.mock('./BotFace',() => ({ BotFace: 'BotFace' }));
 vi.mock('./ui', () => ({
-  C: {}, ICON: {}, FIELD: {}, themed: (make: () => unknown) => make(),
+  C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', FIELD: {}, themed: (make: () => unknown) => make(),
   ...Object.fromEntries(['Button', 'Card', 'Crown', 'Empty', 'Icon', 'Mark', 'Option', 'Row', 'Segment', 'Sheet', 'SwitchRow', 'T'].map((n) => [n, n])),
 }));
 

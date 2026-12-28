@@ -2,7 +2,7 @@ import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { FONTS } from '../theme';
 import { AskCard, type Ask, type OnAnswer } from './AskCard';
-import { Badge, C, FIELD, Icon, IconButton, ICON, Keyboard, Mark, MEDIUM, Page, Send, STRONG, T, TERMINAL, themed, type Tone } from './ui';
+import { Badge, C, FIELD, Icon, IconButton, ICON, Keyboard, Mark, MEDIUM, Page, Send, STRONG, T, TERMINAL, themed, type Tone, TOUCH } from './ui';
 import type { Words } from './words';
 
 /** Back, whose session it is and what it does now. A tap on the name opens the tree of sessions. */
@@ -83,7 +83,7 @@ export function TerminalScreen({ w, title, note, state, text, error, loading, of
               <View style={s.box}>
                 <TextInput
                   value={line} onChangeText={change} onSubmitEditing={() => { void run(); }} submitBehavior="submit" autoCapitalize="none" autoCorrect={false}
-                  accessibilityLabel={w.commandLabel} placeholder={w.command} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10, fontFamily: FONTS.mono, fontSize: 15 }]}
+                  accessibilityLabel={w.commandLabel} placeholder={w.command} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: TOUCH, paddingHorizontal: 12, fontFamily: FONTS.mono, fontSize: 16 }]}
                 />
                 <Send label={w.run} disabled={busy} onPress={() => { void run(); }} />
               </View>
@@ -91,7 +91,7 @@ export function TerminalScreen({ w, title, note, state, text, error, loading, of
           )}
           <View style={s.under}>
             {onChat ? <Pressable accessibilityRole="button" onPress={onChat} style={s.underButton}><Icon d={ICON.chat} size={17} color={C.muted} /><T look="sm" muted style={MEDIUM}>{w.chat}</T></Pressable> : null}
-            <T one color={C.subtle} style={{ flex: 1, fontSize: 12.5, lineHeight: 18 }}>{w.sameTerminal}</T>
+            <T one color={C.subtle} style={{ flex: 1, fontSize: 12, lineHeight: 16 }}>{w.sameTerminal}</T>
           </View>
         </View>
       </Keyboard>
@@ -103,22 +103,23 @@ export function KeyButton({ name, label, on, onPress, onPressIn, onPressOut }: {
   name: string; label: string; on?: boolean; onPress?: () => void; onPressIn?: () => void; onPressOut?: () => void;
 }) {
   return (
-    <Pressable
+    <Pressable hitSlop={{ left: 2, right: 2 }}
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={on === undefined ? undefined : { selected: on }}
       onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut}
       style={({ pressed }) => [s.key, on ? { backgroundColor: C.cta } : pressed ? { backgroundColor: C.raised } : null]}
     >
-      <T mono look="sm" one color={on ? C.ink : C.text}>{name}</T>
+      {/* Eight in a row: larger letters would leave only "E…" of "Esc". The screen reader says the whole name. */}
+      <T mono look="sm" one maxFontSizeMultiplier={1.1} color={on ? C.ink : C.text}>{name}</T>
     </Pressable>
   );
 }
 
 const s = themed(() => StyleSheet.create({
   top: { minHeight: 52, flexDirection: 'row', alignItems: 'center', padding: 4, borderBottomWidth: 1, borderBottomColor: C.line, backgroundColor: C.bg },
-  title: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 11, paddingRight: 8 },
+  title: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 11, paddingRight: 8 },
   foot: { gap: 8, paddingTop: 8, paddingHorizontal: 10 },
   box: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.edge, borderRadius: 16, backgroundColor: C.field, padding: 4 },
-  under: { minHeight: 44, marginTop: -8, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 },
-  underButton: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
-  key: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  under: { minHeight: TOUCH, marginTop: -8, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 },
+  underButton: { height: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  key: { flex: 1, height: TOUCH, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
 }));

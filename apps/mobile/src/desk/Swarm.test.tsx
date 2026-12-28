@@ -13,7 +13,7 @@ vi.mock('./ui', () => {
   const Press = ({ label, title, note, right, children, ...rest }: any) => <P {...rest} accessibilityLabel={label ?? title}><X>{title}</X><X>{note}</X>{right}{children}</P>;
   const [P, X] = ['Pressable', 'Text'] as any[];
   return {
-    C: {}, ICON: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', AgentIcon: 'AgentIcon', Icon: 'Icon', StateIcon: 'StateIcon',
+    C: {}, ICON: {}, TOUCH: 48, Press: 'Pressable', STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), T: 'Text', AgentIcon: 'AgentIcon', Icon: 'Icon', StateIcon: 'StateIcon',
     IconButton: Press, Send: Press, Row: Press, Option: Press, Page: Through, Scroll: Through, Keyboard: Through,
     Group: ({ name, children }: any) => [<X key="n">{name}</X>, children], Top: ({ title }: any) => <X>{title}</X>,
     Sheet: ({ title, children }: any) => [<X key="n">{title}</X>, children], Empty: ({ title, text }: any) => [<X key="a">{title}</X>, <X key="b">{text}</X>],

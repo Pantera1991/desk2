@@ -98,6 +98,6 @@ function Made({ w, block, id, pictures, acts }: { w: Words; block: PictureBlock;
 }
 
 const s = themed(() => StyleSheet.create({
-  box: { width: '100%', borderRadius: 16, overflow: 'hidden', backgroundColor: C.p1, alignItems: 'center', justifyContent: 'center' },
+  box: { width: '100%', borderRadius: 12, overflow: 'hidden', backgroundColor: C.p1, alignItems: 'center', justifyContent: 'center' },
   foot: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 }));

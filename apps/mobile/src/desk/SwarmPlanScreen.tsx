@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { swarmWords, usedOf } from './swarmLogic';
 import { Block, Fact, Header, MainButton, SwarmLogo } from './swarmParts';
-import { C, Icon, ICON, MEDIUM, Option, Page, Sheet, STRONG, T, themed } from './ui';
+import { C, Icon, ICON, MEDIUM, Option, Page, Sheet, STRONG, T, themed, TOUCH } from './ui';
 import type { Words } from './words';
 
 const hourText = (text: string) => text.replace(/^0/, '');
@@ -37,7 +37,7 @@ export function SwarmPlanScreen({ w, locale, plan, usage, can, options, busy, of
   const warnings = [...plan.warnings, ...(plan.git ? [] : [tr('Projekt nie ma gita: agenci zmieniają pliki od razu w jego folderze.')])];
   const all: { name: string; agent?: string; text: string }[] = [...def.roles.map((r) => ({ name: r.name, agent: r.agent, text: r.task })), ...(def.tasks ?? []).map((t) => ({ name: t.title, text: [t.detail, t.files.join(', ')].filter(Boolean).join('\n') }))];
   const step = (d: string, label: string, off: boolean, to: number) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off} hitSlop={{ top: 4, bottom: 4 }} onPress={() => setWanted(to)} style={[s.step, off && { opacity: 0.42 }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off }} disabled={off} hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }} onPress={() => setWanted(to)} style={[s.step, off && { opacity: 0.42 }]}>
       <Icon d={d} size={14} width={2} color={C.muted} />
     </Pressable>
   );
@@ -77,7 +77,7 @@ export function SwarmPlanScreen({ w, locale, plan, usage, can, options, busy, of
           </Fact>
           <Fact name={tr('Sprawdza')}>{checks.length ? <SwarmLogo agent={checks[0]} size={20} /> : null}<T look="sm" one style={{ flexShrink: 1 }}>{checks.map(agent).join(', ') || tr('nikt osobno')}</T></Fact>
           <Fact name={tr('Najpóźniej o')}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${tr('Najpóźniej o')} ${hour}`} accessibilityState={{ disabled: !options }} disabled={!options} hitSlop={4} onPress={() => setChoosing(true)} style={[s.hour, !options && { opacity: 0.42 }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${tr('Najpóźniej o')} ${hour}`} accessibilityState={{ disabled: !options }} disabled={!options} hitSlop={6} onPress={() => setChoosing(true)} style={[s.hour, !options && { opacity: 0.42 }]}>
               <T look="sm">{hour}</T><Icon d={ICON.down} size={14} color={C.muted} />
             </Pressable>
           </Fact>
@@ -128,10 +128,10 @@ const s = themed(() => StyleSheet.create({
   bottom: { paddingTop: 8, paddingHorizontal: 16, paddingBottom: 16, borderTopWidth: 1, borderTopColor: C.line },
   text: { fontSize: 14, lineHeight: 20 },
   part: { flex: 1, minWidth: 0, height: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.raised },
-  steps: { height: 36, flexDirection: 'row', alignItems: 'center', borderRadius: 10, borderWidth: 1, borderColor: C.edge },
-  step: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
-  hour: { height: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: C.edge, backgroundColor: C.raised },
+  steps: { height: 36, flexDirection: 'row', alignItems: 'center', borderRadius: 8, borderWidth: 1, borderColor: C.edge },
+  step: { width: 48, height: 36, alignItems: 'center', justifyContent: 'center' },
+  hour: { height: 36, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: C.edge, backgroundColor: C.raised },
   accounts: { gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: C.line },
-  fold: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  fold: { minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8 },
   task: { gap: 4, paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.line },
 }));

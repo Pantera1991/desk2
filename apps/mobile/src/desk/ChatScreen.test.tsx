@@ -13,7 +13,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('react-native-webview', () => env.names('WebView'));
 vi.mock('../theme',() => ({ FONTS: {} }));
 vi.mock('./BotFace', () => env.names('BotFace'));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', FIELD: {}, STRONG: {}, MEDIUM: {}, themed: (make: () => unknown) => make(), ...env.names('AgentIcon', 'Icon', 'Keyboard', 'Page', 'Spinner') }));
 
 import { AskCard, type Ask } from './AskCard';
 import { ChatScreen, type ChatView } from './ChatScreen';

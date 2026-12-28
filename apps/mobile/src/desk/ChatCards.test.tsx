@@ -14,14 +14,14 @@ vi.mock('react-native-svg', () => ({
   ...env.names('Circle', 'Line', 'Path', 'Polyline', 'Rect', 'Text'),
 }));
 vi.mock('../theme', () => ({ FONTS: {} }));
-vi.mock('./ui', () => ({
+vi.mock('./ui', () => ({ TOUCH: 48, Press: 'Pressable',
   C: { bg: '#000', text: '#fff', muted: '#999', ink: '#000', cta: '#fff', accent: '#0af', done: '#0f0', minus: '#f00', waiting: '#fa0', p1: '#111', p2: '#222', p3: '#333' },
   ICON: {},
   STRONG: {},
   themed: (make: () => unknown) => make(),
   ...env.names('Icon'),
 }));
-vi.mock('./chatKit', () => ({
+vi.mock('./chatKit', () => ({ TOUCH: 48, Press: 'Pressable',
   NUMBERS: {},
   CopyAct: 'CopyAct',
   Txt: ({ children, ...rest }: { children?: unknown }) => ({ type: 'Text', props: { ...rest, children } }),

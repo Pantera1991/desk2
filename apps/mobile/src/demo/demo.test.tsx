@@ -25,7 +25,7 @@ vi.mock('../theme', () => ({ useTheme: () => ({ look: 'obsidian', setLook: (id: 
 vi.mock('./DemoBar', () => env.names('DemoBar'));
 vi.mock('./DrawnScreen', () => ({ ...env.names('DrawnScreen'), DRAWN: { w: 1440, h: 900 } }));
 vi.mock('../components/Toast', () => env.names('Toast'));
-vi.mock('../desk/ui', () => ({ C: {}, ICON: {}, IconButton: 'IconButton' }));
+vi.mock('../desk/ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', IconButton: 'IconButton' }));
 vi.mock('../desk/ComputerScreens', () => ({ ...env.names('ComputerScreen', 'RemoteScreen'), computerState: () => 'state' }));
 vi.mock('../desk/Evening', () => env.names('EveningCard', 'EveningRow', 'EveningSheet'));
 vi.mock('../desk/Home',() => env.names('HomeScreen'));

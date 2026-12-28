@@ -143,7 +143,7 @@ function Card({ w, agent, ask, busy, onAnswer }: CardProps) {
         )}
       >
         {ask.view.full ? (
-          <ScrollView {...watch} nestedScrollEnabled style={[s.asked, { maxHeight: height * 0.28 }]} contentContainerStyle={{ paddingVertical: 12, paddingHorizontal: 16 }}>
+          <ScrollView {...watch} nestedScrollEnabled style={[s.asked, { maxHeight: height * 0.28 }]} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 12 }}>
             <Txt selectable mono size="sm">{ask.view.full}</Txt>
           </ScrollView>
         ) : null}
@@ -155,6 +155,6 @@ function Card({ w, agent, ask, busy, onAnswer }: CardProps) {
 }
 
 const s = themed(() => StyleSheet.create({
-  asked: { flexGrow: 0, borderRadius: 16, backgroundColor: C.p2 },
-  field: { minHeight: TOUCH, borderRadius: 16, backgroundColor: C.p2, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 16, paddingVertical: 8 },
+  asked: { flexGrow: 0, borderRadius: 8, backgroundColor: C.p2 },
+  field: { minHeight: TOUCH, borderRadius: 8, backgroundColor: C.p2, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 12, paddingVertical: 8 },
 }));

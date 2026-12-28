@@ -4,7 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import type { PhoneComputer, PhoneInput } from '@desk2/protocol';
 import { MAX_ZOOM, NO_LAYERS, ago, combo, frameReady, look, nextFrame, pointerStep, twoFingers, typed, type Layers } from './logic';
 import { KeyButton } from './SessionScreens';
-import { Button, C, Empty, FIELD, Group, Icon, IconButton, ICON, Keyboard, MEDIUM, Page, Row, Scroll, Send, STRONG, SwitchRow, T, themed, Top } from './ui';
+import { Button, C, Empty, FIELD, Group, Icon, IconButton, ICON, Keyboard, MEDIUM, Page, Row, Scroll, Send, STRONG, SwitchRow, T, themed, Top, TOUCH } from './ui';
 import type { Frame } from './useRemote';
 import type { Words } from './words';
 
@@ -310,7 +310,7 @@ export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, on
                   autoFocus value={text} onChangeText={change} autoCapitalize="none" autoCorrect={false} submitBehavior="submit"
                   onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !text) key('backspace'); }}
                   onSubmitEditing={() => { key('return'); setText(''); }}
-                  accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10 }]}
+                  accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: TOUCH, paddingHorizontal: 12 }]}
                 />
                 <IconButton d={dictating ? ICON.stop : ICON.mic} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
                 <IconButton d={ICON.close} label={w.close} onPress={() => setTyping(false)} />
@@ -330,7 +330,7 @@ export function RemoteScreen({ w, frame, drawn, note, pointer, error, onMove, on
 }
 
 const s = themed(() => StyleSheet.create({
-  preview: { marginTop: 4, marginHorizontal: 16, borderRadius: 14, overflow: 'hidden', backgroundColor: C.card, borderWidth: 1, borderColor: C.edge },
+  preview: { marginTop: 4, marginHorizontal: 16, borderRadius: 12, overflow: 'hidden', backgroundColor: C.card, borderWidth: 1, borderColor: C.edge },
   picture: { aspectRatio: 1.6, overflow: 'hidden', backgroundColor: C.stage, alignItems: 'center', justifyContent: 'center' },
   control: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderTopWidth: 1, borderTopColor: C.line },
   tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 12, paddingHorizontal: 16 },

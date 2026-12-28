@@ -5,7 +5,7 @@ import type { PhoneMockup } from '@desk2/protocol';
 import { Txt } from './chatKit';
 import { ago } from './logic';
 import { CARD_BYTES, framed, NO_CALLS, pageOf, PAGE_BYTES, staysInside, TooLarge, type ReadPart } from './mockupPage';
-import { Badge, Button, C, Choice, Empty, FIELD, Icon, IconButton, ICON, Keyboard, Mark, Page, Spinner, STRONG, T, themed, Top, type Tone } from './ui';
+import { Badge, Button, C, Choice, Empty, FIELD, Icon, IconButton, ICON, Keyboard, Mark, Page, Spinner, STRONG, T, themed, Top, type Tone, TOUCH } from './ui';
 import type { Words } from './words';
 
 type Verdict = PhoneMockup['verdict'];
@@ -178,7 +178,7 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
     }
     return (
       <>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Badge text={text} tone={tone} />
           <Button kind="quiet" label={cancelled ? w.mockups.bringBack : w.mockups.undo} disabled={busy} onPress={() => { void onDecide(version, null); }} />
         </View>
@@ -202,7 +202,7 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
         <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={s.versions} contentContainerStyle={{ gap: 6, paddingHorizontal: 12 }}>
           {[...m.versions].sort((a, b) => b.n - a.n).map(({ n }) => (
             <Pressable key={n} accessibilityRole="tab" accessibilityState={{ selected: n === version }} onPress={() => { setPicked(n); setNote(null); }} style={[s.version, n === version && { borderBottomColor: C.text }]}>
-              <T color={n === version ? C.text : C.muted} style={{ fontSize: 13.5, fontWeight: '500' }}>{w.mockups.versionTab(n)}{n === last ? <T color={C.subtle} style={{ fontSize: 13.5 }}>{` ${w.mockups.newest}`}</T> : null}</T>
+              <T color={n === version ? C.text : C.muted} style={{ fontSize: 14, fontWeight: '500' }}>{w.mockups.versionTab(n)}{n === last ? <T color={C.subtle} style={{ fontSize: 14 }}>{` ${w.mockups.newest}`}</T> : null}</T>
             </Pressable>
           ))}
         </ScrollView>
@@ -223,15 +223,15 @@ export function MockupScreen({ w, locale, now, mockup: m, read, busy, offline, e
 }
 
 const s = themed(() => StyleSheet.create({
-  card: { marginHorizontal: 16, gap: 9, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 13, borderWidth: 1, borderColor: C.line, borderRadius: 16, backgroundColor: C.card },
-  picture: { height: 168, overflow: 'hidden', borderWidth: 1, borderColor: C.line, borderRadius: 11, backgroundColor: C.stage },
+  card: { marginHorizontal: 16, gap: 8, paddingTop: 8, paddingHorizontal: 8, paddingBottom: 12, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.card },
+  picture: { height: 168, overflow: 'hidden', borderWidth: 1, borderColor: C.line, borderRadius: 4, backgroundColor: C.stage },
   middle: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  made: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingRight: 12, borderRadius: 24 },
-  small: { width: 96, height: 64, borderRadius: 16, overflow: 'hidden', backgroundColor: C.p2 },
+  made: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingRight: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line },
+  small: { width: 88, height: 56, borderRadius: 4, overflow: 'hidden', backgroundColor: C.p2 },
   shrunk: { width: 384, height: 256, transform: [{ scale: 0.25 }], transformOrigin: 'top left' },
   top: { minHeight: 52, flexDirection: 'row', alignItems: 'center', padding: 4, borderBottomWidth: 1, borderBottomColor: C.line },
   versions: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: C.line, backgroundColor: C.canvas },
-  version: { height: 44, justifyContent: 'center', paddingHorizontal: 10, borderBottomWidth: 2, borderBottomColor: 'transparent' },
+  version: { height: TOUCH, justifyContent: 'center', paddingHorizontal: 10, borderBottomWidth: 2, borderBottomColor: 'transparent' },
   foot: { gap: 10, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.bg },
   two: { flexDirection: 'row', gap: 8 },
   half: { flex: 1, minHeight: 50 },

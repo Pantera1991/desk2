@@ -4,7 +4,7 @@ import { FONTS } from '../theme';
 import { Act, CopyAct, NARROW, Tap, TOUCH, Txt } from './chatKit';
 import { Markdown } from './Markdown';
 import { MotionEnter, motionTokens, useChatMotion } from './motion';
-import { C, Icon, ICON, MEDIUM, Spinner, STRONG, themed } from './ui';
+import { C, Icon, ICON, MEDIUM, Press, Spinner, STRONG, themed } from './ui';
 import type { Words } from './words';
 
 export interface Added {
@@ -32,12 +32,12 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
   const end = (
     <>
       <Tap d={dictating ? ICON.stop : ICON.mic} size={dictating ? 16 : 24} tone={dictating} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
-      <Pressable
+      <Press
         accessibilityRole="button" accessibilityLabel={sending ? w.sending : w.send} accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={onSend}
-        style={({ pressed }) => [s.send, { backgroundColor: ready ? C.cta : C.p3, opacity: pressed ? 0.8 : 1 }]}
+        look={(pressed) => [s.send, { backgroundColor: ready ? C.cta : C.p2, opacity: pressed ? 0.8 : 1 }]}
       >
         <Icon d={ICON.up} size={24} width={2} color={ready ? C.ink : C.muted} />
-      </Pressable>
+      </Press>
     </>
   );
   return (
@@ -137,12 +137,12 @@ export const ReportAct = ({ w, done, onPress }: { w: Words; done: boolean; onPre
 );
 
 const s = themed(() => StyleSheet.create({
-  box: { minHeight: 56, justifyContent: 'center', padding: 4, borderRadius: 28, backgroundColor: C.p2 },
+  box: { minHeight: 56, justifyContent: 'center', padding: 4, borderRadius: 16, borderWidth: 1, borderColor: C.edge, backgroundColor: C.field },
   large: { gap: 4, paddingTop: 8 },
   extras: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 8, paddingTop: 4 },
   few: { flexGrow: 0, flexShrink: 1, maxWidth: '56%' },
-  photo: { width: 88, height: 56, borderRadius: 16, overflow: 'hidden', backgroundColor: C.p3 },
-  file: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderRadius: 16, backgroundColor: C.p3 },
+  photo: { width: 88, height: 56, borderRadius: 12, overflow: 'hidden', backgroundColor: C.p2 },
+  file: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, borderRadius: 12, backgroundColor: C.p2 },
   fill: { width: '100%', height: '100%' },
   wait: { position: 'absolute', left: 8, bottom: 8 },
   drop: { width: TOUCH, height: TOUCH, alignItems: 'center', justifyContent: 'center' },
@@ -151,8 +151,8 @@ const s = themed(() => StyleSheet.create({
   quote: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', paddingLeft: 12, borderLeftWidth: 4, borderLeftColor: C.p3 },
   input: { flex: 1, minWidth: 0, minHeight: TOUCH, maxHeight: 168, paddingVertical: 12, paddingHorizontal: 4, color: C.text, fontFamily: FONTS.sans, fontSize: 16, textAlignVertical: 'center' },
   inputLarge: { paddingHorizontal: 12, paddingVertical: 8, textAlignVertical: 'top' },
-  send: { width: TOUCH, height: TOUCH, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  send: { width: TOUCH, height: TOUCH, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   when: { flexShrink: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8 },
-  queued: { borderRadius: 24, backgroundColor: C.p1 },
+  queued: { borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.p1 },
   queuedText: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 16 },
 }));

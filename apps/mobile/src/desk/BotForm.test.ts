@@ -3,7 +3,7 @@ import type { PhoneBotChoices, PhoneBotForm } from '@desk2/protocol';
 
 // Only the logic of the form is tested here.
 vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s } }));
-vi.mock('./ui', () => ({ C: {}, ICON: {}, themed: (make: () => unknown) => make() }));
+vi.mock('./ui', () => ({ C: {}, ICON: {}, TOUCH: 48, NARROW: 400, Press: 'Pressable', Alive: 'Alive', themed: (make: () => unknown) => make() }));
 vi.mock('./BotFace', () => ({}));
 vi.mock('./Sheets', () => ({}));
 vi.mock('../theme', () => ({ FONTS: {} }));

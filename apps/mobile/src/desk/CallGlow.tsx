@@ -108,29 +108,29 @@ function useGlowMotion(mode: GlowMode, onLevel?: OnLevel) {
 function palette(mode: GlowMode, light: boolean) {
   if (mode === 'ring') {
     return light
-      ? { hi: '#2F855A', mid: '#4CA478', deep: '#2F855A', aura1: '#2F855A', aura2: '#5E7CBA', auraOp: 0.26 }
-      : { hi: '#94E0BA', mid: '#5BB98C', deep: '#2B6248', aura1: '#5BB98C', aura2: '#526EA2', auraOp: 0.44 };
+      ? { hi: '#226845', mid: '#4CA478', deep: '#226845', aura1: '#226845', aura2: '#5E7CBA', auraOp: 0.26 }
+      : { hi: '#94E0BA', mid: '#5CC292', deep: '#2B6248', aura1: '#5CC292', aura2: '#526EA2', auraOp: 0.44 };
   }
   if (mode === 'muted' || mode === 'warn') {
     return light
-      ? { hi: '#A16207', mid: '#C48A2C', deep: '#A16207', aura1: '#A16207', aura2: '#C48A2C', auraOp: mode === 'warn' ? 0.22 : 0.08 }
-      : { hi: '#EAC06C', mid: '#D6A54A', deep: '#8C6822', aura1: '#D6A54A', aura2: '#8C6822', auraOp: mode === 'warn' ? 0.32 : 0.12 };
+      ? { hi: '#7B4A04', mid: '#C48A2C', deep: '#7B4A04', aura1: '#7B4A04', aura2: '#C48A2C', auraOp: mode === 'warn' ? 0.22 : 0.08 }
+      : { hi: '#EAC06C', mid: '#DEB055', deep: '#8C6822', aura1: '#DEB055', aura2: '#8C6822', auraOp: mode === 'warn' ? 0.32 : 0.12 };
   }
   if (light) {
     return {
-      hi: '#3E5C9A',
+      hi: '#365694',
       mid: '#5E7CBA',
-      deep: '#8EA3C4',
-      aura1: '#3E5C9A',
+      deep: '#8EA8CF',
+      aura1: '#365694',
       aura2: '#5E7CBA',
       auraOp: mode === 'hear' ? 0.36 : mode === 'speak' ? 0.32 : mode === 'think' ? 0.24 : mode === 'type' ? 0.1 : mode === 'connect' ? 0.18 : 0.26,
     };
   }
   return {
     hi: '#CEDCF2',
-    mid: '#8EA3C4',
+    mid: '#8EA8CF',
     deep: '#5C78A8',
-    aura1: '#8EA3C4',
+    aura1: '#8EA8CF',
     aura2: '#526EA2',
     auraOp: mode === 'hear' ? 0.58 : mode === 'speak' ? 0.52 : mode === 'think' ? 0.40 : mode === 'type' ? 0.12 : mode === 'connect' ? 0.28 : 0.44,
   };

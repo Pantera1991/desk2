@@ -1,22 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { FONTS } from '../theme';
 import { useAnimatedCount } from './motion';
-import { C, Icon, ICON, MEDIUM, STRONG, themed } from './ui';
+import { C, Icon, ICON, MEDIUM, NARROW, Press, STRONG, themed, TOUCH } from './ui';
+
+export { NARROW, TOUCH } from './ui';
 
 /**
- * The pieces of a conversation. It has no frames: what belongs together stands on a surface of another brightness.
- * One scale for everything: spaces 4 8 12 16 24 32, letters 12/16 14/20 16/24 20/28 24/32, corners 4 16 24 28.
- * The rest of the app keeps the pieces from `ui.tsx`.
+ * The pieces of a conversation. What belongs together stands on a surface of another brightness.
+ * One scale for the whole app: spaces 4 8 12 16 24 32, letters 12/16 14/20 16/24 20/28 24/32, corners 4 8 12 16.
  */
-
-/** The smallest thing that a finger hits: Material and Apple say different numbers. */
-export const TOUCH = Platform.OS === 'ios' ? 44 : 48;
-/** A small phone: more of its height may go to a sheet, less to a list in a card. */
-export const NARROW = 400;
-
 const SIZES = { xs: [12, 16], sm: [14, 20], md: [16, 24], lg: [20, 28], xl: [24, 32] } as const;
 
 export function Txt({ size = 'md', muted, strong, mono, one, color, style, ...rest }: TextProps & {
@@ -40,12 +35,12 @@ export function Tap({ d, label, onPress, size = 24, color, tone, disabled, expan
   tone?: boolean; disabled?: boolean; expanded?: boolean;
 }) {
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, expanded }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [s.tap, (tone || pressed) && { backgroundColor: C.p3 }, disabled && { opacity: 0.42 }]}
+      look={(pressed) => [s.tap, (tone || pressed) && { backgroundColor: C.p3 }, disabled && { opacity: 0.42 }]}
     >
       <Icon d={d} size={size} color={color ?? (tone ? C.text : C.muted)} fill={d === ICON.stop} />
-    </Pressable>
+    </Press>
   );
 }
 
@@ -55,13 +50,13 @@ export function Act({ label, say, d, kind = 'tone', onPress, disabled, style }: 
 }) {
   const color = kind === 'main' ? C.ink : kind === 'text' ? C.muted : C.text;
   return (
-    <Pressable
+    <Press
       accessibilityRole="button" accessibilityLabel={say ?? label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [s.act, kind === 'text' ? { paddingHorizontal: 12 } : { backgroundColor: kind === 'main' ? C.cta : C.p3 }, { opacity: disabled ? 0.42 : pressed ? 0.8 : 1 }, style]}
+      look={(pressed) => [s.act, kind === 'text' ? { paddingHorizontal: 12 } : { backgroundColor: kind === 'main' ? C.cta : C.p3 }, { opacity: disabled ? 0.42 : pressed ? 0.8 : 1 }, style]}
     >
       {d ? <Icon d={d} color={color} /> : null}
-      <Txt size={kind === 'main' ? 'md' : 'sm'} color={color} style={[{ flexShrink: 1, textAlign: 'center' }, kind === 'text' ? MEDIUM : STRONG]}>{label}</Txt>
-    </Pressable>
+      <Txt size="sm" color={color} style={[{ flexShrink: 1, textAlign: 'center' }, kind === 'text' ? MEDIUM : STRONG]}>{label}</Txt>
+    </Press>
   );
 }
 
@@ -85,7 +80,7 @@ export function Kard({ d, tone, title, note, children, footer }: { d: string; to
   return (
     <View style={s.card}>
       <View style={[s.cardTop, !note && { alignItems: 'center' }]}>
-        <View style={[s.sign, { backgroundColor: back }]}><Icon d={d} size={24} color={color} /></View>
+        <View style={[s.sign, { backgroundColor: back }]}><Icon d={d} color={color} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Txt strong accessibilityRole="header">{title}</Txt>
           {typeof note === 'string' ? <Txt size="sm" muted style={NUMBERS}>{note}</Txt> : note}
@@ -118,7 +113,7 @@ export function Pos({ d, left, title, note, noteColor, mono, right, on, role, on
   return (
     <Pressable
       accessibilityRole={role ?? (onPress ? 'button' : 'text')} accessibilityLabel={label ?? [title, typeof note === 'string' && note].filter(Boolean).join(', ')} accessibilityState={role ? { checked: !!on } : undefined}
-      disabled={disabled || !onPress} onPress={onPress} style={({ pressed }) => [s.pos, on ? { backgroundColor: C.said } : pressed ? { backgroundColor: C.p3 } : null]}
+      disabled={disabled || !onPress} onPress={onPress} style={({ pressed }) => [s.pos, (on || pressed) && { backgroundColor: C.p3 }]}
     >
       {left ?? (d ? <Icon d={d} size={24} color={C.muted} /> : null)}
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -134,9 +129,9 @@ export function Radio({ on, square }: { on: boolean; square?: boolean }) {
   return <View style={{ width: 20, height: 20, borderRadius: square ? 4 : 12, borderWidth: on ? 6 : 2, borderColor: on ? C.text : C.muted }} />;
 }
 
-export function Meter({ percent, full, style }: { percent: number; full?: boolean; style?: StyleProp<ViewStyle> }) {
+export function Meter({ percent, full, live, style }: { percent: number; full?: boolean; /** Of an agent that works. */ live?: boolean; style?: StyleProp<ViewStyle> }) {
   const used = Math.min(100, Math.max(0, percent));
-  return <View style={[s.meter, style]}><View style={{ height: 4, borderRadius: 4, width: `${used}%`, backgroundColor: full ? C.waiting : C.accent }} /></View>;
+  return <View style={[s.meter, style]}><View style={{ height: 4, borderRadius: 4, width: `${used}%`, backgroundColor: full ? C.waiting : live ? C.done : C.accent }} /></View>;
 }
 
 export const Plus = ({ n, size = 'sm', animate = false }: { n: number; size?: 'sm' | 'md'; animate?: boolean }) => {
@@ -172,7 +167,7 @@ export function LowSheet({ title, note, closeLabel, resizeLabel, tall, onClose, 
   const most = high ? 0.92 : Math.min(width, height) < NARROW ? 0.72 : 0.6;
   return (
     <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={{ flex: 1, backgroundColor: C.scrim, marginBottom: -28 }} />
+      <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={{ flex: 1, backgroundColor: C.scrim, marginBottom: -16 }} />
       <View accessibilityViewIsModal style={[s.sheet, { maxHeight: (height - insets.top) * most, paddingLeft: insets.left, paddingRight: insets.right }]}>
         <Pressable accessibilityRole="button" accessibilityLabel={resizeLabel} accessibilityState={{ expanded: high }} onPress={() => setHigh(!high)} style={s.handle}><View style={s.grab} /></Pressable>
         <View style={s.sheetTop}>
@@ -189,16 +184,16 @@ export function LowSheet({ title, note, closeLabel, resizeLabel, tall, onClose, 
 }
 
 const s = themed(() => StyleSheet.create({
-  tap: { width: TOUCH, height: TOUCH, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  act: { minHeight: TOUCH, borderRadius: 24, paddingVertical: 4, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  card: { borderRadius: 28, backgroundColor: C.p1, padding: 12, gap: 12 },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingTop: 4, paddingHorizontal: 4 },
-  sign: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  stack: { gap: 4, borderRadius: 16, overflow: 'hidden' },
-  pos: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 8, paddingHorizontal: 16, borderRadius: 4, backgroundColor: C.p2 },
+  tap: { width: TOUCH, height: TOUCH, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  act: { minHeight: TOUCH, borderRadius: 8, paddingVertical: 4, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  card: { borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.p1, padding: 12, gap: 12 },
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  sign: { width: 40, height: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  stack: { gap: 4, borderRadius: 8, overflow: 'hidden' },
+  pos: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: C.p2 },
   meter: { width: 72, height: 4, borderRadius: 4, backgroundColor: C.p3, overflow: 'hidden' },
-  sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: C.p1 },
+  sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: C.edge, backgroundColor: C.p1 },
   handle: { alignSelf: 'center', width: 72, height: TOUCH, marginBottom: -24, paddingTop: 12, alignItems: 'center' },
   grab: { width: 32, height: 4, borderRadius: 4, backgroundColor: C.muted },
-  sheetTop: { flexDirection: 'row', alignItems: 'center', paddingLeft: 24, paddingRight: 8, paddingBottom: 12 },
+  sheetTop: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 4, paddingBottom: 8 },
 }));

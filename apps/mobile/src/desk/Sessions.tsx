@@ -7,7 +7,7 @@ import { FrontSummaryEntry } from './FrontScreens';
 import { metaOf, type Place, type TreeRow } from './logic';
 import type { News } from './inboxLogic';
 import { SwarmTreeRow } from './SwarmList';
-import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top } from './ui';
+import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top, TOUCH } from './ui';
 import type { Words } from './words';
 
 export interface TreeProps {
@@ -57,15 +57,15 @@ function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: 
         <Pressable
           accessibilityRole="button" accessibilityState={{ selected: current }} onPress={onOpen}
           accessibilityLabel={[row.title, news && fresh ? news.words.news : '', muted, crown ? w.manager : '', row.depth ? w.subsession : '', what, time, online ? state : ''].filter(Boolean).join(', ')}
-          style={({ pressed }) => [s.sessionButton, crown && { minHeight: 66, paddingTop: 14 }, row.depth ? { paddingLeft: 6 } : null, pressed && { backgroundColor: C.raised }]}
+          style={({ pressed }) => [s.sessionButton, crown && { minHeight: 68, paddingTop: 16 }, row.depth ? { paddingLeft: 6 } : null, pressed && { backgroundColor: C.raised }]}
         >
           {fresh ? <NewsDot /> : null}
           <Mark agent={session.agent} crown={crown} busy={online && group === 'working'} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <T one style={{ lineHeight: 20, ...(fresh ? STRONG : MEDIUM) }}>{row.title}{muted ? <After text={muted} /> : null}</T>
-            <View style={{ flexDirection: 'row', gap: 5 }}>
-              <T mono muted one style={s.meta}>{what}</T>
-              {time ? <T mono muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
+            <T one style={fresh ? STRONG : MEDIUM}>{row.title}{muted ? <After text={muted} /> : null}</T>
+            <View style={{ flexDirection: 'row', gap: 4 }}>
+              <T look="sm" muted one style={s.meta}>{what}</T>
+              {time ? <T look="sm" muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
             </View>
           </View>
           {online ? <StateIcon state={group} label={state} /> : null}
@@ -88,7 +88,7 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
         >
           <Icon d={open ? ICON.down : ICON.right} size={16} color={C.subtle} />
           <Icon d={ICON.folder} size={18} color={place.color} />
-          <T one style={{ flexShrink: 1, fontSize: 16, letterSpacing: -0.24, ...STRONG }}>{place.name}</T>
+          <T one style={{ flexShrink: 1, ...STRONG }}>{place.name}</T>
         </Pressable>
         <IconButton d={ICON.more} label={w.moreFor(place.name)} onPress={() => p.onProject(place)} />
         <View style={{ marginLeft: -4 }}><IconButton d={ICON.plus} label={w.newIn(place.name)} disabled={!online} onPress={() => p.onNew(place.path)} /></View>
@@ -102,8 +102,8 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
             <View key={b.name} style={[s.branch, b.rows.some((r) => r.session.slug === current) && { backgroundColor: C.card }]}>
               {b.name ? (
                 <View style={[s.branchTop, !b.rows.length && { height: 28 }]}>
-                  <View style={[s.dot, b.rows.some((r) => r.group !== 'ready') && { backgroundColor: C.waiting, opacity: 1 }]} />
-                  <T mono one color={b.rows.length ? C.muted : C.subtle} style={{ flexShrink: 1, fontSize: 13, lineHeight: 18 }}>{b.name}</T>
+                  <View style={[s.dot, b.rows.some((r) => r.group === 'waiting') ? { backgroundColor: C.waiting, opacity: 1 } : b.rows.some((r) => r.group === 'working') && { backgroundColor: C.done, opacity: 1 }]} />
+                  <T mono look="xs" one color={b.rows.length ? C.muted : C.subtle} style={{ flexShrink: 1 }}>{b.name}</T>
                   {b.main ? <View style={s.main}><T look="xs" muted>{w.mainBranch}</T></View> : null}
                 </View>
               ) : null}
@@ -162,7 +162,7 @@ export function SessionsScreen({ banner, onSearch, ...p }: TreeProps & { banner:
           <IconButton d={ICON.search} label={w.search} onPress={onSearch} />
           <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
         </Top>
-        {!p.online && p.places.length ? <T muted style={{ fontSize: 13.5, lineHeight: 19, paddingHorizontal: 18, paddingBottom: 10 }}>{w.lastSessionsNote}</T> : null}
+        {!p.online && p.places.length ? <T look="sm" muted style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{w.lastSessionsNote}</T> : null}
         <SessionTree {...p} />
       </Scroll>
     </Page>
@@ -198,18 +198,18 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
 }
 
 const s = themed(() => StyleSheet.create({
-  host: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 46, marginTop: 2, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.card },
-  project: { flex: 1, minWidth: 0, height: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 6 },
+  host: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: TOUCH, marginTop: 4, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.card },
+  project: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 4 },
   inside: { marginLeft: 13, paddingLeft: 8, borderLeftWidth: 1, borderLeftColor: C.line },
   branch: { paddingBottom: 4, borderRadius: 12 },
-  branchTop: { height: 32, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10 },
+  branchTop: { height: 32, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: C.subtle, opacity: 0.6 },
-  main: { paddingHorizontal: 8, paddingVertical: 1, borderWidth: 1, borderColor: C.edge, borderRadius: 10 },
-  session: { flexDirection: 'row', alignItems: 'center', borderRadius: 10 },
-  sessionButton: { flex: 1, minWidth: 0, minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 10 },
-  meta: { flexShrink: 1, fontSize: 12.5, lineHeight: 18 },
-  elbow: { width: 12, height: 12, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: C.subtle, borderBottomLeftRadius: 3, opacity: 0.7 },
+  main: { paddingHorizontal: 8, paddingVertical: 1, borderWidth: 1, borderColor: C.edge, borderRadius: 4 },
+  session: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
+  sessionButton: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8 },
+  meta: { flexShrink: 1, fontVariant: ['tabular-nums'] },
+  elbow: { width: 12, height: 12, borderLeftWidth: 1, borderBottomWidth: 1, borderColor: C.subtle, borderBottomLeftRadius: 4, opacity: 0.7 },
   helper: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 10 },
-  end: { height: 46, marginTop: 14, marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderTopWidth: 1, borderTopColor: C.line },
+  end: { height: TOUCH, marginTop: 14, marginHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderTopWidth: 1, borderTopColor: C.line },
   drawer: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '86%', maxWidth: 420, backgroundColor: C.bg, borderRightWidth: 1, borderRightColor: C.edge },
 }));

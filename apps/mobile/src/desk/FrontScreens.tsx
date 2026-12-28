@@ -10,7 +10,7 @@ import {
   type FrontView,
 } from '@desk2/protocol';
 import { C, themed } from './colors';
-import { Button, Icon, ICON, MEDIUM, Page, Scroll, Segment, STRONG, T, Top } from './ui';
+import { Button, Icon, ICON, MEDIUM, Page, Scroll, Segment, STRONG, T, Top, TOUCH } from './ui';
 
 export interface MobileFrontShotLoader {
   /** Loads a small/thumbnail image URI on demand (cropped by `problemId` or full view by `name`). */
@@ -586,7 +586,7 @@ const s = themed(() =>
       borderRadius: 12,
       borderWidth: 1,
       borderColor: C.line,
-      padding: 14,
+      padding: 12,
       gap: 8,
     },
     cardHead: {
@@ -601,9 +601,10 @@ const s = themed(() =>
     probRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: 8,
+      minHeight: TOUCH,
       paddingVertical: 8,
-      paddingHorizontal: 6,
+      paddingHorizontal: 8,
       borderRadius: 8,
     },
     dot: {
@@ -655,10 +656,11 @@ const s = themed(() =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+      minHeight: TOUCH,
       paddingVertical: 8,
       paddingHorizontal: 12,
-      marginTop: 6,
-      borderRadius: 10,
+      marginTop: 4,
+      borderRadius: 8,
       backgroundColor: C.card,
       borderWidth: 1,
       borderColor: C.line,

@@ -46,7 +46,7 @@ function KindLine({ i, n }: { i: InboxWords; n: Notice }) {
   const waits = n.part === 'waiting';
   return (
     <View style={s.kind}>
-      {waits ? <View style={[s.kindDot, { backgroundColor: bad ? C.minus : C.waiting }]} /> : <Icon d={ICON.check} size={14} color={C.done} />}
+      {waits ? <View style={[s.kindDot, { backgroundColor: bad ? C.minus : C.waiting }]} /> : <Icon d={ICON.check} size={14} color={C.subtle} />}
       <T look="sm" color={bad ? C.minus : waits ? C.waiting : C.muted} style={MEDIUM}>{i.kinds[n.kind]}</T>
     </View>
   );
@@ -64,12 +64,12 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
       <Face n={n} bots={bots} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={s.head}>
-          <T one accessibilityRole="header" style={{ flex: 1, fontSize: 16, letterSpacing: -0.24, ...STRONG }}>{nameOf(n, i)}</T>
+          <T one accessibilityRole="header" style={{ flex: 1, ...STRONG }}>{nameOf(n, i)}</T>
           <T look="sm" color={C.subtle}>{when}</T>
         </View>
         <KindLine i={i} n={n} />
-        {n.text ? <T muted style={{ marginTop: 4, fontSize: 14, lineHeight: 19 }}>{n.text}</T> : null}
-        {n.command ? <View style={s.code}><T mono numberOfLines={can.allow ? undefined : 6} style={{ fontSize: 13, lineHeight: 18 }}>{n.command}</T></View> : null}
+        {n.text ? <T look="sm" muted style={{ marginTop: 4 }}>{n.text}</T> : null}
+        {n.command ? <View style={s.code}><T mono look="sm" numberOfLines={can.allow ? undefined : 6}>{n.command}</T></View> : null}
         {can.cut ? <T look="sm" color={C.waiting} style={{ marginTop: 6 }}>{i.cut}</T> : null}
         <View style={s.buttons}>
           {can.allow ? <Button kind="main" label={w.allow} disabled={busy} onPress={() => onAnswer({ allow: true })} /> : null}
@@ -137,11 +137,11 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
 
 const s = themed(() => StyleSheet.create({
   number: { position: 'absolute', top: 4, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center' },
-  card: { flexDirection: 'row', gap: 12, borderWidth: 1, borderColor: C.waitingLine, borderRadius: 14, backgroundColor: C.card, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 14 },
+  card: { flexDirection: 'row', gap: 12, borderWidth: 1, borderColor: C.waitingLine, borderRadius: 12, backgroundColor: C.card, padding: 12 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   kind: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   kindDot: { width: 7, height: 7, borderRadius: 4 },
-  code: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: C.canvas },
+  code: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: C.raised },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  row: { alignItems: 'flex-start', paddingVertical: 11 },
+  row: { alignItems: 'flex-start', paddingVertical: 12 },
 }));
