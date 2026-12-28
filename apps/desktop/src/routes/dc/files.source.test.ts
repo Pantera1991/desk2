@@ -17,7 +17,7 @@ describe("project HTML source", () => {
     expect(view.renderVals()).toMatchObject({ nativeFile: false, editing: true, source: "<h1>Before</h1>" });
     view.renderVals().editText({ target: { value: "<h1>After</h1>" } });
     await view.saveCurrent();
-    expect(saveProjectFile).toHaveBeenCalledWith("index.html", "/fixture/site/index.html", "<h1>After</h1>");
+    expect(saveProjectFile).toHaveBeenCalledWith("index.html", "/fixture/site/index.html", "<h1>After</h1>", "<h1>Before</h1>");
 
     await view.renderVals().toggleEdit();
     expect(view.renderVals()).toMatchObject({ nativeFile: true, editing: false });

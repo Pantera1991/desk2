@@ -2439,4 +2439,13 @@ export const screensEn: Record<string, string> = {
   "Desk sprawdził wygląd przed „gotowe” · poprawione: {n}": "Desk checked appearance before “done” · fixed: {n}",
   "Wczytuję zdjęcie…": "Loading screenshot…",
   "Nie udało się wczytać zdjęcia tego widoku.": "Could not load the screenshot for this view.",
+  "Zapisz i zamknij": "Save and close",
+  "Zamknij bez zapisywania": "Close without saving",
+  "{name} ma niezapisane zmiany.": "{name} has unsaved changes.",
+  "Nie zapisano: {name} zmienił się na dysku.": "Not saved: {name} has changed on the disk.",
+  "Ten plik zmienił się na dysku, odkąd zaczęto edycję. Twoja wersja nie jest zapisana.": "This file has changed on the disk since the edit began. Your version is not saved.",
+  "Zapisz moją wersję": "Save my version",
+  "Odrzuć moją i wczytaj z dysku": "Discard mine and load from disk",
+  "Tych zmian nie ma jeszcze w plikach. Desk zachowa je i pokaże po ponownym uruchomieniu.": "These changes are not in the files yet. Desk keeps them and shows them after the next start.",
+  "przepadnie po zamknięciu": "will be lost when Desk closes",
 };

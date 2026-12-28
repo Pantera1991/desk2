@@ -1447,7 +1447,12 @@ export const api = {
     invoke<void>("preview_nav", { action }),
   readText: async (path: string): Promise<string> =>
     isTauriRuntime() ? invoke<string>("read_text", { path }) : "// Preview file content\n",
-  writeText: async (path: string, text: string): Promise<void> => invoke<void>("write_text", { path, text }),
+  /** False: the file has another text by now than `base`, so nothing was written. */
+  writeText: async (path: string, text: string, base?: string): Promise<boolean> => invoke<boolean>("write_text", { path, text, base: base ?? null }),
+  /** How many files have changes that are not saved: Desk asks before it ends. */
+  filesUnsaved: async (count: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("files_unsaved", { count });
+  },
   searchFiles: async (path: string, query: string): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("search_files", { path, query }) : [],
   revealPath: async (path: string): Promise<void> => {

@@ -11,6 +11,7 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { projectIconPath } from "@/lib/projectIcons";
+import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
 import { allNestedElsewhere, answerFrameApproval, branchRows, foldedUnder, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
@@ -177,6 +178,9 @@ export class Component extends DCLogic {
       previewWide: false,
       pvEdit: false,
       pvDraft: '',
+      /** The text on the disk that the edit began from, and whether the disk has another one by now. */
+      pvBase: '',
+      pvChanged: false,
       pvFiles: [],
       pvFilesProj: '',
       pvProjectPath: '',
@@ -564,6 +568,9 @@ export class Component extends DCLogic {
       const activeKind = this.state.previewKind;
       if (explicitRel) {
         await this.loadPreviewFile(projPath, explicitRel, wantedKind);
+      } else if (fileDraftsIn(projPath).length) {
+        // An edit that was left opens again, with the text that was not saved (M-42).
+        await this.loadPreviewFile(projPath, fileDraftsIn(projPath).at(-1).rel);
       } else {
         const picked = pickPreviewFile(files, activeKind);
         if (picked) {
@@ -601,10 +608,22 @@ export class Component extends DCLogic {
     try {
       const res = await this.props.actions.readProjectFile(projPath, rel);
       if (!this.alive || seq !== this.pvSeq) return;
-      this.setState({ pvLoading: false, pvAbsPath: res.absPath, pvText: res.text, pvError: '' });
+      const draft = fileDraft(projPath, rel);
+      const other = !!draft && !sameText(draft.base, res.text) && !sameText(draft.source, res.text);
+      const base = other ? draft.base : res.text;
+      if (draft && !other) keepFileDraft(projPath, rel, draft.source, base);
+      const unsaved = fileDraft(projPath, rel);
+      this.setState({
+        pvLoading: false, pvAbsPath: res.absPath, pvText: res.text, pvError: '', pvBase: base, pvChanged: other,
+        ...(unsaved ? { pvEdit: true, pvDraft: unsaved.source } : {})
+      });
     } catch (e) {
       if (!this.alive || seq !== this.pvSeq) return;
-      this.setState({ pvLoading: false, pvAbsPath: '', pvText: '', pvError: String(e) });
+      const draft = fileDraft(projPath, rel);
+      if (!draft) { this.setState({ pvLoading: false, pvAbsPath: '', pvText: '', pvError: String(e) }); return; }
+      // The file is gone, but the text that was not saved is not.
+      this.setState({ pvLoading: false, pvAbsPath: '', pvText: draft.base, pvError: '', pvBase: draft.base, pvEdit: true, pvDraft: draft.source, pvChanged: true });
+      this.notify(String(e));
     }
   }
 
@@ -679,7 +698,32 @@ export class Component extends DCLogic {
     void this.loadPreviewFile(proj.path, trimmed);
   }
 
-  async savePreviewFile() {
+  typePreview(value) {
+    const s = this.state;
+    this.setState({ pvDraft: value });
+    keepFileDraft(s.pvProjectPath, s.pvRelPath, value, s.pvBase);
+  }
+
+  /** Back to the text on the disk. The message can undo it. */
+  discardPreview() {
+    const { pvProjectPath: project, pvRelPath: rel } = this.state;
+    const draft = fileDraft(project, rel);
+    if (!draft) return;
+    dropFileDraft(project, rel);
+    const reload = () => {
+      const now = this.state;
+      if (this.alive && now.pvProjectPath === project && now.pvRelPath === rel) void this.loadPreviewFile(project, rel, now.previewKind, false);
+    };
+    this.setState({ pvEdit: false, pvDraft: '', pvChanged: false });
+    reload();
+    this.notify(this.tr('Odrzucono zmiany w {path}.', { path: rel }), this.tr('Cofnij'), () => {
+      keepFileDraft(project, rel, draft.source, draft.base);
+      reload();
+    });
+  }
+
+  /** `over`: the person knows that the file has another text by now and wants this one. */
+  async savePreviewFile(over = false) {
     const s = this.state;
     const rel = s.pvRelPath;
     const projPath = s.pvProjectPath;
@@ -692,9 +736,18 @@ export class Component extends DCLogic {
     this.pvSavingKeys.add(saveKey);
     this.setState({ pvSaving: true });
     try {
-      await this.props.actions.saveProjectFile(projPath, rel, absPath, draft);
+      const written = await this.props.actions.saveProjectFile(projPath, rel, absPath, draft, over ? undefined : s.pvBase);
       this.pvSavingKeys.delete(saveKey);
+      if (written !== false) fileDraftSaved(projPath, rel, draft);
       if (!this.alive) return;
+      if (written === false) {
+        this.setState((cur) => ({
+          pvSaving: this.pvSavingKeys.has(`${cur.pvProjectPath}\0${cur.pvRelPath}`),
+          ...(cur.pvProjectPath === projPath && cur.pvRelPath === rel ? { pvChanged: true } : {})
+        }));
+        this.notify(this.tr('Nie zapisano: {name} zmienił się na dysku.', { name: rel }));
+        return;
+      }
       this.setState((cur) => {
         const curKey = `${cur.pvProjectPath}\0${cur.pvRelPath}`;
         const savingPatch = { pvSaving: this.pvSavingKeys.has(curKey) };
@@ -704,6 +757,8 @@ export class Component extends DCLogic {
         return {
           ...savingPatch,
           pvText: draft,
+          pvBase: draft,
+          pvChanged: false,
           pvEdit: cur.pvDraft === draft ? false : cur.pvEdit
         };
       });
@@ -1919,11 +1974,14 @@ export class Component extends DCLogic {
 
     const isTauri = !!this.props.isTauri;
     const isTsv = s.pvRelPath.toLowerCase().endsWith('.tsv');
-    const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(s.pvText, isTsv ? '\t' : ',') : { headers: [], rows: [] };
+    // The preview shows what is typed, also before it is saved.
+    const pvShown = fileDraft(s.pvProjectPath, s.pvRelPath)?.source ?? s.pvText;
+    const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(pvShown, isTsv ? '\t' : ',') : { headers: [], rows: [] };
     const pvFileName = s.pvRelPath || '—';
     const pvHasFile = !!s.pvRelPath && !s.pvLoading && !s.pvError;
     const pvIsNativeFile = pvHasFile && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
     const pvEditable = pvHasFile && !pvIsNativeFile && (s.previewKind === 'md' || s.previewKind === 'csv' || s.previewKind === 'code');
+    const pvUnsaved = pvEditable && !!fileDraft(s.pvProjectPath, s.pvRelPath);
     const pvEmpty = s.previewKind !== 'img' && !s.pvLoading && !s.pvError && !s.pvRelPath;
     const pvEmptyText = s.previewKind === 'img' || pvIsNativeFile
       ? (s.pvRelPath ? this.tr('Podgląd obrazów działa w aplikacji desktopowej Desk.') : this.tr('Brak pliku tego typu w projekcie.'))
@@ -2128,7 +2186,11 @@ export class Component extends DCLogic {
       pvEditLabel: s.pvEdit ? 'Podgląd' : '✎ Edytuj',
       pvFileName,
       pvDraft: s.pvDraft,
-      typePvDraft: (e) => this.setState({ pvDraft: e.target.value }),
+      typePvDraft: (e) => this.typePreview(e.target.value),
+      pvUnsaved,
+      pvChanged: s.pvChanged && !!pvUnsaved,
+      discardPv: () => this.discardPreview(),
+      savePvMine: () => void this.savePreviewFile(true),
       pvEditKey: (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
@@ -2142,13 +2204,13 @@ export class Component extends DCLogic {
           this.setState({ pvEdit: false });
           return;
         }
-        this.setState({ pvEdit: true, pvDraft: s.pvText });
+        this.setState({ pvEdit: true, pvDraft: fileDraft(s.pvProjectPath, s.pvRelPath)?.source ?? s.pvText });
       },
       savePvFile: () => void this.savePreviewFile(),
-      mdBlocks: s.previewKind === 'md' && pvHasFile ? parseMdBlocks(s.pvText) : [],
+      mdBlocks: s.previewKind === 'md' && pvHasFile ? parseMdBlocks(pvShown) : [],
       csvHeaders: csvParsed.headers,
       csvRows: csvParsed.rows,
-      codeLines: s.previewKind === 'code' && pvHasFile ? String(s.pvText).split('\n').map((line, i) => ({ num: String(i + 1).padStart(2, ' '), text: line })) : [],
+      codeLines: s.previewKind === 'code' && pvHasFile ? String(pvShown).split('\n').map((line, i) => ({ num: String(i + 1).padStart(2, ' '), text: line })) : [],
       closePopovers: () => this.setState({ branchMenuId: null, moreMenuId: null }),
       branchMenuOpen: !!branchProj,
       branchMenuFrame: branchProj ? branchProj.name : '',

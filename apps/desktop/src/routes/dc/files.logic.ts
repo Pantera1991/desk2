@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Pliki.dc.html (mockup runtime contract); data and actions come from props (routes/files.tsx, filesModel.ts).
 import { DCLogic } from "@/dc/logic";
+import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import {
   HOME_URL,
   ORDERS_URL,
@@ -36,6 +37,11 @@ function isReducedMotion() {
   return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+const isDirtyBuffer = (buf) => !!buf && !sameText(buf.source, buf.saved);
+
+/** The tabs of the files with changes that are not saved. The last one is read and shown by `showUnsaved`. */
+const unsavedTabs = (projectPath) => fileDraftsIn(projectPath).map((d) => d.rel);
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -52,12 +58,16 @@ export class Component extends DCLogic {
       expanded: {},
       loadedDirs: {},
       extraPaths: [],
-      tabs: [],
+      tabs: unsavedTabs(this.lastProject),
       current: "",
       selected: "",
       buffers: {},
       absPaths: {},
       editing: {},
+      /** Files that have another text on the disk than the one their edit began from. */
+      changed: {},
+      /** The tab that asks what to do with its changes. */
+      closing: "",
       fileLoading: false,
       fileError: "",
       saving: false,
@@ -81,6 +91,22 @@ export class Component extends DCLogic {
 
   componentDidMount() {
     this.alive = true;
+    this.showUnsaved();
+  }
+
+  /** An edit that was left opens again, with the text that was not saved (M-42). */
+  showUnsaved() {
+    const last = this.state.current ? "" : unsavedTabs(this.lastProject).at(-1);
+    if (last) void this.openFile(last, true);
+  }
+
+  /** Every change of a text goes through here, so that it is kept outside this screen too. */
+  changeBuffer(path, change) {
+    const buf = this.state.buffers[path];
+    if (!buf) return;
+    const next = change(buf);
+    this.setState((s) => ({ buffers: { ...s.buffers, [path]: next } }));
+    keepFileDraft(this.lastProject, path, next.source, next.saved);
   }
 
   componentWillUnmount() {
@@ -105,12 +131,14 @@ export class Component extends DCLogic {
         expanded: {},
         loadedDirs: {},
         extraPaths: [],
-        tabs: [],
+        tabs: unsavedTabs(projectPath),
         current: "",
         selected: "",
         buffers: {},
         absPaths: {},
         editing: {},
+        changed: {},
+        closing: "",
         fileLoading: false,
         fileError: "",
         saving: false,
@@ -127,6 +155,7 @@ export class Component extends DCLogic {
         loading: false,
         webError: "",
       });
+      this.showUnsaved();
       return;
     }
 
@@ -276,6 +305,8 @@ export class Component extends DCLogic {
     this.props.actions?.recordRecent?.(path);
     const kind = classifyFile(path);
     const isNative = isNativePreviewKind(kind);
+    // A text that was not saved is shown in the editor, where it says so.
+    if (!this.state.buffers[path] && fileDraft(this.lastProject, path)) edit = true;
     const editSource = kind === "html" && (edit ?? this.state.editing[path]);
 
     this.setState((s) => {
@@ -315,6 +346,10 @@ export class Component extends DCLogic {
       const result = await this.props.actions.readProjectFile(path, kind === "html");
       if (!this.alive || seq !== this.fileSeq) return;
       const hitLine = !line && searchTerm ? findFirstMatchLine(result.text, searchTerm) : line;
+      const draft = fileDraft(this.lastProject, path);
+      const other = !!draft && !sameText(draft.base, result.text) && !sameText(draft.source, result.text);
+      const saved = other ? draft.base : result.text;
+      if (draft && !other) keepFileDraft(this.lastProject, path, draft.source, saved);
       this.setState((s) => ({
         fileLoading: false,
         fileError: "",
@@ -323,17 +358,51 @@ export class Component extends DCLogic {
         absPaths: { ...s.absPaths, [path]: result.absPath },
         buffers: {
           ...s.buffers,
-          [path]: s.buffers[path] || { source: result.text, saved: result.text, past: [], future: [] },
+          [path]: s.buffers[path] || { source: draft ? draft.source : result.text, saved, past: [], future: [] },
         },
+        changed: { ...s.changed, [path]: other },
       }));
     } catch (e) {
       if (!this.alive || seq !== this.fileSeq) return;
+      const draft = fileDraft(this.lastProject, path);
+      if (draft) {
+        // The file is gone, but the text that was not saved is not.
+        this.setState((s) => ({
+          fileLoading: false,
+          fileError: String(e),
+          buffers: { ...s.buffers, [path]: { source: draft.source, saved: draft.base, past: [], future: [] } },
+        }));
+        return;
+      }
       this.setState((s) => ({
         fileLoading: false,
         fileError: String(e),
         editing: kind === "html" ? { ...s.editing, [path]: false } : s.editing,
       }));
     }
+  }
+
+  /** The cross of a tab: changes that are not saved ask first. */
+  askCloseTab(path) {
+    const buf = this.state.buffers[path];
+    if (buf ? isDirtyBuffer(buf) : fileDraft(this.lastProject, path)) this.setState({ closing: path, menu: "" });
+    else this.closeTab(path);
+  }
+
+  /** The file is read from the disk again. */
+  discard(path) {
+    dropFileDraft(this.lastProject, path);
+    this.setState((s) => {
+      const { [path]: _buffer, ...buffers } = s.buffers;
+      return { buffers, changed: { ...s.changed, [path]: false }, editing: { ...s.editing, [path]: false } };
+    });
+  }
+
+  async saveAndClose(path) {
+    // A tab that has not been shown since the start has only its draft: it is read first.
+    if (!this.state.buffers[path]) await this.openFile(path, true);
+    if (await this.saveFile(path)) this.closeTab(path);
+    else if (this.alive) this.setState({ closing: "" });
   }
 
   closeTab(path) {
@@ -350,6 +419,7 @@ export class Component extends DCLogic {
       return {
         tabs,
         current: nextCurrent,
+        closing: s.closing === path ? "" : s.closing,
         menu: "",
         focusLine: 0,
         fileError: "",
@@ -386,28 +456,42 @@ export class Component extends DCLogic {
     }));
   }
 
-  async saveCurrent() {
-    const path = this.state.current;
+  saveCurrent() {
+    return this.saveFile(this.state.current);
+  }
+
+  /** Whether the text is on the disk. `over`: the person knows that the file has another text by now and wants this one. */
+  async saveFile(path, over = false) {
     const projectPath = this.props.projectPath;
     const buf = this.state.buffers[path];
-    if (!path || path === HOME_URL || !buf || this.state.saving) return;
+    if (!path || path === HOME_URL || !buf || this.state.saving) return false;
     this.setState({ saving: true });
     try {
       const absPath = this.state.absPaths[path];
-      await this.props.actions.saveProjectFile(path, absPath, buf.source);
-      if (!this.alive || this.props.projectPath !== projectPath) return;
+      const written = await this.props.actions.saveProjectFile(path, absPath, buf.source, over ? undefined : buf.saved);
+      if (written !== false) fileDraftSaved(projectPath, path, buf.source);
+      if (!this.alive || this.props.projectPath !== projectPath) return written !== false;
+      if (written === false) {
+        this.setState((s) => ({ saving: false, changed: { ...s.changed, [path]: true } }));
+        this.notify(this.tr("Nie zapisano: {name} zmienił się na dysku.", { name: fileName(path) }));
+        return false;
+      }
       this.setState((s) => ({
         saving: false,
+        changed: { ...s.changed, [path]: false },
         buffers: {
           ...s.buffers,
           [path]: s.buffers[path] ? { ...s.buffers[path], saved: buf.source } : undefined,
         },
       }));
       this.notify(this.tr("Zapisano {name}", { name: fileName(path) }));
+      // What was typed while it was being saved is not on the disk.
+      return !isDirtyBuffer(this.state.buffers[path]);
     } catch (e) {
-      if (!this.alive || this.props.projectPath !== projectPath) return;
+      if (!this.alive || this.props.projectPath !== projectPath) return false;
       this.setState({ saving: false });
       this.notify(this.tr("Nie udało się zapisać: {e}", { e: String(e) }));
+      return false;
     }
   }
 
@@ -468,7 +552,7 @@ export class Component extends DCLogic {
         menu: s.menu === n.path,
         active: n.path === s.current,
         pad: `${n.parents.length * 17 + (n.folder ? 6 : 27)}px`,
-        dirty: !!buf && buf.source !== buf.saved,
+        dirty: buf ? isDirtyBuffer(buf) : !n.folder && !!fileDraft(projectPath, n.path),
         actionsAria: this.tr("Akcje folderu {path}", { path: n.path }),
         pick: (e) => {
           if (!n.folder) {
@@ -519,11 +603,11 @@ export class Component extends DCLogic {
         path: p,
         name,
         active: p === s.current,
-        dirty: !!buf && buf.source !== buf.saved,
+        dirty: buf ? isDirtyBuffer(buf) : !!fileDraft(projectPath, p),
         closeAria: this.tr("Zamknij {name}", { name }),
         ...iconForExt(p === HOME_URL ? "web" : fileExt(p)),
         select: (e) => void this.openFile(p, undefined, 0, "", e),
-        close: () => this.closeTab(p),
+        close: () => this.askCloseTab(p),
       };
     });
 
@@ -569,12 +653,7 @@ export class Component extends DCLogic {
                 toggle: () => {
                   const arr = source.split(/\r?\n/);
                   arr[idx] = arr[idx].replace(/\[([ xX ])\]/, (_, mark) => (mark === " " ? "[x]" : "[ ]"));
-                  this.setState((st) => ({
-                    buffers: {
-                      ...st.buffers,
-                      [cur]: putBufferSource(st.buffers[cur], arr.join("\n")),
-                    },
-                  }));
+                  this.changeBuffer(cur, (b) => putBufferSource(b, arr.join("\n")));
                 },
               };
             }
@@ -607,7 +686,7 @@ export class Component extends DCLogic {
       this.setState({ password: false });
     };
 
-    const isDirty = !!buf && buf.source !== buf.saved;
+    const isDirty = isDirtyBuffer(buf);
     const lineCountText = this.tr("Wiersze · {n} · UTF-8", { n: source.split(/\r?\n/).length });
 
     return {
@@ -674,6 +753,20 @@ export class Component extends DCLogic {
         void actions.reveal(target);
       },
       tabs,
+      closing: !!s.closing,
+      closingText: this.tr("{name} ma niezapisane zmiany.", { name: fileName(s.closing) }),
+      closeSaved: () => void this.saveAndClose(s.closing),
+      closeDiscarded: () => {
+        this.discard(s.closing);
+        this.closeTab(s.closing);
+      },
+      closeNot: () => this.setState({ closing: "" }),
+      changedOnDisk: fileOpen && isDirty && !!s.changed[cur],
+      saveMine: () => void this.saveFile(cur, true),
+      takeDisk: () => {
+        this.discard(cur);
+        void this.openFile(cur, true);
+      },
       noTabs: !tabs.length,
       emptyStateText: projectPath
         ? this.tr("Wybierz plik z drzewa lub otwórz stronę projektu.")
@@ -695,14 +788,10 @@ export class Component extends DCLogic {
         this.setState((st) => ({ editing: { ...st.editing, [cur]: !st.editing[cur] } }));
       },
       undo: () => {
-        this.setState((st) => ({
-          buffers: { ...st.buffers, [cur]: stepBufferHistory(st.buffers[cur], true) },
-        }));
+        this.changeBuffer(cur, (b) => stepBufferHistory(b, true));
       },
       redo: () => {
-        this.setState((st) => ({
-          buffers: { ...st.buffers, [cur]: stepBufferHistory(st.buffers[cur], false) },
-        }));
+        this.changeBuffer(cur, (b) => stepBufferHistory(b, false));
       },
       save: () => void this.saveCurrent(),
       noUndo: !buf || !buf.past.length,
@@ -710,9 +799,7 @@ export class Component extends DCLogic {
       source,
       editText: (e) => {
         const next = e.target.value;
-        this.setState((st) => ({
-          buffers: { ...st.buffers, [cur]: putBufferSource(st.buffers[cur], next) },
-        }));
+        this.changeBuffer(cur, (b) => putBufferSource(b, next));
       },
       editState: isDirty ? this.tr("Niezapisane zmiany") : this.tr("Zapisano"),
       lineCount: lineCountText,
@@ -812,6 +899,7 @@ export class Component extends DCLogic {
         const k = e.key.toLowerCase();
         if (k === "escape") {
           if (s.menu) closeMenu();
+          else if (s.closing) this.setState({ closing: "" });
           else if (inspected) this.setState({ inspected: "" });
           else if (isWeb && s.design) this.setState({ design: false });
           else if (editing) this.setState((st) => ({ editing: { ...st.editing, [cur]: false } }));
@@ -823,15 +911,7 @@ export class Component extends DCLogic {
         }
         if (k === "z" && editing && e.target.tagName !== "INPUT") {
           e.preventDefault();
-          if (e.shiftKey) {
-            this.setState((st) => ({
-              buffers: { ...st.buffers, [cur]: stepBufferHistory(st.buffers[cur], false) },
-            }));
-          } else {
-            this.setState((st) => ({
-              buffers: { ...st.buffers, [cur]: stepBufferHistory(st.buffers[cur], true) },
-            }));
-          }
+          this.changeBuffer(cur, (b) => stepBufferHistory(b, !e.shiftKey));
         }
       },
     };

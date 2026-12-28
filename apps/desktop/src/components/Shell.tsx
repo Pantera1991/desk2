@@ -1,3 +1,4 @@
+import { UnsavedFilesCount } from "@/components/UnsavedFiles";
 import { useTr } from "@/dc/useTr";
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -69,6 +70,7 @@ export function AppShell() {
     <div className="app2">
       <ToastProvider>
         <VoiceEngineNotice />
+        <UnsavedFilesCount />
         <NoticesProvider><ShellInner /></NoticesProvider>
       </ToastProvider>
     </div>

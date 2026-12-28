@@ -1362,9 +1362,10 @@ fn child_commits(app: State<App>, chats: State<chat::Chats>) -> std::collections
 }
 
 /// Closing the main window or choosing Quit from the app menu must ask first
-/// whenever sessions will end with Desk (no tmux) and at least one session is open (L-3, M-10).
-pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize) -> bool {
-    !persistent && live_sessions > 0
+/// whenever sessions will end with Desk (no tmux) and at least one session is open (L-3, M-10), or a file
+/// has changes that are not saved (M-42).
+pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize, unsaved_files: usize) -> bool {
+    unsaved_files > 0 || (!persistent && live_sessions > 0)
 }
 
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
@@ -2275,8 +2276,20 @@ fn read_text(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_text(path: String, text: String) -> Result<(), String> {
-    preview::write_text(Path::new(&path), &text)
+fn write_text(path: String, text: String, base: Option<String>) -> Result<bool, String> {
+    preview::write_text(Path::new(&path), &text, base.as_deref())
+}
+
+/// Files with changes that are not saved yet, as the page counts them.
+static UNSAVED_FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[tauri::command]
+fn files_unsaved(count: usize) {
+    UNSAVED_FILES.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn unsaved_files() -> usize {
+    UNSAVED_FILES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -4787,7 +4800,7 @@ pub fn run() {
                 }
                 let state = app.state::<App>();
                 let chats = app.state::<chat::Chats>();
-                if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len())
+                if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files())
                     && let Some(w) = crate::main_window(app)
                 {
                     let _ = w.unminimize();
@@ -5427,6 +5440,7 @@ pub fn run() {
             preview_nav,
             read_text,
             write_text,
+            files_unsaved,
             open_external,
             chat_dir,
             prompt_ai::chat_rewrite,
@@ -5658,7 +5672,7 @@ pub fn run() {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     let state = window.state::<App>();
                     let chats = window.state::<chat::Chats>();
-                    if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len()) {
+                    if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files()) {
                         api.prevent_close();
                         let _ = window.unminimize();
                         let _ = window.set_focus();
@@ -6863,11 +6877,16 @@ mod automations_lock_tests {
 
     #[test]
     fn confirms_quit_without_tmux_when_sessions_are_open() {
-        assert!(super::should_confirm_quit(false, 1));
-        assert!(super::should_confirm_quit(false, 3));
-        assert!(!super::should_confirm_quit(false, 0));
-        assert!(!super::should_confirm_quit(true, 1));
-        assert!(!super::should_confirm_quit(true, 0));
+        assert!(super::should_confirm_quit(false, 1, 0));
+        assert!(super::should_confirm_quit(false, 3, 0));
+        assert!(!super::should_confirm_quit(false, 0, 0));
+        assert!(!super::should_confirm_quit(true, 1, 0));
+        assert!(!super::should_confirm_quit(true, 0, 0));
+    }
+
+    #[test]
+    fn confirms_quit_when_a_file_has_unsaved_changes() {
+        assert!(super::should_confirm_quit(true, 0, 1));
     }
 }
 

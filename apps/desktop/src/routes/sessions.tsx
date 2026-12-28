@@ -573,11 +573,11 @@ export function SessionsView() {
       const text = await api.readText(absPath);
       return { absPath, text };
     },
-    saveProjectFile: async (projectPath: string, rel: string, absPath: string | undefined, text: string): Promise<void> => {
+    saveProjectFile: async (projectPath: string, rel: string, absPath: string | undefined, text: string, base?: string): Promise<boolean> => {
       if (!tauri) throw new Error(tr("Zapis pliku wymaga aplikacji desktopowej Desk."));
       const target = absPath || (await api.previewFile(projectPath, rel));
       if (!absPath) await api.previewVisible(false).catch(() => {});
-      await api.writeText(target, text);
+      return api.writeText(target, text, base);
     },
     showNativeFile: async (projectPath: string, rel: string): Promise<void> => {
       if (!tauri) return;

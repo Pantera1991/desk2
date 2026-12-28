@@ -1,3 +1,5 @@
+import { UnsavedFiles } from "@/components/UnsavedFiles";
+import { useFileDrafts } from "@/lib/fileDrafts";
 import { useEffect, useRef, useState } from "react";
 import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
@@ -125,6 +127,7 @@ export function UpdateDialog({
   const [confirmSessions, setConfirmSessions] = useState<SessionInfo[] | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const bar = updateProgressView(progress);
+  const unsaved = useFileDrafts().length;
   const runInstall = () => {
     setBusy(true);
     setProgress(null);
@@ -154,7 +157,7 @@ export function UpdateDialog({
           setCheckingSessions(false);
         }
       }
-      if (running.length > 0) {
+      if (running.length > 0 || unsaved > 0) {
         setConfirmSessions(running);
         setConfirming(true);
         return;
@@ -189,6 +192,7 @@ export function UpdateDialog({
           </ul>
         </div>
       )}
+      {confirming && <UnsavedFiles />}
       {busy && (
         <div className="stack" style={{ gap: 6 }}>
           <div className="bar" role="progressbar" aria-label={t("upd.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={bar.percent}>
@@ -225,6 +229,7 @@ export function QuitDialog({
       {!persistent && tmuxMissing && (
         <div className="muted caption">{t("quit.tmuxHint")}</div>
       )}
+      <UnsavedFiles />
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
         <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>

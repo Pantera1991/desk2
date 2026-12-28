@@ -434,8 +434,17 @@
 </sc-if>
 </sc-if>
 </div>
+<sc-if value="{{pvChanged}}" hint-placeholder-val="{{false}}">
+<div class="se-filebar row between se-changed" role="alert">
+<span class="se-small">Ten plik zmienił się na dysku, odkąd zaczęto edycję. Twoja wersja nie jest zapisana.</span>
+<button class="btn-ghost btn-sm" onClick="{{savePvMine}}">Zapisz moją wersję</button>
+</div>
+</sc-if>
 <div class="se-filebar row between">
 <span class="mono muted se-small cut">{{pvFileName}}</span>
+<sc-if value="{{pvUnsaved}}" hint-placeholder-val="{{false}}">
+<span class="row se-small" style="gap: 6px"><span class="dot dot--accent"></span>Niezapisane zmiany <button class="btn-ghost btn-sm" onClick="{{discardPv}}">Odrzuć zmiany</button></span>
+</sc-if>
 <sc-if value="{{pvEditable}}" hint-placeholder-val="{{false}}">
 <div class="row" style="gap: 6px">
 <button class="btn-ghost btn-sm" onClick="{{togglePvEdit}}" aria-pressed="{{pvEditMode}}">{{pvEditLabel}}</button>

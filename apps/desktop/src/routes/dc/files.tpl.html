@@ -88,6 +88,16 @@
       </div>
     </sc-for>
   </nav>
+  <sc-if value="{{closing}}" hint-placeholder-val="{{false}}">
+    <div class="err-bar between" role="alertdialog" aria-label="{{closingText}}">
+      <span>{{closingText}}</span>
+      <div class="row wrap">
+        <button class="primary btn-primary btn-sm" autoFocus="{{true}}" onClick="{{closeSaved}}" disabled="{{saving}}">Zapisz i zamknij</button>
+        <button class="sbtn" onClick="{{closeDiscarded}}">Zamknij bez zapisywania</button>
+        <button class="sbtn" onClick="{{closeNot}}">Anuluj</button>
+      </div>
+    </div>
+  </sc-if>
   <sc-if value="{{noTabs}}" hint-placeholder-val="{{false}}">
     <div class="stack grow" style="align-items:center; justify-content:center; padding: 24px; text-align:center">
       <span class="t-accent"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
@@ -124,6 +134,15 @@
         <button class="sbtn" onClick="{{sendFile}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg> Wyślij do sesji</button>
       </div>
     </header>
+    <sc-if value="{{changedOnDisk}}" hint-placeholder-val="{{false}}">
+      <div class="err-bar between" role="alert">
+        <span>Ten plik zmienił się na dysku, odkąd zaczęto edycję. Twoja wersja nie jest zapisana.</span>
+        <div class="row wrap">
+          <button class="sbtn" onClick="{{saveMine}}" disabled="{{saving}}">Zapisz moją wersję</button>
+          <button class="sbtn" onClick="{{takeDisk}}">Odrzuć moją i wczytaj z dysku</button>
+        </div>
+      </div>
+    </sc-if>
     <sc-if value="{{hasFileError}}" hint-placeholder-val="{{false}}">
       <div class="err-bar" role="alert">{{fileError}}</div>
     </sc-if>

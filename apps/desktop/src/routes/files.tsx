@@ -137,11 +137,11 @@ export function FilesView() {
         const text = await api.readText(absPath);
         return { absPath, text };
       },
-      saveProjectFile: async (rel: string, absPath: string | undefined, text: string): Promise<void> => {
-        if (!tauri) return;
+      saveProjectFile: async (rel: string, absPath: string | undefined, text: string, base?: string): Promise<boolean> => {
+        if (!tauri) return true;
         const target = absPath || (await api.previewFile(projectPath, rel));
         if (!absPath) await api.previewVisible(false).catch(() => {});
-        await api.writeText(target, text);
+        return api.writeText(target, text, base);
       },
       showNativeFile: async (rel: string): Promise<void> => {
         if (!tauri) return;
