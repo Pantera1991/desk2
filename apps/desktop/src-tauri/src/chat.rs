@@ -1469,7 +1469,11 @@ impl Chat {
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
-                turn.allow_looking(&mut events)
+                turn.allow_looking(&mut events).or_else(|| {
+                    (self.config.permission != Permission::Read && process.desk_mcp.is_some())
+                        .then(|| turn.allow_desk_gated(&mut events))
+                        .flatten()
+                })
             }
         };
         events.splice(0..0, taken);
