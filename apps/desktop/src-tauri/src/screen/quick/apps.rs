@@ -160,7 +160,9 @@ pub fn web_url(raw: &str) -> Option<url::Url> {
 /// True when `actual` is the same https destination as `expected` (allowing an optional "www." redirect
 /// and, when `expected` is a domain root, any landing path on that same host).
 pub fn same_web_page(expected: &url::Url, actual: &url::Url) -> bool {
-    let host = |u: &url::Url| u.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h));
+    fn host(url: &url::Url) -> Option<&str> {
+        url.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h))
+    }
     if host(expected).is_none()
         || host(expected) != host(actual)
         || expected.port_or_known_default() != actual.port_or_known_default()
