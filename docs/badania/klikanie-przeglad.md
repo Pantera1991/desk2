@@ -6,6 +6,14 @@ Stan: 28.12.2026, gałąź `wf/noc-2812/klikanie-przeglad` (kod z `archiwum/klik
 **Wniosek:** kodu z archiwum nie można było wydać. Po poprawkach zasady zgody są co najmniej tak ścisłe jak na macOS, ale
 nikt jeszcze nie kliknął na żywo ani na Windows, ani na Linuksie. Przed wydaniem trzeba przejść listę prób na końcu.
 
+## Kompilacja i testy
+
+- **Linux** (Colab, biblioteki jak w `ci.yml`): `cargo check --lib` i `cargo test --lib screen::` przechodzą.
+- **Windows**: `cargo xwin check --lib --tests --target x86_64-pc-windows-msvc` na Linuksie przechodzi. To sprawdza typy i
+  sygnatury Win32, ale nie łączy programu ani nie uruchamia testów na Windows.
+- **Front**: typy i powiązane testy (`desk.check_changed`) przechodzą.
+- **macOS**: nieskompilowane, patrz niżej.
+
 ## Co działa po przeglądzie
 
 | | Windows | Linux X11 | Linux Wayland |
