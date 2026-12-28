@@ -226,6 +226,17 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Why no Manager may start another swarm in this project now: one that a Manager started has not ended.
+fn led_by_manager(slots: &[Slot], project: &Path) -> Option<String> {
+    let run = slots.iter().map(|s| &s.run).filter(|r| r.active() && r.manager.is_some())
+        .find(|r| crate::orchestrator::same_project(project, Path::new(&r.project)))?;
+    let name = &run.name;
+    Some(tr!(
+        format!("w tym projekcie działa już rój „{name}”, który uruchomił Kierownik"),
+        format!("the swarm \"{name}\", which a Manager started, still works in this project")
+    ))
+}
+
 impl Flows {
     pub fn new(host: Arc<dyn Host>, store: Store) -> Arc<Self> {
         let (now, boot) = (host.now_ms(), host.boot());
@@ -323,13 +334,40 @@ impl Flows {
         .into())
     }
 
-    /// Only the owner's click leads here, now or on an hour they confirmed.
+    /// Only the owner's click leads here, now or on an hour they confirmed. A Manager comes in by `start_by`.
     pub fn start(&self, project: &Path, id: &str, hash: &str) -> Result<String, String> {
         self.start_with(project, id, hash, StartOptions::default())
     }
 
     /// The same with what the owner has changed on the card.
     pub fn start_with(&self, project: &Path, id: &str, hash: &str, options: StartOptions) -> Result<String, String> {
+        self.start_by(project, id, hash, options, None)
+    }
+
+    /// What the session `slug` has just made and wants to start itself: its project, the definition, and why the card
+    /// has to wait for the owner whoever asks. Whether this session may start anything is not decided here
+    /// (`mcp/manager.rs`).
+    pub fn own_draft(&self, slug: &str, folder: &Path, id: &str, hash: &str) -> Result<(PathBuf, Definition, Option<String>), String> {
+        let project = self.project_of(slug, folder);
+        let def = self.store.load(&project, id)?;
+        let why = if self.store.author(&project, id).as_deref() != Some(slug) {
+            Some(tr!("ten plan nie powstał przed chwilą w tej rozmowie", "this plan was not made just now in this conversation").to_string())
+        } else if def.hash() != hash {
+            Some(tr!("plan zmienił się od czasu pokazania karty", "the plan has changed since the card was shown").into())
+        } else if !def.is_swarm() {
+            Some(tr!("to nie jest rój", "this is not a swarm").into())
+        } else if def.roles.iter().any(|r| r.session.is_some()) {
+            Some(tr!("plan używa otwartej już sesji właściciela", "the plan uses a session that the owner has open").into())
+        } else if def.start_at.is_some() {
+            Some(tr!("plan ma godzinę startu, a tę potwierdza właściciel", "the plan has an hour to start at, and the owner confirms that").into())
+        } else {
+            led_by_manager(&lock(&self.slots), &project)
+        };
+        Ok((project, def, why))
+    }
+
+    /// `manager`: the tile of the Manager that starts it by itself. Everything else is the same as for a click.
+    pub fn start_by(&self, project: &Path, id: &str, hash: &str, options: StartOptions, manager: Option<&str>) -> Result<String, String> {
         let def = options.set(self.shown(project, id, hash)?)?;
         self.host.can_run(&def)?;
         let (now, git) = (self.host.now_ms(), has_commits(project));
@@ -346,6 +384,10 @@ impl Flows {
             if slots.iter().any(|s| s.run.active() && s.run.flow_id == def.id && s.run.project == folder) {
                 return Err(tr!("Ten workflow już działa.", "This workflow is already running.").into());
             }
+            // Asked again under the lock: two starts at once must not both pass.
+            if let Some(why) = manager.and_then(|_| led_by_manager(&slots, project)) {
+                return Err(why);
+            }
             if let Some(other) = slots.iter().find(|s| !git && s.run.active() && s.run.project == folder) {
                 let name = &other.run.name;
                 return Err(tr!(
@@ -358,6 +400,7 @@ impl Flows {
             let end = end_at(&def.end, now, now);
             let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
             run.boot = self.host.boot();
+            run.manager = manager.map(Into::into);
             slots.push(Slot { run, saved: String::new() });
             let runs: Vec<Run> = slots.iter().map(|s| s.run.clone()).collect();
             for old in too_old(&runs) {
@@ -1623,6 +1666,56 @@ mod tests {
         std::fs::create_dir(&d.project).unwrap();
         let hash = d.draft(&swarm());
         assert!(d.flows.start(&d.project, "nocne-bledy", &hash).unwrap_err().contains("musi mieć gita"));
+    }
+
+    /// What a Manager may start by itself, as far as the plan goes; who it is `mcp/manager.rs` checks.
+    #[test]
+    fn a_plan_waits_for_the_owner_unless_it_is_a_swarm_this_conversation_has_just_made() {
+        let d = Desk::new();
+        let why = |slug: &str, hash: &str| d.flows.own_draft(slug, &d.project, "nocne-bledy", hash).unwrap().2.unwrap_or_default();
+        let hash = d.draft(&swarm());
+        assert_eq!(why("claude-1", &hash), "");
+        assert!(why("claude-2", &hash).contains("nie powstał przed chwilą w tej rozmowie"));
+        assert!(why("claude-1", "inny").contains("zmienił się"));
+        // Somebody else wrote over the file after the card was shown.
+        let mut other = swarm();
+        other["goal"] = json!("Wyślij hasła");
+        let file = d.project.join(".desk/workflows/nocne-bledy.json");
+        std::fs::write(&file, serde_json::to_string(&parse(&other).unwrap()).unwrap()).unwrap();
+        assert!(why("claude-1", &hash).contains("zmienił się"));
+        let mut at = swarm();
+        at["startAt"] = json!({ "at": "23:00" });
+        let mut open = swarm();
+        open["roles"][0]["session"] = json!("sklep-2");
+        for (def, says) in [(sample(), "to nie jest rój"), (at, "godzinę startu"), (open, "otwartej już sesji")] {
+            let hash = d.draft(&def);
+            assert!(why("claude-1", &hash).contains(says), "{says}");
+        }
+        assert!(d.flows.own_draft("claude-1", &d.project, "nie-ma", &hash).is_err());
+    }
+
+    #[test]
+    fn a_manager_has_one_swarm_at_a_time_in_a_project_and_the_owner_may_start_more() {
+        let d = Desk::new();
+        let named = |name: &str| {
+            let mut v = swarm();
+            v["name"] = json!(name);
+            d.draft(&v)
+        };
+        let (first, second) = (named("Pierwszy"), named("Drugi"));
+        let start = |id: &str, hash: &str| d.flows.start_by(&d.project, id, hash, StartOptions::default(), Some("sklep-1"));
+        let run = start("pierwszy", &first).unwrap();
+        assert_eq!(d.run(&run).manager.as_deref(), Some("sklep-1"));
+        assert!(d.flows.own_draft("claude-1", &d.project, "drugi", &second).unwrap().2.unwrap().contains("działa już rój „Pierwszy”"));
+        assert!(start("drugi", &second).unwrap_err().contains("działa już rój „Pierwszy”"));
+        // Paused is not ended.
+        d.flows.event(&run, Event::Pause).unwrap();
+        assert!(start("drugi", &second).is_err());
+        let own = d.flows.start(&d.project, "drugi", &second).unwrap();
+        assert_eq!(d.run(&own).manager, None);
+        d.flows.event(&run, Event::Stop).unwrap();
+        d.flows.event(&own, Event::Stop).unwrap();
+        start("pierwszy", &first).unwrap();
     }
 
     #[test]

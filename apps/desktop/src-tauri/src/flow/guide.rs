@@ -4,7 +4,7 @@
 pub fn guide() -> String {
     r#"# Własny workflow w Desku
 
-Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pracę. Ty zapisujesz to jako definicję i wysyłasz ją narzędziem workflow_draft. Desk pokazuje wtedy kartę ze schematem. Uruchamia wyłącznie właściciel, kliknięciem na karcie. Desk, nie model, pilnuje kolejności, pętli i końca.
+Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pracę. Ty zapisujesz to jako definicję i wysyłasz ją narzędziem workflow_draft. Desk pokazuje wtedy kartę ze schematem. Uruchamia właściciel, kliknięciem na karcie. Wyjątek: Kierownik z YOLO może sam uruchomić rój, który właśnie ułożył we własnym projekcie na polecenie właściciela (workflow_start). Desk, nie model, pilnuje kolejności, pętli i końca.
 
 ## Jak rozmawiać
 - Pytaj tylko o to, czego nie da się rozsądnie założyć. Swoje założenia wpisz w `assumptions` (krótkie zdania).

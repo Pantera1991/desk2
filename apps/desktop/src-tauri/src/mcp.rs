@@ -132,8 +132,9 @@ pub const CHAT_TOOLS: &[&str] = &[
     crate::browser_tool::NAME,
 ];
 /// Custom workflows of the calling session's project. They only write a definition
-/// down or hand work in, so nobody is asked and no limit applies.
-pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report", "workflow_add_tasks", "workflow_board"];
+/// down or hand work in, so nobody is asked and no limit applies. The exception is
+/// `workflow_start`: `start_own_swarm` in `mcp/manager.rs`.
+pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_start", "workflow_report", "workflow_add_tasks", "workflow_board"];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
     "ask_web_chat",
@@ -687,6 +688,16 @@ pub trait McpHost: Send + Sync + 'static {
     }
     /// A workflow tool, called by the session `slug` from its own folder `project`.
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
+        Err("Workflow tools are not available".into())
+    }
+    /// Whether the agent of this conversation works now on a message that the owner wrote. Not known: no.
+    fn owner_spoke(&self, _chat_id: &str) -> bool { false }
+    /// The swarm that the session `slug` has just made in its folder `project`.
+    fn drafted_swarm(&self, _slug: &str, _project: &str, _id: &str, _hash: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+        Err("Workflow tools are not available".into())
+    }
+    /// Starts it like the owner's click, for the Manager in the tile `lead`. Returns the id of the run.
+    fn start_swarm(&self, _lead: &str, _project: &Path, _id: &str, _hash: &str) -> Result<String, String> {
         Err("Workflow tools are not available".into())
     }
     fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
@@ -3167,6 +3178,8 @@ impl McpEngine {
             Err("Workflow tools need a session in a project.".to_string())
         } else if let Err(forged) = crate::artifacts::news::refuse_forged(args) {
             Err(forged)
+        } else if tool == crate::flow::tools::START {
+            return self.start_own_swarm(session, args);
         } else {
             self.host.flow_tool(&session.slug, &session.project_path, tool, args)
         };
@@ -5701,6 +5714,12 @@ mod tests {
         started_workflows: Mutex<Vec<String>>,
         focused: Mutex<Vec<String>>,
         handoff_prompts: Mutex<Vec<String>>,
+        /// The conversation whose agent works now on the words of the owner.
+        pub(in crate::mcp) spoke: Mutex<Option<String>>,
+        /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
+        pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
+        /// Manager, project and id.
+        pub(in crate::mcp) swarms: Mutex<Vec<(String, String, String)>>,
     }
 
     impl FakeHost {
@@ -5813,6 +5832,9 @@ mod tests {
                 started_workflows: Mutex::new(vec![]),
                 focused: Mutex::new(vec![]),
                 handoff_prompts: Mutex::new(vec![]),
+                spoke: Mutex::default(),
+                drafted: Mutex::default(),
+                swarms: Mutex::default(),
             })
         }
 
@@ -6192,6 +6214,18 @@ mod tests {
                 "workflow_report" => Err("Ta sesja nie ma teraz sprawy do oddania.".into()),
                 _ => Ok(json!({ "id": "nocne", "card": true })),
             }
+        }
+        fn owner_spoke(&self, chat_id: &str) -> bool {
+            self.spoke.lock().unwrap().as_deref() == Some(chat_id)
+        }
+        fn drafted_swarm(&self, _: &str, project: &str, id: &str, _: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+            if id == "nie-ma" { return Err("Nie ma takiego workflow.".into()); }
+            Ok(self.drafted.lock().unwrap().clone().unwrap_or_else(|| crate::flow::host::DraftedSwarm { project: project.into(), ..Default::default() }))
+        }
+        fn start_swarm(&self, lead: &str, project: &Path, id: &str, _: &str) -> Result<String, String> {
+            if self.is_locked() { return Err("Desk is locked".into()); }
+            self.swarms.lock().unwrap().push((lead.into(), project.display().to_string(), id.into()));
+            Ok(format!("{id}-1"))
         }
     }
 

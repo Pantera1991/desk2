@@ -692,6 +692,9 @@ pub struct Run {
     /// The owner's own sessions that work here too: Desk neither closes nor interrupts them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub borrowed: BTreeSet<String>,
+    /// The tile of the Manager that started it by itself; `None`: the owner did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
 }
 
 pub enum Event {
@@ -885,6 +888,7 @@ impl Run {
             boot: String::new(),
             left: BTreeMap::new(),
             borrowed: BTreeSet::new(),
+            manager: None,
         }
     }
 

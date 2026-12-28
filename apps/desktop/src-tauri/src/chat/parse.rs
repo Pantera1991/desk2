@@ -16,6 +16,9 @@ pub(super) struct Turn {
     pub session_id: Option<String>,
     pub pending: HashMap<String, Request>,
     pub done: bool,
+    /// The newest message the agent has read in it is one that the owner wrote. A turn that a report of Desk, a round of
+    /// persistent mode or a command in the background began is none, and neither is one nobody is sure about.
+    pub owner: bool,
     agents: HashMap<String, String>,
     threads: HashMap<String, String>,
     calls: HashSet<String>,

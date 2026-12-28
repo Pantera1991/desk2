@@ -615,7 +615,7 @@ fn last_lines(screen: &str, count: usize) -> String {
 
 /// A workflow tool used by the session `slug`, which works in the folder `folder`.
 pub fn tool(app: &AppHandle, slug: &str, folder: &str, tool: &str, args: &Value, known: impl Fn(&str) -> bool) -> Result<Value, String> {
-    let flows = app.try_state::<AppFlows>().ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").to_string())?;
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
     let project = flows.0.project_of(slug, Path::new(folder));
     // A loose conversation has a folder of its own, which is no project.
     if tool == tools::DRAFT && !known(&project.to_string_lossy()) {
@@ -626,6 +626,52 @@ pub fn tool(app: &AppHandle, slug: &str, folder: &str, tool: &str, args: &Value,
         .into());
     }
     tools::call(&flows.0, slug, Path::new(folder), tool, args)
+}
+
+/// A swarm that a session has just made and asks to start itself.
+#[derive(Debug, Clone, Default)]
+pub struct DraftedSwarm {
+    pub project: PathBuf,
+    pub seats: Vec<DraftedSeat>,
+    /// Why the card waits for the owner whoever asks.
+    pub waits: Option<String>,
+}
+
+/// Who would pay for a part of it.
+#[derive(Debug, Clone)]
+pub struct DraftedSeat {
+    pub agent: String,
+    /// `None`: the default account of the agent.
+    pub account: Option<String>,
+    /// The plan names the account; otherwise it is the project's own.
+    pub named: bool,
+}
+
+pub fn drafted(app: &AppHandle, slug: &str, folder: &str, id: &str, hash: &str) -> Result<DraftedSwarm, String> {
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
+    let (project, def, waits) = flows.0.own_draft(slug, Path::new(folder), id, hash)?;
+    let own = layout::load(&app.state::<App>().layout_path).project_accounts;
+    let folder = project.to_string_lossy();
+    let seats = def.roles.iter().flat_map(Role::seats).map(|s| DraftedSeat {
+        named: s.account.is_some(),
+        account: account_of(&s.agent, s.account.as_ref(), &folder, &own),
+        agent: s.agent,
+    }).collect();
+    Ok(DraftedSwarm { seats, waits, project })
+}
+
+/// The Manager in the tile `lead` starts it: the same way, with the same checks, as the owner's click in `flow_run`.
+pub fn start_for(app: &AppHandle, lead: &str, project: &Path, id: &str, hash: &str) -> Result<String, String> {
+    unlocked(&app.state::<lock::Lock>())?;
+    let flows = app.try_state::<AppFlows>().ok_or_else(starting)?;
+    let run = flows.0.start_by(project, id, hash, StartOptions::default(), Some(lead))?;
+    // Nobody has to check the plan any more.
+    crate::inbox::works(app, &flow_chat(project, id, "draft"));
+    Ok(run)
+}
+
+fn starting() -> String {
+    tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into()
 }
 
 fn act(lock: &lock::Lock, flows: &AppFlows, run: &str, ev: Event) -> Result<(), String> {

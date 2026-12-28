@@ -1,5 +1,6 @@
 //! A conversation in Manager mode with YOLO looks after its own sessions without a card: it opens one with a task,
-//! makes a worktree for it, gives it a further task, changes its model and closes it.
+//! makes a worktree for it, gives it a further task, changes its model and closes it. It may also start a swarm that it
+//! has just made there on the owner's word (`start_own_swarm`).
 //!
 //! Four things have to hold at the moment of the call, and none of them comes from the arguments of a tool:
 //! the switch in Options, the owner's record that this conversation is a Manager with YOLO (`manager_chat`, which only
@@ -103,7 +104,7 @@ impl McpEngine {
         let Some(lead) = tile_of(session) else { return Rule::Usual };
         let why = match action {
             WriteAction::OpenSession(req) => self.why_ask_to_open(session, &lead, req, args),
-            WriteAction::CreateWorktree { project_path, .. } => self.why_ask_about_place(session, project_path),
+            WriteAction::CreateWorktree { project_path, .. } => return self.rule_in_project(session, project_path),
             WriteAction::SendTask { slug, .. } => self.why_ask_about_child(session, &lead, slug, true),
             WriteAction::CloseSession { slug, .. } => match self.host.child_session(&lead, slug) {
                 Some(child) if !session.project_path.is_empty() && self.host.same_close_project(&session.project_path, &child.path) => None,
@@ -119,6 +120,74 @@ impl McpEngine {
             WriteAction::CloseSession { .. } => Rule::Go(None),
             WriteAction::OpenSession(_) => self.room_for_another(session, lead),
             _ => self.manager_slot(session, None).map_or_else(|rule| rule, |()| Rule::Go(None)),
+        }
+    }
+
+    /// What a Manager with YOLO does in its own project without a card and beside its sessions: it makes a worktree or
+    /// starts a swarm.
+    fn rule_in_project(&self, session: &ActiveSession, path: &str) -> Rule<'static> {
+        if !is_manager(&self.inner.lock().unwrap_or_else(|e| e.into_inner()), session) || tile_of(session).is_none() { return Rule::Usual; }
+        if let Some(why) = self.why_ask_about_place(session, path) { return ask(why); }
+        self.manager_slot(session, None).map_or_else(|rule| rule, |()| Rule::Go(None))
+    }
+
+    /// `workflow_start`. What does not start here is no failure: the card of the plan waits for the owner's click, and
+    /// the agent is told why.
+    pub(super) fn start_own_swarm(&self, session: &ActiveSession, args: &Value) -> Result<Value, String> {
+        let tool = crate::flow::tools::START;
+        let log = |decision, by, ok, text: &str| self.log_action(session, tool, args, decision, by, ok, text);
+        let refuse = |why: String| {
+            log(ActionDecision::Blocked, None, false, &why);
+            Err(why)
+        };
+        let word = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let only = args.as_object().is_some_and(|all| all.keys().all(|key| key == "id" || key == "hash"));
+        let (Some(id), Some(hash), true) = (word("id"), word("hash"), only) else {
+            return refuse("workflow_start takes only id and hash from the answer of workflow_draft".into());
+        };
+        let draft = match self.host.drafted_swarm(&session.slug, &session.project_path, id, hash) {
+            Ok(draft) => draft,
+            Err(e) => return refuse(e),
+        };
+        let lead = match self.why_swarm_waits(session, &draft) {
+            Ok(lead) => lead,
+            Err(why) => {
+                log(ActionDecision::Denied, Some("manager"), false, &why);
+                return Ok(json!({
+                    "started": false, "waitsForOwner": true, "why": why,
+                    "next": tr!("Nic nie ruszyło: karta czeka na „Uruchom” właściciela. Napisz mu to jednym zdaniem i zakończ turę.",
+                        "Nothing has started: the card waits for the owner's click on \"Start\". Tell them in one sentence and end your turn."),
+                }));
+            }
+        };
+        let started = self.host.start_swarm(&lead, &draft.project, id, hash);
+        log(ActionDecision::Automatic, Some(DECIDED_BY), started.is_ok(), started.as_ref().map_or_else(String::as_str, |_| "Swarm started"));
+        Ok(json!({
+            // By this the conversation shows that nobody was asked.
+            "started": true, "run": started?, "withoutAsking": true,
+            "next": tr!("Rój pracuje. Napisz właścicielowi w jednym lub dwóch zdaniach, co ruszyło, i zakończ turę: Desk napisze do Ciebie, gdy rój skończy, stanie albo o coś zapyta. Nie rób tej pracy równolegle. Scalenie, cofnięcie, zgoda na zmienione testy i odpowiedzi na pytania należą do właściciela.",
+                "The swarm works. Tell the owner in one or two sentences what has started and end your turn: Desk writes to you when the swarm ends, stands still or asks something. Do not do this work beside it. Merging, undoing, consent to changed tests and answers to questions are the owner's."),
+        }))
+    }
+
+    /// Everything has to hold at once. `Ok`: the tile of the Manager that may start it. The rule for the Manager comes
+    /// last, because it takes one of its actions of the day and asks once more whether it still is one.
+    fn why_swarm_waits(&self, session: &ActiveSession, draft: &crate::flow::host::DraftedSwarm) -> Result<String, String> {
+        let nobody = || tr!("sam uruchamia rój tylko Kierownik z uprawnieniami YOLO", "only a Manager with YOLO starts a swarm by itself").to_string();
+        let is_lead = is_manager(&self.inner.lock().unwrap_or_else(|e| e.into_inner()), session);
+        let (Some(lead), Some(chat), true) = (tile_of(session), &session.chat, is_lead) else { return Err(nobody()) };
+        if let Some(why) = &draft.waits { return Err(why.clone()); }
+        if self.host.is_locked() { return Err(tr!("Desk jest zablokowany", "Desk is locked").into()); }
+        if !self.host.owner_spoke(&chat.id) {
+            return Err(tr!("ostatnia wiadomość w tej rozmowie nie jest poleceniem od właściciela", "the last message in this conversation is not an order of the owner").into());
+        }
+        let project = draft.project.to_string_lossy();
+        let paid = draft.seats.iter().find_map(|s| self.host.why_ask_about_account(&lead, &project, &s.agent, s.account.as_deref(), s.named));
+        if let Some(why) = paid { return Err(why); }
+        match self.rule_in_project(session, &project) {
+            Rule::Go(_) => Ok(lead),
+            Rule::Ask { why, .. } => Err(why),
+            Rule::Usual => Err(nobody()),
         }
     }
 
@@ -605,6 +674,115 @@ mod tests {
         // The counter is there after a restart.
         let again = McpEngine::with_timeout(d.tmp.path().join("support"), d.host.clone(), true, 2, Duration::from_secs(1));
         assert_eq!(again.status().manager_counts.get("claude"), Some(&DAILY_LIMIT));
+    }
+
+    fn swarm() -> Value { json!({ "id": "koszyk", "hash": "abc" }) }
+
+    impl Desk {
+        /// The swarm does not start, nobody gets another card, and the agent hears why.
+        fn waits(&self, session: &ActiveSession, says: &str) {
+            let answer = self.engine.call_tool_blocking(session, "workflow_start", &swarm()).unwrap();
+            assert_eq!((&answer["started"], &answer["waitsForOwner"]), (&json!(false), &json!(true)), "{says}");
+            assert!(answer["why"].as_str().unwrap().contains(says), "{answer}");
+            assert!(self.host.swarms.lock().unwrap().is_empty(), "{says}");
+            assert!(self.engine.inner.lock().unwrap().pending.is_empty(), "{says}");
+        }
+
+        /// The owner has just written in this conversation.
+        fn told(self, id: &str) -> Self {
+            *self.host.spoke.lock().unwrap() = Some(id.into());
+            self
+        }
+    }
+
+    #[test]
+    fn a_manager_starts_the_swarm_it_has_made_on_the_owners_word() {
+        let d = Desk::new().told(CHAT);
+        let started = d.call("workflow_start", swarm()).unwrap();
+        assert_eq!((&started["started"], &started["run"], &started["withoutAsking"]), (&json!(true), &json!("koszyk-1"), &json!(true)));
+        assert_eq!(*d.host.swarms.lock().unwrap(), [("acme-1".into(), d.project.clone(), "koszyk".into())]);
+        // One action of the Manager's day, like a worktree, and it is in the log as such.
+        assert_eq!(d.used(), (Some(1), None));
+        let log = d.engine.action_log(1).remove(0);
+        assert_eq!((log.decision, log.decided_by.as_deref(), log.ok), (ActionDecision::Automatic, Some(DECIDED_BY), true));
+    }
+
+    /// Each of these alone is enough for the card to wait.
+    #[test]
+    fn a_swarm_waits_for_the_owner_when_any_condition_is_missing() {
+        const NOBODY: &str = "tylko Kierownik z uprawnieniami YOLO";
+        // Without YOLO, a conversation that is no tile, and a bot, each with the owner's word.
+        for (id, permission) in [(CHAT, Permission::Ask), ("talk-1", Permission::Yolo), ("bot:b1", Permission::Yolo)] {
+            let d = Desk::with(id, permission).told(id);
+            d.waits(&d.lead, NOBODY);
+        }
+        // An ordinary session with YOLO, also one that a Manager opened, and a terminal.
+        let d = Desk::new().told("seschat:acme-2");
+        let (_, lease) = d.engine.register_chat_session("seschat:acme-2", "claude", &d.project, &d.home, &[], Permission::Yolo).unwrap().unwrap();
+        let child = d.engine.inner.lock().unwrap().sessions[&lease.slug].clone();
+        d.waits(&child, NOBODY);
+        d.engine.register_session("tile", "claude", &d.project, &d.home, &[]).unwrap().unwrap();
+        let tile = d.engine.inner.lock().unwrap().sessions["tile"].clone();
+        d.waits(&tile, NOBODY);
+        // The last message is a report of Desk; the owner wrote only in another conversation.
+        d.waits(&d.lead, "ostatnia wiadomość w tej rozmowie");
+        let d = Desk::new();
+        d.waits(&d.lead, "ostatnia wiadomość w tej rozmowie");
+        // The switches of the owner count from the next call.
+        let d = Desk::new().told(CHAT);
+        d.engine.set_manager_yolo(false);
+        d.waits(&d.lead, NOBODY);
+        d.engine.set_manager_yolo(true);
+        d.engine.manager_chat(CHAT, false);
+        d.waits(&d.lead, NOBODY);
+        d.engine.manager_chat(CHAT, true);
+        d.host.locked.store(true, Ordering::SeqCst);
+        d.waits(&d.lead, "Desk jest zablokowany");
+        assert_eq!(d.used(), (None, None));
+    }
+
+    #[test]
+    fn a_swarm_elsewhere_made_elsewhere_or_paid_by_use_waits() {
+        use crate::flow::host::{DraftedSeat, DraftedSwarm};
+        let d = Desk::new().told(CHAT);
+        let made = |draft: DraftedSwarm| *d.host.drafted.lock().unwrap() = Some(draft);
+        let here = || DraftedSwarm { project: d.project.clone().into(), ..Default::default() };
+        made(DraftedSwarm { project: d.other_project("inny").into(), ..here() });
+        d.waits(&d.lead, "inny projekt niż projekt Kierownika");
+        // Another conversation made it, or another swarm of a Manager still works here (`Flows::own_draft`).
+        made(DraftedSwarm { waits: Some("nie powstał w tej rozmowie".into()), ..here() });
+        d.waits(&d.lead, "nie powstał w tej rozmowie");
+        let seat = |account: &str, named| DraftedSeat { agent: "claude".into(), account: Some(account.into()), named };
+        made(DraftedSwarm { seats: vec![seat("claude-default", true), seat("klucz", false)], ..here() });
+        d.waits(&d.lead, "płatny klucz API");
+        made(DraftedSwarm { seats: vec![seat("obce", true)], ..here() });
+        d.waits(&d.lead, "ani Kierownika, ani projektu");
+        made(DraftedSwarm { seats: vec![seat("claude-default", true)], ..here() });
+        d.call("workflow_start", swarm()).unwrap();
+    }
+
+    #[test]
+    fn nothing_in_the_call_can_stand_for_the_owner() {
+        let d = Desk::new();
+        for key in ["project", "owner", "slug", "options", "yolo"] {
+            let mut args = swarm();
+            args[key] = json!(true);
+            assert!(d.call("workflow_start", args).is_err(), "{key}");
+        }
+        assert!(d.call("workflow_start", json!({ "id": "koszyk" })).is_err());
+        assert!(d.call("workflow_start", json!({ "id": "nie-ma", "hash": "abc" })).is_err());
+        assert!(d.host.swarms.lock().unwrap().is_empty());
+        // The day of the Manager is over: no more without a click.
+        let d = Desk::new().told(CHAT);
+        d.engine.inner.lock().unwrap().state.manager_counts.entry("claude".into()).or_default().insert(today_key(), DAILY_LIMIT);
+        d.waits(&d.lead, &format!("({DAILY_LIMIT})"));
+        // Taken away while Desk was comparing the projects.
+        let d = Desk::new().told(CHAT);
+        *d.host.while_checking.lock().unwrap() = Some(Box::new({
+            let engine = Arc::downgrade(&d.engine);
+            move || engine.upgrade().unwrap().manager_chat(CHAT, false)
+        }));
+        d.waits(&d.lead, "tylko Kierownik z uprawnieniami YOLO");
     }
 
     #[test]
