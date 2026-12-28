@@ -2437,4 +2437,14 @@ export const screensEn: Record<string, string> = {
   "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi ZONOS3-Mini (brak głosu na żywo w tej wersji Codexa).": "Now using: ChatGPT listens via Codex, the agent answers and ZONOS3-Mini speaks (no live voice in this Codex version).",
   "głos agentów · Apache-2.0": "agent voice · Apache-2.0",
   "Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Domyślny lokalny głos agentów to ZONOS3-Mini (Piotr, ok. 1,1 GB, Apache-2.0 — do pracy i dla klientów).": "Local speech recognition runs via TinyASR (34 MB, ~60 ms). Polish stays primary from first run and after updates regardless of UI or system language. Default local agent voice is ZONOS3-Mini (Piotr, about 1.1 GB, Apache-2.0 — safe for work and clients).",
+  // Parts for the work of agents (components/kit/work)
+  "Co się stanie": "What will happen",
+  "Hamulec": "Brake",
+  "Jeszcze {n}": "{n} more",
+  "Pełne żądanie": "The whole request",
+  "Pokaż mniej": "Show less",
+  "Pomocnicy": "Helpers",
+  "pomocników": "helpers",
+  "Zwolniło się {n} tokenów": "{n} tokens freed",
+  "„Zawsze” obejmie": "“Always” will cover",
 };
