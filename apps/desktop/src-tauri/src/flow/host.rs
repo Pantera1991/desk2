@@ -8,7 +8,7 @@ use super::run::{BUSY, CopyRun, Event, Limit, Phase, Run, Tested, Turn, TurnStat
 use super::runner::{AccountName, AvailableAgent, Flows, Host, Opened, SessionIdentity, StartOptions, borrowed_session, chat_of};
 use super::store::{FlowView, Store};
 use super::tools;
-use crate::mirror::turn::{Screen, Watch, screen, trust_key};
+use crate::mirror::turn::{Screen, Watch, screen, trust_key, trust_question};
 use crate::owner_events::{What, Word, flow_chat};
 use crate::tmux::{ChatPane, Tmux};
 use crate::{App, accounts, agents, layout, lock, tiles, unlocked};
@@ -45,21 +45,36 @@ impl Seen {
     }
 }
 
-/// A short chance for the dialog to react, without repeating a delivered key.
+/// How long Desk tries before the question is left to the owner.
+const TRUST_MS: i64 = 15_000;
+/// A dialog that has not moved for this long did not take the key.
+const TRUST_AGAIN_MS: i64 = 1_500;
+
+/// Answers a trust dialog key by key. A dialog that has just been drawn may drop a key,
+/// so the key is repeated while the same question stays on the screen.
 #[derive(Default)]
 struct TrustReply {
     until: Option<i64>,
-    sent: Option<&'static str>,
+    sent: Option<SentKey>,
+}
+
+struct SentKey {
+    key: &'static str,
+    at: i64,
+    /// What the dialog asked about, with the folder.
+    question: String,
 }
 
 impl TrustReply {
-    fn pending(&mut self, now: i64, key: &'static str, trusted: impl FnOnce() -> bool, answer: impl FnOnce() -> bool) -> bool {
+    /// `answer` gets the question answered so far and returns the one its key went to.
+    fn pending(&mut self, now: i64, key: &'static str, trusted: impl FnOnce() -> bool, answer: impl FnOnce(Option<&str>) -> Option<String>) -> bool {
         if self.until.is_some_and(|until| now >= until) || !trusted() {
             return false;
         }
-        self.until.get_or_insert(now + 6_000);
-        if self.sent != Some(key) && answer() {
-            self.sent = Some(key);
+        self.until.get_or_insert(now + TRUST_MS);
+        let waits = self.sent.as_ref().is_some_and(|s| s.key == key && now - s.at < TRUST_AGAIN_MS);
+        if !waits && let Some(question) = answer(self.sent.as_ref().map(|s| s.question.as_str())) {
+            self.sent = Some(SentKey { key, at: now, question });
         }
         true
     }
@@ -113,7 +128,7 @@ impl DeskHost {
         let home = crate::env::home();
         let mut turn = s.watch.poll(tmux, &home, &app.hooks.state_dir, now);
         if let (Some(key), Some(pane)) = (s.watch.asks_trust(), s.watch.pane())
-            && s.trust.pending(now, key, || self.opened_trusted(slug, pane, &home), || answer_trust(tmux, pane, key))
+            && s.trust.pending(now, key, || self.opened_trusted(slug, pane, &home), |before| answer_trust(tmux, pane, key, before))
         {
             turn.state = TurnState::Starting;
         }
@@ -174,10 +189,20 @@ fn opened_project<'a>(run: &'a Run, slug: &str, cwd: &Path) -> Option<&'a Path> 
 }
 
 /// One key, after verifying the pinned pane still shows the same choice.
-fn answer_trust(tmux: &Tmux, pane: &ChatPane, key: &'static str) -> bool {
+fn answer_trust(tmux: &Tmux, pane: &ChatPane, key: &'static str, before: Option<&str>) -> Option<String> {
+    let mut question = None;
     tmux.answer_chat_permission(pane, key, |_, text| {
-        if trust_key(&pane.agent, text) == Some(key) { Ok(()) } else { Err("the screen has changed".into()) }
-    }).is_ok()
+        question = Some(key_fits(&pane.agent, text, key, before).ok_or("the screen has changed")?);
+        Ok(())
+    }).ok()?;
+    question
+}
+
+/// The question on a fresh screen, when `key` still leads to "yes" there and it is about
+/// the same folder as `before`. `Enter` fits only with "yes" selected.
+fn key_fits(agent: &str, text: &str, key: &str, before: Option<&str>) -> Option<String> {
+    let question = trust_question(agent, text);
+    (trust_key(agent, text) == Some(key) && before.is_none_or(|b| b == question)).then_some(question)
 }
 
 struct OpensOn {
@@ -1262,22 +1287,49 @@ mod tests {
         assert!(!inherits(&restored));
     }
 
+    /// A Claude that asks about `folder`, with "yes" selected or not.
+    fn asks(folder: &str, yes: bool) -> String {
+        let (no, yes) = if yes { (" ", "❯") } else { ("❯", " ") };
+        format!(" Trust this repository?\n {folder}\n Opened from …/robi--2\n\n {no} No, exit\n {yes} Yes, I trust this repository\n\n enter to confirm · esc to cancel")
+    }
+
     #[test]
-    fn automatic_trust_hides_approval_only_while_trying_the_keys() {
+    fn a_trust_key_the_dialog_dropped_is_sent_again() {
+        let (no, yes) = (asks("/p/sklep", false), asks("/p/sklep", true));
         let mut reply = TrustReply::default();
         let mut keys = Vec::new();
-        assert!(!reply.pending(0, "Down", || false, || panic!("untrusted project got a key")));
-        let mut poll = |now, key| reply.pending(now, key, || true, || { keys.push(key); true });
-        assert!(poll(0, "Down"));
-        assert!(poll(1_000, "Down"));
-        assert!(poll(2_000, "Enter"));
-        assert!(poll(4_000, "Enter"));
-        assert!(!poll(6_000, "Enter"));
-        assert_eq!(keys, ["Down", "Enter"]);
+        // The screen seen by the poll, and the fresh one just before the key.
+        let mut poll = |now, seen: &str, fresh: &str| {
+            let key = trust_key("claude", seen).unwrap();
+            reply.pending(now, key, || true, |before| {
+                let question = key_fits("claude", fresh, key, before)?;
+                keys.push((now, key));
+                Some(question)
+            })
+        };
+        assert!(poll(0, &no, &no));
+        // Too early to say that the key was lost.
+        assert!(poll(1_000, &no, &no));
+        assert!(poll(2_000, &no, &no));
+        // Enter never goes to "No, exit", nor to a question about another folder.
+        assert!(poll(4_000, &yes, &no));
+        assert!(poll(6_000, &yes, &asks("/p/inny", true)));
+        assert!(poll(8_000, &no, &asks("/p/inny", false)));
+        assert!(poll(10_000, &yes, &yes));
+        // Then the question is left to the owner.
+        assert!(!poll(15_000, &yes, &yes));
+        assert_eq!(keys, [(0, "Down"), (2_000, "Down"), (10_000, "Enter")]);
+    }
 
+    #[test]
+    fn without_consent_a_trust_question_gets_no_key() {
         let mut reply = TrustReply::default();
-        assert!(reply.pending(0, "Enter", || true, || false));
-        assert!(!reply.pending(6_000, "Enter", || true, || panic!("attempt timed out")));
+        for now in [0, 2_000, 4_000] {
+            assert!(!reply.pending(now, "Down", || false, |_| panic!("untrusted project got a key")));
+        }
+        // Consent withdrawn between the keys stops the next one.
+        assert!(reply.pending(6_000, "Down", || true, |_| Some("q".into())));
+        assert!(!reply.pending(8_000, "Down", || false, |_| panic!("untrusted project got a key")));
     }
 
     #[test]

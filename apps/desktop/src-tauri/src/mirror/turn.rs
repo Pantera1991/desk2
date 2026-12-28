@@ -61,17 +61,32 @@ pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
     }
 }
 
+/// What a trust dialog asks about, with the folder: everything above the choices, without
+/// spaces, because the agent may wrap a long folder anew. Claude names the folder under
+/// the heading, the others above it.
+pub(crate) fn trust_question(agent: &str, text: &str) -> String {
+    let choice = |row: &str| ["Yes, ", "No, "].iter().any(|c| {
+        let row = row.trim_start().trim_start_matches(['❯', '›', '>']).trim_start();
+        row.strip_prefix("1. ").or_else(|| row.strip_prefix("2. ")).unwrap_or(row).starts_with(c)
+    });
+    text.lines().skip_while(|row| agent == "claude" && !trust_heading(row)).take_while(|row| !choice(row))
+        .flat_map(str::split_whitespace).collect()
+}
+
+fn trust_heading(row: &str) -> bool {
+    matches!(row.trim(),
+        "Trust this folder?" | "Trust this repository?" | "Do you trust the contents of this project?"
+        | "Do you trust the files in this folder?" | "Do you trust the contents of this directory?")
+}
+
 /// One key towards "yes", only for a trust dialog with two unambiguous choices.
 pub(crate) fn trust_key(agent: &str, text: &str) -> Option<&'static str> {
     let look = ChatLook { screen: text.into(), ..Default::default() };
     if !matches!(agent, "claude" | "antigravity" | "codex") || screen(agent, &look) != Screen::Trust {
         return None;
     }
-    let heading = |row: &str| matches!(row.trim(),
-        "Trust this folder?" | "Trust this repository?" | "Do you trust the contents of this project?"
-        | "Do you trust the files in this folder?" | "Do you trust the contents of this directory?");
     let mut rows = text.lines();
-    rows.find(|row| heading(row))?;
+    rows.find(|row| trust_heading(row))?;
     let mut choices = rows.enumerate().filter_map(|(i, row)| {
         let row = row.trim();
         let (selected, rest) = match agent {
@@ -567,6 +582,18 @@ mod tests {
         assert_eq!(trust_key("claude", &ambiguous), None);
         let separated = CLAUDE_TRUST.replace("   Yes", "   A different choice\n   Yes");
         assert_eq!(trust_key("claude", &separated), None);
+    }
+
+    #[test]
+    fn a_trust_question_is_the_same_only_about_the_same_folder() {
+        for (agent, text) in [("claude", CLAUDE_TRUST), ("antigravity", AGY_TRUST)] {
+            let question = trust_question(agent, text);
+            assert!(question.contains("/tmp/pusty") && !question.contains("Yes,"), "{agent}: {question}");
+            assert_ne!(question, trust_question(agent, &text.replace("/tmp/pusty", "/tmp/inny")), "{agent}");
+        }
+        let moved = CLAUDE_TRUST.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust");
+        assert_eq!(trust_question("claude", CLAUDE_TRUST), trust_question("claude", &moved));
+        assert_eq!(trust_question("claude", CLAUDE_TRUST), trust_question("claude", &CLAUDE_TRUST.replace("/tmp/pusty", "/tmp/pu\n sty")));
     }
 
     #[test]
