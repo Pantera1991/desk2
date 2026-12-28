@@ -58,7 +58,7 @@ use windows::Win32::{
         WindowsAndMessaging::{
             EnumChildWindows, GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
             GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
             WindowFromPoint,
         },
     },
@@ -369,6 +369,13 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: windows::Win32::UI::Input::Keybo
                 dwExtraInfo: crate::computer::LIVE_EVENT_TAG as usize,
             },
         },
+    }
+}
+
+fn other(button: Button) -> Button {
+    match button {
+        Button::Left => Button::Right,
+        Button::Right => Button::Left,
     }
 }
 
@@ -736,7 +743,9 @@ impl ScreenPlatform for WindowsPlatform {
         glide(at, check)?;
         let (origin, size) = virtual_metrics();
         let (dx, dy) = to_virtual_abs(at.0, at.1, origin, size)?;
-        let (down_flag, up_flag) = match button {
+        // SendInput presses the button of the device: for a left-handed person Windows swaps them afterwards.
+        let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+        let (down_flag, up_flag) = match if swapped { other(button) } else { button } {
             Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
             Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         };
