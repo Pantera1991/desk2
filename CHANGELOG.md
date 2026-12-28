@@ -8,7 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Mockups can be cancelled. "Cancel the mockup" in the preview, on the computer and on the phone, takes one click; a note is optional, and "Bring the mockup back" undoes it. A cancelled mockup no longer waits for you anywhere (review list, counters, Start, notices, phone), and the new filter "Cancelled" keeps it with all its versions and notes. The agent is told not to build from it. A new version saved later waits for review again, as after any other decision.
 
+### Changed
+- Phone: the new look, part one. The colours mean the same as on the computer: green works, amber waits for you or is about to end, red is an error. Corners and type come from one small scale, text is easier to read in both themes, every button has the full room for a finger and answers a press. The lists stand still while agents work. Nothing moved or went away.
+- Phone: who waits for you stands first. Start has one box of decisions, also with a swarm that asks, and a project shows the session that works. Sessions, and the list over a chat, begin with "Waiting for you" from every project, also a folded one; a tap opens the question. Long names of sessions and conversations take a second line. "Done for today" stands at the end of Start by day and comes back to the top at 17:00.
+
 ### Fixed
+- Phone: a request that is too long to be seen at once cannot be allowed before you reach its end. "Show more" stands in place of "Allow" until then, and "Allow" comes a moment later, so a second tap does not allow anything by accident. The same holds for a long list of answers.
+- Phone: with large letters the way to bring a cancelled mockup back, the keys of the terminal and its "Run" button stay on the screen.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
 
 ## [2.0.20] - 2026-12-28
