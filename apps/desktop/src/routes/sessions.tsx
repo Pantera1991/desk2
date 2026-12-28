@@ -216,13 +216,19 @@ export function SessionsView() {
     () => agents.filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id)),
     [agents],
   );
-  const threadOverrides = useMemo(() => sessionOverrides(threads, agents), [threads, agents]);
-  // Read again when a chat opens or a session comes: a kept name changes only in an open chat.
-  const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const { data: flowRuns } = useFlowRuns();
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
+  const threadOverrides = useMemo(
+    () => sessionOverrides(threads, agents, {
+      sessions: [...sessions, ...hiddenSessions, ...(layout?.slept ?? [])],
+      layout,
+      flows,
+    }),
+    [threads, agents, sessions, hiddenSessions, layout, flows],
+  );
+  // Read again when a chat opens or a session comes: a kept name changes only in an open chat.
+  const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
   const disk = useWorktreeDisk();
   const notices = useNotices();
   const { dots } = notices.view;

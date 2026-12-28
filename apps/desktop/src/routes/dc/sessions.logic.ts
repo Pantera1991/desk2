@@ -228,6 +228,7 @@ export class Component extends DCLogic {
     this.revealed = null;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
+    this.appliedActiveSlug = null;
     this.previewReturn = { mode: startMode, split: false };
   }
 
@@ -324,6 +325,9 @@ export class Component extends DCLogic {
     const swarm = this.props.swarms?.shown ?? null;
     // Back from a swarm: the session chosen meanwhile may be the active one from before.
     const externalFocus = active !== this.syncedActiveSlug || (!!this.syncedSwarm && !swarm);
+    // Keep waiting for a saved active session until it actually arrives in the model
+    // (without tmux, only sleeping sessions exist while startup restore is still running).
+    const pendingActive = !!active && this.appliedActiveSlug !== active;
     this.syncedSwarm = swarm;
     if (!model || (model === this.syncedModel && !externalFocus)) return;
     this.syncedModel = model;
@@ -344,20 +348,23 @@ export class Component extends DCLogic {
     const ended = [...prevS.keys()].filter((id) => !present.has(id) && this.state.folds.has('session:' + id)).map((id) => 'session:' + id);
     if (ended.length) storeFolds(ended, false);
     const requested = sessions.find((x) => x.slug === active);
+    if (requested) this.appliedActiveSlug = active;
+    else if (!active) this.appliedActiveSlug = null;
+    const wantRequested = (externalFocus || pendingActive) && requested;
     // A session that has just fallen asleep gives the focus to an awake one, so that the next ⌘Q has something to act on.
     const last = sessions.find((x) => x.id === this.state.focusedSess);
     const awake = last?.slept && prevS.has(last.id) && !prevS.get(last.id).slept
       ? sessions.find((x) => !x.slept && x.projId === last.projId) || sessions.find((x) => !x.slept) : null;
-    const fs = (externalFocus && requested) || awake || last || requested || sessions[0];
+    const fs = wantRequested || awake || last || requested || sessions[0];
     // Not the person's choice: the focused session is gone or asleep and Desk takes another.
-    if (this.state.focusedSess && !(externalFocus && requested) && fs && (awake || !last)) focusQuietly(fs.slug);
+    if (this.state.focusedSess && !wantRequested && fs && (awake || !last)) focusQuietly(fs.slug);
     const live = projects.find((p) => p.inGrid && !p.empty);
-    if (externalFocus && requested) {
+    if (wantRequested) {
       const target = projects.find((p) => p.id === requested.projId);
       if (target) target.collapsed = false;
     }
     this.state = {
-      ...this.state, ...(externalFocus && requested ? splitSlot(this.state, requested.id) : {}),
+      ...this.state, ...(wantRequested ? splitSlot(this.state, requested.id) : {}),
       projects, sessions, folds: withFolds(this.state.folds, ended, false), focusedSess: fs?.id ?? null,
       focusedProj: fs?.projId ?? live?.id ?? null,
       activeTabByProj: fs ? { ...this.state.activeTabByProj, [fs.projId]: fs.id } : this.state.activeTabByProj,
@@ -1465,11 +1472,7 @@ export class Component extends DCLogic {
         const chosenId = s.activeTabByProj[proj.id];
         const activeSess = pSessions.find((x) => x.id === chosenId) || pSessions[0];
         const choices = pSessions.map((x) => ({ drop: 'session', ...this.buildChoice(x, proj, x.id === activeSess.id, () => {
-          this.setState((prev) => ({
-            focusedProj: proj.id,
-            focusedSess: x.id,
-            activeTabByProj: { ...prev.activeTabByProj, [proj.id]: x.id }
-          }));
+          this.focusSession(x.id);
         }) }));
         panes = [this.buildPane(activeSess, proj, s.focusedSess === activeSess.id, choices)];
         bodyClass = 'frame-body grow se-multi';
@@ -1570,6 +1573,7 @@ export class Component extends DCLogic {
         if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
         else {
           const first = pSessions.find((x) => x.id === s.activeTabByProj[proj.id]) || pSessions[0];
+          if (first && this.props.actions) this.props.actions.focus(first.slug);
           this.setState({ mode: 'full', split: false, focusedProj: proj.id, focusedSess: first.id });
         }
       },

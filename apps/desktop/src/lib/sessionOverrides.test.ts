@@ -50,3 +50,45 @@ it("formats raw Claude model ids into human-readable names in session list (N-3)
   expect(overrides.get("s1")?.modelLabel).toBe("Opus 5.6");
   expect(overrides.get("s2")?.modelLabel).toBe("Haiku 5.5");
 });
+
+it("keeps saved and default chat model names for unopened sessions after restart instead of falling back to Claude Code #2 (N-5)", () => {
+  const storageMap = new Map<string, string>([
+    [
+      "desk2.loose.seschat:sklep-haiku-2",
+      JSON.stringify({
+        meta: {
+          title: "",
+          modelIdx: 0,
+          effort: 0,
+          selectedModel: { agent: "claude", id: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "high"], effort: "low" },
+        },
+        sessionId: "sess-1",
+        usage: null,
+        turns: [],
+      }),
+    ],
+  ]);
+  const storage = { getItem: (key: string) => storageMap.get(key) ?? null };
+  const layout = { lanes: [[]], autostart: [], colors: {}, titles: {}, chatUi: true } as unknown as Layout;
+  const sessions: SessionInfo[] = [
+    { slug: "sklep-haiku-2", path: "/p/sklep", agent: "claude", instance: 1 },
+    { slug: "sklep-fresh-3", path: "/p/sklep", agent: "claude", instance: 2 },
+    { slug: "sklep-shell-0", path: "/p/sklep", agent: "shell", instance: 0 },
+  ];
+  const overrides = sessionOverrides([], [], { sessions, layout, storage });
+  const m = buildSesModel({
+    projects: [],
+    sessions,
+    hidden: [],
+    states: [],
+    branches: new Map(),
+    layout,
+    now: 0,
+    threadOverrides: overrides,
+  });
+  expect(m.sessions.map((s) => [s.slug, s.title, s.model])).toEqual([
+    ["sklep-haiku-2", "Haiku 5.5 #2", "Haiku 5.5"],
+    ["sklep-fresh-3", "Opus 5.6 #3", "Opus 5.6"],
+    ["sklep-shell-0", "shell", "shell"],
+  ]);
+});
