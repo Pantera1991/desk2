@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { parseTemplate } from "./parse";
@@ -28,8 +28,8 @@ describe("dc template runtime", () => {
 
   it("keeps the rows of a list with `by` when one before them goes, so that the list does not jump", () => {
     const keys = (ids: string[]) => {
-      const rows = renderTemplate(parseTemplate('<sc-for list="{{rows}}" as="r" by="id"><i>{{r.id}}</i></sc-for>'), { rows: ids.map((id) => ({ id })) }) as { key: string }[];
-      return rows.map((row) => row.key);
+      const drawn = renderTemplate(parseTemplate('<sc-for list="{{rows}}" as="r" by="id"><i>{{r.id}}</i></sc-for>'), { rows: ids.map((id) => ({ id })) }) as ReactElement<{ children: { key: string }[] }>;
+      return [drawn.props.children].flat().map((row) => row.key);
     };
     expect(keys(["a", "c"])).toEqual(keys(["a", "b", "c"]).filter((_, i) => i !== 1));
   });
