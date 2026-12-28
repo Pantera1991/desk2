@@ -19,6 +19,16 @@ Before you draw a mockup or change a screen, read `docs/LAYOUT.md`: it has Desk'
 - Dense panels, forms and tables: [Ant Design, Layout](https://ant.design/docs/spec/layout), [Fluent 2, Layout](https://fluent2.microsoft.design/layout)
 - The scale of spacing: [Atlassian, Spacing](https://atlassian.design/foundations/spacing), [Carbon, Spacing](https://www.carbondesignsystem.com/building-blocks/foundations/spacing/overview)
 
+## Local test discipline
+
+- While working, run only targeted tests for what you changed (for example, `pnpm exec vitest run <file>` in the package or `node --test <file>` for a script).
+- Run `pnpm check:changed` once, right before handoff. It checks only changed files against `public/main`, queues across worktrees on the same machine, caps test workers at 2 by default, and reuses cached green results.
+- Full test suites and cross-platform builds run on GitHub CI.
+- Do not compile or run Rust locally; `pnpm check:changed` lists changed Rust modules without building them, and Rust is verified by the manager session or GitHub CI.
+- If the same failure happens twice, stop and report it instead of retrying.
+- Add a new test only when you can name the specific data loss, security flaw, race condition, protocol bug, or path bug it catches; prefer extending an existing test first.
+- Stop every background process, server, or watcher you started before finishing.
+
 ## Checks
 
 While you work and before you call a task done, run `pnpm check`. It compares your branch, with uncommitted files, with the nearest `release/*` or `main` and runs only what the change can break: the types of the changed apps, the tests that import the changed files, and Rust only after a change in Rust.

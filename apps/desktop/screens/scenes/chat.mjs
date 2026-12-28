@@ -26,6 +26,20 @@ export const CHATS = [
   { id: "czat: kolejka", ...about, chain: true, states: [
     { name: "jedna wiadomość czeka", steps: [say(CHAT, [reset, asked("Popraw filtr."), start, text("Pracuję.")]), type(FIELD, "Dodaj też filtr po dacie."), key("Enter")] },
     { name: "dwie wiadomości czekają", steps: [type(FIELD, "A potem uruchom wszystkie testy."), key("Enter")] },
+    { name: "rój włączony", steps: [click("css:.composer [aria-label^='Rój'], .composer [aria-label^='Swarm']"), type(FIELD, "Zrób oba ekrany.")] },
+    { name: "wiadomość do roju czeka", steps: [key("Enter")] },
+  ] },
+  { id: "czat: MCP", ...about, setup: { answers: { chatMcpLive: [
+    { name: "docs", status: "connected" },
+    { name: "calendar", status: "auth" },
+    { name: "files", status: "failed", reason: "missing" },
+    { name: "preview", status: "pending" },
+    { name: "search", status: "disabled" },
+  ] } }, states: [
+    { name: "stan połączeń w trakcie odpowiedzi", steps: [
+      say(CHAT, [reset, asked("Popraw filtr."), start, text("Sprawdzam filtrowanie.")]),
+      type(FIELD, "/mcp"), key("Enter"),
+    ] },
   ] },
   { id: "czat: pole pisania", ...about, weight: 4, states: [
     { name: "polecenia po ukośniku", steps: [type(FIELD, "/")] },

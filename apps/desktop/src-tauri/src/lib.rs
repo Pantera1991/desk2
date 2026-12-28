@@ -15,11 +15,14 @@ pub mod agent_calls;
 mod autocorrect;
 mod bot_calls;
 pub mod brake;
+pub mod call_timings;
 pub mod apns;
 pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+pub mod chat_history;
+pub mod check_changed;
 pub mod chatgpt_dot;
 pub mod ci_return;
 #[cfg(desk_computer)]
@@ -72,7 +75,6 @@ pub mod mac_keys;
 pub mod mcp;
 pub mod memory;
 pub mod model_benchmarks;
-pub mod proof;
 pub mod rejected;
 pub mod native;
 pub mod browser_extensions;
@@ -665,10 +667,20 @@ impl remote::Bridge for AppBridge {
             // `call://remote-handled` goes out from `call_committed`, once the call is registered.
         }
         self.calls.lock().unwrap().insert(call_id.clone(), waiter);
-        // Pre-warm Claude while the user starts speaking so turn 1 does not wait for CLI startup.
+        // Pre-warm the call agent (and local voice engines if installed) while the user starts speaking
+        // so turn 1 does not wait for CLI or model startup.
         let (warm_app, warm_id) = (self.app.clone(), call_id.clone());
         std::thread::spawn(move || {
             let _ = warm_app.state::<Chats>().warm(&warm_id);
+            #[cfg(feature = "voice")]
+            {
+                if let Some(tts) = warm_app.try_state::<voice::tts::Tts>() {
+                    tts.warm_remote_reverb();
+                }
+                if let Some(stt) = warm_app.try_state::<voice::stt::Stt>() {
+                    stt.warm(&warm_app);
+                }
+            }
         });
         Ok(self.finish_started_call(remote::StartedCall {
             call_id,
@@ -679,7 +691,8 @@ impl remote::Bridge for AppBridge {
 
     fn call_agent_is_codex(&self, call_id: &str) -> bool {
         if bot_calls::is_call(call_id) {
-            return bot_calls::uses_codex(call_id);
+            // Bot calls have their own consent, checked before answering and before sending words.
+            return false;
         }
         if agent_calls::is_call(&self.app, call_id) {
             return agent_calls::uses_codex(&self.app, call_id);
@@ -779,6 +792,11 @@ impl remote::Bridge for AppBridge {
         call_allows_openai(&self.app)
     }
 
+    fn call_voice_allows_openai_for(&self, call: &str) -> bool {
+        self.call_voice_allows_openai()
+            && (!bot_calls::is_call(call) || bot_calls::allows_openai(&self.app, call))
+    }
+
     fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(remote_audio_codex::subscribe_call_voice_policy())
     }
@@ -820,6 +838,58 @@ impl remote::Bridge for AppBridge {
             false,
         ));
         remote_audio_codex::decide_call_voice(choice, consent, &probe)
+    }
+
+    fn call_voice_decision_for(&self, call: &str) -> remote_audio_codex::CallVoiceStatus {
+        if bot_calls::is_call(call) && !bot_calls::allows_openai(&self.app, call) {
+            let mut local = remote_audio_codex::decide_call_voice(
+                remote_audio_codex::CALL_VOICE_LOCAL,
+                "",
+                &remote_audio_codex::CodexProbe::default(),
+            );
+            if self.call_voice_allows_openai() {
+                local.reason = "bot_no_consent".into();
+            }
+            return local;
+        }
+        // On a new call, if the previous cached probe reported an exhausted Codex rate limit,
+        // re-probe fresh so the call immediately returns to live voice once the limit resets.
+        let program = self.call_codex_program();
+        if let Some((account_id, _)) = resolve_codex_call_account()
+            && let Some(cached) =
+                remote_audio_codex::cached_codex_probe(program.as_deref(), &account_id)
+            && !cached.has_free_limit
+        {
+            remote_audio_codex::invalidate_probe_cache();
+        }
+        self.call_voice_decision()
+    }
+
+    fn call_codex_reset_at(&self) -> Option<u64> {
+        remote_audio_codex::last_rate_limit_reset_at()
+    }
+
+    fn call_allow_bot_openai(&self, call_id: &str) -> Result<(), String> {
+        bot_calls::allow_ring_openai(&self.app, call_id)
+    }
+
+    fn call_agent_meta(&self, call_id: &str) -> (String, String) {
+        if bot_calls::is_call(call_id) {
+            return bot_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        if agent_calls::is_call(&self.app, call_id) {
+            return agent_calls::meta(&self.app, call_id).unwrap_or_default();
+        }
+        self.app
+            .state::<chat::Chats>()
+            .agent_and_model(call_id)
+            .unwrap_or_default()
+    }
+
+    fn call_record_timing(&self, entry: call_timings::CallTimingEntry) {
+        std::thread::spawn(move || {
+            call_timings::record(&env::support_dir(), entry);
+        });
     }
 
     fn call_voice_should_use_codex(&self) -> bool {
@@ -1015,7 +1085,12 @@ impl remote::Bridge for AppBridge {
     }
 
     fn pending_calls(&self) -> Vec<remote::PendingCall> {
-        self.app.state::<remote::PendingCalls>().list(remote::now())
+        let voice_openai = self.call_voice_allows_openai();
+        let mut list = self.app.state::<remote::PendingCalls>().list(remote::now());
+        for call in &mut list {
+            bot_calls::enrich_pending_call(&self.app, call, voice_openai);
+        }
+        list
     }
 
     fn phone(&self, node: &str, action: phone::Action) -> Result<serde_json::Value, String> {
@@ -1368,6 +1443,32 @@ pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize, unsave
     unsaved_files > 0 || (!persistent && live_sessions > 0)
 }
 
+#[cfg(target_os = "macos")]
+mod mac_quit;
+
+#[tauri::command]
+fn cancel_system_quit(_app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    mac_quit::resolve(&_app, false);
+}
+
+#[tauri::command]
+fn system_quit_dialog_shown() {
+    #[cfg(target_os = "macos")]
+    mac_quit::dialog_shown();
+}
+
+fn show_quit_dialog(window: &tauri::Window) {
+    show_quit_dialog_for(window, "quit");
+}
+
+fn show_quit_dialog_for(window: &tauri::Window, shortcut: &str) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = window.emit("shortcut", shortcut);
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
 /// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
@@ -1429,21 +1530,6 @@ async fn session_transcript(lock: State<'_, lock::Lock>, agent: String, account:
 }
 
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn open_session_inner(
-    handle: &AppHandle,
-    path: String,
-    agent: String,
-    instance: u32,
-    command: Option<String>,
-    resume: Option<String>,
-    restore: bool,
-    account: Option<String>,
-    nesting_depth: u32,
-    view: tiles::View,
-) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], None, lock::Permit::Unlocked)
-}
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
@@ -1635,8 +1721,10 @@ fn start_terminal(
     let (with_flags, permission_env) = agents::with_permission(agent, &command, perm_default);
     // After the permissions: a word of a task must not pass for a permission flag that the owner wrote.
     command = agents::with_arguments(with_flags, extra);
+    let run_token = shells::new_run_token();
     let env = [
         ("DESK_SLUG", slug.clone()),
+        (shells::RUN_MARK, run_token.clone()),
         ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
         // desk's --settings replaces the status line; the wrapper runs this one.
         (
@@ -1652,6 +1740,11 @@ fn start_terminal(
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    let smooth = layout::load(&app.layout_path).smooth;
+    if let Some(pair) = heavy::vitest_env(&smooth, &env) {
+        env.push(pair);
+    }
+    env.extend(heavy::shims::env_for_agent(&env::support_dir(), &smooth, agent, false, &env, true));
     permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
@@ -1701,6 +1794,7 @@ fn start_terminal(
         }
         return Err(e);
     }
+    shells::here().session_started(slug, run_token);
     shells::here().look_soon();
     Ok(())
 }
@@ -2066,7 +2160,6 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
         persistent_tools::chat_closed(handle, &id);
     }
-    front::on_session_closed(handle, &slug);
     let had_chat_tile = {
         let mut owners = app.owners();
         owners.seen.remove(&slug);
@@ -2342,6 +2435,7 @@ fn routing_allowed_agents(permission: Option<chat::Permission>, unscoped: Option
 /// Resolve only: the launcher/chat still owns human launch and permission gates.
 #[tauri::command(async)]
 async fn routing_resolve(
+    handle: AppHandle,
     lock: State<'_, lock::Lock>,
     agent: String,
     model: String,
@@ -2354,6 +2448,7 @@ async fn routing_resolve(
     permission: Option<chat::Permission>,
     unscoped: Option<bool>,
     has_images: Option<bool>,
+    bot_call_chat: Option<String>,
 ) -> Result<router::Decision, String> {
     unlocked(&lock)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -2381,7 +2476,15 @@ async fn routing_resolve(
         }
         let mut profile = profile.unwrap_or_else(|| router::profile_from_prompt(&prompt));
         profile.needs_vision |= has_images.unwrap_or(false);
-        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
+        let excluded = excluded.unwrap_or_default();
+        if agent == router::AUTO
+            && bot_call_chat.as_deref().is_some_and(|chat| !bot_calls::chat_has_consent(&handle, chat))
+        {
+            routing_runtime::record_excluded_cooldown(&excluded);
+            return router::resolve_with(&env::support_dir(), "session", &profile, &av, &excluded,
+                chrono::Utc::now().timestamp_millis(), true);
+        }
+        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded)
     }).await.map_err(|e| e.to_string())?
 }
 /// Why the account cannot take work with this model now, for a chat that Auto moved away from it. None: its limit is back.
@@ -2422,10 +2525,11 @@ fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
     guard.status()
 }
 
-/// The tiles and the chats with their first process.
+/// The tiles, chats and running bots with their first process.
 fn work_roots(app: &App, chats: &chat::Chats) -> Vec<cpu::Root> {
     let mut roots = app.sessions.pids();
     roots.extend(chats.pids());
+    roots.extend(heavy::tracked_roots());
     roots
 }
 
@@ -2592,10 +2696,30 @@ fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, St
 
 /// The skills of Desk for every agent. Only from the installed Desk and for its own person:
 /// a development build or a Desk with a folder elsewhere must not leave links in their home.
+fn hands_out_skills() -> bool {
+    !env::is_dev() && env::support_dir().starts_with(env::home())
+}
+
 fn install_builtin_skills() {
-    let (support, home) = (env::support_dir(), env::home());
-    if env::is_dev() || !support.starts_with(&home) { return; }
-    if let Err(e) = accounts::skills_hub::builtin::install(&support, &home) { eprintln!("Built-in skills: {e}"); }
+    if !hands_out_skills() { return; }
+    if let Err(e) = accounts::skills_hub::builtin::install(&env::support_dir(), &env::home()) { eprintln!("Built-in skills: {e}"); }
+}
+
+/// The design skills that come with Desk, for Options → Agents.
+#[tauri::command(async)]
+async fn design_skills(lock: State<'_, lock::Lock>) -> Result<accounts::skills_hub::builtin::DesignSkills, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(|| accounts::skills_hub::builtin::design(&env::support_dir(), &env::home(), hands_out_skills()))
+        .await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
+}
+
+/// `skill`: one of them; without it, the whole set.
+#[tauri::command(async)]
+async fn design_skills_set(lock: State<'_, lock::Lock>, skill: Option<String>, enabled: bool) -> Result<accounts::skills_hub::builtin::DesignSkills, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        accounts::skills_hub::builtin::set_design(&env::support_dir(), &env::home(), hands_out_skills(), skill.as_deref(), enabled)
+    }).await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
 }
 
 #[tauri::command]
@@ -2813,6 +2937,9 @@ fn delete_bot<R: tauri::Runtime>(handle: &AppHandle<R>, a: State<automations::Ap
     let chat = format!("bot:{id}");
     inbox::forget(handle, |c| c == chat);
     evening::forget(handle, |c| c == chat);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.delete(&chat);
+    }
     Ok(())
 }
 
@@ -3049,6 +3176,11 @@ async fn call_voice_status(
 }
 
 #[tauri::command]
+fn call_voice_timings() -> Vec<call_timings::CallTimingEntry> {
+    call_timings::list(&env::support_dir())
+}
+
+#[tauri::command]
 fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Result<(), String> {
     if app.tmux_menu.swap(layout.tmux_menu, Ordering::Relaxed) != layout.tmux_menu {
         app.sessions.reload_config(layout.tmux_menu);
@@ -3065,6 +3197,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
     if prev.call_voice != normalized.call_voice
         || prev.call_voice_consent != normalized.call_voice_consent
+        || prev.bot_call_openai != normalized.bot_call_openai
     {
         remote_audio_codex::notify_call_voice_policy_changed();
     }
@@ -3090,9 +3223,6 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         let mut disabled = normalized.guardian.clone();
         disabled.enabled = false;
         guardian.0.apply_settings(disabled);
-    }
-    if let Some(proof) = handle.try_state::<proof::AppProof>() {
-        proof.0.set_mode(proof::ProofMode::parse(&normalized.proof_mode));
     }
     if let Some(guard) = handle.try_state::<thermal::Guard>() {
         guard.configure(
@@ -3974,6 +4104,26 @@ impl mcp::McpHost for DesktopMcpHost {
         front.0.mcp_run_changed(Path::new(project_path), dir)
     }
 
+    fn check_changed_slot_take(&self, id: &str, owner: &str) -> Result<(), heavy::Reason> {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.try_take_desk_test(id, owner)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn check_changed_slot_release(&self, id: &str) {
+        if let Some(guard) = self.app.try_state::<thermal::Guard>() {
+            guard.release_desk_test(id);
+        }
+    }
+
+    fn check_changed_max_workers(&self) -> u32 {
+        let smooth = layout::load(&self.app.state::<App>().layout_path).smooth;
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+        heavy::vitest_max_workers(&smooth, cores).unwrap_or(2)
+    }
+
     fn is_locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
     }
@@ -4050,13 +4200,20 @@ impl mcp::McpHost for DesktopMcpHost {
         // A conversation to go on with may be open in the very session asked for, but never in one that sleeps.
         let open = if req.resume.is_none() { live() } else { Vec::new() };
         let mut instance = chat_mcp::free_instance(&open, &saved, &req.project_path, &req.agent, req.instance, 64);
-        let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        let project_dir = Path::new(&req.project_path);
+        let term_has_mcp = saved.mcp_enabled && mcp::has_artifact_tools(&req.agent);
+        let chat_has_mcp = saved.mcp_enabled;
+        let mut extra = req
+            .task
+            .as_deref()
+            .map(|task| agents::task_args_for_agent(&req.agent, task, Some(project_dir), term_has_mcp))
+            .transpose()?;
         // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
         // the terminal under an empty chat would look lost.
         let for_chat = match &req.task {
             Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
                 .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
-                .then(|| agents::task_text(task)),
+                .then(|| agents::task_text_for_agent(task, Some(project_dir), chat_has_mcp)),
             None => None,
         };
         // A task must start an agent of its own, never land in a tile that is already there.
@@ -4212,8 +4369,25 @@ impl mcp::McpHost for DesktopMcpHost {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
-        own_child(&self.app, parent, slug)?;
-        phone_host::assign(&self.app, slug, &agents::task_text(task))
+        let child = own_child(&self.app, parent, slug)?;
+        let mcp_enabled = layout::load(&self.app.state::<App>().layout_path).mcp_enabled;
+        let in_chat = self
+            .app
+            .state::<chat::Chats>()
+            .info(&format!("{}{slug}", chat::TILE_CHAT));
+        let has_mcp = mcp_enabled
+            && match in_chat {
+                Some((_, _, chat::Permission::Read)) => false,
+                Some(_) => true,
+                None => self
+                    .child_session(parent, slug)
+                    .is_some_and(|c| mcp::has_artifact_tools(&c.agent)),
+            };
+        phone_host::assign(
+            &self.app,
+            slug,
+            &agents::task_text_for_agent(task, Some(&child), has_mcp),
+        )
     }
 
     fn create_worktree(
@@ -4223,10 +4397,6 @@ impl mcp::McpHost for DesktopMcpHost {
         name: &str,
     ) -> Result<PathBuf, String> {
         make_session_worktree(&self.app, Path::new(project_path), group, name)
-    }
-
-    fn note_worktree_created(&self, session: &str, project_path: &str, worktree: &Path) {
-        crate::proof::on_worktree_created(&self.app, session, Path::new(project_path), worktree);
     }
 
     fn wait_for_worktree(&self, slug: &str, project_path: &str, group: &str, name: &str) -> Result<String, String> {
@@ -4328,6 +4498,7 @@ impl mcp::McpHost for DesktopMcpHost {
             name: bot.spec.name.chars().take(80).collect(),
             agent: bot.spec.agent.clone(),
             project: bot.spec.project_path.clone(),
+            run_id: None,
         };
         let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
         let dest_name = match dest {
@@ -4358,6 +4529,18 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
+    }
+
+    fn owner_spoke(&self, chat_id: &str) -> bool {
+        self.app.state::<chat::Chats>().owner_spoke(chat_id)
+    }
+
+    fn drafted_swarm(&self, slug: &str, project: &str, id: &str, hash: &str) -> Result<flow::host::DraftedSwarm, String> {
+        flow::host::drafted(&self.app, slug, project, id, hash)
+    }
+
+    fn start_swarm(&self, lead: &str, project: &Path, id: &str, hash: &str) -> Result<String, String> {
+        flow::host::start_for(&self.app, lead, project, id, hash)
     }
 
     fn artifact_tool(&self, who: artifacts::tools::Caller, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -4732,9 +4915,6 @@ pub(crate) fn end_work(handle: &AppHandle) {
     if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
         guardian.0.shutdown();
     }
-    if let Some(proof) = handle.try_state::<proof::AppProof>() {
-        proof.0.shutdown();
-    }
     if let Some(front) = handle.try_state::<front::AppFront>() {
         front.0.shutdown();
     }
@@ -4750,6 +4930,9 @@ pub(crate) fn end_work(handle: &AppHandle) {
     handle.state::<thermal::Guard>().shutdown(&sessions);
     // Fallback checkpoint for any still-running chats before shutting them down.
     after_update::record_running_on_exit(handle);
+    if let Some(history) = handle.try_state::<chat_history::ChatHistory>() {
+        let _ = history.flush_index();
+    }
     handle.state::<chat::Chats>().shutdown();
     // One last snapshot while tmux still answers, then detach every
     // tile; tmux sessions keep running, native ones end.
@@ -4809,9 +4992,7 @@ pub fn run() {
                 if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files())
                     && let Some(w) = crate::main_window(app)
                 {
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                    let _ = w.emit("shortcut", "quit");
+                    show_quit_dialog(&w);
                     return;
                 }
                 artifacts::host::quit(app);
@@ -4857,6 +5038,8 @@ pub fn run() {
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::load(&support));
+            app.manage(chat_history::ChatHistory::new(&support));
+            app.manage(chat_history::ChatHistoryFlush::default());
             app.manage(after_update::AfterUpdate::default());
             #[cfg(debug_assertions)]
             after_update::rehearse(app.handle());
@@ -5085,7 +5268,6 @@ pub fn run() {
             ci_return::start(app.handle(), &support);
             artifacts::host::setup(app.handle(), &support);
             pictures::host::setup(app.handle(), &support);
-            proof::setup(app.handle(), &support, &saved.proof_mode);
             front::setup(app.handle(), &support);
             rejected::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
@@ -5136,10 +5318,6 @@ pub fn run() {
             ci_return::ci_return_view,
             ci_return::ci_return_set,
             ci_return::ci_return_stop,
-            proof::proof_view,
-            proof::proof_confirm,
-            proof::proof_run,
-            proof::proof_cancel,
             front::front_detect,
             front::front_state,
             front::front_allow,
@@ -5150,7 +5328,6 @@ pub fn run() {
             front::front_fix,
             front::front_fix_start,
             front::front_prepare_mocks,
-            front::front_set_auto_fix,
             rejected::rejected_list,
             rejected::rejected_add,
             rejected::rejected_remove,
@@ -5168,6 +5345,7 @@ pub fn run() {
             mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
+            bot_calls::bot_call_check_ring,
             bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
@@ -5333,6 +5511,7 @@ pub fn run() {
             pty_capture_restore,
             save_layout,
             call_voice_status,
+            call_voice_timings,
             tile_info,
             git_branches,
             lens_try,
@@ -5453,6 +5632,18 @@ pub fn run() {
             chat::catalog::chat_catalog,
             chat::control::chat_commands,
             chat::control::chat_context,
+            chat::mcp_control::chat_mcp_live,
+            chat::owner_shell::chat_shell_run,
+            chat::owner_shell::chat_shell_stop,
+            chat_history::chat_history_list,
+            chat_history::chat_history_read,
+            chat_history::chat_history_write,
+            chat_history::chat_history_patch_meta,
+            chat_history::chat_history_copy,
+            chat_history::chat_history_delete,
+            chat_history::chat_history_stats,
+            chat_history::chat_history_recover,
+            chat_history::chat_history_flushed,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -5507,6 +5698,12 @@ pub fn run() {
             flow::host::flow_pause,
             flow::host::flow_resume,
             flow::host::flow_stop,
+            flow::host::flow_stop_session,
+            flow::host::flow_resume_session,
+            flow::host::flow_diff,
+            flow::host::flow_fix,
+            flow::host::flow_unmerge,
+            flow::host::flow_merge,
             flow::host::flow_say,
             flow::host::flow_answer,
             flow::host::flow_peek,
@@ -5550,6 +5747,8 @@ pub fn run() {
             skills_hub_toggle,
             skills_hub_add,
             skills_hub_test,
+            design_skills,
+            design_skills_set,
             account_api_add,
             account_usage_history,
             create_project,
@@ -5561,6 +5760,8 @@ pub fn run() {
             recent_conversations,
             session_history, session_transcript, session_limit,
             quit_desk,
+            cancel_system_quit,
+            system_quit_dialog_shown,
             automations_list,
             automations_create,
             automations_update,
@@ -5680,9 +5881,7 @@ pub fn run() {
                     let chats = window.state::<chat::Chats>();
                     if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files()) {
                         api.prevent_close();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                        let _ = window.emit("shortcut", "quit");
+                        show_quit_dialog(window);
                     }
                 }
                 return;
@@ -5705,11 +5904,31 @@ pub fn run() {
         .build(ctx)
         .expect("error while building desk")
         .run(|handle, event| {
-            if let RunEvent::ExitRequested { api, .. } = &event
-                && handle.state::<lock::Lock>().is_locked()
-            {
-                api.prevent_exit();
-                one_copy::stays();
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Ready = event {
+                mac_quit::install(handle);
+            }
+            if let RunEvent::ExitRequested { api, code, .. } = &event {
+                static EXIT_FLUSHING: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && handle.state::<lock::Lock>().is_locked()
+                {
+                    api.prevent_exit();
+                    one_copy::stays();
+                } else if *code != Some(tauri::RESTART_EXIT_CODE)
+                    && !chat_history::recently_flushed(handle)
+                    && !EXIT_FLUSHING.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    let exit_code = code.unwrap_or(0);
+                    std::thread::spawn(move || {
+                        chat_history::flush_on_exit(&app);
+                        EXIT_FLUSHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        app.exit(exit_code);
+                    });
+                }
             }
             if let RunEvent::Exit = event {
                 end_work(handle);
@@ -6139,6 +6358,17 @@ mod acl_tests {
             "chat_send",
             "chat_start",
             "chat_warm",
+            "chat_shell_run",
+            "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6330,6 +6560,18 @@ mod acl_tests {
             "chat_close",
             "chat_commands",
             "chat_context",
+            "chat_mcp_live",
+            "chat_shell_run",
+            "chat_shell_stop",
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6373,6 +6615,102 @@ mod acl_tests {
                 assert!(denied(call("preview", url, cmd)), "{cmd} {url}");
                 assert!(denied(call_panel(url, cmd)), "{cmd} panel {url}");
             }
+        }
+    }
+
+    #[test]
+    fn owner_shell_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = ["chat_shell_run", "chat_shell_stop"];
+        let defs = crate::mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+        }
+        for payload in [
+            r#"{"type":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"type":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"kind":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_history_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = [
+            "chat_history_list",
+            "chat_history_read",
+            "chat_history_write",
+            "chat_history_patch_meta",
+            "chat_history_copy",
+            "chat_history_delete",
+            "chat_history_stats",
+            "chat_history_recover",
+            "chat_history_flushed",
+        ];
+        let defs = crate::mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!crate::mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!crate::mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!crate::artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+            assert!(
+                !call("session-chat-1", LOCAL, cmd).is_err_and(|e| e.contains("not allowed")),
+                "session-* window must be allowed to call {cmd}"
+            );
+        }
+        for payload in [
+            r#"{"type":"chat_history_read","id":"c1"}"#,
+            r#"{"type":"chatHistoryRead","id":"c1"}"#,
+            r#"{"type":"chat_history_list"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_history_read","id":"c1"}"#,
+            r#"{"kind":"chatHistoryRead","id":"c1"}"#,
+            r#"{"kind":"chat_history_list"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<crate::phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
         }
     }
 }

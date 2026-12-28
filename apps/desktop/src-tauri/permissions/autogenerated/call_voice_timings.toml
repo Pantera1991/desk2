@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-call-voice-timings"
+description = "Enables the call_voice_timings command without any pre-configured scope."
+commands.allow = ["call_voice_timings"]
+
+[[permission]]
+identifier = "deny-call-voice-timings"
+description = "Denies the call_voice_timings command without any pre-configured scope."
+commands.deny = ["call_voice_timings"]

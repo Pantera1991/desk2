@@ -84,6 +84,7 @@ pub(crate) struct ChatPane {
     pub created: i64,
     pub selector: String,
     pub root: PathBuf,
+    pub account: String,
 }
 
 /// A session in one line: whose it is, when its pane last changed (Unix seconds) and its title.
@@ -551,10 +552,10 @@ impl Tmux {
     pub(crate) fn chat_pane(&self, slug: &str, home: &Path) -> Result<ChatPane, String> {
         let target = Self::pane_target(slug);
         let info = self.run(&["display-message", "-p", "-t", &target,
-            "#{pane_id}\t#{pane_pid}\t#{@desk_agent}\t#{session_created}\t#{DESK_MIRROR_ID}\t#{CODEX_HOME}\t#{GEMINI_CLI_HOME}\t#{@desk_path}"])?;
+            "#{pane_id}\t#{pane_pid}\t#{@desk_agent}\t#{session_created}\t#{DESK_MIRROR_ID}\t#{CODEX_HOME}\t#{GEMINI_CLI_HOME}\t#{@desk_account}\t#{@desk_path}"])?;
         let invalid = || "mirror-unavailable".to_string();
         let fields: Vec<_> = info.trim_end_matches('\n').split('\t').collect();
-        let [id, pid, agent, created, selector, codex, gemini, cwd] = fields.as_slice() else { return Err(invalid()) };
+        let [id, pid, agent, created, selector, codex, gemini, account, cwd] = fields.as_slice() else { return Err(invalid()) };
         if !id.strip_prefix('%').is_some_and(|s| s.parse::<u32>().is_ok()) {
             return Err(invalid());
         }
@@ -575,6 +576,7 @@ impl Tmux {
             selector: selector.to_string(),
             cwd: PathBuf::from(cwd),
             root,
+            account: account.to_string(),
         })
     }
 
@@ -850,6 +852,8 @@ impl Tmux {
     pub(crate) fn sleep(&self, slug: &str, note: &str) -> Result<(), String> {
         let target = Self::pane_target(slug);
         let pid = self.pane_pid(slug).filter(|pid| *pid > 1).ok_or("the session has no process")?;
+        let run_token = crate::shells::here().session_run(slug);
+        let plan = crate::shells::here().prepare_cleanup(slug, Some(pid), run_token.as_deref(), true, &[]);
         self.run(&["set-option", "-p", "-t", &target, "remain-on-exit", "on"])?;
         // Older tmux has only its own words for this.
         let _ = self.run(&["set-option", "-p", "-t", &target, "remain-on-exit-format", &literal(note)]);
@@ -874,6 +878,7 @@ impl Tmux {
         }
         let left: Vec<u32> = below.into_iter().filter(alive).collect();
         send(&left, libc::SIGKILL);
+        crate::shells::here().finish_cleanup(plan, slug, run_token.as_deref(), true, &[]);
         // tmux 3.4 on Linux can miss the end of the shell and then never writes the note. The end of any other child
         // makes it look again.
         let _ = self.run(&["run-shell", "true"]);
@@ -942,8 +947,17 @@ impl Tmux {
     }
 
     pub fn kill_session(&self, slug: &str) -> Result<(), String> {
-        self.run(&["kill-session", "-t", &format!("={slug}")])
-            .map(|_| ())
+        #[cfg(unix)]
+        let (run_token, plan) = {
+            let pid = self.pane_pid(slug);
+            let run_token = crate::shells::here().take_session_run(slug);
+            let plan = crate::shells::here().prepare_cleanup(slug, pid, run_token.as_deref(), true, &[]);
+            (run_token, plan)
+        };
+        let res = self.run(&["kill-session", "-t", &format!("={slug}")]).map(|_| ());
+        #[cfg(unix)]
+        crate::shells::here().finish_cleanup(plan, slug, run_token.as_deref(), true, &[]);
+        res
     }
 }
 

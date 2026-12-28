@@ -9,6 +9,7 @@ fn ask(text: &str) -> Report {
         summary: "Nie wiem, co dalej.".into(),
         items: None,
         question: Some(Ask { text: text.into(), options: vec!["Tak".into(), "Nie".into()] }),
+        pick: None,
     }
 }
 
@@ -78,7 +79,7 @@ fn a_prompt_that_never_started_a_turn_is_sent_again() {
 fn an_unknown_result_is_refused_and_moves_nothing() {
     let mut s = fixing(bugs());
     s.report("naprawia", "ok");
-    let report = |result: &str| Report { result: result.into(), summary: String::new(), items: None, question: None };
+    let report = |result: &str| Report { result: result.into(), summary: String::new(), items: None, ..Report::default() };
     let e = s.ev(Event::Reported { role: "sprawdza".into(), report: report("nie-dziala") }).unwrap_err();
     assert_eq!(e, "Wynik „nie-dziala” nie pasuje. Dozwolone: nie-przeszlo, ok.");
     s.settle();
@@ -97,7 +98,7 @@ fn a_question_needs_no_result() {
 fn a_result_the_new_version_dropped_is_asked_about() {
     let mut s = fixing(bugs());
     s.report("naprawia", "ok");
-    let report = Report { result: "nie-przeszlo".into(), summary: String::new(), items: None, question: None };
+    let report = Report { result: "nie-przeszlo".into(), summary: String::new(), items: None, ..Report::default() };
     s.ev(Event::Reported { role: "sprawdza".into(), report }).unwrap();
     let mut v = bugs();
     v["links"].as_array_mut().unwrap().remove(2);
@@ -209,7 +210,7 @@ fn cases_waiting_for_each_others_copy_never_mix_their_changes() {
     s.found("a", &["X", "Y"]);
     assert_eq!(s.working(), ["l1", "p1"]);
     let (l1, p1) = (s.slug("l1"), s.slug("p1"));
-    let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
+    let report = Report { result: "ok".into(), summary: String::new(), items: None, ..Report::default() };
     s.ev(Event::Reported { role: "l1".into(), report: report.clone() }).unwrap();
     s.ev(Event::Reported { role: "p1".into(), report }).unwrap();
     s.turn(&l1, TurnState::Idle);
@@ -223,8 +224,8 @@ fn cases_waiting_for_each_others_copy_never_mix_their_changes() {
 #[test]
 fn a_huge_report_is_cut_down_before_it_travels() {
     let mut s = fixing(bugs());
-    let items = (0..5000).map(|i| ReportItem { title: format!("{i} {}", "x".repeat(1000)), detail: "y".repeat(50_000) }).collect();
-    s.give("naprawia", Report { result: "ok".into(), summary: "z".repeat(500_000), items: Some(items), question: None });
+    let items = (0..5000).map(|i| ReportItem { title: format!("{i} {}", "x".repeat(1000)), detail: "y".repeat(50_000), files: vec!["z".repeat(5000); 500] }).collect();
+    s.give("naprawia", Report { result: "ok".into(), summary: "z".repeat(500_000), items: Some(items), ..Report::default() });
     assert!(s.last("sprawdza").chars().count() < 40_000, "{}", s.last("sprawdza").chars().count());
     assert!(serde_json::to_string(&s.run).unwrap().len() < 4_000_000);
 }
@@ -232,7 +233,7 @@ fn a_huge_report_is_cut_down_before_it_travels() {
 #[test]
 fn a_second_report_changes_nothing() {
     let mut s = fixing(bugs());
-    let report = |result: &str| Report { result: result.into(), summary: String::new(), items: None, question: None };
+    let report = |result: &str| Report { result: result.into(), summary: String::new(), items: None, ..Report::default() };
     s.ev(Event::Reported { role: "naprawia".into(), report: report("ok") }).unwrap();
     let second = s.ev(Event::Reported { role: "naprawia".into(), report: report("ok") });
     assert_eq!(second.unwrap_err(), "Wynik tej sprawy jest już oddany. Zakończ turę.");
@@ -245,7 +246,7 @@ fn a_second_report_changes_nothing() {
 #[test]
 fn a_report_moves_the_case_only_after_the_turn_has_ended() {
     let mut s = fixing(bugs());
-    let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
+    let report = Report { result: "ok".into(), summary: String::new(), items: None, ..Report::default() };
     s.ev(Event::Reported { role: "naprawia".into(), report }).unwrap();
     s.settle();
     assert_eq!(s.working(), ["naprawia"]);
@@ -259,7 +260,7 @@ fn a_late_report_for_a_set_aside_case_is_refused() {
     s.now += 16 * MIN;
     s.settle();
     assert_eq!(s.run.questions.len(), 1);
-    let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
+    let report = Report { result: "ok".into(), summary: String::new(), items: None, ..Report::default() };
     let e = s.ev(Event::Reported { role: "naprawia".into(), report }).unwrap_err();
     assert_eq!(e, "Ta sesja nie ma teraz sprawy do oddania.");
 }
@@ -654,7 +655,7 @@ fn changes_set_aside_before_are_not_forgotten_when_the_case_gets_stuck_again() {
 fn a_result_handed_in_before_the_prompt_is_not_an_answer_to_it() {
     let mut s = Sim::unstarted(bugs(), None);
     s.tick();
-    let report = || Event::Reported { role: "szuka".into(), report: Report { result: "ok".into(), summary: String::new(), items: None, question: None } };
+    let report = || Event::Reported { role: "szuka".into(), report: Report { result: "ok".into(), summary: String::new(), items: None, ..Report::default() } };
     let refused = "Ta sesja nie ma teraz sprawy do oddania.";
     assert_eq!(s.ev(report()).unwrap_err(), refused, "the session is only opening");
     s.now += 2000;

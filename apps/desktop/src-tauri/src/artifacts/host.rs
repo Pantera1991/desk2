@@ -237,14 +237,19 @@ pub fn goodbye(app: &AppHandle) {
     }
 }
 
-/// Ends Desk a moment later: saves any running chats for restart resume and lets the windows hear `goodbye`.
+/// Ends Desk a moment later: flushes chat history (max 2 s), saves running chats for restart resume, and lets windows hear `goodbye`.
 pub fn quit(app: &AppHandle) {
     let app = app.clone();
     crate::one_copy::leaving();
     std::thread::spawn(move || {
+        crate::chat_history::flush_on_exit(&app);
         crate::after_update::prepare_restart(&app);
         goodbye(&app);
         std::thread::sleep(Duration::from_millis(200));
+        #[cfg(target_os = "macos")]
+        if crate::mac_quit::resolve(&app, true) {
+            return;
+        }
         app.exit(0);
     });
 }

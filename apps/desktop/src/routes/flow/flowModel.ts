@@ -1,4 +1,5 @@
-import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRole, FlowRun, FlowSeat, FlowView } from "@desk2/protocol";
+import { missingRequiredTests } from "@desk2/protocol";
+import { baseRole, type FlowBusMsg, type FlowDef, type FlowItem, type FlowLink, type FlowQuestion, type FlowRole, type FlowRun, type FlowSeat, type FlowView } from "@desk2/protocol";
 import { agentName } from "@/lib/projectView";
 
 export type Tr = (text: string) => string;
@@ -259,6 +260,10 @@ export const RUN_LOOK: Record<FlowRun["state"], [string, string]> = {
   stopped: ["", ""],
 };
 
+export function runLook(run: FlowRun): [string, string] {
+  return run.state === "done" && missingRequiredTests(run) ? ["", ""] : RUN_LOOK[run.state];
+}
+
 /** `text` is a Polish literal: pass it through `tr`. */
 export function roleStatus(run: FlowRun, role: string): { tone: Tone; text: string } {
   const say = (text: string) => text;
@@ -329,6 +334,7 @@ export function runTitle(run: FlowRun, tr: Tr): string {
     case "waiting":
       return tr("Czeka na Ciebie");
     case "done":
+      if (missingRequiredTests(run)) return tr("Bez wyniku testów");
       return fill(tr("Skończony o {n}"), clock(run.endedMs ?? run.startedMs));
     case "stopped":
       return fill(tr("Zatrzymany o {n}"), clock(run.endedMs ?? run.startedMs));
@@ -438,9 +444,10 @@ export function runOf(view: FlowView, runs: FlowRun[]): FlowRun | undefined {
 export const flowSessions = (runs: FlowRun[]): Map<string, { title: string; project: string }> =>
   new Map(
     runs.flatMap((run) =>
-      run.def.roles.flatMap((role) => {
-        const slug = run.roles[role.id]?.slug;
-        return slug ? [[slug, { title: `${role.name} · ${run.name}`, project: run.project }] as const] : [];
+      // A role that works on parts has a session for each of them, `role~number`; a finished one is known by its slug only.
+      [...Object.entries(run.sessions ?? {}).map(([slug, s]) => [s.role, slug] as const), ...Object.entries(run.roles).map(([key, r]) => [key, r.slug] as const)].flatMap(([key, slug]) => {
+        const role = run.def.roles.find((r) => r.id === baseRole(key));
+        return slug && role ? [[slug, { title: `${role.name} · ${run.name}`, project: run.project }] as const] : [];
       }),
     ),
   );

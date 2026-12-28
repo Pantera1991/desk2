@@ -1,6 +1,6 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
 import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
-import { callVoiceOptions, callVoiceStatusLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
+import { callVoiceOptions, callVoiceStatusLine, callVoiceTimingsLine, normalizeCallVoiceChoice, normalizeCallVoiceConsent } from "@/lib/callVoice";
 import { isLinux, isMac } from "@/lib/platform";
 import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
 import { copyText } from "@/lib/clipboard";
@@ -10,7 +10,7 @@ import { nativePl } from "@/i18n/native";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { DCLogic } from "@/dc/logic";
 import { pl } from "@/i18n/pl";
-import { cameraPill, isStopPhrase, LIVE_GESTURES, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
+import { cameraPill, isStopPhrase, FACE_UNLOCK_GESTURE, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
 import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -27,11 +27,7 @@ import {
 import {
   buildPipeline,
   filterGesturesByGroup,
-  FOCUS_POINTS,
-  GESTURES,
   GROUPS,
-  HAND_STEPS,
-  ICONS,
   LIVE_HISTORY_SEED,
   LOOP,
   matchVoiceReaction,
@@ -69,7 +65,7 @@ export class Component extends DCLogic {
     this.state = {
       mode: startMode,
       tab: initialTab,
-      group: 0,
+      group: 2,
       muted: false,
       wake: "desk",
       preview: false,
@@ -77,8 +73,6 @@ export class Component extends DCLogic {
       demo: null,
       frame: 0,
       off: {},
-      calibration: "",
-      ticks: 0,
       heard: "",
       reaction: "",
       listening: false,
@@ -283,38 +277,7 @@ export class Component extends DCLogic {
     }
     this.after("endPose", 3600, () => {
       this.preview(stay);
-      if (g.id === "D4") this.calibrate("eyes");
     });
-  }
-
-  calibrate(kind) {
-    if (!isBrowserPreview()) {
-      if (kind === "hand" && this.props.live?.startTuning()) return;
-      this.notify(this.tr(nativePl["native.camera"])); return;
-    }
-    this.preview(false);
-    this.clear("cal");
-    const finish = () => {
-      this.setState({ calibration: "", ticks: 0 });
-      this.notify(
-        kind === "eyes"
-          ? this.tr("Wzrok skalibrowany.")
-          : this.tr("Dłoń rozpoznana. Dopasowano progi gestów."),
-      );
-    };
-    if (this.calm) return finish();
-    this.setState({ calibration: kind, ticks: 0 });
-    const tick = (n) => {
-      if (n === 50) return finish();
-      this.setState({ ticks: n });
-      this.after("cal", 200, () => tick(n + 1));
-    };
-    this.after("cal", 200, () => tick(1));
-  }
-
-  cancelCal() {
-    this.clear("cal");
-    this.setState({ calibration: "", ticks: 0 });
   }
 
   playCommandPreview(index, command) {
@@ -403,8 +366,6 @@ export class Component extends DCLogic {
     const trialActive = !preview && voiceTrialPhase !== "idle";
     const listening = preview ? s.listening : voiceTrialPhase === "listening";
     const nativeMicActive = listening || wakeState?.phase === "listening";
-    const cal = s.calibration;
-    const eyeCal = cal === "eyes";
     const unavailable = () => this.notify(this.tr(nativePl["native.unavailable"]));
     const choose = (names, key) => names.map((name, i) => ({ name: this.tr(name), active: s[key] === i, pick: () => this.setState({ [key]: i }) }));
     const toggle = (key) => () => this.setState((prev) => ({ [key]: !prev[key] }));
@@ -440,17 +401,16 @@ export class Component extends DCLogic {
     }));
 
     // F3 is the face unlock below: one setting, two places to change it.
-    const gestureWorks = (id) => preview || (id === "F3" && !isLinux()) || LIVE_GESTURES.includes(id);
-    const gestureOn = (id) => preview ? !s.off[id] : !gestureWorks(id) ? false : id === "F3" ? getPrefs().faceUnlock : !getPrefs().gesturesOff.includes(id);
+    const library = GROUPS.map((_, i) => filterGesturesByGroup(i, !isLinux()));
+    const gestureOn = (id) => preview ? !s.off[id] : id === FACE_UNLOCK_GESTURE ? getPrefs().faceUnlock : !getPrefs().gesturesOff.includes(id);
     const toggleGesture = (id) => {
       if (preview) return this.setState((prev) => ({ off: { ...prev.off, [id]: !prev.off[id] } }));
-      if (!gestureWorks(id)) return;
       const { gesturesOff, faceUnlock } = getPrefs();
-      if (id === "F3") setPrefs({ faceUnlock: !faceUnlock });
+      if (id === FACE_UNLOCK_GESTURE) setPrefs({ faceUnlock: !faceUnlock });
       else setPrefs({ gesturesOff: gestureOn(id) ? [...gesturesOff, id] : gesturesOff.filter((other) => other !== id) });
       this._flush();
     };
-    const gestures = filterGesturesByGroup(s.group).map((g) => {
+    const gestures = (library[s.group] ?? []).map((g) => {
       const name = this.tr(g.name);
       return {
         ...g,
@@ -461,23 +421,13 @@ export class Component extends DCLogic {
         tryAria: this.tr("Wypróbuj gest {name}", { name }),
         on: gestureOn(g.id),
         off: !gestureOn(g.id),
-        missing: !gestureWorks(g.id),
         toggle: () => toggleGesture(g.id),
         tryIt: () => this.tryGesture(g),
       };
     });
 
-    const two = s.demo && (s.demo.id === "B5" || s.demo.id === "B6");
-    const pose = s.demo ? (s.frame < 0 ? "open" : s.demo.frames[s.frame]) : LOOP[s.loop][0];
-    const space = s.frame > 0 ? 12 : 0;
-    const hands = two
-      ? [
-          skeleton(pose, `translate(${72 - space} 26) scale(-.56 .56)`),
-          skeleton(pose, `translate(${76 + space} 26) scale(.56)`),
-        ]
-      : [skeleton(pose, "translate(14 0)")];
-    const idx = Math.floor(s.ticks / 10);
-    const progress = (s.ticks + 1) * 2;
+    const pose = s.demo ? (s.frame < 0 ? s.demo.frames[0] : s.demo.frames[s.frame]) : LOOP[s.loop][0];
+    const hands = [skeleton(pose, "translate(14 0)")];
 
     const rawCommands = (preview ? voiceCommands(wake) : []).map(([label, reaction, example]) => {
       const translatedLabel =
@@ -586,7 +536,7 @@ export class Component extends DCLogic {
           });
           return;
         }
-        if (!e.altKey || !e.metaKey || e.repeat || cal) return;
+        if (!e.altKey || !e.metaKey || e.repeat) return;
         const act = { KeyK: togglePreview, Space: orbClick, KeyM: toggleMic }[e.code];
         if (act) {
           e.preventDefault();
@@ -786,14 +736,12 @@ export class Component extends DCLogic {
       showTranscription: s.tab === 4,
       liveWithScreen: s.liveWithScreen,
       toggleLiveWithScreen: () => this.setState({ liveWithScreen: !s.liveWithScreen }),
-      groups: choose(GROUPS, "group"),
+      groups: choose(GROUPS, "group").filter((_, i) => library[i].length > 0),
       gestures,
-      total: GESTURES.length,
-      enabledCount: GESTURES.filter((g) => gestureOn(g.id)).length,
-      learnHand: () => {
-        if (!(this.props.live && this.props.live.startTuning())) this.calibrate("hand");
-      },
+      total: library.flat().length,
+      enabledCount: library.flat().filter((g) => gestureOn(g.id)).length,
       // The OS verifies the owner (Touch ID / Windows Hello); the setting only lets a steady look open that prompt.
+      canVerifyOwner: !isLinux(),
       learnFace: () => this.setState({ faceDlg: true }),
       faceDlg: !!s.faceDlg,
       closeFace: () => this.setState({ faceDlg: false }),
@@ -813,23 +761,6 @@ export class Component extends DCLogic {
       faceLinux: this.tr("Linux: tylko hasło, kamera nie jest używana."),
       faceCam: this.tr("Kamera działa przy zablokowanym Desku tylko wtedy, gdy to ustawienie jest włączone. Po odblokowaniu od razu się wyłącza."),
       faceClose: this.tr("Zamknij"),
-      learnEyes: () => this.calibrate("eyes"),
-      calibrating: !!cal,
-      eyeCal,
-      handCal: cal === "hand",
-      calTitle: eyeCal ? this.tr("Kalibracja wzroku") : this.tr("Naucz dłoń"),
-      calIcon: ICONS[HAND_STEPS[idx][0]],
-      instruction: eyeCal
-        ? this.tr("Spójrz na punkt {pos}.", { pos: this.tr(FOCUS_POINTS[idx][2]) })
-        : this.tr(HAND_STEPS[idx][1]),
-      calHint: eyeCal
-        ? this.tr("Trzymaj głowę nieruchomo. Zmieniaj punkt co 2 s.")
-        : this.tr("Utrzymaj gest, aż pojawi się kolejny krok."),
-      targets: FOCUS_POINTS.map(([x, y], i) => ({ x, y, active: i === idx })),
-      step: idx + 1,
-      progress,
-      dash: 150.8 * (1 - progress / 100),
-      cancelCal: () => this.cancelCal(),
       wake,
       wakeField: s.wake,
       showVoiceDemo: preview,
@@ -910,6 +841,10 @@ export class Component extends DCLogic {
         normalizeCallVoiceConsent(this.props.callVoiceConsent),
         (text) => this.tr(text),
         this.props.isMac ?? isMac(),
+      ),
+      callVoiceTimingsLine: callVoiceTimingsLine(
+        this.props.callVoiceTimings,
+        (text) => this.tr(text),
       ),
       quiet:callRules.quiet, toggleQuiet:()=>saveRules({quiet:!callRules.quiet}),
       quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),

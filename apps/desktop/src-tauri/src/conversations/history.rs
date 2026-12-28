@@ -547,10 +547,19 @@ fn has_manager_note(text: &str) -> bool {
     text.trim().strip_prefix(super::NOTE_START).and_then(|rest| rest.split_once(super::NOTE_END)).is_some_and(|(note, _)| note.contains(MANAGER))
 }
 
-/// A task without the line that tells where it came from: that line is the same in all of them.
+/// A task without the line that tells where it came from and Desk's trailing delegated-task rule:
+/// both are the same in all of them.
 fn topic(text: &str) -> &str {
     let text = text.trim();
-    ["Zadanie od sesji głównej:", "Task from the main session:"].iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start)
+    let text = ["Zadanie od sesji głównej:", "Task from the main session:"].iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start);
+    if let Some((head, tail)) = text.rsplit_once("\n\n")
+        && (tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_PL)
+            || tail.starts_with(crate::agents::DELEGATED_TASK_RULE_PREFIX_EN))
+    {
+        head.trim_end()
+    } else {
+        text
+    }
 }
 
 /// Whether a message can name its conversation: "hej" and what Desk wrote do not tell what it is about.
@@ -1065,7 +1074,7 @@ mod tests {
         let account = desk.account("claude", "claude-default");
         let app = desk.folder("app");
         let report = "[Desk: automatyczna wiadomość o podsesjach, nie od właściciela]\n- app-1: skończyła.";
-        write(&claude_file(&account, &app, A), 2, &[typed_line(1, &app, "cli", "Zadanie od sesji głównej:\nDodaj filtr zamówień"), answer(2, &app, "Gotowe.")]);
+        write(&claude_file(&account, &app, A), 2, &[typed_line(1, &app, "cli", &crate::agents::task_text("Dodaj filtr zamówień")), answer(2, &app, "Gotowe.")]);
         write(&claude_file(&account, &app, B), 1, &[
             typed_line(1, &app, "cli", "hej"), typed_line(2, &app, "cli", report), typed_line(3, &app, "cli", "popraw koszyk w sklepie"), typed_line(4, &app, "cli", report),
         ]);

@@ -5,8 +5,6 @@ import type { HistorySession, Notice } from "@desk2/protocol";
 import { useNotices } from "@/state/notices";
 import { Face, useCutText, useNoticeButtons, useSettled, type NoticeButton } from "@/components/notices/parts";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { overallWithFront, proofMark, proofSummaryText, useProof } from "@/components/ProofCard";
-import { useFrontProof } from "@/components/front/FrontProofParts";
 import { useTr } from "@/dc/useTr";
 import { startGreeting } from "@/lib/greeting";
 import { displayCombo, type KeyMap } from "@/lib/keys";
@@ -294,16 +292,12 @@ function Bots({ snapshot, now, failed, loading, retry, go, open }: { snapshot: S
 
 function FinishedRow({ n, now, open }: { n: Notice; now: number; open: (chat: string, runId?: string) => void }) {
   const tr = useTr();
-  const { view } = useProof(n.project || null, null, n.chat || null);
-  const front = useFrontProof(view?.cwd || n.project || null);
-  const mark = view ? proofMark(overallWithFront(view.overall, front)) : front?.section === "failed" ? "bad" : "done";
-  const proofText = [view && proofSummaryText(view, tr), front?.section === "failed" && front.shortLine].filter(Boolean).join(", ");
   const timeText = agoText(now - n.at * 1000, tr);
   return (
-    <button type="button" title={proofText ? `${n.text} (${proofText})` : n.text} onClick={() => openNotice(open, n)}>
-      <Mark is={mark} />
+    <button type="button" title={n.text} onClick={() => openNotice(open, n)}>
+      <Mark is="done" />
       <span className="st-t st-cut">{nameOf(n, tr)}</span>
-      <span className="st-s">{proofText ? `${proofText}, ${timeText}` : timeText}</span>
+      <span className="st-s">{timeText}</span>
     </button>
   );
 }

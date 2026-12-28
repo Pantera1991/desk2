@@ -11,16 +11,6 @@ pub const DEFAULT_MCP_DAILY_LIMIT: u32 = 50;
 pub const DEFAULT_PERM_MODE: &str = "ask";
 pub const DEFAULT_LEADER_AGENT: &str = "claude";
 pub const DEFAULT_CLI_UPDATES: &str = "remind";
-pub const DEFAULT_PROOF_MODE: &str = "auto";
-
-pub fn normalize_proof_mode(mode: &str) -> String {
-    match mode.trim().to_ascii_lowercase().as_str() {
-        "auto" => "auto".into(),
-        "ask" => "ask".into(),
-        "manual" => "manual".into(),
-        _ => DEFAULT_PROOF_MODE.into(),
-    }
-}
 
 pub fn normalize_perm_default(mode: &str) -> String {
     match mode.trim().to_ascii_lowercase().as_str() {
@@ -175,8 +165,6 @@ pub struct Layout {
     pub agent_perms: std::collections::BTreeMap<String, String>,
     /// Agent CLI update policy: "off" | "remind" | "auto".
     pub agent_cli_updates: String,
-    /// Post-turn proof verification policy: "auto" (default) | "ask" | "manual".
-    pub proof_mode: String,
     /// Show a 5-minute Claude prompt cache expiration countdown in the sidebar when idle.
     pub prompt_cache_timer: bool,
     /// Dictation provider used globally (`Fn` / `⌥⇧D`) and in chats:
@@ -188,6 +176,8 @@ pub struct Layout {
     /// Remembered answer to the one-time OpenAI call audio consent prompt:
     /// `""` (not answered yet — calls stay local), `"allow"` (ChatGPT allowed), or `"deny"` (stay local).
     pub call_voice_consent: String,
+    /// Personal bots whose calls may send audio or words to OpenAI.
+    pub bot_call_openai: Vec<String>,
     /// Automatically switch to the next eligible account when a usage limit is reached.
     pub auto_switch_accounts: bool,
     /// Allow live computer control (input events) from Options.
@@ -453,11 +443,11 @@ impl Default for Layout {
             perm_default: DEFAULT_PERM_MODE.into(),
             agent_perms: Default::default(),
             agent_cli_updates: DEFAULT_CLI_UPDATES.into(),
-            proof_mode: DEFAULT_PROOF_MODE.into(),
             prompt_cache_timer: false,
             dictation_provider: String::new(),
             call_voice: crate::remote_audio_codex::CALL_VOICE_AUTO.into(),
             call_voice_consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET.into(),
+            bot_call_openai: Vec::new(),
             auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,
@@ -652,7 +642,6 @@ impl Layout {
             })
             .collect();
         self.agent_cli_updates = normalize_cli_updates(&self.agent_cli_updates);
-        self.proof_mode = normalize_proof_mode(&self.proof_mode);
         // Only the person can answer permission requests. Old settings cannot change that.
         self.coord_approve = false;
         if self.leader_agent.trim().is_empty() {
@@ -1204,12 +1193,11 @@ mod tests {
     #[test]
     fn options_never_turn_unknown_or_old_defaults_into_unattended_access() {
         assert_eq!(Layout::default().perm_default, "ask");
-        assert_eq!(Layout::default().proof_mode, "auto");
         assert_eq!(normalize_perm_default("unknown"), "ask");
         assert_eq!(normalize_cli_updates("unknown"), "remind");
-        assert_eq!(normalize_proof_mode("unknown"), "auto");
-        assert_eq!(normalize_proof_mode("ask"), "ask");
-        assert_eq!(normalize_proof_mode("manual"), "manual");
+        // Legacy layout files with the removed `proofMode` field still deserialize cleanly.
+        let with_legacy_proof_mode: Layout = serde_json::from_str(r#"{"proofMode":"ask","permDefault":"edits"}"#).unwrap();
+        assert_eq!(with_legacy_proof_mode.perm_default, "edits");
         assert!(!Layout { coord_approve: true, ..Layout::default() }.normalized().coord_approve);
         let l = Layout {
             perm_default: "ask".into(),

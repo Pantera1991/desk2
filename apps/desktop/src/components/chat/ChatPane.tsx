@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { configureChat } from "@/lib/botThread";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +21,8 @@ import { useToast } from "@/components/ui/toast";
 import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
+import { getHistoryWindow, loadOlderHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
+import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -38,15 +40,11 @@ import { FlowCard } from "@/routes/flow/FlowCard";
 import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
 import { useArtifacts } from "@/routes/artifacts/artifactData";
 import { artifactUrl } from "@/routes/artifacts/ArtifactFrame";
-import { ProofCard } from "@/components/ProofCard";
-import { FrontAutoFixSummary } from "@/components/front/FrontProofParts";
 import { ChatCardProvider, type ChatCardEnv } from "./cards/ChatCardContext";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 const artifactCard = (id: string) => createElement(ArtifactCard, { id });
-const frontAutoFix = (cwd: string) =>
-  createElement(FrontAutoFixSummary, { cwd });
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -58,6 +56,7 @@ export function ChatPane({
   events,
   focusRun,
   focusInput = true,
+  holdScroll,
   go,
 }: {
   threadId: string;
@@ -72,7 +71,9 @@ export function ChatPane({
   focusRun?: ChatPaneProps["focusRun"];
   /** This conversation is the one in use: switching to it puts the cursor in its message field. */
   focusInput?: boolean;
-  go: (to: "pliki" | "workflow") => void;
+  /** Asked at the moment of focusing: true when the cursor must not scroll the screen to the chat. */
+  holdScroll?: () => boolean;
+  go:(to: "pliki" | "workflow") => void;
 }) {
   const tr = useTr();
   const { lang } = usePrefs();
@@ -83,6 +84,11 @@ export function ChatPane({
   const qc = useQueryClient();
   const { store, queue } = useChatsCore();
   const thread = useChatThread(threadId);
+  const historyWindow = useSyncExternalStore(
+    subscribeHistoryWindow,
+    useCallback(() => getHistoryWindow(threadId), [threadId]),
+    useCallback(() => getHistoryWindow(threadId), [threadId]),
+  );
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts, setAccountSwitchSlug } = useDesk();
   const callCtx = useOptionalCall();
   const view = useChatView();
@@ -188,21 +194,6 @@ export function ChatPane({
     () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
     [threadId, persistentOpen],
   );
-  const proofMode = layout?.proofMode ?? "auto";
-  const proofCard = useCallback(
-    (cardCwd: string, baseRef?: string | null, session?: string | null, answerOnly?: boolean) =>
-      createElement(ProofCard, {
-        cwd: cardCwd,
-        baseRef,
-        session,
-        inChat: true,
-        showHeader: true,
-        answerOnly,
-        autoRun: false,
-        proofMode,
-      }),
-    [proofMode],
-  );
   const branch = (thread?.meta.projectPath && info[0]?.branch) || null;
   const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
 
@@ -244,8 +235,6 @@ export function ChatPane({
       persistentBar,
       flowCard,
       artifactCard,
-      proofCard,
-      frontAutoFix,
       artifacts,
       events,
       focusRun,
@@ -255,12 +244,24 @@ export function ChatPane({
       keys: layout?.keys,
       botAvatar,
       botName,
+      hasMoreHistory: historyWindow.diskPrefix > 0 || historyWindow.hasMoreTranscript,
+      moreHistoryCount: historyWindow.diskPrefix,
+      loadingOlderHistory: historyWindow.loading,
+      onLoadOlderHistory: () => { void loadOlderHistory(threadId); },
+      swarms: !botName && layout?.mcpEnabled !== false,
       blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {
         // While the disk of the chat is away the message waits in the queue.
-        send: (text, attachments) => told(text, () => (store.isSuspended(id) ? queue.add(id, text, attachments) : store.send(id, text, attachments))),
+        // With the button "Rój" the owner was promised to see the plan first, so then a Manager does not get their word
+        // to start it by itself.
+        send: (text, attachments, swarm) => told(text, () => (store.isSuspended(id)
+          ? queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })
+          : store.send(id, text, attachments, false, swarm ? SWARM_NOTE : undefined, undefined, swarm ? undefined : true))),
+        sendFromCard: (text, attachments) => told(text, () => (store.get(id)?.chat.busy || store.isSuspended(id)
+          ? queue.add(id, text, attachments)
+          : store.send(id, text, attachments))),
         queue,
-        enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
+        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
@@ -273,6 +274,10 @@ export function ChatPane({
         },
         changeApplies: (before) => store.applies(id, before),
         switchSessionAccount: thread.meta.tile ? () => setAccountSwitchSlug(thread.meta.tile!) : undefined,
+        liveMcp: async (operation) => {
+          await store.warm(id);
+          return api.chatMcpLive(id, operation);
+        },
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);
@@ -466,6 +471,16 @@ export function ChatPane({
           callCtx?.engine.end();
         },
         improve: (text) => invoke<string>("chat_rewrite", { text }),
+        ...(!botName && {
+          runShell: async (command: string) => {
+            const targetCwd = meta.cwd || cleanDir;
+            if (!targetCwd) throw new Error(tr("Wybierz folder rozmowy, aby uruchomić polecenie."));
+            await api.chatShellRun(id, targetCwd, command);
+          },
+          stopShell: async (runId: string) => {
+            await api.chatShellStop(runId);
+          },
+        }),
         copy: copyText,
         fork: (turnId) => {
           const fork = store.fork(id, turnId);
@@ -482,7 +497,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, proofCard, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, gone, goneFrom, cleanDir, branch, dirtyCount, setAccountSwitchSlug, agyInstalled, availableAgents, brakedAgents, accounts, claudeAccounts, persistentOpen, persistentBar, artifacts, events, focusRun, view, changesOpen, tile, botAvatar, botName, historyWindow, threadId, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;
@@ -493,7 +508,7 @@ export function ChatPane({
       const pane = paneRef.current;
       // The person already clicked another field of this chat.
       if (pane?.contains(document.activeElement) || isNaming()) return;
-      pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+      pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus({ preventScroll: !!holdScroll?.() });
     });
     return () => cancelAnimationFrame(frame);
   }, [threadId, focusInput, ready]);
@@ -510,10 +525,7 @@ export function ChatPane({
       animate: false,
       busy,
       sendMessage: (text, attachments) => {
-        if (!props) return;
-        const list = attachments ?? [];
-        if (busy) props.actions.enqueue?.(text, list);
-        else props.actions.send(text, list);
+        props?.actions.sendFromCard?.(text, attachments ?? []);
       },
       prepareSketchAttachment: async (base64Png) => {
         if (!isTauriRuntime()) {

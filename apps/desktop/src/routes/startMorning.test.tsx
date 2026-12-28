@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, EveningView, NoticeView } from "@desk2/protocol";
-import * as frontProof from "@/components/front/FrontProofParts";
 import { translate, type MessageKey } from "@/i18n";
 import { morningFixture } from "@/lib/morningFixture";
 import { noticeFixture, noticeFixtureAsked } from "@/lib/noticeFixture";
@@ -234,12 +233,14 @@ describe("the page of the morning", () => {
     await click("Do decyzji: 5");
     expect(document.activeElement!.id).toBe("kd-decide");
   });
-  it("M-27: neither a finished row nor the heading over it is green when the look has a problem", async () => {
-    const look = vi.spyOn(frontProof, "useFrontProof").mockReturnValue({ section: "failed", title: "", subtitle: "", shortLine: "Wygląd: 1 problem", pair: null, canOpenWall: true });
+  it("renders morning finished rows cleanly without proof cards or 'Bez dowodu' text", async () => {
     await page("morning");
     const done = host.querySelector("#kd-done")!;
-    expect(done.querySelector(".is-done")).toBeNull();
-    expect(done.querySelectorAll(".kd-result .is-bad")).toHaveLength(5);
-    look.mockRestore();
+    expect(done.querySelectorAll(".kd-result .is-done")).toHaveLength(5);
+    expect(done.querySelector(".dw")).toBeNull();
+    expect(done.textContent).not.toContain("Bez dowodu");
+    expect(done.textContent).not.toContain("bez dowodu");
+    expect(done.textContent).not.toContain("Wynik nieaktualny");
+    expect(done.textContent).not.toContain("Nie dało się sprawdzić");
   });
 });

@@ -1,3 +1,4 @@
+import { SWARM_ALL, swarmDemoRun, swarmDemoView, swarmEn } from '@desk2/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { words } from './desk/words';
 import { PRIVACY_POLICY } from './privacyPolicy';
@@ -54,7 +55,12 @@ vi.mock('expo-clipboard', () => ({ getStringAsync: async () => env.clipboard, se
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', initialWindowMetrics: null }));
 vi.mock('./callVoice', async (actual) => ({ ...await actual<typeof import('./callVoice')>(), loadCallVoice: () => null }));
-vi.mock('./callNotifications', () => ({ dismissIncomingCallNotification: async () => {}, presentIncomingCallNotification: async () => {} }));
+vi.mock('./callNotifications', () => ({
+  dismissIncomingCallNotification: async () => {},
+  presentIncomingCallNotification: async () => {},
+  registerIncomingCallNotificationCategory: async () => {},
+  subscribeToCallNotificationResponses: () => () => {},
+}));
 vi.mock('./approvalNotificationService', () => ({
   configureApprovalNotificationHandler: () => {},
   registerApprovalNotificationCategory: async () => {},
@@ -104,6 +110,9 @@ vi.mock('./desk/Composer', () => names('Composer', 'QueueRow'));
 vi.mock('./desk/Sheets', () => names('AccountSheet', 'AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
 vi.mock('./desk/ReportSheet', () => names('ReportSheet'));
 vi.mock('./report', () => ({ reporter: () => async (text: string) => { env.reports.push(text); } }));
+vi.mock('./desk/SwarmList', () => names('SwarmsScreen'));
+vi.mock('./desk/SwarmPlanScreen', () => names('SwarmPlanScreen'));
+vi.mock('./desk/SwarmScreen', () => names('SwarmMissing', 'SwarmScreen'));
 vi.mock('./desk/Talks',() => names('TalksScreen'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormSheet'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
@@ -144,7 +153,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
     const data: Record<string, unknown> = {
       computer: world.computer, overview: { sessions: world.sessions }, chat: a.after === '1' ? { rev: '1', same: true, state: 'idle' } : chat,
       inbox: { locked: false, rows: [], dots: [], muted: [], off: [] },
-      bots: { bots: [] }, usage: { accounts: [] }, upload: { path: '/mac/plan.txt' }, screen: { id: 's', jpeg: 'AA', width: 10, height: 5, screen: { w: 100, h: 50 }, pointer: { x: 1, y: 1 } },
+      bots: { bots: [] }, swarms: { runs: [], plans: [], ready: SWARM_ALL }, usage: { accounts: [] }, upload: { path: '/mac/plan.txt' }, screen: { id: 's', jpeg: 'AA', width: 10, height: 5, screen: { w: 100, h: 50 }, pointer: { x: 1, y: 1 } },
     };
     return { type: 'done', data: data[a.kind] ?? {} };
   };
@@ -1551,7 +1560,7 @@ describe('computer', () => {
     const { world, get, pass } = await shell();
     expect(get('HomeScreen')).toMatchObject({ online: true, banner: null });
     const never = () => new Promise<never>(() => {});
-    for (const kind of ['computer', 'overview', 'usage', 'talks', 'mockups', 'bots', 'inbox']) world.on[kind] = never;
+    for (const kind of ['computer', 'overview', 'usage', 'talks', 'mockups', 'bots', 'inbox', 'swarms']) world.on[kind] = never;
     await pass(10_000);
     expect(get('HomeScreen').online).toBe(true);
     await pass(25_000);
@@ -1638,6 +1647,99 @@ describe('reporting an answer of an AI', () => {
     expect(row().reported).toBe(true);
   });
 });
+
+describe('swarms', () => {
+  // As it comes from the computer: JSON.
+  const run = JSON.parse(JSON.stringify(swarmDemoRun('large', 'work', Date.now()))) as ReturnType<typeof swarmDemoRun>;
+  const theirs = Object.values(run.roles).flatMap((r) => r.slug ?? []);
+  const view = swarmDemoView('large', Date.now());
+  const plan = { project: view.project, projectName: view.projectName, id: view.id, name: view.def!.name, agents: 10, parts: 8, updatedMs: 1 };
+  const done = (data: unknown) => ({ type: 'done', data });
+  const on = { swarms: () => done({ runs: [run], plans: [plan], ready: SWARM_ALL }), swarm: (a: any) => done(a.after === run.seq ? { same: true } : { run }), swarmPlan: () => done(view) };
+  const open = async (app: Awaited<ReturnType<typeof shell>>) => { await app.more('swarms'); app.get('SwarmsScreen').onOpen(run); await app.settle(); };
+
+  it('stand in the tree as one row, without the sessions of their agents beside it', async () => {
+    const app = await shell({ on, sessions: [session(slug), session(theirs[0], { path: run.project })] });
+    app.get('Tabs').onOpen('sessions');
+    await app.settle();
+    const { places, swarms } = app.get('SessionsScreen');
+    expect(places.flatMap((p: any) => p.branches.flatMap((b: any) => b.rows.map((r: any) => r.session.slug)))).toEqual([slug]);
+    expect(places.map((p: any) => p.path)).toContain(run.project);
+    expect(swarms.runs).toEqual([run]);
+    expect(swarms.sessions.has(theirs[0])).toBe(true);
+  });
+
+  it('open whole, then ask only for what has changed, and are led from the phone', async () => {
+    const app = await shell({ on });
+    await open(app);
+    expect(app.get('SwarmScreen')).toMatchObject({ run, can: { lead: true, decide: true } });
+    expect(app.actions('swarm')[0]).toEqual({ kind: 'swarm', run: run.id });
+    await app.pass(3000);
+    expect(app.actions('swarm').at(-1)).toEqual({ kind: 'swarm', run: run.id, after: run.seq });
+    expect(app.get('SwarmScreen').run).toEqual(run);
+    expect(await app.get('SwarmScreen').onAct({ do: 'pause' })).toBe(true);
+    expect(app.actions('swarmAct')).toEqual([{ kind: 'swarmAct', run: run.id, act: { do: 'pause' } }]);
+  });
+
+  it('end only after a yes', async () => {
+    const app = await shell({ on });
+    await open(app);
+    app.get('SwarmScreen').onEnd();
+    await app.settle();
+    expect(app.actions('swarmAct')).toEqual([]);
+    app.get('ConfirmSheet').onYes();
+    await app.settle();
+    expect(app.actions('swarmAct')).toEqual([{ kind: 'swarmAct', run: run.id, act: { do: 'stop' } }]);
+  });
+
+  it('say what the computer refused and keep the screen', async () => {
+    const app = await shell({ on: { ...on, swarmAct: () => refuse('W main zmienił się ten sam plik.') } });
+    await open(app);
+    expect(await app.get('SwarmScreen').onAct({ do: 'merge' })).toBe(false);
+    await app.settle();
+    expect(app.get('Toast').message).not.toBe('');
+    expect(app.get('SwarmScreen').run).toEqual(run);
+  });
+
+  it('start from the card with what was chosen, and open at once', async () => {
+    const app = await shell({ on: { ...on, startSwarm: () => done({ run: run.id }) } });
+    await app.more('swarms');
+    app.get('SwarmsScreen').onPlan(plan);
+    await app.settle();
+    app.get('SwarmPlanScreen').onStart(4, '18:00');
+    await app.settle();
+    expect(app.actions('startSwarm')).toEqual([{ kind: 'startSwarm', project: view.project, id: view.id, hash: view.hash, maxSessions: 4, endAt: '18:00' }]);
+    expect(app.get('SwarmScreen').run.id).toBe(run.id);
+  });
+
+  it('are only looked at without the right to approve', async () => {
+    const world = { on, computer: { name: 'Mac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: true, network: [], rights: { ...rights, approvals: false } } };
+    const app = await shell(world);
+    await open(app);
+    expect(app.get('SwarmScreen')).toMatchObject({ can: { lead: true, decide: false }, noRight: words('en').noRight });
+  });
+
+  it('with an older Desk give a plain message, not an error', async () => {
+    const app = await shell({ on: { swarms: () => refuse('bad_request') } });
+    await app.more('swarms');
+    expect(app.get('SwarmsScreen')).toMatchObject({ old: true, data: null });
+    expect(app.get('Toast').message).toBe('');
+    // The rest of the app does not notice.
+    app.get('SwarmsScreen').onBack();
+    app.get('Tabs').onOpen('sessions');
+    await app.settle();
+    expect(app.get('SessionsScreen').swarms.runs).toEqual([]);
+    expect(rowsOf(app.get('SessionsScreen').places)).toEqual([slug]);
+  });
+
+  it('have their name in "More" and how many there are', async () => {
+    const app = await shell({ on });
+    app.get('Tabs').onOpen('more');
+    await app.settle();
+    expect(app.get('MoreScreen').swarms).toEqual({ name: swarmEn.Roje, count: 2 });
+  });
+});
+const rowsOf = (places: any[]) => places.flatMap((p) => p.branches.flatMap((b: any) => b.rows.map((r: any) => r.session.slug)));
 
 describe('first start', () => {
   it('shows the welcome without a computer, and asks nothing of it', async () => {

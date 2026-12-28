@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionTileViews } from "./chatUi";
 import { keepDraft, readDraft, registerComposer } from "./composerDrafts";

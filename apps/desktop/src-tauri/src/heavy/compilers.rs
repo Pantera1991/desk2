@@ -10,35 +10,92 @@
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Table, value};
 
+/// Low scheduling priority (`nice`) applied to agent compilations and tests while Smooth work is active.
+pub(crate) const WORK_NICE: i32 = 10;
+
+/// Desired compiler-queue settings derived from Options → Smooth work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Goal {
+    pub builds: u32,
+    /// User set an explicit "Builds at once" limit in Options (wins over the ~1/4-cores default).
+    pub custom: bool,
+    /// "I need the power" is on: temporarily drop to a quarter of the normal limit.
+    pub eased: bool,
+    /// Run queued compilers at low priority (`nice`); false in Full power mode.
+    pub nice: bool,
+}
+
+/// Computes the simultaneous Rust compiler limit for `cores` logical cores.
+/// By default (balanced, `builds = 2`, `custom = false`), allows at most ~1/4 of cores (e.g. 4 on 18 cores).
+/// Explicit Options limits (`custom = true`) or modes (`gentle`, `full`) win over the default.
+pub(crate) fn compute_limit(cores: u32, builds: u32, config_jobs: Option<u32>, custom: bool, eased: bool) -> u32 {
+    let cores = cores.max(1);
+    let builds = builds.max(1);
+    let config_jobs = config_jobs.filter(|n| *n > 0).map(|n| n.clamp(1, cores));
+    let normal = if custom {
+        match config_jobs {
+            Some(j) => builds.saturating_mul(j).clamp(1, cores),
+            None => (builds.saturating_mul(cores) / 8).max(builds).clamp(1, cores),
+        }
+    } else {
+        let share = (builds.saturating_mul(cores) / 8).clamp(1, cores);
+        match config_jobs {
+            Some(j) => share.min(builds.saturating_mul(j)).max(1),
+            None => share,
+        }
+    };
+    if eased { (normal / 4).max(1) } else { normal }
+}
+
 const SCRIPT: &str = r#"#!/bin/sh
 # Written by Desk: one queue for all Rust compilers of this computer. Cargo starts them through this file, because of
 # `rustc-wrapper` in config.toml next to this folder. The limit is in the file `limit`. It needs no running Desk.
 # To get rid of it delete the `rustc-wrapper` line, then this folder.
+[ "${DESK_RUSTC_BYPASS:-}" = 1 ] && exec "$@"
 compiles=
 for arg in "$@"; do [ "$arg" = --crate-name ] && compiles=1; done
 perl=$(command -v perl 2>/dev/null)
 [ -n "$compiles" ] && [ -x "$perl" ] || exec "$@"
 exec "$perl" -e '
   my $dir = shift @ARGV;
-  # "8", or "2 1767000000 8": 2 until that time, then 8. Anything else: no limit.
+  # "4", or "1 1767000000 4": 1 until that time, then 4. Anything else: no limit.
   sub limit {
       open(my $f, "<", "$dir/limit") or return 0;
       my $line = <$f> // "";
       return 0 unless $line =~ /^(\d{1,3})(?:\s+(\d+)\s+(\d{1,3}))?\s*$/;
       return defined $2 && time > $2 ? $3 : $1;
   }
+  sub nice_level {
+      return $ENV{DESK_RUSTC_NICE} if defined $ENV{DESK_RUSTC_NICE} && $ENV{DESK_RUSTC_NICE} =~ /^\d{1,2}$/;
+      open(my $f, "<", "$dir/nice") or return 10;
+      my $line = <$f> // "";
+      return $line =~ /^(\d{1,2})\s*$/ ? $1 : 10;
+  }
   $^F = 255;    # the compiler keeps the lock open and frees it when it ends, however it ends
   mkdir "$dir/slots";
-  # A stopped compiler keeps its place, so nobody waits longer than this.
-  my $until = time + 600;
+  my $ppid = getppid();
+  my $wait = $ENV{DESK_RUSTC_WAIT};
+  $wait = 120 unless defined $wait && $wait =~ /^\d+$/;
+  # A stopped compiler keeps its place, so nobody waits longer than this (and never blocks a release forever).
+  my $until = time + $wait;
+  my $active = 0;
   WAIT: while (my $limit = limit()) {
-      last if time > $until;
+      $active = 1;
+      exit 1 if $ppid > 1 && getppid() != $ppid;
+      last if time >= $until;
       for my $n (0 .. $limit - 1) {
           open(my $lock, ">>", "$dir/slots/$n") or last WAIT;
           if (flock($lock, 6)) { our $held = $lock; last WAIT }
           close $lock;
       }
       select(undef, undef, undef, 0.1 + rand(0.1));
+  }
+  if ($active) {
+      my $n = nice_level();
+      if ($n > 0) {
+          my $cur = eval { getpriority(0, 0) };
+          eval { setpriority(0, 0, $n) } if defined $cur && $cur < $n;
+      }
   }
   exec { $ARGV[0] } @ARGV or die "cannot run $ARGV[0]: $!\n";
 ' "${0%/*}" "$@"
@@ -127,12 +184,10 @@ impl Compilers {
         if theirs { Found::Theirs(limit) } else { Found::Other }
     }
 
-    /// How many compilers one build starts at once.
-    fn jobs(&self) -> u32 {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
-        let set = self.document().and_then(|d| d.get("build")?.get("jobs")?.as_integer());
-        // Without a setting one build takes every core it finds free: two of them share a computer well with half.
-        set.filter(|n| *n > 0).map_or(cores.div_ceil(2), |n| n as u32).clamp(1, cores)
+    /// `build.jobs` from Cargo's config, if explicitly set.
+    fn config_jobs(&self) -> Option<u32> {
+        let set = self.document()?.get("build")?.get("jobs")?.as_integer()?;
+        (set > 0).then_some(set as u32)
     }
 
     /// Whether Desk can set how many compilers run.
@@ -140,17 +195,17 @@ impl Compilers {
         !matches!(self.find(), Found::Nothing | Found::Other)
     }
 
-    /// The limit for so many builds at once. `eased`: for now only a part of it, because the person needs the computer.
-    /// Returns the limit in force; None: there is nothing to limit here.
-    pub fn set(&self, builds: u32, eased: bool) -> Option<u32> {
+    /// The limit for the given Smooth work goal. Returns the limit in force; None: nothing to limit here.
+    pub fn set(&self, goal: Goal) -> Option<u32> {
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
-        let normal = (builds * self.jobs()).clamp(1, cores.max(1));
-        let limit = if eased { (normal / 4).max(1) } else { normal };
+        let config_jobs = self.config_jobs();
+        let normal = compute_limit(cores, goal.builds, config_jobs, goal.custom, false);
+        let limit = compute_limit(cores, goal.builds, config_jobs, goal.custom, goal.eased);
         let done = match self.find() {
             Found::Nothing | Found::Other => return None,
-            Found::Theirs(file) => self.set_theirs(&file, limit, eased),
-            Found::Free => self.install(limit, normal),
-            Found::Ours => self.write_own(limit, normal),
+            Found::Theirs(file) => self.set_theirs(&file, limit, goal.eased),
+            Found::Free => self.install(limit, normal, goal.nice),
+            Found::Ours => self.write_own(limit, normal, goal.nice),
         };
         if let Err(e) = done {
             eprintln!("compilers: {e}");
@@ -159,7 +214,7 @@ impl Compilers {
         Some(limit)
     }
 
-    fn write_own(&self, limit: u32, normal: u32) -> std::io::Result<()> {
+    fn write_own(&self, limit: u32, normal: u32, nice: bool) -> std::io::Result<()> {
         std::fs::create_dir_all(self.own_dir().join("slots"))?;
         if std::fs::read_to_string(self.script()).ok().as_deref() != Some(SCRIPT) {
             write_file(&self.script(), SCRIPT, true)?;
@@ -167,11 +222,13 @@ impl Compilers {
         // After a crash of Desk the full limit comes back by itself.
         let until = crate::remote::now() + super::POWER.as_secs() + 60;
         let text = if limit == normal { format!("{limit}\n") } else { format!("{limit} {until} {normal}\n") };
-        write_file(&self.own_dir().join("limit"), &text, false)
+        write_file(&self.own_dir().join("limit"), &text, false)?;
+        let nice_val = if nice { WORK_NICE } else { 0 };
+        write_file(&self.own_dir().join("nice"), &format!("{nice_val}\n"), false)
     }
 
-    fn install(&self, limit: u32, normal: u32) -> std::io::Result<()> {
-        self.write_own(limit, normal)?;
+    fn install(&self, limit: u32, normal: u32, nice: bool) -> std::io::Result<()> {
+        self.write_own(limit, normal, nice)?;
         let mut doc = self.document().ok_or(std::io::ErrorKind::InvalidData)?;
         let build = doc.entry("build").or_insert(Item::Table(Table::new()));
         let build = build.as_table_like_mut().ok_or(std::io::ErrorKind::InvalidData)?;
@@ -219,7 +276,10 @@ impl Compilers {
     /// As if Desk had never been here. The script stays until Desk starts again: builds that run now still use it.
     pub fn undo(&self) {
         let done = match self.find() {
-            Found::Ours => self.remove_line().and_then(|()| write_file(&self.own_dir().join("limit"), "0\n", false)),
+            Found::Ours => self.remove_line().and_then(|()| {
+                let _ = std::fs::remove_file(self.own_dir().join("nice"));
+                write_file(&self.own_dir().join("limit"), "0\n", false)
+            }),
             Found::Theirs(file) => match self.read_memo() {
                 Some((was, wrote, _)) if std::fs::read_to_string(&file).is_ok_and(|now| now.trim() == wrote) => {
                     if was.is_empty() { std::fs::remove_file(&file) } else { write_file(&file, &format!("{was}\n"), false) }
@@ -305,6 +365,31 @@ mod tests {
         std::fs::read_to_string(path).unwrap()
     }
 
+    fn goal(builds: u32, eased: bool) -> Goal {
+        Goal { builds, custom: false, eased, nice: true }
+    }
+
+    #[test]
+    fn default_limit_is_quarter_of_cores_and_options_values_win() {
+        // 18 cores: balanced default (builds=2) caps at 4 (~1/4 of 18), even with Cargo `jobs = 4` (previously 8).
+        assert_eq!(compute_limit(18, 2, None, false, false), 4);
+        assert_eq!(compute_limit(18, 2, Some(4), false, false), 4);
+        assert_eq!(compute_limit(18, 2, Some(1), false, false), 2);
+        // Gentle (1) -> 2, Full power (4) -> 9, eased ("I need the power") -> 1.
+        assert_eq!(compute_limit(18, 1, None, false, false), 2);
+        assert_eq!(compute_limit(18, 4, None, false, false), 9);
+        assert_eq!(compute_limit(18, 2, Some(4), false, true), 1);
+        // Smaller machines: ~1/4 of cores, at least 1.
+        assert_eq!(compute_limit(16, 2, None, false, false), 4);
+        assert_eq!(compute_limit(12, 2, None, false, false), 3);
+        assert_eq!(compute_limit(8, 2, None, false, false), 2);
+        assert_eq!(compute_limit(4, 2, None, false, false), 1);
+        // Explicit "Builds at once" from Options (`custom = true`) wins over the 1/4 default.
+        assert_eq!(compute_limit(18, 6, None, true, false), 13);
+        assert_eq!(compute_limit(18, 3, Some(4), true, false), 12);
+        assert_eq!(compute_limit(4, 3, None, true, false), 3);
+    }
+
     #[test]
     fn adds_one_line_to_the_config_and_takes_only_that_line_away() {
         let (_dir, c) = home();
@@ -315,13 +400,13 @@ mod tests {
             "build = { jobs = 1 }\n",
         ] {
             std::fs::write(&config, before).unwrap();
-            assert!(c.set(2, false).is_some());
+            assert!(c.set(goal(2, false)).is_some());
             let with = read(&config);
             assert!(before.lines().all(|l| with.contains(l) || l.starts_with("build = ")), "{with}");
             assert_eq!(c.find(), Found::Ours);
             // Again and again changes nothing more.
-            c.set(1, true);
-            c.set(2, false);
+            c.set(goal(1, true));
+            c.set(goal(2, false));
             assert_eq!(read(&config), with);
             c.undo();
             assert_eq!(read(&config).replace(' ', ""), before.replace(' ', ""));
@@ -337,14 +422,14 @@ mod tests {
     fn a_config_made_by_desk_goes_away_with_it_and_a_link_stays_a_link() {
         let (_dir, c) = home();
         let config = c.cargo_home.join("config.toml");
-        c.set(2, false);
+        c.set(goal(2, false));
         assert!(config.exists());
         c.undo();
         assert!(!config.exists());
         let real = c.home.join("dotfiles.toml");
         std::fs::write(&real, "[build]\njobs = 1\n").unwrap();
         std::os::unix::fs::symlink(&real, &config).unwrap();
-        c.set(2, false);
+        c.set(goal(2, false));
         assert!(config.is_symlink() && read(&real).contains("rustc-wrapper"));
         c.undo();
         assert_eq!(read(&real), "[build]\njobs = 1\n");
@@ -356,7 +441,7 @@ mod tests {
         let config = c.cargo_home.join("config.toml");
         for text in ["[build]\nrustc-wrapper = \"sccache\"\n", "[build\nbroken"] {
             std::fs::write(&config, text).unwrap();
-            assert_eq!((c.can_limit(), c.set(2, false)), (false, None));
+            assert_eq!((c.can_limit(), c.set(goal(2, false))), (false, None));
             c.undo();
             assert_eq!(read(&config), text);
         }
@@ -364,7 +449,7 @@ mod tests {
         // No Rust: nothing appears.
         std::fs::remove_file(&config).unwrap();
         c.rust = false;
-        assert_eq!((c.can_limit(), c.set(2, false)), (false, None));
+        assert_eq!((c.can_limit(), c.set(goal(2, false))), (false, None));
         assert!(!config.exists());
     }
 
@@ -380,13 +465,15 @@ mod tests {
         let limit = c.home.join(".config/heavy-work/rustc-limit");
         std::fs::create_dir_all(limit.parent().unwrap()).unwrap();
         std::fs::write(&limit, "7\n").unwrap();
-        assert_eq!(c.set(2, false), Some(2));
-        assert_eq!(c.set(1, false), Some(1));
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
+        let expected_two = compute_limit(cores, 2, Some(1), false, false);
+        assert_eq!(c.set(goal(2, false)), Some(expected_two));
+        assert_eq!(c.set(goal(1, false)), Some(1));
         assert_eq!(read(&limit), "1\n");
         c.undo();
         assert_eq!(read(&limit), "7\n");
         // A limit chosen by hand in the meantime is the one that counts.
-        c.set(2, false);
+        c.set(goal(2, false));
         std::fs::write(&limit, "5\n").unwrap();
         c.undo();
         assert_eq!(read(&limit), "5\n");
@@ -405,18 +492,16 @@ mod tests {
         let limit = c.home.join(".config/heavy-work/rustc-limit");
         std::fs::create_dir_all(limit.parent().unwrap()).unwrap();
         std::fs::write(&limit, "7\n").unwrap();
-        // Normal limit, then "I need the power" lowers it, then Desk crashes without calling end/undo.
-        // Two builds of two compilers each, on a computer with fewer cores as many as it has.
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get() as u32);
-        assert_eq!(c.set(2, false), Some(cores.min(4)));
-        assert_eq!(c.set(2, true), Some(1));
+        assert_eq!(c.set(goal(2, false)), Some(compute_limit(cores, 2, Some(2), false, false)));
+        assert_eq!(c.set(goal(2, true)), Some(1));
         assert_eq!(read(&limit), "1\n");
         let next = Compilers::new(&c.home, c.cargo_home.clone(), true, &c.home.join("support"));
         next.tidy();
         assert_eq!(read(&limit), "7\n");
         assert!(!next.memo.exists());
         // If the owner changed the file by hand after the crash, tidy keeps their number.
-        assert_eq!(next.set(2, true), Some(1));
+        assert_eq!(next.set(goal(2, true)), Some(1));
         std::fs::write(&limit, "6\n").unwrap();
         next.tidy();
         assert_eq!(read(&limit), "6\n");
@@ -432,7 +517,7 @@ mod tests {
     #[test]
     fn the_script_runs_so_many_at_once_and_follows_the_limit() {
         let (_dir, c) = home();
-        c.write_own(1, 1).unwrap();
+        c.write_own(1, 1, true).unwrap();
         let start = Instant::now();
         let mut first = queued(&c, &["/bin/sh", "-c", "sleep 3", "x", "--crate-name", "a"]).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -450,12 +535,53 @@ mod tests {
         let mut waits = queued(&c, &["/bin/sh", "-c", "exit 3", "x", "--crate-name", "a"]).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert!(waits.try_wait().unwrap().is_none());
-        c.write_own(2, 2).unwrap();
+        c.write_own(2, 2, true).unwrap();
         // The exit code of the compiler comes through.
         assert_eq!(waits.wait().unwrap().code(), Some(3));
         assert!(long.try_wait().unwrap().is_none());
         long.kill().unwrap();
         long.wait().unwrap();
+    }
+
+    #[test]
+    fn the_script_lowers_priority_respects_bypass_and_bounded_wait() {
+        let (_dir, c) = home();
+        c.write_own(1, 1, true).unwrap();
+        // Queued compilation runs at nice >= WORK_NICE when nice is enabled.
+        let prio = |c: &Compilers, extra_env: &[(&str, &str)]| -> i32 {
+            let mut cmd = queued(c, &["/bin/sh", "-c", "perl -e 'print getpriority(0, 0)'", "x", "--crate-name", "a"]);
+            for (k, v) in extra_env {
+                cmd.env(k, v);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        };
+        assert!(prio(&c, &[]) >= WORK_NICE);
+        // Full power mode (`nice = false`) leaves priority alone.
+        c.write_own(1, 1, false).unwrap();
+        let baseline: i32 = String::from_utf8_lossy(
+            &crate::background::command("perl").args(["-e", "print getpriority(0, 0)"]).output().unwrap().stdout,
+        ).trim().parse().unwrap();
+        assert_eq!(prio(&c, &[]), baseline);
+
+        // Hold the only slot: DESK_RUSTC_BYPASS=1 (used by release builds) starts immediately without waiting,
+        // and a normal compiler bounded by DESK_RUSTC_WAIT does not block forever.
+        c.write_own(1, 1, true).unwrap();
+        let mut holder = queued(&c, &["/bin/sh", "-c", "sleep 8", "x", "--crate-name", "a"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let bypass_start = Instant::now();
+        assert_eq!(prio(&c, &[("DESK_RUSTC_BYPASS", "1")]), baseline);
+        assert!(bypass_start.elapsed() < Duration::from_secs(2));
+        let bounded_start = Instant::now();
+        let out = queued(&c, &["/bin/sh", "-c", "exit 0", "x", "--crate-name", "a"])
+            .env("DESK_RUSTC_WAIT", "1")
+            .status()
+            .unwrap();
+        assert!(out.success());
+        assert!(bounded_start.elapsed() < Duration::from_secs(5), "waited {:?}", bounded_start.elapsed());
+        holder.kill().unwrap();
+        holder.wait().unwrap();
     }
 
     /// A real Cargo with a home of its own: with the queue, after Desk is gone, and undone.
@@ -470,7 +596,7 @@ mod tests {
         let build = || {
             let mut cmd = crate::background::command(&cargo);
             cmd.args(["build", "--offline", "-j", "1"]).current_dir(&project).env("CARGO_HOME", &c.cargo_home).env("CARGO_TARGET_DIR", project.join("target"));
-            for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+            for name in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "DESK_RUSTC_BYPASS"] {
                 cmd.env_remove(name);
             }
             let _ = std::fs::remove_dir_all(project.join("target"));
@@ -479,7 +605,7 @@ mod tests {
             assert!(project.join("target/debug/hello").exists());
         };
         let places = || std::fs::read_dir(c.own_dir().join("slots")).unwrap().count();
-        c.set(1, false).unwrap();
+        c.set(goal(1, false)).unwrap();
         build();
         assert!(places() > 0, "the compiler did not go through the queue");
         // The folder of Desk is deleted: Cargo has all it needs in its own.
@@ -496,7 +622,7 @@ mod tests {
     #[test]
     fn a_broken_queue_never_stops_a_build() {
         let (_dir, c) = home();
-        c.write_own(1, 1).unwrap();
+        c.write_own(1, 1, true).unwrap();
         let ok = |c: &Compilers| queued(c, &["/bin/sh", "-c", "exit 0", "x", "--crate-name", "a"]).status().unwrap().success();
         for limit in ["", "nonsense", "0", "1 5 0"] {
             std::fs::write(c.own_dir().join("limit"), limit).unwrap();

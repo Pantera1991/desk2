@@ -100,6 +100,7 @@ impl Backend {
             return match self {
                 Self::Tmux { tmux, .. } => {
                     let script = format!("{}; exec {} -l", argv.iter().map(|v| crate::tmux::shell_quote(v)).collect::<Vec<_>>().join(" "), crate::tmux::shell_quote(&crate::env::user_shell()));
+                    let script = crate::heavy::shims::wrap_terminal_script(&script, env);
                     tmux.new_session(slug, dir, &script, env, id, instance, account)
                 },
                 Self::Native(n) => n.start(slug, dir, &argv, env, id, instance, account),
@@ -116,10 +117,14 @@ impl Backend {
                     command
                 };
                 let script = crate::agents::launch_script_with_mcp(id, command, hooks_settings, mcp_config);
+                let script = crate::heavy::shims::wrap_terminal_script(&script, &env);
                 tmux.new_session(slug, dir, &script, &env, id, instance, account)
             }
             Self::Native(n) => {
-                let argv = crate::agents::launch_argv_with_mcp(id, command, hooks_settings, mcp_config);
+                let mut argv = crate::agents::launch_argv_with_mcp(id, command, hooks_settings, mcp_config);
+                if argv.len() == 3 && argv[1] == "-lc" {
+                    argv[2] = crate::heavy::shims::wrap_terminal_script(&argv[2], env);
+                }
                 n.start(slug, dir, &argv, env, id, instance, account)
             }
         }

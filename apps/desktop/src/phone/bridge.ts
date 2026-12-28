@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, Layout, PhoneAccount, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
-import { botThreadId, botThreadSettings, configureChat, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
+import { botThreadId, botThreadSettings, configureChat, deleteBotHistory, ensureBotLoaded, manageByMessage, markSavedBotSwitched, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
 import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
@@ -16,6 +16,7 @@ import type { MessageQueue } from "@/lib/messageQueue";
 import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
+import { modelTitle } from "@/lib/modelPrice";
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
@@ -24,6 +25,7 @@ import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
+import { swarmAnswer } from "./swarms";
 import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
@@ -201,6 +203,7 @@ export class PhoneBridge {
       case "saveBot": return this.saveBot(ask);
       case "deleteBot": {
         await api.automationsDelete(ask.id);
+        deleteBotHistory(ask.id);
         void this.p.store.close(botThreadId(ask.id));
         void this.p.store.close(`bot-team:${ask.id}`);
         return this.botsChanged();
@@ -215,6 +218,7 @@ export class PhoneBridge {
         await saveBotMemory(this.p.qc, ask.id, ask.text);
         return {};
       }
+      case "swarms": case "swarm": case "swarmPlan": case "startSwarm": case "swarmAct": return swarmAnswer(ask, this.p.desk().tr);
       default: throw new Error("not a valid request");
     }
   }
@@ -301,15 +305,17 @@ export class PhoneBridge {
     if (!slug) await this.syncBotCallThread(id);
     checkStop();
     if (greeting) this.noteCall(thread, greeting);
-    const before = store.get(thread)?.chat.turns.length ?? 0;
+    const initial = store.get(thread);
+    const before = initial?.chat.turns.length ?? 0;
     mine.sent = true;
     const hint = [written ? "" : CALL_HINT, note].filter(Boolean).join("\n\n") || undefined;
-    const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint).then(() => true);
+    const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint, slug ? undefined : true).then(() => true);
     let lastActivity: string | null = null;
     let lastSaid = "";
     for (let idle = 0, unread = 0; ; await later(250, null)) {
       store.flush();
-      const chat = store.get(thread)?.chat;
+      const current = store.get(thread);
+      const chat = current?.chat;
       if (!chat) throw new Error(slug ? tr("Tej sesji już nie ma.") : tr("Tego bota już nie ma."));
       checkConsent();
       if (mine.interrupted) {
@@ -329,7 +335,13 @@ export class PhoneBridge {
       }
       const error = (turn?.role === "agent" && turn.error) || chat.error;
       if (chat.busy) idle = unread = 0;
-      else if (said) return said;
+      else if (said) {
+        const route = current?.meta.autoDecision;
+        const notice = !slug && route !== initial?.meta.autoDecision ? route?.botCallNotice : null;
+        return notice ? `${notice}
+
+${said}` : said;
+      }
       else if (error) throw new Error(error);
       else if (waits) {
         if (++unread > UNREAD_CHECKS) {
@@ -357,7 +369,7 @@ export class PhoneBridge {
     if (store.canSteer(thread)) {
       // Marked first: the agent can read it before the call returns.
       given.push(text);
-      if (await store.steer(thread, crypto.randomUUID(), note)) {
+      if (await store.steer(thread, crypto.randomUUID(), note, [], thread.startsWith("bot:") ? true : undefined)) {
         await Promise.resolve(invoke("bot_call_progress", { id: call, activity: null, text: "" })).catch(() => {});
         return "taken";
       }
@@ -405,6 +417,10 @@ export class PhoneBridge {
     if (slug === "team:") return teamChat(team.list(), team.busy(), tr("Kanał zespołu"), after);
     if (slug.startsWith("dot:")) return this.dot(slug.slice(4), after);
     const id = await this.thread(slug);
+    if (id) {
+      if (id.startsWith("bot:")) await ensureBotLoaded(id.slice(4));
+      else await this.p.kept.ensureLoaded(id);
+    }
     const thread = id && store.get(id);
     if (!thread) return null;
     const row = desk().model()?.sessions.find((s) => s.slug === slug);
@@ -784,7 +800,7 @@ export class PhoneBridge {
     const target = wanted?.id ?? (model || current.id);
     const known = wanted ?? findBotModelOption(models, target);
     const efforts = known?.efforts ?? (agent === "claude" || agent === "codex" ? effortsForBotModel(agent, target, models) : []);
-    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : target);
+    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : modelTitle(target));
     if (effort && !efforts.length) {
       const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
       throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);

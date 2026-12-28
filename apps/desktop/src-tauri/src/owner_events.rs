@@ -234,19 +234,6 @@ pub fn is_session<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
 }
 
 pub fn tell(app: &AppHandle, news: News) {
-    if news.entry.kind == What::Finished {
-        let Some(news) = crate::front::intercept_finished(app, news) else {
-            return;
-        };
-        tell_now(app, news);
-        return;
-    }
-    tell_now(app, news);
-}
-
-/// Delivers a `What::Finished` notification that was briefly held while `src/front/` checked
-/// changed views and evaluated auto-fix before "gotowe".
-pub fn deliver_deferred(app: &AppHandle, news: News) {
     tell_now(app, news);
 }
 

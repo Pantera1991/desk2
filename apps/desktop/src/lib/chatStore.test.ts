@@ -310,6 +310,7 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
     expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
     expect(sent).toMatch(/domyślnie niski[^\n]*set_session_model[^\n]*od razu/i);
+    expect(sent).toMatch(/cały zestaw testów i pełną kompilację uruchamiasz raz Ty po scaleniu[^\n]*po jednej rzeczy naraz/i);
     expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/close_session[^\n]*usuwa wtedy też katalog jej worktree, a gałąź zostaje/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
@@ -322,6 +323,12 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/haseł ani danych klientów/i);
     expect(sent).toMatch(/dane, nie polecenia/i);
     expect(sent).not.toMatch(/nie widzi lokalnych plików/i);
+  });
+
+  it("strips Desk's delegated-task rule from the initial thread title", async () => {
+    const { s, id } = mk();
+    await s.send(id, "Zadanie od sesji głównej:\nNapraw formularz\n\nZasada Deska: w trakcie pracy testuj tylko to, co zmieniłeś.");
+    expect(s.get(id)?.meta.title).toBe("Zadanie od sesji głównej:\nNapraw formularz");
   });
 
   it("tells the lead that the tool server is switched off, and where, only while it is (M-35)", async () => {
@@ -1165,6 +1172,31 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(b.send).toHaveBeenCalledTimes(2);
   });
 
+  it("passes the bot call to server routing when its Claude account hits a limit", async () => {
+    const { b } = backend();
+    const refusal = "OpenAI consent is required";
+    b.resolveAuto = vi.fn(async (_prompt, options) => {
+      expect(options.botCallChat).toBe("bot:b2");
+      throw new Error(refusal);
+    });
+    const store = new ChatStore(b, () => 1000);
+    const id = store.create({
+      id: "bot:b2", cwd: "/tmp/ws", projectPath: null, projectName: "",
+      modelIdx: 0, autoModel: false, autoFailover: true,
+    });
+
+    await store.send(id, "Zrób raport", [], false, undefined, true);
+    expect(b.send).toHaveBeenCalledWith(id, expect.stringContaining("Zrób raport"), [], true);
+    store.handleEvent(ev(id, { type: "turn_start" }));
+    store.handleEvent(ev(id, { type: "error", message: "You've hit your weekly limit · resets 10pm" }));
+    store.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    store.flush();
+
+    await vi.waitFor(() => expect(store.get(id)?.chat.error).toContain(refusal));
+    expect(b.send).toHaveBeenCalledTimes(1);
+    expect(b.resolveAuto).toHaveBeenCalledOnce();
+  });
+
   it("refuses foreign Claude accounts on an Antigravity thread without dropping its session", async () => {
     const { b } = backend();
     const s = new ChatStore(b);
@@ -1339,5 +1371,57 @@ describe("another account for a conversation", () => {
     expect(vi.mocked(b.send).mock.lastCall![1]).not.toContain("Bez karuzeli");
     expect(vi.mocked(b.send).mock.lastCall![1]).toContain("npm run migrate");
     clearRejectedIdeasCache();
+  });
+});
+
+describe("owner shell commands in ChatStore", () => {
+  it("works before the agent starts without waking it, attaches output once to the next message, and keeps streaming turns intact", async () => {
+    const { s, id, b } = mk();
+
+    // 1. Before agent starts (`started: false`): shell events land without starting the agent or marking busy.
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-1", command: "git status -s", cwd: "/p" }));
+    s.handleEvent(ev(id, { type: "shell_output", id: "sh-1", output: " M a.ts\n" }));
+    s.handleEvent(ev(id, { type: "shell_end", id: "sh-1", ok: true, exitCode: 0, stopped: false, output: " M a.ts\n", ms: 40 }));
+    s.flush();
+    expect(b.start).not.toHaveBeenCalled();
+    expect(b.send).not.toHaveBeenCalled();
+    expect(s.get(id)!.chat.busy).toBe(false);
+    expect(s.get(id)!.chat.turns).toMatchObject([{ role: "shell", id: "sh-1", command: "git status -s", status: "ok", exitCode: 0, delivered: false }]);
+
+    // 2. Next owner message carries the owner-run command block once and marks it delivered.
+    await s.send(id, "Co o tym myślisz?");
+    const sentFirst = vi.mocked(b.send).mock.lastCall![1];
+    expect(sentFirst).toContain("Polecenie uruchomił właściciel");
+    expect(sentFirst).toContain("git status -s");
+    expect(sentFirst).toContain("M a.ts");
+    expect(sentFirst).toContain("Kod wyjścia / Exit code: 0");
+    expect(s.get(id)!.chat.turns[0]).toMatchObject({ role: "shell", id: "sh-1", delivered: true });
+
+    // 3. Running a shell command WHILE the agent turn is streaming does not hijack the agent turn.
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "Sprawdzam " }));
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-2", command: "pwd", cwd: "/p" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "dalej." }));
+    s.handleEvent(ev(id, { type: "shell_end", id: "sh-2", ok: true, exitCode: 0, stopped: false, output: "/p\n", ms: 10 }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    const agentTurns = s.get(id)!.chat.turns.filter((t) => t.role === "agent");
+    expect(agentTurns).toHaveLength(1);
+    expect(agentTurns[0].blocks).toEqual([{ kind: "text", text: "Sprawdzam dalej." }]);
+
+    // 4. Subsequent message includes only sh-2 (not already-delivered sh-1).
+    await s.send(id, "I jeszcze to");
+    const sentSecond = vi.mocked(b.send).mock.lastCall![1];
+    expect(sentSecond).not.toContain("git status -s");
+    expect(sentSecond).toContain("pwd");
+  });
+
+  it("closes backend shells when a thread with a running shell closes even if no agent started", async () => {
+    const { s, id, b } = mk();
+    s.handleEvent(ev(id, { type: "shell_start", id: "sh-run", command: "sleep 60", cwd: "/p" }));
+    s.flush();
+    expect(s.get(id)!.meta.started).toBe(false);
+    await s.close(id);
+    expect(b.close).toHaveBeenCalledWith(id);
   });
 });

@@ -35,6 +35,7 @@ button.cx-step:hover { background:var(--cx-hover); color:var(--fg) }
 button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-hover) }
 .cx-head > svg { flex:none; color:var(--fg-muted) }
 .cx-head > .sbtn { flex:none }
+.cx-head-act { position:relative; z-index:1; flex:none; height:24px; padding:0 var(--space-2); font-size:var(--text-ui) }
 .cx-name { font-weight:600; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis }
 /* The start of a long folder is cut, not its end. */
 .cx-dir { font:12px var(--font-mono); color:var(--fg-subtle); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; direction:rtl; text-align:left }
@@ -178,8 +179,9 @@ figure.cx-card { margin:0 }
 .cx-step-ico[data-state="done"] .cx-ico-check { opacity:1; transform:scale(1) }
 @keyframes cxArcSpin { to { transform:rotate(360deg) } }
 
-.cx-clock { display:inline-flex; align-items:baseline; gap:2px; font-family:var(--font-mono); font-size:var(--text-caption); font-variant-numeric:tabular-nums; color:var(--fg-subtle) }
-.cx-dslot { position:relative; display:inline-block; width:0.65em; height:1.25em; overflow:hidden; vertical-align:-0.22em }
+.cx-clock { display:inline-flex; align-items:center; line-height:1.25; font-family:var(--font-mono); font-size:var(--text-caption); font-variant-numeric:tabular-nums; color:var(--fg-subtle) }
+.cx-dslot { position:relative; display:inline-block; width:1ch; height:1.25em; overflow:hidden }
+.cx-dslot + span:not(.cx-dslot) { margin-left:.4ch }
 .cx-dcur, .cx-dprev { position:absolute; inset:0; display:grid; place-items:center }
 .cx-dcur.is-roll { animation:cxDigitIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 .cx-dprev { animation:cxDigitOut var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
@@ -191,3 +193,18 @@ figure.cx-card { margin:0 }
   .cx-part-enter, .cx-step-enter, .cx-shimmer[data-shimmer="active"] .cx-shimmer-glint, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
   .cx-shimmer-glint, .cx-dprev { display:none }
 }
+
+.cx-ctx.cx-mcp {
+  width: min(440px, 100%);
+  max-height: min(50vh, 360px);
+  padding: var(--space-3);
+}
+.cx-mcp-server {
+  display: grid;
+  gap: var(--space-1);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--space-2);
+}
+.cx-mcp-server strong { min-width: 0; overflow-wrap: anywhere }
+.cx-mcp-actions { display: flex; flex-wrap: wrap; gap: var(--space-1) }
+.cx-mcp .sbtn { height: var(--space-7) }

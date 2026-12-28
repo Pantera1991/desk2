@@ -67,6 +67,14 @@ describe("sessions model", () => {
     expect(m.sessions[0].elapsed).toBe(90);
   });
 
+  it("counts the work of a chat from its answer, not from the last change in the terminal under it", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("a", "/p/crm")], hidden: [], states: [state("a", "idle", now / 1000 - 500)], branches: new Map(), layout, now,
+      threadOverrides: new Map([["a", { modelLabel: "Haiku 5.5", busy: true, busySince: now - 40_000 }]]) as never,
+    });
+    expect([m.sessions[0].status, m.sessions[0].elapsed]).toEqual(["working", 40]);
+  });
+
   it("puts delegated sessions under the one that gave the work", () => {
     const rows = (own: { id: string; parent?: string }[], all = own) => nestSessions(own, all).map((r) => [r.entry.id, r.depth]);
     const lead = { id: "lead" }, other = { id: "other" }, a = { id: "a", parent: "lead" }, a1 = { id: "a1", parent: "a" };

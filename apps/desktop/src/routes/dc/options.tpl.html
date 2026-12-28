@@ -263,18 +263,6 @@
 
 <div class="surface card opt-orca-row between wrap">
   <div class="stack" style="gap: 2px">
-    <h2 class="section">Sprawdzanie kodu po pracy agenta</h2>
-    <span class="opt-hint" style="margin: 0">{{proofModeHint}}</span>
-  </div>
-  <div class="seg" role="group" aria-label="Sprawdzanie kodu po pracy agenta">
-    <sc-for list="{{proofModes}}" as="pm" hint-placeholder-count="3">
-      <button type="button" aria-pressed="{{pm.selected}}" onClick="{{pm.pick}}">{{pm.name}}</button>
-    </sc-for>
-  </div>
-</div>
-
-<div class="surface card opt-orca-row between wrap">
-  <div class="stack" style="gap: 2px">
     <h2 class="section">Aktualizacje CLI agentów</h2>
     <span class="opt-hint" style="margin: 0">{{cliUpdatesHint}}</span>
   </div>
@@ -361,7 +349,7 @@
   <div class="row wrap" style="gap: 8px"><h2 class="section">Serwer MCP „desk”</h2><span class="{{mcpBadge}} mono">{{mcpBadgeText}}</span></div>
   <button class="switch" role="switch" aria-label="Serwer MCP desk" aria-checked="{{mcpEnabled}}" onClick="{{toggleMcp}}"></button>
 </div>
-<span class="opt-hint">Działa wyłącznie lokalnie (127.0.0.1). Każda sesja Claude, Codex i Gemini dostaje osobny losowy token; operacje zapisu wymagają Twojej zgody (na komputerze lub sparowanym telefonie). Wyjątkiem są podsesje Kierownika w YOLO, niżej.</span>
+<span class="opt-hint">Działa wyłącznie lokalnie (127.0.0.1). Każda sesja Claude, Codex i Gemini dostaje osobny losowy token; operacje zapisu wymagają Twojej zgody (na komputerze lub sparowanym telefonie). Wyjątkiem są podsesje Kierownika w YOLO, niżej. Każdy agent ma też narzędzie check_changed do sprawdzania wyłącznie zmienionych plików (uruchamiane tylko na żądanie agenta, przez kolejkę Płynnej pracy i hamulec bezpieczeństwa).</span>
 <sc-if value="{{mcpError}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose caption">{{mcpError}}</div></sc-if>
 <div class="between" style="margin-top: 4px">
   <div><h2 class="section">Limit zapisów dziennie na agenta</h2><span class="opt-hint">Po przekroczeniu limitu kolejne próby zapisu są odrzucane do następnego dnia.</span></div>

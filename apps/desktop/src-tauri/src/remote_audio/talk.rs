@@ -10,7 +10,7 @@ use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc as channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// Sentences that may wait to be recognized. There are more only when recognition stands still.
@@ -26,6 +26,60 @@ pub(super) struct Sentence {
     /// Phone-side speech recognition sentence id when `ears` tracked this sentence.
     #[cfg(feature = "voice")]
     pub heard: Option<u32>,
+    /// Monotonic timestamp when end-of-speech was detected by VAD.
+    pub ended_at: Instant,
+}
+
+/// Captures local-only stage durations for one reply turn (no transcript text, no audio).
+struct TimingProbe {
+    route: &'static str,
+    speech_end: Instant,
+    recognized_at: Instant,
+    first_reply: Mutex<Option<Instant>>,
+    recorded: AtomicBool,
+}
+
+impl TimingProbe {
+    fn new(route: &'static str, speech_end: Instant, recognized_at: Instant) -> Arc<Self> {
+        Arc::new(Self {
+            route,
+            speech_end,
+            recognized_at,
+            first_reply: Mutex::new(None),
+            recorded: AtomicBool::new(false),
+        })
+    }
+
+    fn mark_reply(&self) {
+        let mut guard = self.first_reply.lock().unwrap();
+        if guard.is_none() {
+            *guard = Some(Instant::now());
+        }
+    }
+
+    fn mark_audio(&self, core: &Core, call_id: &str) {
+        if self.recorded.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let now = Instant::now();
+        let first_reply = self.first_reply.lock().unwrap().unwrap_or(now);
+        let to_ms = |d: Duration| d.as_millis().min(u32::MAX as u128) as u32;
+        let stt_ms = to_ms(self.recognized_at.saturating_duration_since(self.speech_end));
+        let agent_ms = to_ms(first_reply.saturating_duration_since(self.recognized_at));
+        let tts_ms = to_ms(now.saturating_duration_since(first_reply));
+        let total_ms = to_ms(now.saturating_duration_since(self.speech_end));
+        let (agent, model) = core.bridge().call_agent_meta(call_id);
+        core.bridge().call_record_timing(crate::call_timings::CallTimingEntry {
+            ts: crate::remote::now(),
+            route: self.route.into(),
+            agent,
+            model,
+            stt_ms: Some(stt_ms),
+            agent_ms: Some(agent_ms),
+            tts_ms: Some(tts_ms),
+            total_ms,
+        });
+    }
 }
 
 /// So many of the last texts are compared with what the phone sends back.
@@ -179,7 +233,7 @@ impl Talk {
     pub fn greet(&self, text: &str) {
         let speech = self.voice.begin();
         self.voice.tell(speech); // the phone shows them since the call began
-        match self.read(speech, text) {
+        match self.read(speech, text, None) {
             Ok(()) => self.voice.finish(speech, &|| self.allowed()),
             Err(_) => self.cannot_speak(speech),
         }
@@ -218,7 +272,7 @@ impl Talk {
                 && !stt_cancel.load(Ordering::Acquire)
                 && !self.external_stt_disabled.load(Ordering::Acquire)
                 && self.policy.as_ref().is_none_or(|rx| !rx.has_changed().unwrap_or(true))
-                && self.core.bridge().call_voice_allows_openai()
+                && self.core.bridge().call_voice_allows_openai_for(&self.call_id)
         };
         let mut other_script: Option<String> = None;
         let codex_text = if allow_openai_send() {
@@ -258,34 +312,44 @@ impl Talk {
         if !self.allowed() || stt_cancel.load(Ordering::Acquire) {
             return;
         }
-        let heard = match codex_text {
-            Some(text) => Ok(text),
+        let speech_end = sentence.ended_at;
+        let (heard, route): (Result<String, String>, &'static str) = match codex_text {
+            Some(text) => (Ok(text), "codex_stt"),
             None => {
                 #[cfg(feature = "voice")]
-                let fallback = self.ears.words(sentence.heard, || {
+                let (fallback, src) = self.ears.words_with_source(sentence.heard, || {
                     self.core.bridge().call_audio_transcribe(sentence.audio)
                 });
                 #[cfg(not(feature = "voice"))]
-                let fallback = self.core.bridge().call_audio_transcribe(sentence.audio);
-                fallback.or_else(|why| other_script.ok_or(why))
+                let (fallback, src) = (self.core.bridge().call_audio_transcribe(sentence.audio), "whisper");
+                match fallback {
+                    Ok(text) => (Ok(text), src),
+                    Err(why) => match other_script {
+                        Some(text) => (Ok(text), "codex_stt"),
+                        None => (Err(why), src),
+                    },
+                }
             }
         };
         if !self.allowed() || stt_cancel.load(Ordering::Acquire) {
             return;
         }
+        let recognized_at = Instant::now();
         match heard {
             // Then the voice goes on, as after any other noise.
             Ok(text) if sentence.over_desk.is_some_and(|alike| !has_words(&text) || is_own(&text, alike, &self.read.lock().unwrap())) => {
                 *self.heard_nobody.lock().unwrap() = Some(has_words(&text));
             }
-            Ok(text) if has_words(&text) && self.allowed() => self.words(text.trim()),
+            Ok(text) if has_words(&text) && self.allowed() => {
+                self.words(text.trim(), TimingProbe::new(route, speech_end, recognized_at));
+            }
             Ok(_) => {}
             Err(_) => self.cannot_hear(),
         }
     }
 
     /// Where words go is decided when they are known: a turn that ran when they were said may have ended.
-    fn words(self: &Arc<Self>, text: &str) {
+    fn words(self: &Arc<Self>, text: &str, probe: Arc<TimingProbe>) {
         let stop = is_stop(text);
         let (cut, told) = {
             let mut work = self.work.lock().unwrap();
@@ -339,7 +403,7 @@ impl Talk {
         match told {
             Told::Ask(ask) => {
                 let talk = self.clone();
-                std::thread::spawn(move || talk.run(ask, None));
+                std::thread::spawn(move || talk.run(ask, None, Some(probe)));
             }
             Told::Add => {
                 let added = self.core.call_add(&self.call_id, text);
@@ -378,12 +442,12 @@ impl Talk {
         let talk = self.clone();
         std::thread::spawn(move || {
             if let Some(greeting) = opening { talk.greet(&greeting); }
-            talk.run(ask, Some(pending));
+            talk.run(ask, Some(pending), None);
         });
     }
 
     /// Runs one request to its answer, with everything that is added to it on the way.
-    fn run(&self, mut ask: String, mut pending: Option<crate::remote_audio_codex::PendingHandoff>) {
+    fn run(&self, mut ask: String, mut pending: Option<crate::remote_audio_codex::PendingHandoff>, mut probe: Option<Arc<TimingProbe>>) {
         let (reply, reading) = loop {
             let (reply, reading) = if let Some(existing) = pending.take() {
                 let (reply, mut words, restart) = existing.wait();
@@ -394,7 +458,7 @@ impl Talk {
                 }
                 (reply, Reading::default())
             } else {
-                self.ask(&ask)
+                self.ask(&ask, probe.as_deref())
             };
             let allowed = self.allowed();
             let mut work = self.changed.wait_while(self.work.lock().unwrap(), |work| work.turn.as_ref().is_some_and(|turn| turn.telling)).unwrap();
@@ -404,6 +468,7 @@ impl Talk {
             };
             if let Some(next) = turn.next(reply.is_err()) {
                 ask = next;
+                probe = None;
                 continue;
             }
             let (stopped, round) = (turn.stopped, turn.round);
@@ -418,6 +483,11 @@ impl Talk {
             match &reply {
                 Ok(text) => {
                     let text = text.trim();
+                    if let Some(p) = probe.as_deref()
+                        && !text.is_empty()
+                    {
+                        p.mark_reply();
+                    }
                     send_event(&self.out, json!({ "kind": "reply", "text": text, "final": true }));
                     if !text.is_empty() {
                         self.voice.tell(reading.speech);
@@ -439,7 +509,7 @@ impl Talk {
             0 => reply.to_string(),
             read => sentences.get(read..).unwrap_or_default().join(" "),
         };
-        if !rest.is_empty() && self.read(reading.speech, &rest).is_err() {
+        if !rest.is_empty() && self.read(reading.speech, &rest, probe.as_deref()).is_err() {
             return self.cannot_speak(reading.speech);
         }
         self.voice.finish(reading.speech, &|| self.allowed());
@@ -447,10 +517,10 @@ impl Talk {
 
     /// Sends the words through the bridge (`call_say` knows Desk, bots and sessions) and waits for the reply. The first
     /// complete sentences are read out before the reply is whole.
-    fn ask(&self, words: &str) -> (Result<String, String>, Reading) {
+    fn ask(&self, words: &str, probe: Option<&TimingProbe>) -> (Result<String, String>, Reading) {
         let ended = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let follower = scope.spawn(|| self.follow(&ended));
+            let follower = scope.spawn(|| self.follow(&ended, probe));
             let mut words = words;
             let reply = loop {
                 match self.core.call_say(&self.call_id, words) {
@@ -469,9 +539,12 @@ impl Talk {
         })
     }
 
-    fn follow(&self, ended: &AtomicBool) -> Reading {
+    fn follow(&self, ended: &AtomicBool, probe: Option<&TimingProbe>) -> Reading {
+        const WAIT_SPEECH_DELAY: Duration = Duration::from_secs(2);
         let mut reading = Reading::default();
         let (mut last_activity, mut last_text) = (None, String::new());
+        let mut wait_since = Instant::now();
+        let mut spoke_waiting = false;
         while !ended.load(Ordering::Acquire) {
             if let Some(turn) = self.work.lock().unwrap().turn.as_ref()
                 && !turn.outdated()
@@ -479,6 +552,8 @@ impl Talk {
             {
                 reading = Reading { round: Some(turn.round), speech: self.voice.begin(), sentences: 0 };
                 last_text.clear();
+                wait_since = Instant::now();
+                spoke_waiting = false;
             }
             std::thread::park_timeout(Duration::from_millis(250));
             // What a noise put back must not wait for the next sentence. An answer that was cut off says nothing more.
@@ -493,18 +568,36 @@ impl Talk {
                 last_activity = progress.activity.clone();
                 send_event(&self.out, json!({ "kind": "activity", "text": progress.activity }));
             }
-            let Some(partial) = progress.text.filter(|text| !text.trim().is_empty()) else { continue };
-            if partial != last_text {
-                last_text = partial.clone();
-                send_event(&self.out, json!({ "kind": "reply", "text": partial, "final": false }));
-            }
-            let ready = completed_sentences(&partial);
-            if ready.len() > reading.sentences {
-                let next = ready[reading.sentences..].join(" ");
-                reading.sentences = ready.len();
-                if self.read(reading.speech, &next).is_err() {
-                    send_event(&self.out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
-                    break;
+            if let Some(partial) = progress.text.filter(|text| !text.trim().is_empty()) {
+                if let Some(p) = probe {
+                    p.mark_reply();
+                }
+                if partial != last_text {
+                    last_text = partial.clone();
+                    send_event(&self.out, json!({ "kind": "reply", "text": partial, "final": false }));
+                }
+                let ready = completed_sentences(&partial);
+                if ready.len() > reading.sentences {
+                    let next = ready[reading.sentences..].join(" ");
+                    reading.sentences = ready.len();
+                    if self.read(reading.speech, &next, probe).is_err() {
+                        send_event(&self.out, json!({ "kind": "fallback", "reason": "reverb_unavailable" }));
+                        break;
+                    }
+                }
+            } else if !spoke_waiting
+                && reading.sentences == 0
+                && wait_since.elapsed() >= WAIT_SPEECH_DELAY
+            {
+                spoke_waiting = true;
+                let cue = last_activity
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| tr!("Sprawdzam.", "Checking."));
+                let _ = self.read(reading.speech, cue, None);
+                if !ended.load(Ordering::Acquire) {
+                    send_event(&self.out, json!({ "kind": "activity", "text": cue }));
                 }
             }
         }
@@ -512,7 +605,7 @@ impl Talk {
     }
 
     /// Reads a text out in 20 ms frames, as fast as the phone may have them.
-    fn read(&self, speech: u64, text: &str) -> Result<(), String> {
+    fn read(&self, speech: u64, text: &str, probe: Option<&TimingProbe>) -> Result<(), String> {
         let allowed = || self.allowed();
         let alive = || self.voice.current(speech) && self.allowed();
         if !alive() {
@@ -527,6 +620,11 @@ impl Talk {
         }
         let mut rest: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
         let result = self.core.bridge().call_audio_synthesize(&self.call_id, text, &alive, &mut |samples| {
+            if let Some(p) = probe
+                && !samples.is_empty()
+            {
+                p.mark_audio(&self.core, &self.call_id);
+            }
             rest.extend_from_slice(&f32_to_i16(samples));
             let whole = rest.len() - rest.len() % FRAME_SAMPLES;
             for frame in rest.drain(..whole).as_slice().chunks(FRAME_SAMPLES) {

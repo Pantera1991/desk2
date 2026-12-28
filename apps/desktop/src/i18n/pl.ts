@@ -4,6 +4,7 @@ import { dataPl } from "./data";
 import { nativePl } from "./native";
 import { onboardingPl } from "./onboarding";
 import { optionsBrowserPl } from "./options-browser";
+import { designSkillsPl } from "./design-skills";
 // Polish is the default language. Copy is taken from the mockup (Artboard-k8x5, Start, Opcje).
 // en.ts must contain every key below (checked by i18n.test.ts and by the type of `en`).
 export const pl = {
@@ -352,6 +353,7 @@ export const pl = {
   "queue.send": "Wyślij",
   "queue.edit": "Popraw wiadomość",
   "queue.remove": "Usuń z kolejki",
+  "queue.swarm": "Rój",
   "queue.held": "Czeka, bo praca została przerwana.",
   "queue.answering": "Odpowiadam obok…",
   "queue.failed": "Nie udało się odpowiedzieć obok.",
@@ -593,6 +595,7 @@ export const pl = {
   "opt.brave": "BrowserOS, Brave albo Chrome",
   "opt.systemBrowser": "Przeglądarka systemowa",
   ...optionsBrowserPl,
+  ...designSkillsPl,
   "opt.polishTitle": "Poprawianie promptu",
   "opt.polish": "Skrót poprawia prompt zamiast otwierać edytor (nowe sesje)",
   "opt.server": "Serwer",

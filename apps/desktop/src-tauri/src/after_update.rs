@@ -126,7 +126,11 @@ impl Store {
             pid,
             ..Plan::default()
         });
-        plan.version = version.into();
+        // Preserve target version already written by `after_update::prepare` (e.g. "2.0.18")
+        // instead of clobbering it with the outgoing binary's `CARGO_PKG_VERSION` (e.g. "2.0.17").
+        if plan.version.is_empty() {
+            plan.version = version.into();
+        }
         plan.pid = pid;
         if plan.reason.is_none() {
             plan.reason = Some("restart".into());
@@ -445,5 +449,33 @@ mod tests {
         assert_eq!(next.items[0]["sessionId"], "sess-a");
         assert_eq!(next.items[0]["meta"]["title"], "Praca A");
         assert_eq!(next.items[1]["sessionId"], "sess-b");
+    }
+
+    #[test]
+    fn record_running_on_exit_preserves_target_update_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path());
+        // Outgoing 2.0.17 binary prepares update plan targeting 2.0.18.
+        let mut update_plan = Plan {
+            version: "2.0.18".into(),
+            reason: Some("update".into()),
+            pid: 42,
+            items: vec![json!({ "chatId": "seschat:a", "sessionId": "sess-a", "worked": true })],
+            ..Plan::default()
+        };
+        store.save(update_plan.clone()).unwrap();
+        // On RunEvent::Exit, the outgoing 2.0.17 binary runs record_running_on_exit with live chats.
+        store
+            .record_running_on_exit(
+                &[("seschat:a".into(), Some("sess-a".into())), ("chat-b".into(), Some("sess-b".into()))],
+                "2.0.17",
+                42,
+            )
+            .unwrap();
+        let next = store.plan(43).unwrap();
+        assert_eq!(next.version, "2.0.18", "must keep target update version, not outgoing 2.0.17");
+        assert_eq!(next.reason.as_deref(), Some("update"));
+        update_plan.items.push(json!({ "chatId": "chat-b", "sessionId": "sess-b", "worked": true }));
+        assert_eq!(next.items, update_plan.items);
     }
 }

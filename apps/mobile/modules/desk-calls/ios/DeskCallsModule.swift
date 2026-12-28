@@ -12,10 +12,20 @@ public class DeskCallsModule: Module {
   private var callDelegate: DeskCallKitDelegate?
   private var voipRegistry: PKPushRegistry?
   private var lastVoipToken: String?
+  private var pendingAction: [String: String]?
+  private var pendingActionAt: TimeInterval = 0
+  private var recentActions: [String: (action: String, at: TimeInterval)] = [:]
 
   public func definition() -> ModuleDefinition {
     Name("DeskCalls")
-    Events("onVoipToken", "onCallAnswered", "onCallEnded")
+    Events("onVoipToken", "onCallAnswered", "onCallEnded", "onCallAction")
+
+    AsyncFunction("consumeCallAction") { () -> [String: String]? in
+      guard let action = self.pendingAction else { return nil }
+      self.pendingAction = nil
+      if Date().timeIntervalSince1970 - self.pendingActionAt > 90 { return nil }
+      return action
+    }.runOnQueue(.main)
 
     AsyncFunction("registerVoipPush") { () -> String? in
       let delegate = self.ensureDelegate()
@@ -34,7 +44,12 @@ public class DeskCallsModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("endNativeCall") { (id: String) in
-      self.callDelegate?.endCall(id: id)
+      self.stop()
+      if id.isEmpty {
+        self.callDelegate?.endAllCalls()
+      } else {
+        self.callDelegate?.endCall(id: id)
+      }
     }.runOnQueue(.main)
 
     AsyncFunction("startRing") {
@@ -59,6 +74,21 @@ public class DeskCallsModule: Module {
     }
   }
 
+  private func recordAndEmitAction(_ action: String, ringId: String) {
+    let now = Date().timeIntervalSince1970
+    recentActions = recentActions.filter { now - $0.value.at <= 90 }
+    let key = ringId.isEmpty ? "__any__" : ringId
+    if let prev = recentActions[key] {
+      if prev.action == "answer" && action != "end" { return }
+      if prev.action == action { return }
+    }
+    recentActions[key] = (action: action, at: now)
+    let payload = ["action": action, "id": ringId]
+    pendingAction = payload
+    pendingActionAt = now
+    sendEvent("onCallAction", payload)
+  }
+
   private func ensureDelegate() -> DeskCallKitDelegate {
     if let existing = callDelegate { return existing }
     let created = DeskCallKitDelegate(
@@ -67,9 +97,13 @@ public class DeskCallsModule: Module {
         self?.sendEvent("onVoipToken", ["token": token])
       },
       onAnswer: { [weak self] ringId in
+        self?.stop()
+        self?.recordAndEmitAction("answer", ringId: ringId)
         self?.sendEvent("onCallAnswered", ["id": ringId])
       },
-      onEnd: { [weak self] ringId in
+      onEnd: { [weak self] ringId, wasAnswered in
+        self?.stop()
+        self?.recordAndEmitAction(wasAnswered ? "end" : "decline", ringId: ringId)
         self?.sendEvent("onCallEnded", ["id": ringId])
       }
     )
@@ -109,14 +143,15 @@ private final class DeskCallKitDelegate: NSObject, CXProviderDelegate, PKPushReg
   private let provider: CXProvider
   private let controller = CXCallController()
   private var activeCalls: [String: UUID] = [:]
+  private var answeredCalls: Set<String> = []
   private let onToken: (String) -> Void
   private let onAnswer: (String) -> Void
-  private let onEnd: (String) -> Void
+  private let onEnd: (String, Bool) -> Void
 
   init(
     onToken: @escaping (String) -> Void,
     onAnswer: @escaping (String) -> Void,
-    onEnd: @escaping (String) -> Void
+    onEnd: @escaping (String, Bool) -> Void
   ) {
     self.onToken = onToken
     self.onAnswer = onAnswer
@@ -134,10 +169,15 @@ private final class DeskCallKitDelegate: NSObject, CXProviderDelegate, PKPushReg
   func invalidate() {
     provider.invalidate()
     activeCalls.removeAll()
+    answeredCalls.removeAll()
   }
 
   func reportIncoming(id: String, title: String, body: String, completion: (() -> Void)? = nil) -> String {
-    let uuid = activeCalls[id] ?? UUID()
+    if let existing = activeCalls[id] {
+      completion?()
+      return existing.uuidString
+    }
+    let uuid = UUID()
     activeCalls[id] = uuid
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: title.isEmpty ? "Desk" : title)
@@ -153,10 +193,17 @@ private final class DeskCallKitDelegate: NSObject, CXProviderDelegate, PKPushReg
   }
 
   func endCall(id: String) {
+    answeredCalls.remove(id)
     guard let uuid = activeCalls.removeValue(forKey: id) else { return }
-    let action = CXEndCallAction(call: uuid)
-    controller.request(CXTransaction(action: action)) { _ in
-      self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+    provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+  }
+
+  func endAllCalls() {
+    let uuids = Array(activeCalls.values)
+    activeCalls.removeAll()
+    answeredCalls.removeAll()
+    for uuid in uuids {
+      provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
     }
   }
 
@@ -195,11 +242,14 @@ private final class DeskCallKitDelegate: NSObject, CXProviderDelegate, PKPushReg
 
   func providerDidReset(_ provider: CXProvider) {
     activeCalls.removeAll()
+    answeredCalls.removeAll()
   }
 
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
     if let ringId = activeCalls.first(where: { $0.value == action.callUUID })?.key {
-      onAnswer(ringId)
+      if answeredCalls.insert(ringId).inserted {
+        onAnswer(ringId)
+      }
     }
     action.fulfill()
   }
@@ -207,7 +257,8 @@ private final class DeskCallKitDelegate: NSObject, CXProviderDelegate, PKPushReg
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     if let ringId = activeCalls.first(where: { $0.value == action.callUUID })?.key {
       activeCalls.removeValue(forKey: ringId)
-      onEnd(ringId)
+      let wasAnswered = answeredCalls.remove(ringId) != nil
+      onEnd(ringId, wasAnswered)
     }
     action.fulfill()
   }

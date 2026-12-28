@@ -91,6 +91,7 @@ export function phoneTurns(turns: readonly Turn[], tr: Tr): PhoneTurn[] {
   const out: PhoneTurn[] = [];
   let open = false;
   for (const turn of turns) {
+    if (turn.role === "shell") continue;
     if (turn.role === "user") {
       out.push({ user: [turn.text, ...turn.attachments.map(baseName)].filter(Boolean).join("\n"), started: turn.at, ended: turn.at, blocks: [], files: [] });
       open = true;
@@ -119,6 +120,7 @@ export function stepOutput(turns: readonly Turn[], started: number, id: string):
   let begun: number | null = null;
   let open = false;
   for (const turn of turns) {
+    if (turn.role === "shell") continue;
     if (turn.role === "user" || !open) begun = turn.at;
     open = turn.role === "user";
     if (turn.role === "user" || begun !== started) continue;

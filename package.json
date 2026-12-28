@@ -1,7 +1,7 @@
 {
   "name": "desk-2",
   "private": true,
-  "version": "2.0.17",
+  "version": "2.0.18",
   "packageManager": "pnpm@11.8.0",
   "scripts": {
     "dev": "pnpm --filter @desk2/desktop tauri dev --config src-tauri/tauri.dev.conf.json",
@@ -13,6 +13,7 @@
     "check:versions": "node scripts/check-versions.mjs",
     "check:rust": "cd apps/desktop/src-tauri && cargo check && cargo test",
     "check": "node scripts/check.mjs",
+    "check:changed": "node scripts/check-changed.mjs",
     "screens": "node apps/desktop/screens/cli.mjs shoot",
     "screens:diff": "node apps/desktop/screens/cli.mjs diff",
     "screens:wall": "node apps/desktop/screens/cli.mjs wall"

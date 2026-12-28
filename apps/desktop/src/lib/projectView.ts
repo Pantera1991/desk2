@@ -54,6 +54,8 @@ export const AGENT_NAMES: Record<string, string> = {
   grok: "Grok 4 (API)",
   shell: "shell",
   cursor: "Cursor",
+  agy: "Antigravity",
+  "mistral-vibe": "Mistral Vibe",
 };
 
 export function agentName(id: string): string {

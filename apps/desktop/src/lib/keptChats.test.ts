@@ -410,7 +410,7 @@ describe("what is kept of a conversation", () => {
 
     const [long] = keptTurns([answer("1", [edit("a", 10, { output: "y".repeat(5_000) })])]) as AgentTurn[];
     expect((long.blocks[0] as ToolBlock).output).toHaveLength(4_002);
-    expect(keptTurns(Array.from({ length: 70 }, (_, i) => answer(String(i), []))).map((t) => t.id)).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 10)));
+    expect(keptTurns(Array.from({ length: 70 }, (_, i) => answer(String(i), []))).map((t) => t.id)).toEqual(Array.from({ length: 70 }, (_, i) => String(i)));
   });
 
   it("opens again with nothing at work", () => {
@@ -463,5 +463,31 @@ describe("forgetTileChat", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("owner shell card persistence", () => {
+  it("persists completed shell output and exit code across reopening even without agent turns", async () => {
+    const storage = memory();
+    const { store, create, kept } = mk(storage);
+    create("c1");
+    store.handleEvent({ chatId: "c1", type: "shell_start", id: "sh-1", command: "echo ok", cwd: "/p" });
+    store.flush();
+    store.handleEvent({ chatId: "c1", type: "shell_end", id: "sh-1", ok: true, exitCode: 0, stopped: false, output: "ok\n", ms: 25 });
+    store.flush();
+    await store.close("c1");
+
+    const { store: reopenedStore, kept: reopenedKept } = mk(storage);
+    expect(reopenedKept.open("c1")).toBe(true);
+    expect(reopenedStore.get("c1")!.chat.turns).toMatchObject([
+      { role: "shell", id: "sh-1", command: "echo ok", status: "ok", exitCode: 0, output: "ok\n", delivered: false },
+    ]);
+  });
+
+  it("marks a running shell command as stopped when reopened after exit", () => {
+    const state = reopened("c1", [
+      { id: "sh-1", role: "shell", command: "sleep 60", cwd: "/p", status: "running", output: "", exitCode: null, at: 1, endedAt: null },
+    ]);
+    expect(state.turns[0]).toMatchObject({ role: "shell", status: "error", stopped: true });
   });
 });

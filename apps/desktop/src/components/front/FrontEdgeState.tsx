@@ -262,7 +262,7 @@ export function FrontAiLimitBanner({
       </div>
       <p className="fr-notice-body">
         {tr(
-          "Sprawdzanie ekranów nie używa AI, więc działa bez przerwy. Czeka tylko automatyczne naprawianie przez agenta.",
+          "Sprawdzanie ekranów nie używa AI, więc działa bez przerwy. Czeka tylko naprawianie przez agenta.",
         )}
       </p>
       {onSwitchAccount && (

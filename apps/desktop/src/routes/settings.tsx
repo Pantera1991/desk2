@@ -10,8 +10,10 @@ import { displayCombo } from "@/lib/keys";
 import { fmtHint, isMac } from "@/lib/platform";
 import {
   CALL_VOICE_STATUS_KEY,
+  CALL_VOICE_TIMINGS_KEY,
   callVoiceOptions,
   callVoiceStatusLine,
+  callVoiceTimingsLine,
   normalizeCallVoiceChoice,
   normalizeCallVoiceConsent,
   patchForCallVoiceChoice,
@@ -57,6 +59,7 @@ import {
   type MicTriggerMode,
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
+import { DesignSkillsSection } from "./DesignSkillsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
 import { NoticesSection } from "./NoticesSection";
 import { WorktreeDiskSection } from "./WorktreeDiskSection";
@@ -100,7 +103,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   notices: "powiadomienia dzwonek karty skrzynka wycisz telefon mac zgoda pytanie skończone notifications bell mute phone",
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
-  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider sprawdzanie dowód testy gotowe hamulec proof check",
+  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider skille animacje emil skills design",
   chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala rozmowy telefon chatgpt codex",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
@@ -181,7 +184,7 @@ export function SettingsView() {
         <div className="opt-panel">
           {tab === "browser" ? <BrowserComputerSection /> : tab === "notices" ? <NoticesSection /> : tab === "smooth" ? <SmoothSettings /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
-          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
+          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><DesignSkillsSection /><LocalWorkerSection /></div>}
           {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
         </div>
       )}
@@ -201,6 +204,19 @@ function VoiceAndDictationSettings() {
     queryFn: () => api.callVoiceStatus(false),
     staleTime: 60_000,
     retry: false,
+  });
+  const { data: callVoiceTimings } = useQuery({
+    queryKey: CALL_VOICE_TIMINGS_KEY,
+    queryFn: () => api.callVoiceTimings(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const callTimingsLine = callVoiceTimingsLine(callVoiceTimings, tr);
+  const botConsents = layout?.botCallOpenai ?? [];
+  const { data: bots } = useQuery({
+    queryKey: ["automations"],
+    queryFn: api.automationsList,
+    enabled: botConsents.length > 0,
   });
   const pickCallVoice = (next: CallVoiceChoice) => {
     void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
@@ -379,6 +395,11 @@ function VoiceAndDictationSettings() {
             <span className="opt-hint" data-call-voice-status="">
               {callVoiceStatusLine(callVoiceStatus, callVoice, callVoiceConsent, tr, mac)}
             </span>
+            {callTimingsLine && (
+              <span className="opt-hint" data-call-voice-timings="">
+                {callTimingsLine}
+              </span>
+            )}
           </div>
           <div className="row wrap" style={{ gap: 8 }}>
             <Seg
@@ -398,6 +419,20 @@ function VoiceAndDictationSettings() {
             )}
           </div>
         </div>
+
+        {botConsents.length > 0 && (
+          <div className="stack" style={{ gap: 8 }}>
+            <span>{tr("Zgody na OpenAI w rozmowach z botami")}</span>
+            {botConsents.map((id) => (
+              <div key={id} className="between">
+                <span>{bots?.find((bot) => bot.id === id)?.name || id}</span>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => {
+                  void updateLayout((current) => ({ botCallOpenai: current.botCallOpenai?.filter((bot) => bot !== id) ?? [] }));
+                }}>{tr("Cofnij zgodę")}</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="stack" style={{ gap: 8 }}>
           <div>

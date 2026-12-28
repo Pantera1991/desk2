@@ -132,8 +132,9 @@ pub const CHAT_TOOLS: &[&str] = &[
     crate::browser_tool::NAME,
 ];
 /// Custom workflows of the calling session's project. They only write a definition
-/// down or hand work in, so nobody is asked and no limit applies.
-pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report"];
+/// down or hand work in, so nobody is asked and no limit applies. The exception is
+/// `workflow_start`: `start_own_swarm` in `mcp/manager.rs`.
+pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_start", "workflow_report", "workflow_add_tasks", "workflow_board"];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
     "ask_web_chat",
@@ -496,7 +497,7 @@ pub struct OpenSessionRequest {
     pub(crate) permission: Option<crate::chat::Permission>,
 }
 
-/// First prompt and transcript written when a loose conversation becomes a session.
+/// First prompt and transcript written when a conversation becomes a new session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffRequest {
     pub project_path: String,
@@ -505,6 +506,8 @@ pub struct HandoffRequest {
     pub last_messages: Vec<String>,
     pub transcript: String,
     pub from_chat: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -576,6 +579,16 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (project_path, dir);
         Err("front_check_changed is not available".into())
     }
+    /// Reserves one Smooth work (`heavy`) test slot for `desk.check_changed`.
+    fn check_changed_slot_take(&self, _id: &str, _owner: &str) -> Result<(), crate::heavy::Reason> {
+        Ok(())
+    }
+    /// Releases a previously reserved Smooth work (`heavy`) test slot.
+    fn check_changed_slot_release(&self, _id: &str) {}
+    /// Worker limit for Vitest/Jest in `desk.check_changed`, derived from Smooth work settings.
+    fn check_changed_max_workers(&self) -> u32 {
+        2
+    }
     fn is_locked(&self) -> bool;
     fn is_known_project(&self, project_path: &str) -> bool;
     /// Returns whether `agent` is installed and safe to launch without running an installer.
@@ -585,8 +598,6 @@ pub trait McpHost: Send + Sync + 'static {
     fn run_workflow(&self, id: &str) -> Result<(), String>;
     fn open_session(&self, req: OpenSessionRequest) -> Result<String, String>;
     fn create_worktree(&self, project_path: &str, group: &str, name: &str) -> Result<PathBuf, String>;
-    /// Records that `session` created a linked worktree so proof checks can follow edits there.
-    fn note_worktree_created(&self, _session: &str, _project_path: &str, _worktree: &Path) {}
     /// The disk for worktrees is away: the session hears when the worktree is there. Returns the name of the disk.
     fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
         Err("the disk for worktrees is not plugged in".into())
@@ -681,6 +692,16 @@ pub trait McpHost: Send + Sync + 'static {
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Workflow tools are not available".into())
     }
+    /// Whether the agent of this conversation works now on a message that the owner wrote. Not known: no.
+    fn owner_spoke(&self, _chat_id: &str) -> bool { false }
+    /// The swarm that the session `slug` has just made in its folder `project`.
+    fn drafted_swarm(&self, _slug: &str, _project: &str, _id: &str, _hash: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+        Err("Workflow tools are not available".into())
+    }
+    /// Starts it like the owner's click, for the Manager in the tile `lead`. Returns the id of the run.
+    fn start_swarm(&self, _lead: &str, _project: &Path, _id: &str, _hash: &str) -> Result<String, String> {
+        Err("Workflow tools are not available".into())
+    }
     fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Artifact tools are not available".into())
     }
@@ -697,7 +718,21 @@ pub trait McpHost: Send + Sync + 'static {
 }
 
 pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_path: &str) -> String {
-    let mut out = String::from("Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n");
+    build_handoff_prompt_for(summary, last_messages, transcript_path, false, true)
+}
+
+pub fn build_handoff_prompt_for(
+    summary: &str,
+    last_messages: &[String],
+    transcript_path: &str,
+    from_session: bool,
+    has_transcript: bool,
+) -> String {
+    let mut out = String::from(if from_session {
+        "Kontynuujemy pracę z poprzedniej sesji projektu w Desku.\n\n"
+    } else {
+        "Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n"
+    });
     if !summary.trim().is_empty() {
         out.push_str("Streszczenie i ustalenia:\n");
         out.push_str(summary.trim());
@@ -713,7 +748,11 @@ pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_
         out.push('\n');
     }
     if !transcript_path.is_empty() {
-        out.push_str("Pełny zapis rozmowy: ");
+        out.push_str(if has_transcript {
+            "Pełny zapis rozmowy: "
+        } else {
+            "Zapisane streszczenie rozmowy: "
+        });
         out.push_str(transcript_path);
         out.push('\n');
     }
@@ -1157,7 +1196,10 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 
 /// Whether Desk itself has a tool of this name.
 pub fn is_own_tool(tool: &str) -> bool {
-    tool == LOOK_TOOL || tool == crate::pictures::TOOL || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
+    tool == LOOK_TOOL
+        || tool == crate::pictures::TOOL
+        || tool == crate::check_changed::TOOL
+        || [READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool))
 }
 
 /// Hard-limit guard enforced in Rust for every MCP tool call.
@@ -1590,7 +1632,9 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "summary": { "type": "string", "minLength": 1, "maxLength": 8000 },
                     "lastMessages": { "type": "array", "items": { "type": "string" } },
                     "transcript": { "type": "string", "maxLength": 100000 },
-                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" }
+                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" },
+                    "model": { "type": "string", "maxLength": 120 },
+                    "effort": { "type": "string", "enum": ["minimal", "low", "medium", "high", "xhigh", "max"] }
                 },
                 "additionalProperties": false
             }
@@ -1810,6 +1854,7 @@ fn session_tools(session: &ActiveSession) -> Value {
     if only_artifacts(session) {
         let mut tools = crate::artifacts::tools::definitions();
         tools.push(crate::pictures::definition());
+        tools.push(crate::check_changed::definition());
         if bot_may_ring(session) {
             tools.extend(tool_definitions(false).as_array().into_iter().flatten().filter(|t| t["name"] == CALL_OWNER).cloned());
         }
@@ -1821,6 +1866,7 @@ fn session_tools(session: &ActiveSession) -> Value {
             list.extend(crate::flow::tools::definitions());
             list.extend(crate::artifacts::tools::definitions());
             list.push(crate::pictures::definition());
+            list.push(crate::check_changed::definition());
             if in_terminal(session) {
                 list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
             }
@@ -1842,6 +1888,25 @@ fn session_tools(session: &ActiveSession) -> Value {
         tools.push(crate::browser_tool::tool_definition());
     }
     Value::Array(tools)
+}
+
+/// The session talks with the owner and has the workflow tools: a chat or a terminal, but no bot, team or
+/// voice conversation, where a card with a plan has no place.
+fn may_plan_swarms(session: &ActiveSession) -> bool {
+    !session.computer_only
+        && !only_artifacts(session)
+        && match &session.chat {
+            Some(chat) => !["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| chat.id.starts_with(kind)),
+            None => in_terminal(session),
+        }
+}
+
+/// What the server says about itself when a session connects: only about tools which that session has.
+fn instructions_for(session: &ActiveSession) -> Option<String> {
+    let browser = (session.chat.is_some() && !only_artifacts(session)).then_some(crate::browser_tool::INSTRUCTIONS);
+    let swarm = may_plan_swarms(session).then_some(crate::flow::tools::INSTRUCTIONS);
+    let said: Vec<&str> = browser.into_iter().chain(swarm).collect();
+    (!said.is_empty()).then(|| said.join("\n\n"))
 }
 
 /// The same, without what the person switched off.
@@ -2848,7 +2913,9 @@ impl McpEngine {
             if expected_generation != Some(g.guardian_generation) {
                 return Err("Ustawienia strażnika zmieniły się; polecenie anulowano.".into());
             }
-            if WRITE_TOOLS.contains(&tool) && (!allow_writes || !g.guardian_writes) {
+            if (WRITE_TOOLS.contains(&tool) || tool == crate::check_changed::TOOL)
+                && (!allow_writes || !g.guardian_writes)
+            {
                 return Err("Propozycje zapisu strażnika są wyłączone.".into());
             }
             g.guardian_session.clone().ok_or("Strażnik jest wyłączony.")?
@@ -2896,6 +2963,9 @@ impl McpEngine {
         }
         if tool == crate::pictures::TOOL || crate::artifacts::tools::ALL.contains(&tool) {
             return self.call_artifact_tool(session, tool, args);
+        }
+        if tool == crate::check_changed::TOOL {
+            return self.call_check_changed(session, args);
         }
         if only_artifacts(session) && !(tool == CALL_OWNER && bot_may_ring(session)) {
             return Err("This session only provides artifacts".into());
@@ -3130,6 +3200,8 @@ impl McpEngine {
             Err("Workflow tools need a session in a project.".to_string())
         } else if let Err(forged) = crate::artifacts::news::refuse_forged(args) {
             Err(forged)
+        } else if tool == crate::flow::tools::START {
+            return self.start_own_swarm(session, args);
         } else {
             self.host.flow_tool(&session.slug, &session.project_path, tool, args)
         };
@@ -3162,9 +3234,217 @@ impl McpEngine {
         result
     }
 
+    /// Runs `desk.check_changed` strictly in the calling session's own worktree.
+    /// Enforces Desk lock, Read-only permission refusal, safety brake, owner approval in Ask/Edit
+    /// modes, Smooth work queue limits, and cancellation when the calling agent stops waiting.
+    fn call_check_changed(&self, session: &ActiveSession, args: &Value) -> Result<Value, String> {
+        let tool = crate::check_changed::TOOL;
+        let refuse = |decision, who: Option<&str>, reason: &str| {
+            self.log_action(session, tool, args, decision, who, false, reason);
+            Err(reason.to_owned())
+        };
+        if self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+        if session
+            .chat
+            .as_ref()
+            .is_some_and(|c| c.permission == crate::chat::Permission::Read)
+        {
+            let msg = tr!(
+                "Tryb „Tylko odczyt” nie pozwala uruchamiać sprawdzeń projektu (desk.check_changed).",
+                "Read-only mode cannot run project checks (desk.check_changed)."
+            );
+            return refuse(ActionDecision::Blocked, Some("read-only"), msg);
+        }
+        if session.project_path.trim().is_empty() {
+            return refuse(ActionDecision::Blocked, None, "This session has no project folder.");
+        }
+        let obj = match args.as_object() {
+            Some(obj) => obj,
+            None => return refuse(ActionDecision::Blocked, None, "Arguments must be an object"),
+        };
+        if let Err(err) = reject_unknown_keys(obj, &["base", "force", "list"]) {
+            return refuse(ActionDecision::Blocked, None, &err);
+        }
+        let base = match optional_str(obj, "base", 200) {
+            Ok(b) => b,
+            Err(err) => return refuse(ActionDecision::Blocked, None, &err),
+        };
+        let force = match obj.get("force") {
+            None | Some(Value::Null) => false,
+            Some(v) => match v.as_bool() {
+                Some(b) => b,
+                None => return refuse(ActionDecision::Blocked, None, "argument 'force' must be a boolean"),
+            },
+        };
+        let list = match obj.get("list") {
+            None | Some(Value::Null) => false,
+            Some(v) => match v.as_bool() {
+                Some(b) => b,
+                None => return refuse(ActionDecision::Blocked, None, "argument 'list' must be a boolean"),
+            },
+        };
+
+        let discover_opts = crate::check_changed::discover::DiscoverOptions {
+            max_workers: self.host.check_changed_max_workers(),
+            search_path: None,
+        };
+        let req = crate::check_changed::CheckRequest { base, force, list };
+        let prepared = match crate::check_changed::prepare(
+            Path::new(&session.project_path),
+            &self.support_dir,
+            req,
+            &discover_opts,
+        ) {
+            Ok(p) => p,
+            Err(err) => return refuse(ActionDecision::Blocked, None, &err),
+        };
+
+        if let Some(report) = crate::check_changed::immediate_report(&prepared) {
+            self.log_action(session, tool, args, ActionDecision::Automatic, None, report.ok, &report.summary);
+            return serde_json::to_value(report).map_err(|e| e.to_string());
+        }
+
+        // Apply the same safety brake that governs agent commands in this session.
+        let mut approved_by: Option<String> = None;
+        if let Some(stop) = crate::check_changed::check_safety_brake(&prepared, &self.support_dir) {
+            match stop {
+                crate::brake::Stop::Refuse(reason) => {
+                    return refuse(ActionDecision::Denied, Some("brake"), &reason);
+                }
+                crate::brake::Stop::Ask(hits) => {
+                    use crate::brake::hook::{self, Mode};
+                    let nobody = if session.computer_only {
+                        Some(Mode::Alone)
+                    } else {
+                        crate::brake::desk::is_quiet().then_some(Mode::Chat)
+                    };
+                    if let Some(mode) = nobody {
+                        let reason = hook::refused(&hits, mode, true);
+                        let chat_id = session.chat.as_ref().map_or(&session.slug, |c| &c.id).clone();
+                        let undone = hook::Stopped {
+                            hits,
+                            chat: chat_id,
+                            conversation: String::new(),
+                            cwd: session.project_path.clone(),
+                        };
+                        hook::note(&crate::env::runtime_dir(&self.support_dir), &undone);
+                        return refuse(ActionDecision::Denied, Some("brake"), &reason);
+                    }
+                    let summary_what = hits.iter().map(crate::brake::Hit::line).collect::<Vec<_>>().join("; ");
+                    let (_, details) = crate::check_changed::approval_details(&prepared);
+                    match self.wait_for_approval(
+                        session,
+                        tool,
+                        format!("{}: {summary_what}", session.agent),
+                        details,
+                    ) {
+                        Ok(d) if d.allow => approved_by = Some(d.decided_by),
+                        Ok(d) => {
+                            return refuse(
+                                ActionDecision::Denied,
+                                Some(d.decided_by.as_str()),
+                                "Owner denied desk.check_changed. Do not try it another way.",
+                            );
+                        }
+                        Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+                    }
+                }
+            }
+        }
+
+        // Honor the calling chat's permission mode: Ask and Edit ask the owner before executing commands.
+        let asks = session.chat.as_ref().is_some_and(|c| {
+            matches!(
+                c.permission,
+                crate::chat::Permission::Ask | crate::chat::Permission::Edit
+            )
+        });
+        if approved_by.is_none() && asks {
+            let (title, details) = crate::check_changed::approval_details(&prepared);
+            match self.wait_for_approval(
+                session,
+                tool,
+                format!("{} → {title}", session.agent),
+                details,
+            ) {
+                Ok(d) if d.allow => approved_by = Some(d.decided_by),
+                Ok(d) => {
+                    return refuse(
+                        ActionDecision::Denied,
+                        Some(d.decided_by.as_str()),
+                        "Owner denied desk.check_changed.",
+                    );
+                }
+                Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+            }
+        }
+
+        if let Err(reason) = self.check_session(session) {
+            return refuse(ActionDecision::Denied, Some("system"), &reason);
+        }
+        if self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+
+        struct HostSlot<'a>(&'a dyn McpHost);
+        impl crate::check_changed::runner::SlotHost for HostSlot<'_> {
+            fn try_take_slot(&self, id: &str, owner: &str) -> Result<(), crate::heavy::Reason> {
+                self.0.check_changed_slot_take(id, owner)
+            }
+            fn release_slot(&self, id: &str) {
+                self.0.check_changed_slot_release(id);
+            }
+            fn is_locked(&self) -> bool {
+                self.0.is_locked()
+            }
+        }
+
+        let owner = tile_of(session).unwrap_or_else(|| session.slug.clone());
+        let result = crate::check_changed::execute(
+            &prepared,
+            &owner,
+            &HostSlot(self.host.as_ref()),
+            &crate::check_changed::runner::RunLimits::default(),
+            &caller_left,
+        );
+        let decision = if approved_by.is_some() {
+            ActionDecision::Approved
+        } else {
+            ActionDecision::Automatic
+        };
+        match result {
+            Ok(report) => {
+                self.log_action(
+                    session,
+                    tool,
+                    args,
+                    decision,
+                    approved_by.as_deref(),
+                    report.ok,
+                    &report.summary,
+                );
+                serde_json::to_value(report).map_err(|e| e.to_string())
+            }
+            Err(err) => {
+                self.log_action(
+                    session,
+                    tool,
+                    args,
+                    decision,
+                    approved_by.as_deref(),
+                    false,
+                    &err,
+                );
+                Err(err)
+            }
+        }
+    }
+
     fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
         let browser = tool == crate::browser_tool::NAME;
-        let refuse = |decision, who, reason: &str| {
+        let refuse = |decision, who: Option<&str>, reason: &str| {
             self.log_action(session, tool, args, decision, who, false, reason);
             Err(reason.to_owned())
         };
@@ -4019,7 +4299,7 @@ impl McpEngine {
             "handoff_conversation" => {
                 reject_unknown_keys(
                     obj,
-                    &["projectPath", "summary", "lastMessages", "transcript", "agent"],
+                    &["projectPath", "summary", "lastMessages", "transcript", "agent", "model", "effort"],
                 )?;
                 let project_path =
                     self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
@@ -4035,7 +4315,21 @@ impl McpEngine {
                     None => Vec::new(),
                 };
                 let transcript = optional_str(obj, "transcript", 100_000)?.unwrap_or_default();
-                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| "claude".to_string());
+                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                    if REGISTERED_AGENTS.contains(&session.agent.as_str()) {
+                        session.agent.clone()
+                    } else {
+                        "claude".to_string()
+                    }
+                });
+                let model = optional_str(obj, "model", 120)?;
+                if let Some(m) = &model && !crate::chat::valid_model(m) {
+                    return Err(format!("invalid model: {m}"));
+                }
+                let effort = optional_str(obj, "effort", 20)?.map(|e| e.to_ascii_lowercase());
+                if let Some(e) = &effort && !EFFORTS.contains(&e.as_str()) {
+                    return Err(format!("invalid effort: {e}"));
+                }
                 if !REGISTERED_AGENTS.contains(&agent.as_str()) {
                     return Err(format!("unsupported agent: {agent}"));
                 }
@@ -4063,6 +4357,8 @@ impl McpEngine {
                         last_messages,
                         transcript,
                         from_chat: session.chat.as_ref().map_or_else(|| session.slug.clone(), |chat| chat.id.clone()),
+                        model,
+                        effort,
                     }),
                 })
             }
@@ -4173,7 +4469,6 @@ impl McpEngine {
                 if crate::temp_chat::is_temp(&self.support_dir, &session.slug) {
                     let _ = crate::temp_chat::remember_worktree(&self.support_dir, &session.slug, &path);
                 }
-                self.host.note_worktree_created(&session.slug, &project_path, &path);
                 let path_s = path.display().to_string();
                 let branch = format!("wf/{group}/{name}");
                 let summary = format!("created worktree {path_s} ({branch})");
@@ -4488,7 +4783,7 @@ fn short_conversation(id: &str, chat: &Value, max_turns: usize) -> Value {
 /// Characters that show nothing or turn the text around (Default_Ignorable_Code_Point and Bidi_Control in Unicode):
 /// with them the text that the person reads could differ from the text sent. The joiners U+200C and U+200D and the
 /// selectors U+FE0E and U+FE0F stay, because emoji and some scripts need them.
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     matches!(c,
         '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
@@ -5289,8 +5584,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "ttlMs": 0,
                     "cacheScope": "private"
                 });
-                if session.chat.is_some() && !only_artifacts(&session) {
-                    result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+                if let Some(text) = instructions_for(&session) {
+                    result["instructions"] = json!(text);
                 }
                 (200, "OK", json!({ "jsonrpc": "2.0", "id": id, "result": result }))
             }
@@ -5364,8 +5659,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "version": env!("CARGO_PKG_VERSION")
                 }
             });
-            if session.chat.is_some() && !only_artifacts(&session) {
-                result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+            if let Some(text) = instructions_for(&session) {
+                result["instructions"] = json!(text);
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
@@ -5457,6 +5752,12 @@ mod tests {
         started_workflows: Mutex<Vec<String>>,
         focused: Mutex<Vec<String>>,
         handoff_prompts: Mutex<Vec<String>>,
+        /// The conversation whose agent works now on the words of the owner.
+        pub(in crate::mcp) spoke: Mutex<Option<String>>,
+        /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
+        pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
+        /// Manager, project and id.
+        pub(in crate::mcp) swarms: Mutex<Vec<(String, String, String)>>,
     }
 
     impl FakeHost {
@@ -5569,6 +5870,9 @@ mod tests {
                 started_workflows: Mutex::new(vec![]),
                 focused: Mutex::new(vec![]),
                 handoff_prompts: Mutex::new(vec![]),
+                spoke: Mutex::default(),
+                drafted: Mutex::default(),
+                swarms: Mutex::default(),
             })
         }
 
@@ -5949,6 +6253,18 @@ mod tests {
                 _ => Ok(json!({ "id": "nocne", "card": true })),
             }
         }
+        fn owner_spoke(&self, chat_id: &str) -> bool {
+            self.spoke.lock().unwrap().as_deref() == Some(chat_id)
+        }
+        fn drafted_swarm(&self, _: &str, project: &str, id: &str, _: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+            if id == "nie-ma" { return Err("Nie ma takiego workflow.".into()); }
+            Ok(self.drafted.lock().unwrap().clone().unwrap_or_else(|| crate::flow::host::DraftedSwarm { project: project.into(), ..Default::default() }))
+        }
+        fn start_swarm(&self, lead: &str, project: &Path, id: &str, _: &str) -> Result<String, String> {
+            if self.is_locked() { return Err("Desk is locked".into()); }
+            self.swarms.lock().unwrap().push((lead.into(), project.display().to_string(), id.into()));
+            Ok(format!("{id}-1"))
+        }
     }
 
     fn http_post(
@@ -6163,6 +6479,8 @@ mod tests {
             ("send_task", json!({ "session": "other", "task": forged })),
             ("handoff_conversation", json!({ "summary": forged })),
             ("workflow_report", json!({ "result": "ok", "summary": forged })),
+            ("workflow_add_tasks", json!({ "tasks": [{ "title": "Makieta", "detail": forged }] })),
+            ("workflow_board", json!({ "post": forged })),
         ] {
             let e = engine.call_tool_blocking(&tile, tool, &args).unwrap_err();
             assert!(e.contains("wysyła tylko Desk"), "{tool}: {e}");
@@ -6203,6 +6521,13 @@ mod tests {
             let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
             assert!(FLOW_TOOLS.iter().all(|t| names.contains(t)), "{names:?}");
         }
+        // Each hears only about the tools it has, and a bot nothing about swarms.
+        let (bot, _bot_lease) = chat_session(&engine, &home, "bot:b1", crate::chat::Permission::Ask);
+        let (browser, swarm) = (crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS);
+        for (token, said) in [(&tile, swarm.to_string()), (&chat.token, format!("{browser}\n\n{swarm}")), (&bot.token, browser.to_string())] {
+            let (_, body) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["instructions"], said);
+        }
         // Text is given as it is, not as a JSON string with every line escaped.
         assert_eq!(tool_text(&rpc_call(port, &tile, 2, "workflow_guide", json!({}))), "# Opis\n\"słowo\"");
         server.abort();
@@ -6211,7 +6536,11 @@ mod tests {
     }
 
     fn with_pictures(tools: &[&str]) -> Vec<String> {
-        tools.iter().chain([&crate::pictures::TOOL]).map(|t| t.to_string()).collect()
+        tools
+            .iter()
+            .chain([&crate::pictures::TOOL, &crate::check_changed::TOOL])
+            .map(|t| t.to_string())
+            .collect()
     }
 
     /// Every agent saves artifacts; those Desk gives nothing else to get nothing else.
@@ -8783,7 +9112,7 @@ mod tests {
         assert_eq!(disc["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
         assert_eq!(disc["result"]["ttlMs"], 0);
         assert_eq!(disc["result"]["cacheScope"], "private");
-        assert_eq!(disc["result"]["instructions"], crate::browser_tool::INSTRUCTIONS);
+        assert_eq!(disc["result"]["instructions"], format!("{}\n\n{}", crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS));
 
         let (code, oc_disc) = raw_http("POST", &oc_token, &discover_headers, &discover_body);
         assert_eq!(code, 200);
@@ -8974,6 +9303,111 @@ mod tests {
 
         engine.shutdown();
         let _ = rt.block_on(server);
+    }
+
+    #[test]
+    fn check_changed_mcp_is_available_to_all_agents_and_enforces_read_only_lock_scope_and_ask_mode() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_millis(120));
+        let _ = engine.bind_loopback().unwrap();
+
+        // Set up a tiny git repo inside the host's known project folder.
+        let project = PathBuf::from(host.project_path());
+        let git = |args: &[&str]| {
+            let out = crate::background::command("git")
+                .arg("-C")
+                .arg(&project)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        std::fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
+        std::fs::write(
+            project.join("package.json"),
+            r#"{"name":"demo","devDependencies":{"vitest":"^3.0.0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(project.join("src.js"), "export const x = 1;\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "init"]);
+        std::fs::write(project.join("src.js"), "export const x = 2;\n").unwrap();
+
+        // 1. Listed for all agent kinds (Claude, Codex, Gemini, OpenCode, Mistral Vibe), not computer_only.
+        let (_, _c_lease) = engine
+            .register_chat_session("seschat:p-claude-1", "claude", &host.project_path(), &home, &[], Permission::Yolo)
+            .unwrap()
+            .unwrap();
+        let claude_sess = engine.inner.lock().unwrap().sessions[&_c_lease.slug].clone();
+        assert!(session_tools(&claude_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        let (_, _v_lease) = engine
+            .register_chat_session("seschat:p-vibe-1", "mistral-vibe", &host.project_path(), &home, &[], Permission::Yolo)
+            .unwrap()
+            .unwrap();
+        let vibe_sess = engine.inner.lock().unwrap().sessions[&_v_lease.slug].clone();
+        assert!(session_tools(&vibe_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        let mut computer_sess = claude_sess.clone();
+        computer_sess.computer_only = true;
+        assert!(!session_tools(&computer_sess).as_array().unwrap().iter().any(|t| t["name"] == crate::check_changed::TOOL));
+
+        // 2. Unknown / path override arguments are strictly rejected (own worktree only).
+        assert!(engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "projectPath": "/etc" })).is_err());
+        assert!(engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "path": "/etc" })).is_err());
+
+        // 3. Read-only mode ("Tylko odczyt") cannot run check_changed (even via direct call_tool_authorized).
+        let mut read_only = claude_sess.clone();
+        read_only.chat = Some(ChatIdentity { id: "seschat:p-read-1".into(), permission: Permission::Read });
+        let err = engine.call_tool_authorized(&read_only, crate::check_changed::TOOL, &json!({})).unwrap_err();
+        assert!(err.contains("Tylko odczyt") || err.contains("Read-only"), "{err}");
+
+        // 4. Locked Desk refuses check_changed.
+        host.locked.store(true, Ordering::SeqCst);
+        let err = engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({})).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        host.locked.store(false, Ordering::SeqCst);
+
+        // 5. `list: true` works without executing or asking for approval.
+        let listed = engine.call_tool_blocking(&claude_sess, crate::check_changed::TOOL, &json!({ "list": true })).unwrap();
+        assert_eq!(listed["status"], "listed");
+        assert!(host.approvals.lock().unwrap().is_empty());
+
+        // 6. Ask mode asks the owner before running a real command; Yolo runs without asking.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = project.join("node_modules/.bin/vitest");
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            let ran = tmp.path().join("ran");
+            std::fs::write(&bin, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", ran.display())).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let (_, _ask_lease) = engine
+                .register_chat_session("seschat:p-ask-1", "claude", &host.project_path(), &home, &[], Permission::Ask)
+                .unwrap()
+                .unwrap();
+            let ask_sess = engine.inner.lock().unwrap().sessions[&_ask_lease.slug].clone();
+            // No owner approves within 120ms -> times out and does NOT run.
+            let ask_err = engine.call_tool_blocking(&ask_sess, crate::check_changed::TOOL, &json!({})).unwrap_err();
+            assert!(ask_err.contains("timed out") || ask_err.contains("Approval"), "{ask_err}");
+            assert!(!ran.exists(), "nothing may run without the owner");
+            assert!(host.approvals.lock().unwrap().is_empty(), "the card goes away with the question");
+
+            // Yolo runs immediately without adding a new approval card.
+            let before = host.approvals.lock().unwrap().len();
+            let res = engine.call_tool_blocking(&vibe_sess, crate::check_changed::TOOL, &json!({})).unwrap();
+            assert_eq!(res["ok"], true);
+            assert_eq!(res["status"], "passed");
+            assert!(ran.exists());
+            assert_eq!(host.approvals.lock().unwrap().len(), before);
+        }
     }
 }
 

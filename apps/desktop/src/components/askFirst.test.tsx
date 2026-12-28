@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 // What cannot be taken back waits for a yes, and a no does nothing.
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -134,7 +136,14 @@ it("sets an own relay only with an address and a yes", async () => {
 
 // In Tauri `window.confirm` gives a promise, which is always true, and the others are blocked or missing.
 it("uses no dialogs of the browser anywhere", () => {
-  const files = import.meta.glob<string>(["/src/**/*.{ts,tsx,html}", "!/src/**/*.test.{ts,tsx}"], { query: "?raw", import: "default", eager: true });
+  const srcRoot = resolve(import.meta.dirname, "..");
+  const files: Record<string, string> = {};
+  for (const rel of readdirSync(srcRoot, { recursive: true }) as string[]) {
+    const norm = rel.replaceAll("\\", "/");
+    if (/\.(ts|tsx|html)$/.test(norm) && !/\.test\.(ts|tsx)$/.test(norm)) {
+      files[`/src/${norm}`] = readFileSync(resolve(srcRoot, norm), "utf8");
+    }
+  }
   const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
   const calls = /\b(?:window|globalThis|self)\s*(?:\?\.|\.)\s*(?:confirm|alert|prompt)\b|(?<![\w.$]|function )(?:confirm|alert|prompt)\(/;
   expect(["if (!window.confirm(x)) return;", "confirm('x')", "globalThis.alert(1)"].every((c) => calls.test(c))).toBe(true);

@@ -1,4 +1,4 @@
-import type { ChangeApplies, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest } from '@desk2/protocol';
+import type { ChangeApplies, FlowRun, FlowView, FrontStoreState, Notice as InboxNotice, NoticeAct, PhoneAccount, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBotRun, PhoneBotRunAnswer, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneEvening, PhoneEveningAct, PhoneInbox, PhoneMockup, PhoneModels, PhoneOutput, PhoneOverview, PhonePermission, PhoneQueued, PhoneQueueMode, PhoneRights, PhoneSession, PhoneSwarm, PhoneSwarmPlan, PhoneSwarms, PhoneTalk, PhoneTurn, PhoneUsage, RemotePermissionRequest, SwarmAct, SwarmReady } from '@desk2/protocol';
 import { setProblemKept } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +18,7 @@ import { Composer, QueueRow } from './src/desk/Composer';
 import { EveningCard, EveningRow, EveningSheet } from './src/desk/Evening';
 import { gathered, nightOf, planOf, sayEvening } from './src/desk/eveningPlan';
 import { fetchFrontShotChunked, fetchFrontSnapshot, pollFrontUpdates, runFrontFix, runFrontKeep, type MobileFrontProjectState } from './src/desk/frontClient';
-import { FrontMobileFlow, FrontSummaryEntry } from './src/desk/FrontScreens';
+import { FrontMobileFlow } from './src/desk/FrontScreens';
 import { HomeScreen, Offline, SearchScreen, StoppedCard } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
 import { afterAct, bellOf, muteActs, newsIn, newsOf, noConversation, partsOf } from './src/desk/inboxLogic';
@@ -39,6 +39,10 @@ import { TerminalScreen } from './src/desk/SessionScreens';
 import { sharePicture } from './src/desk/sharePicture';
 import { AccountSheet, AskSheet, BotSheet,ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
+import { SwarmsScreen } from './src/desk/SwarmList';
+import { besideSwarms, swarmTr, withSwarms } from './src/desk/swarmLogic';
+import { SwarmPlanScreen } from './src/desk/SwarmPlanScreen';
+import { SwarmMissing, SwarmScreen } from './src/desk/SwarmScreen';
 import { TalksScreen } from './src/desk/Talks';
 import { C, ICON, Segment, type Tone } from './src/desk/ui';
 import { MAX_UPLOAD, upload } from './src/desk/upload';
@@ -76,7 +80,9 @@ type Screen =
   | { k: 'changes'; files: PhoneTurn['files']; title: string }
   | { k: 'mockup'; id: string }
   | { k: 'front'; path: string; name: string }
-  | { k: 'computer'| 'bots' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
+  | { k: 'swarm'; run: string; name: string }
+  | { k: 'swarmPlan'; plan: PhoneSwarmPlan }
+  | { k: 'computer'| 'bots' | 'swarms' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
 type Sheet =
   | { k: 'new'; preset?: string; place?: string }
   | { k: 'bot'; bot: PhoneBot }
@@ -92,11 +98,13 @@ interface Attached { id: string; name: string; path: string | null; image?: stri
 interface Written { text: string; seen: number; at: number }
 
 /** These fill the phone. Every other screen keeps the bar with the tabs. */
-const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'pair'];
+const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'pair', 'swarm', 'swarmPlan'];
 /** What belongs to one conversation: another one takes its place. */
 const OF_SESSION: Screen['k'][] = ['session', 'changes', 'call'];
 
 const NONE: never[] = [];
+/** Until the computer says what it can do with a swarm. */
+const NOT_READY: SwarmReady = { stopOne: false, merge: false, fix: false, diff: false, options: false };
 const NO_INBOX: PhoneInbox = { locked: false, rows: [], dots: [], muted: [], off: [] };
 const WAKE_MS = 45_000;
 /** Longer than the rarest question to the computer (10 s) and a slow answer to it. */
@@ -166,6 +174,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const frontByProjectRef = useRef(frontByProject);
   frontByProjectRef.current = frontByProject;
   const frontFetchedRef = useRef<Set<string>>(new Set());
+  const [swarms, setSwarms] = useState<PhoneSwarms | null>(null);
+  const [swarmError, setSwarmError] = useState<string | null>(null);
+  /** The computer has a Desk from before swarms. */
+  const [noSwarms, setNoSwarms] = useState(false);
+  const [swarm, setSwarm] = useState<FlowRun | null>(null);
+  const [swarmPlan, setSwarmPlan] = useState<FlowView | null>(null);
   const [busy, setBusy] = useState(false);
   const [rights, setRights] = useState<PhoneRights>(ALL_RIGHTS);
   const [trail, setTrail] = useState<{ path: string; file?: boolean }[]>([]);
@@ -444,7 +458,53 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     } catch (e) {
       setUsageError(explain(e));
     }
-  }, 20_000, active && (at === 'start' || at === 'usage' || limited));
+  }, 20_000, active && (at === 'start' || at === 'usage' || at === 'swarm' || at === 'swarmPlan' || limited));
+
+  const askSwarms = usePoll(async () => {
+    try {
+      setSwarms(await act<PhoneSwarms>({ kind: 'swarms' }));
+      setSwarmError(null);
+      setNoSwarms(false);
+    } catch (e) {
+      // An older Desk does not know what a swarm is and refuses the request itself.
+      setNoSwarms(e instanceof DeskRemoteError && e.code === 'bad_request');
+      setSwarmError(explain(e));
+      // What was true a moment ago stays only while the computer does not answer.
+      if (!unreachable(e)) setSwarms(null);
+    }
+  }, noSwarms ? 60_000 : at === 'start' ? 15_000 : 5000, active && (tree || at === 'start' || at === 'sessions' || at === 'more' || at === 'swarms'));
+
+  // The open one, whole. It comes only when something in it has changed.
+  const openRun = top?.k === 'swarm' ? top.run : '';
+  const swarmNow = useRef({ open: openRun, run: swarm });
+  swarmNow.current = { open: openRun, run: swarm };
+  const askSwarm = usePoll(async () => {
+    const have = swarmNow.current.run;
+    try {
+      const got = await act<PhoneSwarm>({ kind: 'swarm', run: openRun, ...(have?.id === openRun && { after: have.seq }) });
+      // The answer for a swarm that was left must not take the place of the open one.
+      if ('run' in got && swarmNow.current.open === openRun) setSwarm(got.run);
+      setSwarmError(null);
+    } catch (e) {
+      setSwarmError(explain(e));
+    }
+  }, 2500, active && !!openRun, openRun);
+  const wantedPlan = top?.k === 'swarmPlan' ? top.plan : null;
+  usePoll(async () => {
+    if (!wantedPlan) return;
+    try {
+      const got = await act<FlowView>({ kind: 'swarmPlan', project: wantedPlan.project, id: wantedPlan.id });
+      // The same version again: what the owner has chosen on the screen stays.
+      setSwarmPlan((old) => (old?.hash === got.hash && old.id === got.id && old.project === got.project ? old : got));
+      setSwarmError(null);
+    } catch (e) {
+      setSwarmError(explain(e));
+      if (!unreachable(e)) setSwarmPlan(null);
+    }
+  }, 6000, active && !!wantedPlan, wantedPlan ? `${wantedPlan.project}\n${wantedPlan.id}` : '');
+
+  // What went wrong with one screen says nothing about the next one.
+  useEffect(() => setSwarmError(null), [openRun, wantedPlan]);
 
   const askTalks = usePoll(async () => {
     try {
@@ -874,6 +934,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const callTexts = useMemo(() => ({
     ringChannel: t.callRingChannel, ringTitle: (ring: { title: string }) => ring.title,
+    answerLabel: t.callAnswer, declineLabel: t.callDecline,
     noPermission: t.callNoPermission, noVoice: t.callNoVoice, voiceError: t.callVoiceError,
     voiceNetwork: t.callVoiceNetwork, voiceUnsupported: t.callVoiceUnsupported, micBusy: t.callMicBusy,
     locked: t.callDeskLocked, noAccess: t.callNoAccess, limit: t.callLimit, noEngine: t.callNoEngine,
@@ -895,14 +956,15 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, []);
   openCall.current = () => { setSpeaker(ownSpeakerRef.current); showCall(); live.open(); };
   const { phase } = live.state;
-  const ringId = phase === 'ringing' ? live.state.ring?.id ?? null : null;
+  const ringId = live.state.ring?.id ?? null;
   const calling = top?.k === 'call';
   useEffect(() => {
     if (!ringId) return;
     // Answered incoming calls behave like a regular phone call (earpiece / headset by default).
     setSpeaker(false);
   }, [ringId]);
-  useEffect(() => { if (ringId && approvals.active && !calling) showCall(); }, [approvals.active, calling, ringId, showCall]);
+  const callNeedsScreen = (phase === 'ringing' && !!ringId) || phase === 'connecting' || phase === 'listening' || phase === 'thinking' || phase === 'speaking';
+  useEffect(() => { if (callNeedsScreen && approvals.active && !calling) showCall(); }, [approvals.active, callNeedsScreen, calling, showCall]);
   // An ended call stays when there is something to read or to do about it; else its screen closes by itself.
   const nothingLeft = phase === 'ended' && !live.state.lines.length && !live.state.failure && !live.state.error;
   useEffect(() => {
@@ -952,6 +1014,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const silent = online === false ? w.noConnection : null;
   const rows = useMemo(() => sessionRows(sessions ?? NONE, approvals.requests, fresh, w), [approvals.requests, fresh, sessions, w]);
   const placed = useMemo(() => places(rows, overview?.places), [overview?.places, rows]);
+  const runs = swarms?.runs ?? (NONE as FlowRun[]);
+  /** In the tree the agents of a swarm stand under its row, not beside it. */
+  const treePlaces = useMemo(() => withSwarms(places(besideSwarms(rows, runs), overview?.places), runs), [overview?.places, rows, runs]);
+  const openSlugs = useMemo(() => new Set((sessions ?? NONE).map((x) => x.slug)), [sessions]);
   const talked = useMemo(() => talkRows(talks ?? NONE, w), [talks, w]);
   const seconds = Math.floor(now / 1000);
   // Not before the sessions are known: a question of one of them would jump from place to place.
@@ -1037,8 +1103,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     for (const [k, v] of Object.entries(frontByProject)) out[k] = v.state;
     return out;
   }, [frontByProject]);
+  const openSwarm = (run: FlowRun) => open({ k: 'swarm', run: run.id, name: run.name });
+  const swarmCan = { lead: on && !busy && !!myRights?.sessions, decide: on && !busy && !!myRights?.approvals };
+  const mayNotDecide = myRights && !myRights.approvals ? w.noRight : undefined;
+  const leadSwarm = async (what: SwarmAct): Promise<boolean> => {
+    setBusy(true);
+    const ok = await attempt(() => act({ kind: 'swarmAct', run: openRun, act: what }));
+    setBusy(false);
+    askSwarm();
+    return ok;
+  };
   const shared: TreeProps = {
-    w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
+    w, locale, now, news: marks, places: treePlaces, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : treePlaces.length ? null : homeError,
+    swarms: { runs, usage: usage ?? NONE, sessions: openSlugs, onOpen: openSwarm },
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
     frontByProject: frontStatesByProject,
     onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },
@@ -1142,9 +1219,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     // Only what kind of AI it was: a name that the user gave to a bot stays here.
     const report = (id: string, text: string, model: string) => setSheet({ k: 'report', id, answer: { text, agent: kind === 'dot' ? 'Dot' : kind === 'team' ? w.tabBots : agentName(answers, w), model }, send: reporter() });
     const run = bot && botRun?.bot === bot.id ? botRun.run : null;
-    const activeSession = sessions?.find((s) => s.slug === at1.slug);
-    const projPath = activeSession?.project?.path ?? activeSession?.path ?? '';
-    const projFront = projPath ? frontByProject[projPath]?.state : undefined;
     return (
       <ChatScreen
         run={bot && run ? {
@@ -1152,15 +1226,6 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           card: <RunCard key={run.id} w={w} locale={locale} now={now} run={run} busy={busy || run.status === 'running'}
             onRun={() => { void runBot(bot); }} onDiscuss={(what) => { void attempt(() => say(at1.slug, what, [], true)).then(askChat); }} onCopy={copy} />,
         } : undefined}
-        frontEntry={
-          projFront && projPath ? (
-            <FrontSummaryEntry
-              state={projFront}
-              locale={locale}
-              onPress={() => open({ k: 'front', path: projPath, name: activeSession?.project?.name ?? folderName(projPath) })}
-            />
-          ) : undefined
-        }
         // Answers are remembered with their colours: another look draws them anew.
         {...both} key={`${at1.slug}:${look}`} locale={locale} now={now} terminalHint={on && state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack((s) => [...s.slice(0, -1), { ...at1, terminal: true }])}
         load={loads(at1.slug, !!chat?.can?.includes('picture') && myRights?.files !== false, plain)}
@@ -1257,6 +1322,27 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           />
         );
       }
+      case 'swarms': return (
+        <SwarmsScreen w={w} locale={locale} now={now} data={swarms} usage={usage ?? NONE} old={noSwarms} message={swarmError ?? silent} banner={banner} onOpen={openSwarm} onPlan={(plan) => open({ k: 'swarmPlan', plan })} onBack={back} />
+      );
+      case 'swarm': return swarm?.id === top.run ? (
+        <SwarmScreen
+          key={`${top.run}:${look}`} w={w} locale={locale} now={now} run={swarm} usage={usage ?? NONE} can={swarmCan} ready={swarms?.ready ?? NOT_READY} offline={flat ?? undefined} noRight={mayNotDecide} sessions={openSlugs} onAct={leadSwarm} onOpen={(id) => openSession(id, agentOf(id))} onBack={back}
+          onEnd={() => confirm(swarmTr(locale)('Zakończ rój'), swarmTr(locale)('Rój się skończy i nie da się go już wznowić'), swarmTr(locale)('Zakończ rój'), () => { void leadSwarm({ do: 'stop' }); })}
+        />
+      ) : <SwarmMissing w={w} name={top.name} message={swarmError ?? silent ?? w.loading} onBack={back} />;
+      case 'swarmPlan': return swarmPlan?.def && swarmPlan.id === top.plan.id && swarmPlan.project === top.plan.project ? (
+        <SwarmPlanScreen
+          key={`${swarmPlan.hash}:${look}`} w={w} locale={locale} plan={swarmPlan} usage={usage ?? NONE} can={swarmCan.decide} options={!!swarms?.ready.options} busy={busy} offline={flat ?? undefined} noRight={mayNotDecide} onBack={back}
+          onStart={(maxSessions, endAt) => {
+            setBusy(true);
+            void attempt(async () => {
+              const { run } = await act<{ run: string }>({ kind: 'startSwarm', project: swarmPlan.project, id: swarmPlan.id, hash: swarmPlan.hash, maxSessions, endAt });
+              setStack((all) => [...all.slice(0, -1), { k: 'swarm', run, name: top.plan.name }]);
+            }).finally(() => setBusy(false));
+          }}
+        />
+      ) : <SwarmMissing w={w} name={top.plan.name} message={swarmError ?? silent ?? w.loading} onBack={back} />;
       case 'changes': return <ChangesScreen w={w} files={top.files} title={top.title} onBack={back} />;
       case 'review': return <ReviewScreen w={w} rows={rows} onOpen={(id) => reviewOf(id, rows.find((r) => r.session.slug === id)?.title ?? id)} onBack={back} />;
       case 'mockup': return mockup && (
@@ -1374,7 +1460,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={mockups} message={mockupError ?? silent} banner={banner} read={readMockup} onOpen={(id) => open({ k: 'mockup', id })} />;
       case 'more': return (
         <MoreScreen
-          w={w} computer={name} state={on && computer ? computerState(computer, w) : online === false ? w.silentState : w.loading} bots={bots?.bots.length ?? 0} unread={unread} look={look} awake={on && computer ? computer.awake : null} onAwake={keepAwake} onOpen={go}
+          w={w} computer={name} state={on && computer ? computerState(computer, w) : online === false ? w.silentState : w.loading} bots={bots?.bots.length ?? 0} swarms={{ name: swarmTr(locale)('Roje'), count: runs.length + (swarms?.plans.length ?? 0) }} unread={unread} look={look} awake={on && computer ? computer.awake : null} onAwake={keepAwake} onOpen={go}
         />
       );
       default: return (
@@ -1640,7 +1726,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       {starting && !link ? null : view()}
       {link || !tree ? null : <SessionDrawer {...shared} current={slug} onClose={() => setTree(false)} />}
       {link ? null : sheets()}
-      <Toast message={toast} bottom={top?.k === 'session' ? 100 : whole || !node || link ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />
+      <Toast message={toast} bottom={top?.k === 'session' || top?.k === 'swarm' || top?.k === 'swarmPlan' ? 100 : whole || !node || link ? 20 : 76} closeLabel={w.close} onDismiss={() => setToast('')} />
     </View>
   );
 }

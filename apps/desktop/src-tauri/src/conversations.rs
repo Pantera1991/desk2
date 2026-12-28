@@ -19,13 +19,120 @@ use storage::Directory;
 pub(crate) const NOTE_START: &str = "<desk-note>";
 pub(crate) const NOTE_END: &str = "</desk-note>";
 
-/// A message without what Desk added to it.
+/// A message without what Desk added to it (handles stacked `<desk-note>` blocks; an unclosed note yields empty).
 pub(crate) fn without_note(text: &str) -> &str {
-    let text = text.trim();
-    match text.strip_prefix(NOTE_START).and_then(|rest| rest.split_once(NOTE_END)) {
-        Some((_, own)) => own.trim_start(),
-        None => text,
+    let mut rest = text.trim();
+    while let Some(after_open) = rest.strip_prefix(NOTE_START) {
+        match after_open.split_once(NOTE_END) {
+            Some((_, own)) => rest = own.trim_start(),
+            None => return "",
+        }
     }
+    rest
+}
+
+/// System/CLI XML wrapper tags that must never be shown as owner-typed text.
+const SYSTEM_TAGS: &[&str] = &[
+    "desk-note",
+    "system-reminder",
+    "ide_opened_file",
+    "ide_selection",
+    "user-prompt-submit-hook",
+    "local-command-caveat",
+    "environment_context",
+    "permissions instructions",
+    "collaboration_mode",
+    "turn_aborted",
+    "subagent_notification",
+    "task-notification",
+    "cross-session-message",
+    "teammate-message",
+];
+
+fn strip_xml_blocks(input: &str) -> String {
+    let mut text = input.to_string();
+    for tag in SYSTEM_TAGS {
+        let open_exact = format!("<{tag}>");
+        let open_attr = format!("<{tag} ");
+        let close = format!("</{tag}>");
+        loop {
+            let start = match (text.find(&open_exact), text.find(&open_attr)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let Some(start) = start else { break };
+            let Some(gt_rel) = text[start..].find('>') else {
+                // Unclosed tag at start -> drop trailing malformed system tag.
+                text.truncate(start);
+                break;
+            };
+            let after_open = start + gt_rel + 1;
+            match text[after_open..].find(&close) {
+                Some(end_rel) => {
+                    let end = after_open + end_rel + close.len();
+                    text.replace_range(start..end, "");
+                }
+                None => {
+                    // Unclosed system/desk-note block: drop from opening tag onwards so it never leaks as user text.
+                    text.truncate(start);
+                    break;
+                }
+            }
+        }
+    }
+    text
+}
+
+/// Strips trailing attachment summary lines appended by `chat.rs` (`Attached file paths:` / `The attached images are also files:`),
+/// returning the cleaned text and any extracted attachment paths.
+fn strip_trailing_attachments(input: &str) -> (String, Vec<String>) {
+    const MARKERS: &[&str] = &[
+        "\n\nThe attached images are also files: ",
+        "\n\nAttached file paths: ",
+    ];
+    let mut text = input.trim_end().to_string();
+    let mut attachments: Vec<String> = Vec::new();
+    loop {
+        let mut stripped = false;
+        for marker in MARKERS {
+            if let Some(pos) = text.rfind(marker) {
+                let tail = text[pos + marker.len()..].trim();
+                if let Ok(paths) = serde_json::from_str::<Vec<String>>(tail) {
+                    attachments.extend(paths);
+                    text.truncate(pos);
+                    text = text.trim_end().to_string();
+                    stripped = true;
+                    break;
+                }
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    attachments.reverse();
+    (text, attachments)
+}
+
+/// Cleans an owner message read from an agent transcript: strips `<desk-note>` blocks,
+/// system reminders/XML wrappers, and trailing Desk attachment summaries so the message
+/// appears as the owner actually wrote it. Returns `(cleaned_text, extracted_attachments)`.
+pub(crate) fn clean_owner_message(text: &str) -> (String, Vec<String>) {
+    let without_leading = without_note(text);
+    let stripped = strip_xml_blocks(without_leading);
+    let trimmed = stripped.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("[Request interrupted by user")
+        || trimmed.starts_with("# AGENTS.md instructions")
+    {
+        return (String::new(), Vec::new());
+    }
+    let (body, attachments) = strip_trailing_attachments(trimmed);
+    let body = body.trim().to_string();
+    if body.is_empty() && attachments.is_empty() {
+        return (String::new(), Vec::new());
+    }
+    (body, attachments)
 }
 
 /// A message with something Desk tells the agent. The history leaves out one note, so another one joins it.
@@ -707,5 +814,26 @@ mod tests {
         write(temp.path(), A, 1, &lines);
         let mut file = File::open(temp.path().join(format!("{A}.jsonl"))).unwrap();
         assert_eq!(title(&mut file).as_deref(), Some("Na końcu"));
+    }
+
+    #[test]
+    fn clean_owner_message_strips_desk_notes_system_reminders_and_attachment_blocks() {
+        // Stacked desk-note blocks never appear as owner messages.
+        let stacked = "<desk-note>\n[Tryb Kierownika]\n</desk-note>\n\n<desk-note>\nProject memory\n</desk-note>\n\nNapraw logowanie";
+        assert_eq!(clean_owner_message(stacked), ("Napraw logowanie".into(), vec![]));
+
+        // Note-only message (or unclosed note) yields empty, never shown as owner message.
+        assert_eq!(clean_owner_message("<desk-note>\nTylko notatka\n</desk-note>"), ("".into(), vec![]));
+        assert_eq!(clean_owner_message("<desk-note>\nUrwana notatka bez zamknięcia"), ("".into(), vec![]));
+
+        // System reminders and IDE tags stripped cleanly.
+        let with_sys = "<system-reminder>Secret hint</system-reminder>\nSprawdź testy\n<ide_opened_file>foo.ts</ide_opened_file>";
+        assert_eq!(clean_owner_message(with_sys), ("Sprawdź testy".into(), vec![]));
+
+        // Trailing Desk attachment summaries stripped and paths extracted.
+        let with_att = "<desk-note>\nNote\n</desk-note>\n\nZobacz ten zrzut\n\nAttached file paths: [\"/p/a.ts\"]\n\nThe attached images are also files: [\"/p/img.png\"]";
+        let (body, atts) = clean_owner_message(with_att);
+        assert_eq!(body, "Zobacz ten zrzut");
+        assert_eq!(atts, vec!["/p/a.ts".to_string(), "/p/img.png".to_string()]);
     }
 }

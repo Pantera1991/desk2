@@ -1,5 +1,4 @@
-//! Discovery cache, owner consent with tamper detection (same principle as `proof/config.rs`),
-//! safety brake validation on the start command, and per-project auto-fix settings.
+//! Discovery cache, owner consent with tamper detection, and safety brake validation on the start command.
 //!
 //! Agents have NO tool or write path to grant consent or edit `consent.json`.
 
@@ -187,7 +186,7 @@ impl ConsentStore {
 /// Capture SHA-256 hashes of all files that can affect how the dev server starts:
 /// - `package.json` `"scripts"` section (root + front_dir)
 /// - server/bundler config files (`vite.config.*`, `next.config.*`, etc.)
-/// - any scripts referenced by `start` (using `proof::config::capture_baseline`).
+/// - any scripts referenced by `start` (using `front::baseline::capture_baseline`).
 pub fn capture_front_baseline(cwd: &Path, front_dir: &str, start: &str) -> BTreeMap<String, String> {
     let cwd_canon = canonical_path(cwd);
     let front_path = if front_dir.is_empty() {
@@ -196,8 +195,8 @@ pub fn capture_front_baseline(cwd: &Path, front_dir: &str, start: &str) -> BTree
         cwd_canon.join(front_dir)
     };
 
-    // Reuse `proof::config::capture_baseline` for command-referenced scripts & package.json chains.
-    let mut out = crate::proof::config::capture_baseline(&cwd_canon, &front_path, start, "package.json");
+    // Capture command-referenced scripts & package.json chains.
+    let mut out = super::baseline::capture_baseline(&cwd_canon, &front_path, start, "package.json");
 
     // Add root + front_dir package.json and all server/bundler configs.
     let mut extra = BTreeSet::<PathBuf>::new();
@@ -242,7 +241,7 @@ fn hash_file(path: &Path) -> String {
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return "not-file".into();
     }
-    // For package.json, hash only the `"scripts"` object (same as `proof/config.rs`) so
+    // For package.json, hash only the `"scripts"` object so
     // bumping an unrelated version/description field doesn't falsely expire consent, while any
     // script change expires it immediately.
     if resolved.file_name().and_then(|n| n.to_str()) == Some("package.json") {
@@ -301,8 +300,7 @@ fn git_diff_redacted(cwd: &Path, files: &[String]) -> String {
     }
 }
 
-/// Check the front start command against Desk's safety brake (Point 6), using the exact same
-/// rules and `Place` as `proof/runner.rs`. Returns `Some(reason)` if blocked.
+/// Check the front start command against Desk's safety brake. Returns `Some(reason)` if blocked.
 pub fn check_start_brake(
     repo_root: &Path,
     cwd: &Path,
@@ -318,8 +316,8 @@ pub fn check_start_brake(
     } else {
         cwd.join(front_dir)
     };
-    let place = crate::proof::runner::brake_place(repo_root, &run_dir, support_dir);
-    crate::proof::runner::check_brake(start_cmd, &place)
+    let place = super::baseline::brake_place(repo_root, &run_dir, support_dir);
+    super::baseline::check_brake(start_cmd, &place)
 }
 
 /// Fast discovery cache (Point 4): caches `discover_fronts(cwd)` per canonical folder until

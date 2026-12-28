@@ -18,10 +18,17 @@ export function UnsavedFiles() {
   const tr = useTr();
   const drafts = useFileDrafts();
   if (!drafts.length) return null;
+  const hasLost = drafts.some((d) => !d.kept);
+  const allLost = hasLost && drafts.every((d) => !d.kept);
+  const note = !hasLost
+    ? tr("Tych zmian nie ma jeszcze w plikach. Szkice wrócą po ponownym uruchomieniu Deska.")
+    : allLost
+      ? tr("Tych zmian nie ma jeszcze w plikach. Te szkice przepadną po zamknięciu.")
+      : tr("Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.");
   return (
     <div className="surface card stack" role="group" aria-label={tr("Niezapisane zmiany")} style={{ gap: 6, border: "1px solid var(--amber)" }}>
       <div style={{ fontWeight: 600 }}>{tr("Niezapisane zmiany")}</div>
-      <div className="muted caption">{tr("Tych zmian nie ma jeszcze w plikach. Desk zachowa je i pokaże po ponownym uruchomieniu.")}</div>
+      <div className="muted caption">{note}</div>
       <div className="stack" style={{ gap: 4, maxHeight: "30vh", overflow: "hidden auto" }}>
         {drafts.map((d) => (
           <div key={`${d.project}\0${d.rel}`} className="row between" style={{ gap: 8 }}>

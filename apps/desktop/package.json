@@ -1,7 +1,7 @@
 {
   "name": "@desk2/desktop",
   "private": true,
-  "version": "2.0.17",
+  "version": "2.0.18",
   "type": "module",
   "scripts": {
     "dev": "node scripts/mediapipe-assets.mjs && vite",
@@ -12,7 +12,7 @@
     "tauri": "node scripts/tauri.mjs",
     "tauri:dev": "node scripts/tauri.mjs dev --config src-tauri/tauri.dev.conf.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests && node --test ../../scripts/check-manager.mjs",
+    "test": "node scripts/run-vitest.mjs --passWithNoTests && node --test ../../scripts/check-manager.mjs ../../scripts/test-waits.test.mjs",
     "screens": "node screens/cli.mjs shoot",
     "screens:diff": "node screens/cli.mjs diff",
     "screens:wall": "node screens/cli.mjs wall",

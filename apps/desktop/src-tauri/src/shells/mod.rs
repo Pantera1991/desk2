@@ -37,13 +37,26 @@ const MOST_ENDED: usize = 20;
 /// How long after a polite request comes the hard one, and how long that may take.
 const POLITE: Duration = Duration::from_secs(5);
 const HARD: Duration = Duration::from_secs(2);
+/// Session stop/sleep/close/switch cleanup grace before SIGKILL.
+#[cfg_attr(not(unix), allow(dead_code))]
+const SESSION_POLITE: Duration = Duration::from_secs(1);
+#[cfg_attr(not(unix), allow(dead_code))]
+const SESSION_HARD: Duration = Duration::from_millis(300);
 /// The start of the id of every row from here.
 const KEY: &str = "p:";
 /// Desk cannot tell which session it comes from. No chat and no session has this id.
 const NOBODY: &str = "?";
 /// In the environment of an agent: the chat or the session it belongs to.
 pub const CHAT_MARK: &str = "DESK_CHAT";
+/// Unique per-launch token inherited by every child and orphan (ppid 1) of one session run.
+pub const RUN_MARK: &str = "DESK_SESSION_RUN";
 const MARKS: [&str; 2] = [CHAT_MARK, "DESK_SLUG"];
+
+pub fn new_run_token() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{seq}-{:016x}", std::process::id(), rand::random::<u64>())
+}
 
 /// Where a session or a chat begins.
 struct Root {
@@ -105,6 +118,7 @@ trait Read {
     fn args(&self, pid: u32) -> Option<Vec<String>>;
     fn fed(&self, pid: u32) -> bool;
     fn mark(&self, pid: u32) -> Option<String>;
+    fn run_mark(&self, pid: u32) -> Option<String>;
     fn folder(&self, pid: u32) -> Option<PathBuf>;
     fn session(&self, pid: u32) -> Option<u32>;
 }
@@ -115,6 +129,7 @@ impl Read for System {
     fn args(&self, pid: u32) -> Option<Vec<String>> { table::args(pid) }
     fn fed(&self, pid: u32) -> bool { table::fed(pid) }
     fn mark(&self, pid: u32) -> Option<String> { table::mark(pid, &MARKS) }
+    fn run_mark(&self, pid: u32) -> Option<String> { table::mark(pid, &[RUN_MARK]) }
     fn folder(&self, pid: u32) -> Option<PathBuf> { table::folder(pid) }
     fn session(&self, pid: u32) -> Option<u32> { table::session(pid) }
 }
@@ -131,6 +146,7 @@ impl Read for Caught {
     fn args(&self, _: u32) -> Option<Vec<String>> { self.args.clone() }
     fn fed(&self, _: u32) -> bool { self.fed }
     fn mark(&self, _: u32) -> Option<String> { None }
+    fn run_mark(&self, _: u32) -> Option<String> { None }
     fn folder(&self, _: u32) -> Option<PathBuf> { None }
     fn session(&self, _: u32) -> Option<u32> { None }
 }
@@ -149,6 +165,13 @@ fn base(path: &str) -> &str {
 /// Never to be stopped, whoever started it: the server of the terminals, and a Desk.
 fn spared(args: &[String]) -> bool {
     args.first().is_some_and(|first| matches!(base(first).trim_start_matches('-').split(':').next(), Some("tmux" | "desk" | "desk2" | "Desk 2")))
+}
+
+/// Runs for as long as its agent does, or waits with it, and is no work of it:
+/// the watcher of files that Claude keeps for git, and the hook that holds a heavy command in the queue
+/// (the row of the session already says that it waits).
+fn helper(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "fsmonitor--daemon") || (is_shell(args) && args.get(1).is_some_and(|script| base(script) == "desk-queue.sh"))
 }
 
 fn is_shell(args: &[String]) -> bool {
@@ -217,10 +240,69 @@ fn name_of(command: &str) -> String {
     name
 }
 
+/// Whether a shell command explicitly detached or backgrounded its work (`&`, `nohup`, `setsid`, `disown`),
+/// as opposed to a foreground command (`pnpm test`, `cd app && vitest run`, `cargo test 2>&1`) whose children
+/// must be cleaned up when the session ends.
+pub(crate) fn is_conscious_background_command(command: &str) -> bool {
+    let mut single = false;
+    let mut double = false;
+    let mut escape = false;
+    let mut word = String::new();
+    let mut prev = '\0';
+    let mut chars = command.chars().peekable();
+    let check_word = |w: &str| matches!(base(w), "nohup" | "setsid" | "disown");
+    while let Some(c) = chars.next() {
+        if escape {
+            escape = false;
+            prev = c;
+            continue;
+        }
+        if single {
+            if c == '\'' { single = false; }
+            prev = c;
+            continue;
+        }
+        if double {
+            match c {
+                '\\' => escape = true,
+                '"' => double = false,
+                _ => {}
+            }
+            prev = c;
+            continue;
+        }
+        match c {
+            '\\' => escape = true,
+            '\'' => single = true,
+            '"' => double = true,
+            '&' => {
+                if check_word(&word) { return true; }
+                word.clear();
+                if chars.peek() == Some(&'&') || chars.peek() == Some(&'>') {
+                    prev = chars.next().unwrap_or('&');
+                    continue;
+                }
+                if prev != '>' && prev != '<' {
+                    return true;
+                }
+            }
+            c if c.is_whitespace() || matches!(c, ';' | '|' | '(' | ')') => {
+                if check_word(&word) { return true; }
+                word.clear();
+            }
+            c => word.push(c),
+        }
+        prev = c;
+    }
+    check_word(&word)
+}
+
 #[derive(Default)]
 struct State {
     /// The agents of chats, from their start to their end.
     chats: Vec<(Root, Id)>,
+    /// Per-launch `DESK_SESSION_RUN` tokens of open terminal sessions, by slug.
+    session_runs: HashMap<String, String>,
     hosts: HashMap<u32, Host>,
     roots: HashSet<u32>,
     /// The processes were read at least once.
@@ -351,6 +433,7 @@ impl State {
                 if let Some(host) = self.hosts.get(&top.parent) {
                     if group.known && host.told { continue; }
                     if !group.known {
+                        if read.args(top.id.pid).is_some_and(|args| helper(&args)) { continue; }
                         // It talks with the agent through its input: a server of tools, a part of the agent.
                         if read.fed(top.id.pid) && !read.args(top.id.pid).is_some_and(|args| is_shell(&args)) { continue; }
                         wait = ODD;
@@ -392,7 +475,7 @@ impl State {
             if now.saturating_sub(p.id.start) < ODD { continue; }
             let of_group = self.hosts.values().find(|host| host.group == p.group).map(|host| (host.owner.clone(), None));
             let guess = of_group.or_else(|| self.guesses.entry(p.id).or_insert_with(|| {
-                if read.args(pid).is_none_or(|args| spared(&args)) { return None; }
+                if read.args(pid).is_none_or(|args| spared(&args) || helper(&args)) { return None; }
                 let folder = read.folder(pid);
                 let terminal = read.session(pid).and_then(|session| sessions.get(&session)).map(ToString::to_string);
                 match terminal.or_else(|| read.mark(pid)) {
@@ -469,6 +552,229 @@ impl State {
         if !left.iter().any(|id| all.iter().any(|p| p.id == *id)) || !self.may(group, &all, read) { return Target::Each(left); }
         Target::Group(group, all.iter().map(|p| p.id).collect())
     }
+
+    /// Processes and process groups to terminate when a session stops, sleeps, closes or switches agent/account.
+    /// Matches ONLY by descendant tree, tracked process groups, or exact `DESK_SESSION_RUN` token with verified
+    /// `(pid, start)` identity — never by process name. Spares other sessions, human processes, Desk/tmux, and
+    /// consciously backgrounded commands that Desk actively shows in "What works in the background".
+    #[allow(clippy::too_many_arguments)]
+    fn cleanup_plan(
+        &self,
+        owner: &str,
+        root_pid: Option<u32>,
+        run_token: Option<&str>,
+        kill_root: bool,
+        kept_bg: &[String],
+        table: &[Proc],
+        read: &dyn Read,
+    ) -> CleanupPlan {
+        let me = std::process::id();
+        let by_pid: HashMap<u32, &Proc> = table.iter().map(|p| (p.id.pid, p)).collect();
+        let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
+        for p in table {
+            if p.id.pid != p.parent {
+                kids.entry(p.parent).or_default().push(p.id.pid);
+            }
+        }
+        let my_group = by_pid.get(&me).map(|p| p.group);
+        let root_group = root_pid.and_then(|rp| by_pid.get(&rp).map(|p| p.group));
+
+        let mut owner_host_pids: HashSet<u32> = self.hosts.iter()
+            .filter(|(_, host)| host.owner == owner)
+            .map(|(pid, _)| *pid)
+            .collect();
+        if let Some(rp) = root_pid {
+            owner_host_pids.insert(rp);
+        }
+
+        let mut other_pids: HashSet<u32> = HashSet::new();
+        let mut other_groups: HashSet<u32> = HashSet::new();
+        for (&pid, host) in &self.hosts {
+            if host.owner != owner {
+                other_pids.insert(pid);
+                other_groups.insert(host.group);
+            }
+        }
+        for &pid in &self.roots {
+            if !owner_host_pids.contains(&pid) {
+                other_pids.insert(pid);
+                if let Some(p) = by_pid.get(&pid) {
+                    other_groups.insert(p.group);
+                }
+            }
+        }
+        for (&pgid, group) in &self.groups {
+            if group.owner != owner {
+                other_groups.insert(pgid);
+            }
+        }
+
+        // Consciously left background commands that Desk shows in "Co działa w tle" stay untouched.
+        let mut spared_groups: HashSet<u32> = HashSet::new();
+        if self.looked {
+            for (&pgid, group) in &self.groups {
+                if group.owner != owner || !group.known { continue; }
+                if !table.iter().all(|p| p.id.pid != group.leader.pid || p.id == group.leader) { continue; }
+                let conscious = if group.claude {
+                    group.command.as_deref().is_some_and(|cmd| {
+                        let cmd = cmd.trim();
+                        kept_bg.iter().any(|k| k == cmd)
+                    })
+                } else {
+                    let shell_gone = !table.iter().any(|p| p.id == group.leader);
+                    let visible_row = self.rows.iter().any(|row| {
+                        row.owner == owner && row.known && row.until.is_none()
+                            && table.iter().any(|p| p.id == row.id && p.group == pgid)
+                    });
+                    group.command.as_deref().is_some_and(is_conscious_background_command)
+                        && (shell_gone || visible_row)
+                };
+                if conscious {
+                    spared_groups.insert(pgid);
+                }
+            }
+        }
+        // Protect every process in a spared group and any descendants it spawned.
+        let mut spared_pids: HashSet<u32> = table.iter()
+            .filter(|p| spared_groups.contains(&p.group))
+            .map(|p| p.id.pid)
+            .collect();
+        let mut stack: Vec<u32> = spared_pids.iter().copied().collect();
+        while let Some(pid) = stack.pop() {
+            for &kid in kids.get(&pid).into_iter().flatten() {
+                if spared_pids.insert(kid) {
+                    if let Some(p) = by_pid.get(&kid)
+                        && Some(p.group) != root_group
+                        && p.group > 1
+                    {
+                        spared_groups.insert(p.group);
+                    }
+                    stack.push(kid);
+                }
+            }
+        }
+
+        let is_protected = |p: &Proc| -> bool {
+            let pid = p.id.pid;
+            if !p.own || pid <= 1 || pid == me || other_pids.contains(&pid) || spared_pids.contains(&pid) || spared_groups.contains(&p.group) {
+                return true;
+            }
+            if read.args(pid).is_some_and(|args| spared(&args)) {
+                return true;
+            }
+            if !kill_root {
+                if owner_host_pids.contains(&pid) {
+                    return true;
+                }
+                if root_pid.is_some_and(|rp| p.parent == rp) && read.fed(pid) && !read.args(pid).is_some_and(|args| is_shell(&args)) {
+                    return true;
+                }
+            }
+            false
+        };
+
+        let mut candidates: HashMap<u32, Id> = HashMap::new();
+        let mut add_subtree = |start_pid: u32, include_self: bool| {
+            let mut work = Vec::new();
+            if include_self {
+                work.push(start_pid);
+            } else {
+                work.extend(kids.get(&start_pid).into_iter().flatten().copied());
+            }
+            while let Some(pid) = work.pop() {
+                if candidates.contains_key(&pid) { continue; }
+                let Some(p) = by_pid.get(&pid) else { continue };
+                if is_protected(p) { continue; }
+                candidates.insert(pid, p.id);
+                work.extend(kids.get(&pid).into_iter().flatten().copied());
+            }
+        };
+
+        // 1. Live descendants of the session root.
+        if let Some(rp) = root_pid {
+            add_subtree(rp, kill_root);
+        }
+
+        // 2. Members of the session root's own process group (when ending the session process itself).
+        if kill_root
+            && let Some(rg) = root_group.filter(|&g| g > 1 && Some(g) != my_group && !other_groups.contains(&g) && !spared_groups.contains(&g))
+        {
+            for p in table.iter().filter(|p| p.group == rg) {
+                add_subtree(p.id.pid, true);
+            }
+        }
+
+        // 3. Process groups tracked by `shells` for this owner.
+        for (&pgid, group) in &self.groups {
+            if group.owner != owner || spared_groups.contains(&pgid) || other_groups.contains(&pgid) { continue; }
+            if !kill_root && !group.known { continue; }
+            if !table.iter().all(|p| p.id.pid != group.leader.pid || p.id == group.leader) { continue; }
+            for p in table.iter().filter(|p| p.group == pgid && p.id.start >= group.leader.start) {
+                add_subtree(p.id.pid, true);
+            }
+        }
+
+        // 4. Processes carrying this exact launch's `DESK_SESSION_RUN` token (catches ppid 1 orphans and new PGIDs).
+        if let Some(token) = run_token.filter(|t| !t.is_empty()) {
+            for p in table {
+                let pid = p.id.pid;
+                if is_protected(p) { continue; }
+                if !kill_root && p.parent != 1 && !self.groups.get(&p.group).is_some_and(|g| g.owner == owner && g.known) {
+                    continue;
+                }
+                if read.run_mark(pid).as_deref() == Some(token) {
+                    add_subtree(pid, true);
+                }
+            }
+        }
+
+        // Partition candidates into safe whole-group kills vs individual verified `(pid, start)` kills.
+        let mut by_group: BTreeMap<u32, Vec<Id>> = BTreeMap::new();
+        for (&pid, &id) in &candidates {
+            if let Some(p) = by_pid.get(&pid) {
+                by_group.entry(p.group).or_default().push(id);
+            }
+        }
+        let mut plan = CleanupPlan::default();
+        for (pgid, mut ids) in by_group {
+            ids.sort_by_key(|id| id.pid);
+            let group_members: Vec<&Proc> = table.iter().filter(|p| p.group == pgid).collect();
+            let whole_group_safe = pgid > 1
+                && Some(pgid) != my_group
+                && !other_groups.contains(&pgid)
+                && !spared_groups.contains(&pgid)
+                && !group_members.is_empty()
+                && group_members.iter().all(|p| candidates.contains_key(&p.id.pid) && !is_protected(p));
+            if whole_group_safe {
+                plan.groups.push((pgid, ids));
+            } else {
+                plan.each.extend(ids);
+            }
+        }
+        plan.each.sort_by_key(|id| id.pid);
+        plan
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CleanupPlan {
+    groups: Vec<(u32, Vec<Id>)>,
+    each: Vec<Id>,
+}
+
+impl CleanupPlan {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn ids(&self) -> Vec<Id> {
+        let mut out: Vec<Id> = self.groups.iter().flat_map(|(_, ids)| ids.iter().copied()).chain(self.each.iter().copied()).collect();
+        out.sort_by_key(|id| id.pid);
+        out.dedup();
+        out
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn is_empty(&self) -> bool {
+        self.groups.is_empty() && self.each.is_empty()
+    }
 }
 
 fn inside(at: &Path, open: &Path) -> bool {
@@ -502,7 +808,21 @@ fn wait_for(ids: &[Id], longest: Duration) -> Vec<Id> {
     loop {
         let left: Vec<_> = ids.iter().copied().filter(|id| same(*id, None)).collect();
         if left.is_empty() || Instant::now() >= until { return left; }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn send_plan(plan: &CleanupPlan, signal: i32) {
+    for (group, ids) in &plan.groups {
+        if ids.iter().any(|id| same(*id, Some(*group))) {
+            let _ = table::signal(*group, true, signal);
+        }
+    }
+    for id in &plan.each {
+        if same(*id, None) {
+            let _ = table::signal(id.pid, false, signal);
+        }
     }
 }
 
@@ -570,6 +890,106 @@ impl Shells {
     /// A terminal was opened.
     pub fn look_soon(&self) {
         if let Some(births) = self.1.get() { births.ask(); }
+    }
+
+    /// Remembers the `DESK_SESSION_RUN` token of a terminal session so closing or sleeping it can clean up orphans.
+    pub fn session_started(&self, slug: &str, run_token: String) {
+        self.state().session_runs.insert(slug.into(), run_token);
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn session_run(&self, slug: &str) -> Option<String> {
+        self.state().session_runs.get(slug).cloned()
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn take_session_run(&self, slug: &str) -> Option<String> {
+        self.state().session_runs.remove(slug)
+    }
+
+    /// Captures the safe process-tree and orphan cleanup plan before the session root exits.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn prepare_cleanup(
+        &self,
+        owner: &str,
+        root_pid: Option<u32>,
+        run_token: Option<&str>,
+        kill_root: bool,
+        kept_bg: &[String],
+    ) -> CleanupPlan {
+        let processes = table::all();
+        if processes.is_empty() {
+            return CleanupPlan::default();
+        }
+        self.state().cleanup_plan(owner, root_pid, run_token, kill_root, kept_bg, &processes, &System)
+    }
+
+    /// Terminates everything in `plan` (plus any newly orphaned processes of `run_token`), escalating SIGTERM -> SIGKILL
+    /// while re-checking `(pid, start)` identity before every signal.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn finish_cleanup(
+        &self,
+        plan: CleanupPlan,
+        owner: &str,
+        run_token: Option<&str>,
+        kill_root: bool,
+        kept_bg: &[String],
+    ) {
+        let mut all_ids = plan.ids();
+        if !plan.is_empty() {
+            send_plan(&plan, table::TERM);
+        }
+        // Catch anything that forked or became an orphan (ppid 1) while the session root exited.
+        let extra = self.prepare_cleanup(owner, None, run_token, kill_root, kept_bg);
+        if !extra.is_empty() {
+            let extra_ids = extra.ids();
+            let has_new = extra_ids.iter().any(|id| !all_ids.contains(id));
+            if has_new {
+                send_plan(&extra, table::TERM);
+                for id in extra_ids {
+                    if !all_ids.contains(&id) {
+                        all_ids.push(id);
+                    }
+                }
+            }
+        }
+        if all_ids.is_empty() {
+            return;
+        }
+        let left = wait_for(&all_ids, SESSION_POLITE);
+        let survivors = self.prepare_cleanup(owner, None, run_token, kill_root, kept_bg);
+        if left.is_empty() && survivors.is_empty() {
+            return;
+        }
+        if !survivors.is_empty() {
+            send_plan(&survivors, table::KILL);
+        }
+        for id in &left {
+            if same(*id, None) {
+                let _ = table::signal(id.pid, false, table::KILL);
+            }
+        }
+        let mut hard_ids = left;
+        for id in survivors.ids() {
+            if !hard_ids.contains(&id) {
+                hard_ids.push(id);
+            }
+        }
+        let _ = wait_for(&hard_ids, SESSION_HARD);
+    }
+
+    /// Ends all non-backgrounded child processes and orphans of a session that is closing, sleeping, or switching.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn cleanup_session(&self, owner: &str, root_pid: Option<u32>, run_token: Option<&str>, kept_bg: &[String]) {
+        let plan = self.prepare_cleanup(owner, root_pid, run_token, true, kept_bg);
+        self.finish_cleanup(plan, owner, run_token, true, kept_bg);
+    }
+
+    /// Ends non-backgrounded command groups and orphans after a turn was interrupted while the agent stays alive.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub fn cleanup_turn(&self, owner: &str, root_pid: u32, run_token: &str, kept_bg: &[String]) {
+        let plan = self.prepare_cleanup(owner, Some(root_pid), Some(run_token), false, kept_bg);
+        self.finish_cleanup(plan, owner, Some(run_token), false, kept_bg);
     }
 
     /// Looks for as long as Desk runs. `terminals`: the sessions and the first process of each.

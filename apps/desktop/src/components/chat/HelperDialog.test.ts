@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { chatReducer, emptyChat } from "@/lib/chatModel";
-import { helperWork } from "./HelperDialog";
+import { helperWork } from "./helperWork";
 
 it("finds the work of an agent, also of one that another agent started, and after the answer", () => {
   let chat = emptyChat();

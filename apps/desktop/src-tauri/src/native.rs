@@ -145,6 +145,11 @@ impl Native {
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        let run_token = env
+            .iter()
+            .find_map(|(k, v)| (*k == crate::shells::RUN_MARK).then(|| v.clone()))
+            .unwrap_or_else(crate::shells::new_run_token);
+        cmd.env(crate::shells::RUN_MARK, &run_token);
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -252,6 +257,12 @@ impl Native {
                 }
                 session.writer.lock().unwrap().take();
                 session.master.lock().unwrap().take();
+                #[cfg(unix)]
+                if asked.is_some() {
+                    crate::shells::here().cleanup_session(&slug, None, Some(&run_token), &[]);
+                }
+                #[cfg(not(unix))]
+                let _ = &run_token;
                 let replaced = {
                     let mut map = sessions.lock().unwrap();
                     match map.get(&slug) {

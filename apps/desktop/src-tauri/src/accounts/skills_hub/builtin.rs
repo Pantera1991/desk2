@@ -5,10 +5,50 @@ use super::*;
 
 struct Shipped {
     name: &'static str,
-    text: &'static str,
+    /// `SKILL.md` comes first, then what lies beside it.
+    files: &'static [(&'static str, &'static str)],
+    /// One of the design skills, which have a switch of their own in Options.
+    design: bool,
 }
 
-const SHIPPED: &[Shipped] = &[Shipped { name: MOCKUPS, text: include_str!("../../../skills/desk-mockups/SKILL.md") }];
+impl Shipped {
+    fn text(&self) -> &'static str { self.files[0].1 }
+}
+
+/// A skill by Emil Kowalski, with the license and the origin beside it wherever it goes.
+macro_rules! emil {
+    ($name:literal $(, $file:literal)*) => {
+        Shipped {
+            name: $name,
+            files: &[
+                ("SKILL.md", include_str!(concat!("../../../skills/emil/", $name, "/SKILL.md"))),
+                $(($file, include_str!(concat!("../../../skills/emil/", $name, "/", $file))),)*
+                ("LICENSE", include_str!("../../../skills/emil/LICENSE")),
+                ("SOURCE.md", include_str!("../../../skills/emil/SOURCE.md")),
+            ],
+            design: true,
+        }
+    };
+}
+
+const SHIPPED: &[Shipped] = &[
+    Shipped { name: MOCKUPS, files: &[("SKILL.md", include_str!("../../../skills/desk-mockups/SKILL.md"))], design: false },
+    emil!("emil-design-eng", "RECIPES.md", "TECHNIQUES.md"),
+    emil!("improve-animations", "AUDIT.md", "FIND.md", "INTERRUPT.md", "PERFORMANCE.md", "PLAN-TEMPLATE.md", "REMOVE.md", "REVIEW.md", "RULES.md"),
+    emil!("apple-design"),
+    emil!("choreograph", "RECIPES.md"),
+    emil!("gestures"),
+    emil!("animation-vocabulary"),
+    emil!("break-ui", "CATALOG.md"),
+    emil!("fix-layout-shift", "CATALOG.md"),
+    emil!("mobile-native"),
+    emil!("animate-expo", "RECIPES.md"),
+];
+
+/// Where the design skills come from. `skills/emil/SOURCE.md` tells what Desk changed in them.
+const DESIGN_AUTHOR: &str = "Emil Kowalski";
+const DESIGN_SOURCE: &str = "https://github.com/emilkowalski/skills";
+const DESIGN_COMMIT: &str = "3ee2f065beba5b627beba0217d79d17b9c2a8423";
 
 /// Named in the description of `save_artifact`, for agents that have no skills.
 pub(crate) const MOCKUPS: &str = "desk-mockups";
@@ -22,6 +62,12 @@ struct State {
     /// skill -> agents it is turned off for. Kept over updates.
     #[serde(default)]
     off: BTreeMap<String, BTreeSet<String>>,
+    /// Options: the whole set of design skills is turned off.
+    #[serde(default)]
+    design_off: bool,
+    /// Options: design skills turned off one by one, for every agent.
+    #[serde(default)]
+    stopped: BTreeSet<String>,
     /// skills folder -> skill -> what Desk put there.
     #[serde(default)]
     placed: BTreeMap<String, BTreeMap<String, ManagedSkill>>,
@@ -38,8 +84,13 @@ impl State {
         write_atomic(&support.join(STATE), &serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?)
     }
 
+    /// Turned off in Options, whatever the Skills screen says about single agents.
+    fn is_stopped(&self, skill: &str) -> bool {
+        self.stopped.contains(skill) || self.design_off && SHIPPED.iter().any(|s| s.design && s.name == skill)
+    }
+
     fn is_off(&self, skill: &str, agent: &str) -> bool {
-        self.off.get(skill).is_some_and(|agents| agents.contains(agent))
+        self.is_stopped(skill) || self.off.get(skill).is_some_and(|agents| agents.contains(agent))
     }
 
     fn placed(&self, dir: &Path, name: &str) -> Option<&ManagedSkill> {
@@ -93,23 +144,42 @@ fn folders(support: &Path, home: &Path, agent: &str) -> Vec<PathBuf> {
     dirs
 }
 
-/// Give `agent` the skill. Returns whether at least one of its folders has it now.
-fn place(support: &Path, home: &Path, state: &mut State, name: &str, agent: &str) -> Result<bool, String> {
-    let src = source(support, name);
-    let mut has = false;
-    for dir in folders(support, home, agent) {
-        std::fs::create_dir_all(&dir).map_err(|_| "Nie można utworzyć folderu skilli.".to_string())?;
-        let dst = dir.join(name);
-        let previous = ours(&dst, name, state.placed(&dir, name));
-        let key = normalize_key(&dir);
-        if let Some(now) = sync_skill_entry(&src, &dst, previous.as_ref(), cfg!(unix))? {
-            state.placed.entry(key).or_default().insert(name.into(), now);
-            has = true;
-        } else if let Some(skills) = state.placed.get_mut(&key) {
-            skills.remove(name);
-        }
+fn all_folders(support: &Path, home: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
+    AGENTS.into_iter().map(|agent| (agent, folders(support, home, agent))).collect()
+}
+
+/// Folders that `agent` reads besides its own. Next to a skill of the person there,
+/// one of Desk with the same name would double it or take its place.
+fn also_reads(home: &Path, agent: &str) -> Vec<PathBuf> {
+    let (claude, shared) = (home.join(".claude/skills"), home.join(".agents/skills"));
+    match agent {
+        "codex" | "gemini" => vec![shared],
+        "opencode" => vec![claude, shared],
+        "grok" => vec![claude],
+        _ => vec![],
     }
-    Ok(has)
+}
+
+/// Whether the person has something of their own under this name in one of the folders.
+fn taken(state: &State, name: &str, dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| {
+        let dst = dir.join(name);
+        dst.symlink_metadata().is_ok() && ours(&dst, name, state.placed(dir, name)).is_none()
+    })
+}
+
+/// Put the skill in the folder. Returns whether it is there now: what belongs to the person stays.
+fn place(support: &Path, state: &mut State, name: &str, dir: &Path) -> Result<bool, String> {
+    std::fs::create_dir_all(dir).map_err(|_| "Nie można utworzyć folderu skilli.".to_string())?;
+    let dst = dir.join(name);
+    let previous = ours(&dst, name, state.placed(dir, name));
+    let key = normalize_key(dir);
+    if let Some(now) = sync_skill_entry(&source(support, name), &dst, previous.as_ref(), cfg!(unix))? {
+        state.placed.entry(key).or_default().insert(name.into(), now);
+        return Ok(true);
+    }
+    if let Some(skills) = state.placed.get_mut(&key) { skills.remove(name); }
+    Ok(false)
 }
 
 fn take_away(state: &mut State, dir: &Path, name: &str) -> Result<(), String> {
@@ -119,16 +189,37 @@ fn take_away(state: &mut State, dir: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Every folder gets the skills that one of its agents should have, and loses the others.
+/// One folder that cannot be written does not keep the others from theirs.
+fn apply(support: &Path, home: &Path, state: &mut State) -> Vec<String> {
+    // Two agents can share one folder through a link.
+    let mut places: BTreeMap<String, (PathBuf, Vec<&str>)> = BTreeMap::new();
+    for (agent, dirs) in all_folders(support, home) {
+        for dir in dirs { places.entry(normalize_key(&dir)).or_insert_with(|| (dir, vec![])).1.push(agent); }
+    }
+    let mut problems = Vec::new();
+    for (dir, agents) in places.into_values() {
+        for skill in SHIPPED {
+            let wanted = agents.iter().any(|agent| !state.is_off(skill.name, agent) && !taken(state, skill.name, &also_reads(home, agent)));
+            let done = if wanted { place(support, state, skill.name, &dir).map(|_| ()) } else { take_away(state, &dir, skill.name) };
+            problems.extend(done.err());
+        }
+    }
+    problems.dedup();
+    problems
+}
+
 fn write_sources(support: &Path) -> Result<(), String> {
     for skill in SHIPPED {
-        let file = source(support, skill.name).join("SKILL.md");
-        if read_optional_text(&file).ok().as_deref() != Some(skill.text) { write_atomic(&file, skill.text.as_bytes())?; }
+        for (name, text) in skill.files {
+            let file = source(support, skill.name).join(name);
+            if read_optional_text(&file).ok().as_deref() != Some(*text) { write_atomic(&file, text.as_bytes())?; }
+        }
     }
     Ok(())
 }
 
-/// On the start of Desk and after a new account: every agent gets the skills it has not turned off.
-/// One agent whose folder cannot be written does not keep the others from theirs.
+/// On the start of Desk and after a new account: every agent gets the skills that are not turned off.
 pub(crate) fn install(support: &Path, home: &Path) -> Result<(), String> {
     with_store_lock(support, "accounts.json", || {
         write_sources(support)?;
@@ -139,14 +230,79 @@ pub(crate) fn install(support: &Path, home: &Path) -> Result<(), String> {
             .filter(|(_, name)| !SHIPPED.iter().any(|s| s.name == name)).collect();
         let mut problems = Vec::new();
         for (dir, name) in gone { problems.extend(take_away(&mut state, Path::new(&dir), &name).err()); }
-        for skill in SHIPPED {
-            for agent in AGENTS {
-                if !state.is_off(skill.name, agent) { problems.extend(place(support, home, &mut state, skill.name, agent).err()); }
-            }
-        }
+        problems.extend(apply(support, home, &mut state));
         state.write(support)?;
         if problems.is_empty() { Ok(()) } else { Err(problems.join(" ")) }
     })
+}
+
+/// The design skills as Options shows them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignSkills {
+    /// The switch of the whole set. The switches of single skills keep their own state below it.
+    pub enabled: bool,
+    pub author: &'static str,
+    pub source: &'static str,
+    pub commit: &'static str,
+    /// This Desk hands skills out to agents. A development build only remembers the choice.
+    pub active: bool,
+    pub skills: Vec<DesignSkill>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesignSkill {
+    pub name: &'static str,
+    pub enabled: bool,
+    /// Agents that have it from Desk now.
+    pub agents: Vec<&'static str>,
+    /// Agents where the person has a skill of their own under this name.
+    pub taken: Vec<&'static str>,
+}
+
+pub(crate) fn design(support: &Path, home: &Path, active: bool) -> Result<DesignSkills, String> {
+    let state = State::read(support)?;
+    let folders = all_folders(support, home);
+    let skills = SHIPPED.iter().filter(|s| s.design).map(|s| {
+        let mut row = DesignSkill { name: s.name, enabled: !state.stopped.contains(s.name), agents: vec![], taken: vec![] };
+        for (agent, dirs) in &folders {
+            // An agent that is not on this computer has no folder, and so no conflict either.
+            if dirs.is_empty() { continue; }
+            if !state.is_off(s.name, agent) && has(&state, s.name, dirs) { row.agents.push(*agent); }
+            if taken(&state, s.name, dirs) || taken(&state, s.name, &also_reads(home, agent)) { row.taken.push(*agent); }
+        }
+        row
+    }).collect();
+    Ok(DesignSkills { enabled: !state.design_off, author: DESIGN_AUTHOR, source: DESIGN_SOURCE, commit: DESIGN_COMMIT, active, skills })
+}
+
+/// The switches in Options; without a name, the one of the whole set. They write nothing to the settings
+/// of agents, and what the Skills screen keeps for single agents comes back as it was.
+pub(crate) fn set_design(support: &Path, home: &Path, active: bool, name: Option<&str>, enabled: bool) -> Result<DesignSkills, String> {
+    with_store_lock(support, "accounts.json", || {
+        let mut state = State::read(support)?;
+        match name {
+            None => state.design_off = !enabled,
+            Some(name) if !SHIPPED.iter().any(|s| s.design && s.name == name) => return Err("Nie znaleziono skilla. Odśwież listę.".into()),
+            Some(name) if enabled => { state.stopped.remove(name); }
+            Some(name) => { state.stopped.insert(name.into()); }
+        }
+        // The choice first: what cannot be done in a folder now is done on the next start.
+        state.write(support)?;
+        if active {
+            write_sources(support)?;
+            let problems = apply(support, home, &mut state);
+            state.write(support)?;
+            if !problems.is_empty() { return Err(problems.join(" ")); }
+        }
+        design(support, home, active)
+    })
+}
+
+/// Whether one of the folders has the skill from Desk.
+fn has(state: &State, name: &str, dirs: &[PathBuf]) -> bool {
+    dirs.iter().any(|dir| ours(&dir.join(name), name, state.placed(dir, name)).is_some())
 }
 
 /// OpenCode and Grok also read the folder of Claude, so for them a rule in their configuration decides too.
@@ -166,8 +322,9 @@ fn allowed(support: &Path, home: &Path, skill: &DiscoveredSkill, agent: &str) ->
 pub(super) fn rows(support: &Path, home: &Path, found: &mut Vec<DiscoveredSkill>) -> Result<(), String> {
     found.retain(|skill| !is_own(support, &skill.path));
     let state = State::read(support)?;
+    let folders = all_folders(support, home);
     for shipped in SHIPPED {
-        let (_, description) = claude_import::parse_skill_frontmatter(shipped.text);
+        let (_, description) = claude_import::parse_skill_frontmatter(shipped.text());
         let mut row = DiscoveredSkill {
             id: format!("{SOURCE}::{}", shipped.name),
             name: shipped.name.into(),
@@ -178,12 +335,12 @@ pub(super) fn rows(support: &Path, home: &Path, found: &mut Vec<DiscoveredSkill>
             has_scripts: false,
             synced_agents: vec![],
             inject_mode: "auto-inject".into(),
-            content: Some(shipped.text.into()),
+            content: Some(shipped.text().into()),
         };
-        for agent in AGENTS {
-            let has = !state.is_off(shipped.name, agent)
-                && folders(support, home, agent).iter().any(|dir| ours(&dir.join(shipped.name), shipped.name, state.placed(dir, shipped.name)).is_some());
-            if has && allowed(support, home, &row, agent)? { row.synced_agents.push(agent.into()); }
+        for (agent, dirs) in &folders {
+            if !state.is_off(shipped.name, agent) && has(&state, shipped.name, dirs) && allowed(support, home, &row, agent)? {
+                row.synced_agents.push(agent.to_string());
+            }
         }
         found.push(row);
     }
@@ -196,10 +353,16 @@ pub(super) fn set(support: &Path, home: &Path, skill: &DiscoveredSkill, agent: &
     let name = skill.name.as_str();
     let mut state = State::read(support)?;
     if enabled {
+        if state.is_stopped(name) { return Err("Ten skill jest wyłączony w Opcjach → Agenci. Włącz go najpierw tam.".into()); }
         write_sources(support)?;
-        if !place(support, home, &mut state, name, agent)? {
-            let taken = folders(support, home, agent).iter().any(|dir| dir.join(name).symlink_metadata().is_ok());
-            return Err(if taken { "Folder skilla został utworzony poza Desk. Nie zostanie nadpisany ani usunięty." } else { "Tego agenta nie ma jeszcze na tym komputerze." }.into());
+        let dirs = folders(support, home, agent);
+        let elsewhere = taken(&state, name, &also_reads(home, agent));
+        let mut placed = false;
+        if !elsewhere {
+            for dir in &dirs { placed |= place(support, &mut state, name, dir)?; }
+        }
+        if !placed {
+            return Err(if elsewhere || taken(&state, name, &dirs) { "Folder skilla został utworzony poza Desk. Nie zostanie nadpisany ani usunięty." } else { "Tego agenta nie ma jeszcze na tym komputerze." }.into());
         }
         if let Some(agents) = state.off.get_mut(name) { agents.remove(agent); }
     } else {
@@ -251,7 +414,7 @@ mod tests {
 
     fn row(support: &Path, home: &Path) -> DiscoveredSkill {
         let mut all = load(support, home, &[]).unwrap().summary.skills;
-        all.retain(|s| s.source == SOURCE);
+        all.retain(|s| s.id == ID);
         assert_eq!(all.len(), 1);
         all.remove(0)
     }
@@ -263,14 +426,14 @@ mod tests {
         install(&support, &home).unwrap();
         for agent in AGENTS {
             let text = std::fs::read_to_string(at(&home, agent).join("SKILL.md")).unwrap();
-            assert_eq!(text, SHIPPED[0].text, "{agent}");
+            assert_eq!(text, SHIPPED[0].text(), "{agent}");
         }
         assert!(Path::new(&second).join("skills").join(MOCKUPS).join("SKILL.md").is_file());
         let row = row(&support, &home);
         assert_eq!(row.synced_agents, AGENTS);
-        assert_eq!(row.content.as_deref(), Some(SHIPPED[0].text));
+        assert_eq!(row.content.as_deref(), Some(SHIPPED[0].text()));
         // The links in the folders of agents are not listed again as skills of the person.
-        assert_eq!(load(&support, &home, &[]).unwrap().summary.skills.len(), 1);
+        assert_eq!(load(&support, &home, &[]).unwrap().summary.skills.len(), SHIPPED.len());
     }
 
     #[test]
@@ -299,7 +462,7 @@ mod tests {
             assert!(!on.contains(&agent.to_string()) && on.len() == AGENTS.len() - 1, "{agent}: {on:?}");
             toggle(&support, &home, &[], "skill", ID, agent, true).unwrap();
             assert_eq!(row(&support, &home).synced_agents, AGENTS, "{agent}");
-            assert_eq!(std::fs::read_to_string(at(&home, agent).join("SKILL.md")).unwrap(), SHIPPED[0].text);
+            assert_eq!(std::fs::read_to_string(at(&home, agent).join("SKILL.md")).unwrap(), SHIPPED[0].text());
         }
     }
 
@@ -347,6 +510,58 @@ mod tests {
         toggle(&support, &home, &[], "skill", ID, "codex", false).unwrap();
         sync_shared(&support, &home, &[]).unwrap();
         assert!(codex.join("skills").join(MOCKUPS).symlink_metadata().is_err());
+    }
+
+    fn design_row(support: &Path, home: &Path, name: &str) -> DesignSkill {
+        design(support, home, true).unwrap().skills.into_iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn the_switches_in_options_take_the_design_skills_away_and_bring_back_the_choice_for_each_agent() {
+        let (_t, support, home) = fixture();
+        install(&support, &home).unwrap();
+        let skill = |dir: &str, name: &str| home.join(dir).join("skills").join(name).join("SKILL.md").is_file();
+        assert_eq!(design_row(&support, &home, "gestures").agents, AGENTS);
+        toggle(&support, &home, &[], "skill", "desk-builtin::gestures", "codex", false).unwrap();
+
+        set_design(&support, &home, true, Some("break-ui"), false).unwrap();
+        set_design(&support, &home, true, None, false).unwrap();
+        // The next version starts and installs again.
+        install(&support, &home).unwrap();
+        for dir in [".claude", ".codex", ".gemini", ".gemini/config", ".grok", ".config/opencode", ".vibe"] {
+            for shipped in SHIPPED {
+                assert_eq!(skill(dir, shipped.name), !shipped.design, "{dir} {}", shipped.name);
+            }
+        }
+        assert!(toggle(&support, &home, &[], "skill", "desk-builtin::gestures", "claude", true).is_err());
+
+        let back = set_design(&support, &home, true, None, true).unwrap();
+        assert!(back.enabled && back.skills.iter().all(|s| s.enabled == (s.name != "break-ui")));
+        assert!(skill(".claude", "gestures") && !skill(".codex", "gestures") && !skill(".claude", "break-ui"));
+        set_design(&support, &home, true, Some("break-ui"), true).unwrap();
+        assert_eq!(design_row(&support, &home, "break-ui").agents, AGENTS);
+        for settings in [".claude/settings.json", ".codex/config.toml", ".grok/config.toml"] {
+            assert!(!home.join(settings).exists(), "{settings}");
+        }
+    }
+
+    #[test]
+    fn a_design_skill_of_the_person_stays_as_it_is_and_options_say_whose_it_is() {
+        let (_t, support, home) = fixture();
+        let mine = home.join(".claude/skills/apple-design/SKILL.md");
+        let shared = home.join(".agents/skills/gestures/SKILL.md");
+        for file in [&mine, &shared] { write_atomic(file, b"mine").unwrap(); }
+        install(&support, &home).unwrap();
+        for enabled in [false, true] {
+            set_design(&support, &home, true, None, enabled).unwrap();
+            for file in [&mine, &shared] { assert_eq!(std::fs::read_to_string(file).unwrap(), "mine"); }
+        }
+        // OpenCode and Grok read the folder of Claude too, and the shared folder is read by three.
+        let row = design_row(&support, &home, "apple-design");
+        assert_eq!((row.taken, row.agents), (vec!["claude", "grok", "opencode"], vec!["codex", "gemini", "agy", "mistral-vibe"]));
+        let row = design_row(&support, &home, "gestures");
+        assert_eq!((row.taken, row.agents), (vec!["codex", "gemini", "opencode"], vec!["claude", "agy", "grok", "mistral-vibe"]));
+        assert!(toggle(&support, &home, &[], "skill", "desk-builtin::apple-design", "opencode", true).is_err());
     }
 
     #[cfg(unix)]
@@ -397,7 +612,7 @@ mod tests {
 
     #[test]
     fn the_shipped_text_is_short_and_has_what_agents_choose_a_skill_by() {
-        let text = SHIPPED[0].text;
+        let text = SHIPPED[0].text();
         let (name, description) = claude_import::parse_skill_frontmatter(text);
         assert_eq!(name.as_deref(), Some(MOCKUPS));
         let description = description.unwrap();
@@ -413,5 +628,22 @@ mod tests {
         ] {
             assert_eq!(text.lines().filter(|l| l.starts_with("- ") && l.contains(page)).count(), 1, "{page}");
         }
+    }
+
+    #[test]
+    fn a_design_skill_has_its_license_and_every_file_it_sends_the_agent_to() {
+        for skill in SHIPPED.iter().filter(|s| s.design) {
+            let has = |name: &str| skill.files.iter().any(|(file, _)| *file == name);
+            let (name, description) = claude_import::parse_skill_frontmatter(skill.text());
+            assert_eq!(name.as_deref(), Some(skill.name));
+            assert!((1..=1024).contains(&description.unwrap().len()), "{}", skill.name);
+            assert!(has("LICENSE") && has("SOURCE.md"));
+            for (file, text) in skill.files {
+                for link in text.split("](").skip(1).filter_map(|rest| rest.split_once(')')).map(|(link, _)| link).filter(|l| l.ends_with(".md")) {
+                    assert!(has(link), "{}/{file} -> {link}", skill.name);
+                }
+            }
+        }
+        assert!(include_str!("../../../skills/emil/SOURCE.md").contains(DESIGN_COMMIT));
     }
 }

@@ -540,7 +540,7 @@ const subscribeNoop = () => () => {};
 const getEmptyEntry = () => EMPTY_ENTRY;
 const getEmptySummary = () => EMPTY_SUMMARY;
 
-/** Full per-project front store hook (used inside FrontScreensView / ProofCard). */
+/** Full per-project front store hook (used inside FrontScreensView). */
 export function useFrontProject(projectPath: string | null | undefined): FrontProjectEntry {
   const store = projectPath ? getFrontStore(projectPath) : null;
   return useSyncExternalStore(
@@ -567,7 +567,7 @@ export interface OpenFrontRequest {
 
 const OPEN_FRONT_STORAGE_KEY = "desk.openFront";
 
-/** Opens the "Ekrany" tab for a project in Sessions (from ProofCard, Start/Morning, etc.). */
+/** Opens the "Ekrany" tab for a project in Sessions. */
 export function openProjectFront(projectPath: string, problemId?: string | null) {
   const detail: OpenFrontRequest = { projectPath, problemId: problemId ?? null };
   try {

@@ -8,6 +8,7 @@ struct Fake {
     args: HashMap<u32, Vec<String>>,
     fed: HashSet<u32>,
     marks: HashMap<u32, String>,
+    runs: HashMap<u32, String>,
     folders: HashMap<u32, PathBuf>,
     sessions: HashMap<u32, u32>,
 }
@@ -16,6 +17,7 @@ impl Read for Fake {
     fn args(&self, pid: u32) -> Option<Vec<String>> { self.args.get(&pid).cloned() }
     fn fed(&self, pid: u32) -> bool { self.fed.contains(&pid) }
     fn mark(&self, pid: u32) -> Option<String> { self.marks.get(&pid).cloned() }
+    fn run_mark(&self, pid: u32) -> Option<String> { self.runs.get(&pid).cloned() }
     fn folder(&self, pid: u32) -> Option<PathBuf> { self.folders.get(&pid).cloned() }
     fn session(&self, pid: u32) -> Option<u32> { self.sessions.get(&pid).copied() }
 }
@@ -61,6 +63,22 @@ fn a_command_is_told_from_the_helpers_of_an_agent() {
     assert_eq!(name_of("cd /w && cd shop && pnpm   dev"), "pnpm dev");
     assert_eq!([agent(&args(&["/opt/bin/claude"])), agent(&args(&["node", "/lib/bin/codex.js"])), agent(&args(&["node", "server.js"])), agent(&args(&["-zsh"]))], [Some(true), Some(false), None, None]);
     assert!(spared(&args(&["tmux: server"])) && spared(&args(&["/usr/bin/tmux", "new"])) && !spared(&args(&["node", "tmux"])));
+}
+
+#[test]
+fn the_watcher_of_git_and_the_wait_in_the_queue_are_not_work_in_the_background() {
+    let look = |command: &[&str]| {
+        let mut state = State::default();
+        let (read, mut table) = claude();
+        table.truncate(2);
+        table.push(p(300, 110, 300));
+        let read = read.with(300, command);
+        state.look(&[terminal("shop", 100)], &table, NOW, &read);
+        rows(&state).len()
+    };
+    assert_eq!(look(&["sh", "/data/Application Support/desk/desk-queue.sh"]), 0);
+    assert_eq!(look(&["/bin/sh", "-c", "exec 3<&0; \"$@\" & watcher=$!; wait $watcher", "sh", "/usr/bin/git", "-c", "core.fsmonitor=", "fsmonitor--daemon", "run"]), 0);
+    assert_eq!(look(&["sh", "/data/other.sh"]), 1);
 }
 
 #[test]
@@ -347,4 +365,150 @@ fn real_commands_are_found_and_one_stop_ends_only_one() {
     wait("the rest", &|state| rest.iter().all(|key| stage(state, key) == Stage::Owner));
     drop(input);
     let _ = agent.wait();
+}
+
+#[test]
+fn conscious_background_command_distinguishes_detached_from_foreground() {
+    for fg in [
+        "pnpm test",
+        "cd apps/desktop && pnpm exec vitest run",
+        "cargo test 2>&1 | tail -20",
+        "echo 'a & b' && echo \"nohup\"",
+        "pnpm build &> build.log",
+    ] {
+        assert!(!is_conscious_background_command(fg), "should be foreground: {fg}");
+    }
+    for bg in [
+        "pnpm dev &",
+        "nohup node server.js > /tmp/dev.log 2>&1 &",
+        "setsid vite --port 3000",
+        "node server.js & disown",
+        "/usr/bin/nohup python3 -m http.server",
+    ] {
+        assert!(is_conscious_background_command(bg), "should be background: {bg}");
+    }
+}
+
+#[test]
+fn cleanup_plan_kills_descendants_groups_and_orphans_while_sparing_other_sessions_and_visible_background() {
+    // Session A (Codex, owner "seschat:a", pid 110, run "run-a"):
+    //   - 120: MCP server (fed stdin, not a shell)
+    //   - 200 (pgid 200): foreground `pnpm test` shell -> 201 vitest -> 202 worker
+    //   - 205 (ppid 1, pgid 205): orphaned vitest worker carrying `run-a`
+    //   - 210 (pgid 210, shell exited): consciously backgrounded `pnpm dev &` shown in "Co działa w tle" -> 211 node vite
+    // Session B (other session, owner "seschat:b", pid 310, run "run-b"):
+    //   - 320 (ppid 1, pgid 320): orphaned worker with same argv `node (vitest 1)` but `run-b`
+    // Human process (pid 400, pgid 400): `node (vitest 1)` with no Desk token
+    // Foreign user process (pid 401, own: false) & tmux (pid 402)
+    let mut read = Fake::default()
+        .with(110, &["codex", "app-server"])
+        .with(120, &["node", "mcp-server"])
+        .with(200, &["/bin/zsh", "-c", "pnpm test"])
+        .with(201, &["node", "(vitest)"])
+        .with(202, &["node", "(vitest 1)"])
+        .with(205, &["node", "(vitest 2)"])
+        .with(211, &["node", "vite"])
+        .with(310, &["claude"])
+        .with(320, &["node", "(vitest 1)"])
+        .with(400, &["node", "(vitest 1)"])
+        .with(402, &["tmux: server"]);
+    read.fed.insert(120);
+    read.runs.extend([
+        (110, "run-a".into()), (120, "run-a".into()), (200, "run-a".into()),
+        (201, "run-a".into()), (202, "run-a".into()), (205, "run-a".into()),
+        (211, "run-a".into()), (310, "run-b".into()), (320, "run-b".into()),
+    ]);
+    let table = vec![
+        p(110, 1, 110), p(120, 110, 110),
+        p(200, 110, 200), p(201, 200, 200), p(202, 201, 200),
+        p(205, 1, 205),
+        p(211, 1, 210),
+        p(310, 1, 310), p(320, 1, 320),
+        p(400, 1, 400),
+        Proc { own: false, ..p(401, 1, 401) },
+        p(402, 1, 402),
+    ];
+    let mut state = State::default();
+    state.looked = true;
+    state.hosts.insert(110, Host { owner: "seschat:a".into(), group: 110, claude: false, told: false, args: None });
+    state.hosts.insert(310, Host { owner: "seschat:b".into(), group: 310, claude: true, told: true, args: None });
+    state.groups.insert(200, Group { owner: "seschat:a".into(), leader: p(200, 110, 200).id, claude: false, known: true, command: Some("pnpm test".into()), host_args: None });
+    state.groups.insert(210, Group { owner: "seschat:a".into(), leader: p(210, 110, 210).id, claude: false, known: true, command: Some("pnpm dev &".into()), host_args: None });
+
+    // Hard stop / close / sleep / switch (`kill_root = true`): kills agent, MCP, foreground test tree, AND ppid 1 orphan;
+    // spares consciously backgrounded `pnpm dev &` (211), other session (310, 320), human (400), foreign (401), tmux (402).
+    let plan = state.cleanup_plan("seschat:a", Some(110), Some("run-a"), true, &[], &table, &read);
+    let pids: Vec<u32> = plan.ids().into_iter().map(|id| id.pid).collect();
+    assert_eq!(pids, [110, 120, 200, 201, 202, 205]);
+
+    // Soft interrupt (`kill_root = false`): agent (110) and its MCP server (120) stay alive;
+    // foreground test tree (200..202) and ppid 1 orphan (205) are terminated; visible background (211) stays.
+    let soft = state.cleanup_plan("seschat:a", Some(110), Some("run-a"), false, &[], &table, &read);
+    let soft_pids: Vec<u32> = soft.ids().into_iter().map(|id| id.pid).collect();
+    assert_eq!(soft_pids, [200, 201, 202, 205]);
+
+    // When Desk does NOT show live processes in "Co działa w tle" (`looked = false`), nothing is spared invisibly.
+    state.looked = false;
+    let blind = state.cleanup_plan("seschat:a", Some(110), Some("run-a"), true, &[], &table, &read);
+    let blind_pids: Vec<u32> = blind.ids().into_iter().map(|id| id.pid).collect();
+    assert_eq!(blind_pids, [110, 120, 200, 201, 202, 205, 211]);
+
+    // Claude chat: only tasks explicitly reported as backgrounded (`kept_bg`) are spared when `looked = true`.
+    state.looked = true;
+    state.groups.insert(210, Group { owner: "seschat:a".into(), leader: p(210, 110, 210).id, claude: true, known: true, command: Some("pnpm dev".into()), host_args: None });
+    let with_bg = state.cleanup_plan("seschat:a", Some(110), Some("run-a"), true, &["pnpm dev".into()], &table, &read);
+    assert!(!with_bg.ids().iter().any(|id| id.pid == 211));
+    let without_bg = state.cleanup_plan("seschat:a", Some(110), Some("run-a"), true, &[], &table, &read);
+    assert!(without_bg.ids().iter().any(|id| id.pid == 211));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn real_session_cleanup_terminates_orphans_without_touching_identically_named_other_session() {
+    use std::process::Stdio;
+    let dir = tempfile::tempdir().unwrap();
+    let orphan_file = dir.path().join("orphan.pid");
+    let token_a = new_run_token();
+    let token_b = new_run_token();
+
+    // Session A spawns a detached grandchild (in its own process group) and immediately exits, leaving it orphaned (ppid 1).
+    // Not `/bin/sleep`: macOS shows nobody the environment of its own programs, so their mark cannot be read.
+    let spawn_orphan = format!(
+        "python3 -c 'import subprocess, sys; p = subprocess.Popen([sys.executable, \"-c\", \"import time; time.sleep(60)\"], start_new_session=True); open(sys.argv[1], \"w\").write(str(p.pid))' {}",
+        crate::tmux::shell_quote(&orphan_file.display().to_string())
+    );
+    let mut session_a = crate::background::command("/bin/sh")
+        .args(["-c", &spawn_orphan])
+        .env(RUN_MARK, &token_a)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().unwrap();
+    assert!(session_a.wait().unwrap().success());
+    let orphan_pid: u32 = std::fs::read_to_string(&orphan_file).unwrap().trim().parse().unwrap();
+
+    // Session B runs the same program under a different run token.
+    let other_session = crate::background::command("python3")
+        .args(["-c", "import time; time.sleep(60)"])
+        .env(RUN_MARK, &token_b)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().unwrap();
+    let other_pid = other_session.id();
+    struct Tidy(u32, std::process::Child);
+    impl Drop for Tidy {
+        fn drop(&mut self) {
+            let _ = table::signal(self.0, false, table::KILL);
+            let _ = self.1.kill();
+            let _ = self.1.wait();
+        }
+    }
+    let _tidy = Tidy(orphan_pid, other_session);
+
+    let alive = |pid: u32| table::one(pid).is_some();
+    assert!(alive(orphan_pid), "orphan should be running before cleanup");
+    assert!(alive(other_pid), "other session should be running");
+
+    let shells = Shells::default();
+    shells.cleanup_session("seschat:a", None, Some(&token_a), &[]);
+
+    assert!(!alive(orphan_pid), "orphaned child of session A must be terminated");
+    assert!(alive(other_pid), "identically named process of session B must never be touched");
 }

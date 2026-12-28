@@ -21,6 +21,7 @@ pub struct Caller {
     pub name: String,
     pub agent: String,
     pub project: String,
+    pub run_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -50,8 +51,112 @@ fn line() -> MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn uses_codex(id: &str) -> bool {
-    line().active.get(id).is_some_and(|a| a.caller.agent == "codex")
+/// Only positively identified non-OpenAI destinations can receive call words without consent.
+pub(crate) fn sends_to_openai(agent: &str, model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    // "opus", "claude-opus-5-6[1m]", "claude-sonnet-4-5@20250929".
+    let of = |model: &str, families: &[&str]| families.iter()
+        .any(|family| model.strip_prefix(family).is_some_and(|tail| tail.is_empty() || tail.starts_with(['-', '@', '['])));
+    let claude = |model: &str| of(model, &["claude", "sonnet", "opus", "haiku", "fable", "opusplan"]);
+    let gemini = |model: &str| of(model, &["gemini"]);
+    // Without a name the program takes its own default, which is a model of its own company.
+    let default = model.is_empty() || model == "default";
+    match agent {
+        "claude" => !default && !claude(&model),
+        "gemini" => !default && !gemini(&model),
+        "agy" => !default && !claude(&model) && !gemini(&model),
+        "mistral-vibe" => !default && !of(&model, &["mistral", "devstral", "codestral", "magistral", "ministral"]),
+        "opencode" => !model.split_once('/').is_some_and(|(provider, model)| match provider {
+            "anthropic" => claude(model),
+            "google" => gemini(model),
+            _ => false,
+        }),
+        _ => true,
+    }
+}
+
+fn bot_has_consent<R: Runtime>(app: &AppHandle<R>, bot: &str) -> bool {
+    let desk = app.state::<crate::App>();
+    crate::layout::load(&desk.layout_path).bot_call_openai.iter().any(|id| id == bot)
+}
+
+pub(crate) fn chat_has_consent<R: Runtime>(app: &AppHandle<R>, chat: &str) -> bool {
+    chat.strip_prefix("bot:").is_some_and(|bot| bot_has_consent(app, bot))
+}
+
+fn configured_recipient<R: Runtime>(app: &AppHandle<R>, bot: &str) -> Option<bool> {
+    let store = app.try_state::<crate::automations::AppAutomations>()?;
+    let bot = store.0.list().into_iter().find(|entry| entry.id == bot)?;
+    Some(sends_to_openai(&bot.spec.agent, &bot.spec.model))
+}
+
+fn check_configured_bot<R: Runtime>(app: &AppHandle<R>, bot: &str) -> Result<(), String> {
+    may_say(configured_recipient(app, bot), || bot_has_consent(app, bot))
+}
+
+/// Audio processing is independent of the model that receives the transcription.
+pub(crate) fn allows_openai(app: &AppHandle, call: &str) -> bool {
+    let bot = line().active.get(call).map(|a| a.caller.id.clone());
+    bot.is_some_and(|bot| bot_has_consent(app, &bot))
+}
+
+/// Agent and model metadata for an active bot call (for latency telemetry only).
+pub(crate) fn meta(app: &AppHandle, call: &str) -> Option<(String, String)> {
+    let caller = line().active.get(call).map(|a| a.caller.clone())?;
+    let model = app
+        .try_state::<crate::automations::AppAutomations>()
+        .and_then(|store| store.0.list().into_iter().find(|entry| entry.id == caller.id))
+        .map(|entry| entry.spec.model)
+        .unwrap_or_default();
+    Some((caller.agent, model))
+}
+
+/// Annotates a pending bot ring with whether per-bot OpenAI consent is still missing
+/// (either because the bot's own model may send words to OpenAI, or because the owner's
+/// call voice uses OpenAI/Codex) so the phone can embed "Answer & allow" on the same screen.
+pub(crate) fn enrich_pending_call<R: Runtime>(app: &AppHandle<R>, call: &mut PendingCall, voice_allows_openai: bool) {
+    let Some(caller) = line().ringing.get(&call.id).map(|ring| ring.caller.clone()) else { return };
+    let words_need = configured_recipient(app, &caller.id) != Some(false);
+    let has_consent = bot_has_consent(app, &caller.id);
+    if !has_consent && (words_need || voice_allows_openai) {
+        call.bot_openai_consent_needed = Some(true);
+        call.bot_words_need_openai = Some(words_need);
+    }
+}
+
+/// Records remembered per-bot OpenAI consent (`botCallOpenai`) for a currently ringing bot call.
+pub(crate) fn allow_ring_openai(app: &AppHandle, id: &str) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let caller = line().ringing.get(id).map(|ring| ring.caller.clone())
+        .ok_or_else(|| tr!("To połączenie już nie dzwoni.", "This call is no longer ringing.").to_string())?;
+    let desk = app.state::<crate::App>();
+    let mut layout = crate::layout::load(&desk.layout_path);
+    if !layout.bot_call_openai.iter().any(|existing| existing == &caller.id) {
+        layout.bot_call_openai.push(caller.id);
+        let normalized = layout.normalized();
+        crate::layout::save(&desk.layout_path, &normalized).map_err(|e| e.to_string())?;
+        crate::remote_audio_codex::notify_call_voice_policy_changed();
+    }
+    Ok(())
+}
+
+fn check_ring(app: &AppHandle, id: &str) -> Result<(), String> {
+    let caller = line().ringing.get(id).map(|ring| ring.caller.clone())
+        .ok_or_else(|| tr!("To połączenie już nie dzwoni.", "This call is no longer ringing.").to_string())?;
+    check_configured_bot(app, &caller.id).inspect_err(|_| {
+        let _ = app.emit_to("main", "bot-call://consent-needed", serde_json::json!({
+            "id": caller.id, "name": caller.name,
+        }));
+        if let Some(window) = crate::main_window(app) {
+            let _ = window.show();
+        }
+    })
+}
+
+#[tauri::command]
+pub fn bot_call_check_ring(app: AppHandle, id: String) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    check_ring(&app, &id)
 }
 
 pub fn is_call(id: &str) -> bool {
@@ -191,17 +296,24 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
                 project: project.clone(),
                 initial_prompt: None,
                 ts: remote::now(),
+                bot_openai_consent_needed: None,
+                bot_words_need_openai: None,
             });
         }
         if let Some(remote) = app.try_state::<remote::RemoteState>() {
             let _ = remote.push().enable_calls();
             let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
         }
+        #[cfg(feature = "voice")]
+        if let Some(tts) = app.try_state::<crate::voice::tts::Tts>() {
+            tts.warm_remote_reverb();
+        }
     }
     if matches!(destination, Destination::Mac | Destination::Both) {
         let _ = app.emit_to("main", "call://incoming", serde_json::json!({
             "id": id, "agent": caller.agent, "title": title, "subtitle": "Bot", "reason": reason,
-            "greeting": greeting, "botId": caller.id, "cwd": project,
+            "greeting": greeting, "botId": caller.id, "botRunId": caller.run_id, "cwd": project,
+            "botWordsNeedOpenai": configured_recipient(app, &caller.id) != Some(false),
         }));
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.show();
@@ -247,6 +359,7 @@ pub fn claim<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
 /// Answered on the phone.
 pub fn answer(app: &AppHandle, id: &str) -> Result<StartedCall, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    check_ring(app, id)?;
     let ring = take(app, id).ok_or("To połączenie już nie dzwoni.")?;
     let greeting = Some(ring.greeting.clone());
     line().active.insert(id.into(), Active { caller: ring.caller, greeting: greeting.clone(), waiter: Arc::default() });
@@ -264,6 +377,7 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
             let turn = waiter.running_turn().ok_or("Brak trwającej odpowiedzi.")?;
             (waiter, turn)
         } else {
+            check_configured_bot(app, &active.caller.id)?;
             let turn = waiter.begin()?;
             let ask = ask_to_say(id, &active.caller.id, text, active.greeting.take());
             let (app, id, active) = (app.clone(), id.to_string(), active.clone());
@@ -330,7 +444,7 @@ pub fn bot_call_live(app: AppHandle, id: String, openai: Option<bool>) -> Result
         return Ok(false);
     }
     if is_call(&id) {
-        return Ok(is_live(&id) && (!uses_codex(&id) || crate::call_allows_openai(&app)));
+        return Ok(is_live(&id));
     }
     if !crate::agent_calls::is_live(&app, &id) {
         return Ok(false);
@@ -338,11 +452,11 @@ pub fn bot_call_live(app: AppHandle, id: String, openai: Option<bool>) -> Result
     may_say(openai, || crate::call_allows_openai(&app)).map(|_| true)
 }
 
-fn may_say(openai: Option<bool>, consent: impl FnOnce() -> bool) -> Result<(), String> {
+pub(crate) fn may_say(openai: Option<bool>, consent: impl FnOnce() -> bool) -> Result<(), String> {
     if openai == Some(false) || consent() {
         return Ok(());
     }
-    Err(tr!("Przekazanie słów rozmowy do Codexa wymaga zgody na OpenAI.", "Sending call words to Codex requires consent for OpenAI.").into())
+    Err(tr!("Ten model może wysłać słowa rozmowy do OpenAI i wymaga Twojej zgody.", "This model may send call words to OpenAI and requires your consent.").into())
 }
 
 /// The window reports what the bot is doing and what it has written so far during the active turn.
@@ -434,7 +548,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(PendingCalls::default());
         let ring = || Ring {
-            caller: Caller { id: "b1".into(), name: "Naprawy".into(), agent: "claude".into(), project: String::new() },
+            caller: Caller { id: "b1".into(), name: "Naprawy".into(), agent: "claude".into(), project: String::new(), run_id: None },
             greeting: "Siema, tu Naprawy.".into(),
         };
         let id = take_line(ring()).unwrap();
@@ -466,7 +580,7 @@ mod tests {
         let lock = crate::lock::Lock::default();
         lock.set_locked_for_test(true);
         app.manage(lock);
-        let caller = Caller { id: "b2".into(), name: "Test".into(), agent: "claude".into(), project: String::new() };
+        let caller = Caller { id: "b2".into(), name: "Test".into(), agent: "claude".into(), project: String::new(), run_id: None };
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).is_err());
         app.state::<crate::lock::Lock>().set_locked_for_test(false);
         assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Phone)).is_err(), "unpaired phone refused");
@@ -480,6 +594,28 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn checks_the_bot_call_destination_including_a_model_switch() {
+        let may_send = |agent, model| may_say(Some(sends_to_openai(agent, model)), || false);
+        for model in ["", "default", "sonnet", "opus[1m]", "fable", "claude-opus-5-6[1m]"] {
+            assert!(may_send("claude", model).is_ok(), "claude {model}");
+        }
+        for (agent, model) in [("gemini", ""), ("gemini", "gemini-3-pro"), ("agy", ""), ("agy", "gemini-4-neon"),
+            ("agy", "claude-opus-5-5-high"), ("mistral-vibe", ""), ("mistral-vibe", "devstral-small")] {
+            assert!(may_send(agent, model).is_ok(), "{agent} {model}");
+        }
+        for (agent, model) in [("claude", "gpt-5.4"), ("agy", "gpt-oss-120b"), ("mistral-vibe", "gpt-5.4"), ("codex", ""), ("auto", "")] {
+            assert!(may_send(agent, model).is_err(), "{agent} {model}");
+        }
+        assert!(may_send("opencode", "anthropic/claude-sonnet-4-6").is_ok());
+        assert!(may_send("codex", "gpt-5.4").is_err());
+        assert!(may_send("opencode", "openai/gpt-5.4").is_err());
+        assert!(may_send("opencode", "").is_err());
+        assert!(may_send("unknown", "sonnet").is_err());
+        assert!(may_say(None, || false).is_err());
+        assert!(may_say(Some(sends_to_openai("codex", "gpt-5.4")), || true).is_ok());
     }
 
     #[test]
@@ -516,7 +652,7 @@ mod tests {
         line().active.insert(
             id.into(),
             Active {
-                caller: Caller { id: "b3".into(), name: "Bot".into(), agent: "claude".into(), project: String::new() },
+                caller: Caller { id: "b3".into(), name: "Bot".into(), agent: "claude".into(), project: String::new(), run_id: None },
                 greeting: None,
                 waiter: waiter.clone(),
             },

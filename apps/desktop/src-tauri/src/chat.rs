@@ -6,6 +6,8 @@ pub mod background;
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
+pub(crate) mod mcp_control;
+pub(crate) mod owner_shell;
 pub mod title;
 mod ask;
 mod generic;
@@ -210,6 +212,28 @@ pub enum ChatEvent {
     Error {
         message: String,
     },
+    /// Owner-triggered shell command typed with `!` in the desktop chat composer.
+    ShellStart {
+        id: String,
+        command: String,
+        cwd: String,
+    },
+    ShellOutput {
+        id: String,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+    },
+    ShellEnd {
+        id: String,
+        ok: bool,
+        exit_code: Option<i32>,
+        stopped: bool,
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        truncated_chars: Option<usize>,
+        ms: u64,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -387,6 +411,20 @@ pub(crate) fn valid_session(id: &str) -> bool {
 }
 
 impl Config {
+    fn check_call_recipient(&self, consent: Option<bool>) -> Result<(), String> {
+        let Some(consent) = consent else { return Ok(()) };
+        let agent = match self.agent {
+            Agent::Claude => "claude",
+            Agent::Gemini if is_agy(&self.program) => "agy",
+            Agent::Gemini => "gemini",
+            Agent::Codex => "codex",
+            Agent::Opencode => "opencode",
+            Agent::Acp => self.acp.as_ref().map_or("unknown", |acp| acp.id.as_str()),
+        };
+        let recipient = crate::bot_calls::sends_to_openai(agent, self.model.as_deref().unwrap_or_default());
+        crate::bot_calls::may_say(Some(recipient), || consent)
+    }
+
     /// Reject option-like model/effort values before anything is spawned.
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.disabled_mcp.len()>100 || self.disabled_mcp.iter().any(|name| !connectors::valid_name(name)){
@@ -1034,6 +1072,12 @@ struct Process {
     /// It started while Desk's tool server was off.
     without_desk: bool,
     _background: Option<background::Run>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    owner: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    run_token: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    background: background::Background,
     child: Child,
     input: Option<Writer>,
     images: Vec<tempfile::NamedTempFile>,
@@ -1046,22 +1090,35 @@ impl Drop for Process {
         if let Some(input) = self.input.take() {
             input.close("write chat: closed");
         }
-        if let Ok(Some(_)) = self.child.try_wait() {
-            return;
+        #[cfg(unix)]
+        let kept = self.background.kept_commands(&self.owner);
+        let root_pid = self.child.id();
+        let alive = matches!(self.child.try_wait(), Ok(None));
+        #[cfg(unix)]
+        let plan = crate::shells::here().prepare_cleanup(
+            &self.owner,
+            alive.then_some(root_pid),
+            Some(&self.run_token),
+            true,
+            &kept,
+        );
+        if alive {
+            #[cfg(unix)]
+            {
+                // SAFETY: process_group(0) made this unreaped child its group leader.
+                unsafe { libc::killpg(root_pid as i32, libc::SIGKILL) };
+            }
+            #[cfg(windows)]
+            {
+                let _ = crate::background::command("taskkill.exe")
+                    .args(["/T", "/F", "/PID", &root_pid.to_string()])
+                    .output();
+            }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
         #[cfg(unix)]
-        {
-            // SAFETY: process_group(0) made this unreaped child its group leader.
-            unsafe { libc::killpg(self.child.id() as i32, libc::SIGKILL) };
-        }
-        #[cfg(windows)]
-        {
-            let _ = crate::background::command("taskkill.exe")
-                .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                .output();
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        crate::shells::here().finish_cleanup(plan, &self.owner, Some(&self.run_token), true, &kept);
     }
 }
 
@@ -1111,8 +1168,9 @@ struct Chat {
     closed: bool,
     /// Questions to the CLI that wait for an answer (control.rs).
     asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
-    /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
-    given: HashMap<String, (String, Vec<PathBuf>)>,
+    /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one. The
+    /// last field: the owner wrote it.
+    given: HashMap<String, (String, Vec<PathBuf>, bool)>,
     background: background::Own,
     /// What the person has already allowed; gone with the process of the agent.
     consents: Consents,
@@ -1297,7 +1355,27 @@ impl Chat {
     }
 
     fn launch(&mut self, shared: &Shared, mut cmd: Command) -> std::io::Result<()> {
+        let run_token = crate::shells::new_run_token();
         cmd.env(crate::shells::CHAT_MARK, self.background.id());
+        cmd.env(crate::shells::RUN_MARK, &run_token);
+        let support = crate::env::support_dir();
+        let smooth = crate::layout::load(&crate::layout::desk2_path(&support)).smooth;
+        let existing: Vec<(&str, &str)> = self
+            .config
+            .env
+            .iter()
+            .chain(&self.config.mcp.env)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        crate::heavy::apply_vitest_env(&mut cmd, &smooth, &existing);
+        let shim_agent = match self.config.agent {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+            Agent::Gemini => "gemini",
+            Agent::Opencode => "opencode",
+            Agent::Acp => "acp",
+        };
+        crate::heavy::shims::apply_env(&mut cmd, &support, &smooth, shim_agent, false, &existing);
         // CLI launchers (including npm shims) can have a child of their own.
         #[cfg(unix)]
         {
@@ -1319,6 +1397,9 @@ impl Chat {
             desk_mcp: None,
             without_desk: false,
             _background: tells.then(|| self.background.run()),
+            owner: self.background.id().to_string(),
+            run_token,
+            background: self.background.background(),
             child,
             input: None,
             images: vec![],
@@ -1369,6 +1450,10 @@ impl Chat {
             self.turn = Some(turn);
         }
         let turn = self.turn.as_mut().unwrap();
+        let taken = taken.map(|(event, owner)| {
+            turn.owner = owner;
+            event
+        });
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let nobody = if self.headless { Some(Mode::Alone) } else { crate::brake::desk::is_quiet().then_some(Mode::Chat) };
@@ -1389,7 +1474,11 @@ impl Chat {
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
-                turn.allow_looking(&mut events)
+                turn.allow_looking(&mut events).or_else(|| {
+                    (self.config.permission != Permission::Read && process.desk_mcp.is_some())
+                        .then(|| turn.allow_desk_gated(&mut events))
+                        .flatten()
+                })
             }
         };
         events.splice(0..0, taken);
@@ -1437,6 +1526,16 @@ impl Chat {
             process.images.clear();
             if self.interrupting {
                 self.given.clear(); // withdrawn by `interrupt`
+                #[cfg(unix)]
+                {
+                    let owner = process.owner.clone();
+                    let root_pid = process.child.id();
+                    let run_token = process.run_token.clone();
+                    let kept = process.background.kept_commands(&owner);
+                    let _ = std::thread::Builder::new()
+                        .name("chat-interrupt-clean".into())
+                        .spawn(move || crate::shells::here().cleanup_turn(&owner, root_pid, &run_token, &kept));
+                }
             }
         }
         for event in events {
@@ -1445,8 +1544,8 @@ impl Chat {
         Ok(response)
     }
 
-    /// Claude repeats a message when it reads it, with the id the message was given.
-    fn taken(&mut self, line: &str) -> Option<ChatEvent> {
+    /// Claude repeats a message when it reads it, with the id the message was given. True: the owner wrote it.
+    fn taken(&mut self, line: &str) -> Option<(ChatEvent, bool)> {
         if self.given.is_empty() || !line.contains("isReplay") {
             return None;
         }
@@ -1454,9 +1553,9 @@ impl Chat {
         if v["type"] != "user" || v["isReplay"] != true {
             return None;
         }
-        let (id, (text, attachments)) = self.given.remove_entry(v["uuid"].as_str()?)?;
+        let (id, (text, attachments, owner)) = self.given.remove_entry(v["uuid"].as_str()?)?;
         self.background.read(&id);
-        Some(ChatEvent::MessageTaken { id, text, attachments })
+        Some((ChatEvent::MessageTaken { id, text, attachments }, owner))
     }
 
     #[must_use]
@@ -1517,14 +1616,17 @@ impl Chat {
     }
 
     fn send(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::send_for_turn(shared, text, attachments, None)
+        Self::send_for_turn(shared, text, attachments, None, None, false)
     }
 
+    /// `owner`: the owner wrote this message (`Turn::owner`).
     fn send_for_turn(
         shared: &Shared,
         text: String,
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
+        call_consent: Option<bool>,
+        owner: bool,
     ) -> Result<(), String> {
         #[cfg(test)]
         let register_hook;
@@ -1542,6 +1644,7 @@ impl Chat {
             {
                 return Err("Turn expired before sending".into());
             }
+            chat.config.check_call_recipient(call_consent)?;
             let (text, stopped) = chat.background.note(text);
             let (prompt, images) = chat.config.prompt(text, attachments)?;
             chat.turn_serial += 1;
@@ -1559,6 +1662,7 @@ impl Chat {
             chat.push_event(ChatEvent::TurnStart);
             let mut turn = if chat.config.agent == Agent::Claude { std::mem::take(&mut chat.rest).rest() } else { Turn::default() };
             turn.session_id = chat.session_id.clone();
+            turn.owner = owner;
             chat.turn = Some(turn);
             chat.turn_id = turn_id;
             if let Some(id) = turn_id {
@@ -1698,12 +1802,14 @@ impl Chat {
     /// A message for the turn that runs now. Claude reads its input while it works and takes the
     /// message in at its next step (`MessageTaken`); other agents only read a message when a turn starts.
     /// `id`: a new UUID.
+    #[cfg(test)]
     fn steer(shared: &Shared, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
-        Self::steer_turn(shared, None, id, text, attachments)
+        Self::steer_turn(shared, None, id, text, attachments, None, false)
     }
 
-    /// `turn_id`: only for this turn, which a chat of another module must name.
-    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
+    /// `turn_id`: only for this turn, which a chat of another module must name. `owner`: the owner wrote this message;
+    /// it counts once the agent has read it, and a message of anybody else ends what the owner's word was good for at once.
+    fn steer_turn(shared: &Shared, turn_id: Option<u64>, id: String, text: String, attachments: Vec<Attachment>, call_consent: Option<bool>, owner: bool) -> Result<(), String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1721,6 +1827,7 @@ impl Chat {
             if !crate::conversations::is_session_id(&id) {
                 return Err("Invalid message id".into());
             }
+            chat.config.check_call_recipient(call_consent)?;
             let paths = attachments.iter().map(|a| match a {
                 Attachment::Path(path) | Attachment::Picked { path, .. } => path.clone(),
             }).collect();
@@ -1738,7 +1845,10 @@ impl Chat {
             chat.background.carry(&id, stopped);
             // The conversation shows the words of the person, not what Desk added to them.
             let own = if text.starts_with(crate::conversations::NOTE_START) { crate::conversations::without_note(&text).to_string() } else { text };
-            chat.given.insert(id, (own, paths));
+            chat.given.insert(id, (own, paths, owner));
+            if !owner && let Some(turn) = &mut chat.turn {
+                turn.owner = false;
+            }
             (input, chat.generation, line.to_string())
         };
         write_line(shared, input, generation, line, false)
@@ -2032,7 +2142,7 @@ fn drain_stderr(mut stderr: impl Read, tail: &Mutex<String>) {
 pub(crate) const TILE_CHAT: &str = "seschat:";
 
 #[derive(Default)]
-pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background);
+pub struct Chats(Mutex<HashMap<String, Shared>>, background::Background, owner_shell::OwnerShells);
 
 impl Chats {
     fn start(
@@ -2193,7 +2303,12 @@ impl Chats {
         turn_id: u64,
         text: String,
     ) -> Result<(), String> {
-        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id))
+        Chat::send_for_turn(&self.get(id)?, text, vec![], Some(turn_id), None, false)
+    }
+
+    /// Whether the agent works now on a message that the owner wrote.
+    pub(crate) fn owner_spoke(&self, id: &str) -> bool {
+        self.get(id).is_ok_and(|chat| chat.lock().unwrap().turn.as_ref().is_some_and(|turn| turn.owner))
     }
 
     pub(crate) fn answer(&self, id: &str, request: &str, allow: bool) -> Result<(), String> {
@@ -2233,7 +2348,7 @@ impl Chats {
     pub(crate) fn steer_text_for_turn(&self, id: &str, turn_id: u64, text: String) -> Result<(), String> {
         let random = format!("{:032x}", rand::random::<u128>());
         let message = format!("{}-{}-4{}-8{}-{}", &random[..8], &random[8..12], &random[13..16], &random[17..20], &random[20..]);
-        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![])
+        Chat::steer_turn(&self.get(id)?, Some(turn_id), message, text, vec![], None, false)
     }
 
     /// Asks the agent to end the turn `turn_id`, if `safe` still holds. The process and the conversation stay. The events
@@ -2294,9 +2409,25 @@ impl Chats {
     }
 
     pub(crate) fn has_running_turn(&self, id: &str) -> bool {
-        self.get(id)
-            .ok()
-            .is_some_and(|s| s.lock().unwrap().turn.is_some())
+        self.2.has_running(id)
+            || self
+                .get(id)
+                .ok()
+                .is_some_and(|s| s.lock().unwrap().turn.is_some())
+    }
+
+    pub(crate) fn run_shell(
+        &self,
+        chat_id: String,
+        cwd: PathBuf,
+        command: String,
+        emit: impl Fn(ChatEvent) + Send + 'static,
+    ) -> Result<String, String> {
+        self.2.run(chat_id, cwd, command, emit)
+    }
+
+    pub(crate) fn stop_shell(&self, run_id: &str) -> bool {
+        self.2.stop(run_id)
     }
 
     /// Agent and folder of an open chat.
@@ -2304,6 +2435,27 @@ impl Chats {
         let chat = self.get(id).ok()?;
         let chat = chat.lock().unwrap();
         Some((chat.config.agent, chat.config.cwd.clone(), chat.config.permission))
+    }
+
+    /// Agent and optional model name of an open chat (for latency metadata).
+    pub(crate) fn agent_and_model(&self, id: &str) -> Option<(String, String)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        let agent = match chat.config.agent {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+            Agent::Gemini => "gemini",
+            Agent::Opencode => "opencode",
+            Agent::Acp => "acp",
+        };
+        Some((agent.into(), chat.config.model.clone().unwrap_or_default()))
+    }
+
+    /// Agent, model and effort of an open chat.
+    pub(crate) fn model_selection(&self, id: &str) -> Option<(Agent, Option<String>, Option<String>)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        Some((chat.config.agent, chat.config.model.clone(), chat.config.effort.clone()))
     }
 
     fn get(&self, id: &str) -> Result<Shared, String> {
@@ -2369,6 +2521,7 @@ impl Chats {
         let id = format!("{TILE_CHAT}{slug}");
         let open = self.0.lock().unwrap().contains_key(&id);
         self.close(&id);
+        self.2.stop_chat(&format!("tile:{slug}"));
         self.background_closed(&id);
         open
     }
@@ -2387,6 +2540,7 @@ impl Chats {
     }
 
     pub(crate) fn close_and_resume(&self, id: &str) -> Option<String> {
+        self.2.stop_chat(id);
         // Take the chat out of the map first: a reader thread holding the chat's
         // lock may be waiting for the map (opening another chat), so the map's
         // lock must never be held while waiting for a chat's.
@@ -2407,6 +2561,7 @@ impl Chats {
     }
 
     pub fn shutdown(&self) {
+        self.2.shutdown();
         let all: Vec<Shared> = self.0.lock().unwrap().drain().map(|(_, c)| c).collect();
         for shared in all {
             let dead = {
@@ -2453,9 +2608,6 @@ fn open_chat<R: tauri::Runtime>(
     };
     let chats = handle.state::<Chats>();
     let key = chat_id.clone();
-    let proof_cwd = (!config.cwd.as_os_str().is_empty()
-        && !support.as_ref().is_some_and(|s| crate::temp_chat::is_temp(s, &chat_id)))
-    .then(|| config.cwd.clone());
     chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if let Some(limits) = &limits {
@@ -2467,12 +2619,6 @@ fn open_chat<R: tauri::Runtime>(
                 let _ = crate::conversations::history::remember(support, id, &chat_id);
             }
             crate::agent_calls::chat_event(&app, &chat_id, &event);
-            if matches!(event, ChatEvent::TurnStart) {
-                crate::front::on_chat_turn_start(&app, &chat_id);
-                crate::proof::on_chat_turn_start(&app, &chat_id, proof_cwd.as_deref());
-            } else if matches!(event, ChatEvent::ToolCall { .. } | ChatEvent::ToolResult { .. }) {
-                crate::proof::on_chat_tool_event(&app, &chat_id, proof_cwd.as_deref(), &event);
-            }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2485,8 +2631,6 @@ fn open_chat<R: tauri::Runtime>(
             if let Some(interrupted) = ended {
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
-                crate::front::on_chat_turn_end(&app, &chat_id, interrupted, errored);
-                crate::proof::on_chat_turn_end(&app, &chat_id, proof_cwd.as_deref(), interrupted, errored);
             }
         })?;
     chats.on_session(&key, named)
@@ -2504,6 +2648,10 @@ pub fn chat_known_session(lock: State<crate::lock::Lock>, chat_id: String, agent
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
     let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
+}
+
+pub(crate) fn emit_event_to<R: tauri::Runtime>(app: &AppHandle<R>, target: &str, chat_id: &str, event: ChatEvent) {
+    let _ = app.emit_to(target, "chat://event", Payload { chat_id, event });
 }
 
 /// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.
@@ -2660,18 +2808,29 @@ pub fn chat_warm(chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: S
     chats.warm(&chat_id)
 }
 
+/// Only the main window can say that the owner wrote a message, as with `manager_chats`.
+fn owners(window: &tauri::Window, owner: Option<bool>) -> bool {
+    owner == Some(true) && window.label() == "main"
+}
+
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn chat_send(
     handle: AppHandle,
+    window: tauri::Window,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
+    owner: Option<bool>,
 ) -> Result<(), String> {
-    send_message(&handle, &chats, &lock, &chat_id, text, attachments)
+    let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
+    send_message(&handle, &chats, &lock, &chat_id, text, attachments, consent, owners(&window, owner))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn send_message<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     chats: &Chats,
@@ -2679,31 +2838,36 @@ fn send_message<R: tauri::Runtime>(
     chat_id: &str,
     text: String,
     attachments: Vec<Attachment>,
+    call_consent: Option<bool>,
+    owner: bool,
 ) -> Result<(), String> {
     unlocked(lock)?;
     let shared = chats.get(chat_id)?;
     crate::ci_return::wrote(handle, chat_id, &text);
-    crate::front::on_human_chat_message(handle, chat_id, &text);
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
-    Chat::send(&shared, text, attachments)
+    Chat::send_for_turn(&shared, text, attachments, None, call_consent, owner)
 }
 
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn chat_steer(
     handle: AppHandle,
+    window: tauri::Window,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
     id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
+    owner: Option<bool>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
+    let consent = bot_call.filter(|flag| *flag).map(|_| crate::bot_calls::chat_has_consent(&handle, &chat_id));
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
-    crate::front::on_human_chat_message(&handle, &chat_id, &text);
-    Chat::steer(&shared, id, text, attachments)
+    Chat::steer_turn(&shared, None, id, text, attachments, consent, owners(&window, owner))
 }
 
 #[tauri::command(async)]
@@ -2767,7 +2931,6 @@ pub fn chat_hold_option(webview: tauri::Webview, chats: State<Chats>, lock: Stat
 fn close_chat<R: tauri::Runtime>(handle: &AppHandle<R>, chats: &Chats, chat_id: &str) {
     // Pause first: the closing turn's end must not start another round.
     crate::persistent_tools::chat_closed(handle, chat_id);
-    crate::front::on_session_closed(handle, chat_id);
     // Close the chat before touching `App.open_lock` so Process::drop / TurnEnd
     // never re-enter `open_lock` while the caller holds it.
     if let Some(slug) = chat_id.strip_prefix("tile:") {
@@ -2818,6 +2981,25 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn checks_the_running_config_again_when_a_bot_call_moves_to_another_model() {
+        let mut harmless = config(Agent::Claude, Permission::Ask);
+        harmless.model = Some("opus[1m]".into());
+        assert!(harmless.check_call_recipient(Some(false)).is_ok());
+        let mut fallback = config(Agent::Codex, Permission::Ask);
+        fallback.model = Some("gpt-5.4".into());
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        assert!(fallback.check_call_recipient(Some(true)).is_ok());
+        fallback.agent = Agent::Opencode;
+        fallback.model = Some("openai/gpt-5.4".into());
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        fallback.agent = Agent::Acp;
+        fallback.model = None;
+        assert!(fallback.check_call_recipient(Some(false)).is_err());
+        fallback.acp = Some(generic::AcpAgent { id: "mistral-vibe".into(), args: vec![] });
+        assert!(fallback.check_call_recipient(Some(false)).is_ok());
     }
 
     #[cfg(unix)]
@@ -3371,7 +3553,9 @@ mod tests {
                 &app.state::<crate::lock::Lock>(),
                 "chat1",
                 "test".into(),
-                vec![]
+                vec![],
+                None,
+                true
             )
             .is_err()
         );
@@ -3440,6 +3624,36 @@ mod tests {
             say(text("thinking aloud"));
             assert_eq!(read()["request"]["subtype"], "interrupt");
             say(json!({"type":"result","subtype":"error_during_execution","is_error":true}));
+            let _ = lines.next();
+            return;
+        }
+        if kind == "mcp" {
+            let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+            assert_eq!(read()["type"], "user");
+            for request in [
+                json!({"subtype":"mcp_status"}),
+                json!({"subtype":"mcp_reconnect","serverName":"demo"}),
+                json!({"subtype":"mcp_toggle","serverName":"demo","enabled":false}),
+                json!({"subtype":"mcp_toggle","serverName":"demo","enabled":true}),
+                json!({"subtype":"mcp_authenticate","serverName":"demo"}),
+            ] {
+                let wire = read();
+                assert_eq!(wire["type"], "control_request");
+                assert_eq!(wire["request"], request);
+                let body = match request["subtype"].as_str().unwrap() {
+                    "mcp_status" => json!({"mcpServers":[{"name":"demo","status":"needs-auth"}]}),
+                    "mcp_authenticate" => json!({"authUrl":"https://example.test/authorize?state=synthetic","requiresUserAction":true}),
+                    _ => json!({}),
+                };
+                println!("{}", json!({"type":"control_response","response":{
+                    "subtype":"success","request_id":wire["request_id"],"response":body
+                }}));
+            }
+            // A reply arriving after a timeout still belongs to the control channel.
+            println!("{}", json!({"type":"control_response","response":{
+                "subtype":"success","request_id":"ask-late","response":{"config":"synthetic"}
+            }}));
+            println!("{}", json!({"type":"result","subtype":"success","result":"finished"}));
             let _ = lines.next();
             return;
         }
@@ -3521,6 +3735,36 @@ mod tests {
     }
 
     #[test]
+    fn mcp_control_and_a_model_turn_share_the_claude_process() {
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "mcp", Agent::Claude);
+        launch_fixture(&chat, "mcp");
+        Chat::send(&chat, "continue working".into(), vec![]).unwrap();
+
+        let wait = Duration::from_secs(5);
+        let status = Chat::ask(&chat, "mcp_status", wait).unwrap().unwrap();
+        assert_eq!(status["mcpServers"][0]["status"], "needs-auth");
+        use super::mcp_control::McpAction;
+        for action in [McpAction::Reconnect, McpAction::Disable, McpAction::Enable, McpAction::Authenticate] {
+            let response = Chat::request(&chat, action.request("demo"), wait).unwrap().unwrap();
+            if matches!(action, McpAction::Authenticate) {
+                assert_eq!(response["requiresUserAction"], true);
+            } else {
+                assert!(chat.lock().unwrap().turn.is_some());
+            }
+        }
+        loop {
+            let event = next(&rx);
+            assert!(!matches!(event, Error { .. }));
+            if let TurnEnd { interrupted, .. } = event {
+                assert!(!interrupted);
+                break;
+            }
+        }
+        assert!(chat.lock().unwrap().process.is_some());
+    }
+
+    #[test]
     fn a_message_given_while_the_agent_works() {
         let id = |n: u8| format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-4111-8111-111111111111");
         let taken = |n: u8, text: &str| MessageTaken { id: id(n), text: text.into(), attachments: vec![] };
@@ -3568,6 +3812,44 @@ mod tests {
         until(said("four"));
         until(end(false));
         chats.close("a");
+    }
+
+    /// A Manager may start a swarm only on the owner's word (`mcp/manager.rs`), so whoever writes last decides.
+    #[test]
+    fn the_word_of_the_owner_counts_until_somebody_else_writes_or_the_turn_ends() {
+        let id = |n: u8| format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-4111-8111-111111111111");
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "a", Agent::Claude);
+        launch_fixture(&chat, "steer");
+        let until = |wanted: &dyn Fn(&ChatEvent) -> bool| while !wanted(&next(&rx)) {};
+        let said = |t: &'static str| move |e: &ChatEvent| *e == TextDelta { text: t.into() };
+        let read = |n: u8| move |e: &ChatEvent| matches!(e, MessageTaken { id, .. } if id.starts_with(&n.to_string()));
+        assert!(!chats.owner_spoke("a") && !chats.owner_spoke("nobody"));
+        Chat::send_for_turn(&chat, "first".into(), vec![], None, None, true).unwrap();
+        until(&said("one"));
+        assert!(chats.owner_spoke("a"));
+        // A message of Desk ends it before the agent has read it.
+        Chat::steer(&chat, id(1), "also this".into(), vec![]).unwrap();
+        assert!(!chats.owner_spoke("a"));
+        until(&read(1));
+        until(&said("two"));
+        assert!(!chats.owner_spoke("a"));
+        chats.close("a");
+
+        // The owner's own counts only once the agent has read it, and nothing is left of it after the turn.
+        let (chat, rx) = start(&chats, "b", Agent::Claude);
+        launch_fixture(&chat, "steer");
+        let until = |wanted: &dyn Fn(&ChatEvent) -> bool| while !wanted(&next(&rx)) {};
+        Chat::send(&chat, "a report".into(), vec![]).unwrap();
+        until(&said("one"));
+        assert!(!chats.owner_spoke("b"));
+        Chat::steer_turn(&chat, None, id(1), "mine".into(), vec![], None, true).unwrap();
+        until(&said("two"));
+        assert!(chats.owner_spoke("b"));
+        let ended = chat.lock().unwrap().fail("the agent ended".into());
+        drop(ended);
+        assert!(!chats.owner_spoke("b"));
+        chats.close("b");
     }
 
     #[test]
@@ -3916,12 +4198,6 @@ mod tests {
             fn dispatch_to_session(&self, _: &Path, _: crate::front::engine::DispatchTarget<'_>, _: &str) -> Result<(String, bool), String> { Ok((String::new(), false)) }
             fn ai_limit_exhausted(&self, _: &str) -> bool { false }
         }
-        struct NoopProofHost;
-        impl crate::proof::Host for NoopProofHost {
-            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> { Ok(()) }
-            fn release_slot(&self, _: &str) {}
-            fn changed(&self, _: &str) {}
-        }
 
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("sklep-test");
@@ -3963,10 +4239,6 @@ mod tests {
             .manage(crate::front::AppFront(Arc::new(crate::front::engine::FrontEngine::new(
                 dir.path().to_path_buf(),
                 Arc::new(NoopFrontHost),
-            ))))
-            .manage(crate::proof::AppProof(Arc::new(crate::proof::ProofEngine::new(
-                dir.path().to_path_buf(),
-                Arc::new(NoopProofHost),
             ))))
             .build(crate::context())
             .unwrap();
@@ -4048,6 +4320,214 @@ mod tests {
         );
         worker.join().unwrap();
         poller.join().unwrap();
+    }
+
+    #[test]
+    fn turn_end_after_file_edit_starts_no_project_check_or_front_run() {
+        use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
+        if let Ok(kind) = std::env::var("DESK_TEST_CHAT_PIPE") {
+            return fixture(&kind);
+        }
+
+        struct CountingFrontHost {
+            slots: std::sync::atomic::AtomicUsize,
+        }
+        impl crate::front::engine::Host for CountingFrontHost {
+            fn try_take_slot(&self, _: &str, _: &str) -> Result<(), crate::heavy::Reason> {
+                self.slots.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            fn release_slot(&self, _: &str) {}
+            fn emit(&self, _: crate::front::FrontEventBatch) {}
+            fn dispatch_to_session(&self, _: &Path, _: crate::front::engine::DispatchTarget<'_>, _: &str) -> Result<(String, bool), String> {
+                Ok((String::new(), false))
+            }
+            fn ai_limit_exhausted(&self, _: &str) -> bool { false }
+        }
+        struct CountingFrontRunner {
+            runs: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl crate::front::engine::Runner for CountingFrontRunner {
+            fn execute(
+                &self,
+                req: crate::front::engine::RunRequest,
+                _: &mut (dyn FnMut(front_check::FrontEvent) + Send),
+            ) -> Result<crate::front::engine::RunOutput, String> {
+                self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let run = front_check::FrontRun {
+                    id: "explicit-run".into(),
+                    scope: req.scope,
+                    changed_files: vec![],
+                    phase: front_check::FrontPhase::Done,
+                    started_at: 1,
+                    ms: 1,
+                    states: 0,
+                    views: 0,
+                    checked: 0,
+                    changed: 0,
+                    problems: 0,
+                    reason: None,
+                    log: None,
+                    skipped: vec![],
+                };
+                let mut map = req.existing_map.unwrap_or_else(|| front_check::FrontMap {
+                    version: 1,
+                    project: req.project,
+                    last_run: Some(run.clone()),
+                    states: vec![],
+                    views: Default::default(),
+                    problems: Default::default(),
+                    review: Default::default(),
+                    meta: Default::default(),
+                    baselines: Default::default(),
+                    skipped: vec![],
+                    shared_files: vec![],
+                    suspected_dead_clicks: vec![],
+                    unanswered_requests: vec![],
+                    observed_api_shapes: Default::default(),
+                    pending_frontier: vec![],
+                    mapped_at: 1,
+                    timing_ms: Default::default(),
+                });
+                map.last_run = Some(run.clone());
+                Ok(crate::front::engine::RunOutput::Map(front_check::MapOutcome {
+                    run,
+                    map,
+                    views: vec![],
+                    problems: vec![],
+                    review: vec![],
+                    review_count: 0,
+                    coverage_bench: Default::default(),
+                }))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("demo-web");
+        fs::create_dir_all(project.join("src")).unwrap();
+        let marker = dir.path().join("project-check-ran.txt");
+        let marker_cmd = format!("echo ran > \"{}\"", marker.display());
+        fs::write(
+            project.join("package.json"),
+            serde_json::json!({
+                "name": "demo-web",
+                "version": "1.0.0",
+                "dependencies": { "react": "19.0.0" },
+                "devDependencies": { "vite": "6.0.0" },
+                "scripts": {
+                    "dev": "vite",
+                    "test": marker_cmd,
+                    "check": marker_cmd,
+                    "lint": marker_cmd,
+                    "typecheck": marker_cmd
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(project.join("vite.config.ts"), "export default { server: { port: 5173 } };\n").unwrap();
+        fs::write(project.join("index.html"), "<!doctype html><html><body><div id='root'></div></body></html>\n").unwrap();
+        fs::write(project.join("src/App.tsx"), "export function App() { return <main>Hello</main>; }\n").unwrap();
+
+        let front_host = Arc::new(CountingFrontHost {
+            slots: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let front_runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let front_engine = Arc::new(crate::front::engine::FrontEngine::with_parts(
+            dir.path().to_path_buf(),
+            front_host.clone(),
+            Arc::new(CountingFrontRunner { runs: front_runs.clone() }),
+            crate::front::engine::EngineConfig {
+                batch_interval: Duration::from_millis(5),
+                slot_poll: Duration::from_millis(5),
+                ..Default::default()
+            },
+            false,
+        ));
+        // Even with explicit consent already granted for the Screens map, post-turn must NOT run it!
+        front_engine.allow(&project, None, false).unwrap();
+
+        let app_state = crate::App {
+            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            hooks: crate::hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir: dir.path().join("state"),
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: std::sync::atomic::AtomicBool::new(false),
+            win_place: std::sync::atomic::AtomicBool::new(true),
+            open_lock: Mutex::default(),
+            said: Default::default(),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        app_state
+            .owners()
+            .open(
+                crate::tmux::SessionInfo {
+                    slug: "demo-web".into(),
+                    path: project.to_string_lossy().into_owned(),
+                    agent: "claude".into(),
+                    instance: 0,
+                    account: String::new(),
+                },
+                crate::tiles::View::Chat,
+                None,
+                || Ok(()),
+            )
+            .unwrap();
+
+        let app = tauri::test::mock_builder()
+            .manage(app_state)
+            .manage(Chats::default())
+            .manage(crate::lock::Lock::default())
+            .manage(crate::front::AppFront(front_engine.clone()))
+            .build(crate::context())
+            .unwrap();
+
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+        let (tx, rx) = mpsc::channel::<String>();
+        window.listen("chat://event", move |event| {
+            let payload: Value = serde_json::from_str(event.payload()).unwrap();
+            if let Some(kind) = payload["type"].as_str() {
+                let _ = tx.send(kind.to_string());
+            }
+        });
+
+        let mut cfg = config(Agent::Claude, Permission::Yolo);
+        cfg.cwd = project.clone();
+        open_chat(app.handle(), "tile:demo-web".into(), cfg, None, None, None, None).unwrap();
+
+        let shared = app.state::<Chats>().get("tile:demo-web").unwrap();
+        launch_fixture(&shared, "claude");
+        // Modify a project file during the turn and complete the turn.
+        fs::write(project.join("index.ts"), "export const x = 1;\n").unwrap();
+        app.state::<Chats>().send_text("tile:demo-web", "edit file".into()).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let kind = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            if kind == "turn_end" {
+                break;
+            }
+        }
+        // Give any accidental background task a brief moment to appear; none may start.
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!marker.exists(), "no project test/check/lint/typecheck script may run after a turn");
+        assert_eq!(front_runs.load(std::sync::atomic::Ordering::SeqCst), 0, "no automatic front check may start after a turn");
+        assert_eq!(front_host.slots.load(std::sync::atomic::Ordering::SeqCst), 0, "no Smooth work check slot may be taken after a turn");
+
+        // Explicit human/MCP run still works on demand.
+        front_engine.run(&project, None, front_check::FrontRunScope::Map, vec![]).unwrap();
+        let run_deadline = Instant::now() + Duration::from_secs(3);
+        while front_runs.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < run_deadline, "explicit front run did not execute");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        close_chat(app.handle(), &app.state::<Chats>(), "tile:demo-web");
     }
 
     #[test]

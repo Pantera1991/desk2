@@ -1,3 +1,4 @@
+import { swarmEn } from "@desk2/protocol";
 import { heatEn } from "./heat";
 import { cloudEn } from "./cloud";
 import { backgroundEn } from "./background";
@@ -19,6 +20,6 @@ export function makeTr(lang: Lang): (text: string) => string {
   const en = tplEn as Record<string, string>;
   return (s) => {
     const k = KEY_OF.get(s);
-    return (k && en[k]) ?? screensEn[s] ?? heatEn[s] ?? workEn[s] ?? cloudEn[s] ?? backgroundEn[s] ?? frontEn[s] ?? s;
+    return (k && en[k]) ?? screensEn[s] ?? heatEn[s] ?? workEn[s] ?? cloudEn[s] ?? backgroundEn[s] ?? frontEn[s] ?? swarmEn[s] ?? s;
   };
 }

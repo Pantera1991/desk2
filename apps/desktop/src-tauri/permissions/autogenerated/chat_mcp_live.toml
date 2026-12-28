@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-mcp-live"
+description = "Enables the chat_mcp_live command without any pre-configured scope."
+commands.allow = ["chat_mcp_live"]
+
+[[permission]]
+identifier = "deny-chat-mcp-live"
+description = "Denies the chat_mcp_live command without any pre-configured scope."
+commands.deny = ["chat_mcp_live"]

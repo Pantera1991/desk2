@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushFileDrafts } from "@/lib/fileDrafts";
 import { Component as Files } from "./files.logic";

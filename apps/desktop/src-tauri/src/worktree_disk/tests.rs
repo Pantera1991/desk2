@@ -455,3 +455,28 @@ fn a_move_that_somebody_disturbs_leaves_everything_where_it_was() {
     assert!(moving::go(&d.disks, &d.project, &old, true, Vec::new).is_err());
     assert!(d.dir.path().is_dir() && old.is_dir());
 }
+
+#[test]
+fn dedicated_disk_gets_metadata_never_index_while_mixed_disk_is_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let dedicated = dir.path().join("dedicated");
+    std::fs::create_dir_all(&dedicated).unwrap();
+    // Empty disk with only macOS metadata and Desk's own folders -> dedicated to Desk.
+    std::fs::create_dir(dedicated.join(".Spotlight-V100")).unwrap();
+    std::fs::create_dir(dedicated.join(".fseventsd")).unwrap();
+    std::fs::create_dir(dedicated.join(".desk-shared-targets")).unwrap();
+    std::fs::create_dir(dedicated.join(".desk-targets")).unwrap();
+    std::fs::create_dir(dedicated.join("sklep-worktrees")).unwrap();
+    let mut folders = BTreeMap::new();
+    folders.insert("/work/sklep".into(), "sklep-worktrees".into());
+    assert!(ensure_dedicated_disk_noindex_in(&dedicated, &folders));
+    assert!(dedicated.join(".metadata_never_index").is_file());
+
+    // Any foreign folder or file means the disk is NOT dedicated solely to Desk -> untouched.
+    let mixed = dir.path().join("mixed");
+    std::fs::create_dir_all(&mixed).unwrap();
+    std::fs::create_dir(mixed.join("sklep-worktrees")).unwrap();
+    std::fs::create_dir(mixed.join("Photos")).unwrap();
+    assert!(!ensure_dedicated_disk_noindex_in(&mixed, &folders));
+    assert!(!mixed.join(".metadata_never_index").exists());
+}

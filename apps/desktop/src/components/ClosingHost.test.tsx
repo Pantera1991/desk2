@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { ChatStore, type ChatBackend } from "@/lib/chatStore";
 import { ChildReports, isReport, SETTLE_MS } from "@/lib/childReports";
 import { askClose, clearClose, restoreClosed, type CloseRequest } from "@/lib/closing";
+import { isQuietFocus } from "@/lib/quietFocus";
 import { ClosedRecords, closedRecords } from "@/lib/closedProjects";
 import { forgetTileChat, KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
@@ -199,14 +200,32 @@ describe("the question before closing", () => {
     expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
   });
 
-  it("removes a project without sessions with no question, and can bring it back", async () => {
-    live = live.filter((s) => s.slug !== "shop");
-    await ask({ kind: "project", path: "/p/shop", name: "shop", remove: true });
+  it("undoes removal of an empty project and keeps its closed sessions available", async () => {
+    const shop = { kind: "project", path: "/p/shop", name: "shop" } as const;
+    fake.desk.layout.autostart = [shop.path];
+    await ask(shop);
+    await click("Zakończ sesje");
+    const previous = closedRecords.list()[0];
+    expect(previous.sessions.map((s) => s.info.slug)).toEqual(["shop"]);
+    fake.desk.killSession.mockClear();
+
+    await ask({ ...shop, remove: true });
     expect(dialog()).toBeNull();
-    expect(fake.desk.layout.hiddenProjects).toEqual(["/p/shop"]);
-    await act(async () => restoreClosed());
+    expect(fake.desk.layout.hiddenProjects).toEqual([shop.path]);
+    expect(fake.desk.layout.autostart).toEqual([]);
+    expect(fake.desk.killSession).not.toHaveBeenCalled();
+    const [, label, undo] = fake.toast.mock.calls.at(-1)!;
+    expect(label).toBe("Cofnij");
+    await act(async () => undo());
     await settle();
     expect(fake.desk.layout.hiddenProjects).toEqual([]);
+    expect(fake.desk.layout.autostart).toEqual([shop.path]);
+    expect(closedRecords.list()).toEqual([previous]);
+    expect(api.reopenSession).not.toHaveBeenCalled();
+
+    await act(async () => restoreClosed(previous.id));
+    await settle();
+    expect(live.map((s) => s.slug)).toContain("shop");
   });
 
   it("hides a project without ending anything, and shows it again", async () => {
@@ -219,6 +238,8 @@ describe("the question before closing", () => {
     await act(async () => fake.toast.mock.calls.at(-1)![2]());
     await settle();
     expect(fake.desk.restoreSessionTiles).toHaveBeenCalledWith(["kid", "lead", "idle"]);
+    // „Cofnij” selects one of them without scrolling the screen to it.
+    expect(isQuietFocus("kid")).toBe(true);
     expect(api.reopenSession).not.toHaveBeenCalled();
     expect(closedRecords.list()).toEqual([]);
   });
@@ -511,5 +532,19 @@ describe("bringing a project back", () => {
     await act(async () => restoreClosed());
     await settle();
     expect(fake.toast).toHaveBeenLastCalledWith("Nie ma czego przywrócić.");
+  });
+
+  it("counts a running owner shell command as work in progress and asks before closing the session", async () => {
+    const id = tileChatId("idle");
+    await act(async () => {
+      chat("idle");
+      fake.chats.store.handleEvent({ chatId: id, type: "shell_start", id: "sh-1", command: "sleep 60", cwd: "/p/crm" });
+      fake.chats.store.flush();
+    });
+    await ask({ kind: "session", slug: "idle" });
+    expect(dialog()!.textContent).toContain("Ta sesja teraz pracuje.");
+    expect(live.some((s) => s.slug === "idle")).toBe(true);
+    await click("Zakończ sesję");
+    expect(fake.desk.killSession.mock.calls).toEqual([["idle"]]);
   });
 });

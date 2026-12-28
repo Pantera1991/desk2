@@ -2,16 +2,12 @@ import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode, 
 import { BatteryLow, CircleCheck, Clock, Coffee, Moon, TriangleAlert, X } from "lucide-react";
 import type { EveningView, Notice } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
-import { proofSummaryText, useProof } from "@/components/ProofCard";
 import { Dialog } from "@/components/ui/dialog";
-import { buildFrontProofModel } from "@/components/front/FrontProofParts";
 import { Face } from "@/components/notices/parts";
 import { useTr } from "@/dc/useTr";
-import { useFrontProject } from "@/lib/frontSource";
 import { nameOf, placeOf } from "@/lib/notices";
 import type { Evening } from "@/state/evening";
 import { useNotices } from "@/state/notices";
-import { usePrefs } from "@/state/prefs";
 import { EveningCard } from "./startEveningCards";
 import type { Limit, StartSnapshot, WorkRow } from "./startModel";
 import { ALLOW, cardOf, LATER, limitCards, limitEnds, MOVE, nextHour, nightStarts, picksOf, shownCards, type Card, type LimitEnd } from "./startQuestions";
@@ -253,24 +249,7 @@ function awakeText(view: EveningView, going: boolean, lid: boolean, tr: (text: s
 }
 
 function WorkEveningRow({ r, says }: { r: WorkRow; says: string }) {
-  const tr = useTr();
-  const { lang } = usePrefs();
-  const { view: proofView } = useProof(r.projectPath || null, null, r.slug || null);
-  const frontEntry = useFrontProject(proofView?.cwd || r.projectPath || null);
-  const frontModel = buildFrontProofModel(
-    frontEntry.status === "ready" ? frontEntry.state : null,
-    frontEntry.queue,
-    frontEntry.autoFixed,
-    tr,
-    lang,
-  );
-  const proofLine =
-    proofView &&
-    (proofView.run || proofView.overall !== "notRun" || Object.keys(proofView.scriptChanges).length > 0)
-      ? proofSummaryText(proofView, tr)
-      : "";
-  const place = [r.place, proofLine, frontModel?.shortLine].filter(Boolean).join(" · ");
-  return <Row face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={place} is="work" says={says} />;
+  return <Row face={<AgentAvatar id={r.agent} size={28} />} name={r.title} place={r.place} is="work" says={says} />;
 }
 
 function Row({ face, name, place, is, says }: { face: ReactNode; name: string; place: string; is: "work" | "wait" | "idle"; says: string }) {

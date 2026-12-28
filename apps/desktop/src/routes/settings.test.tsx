@@ -267,35 +267,38 @@ describe("Options", () => {
     expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Cofnij zgodę")).toBeUndefined();
   });
 
-  it("lets the owner choose between the three code check modes in Opcje → Agenci (PL and EN)", async () => {
-    await open("/settings?tab=agents");
-    const group = host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]');
-    expect(group).not.toBeNull();
-    const buttons = [...group!.querySelectorAll("button")];
-    expect(buttons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["Sprawdzaj sam", "true"],
-      ["Pytaj, gdy zmieni się sprawdzenie", "false"],
-      ["Tylko na przycisk", "false"],
+  it("shows one-line local call stage timings summary next to call voice settings when samples exist", async () => {
+    vi.spyOn(api, "callVoiceStatus").mockResolvedValue({
+      choice: "auto",
+      consent: "allow",
+      effective: "codex",
+      reason: "codex_active",
+      needsConsent: false,
+      codexReady: true,
+    });
+    vi.spyOn(api, "callVoiceTimings").mockResolvedValue([
+      { ts: 1, route: "whisper", agent: "claude", model: "sonnet", sttMs: 400, agentMs: 1300, ttsMs: 400, totalMs: 2100 },
+      { ts: 2, route: "whisper", agent: "claude", model: "sonnet", sttMs: 420, agentMs: 1280, ttsMs: 390, totalMs: 2090 },
     ]);
+    await open("/settings?tab=chat");
+    expect(host.querySelector("[data-call-voice-timings]")?.textContent).toBe(
+      "Zwykle 2,1 s: rozpoznanie 0,4, agent 1,3, głos 0,4",
+    );
+  });
 
-    await act(async () => buttons[1].click());
-    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "ask" });
-
-    await act(async () => buttons[2].click());
-    expect(desk.updateLayout).toHaveBeenCalledWith({ proofMode: "manual" });
-
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    setPrefs({ lang: "en" });
-    desk.layout = { ...desk.layout, proofMode: "ask" };
+  it("does not show the removed code checks setting in Opcje → Agenci or match 'dowód'/'proof' in options search", async () => {
     await open("/settings?tab=agents");
-    const enGroup = host.querySelector('[aria-label="Code checks after agent work"]');
-    expect(enGroup).not.toBeNull();
-    const enButtons = [...enGroup!.querySelectorAll("button")];
-    expect(enButtons.map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["Check automatically", "false"],
-      ["Ask when a check changes", "true"],
-      ["Button only", "false"],
-    ]);
+    expect(host.querySelector('[aria-label="Sprawdzanie kodu po pracy agenta"]')).toBeNull();
+    expect(host.textContent).not.toContain("Sprawdzanie kodu po pracy agenta");
+
+    const search = host.querySelector<HTMLInputElement>(".opt-search")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const q of ["dowód", "proof"]) {
+      await act(async () => {
+        setValue.call(search, q);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(host.querySelector("nav")?.textContent ?? "").not.toContain("Agenci");
+    }
   });
 });

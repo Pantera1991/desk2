@@ -57,7 +57,8 @@ function Card<A>({ icon, title, card, on, canToggle, onToggle, onTodo, busy, fac
   );
 }
 
-function Fold({ title, sum = "", children, ref }: { title: string; sum?: string; children: ReactNode; ref?: Ref<HTMLDetailsElement> }) {
+/** A row of a list in Options that opens. */
+export function Fold({ title, sum = "", children, ref }: { title: string; sum?: string; children: ReactNode; ref?: Ref<HTMLDetailsElement> }) {
   return (
     <details className="fold" ref={ref}>
       <summary><svg className="chev" {...stroke}><path d="m6 9 6 6 6-6" /></svg><span className="section">{title}</span><span className="sum">{sum}</span></summary>

@@ -102,7 +102,7 @@ impl Vad {
     /// The voice from a phone in a call, 16 kHz: the phone took the noise and the echo away, and what is left can be
     /// quiet. A block lasts 64 ms here, so a short "tak" is only three of them.
     pub fn for_call(rate: u32) -> Self {
-        Self { least: 0.005, onset: 2, floor: 0.0015, ..Self::with_limit(rate, 850, MAX_SECS, 180) }
+        Self { least: 0.005, onset: 2, floor: 0.0015, ..Self::with_limit(rate, 650, MAX_SECS, 180) }
     }
 
     pub fn push(&mut self, x: Block) -> (Level, Option<Vec<f32>>) {

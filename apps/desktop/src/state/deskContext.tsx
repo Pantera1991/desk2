@@ -5,8 +5,10 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
+import { showSwarm } from "@/lib/shownSwarm";
 import { sessionTileViews } from "@/lib/chatUi";
-import { CLOUD_RUNS_KEY, isCloudSlug, stillActive } from "@/lib/cloud";
+import { CLOUD_RUNS_KEY, isCloudSlug, stillActive, type ActivePlace } from "@/lib/cloud";
+import { focusQuietly } from "@/lib/quietFocus";
 import { forgetTileChat, moveTileChat, releaseTileChat, tileChatSessionId } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
@@ -162,6 +164,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [activeSlug, setActiveSlugState] = useState<string | null>(() => readSavedActiveSlug());
   const setActiveSlug = useCallback((next: string | null) => {
+    // The session somebody chose is shown, not the swarm that was in its place.
+    showSwarm(null);
     setActiveSlugState(next);
     if (next) writeSavedActiveSlug(next);
   }, []);
@@ -361,7 +365,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         for (const entry of pendingNow) {
           if (lockedRef.current) break;
           try {
-            await api.restoreResume(entry.slug);
+            const opened = await api.restoreResume(entry.slug);
+            if (opened !== entry.slug && activeRef.current === entry.slug) setActiveSlug(opened);
             done.push(entry.slug);
           } catch (err) {
             if (lockedRef.current) break;
@@ -395,10 +400,13 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   }, [bootstrapReady, locked, qc]);
 
   // Select another tab if the active session closed or ended (wait until startup restore finishes so saved tab stays intact).
+  const activePlace = useRef<ActivePlace | undefined>(undefined);
   useEffect(() => {
+    if (activeSlug && sessions.some((s) => s.slug === activeSlug)) activePlace.current = { slug: activeSlug, list: sessions };
     if (startupRestoring) return;
-    const next = stillActive(activeSlug, sessions, visibleSlept);
+    const next = stillActive(activeSlug, sessions, visibleSlept, activePlace.current);
     if (next !== activeSlug) {
+      focusQuietly(next);
       setActiveSlugState(next);
       if (next) writeSavedActiveSlug(next);
     }

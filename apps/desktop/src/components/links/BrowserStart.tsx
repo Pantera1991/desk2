@@ -1,20 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { Globe, Search } from "lucide-react";
 import { useBrowserProfiles } from "@/lib/browserProfile";
+import { QUICK_BOOKMARKS } from "@/routes/browserModel";
 import { useT } from "@/state/prefs";
 import { ProfileStart } from "./BrowserProfiles";
 import "@/styles/browser.css";
 
-export const QUICK_BOOKMARKS: { label: string; url: string }[] = [
-  { label: "Google", url: "https://www.google.com/" },
-  { label: "GitHub", url: "https://github.com/" },
-  { label: "X", url: "https://x.com/" },
-  { label: "YouTube", url: "https://www.youtube.com/" },
-  { label: "ChatGPT", url: "https://chatgpt.com/" },
-  { label: "localhost:3000", url: "http://localhost:3000" },
-  { label: "localhost:5173", url: "http://localhost:5173" },
-  { label: "localhost:1420", url: "http://localhost:1420" },
-];
+export { QUICK_BOOKMARKS };
 
 /** What a browser without tabs shows: on the Przeglądarka screen, beside a session and beside a bot. */
 export function BrowserStart({ onOpen, session }: { onOpen: (addressOrQuery: string) => void; session: string }) {

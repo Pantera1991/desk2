@@ -129,6 +129,13 @@ describe("smooth work in the status bar", () => {
     expect(panel()!.getAttribute("aria-label")).toBe("Procesor");
   });
 
+  it("shows queued bot tasks with their reason", async () => {
+    await show({ ...busy, waiting: [{ kind: "test", owner: "bot:Nocny test", secs: 25, reason: { why: "project" } }] });
+    await click(chip());
+    expect(panel()!.textContent).toContain("Bot · Nocny test");
+    expect(panel()!.textContent).toContain("testy tego projektu już trwają");
+  });
+
   it("gives the power to the person and takes it back", async () => {
     await show(calm);
     await click(chip());
@@ -191,6 +198,21 @@ describe("the row of a waiting session", () => {
     rows.s1.open();
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "smooth" } });
   });
+
+  it("explains per-project full test wait in PL and EN", async () => {
+    now = { ...busy, waiting: [{ kind: "test", owner: "c1", secs: 45, reason: { why: "project" } }] };
+    let rows: ReturnType<typeof useQueued> = {};
+    const Probe = () => { rows = useQueued(true); return null; };
+    await draw(<Probe />);
+    await settle();
+    expect(rows.s1).toMatchObject({ text: "Testy czekają:", reason: "testy tego projektu już trwają", time: "45 s" });
+    setPrefs({ lang: "en" });
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await draw(<Probe />);
+    await settle();
+    expect(rows.s1).toMatchObject({ text: "The tests wait:", reason: "tests of this project are already running", time: "45 s" });
+  });
 });
 
 describe("Options → Płynna praca", () => {
@@ -203,6 +225,11 @@ describe("Options → Płynna praca", () => {
 
   it("changes the mode and the limits", async () => {
     await open(calm);
+    expect(host.textContent).toContain("ok. 1/4 rdzeni");
+    expect(host.textContent).toContain("najwyżej jeden naraz na projekt");
+    expect(host.textContent).toContain("Vitest");
+    expect(host.textContent).toContain("wszystkich agentów w sesjach Deska");
+    expect(host.textContent).toContain("Zwykłe terminale bez agenta nie czekają");
     const values = () => [...host.querySelectorAll<HTMLInputElement>(".opt-stepper input")].slice(0, 2).map((i) => i.value);
     expect(values()).toEqual(["2", "2"]);
     await click(button("Testy naraz: więcej"));
@@ -250,6 +277,7 @@ describe("Options → Płynna praca", () => {
   it("controls shared compilation, its space limit, clearing and unplugged disk", async () => {
     await open(calm);
     expect(host.textContent).toContain("Wspólna kompilacja");
+    expect(host.textContent).toContain("pomijanego przez Spotlight");
     expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
     expect(host.textContent).toContain("Dziś użyto gotowych zależności 3 razy");
     await click(button("Więcej miejsca"));

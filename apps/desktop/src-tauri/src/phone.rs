@@ -102,6 +102,23 @@ pub enum Permission {
     Yolo,
 }
 
+/// What the owner does to a swarm (`flow`), as `SwarmAct` in `packages/protocol/src/swarmPhone.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum SwarmAct {
+    Pause,
+    Resume,
+    Stop,
+    StopRole { role: String },
+    ResumeRole { role: String },
+    Say { #[serde(default, skip_serializing_if = "Option::is_none")] role: Option<String>, text: String },
+    Answer { question: u32, text: String },
+    /// Into the main branch, and back out of it.
+    Merge,
+    Unmerge,
+    Fix { text: String },
+}
+
 /// When a waiting message goes to the agent; `Remove` takes it out and answers its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +270,13 @@ pub enum Action {
         problem_id: String,
         kept: bool,
     },
+    /// Swarms of agents: the list, one of them, a plan before its start.
+    Swarms,
+    Swarm { run: String, #[serde(default, skip_serializing_if = "Option::is_none")] after: Option<u64> },
+    SwarmPlan { project: String, id: String },
+    /// `hash`: of the plan that the phone showed.
+    StartSwarm { project: String, id: String, hash: String, max_sessions: u32, end_at: String },
+    SwarmAct { run: String, act: SwarmAct },
 }
 
 /// Longest list of movements in one request.
@@ -269,7 +293,8 @@ impl Action {
             Self::Chat { slug, .. } | Self::Step { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
             Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
-            | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. } => true,
+            | Self::PauseBot { .. } | Self::BotRun { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } | Self::ChatAccount { .. } | Self::SetChatAccount { .. }
+            | Self::Swarms | Self::Swarm { .. } | Self::SwarmPlan { .. } | Self::StartSwarm { .. } | Self::SwarmAct { .. } => true,
             _ => false,
         }
     }
@@ -309,7 +334,17 @@ impl Action {
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Picture { .. } | Self::SavePicture { .. } | Self::Upload { .. } => Right::Files,
             Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
+            // Its agents work without asking, and what goes into the main branch is the owner's decision.
+            Self::StartSwarm { .. } => Right::Approvals,
+            // Every action by its name: a new one must not get the weaker right unnoticed. Resuming only takes back a stop.
+            Self::SwarmAct { act, .. } => match act {
+                SwarmAct::Answer { .. } | SwarmAct::Merge | SwarmAct::Unmerge | SwarmAct::Fix { .. } => Right::Approvals,
+                SwarmAct::Pause | SwarmAct::Resume | SwarmAct::Stop | SwarmAct::StopRole { .. } | SwarmAct::ResumeRole { .. } | SwarmAct::Say { .. } => Right::Sessions,
+            },
             Self::Inbox { .. }
+            | Self::Swarms
+            | Self::Swarm { .. }
+            | Self::SwarmPlan { .. }
             | Self::FrontState { .. }
             | Self::FrontShot { .. }
             | Self::FrontFix { .. }
@@ -371,6 +406,18 @@ impl Action {
             Self::FrontKeep { path, problem_id, .. } => {
                 path.is_empty() || path.len() > 4096 || problem_id.is_empty() || problem_id.len() > 200
             }
+            Self::Swarm { run, .. } => run.is_empty() || run.len() > 200,
+            Self::SwarmPlan { project, id } => project.is_empty() || project.len() > 4096 || id.is_empty() || id.len() > 200,
+            Self::StartSwarm { project, id, hash, max_sessions, end_at } => {
+                project.is_empty() || project.len() > 4096 || id.is_empty() || id.len() > 200 || hash.is_empty() || hash.len() > 200
+                    || !(1..=12).contains(max_sessions) || end_at.len() != 5
+            }
+            Self::SwarmAct { run, act } => run.is_empty() || run.len() > 200 || match act {
+                SwarmAct::StopRole { role } | SwarmAct::ResumeRole { role } => role.is_empty() || role.len() > 200,
+                SwarmAct::Say { role, text } => role.as_ref().is_some_and(|r| r.is_empty() || r.len() > 200) || text.trim().is_empty() || text.len() > MAX_TEXT,
+                SwarmAct::Answer { text, .. } | SwarmAct::Fix { text } => text.trim().is_empty() || text.len() > MAX_TEXT,
+                _ => false,
+            },
             _ => false,
         };
         if long { Err("not a valid request") } else { Ok(()) }
@@ -963,6 +1010,27 @@ mod tests {
         assert!(read(json!({ "kind": "newTalk", "text": " " })).check().is_err());
         assert!(read(json!({ "kind": "saveBot", "bot": { "name": "A" } })).check().is_ok());
         assert!(read(json!({ "kind": "saveBot", "bot": "A" })).check().is_err());
+    }
+
+    #[test]
+    fn a_swarm_is_led_from_the_phone_through_the_window() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        let act = |act: Value| read(json!({ "kind": "swarmAct", "run": "r1", "act": act }));
+        for action in [read(json!({ "kind": "swarms" })), read(json!({ "kind": "swarm", "run": "r1", "after": 7 })), act(json!({ "do": "stopRole", "role": "robi~2" })), act(json!({ "do": "resumeRole", "role": "robi~2" })), act(json!({ "do": "pause" })), act(json!({ "do": "resume" })), act(json!({ "do": "stop" })), act(json!({ "do": "say", "text": "Hej" }))] {
+            assert!(action.in_window() && action.right() == Right::Sessions && !action.while_locked() && action.check().is_ok());
+        }
+        // Starting work that asks nobody, a decision of the owner and the main branch need the right to approve.
+        let start = json!({ "kind": "startSwarm", "project": "/p", "id": "zwroty", "hash": "h1", "maxSessions": 5, "endAt": "18:00" });
+        for action in [read(start.clone()), act(json!({ "do": "answer", "question": 1, "text": "Tak" })), act(json!({ "do": "merge" })), act(json!({ "do": "unmerge" })), act(json!({ "do": "fix", "text": "Popraw odstęp" }))] {
+            assert!(action.in_window() && action.right() == Right::Approvals && !action.while_locked() && action.check().is_ok());
+        }
+        let mut many = start;
+        many["maxSessions"] = json!(13);
+        assert!(read(many).check().is_err());
+        assert!(act(json!({ "do": "say", "text": " " })).check().is_err() && act(json!({ "do": "fix", "text": "a".repeat(MAX_TEXT + 1) })).check().is_err());
+        // The window reads the same words as the phone wrote.
+        assert_eq!(json!(act(json!({ "do": "answer", "question": 1, "text": "Tak" }))), json!({ "kind": "swarmAct", "run": "r1", "act": { "do": "answer", "question": 1, "text": "Tak" } }));
+        assert_eq!(json!(act(json!({ "do": "say", "text": "Hej" })))["act"], json!({ "do": "say", "text": "Hej" }));
     }
 
     #[test]

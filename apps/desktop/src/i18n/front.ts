@@ -93,7 +93,7 @@ export const frontEn: Record<string, string> = {
   "Wynik jest niepełny, dlatego Desk nie oznacza go jako „gotowe”.": "The result is partial, so Desk does not mark it as \"done\".",
   "Dokończ od nowa": "Run again",
   "Limit AI wyczerpany — sprawdzanie działa dalej": "AI limit reached — checking still works",
-  "Sprawdzanie ekranów nie używa AI, więc działa bez przerwy. Czeka tylko automatyczne naprawianie przez agenta.": "Screen checking uses no AI and keeps running. Only automatic fixing by the agent is waiting.",
+  "Sprawdzanie ekranów nie używa AI, więc działa bez przerwy. Czeka tylko naprawianie przez agenta.": "Screen checking uses no AI and keeps running. Only fixing by the agent is waiting.",
   "Odnowi się: {time}": "Resets at: {time}",
   "Przełącz konto": "Switch account",
   "Czeka na limit AI": "Waiting for AI limit",

@@ -1683,6 +1683,16 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
 const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
+    let out = git_output(project, args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Some git operations report structured results on stdout even when they refuse the operation.
+pub(crate) fn git_output(project: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut command = crate::background::command("git");
     command
         .env_remove("GIT_DIR")
@@ -1692,12 +1702,7 @@ pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
         .arg("-C")
         .arg(project)
         .args(args);
-    let out = crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))
 }
 
 /// Dedicated subfolder inside `<project>-worktrees` holding user-initiated
@@ -1933,8 +1938,10 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
         && legacy.exists()
         && verify_worktree(project, &legacy, &format!("wf/{workflow}-{node}")).is_ok()
     {
+        let legacy_canon = legacy.canonicalize().unwrap_or_else(|_| legacy.clone());
         crate::worktree_disk::unlock(project, &legacy);
         git(project, &["worktree", "remove", "--", &legacy.to_string_lossy()])?;
+        crate::heavy::shared::remove_worktree_targets(&legacy_canon);
     }
     // On a disk that is away the worktree and its entry stay as they are.
     crate::worktree_disk::present(&path)?;
@@ -1948,10 +1955,12 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
 /// Removes exactly this worktree, which stands on `branch`; the branch stays.
 pub(crate) fn remove_made_worktree(project: &Path, path: &Path, branch: &str) -> Result<(), String> {
     verify_worktree(project, path, branch)?;
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     crate::heavy::shared::remember_worktree(project, path);
     crate::worktree_disk::unlock(project, path);
     // No --force: git refuses when the worktree has uncommitted changes.
     git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, path))?;
+    crate::heavy::shared::remove_worktree_targets(&canon);
     crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
     Ok(())
 }
@@ -2851,7 +2860,7 @@ mod tests {
         w.nodes[0].mode = NodeMode::ReadOnly;
         o.save(w).unwrap(); o.run("wf1").unwrap();
         let old = fake.sink("wf:wf1:lead");
-        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: "claude-default".into(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![] }));
+        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: "claude-default".into(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![], bot_call_notice: None }));
         old(NodeEvent::Usage(30));
         old(NodeEvent::Error("Usage limit reached".into()));
         old(NodeEvent::TurnEnd { interrupted: false });
@@ -2876,7 +2885,7 @@ mod tests {
         w.nodes[0].mode = NodeMode::ReadOnly;
         o.save(w).unwrap(); o.run("wf1").unwrap();
         let old = fake.sink("wf:wf1:lead");
-        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: String::new(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![] }));
+        old(NodeEvent::Routing(crate::router::Decision { agent: "claude".into(), account_id: String::new(), model: "sonnet".into(), effort: String::new(), reason: "rule".into(), skipped: vec![], bot_call_notice: None }));
         old(NodeEvent::Text("half done".into()));
         // No TurnEnd: the limit message alone moves the step on.
         old(NodeEvent::Error("You have hit your usage limit".into()));
@@ -4120,7 +4129,7 @@ mod tests {
     fn decision(agent: &str, account: &str) -> NodeEvent {
         NodeEvent::Routing(crate::router::Decision {
             agent: agent.into(), account_id: account.into(), model: String::new(), effort: String::new(),
-            reason: "rule".into(), skipped: vec![],
+            reason: "rule".into(), skipped: vec![], bot_call_notice: None,
         })
     }
 

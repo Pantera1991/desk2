@@ -276,6 +276,15 @@ describe("automatic limit switching when autoSwitchAccounts is enabled", () => {
     expect(d.store.get(id)!.chat.error).toBeNull();
   });
 
+  it("sends the note of a message again with it, or the next account would do the work of a swarm alone", async () => {
+    const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"] });
+    const id = d.store.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p", perm: "yolo", account: "claude-default", selectedModel: OPUS });
+    await d.store.send(id, "Zrób to", [], false, "NOTATKA");
+    d.say(id, { type: "turn_start" }, { type: "error", message: LIMIT_5H }, { type: "turn_end", sessionId: "s1", interrupted: false });
+    await vi.waitFor(() => expect(d.sends).toHaveLength(2));
+    expect(d.sends.every((s) => s.text.includes("NOTATKA") && s.text.endsWith("Zrób to"))).toBe(true);
+  });
+
   it("continues interrupted mid-work Kierownik sub-session (open_session tile chat) on another free account via carry without re-sending the original task", async () => {
     const d = makeAutoSwitchDesk({ sameAccounts: ["claude-default", "claude-firma2"], nextPlaces: [AGY], carryResult: true });
     const id = "seschat:biuro-3d-opus";

@@ -222,8 +222,12 @@ export function QuitDialog({
   tmuxMissing?: boolean;
 }) {
   const t = useT();
+  const cancel = () => {
+    void api.cancelSystemQuit().catch(() => {});
+    onClose();
+  };
   return (
-    <Dialog onClose={onClose} label={t("quit.title")} style={{ width: 420 }}>
+    <Dialog onClose={cancel} label={t("quit.title")} style={{ width: 420 }}>
       <div className="subheading">{t("quit.title")}</div>
       <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
       {!persistent && tmuxMissing && (
@@ -231,7 +235,7 @@ export function QuitDialog({
       )}
       <UnsavedFiles />
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" className="btn-ghost" onClick={cancel}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>
       </div>
     </Dialog>
@@ -243,11 +247,11 @@ import { useCall } from "@/state/call";
 import { useDesk } from "@/state/deskContext";
 
 /** Incoming and active agent call overlay (`.call`), backed by `CallEngine` + Reverb-TTS / system voice. */
-export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; onBus: () => void; toast: (text: string) => void }) {
+export function CallOverlay({ onReply, onBus, toast }: { onReply: (bot?: { id: string; runId?: string }) => void; onBus: () => void; toast: (text: string) => void }) {
   const t = useT();
   const tr = useTr();
   const { engine, state } = useCall();
-  const { home, projects } = useDesk();
+  const { home, projects, layout, updateLayout } = useDesk();
   const [approved, setApproved] = useState(false);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState("");
@@ -444,6 +448,22 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
 
   const isActive = state.phase === "active";
   const time = formatCallDuration(state.elapsedSec);
+  const botConsentNeeded = Boolean(call.botId && call.botWordsNeedOpenai !== false && !layout?.botCallOpenai?.includes(call.botId));
+  const answerBotCall = async (grant: boolean) => {
+    setSubmitting(true);
+    try {
+      if (grant && botConsentNeeded && call.botId) {
+        const id = call.botId;
+        await updateLayout((current) => ({ botCallOpenai: [...new Set([...(current.botCallOpenai ?? []), id])] }));
+      }
+      if (engine.getSnapshot().call === call) await engine.answer();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const avatarAgent = call.agent || "claude";
   const who = call.title || t("call.who");
   const sub = call.subtitle || t("call.sub");
@@ -692,6 +712,14 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 </div>
               </div>
             )}
+            {botConsentNeeded && (
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="muted">{tr("Model tego bota może wysyłać słowa z rozmowy do OpenAI.")}</span>
+                <button type="button" className="btn-primary btn-sm" disabled={submitting} onClick={() => void answerBotCall(true)}>
+                  {tr("Zezwól i odbierz")}
+                </button>
+              </div>
+            )}
             <div className="row" style={{ gap: 20, marginTop: 6 }}>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
                 <button type="button" className="call-btn call-btn--no" onClick={decline} aria-label={t("call.decline")}>
@@ -702,21 +730,24 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
                 <button type="button" className="call-btn call-btn--mid" onClick={() => {
                   if (call.sessionSlug) setTyping((open) => !open);
-                  else { engine.decline(); onReply(); }
+                  else {
+                    engine.decline();
+                    if (call.botId) onReply({ id: call.botId, runId: call.botRunId ?? undefined });
+                    else onReply();
+                  }
                 }} aria-label={t("call.reply")} aria-expanded={call.sessionSlug ? typing : undefined}>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
                 </button>
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.reply")}</span>
               </span>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
-                <button type="button" className="call-btn call-btn--ok" disabled={submitting} onClick={() => void engine.answer()} aria-label={t("call.answer")}>
+                <button type="button" className="call-btn call-btn--ok" disabled={submitting} onClick={() => void answerBotCall(false)} aria-label={t("call.answer")}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" /></svg>
                 </button>
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.answer")}</span>
               </span>
             </div>
             <button type="button" className="btn-ghost" onClick={()=>engine.later()}>{t("agentCalls.later")}</button>
-            <div className="subtle" style={{ fontSize: 11 }}>{t("call.gest")}</div>
           </>
         ) : (
           <>

@@ -644,6 +644,18 @@ impl Background {
         self.store().chats.get(chat).is_some_and(|tasks| tasks.untold.iter().any(|untold| untold == name))
     }
 
+    /// Commands the agent explicitly started in the background (not foreground turn commands or helpers).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn kept_commands(&self, chat: &str) -> Vec<String> {
+        let store = self.store();
+        let Some(tasks) = store.chats.get(chat) else { return Vec::new() };
+        tasks.list.iter()
+            .filter(|task| task.stage.open() && !task.answer && matches!(task.kind, Kind::Command | Kind::Watch))
+            .map(|task| task.command.trim().to_string())
+            .filter(|cmd| !cmd.is_empty())
+            .collect()
+    }
+
     fn untold(&self, chat: &str) -> Vec<String> {
         self.store().chats.get(chat).map(|tasks| tasks.untold.clone()).unwrap_or_default()
     }
@@ -684,6 +696,10 @@ impl Own {
 
     pub fn id(&self) -> &str {
         &self.chat
+    }
+
+    pub fn background(&self) -> Background {
+        self.all.clone()
     }
 
     /// Something of it works beside the answers.
@@ -785,7 +801,7 @@ const END: Duration = Duration::from_secs(10);
 impl Chats {
     /// With the background of the last launch. `support`: where it is kept.
     pub(crate) fn load(support: &Path) -> Self {
-        Self(Default::default(), Background::load(support))
+        Self(Default::default(), Background::load(support), Default::default())
     }
 
     pub(crate) fn background_kept(&self, chat: &str) {

@@ -80,6 +80,12 @@ export const ICON = {
   download: 'M12 5v14m-6-6 6 6 6-6',
   enter: 'M20 6v6H5M10 7l-5 5 5 5',
   flag: 'M5 21V4M5 4h13l-2.500 4.500L18 13H5',
+  /** Several around one: a swarm. */
+  swarm: `${ring(12, 12, 3)}${ring(4.5, 5, 2)}${ring(19.5, 5, 2)}${ring(4.5, 19, 2)}${ring(19.5, 19, 2)}M6 6.4l3.8 3.5M18 6.4l-3.8 3.5M6 17.6l3.8-3.5M18 17.6l-3.8-3.5`,
+  arrow: 'M5 12h14m-6-6 6 6-6 6',
+  minus: 'M5 12h14',
+  merge: `${ring(18, 18, 3)}${ring(6, 6, 3)}M6 21V9a9 9 0 0 0 9 9`,
+  undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
   /** The states of a bot's report: the shape says it, the colour only repeats it. */
   warning: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0M12 9v4M12 17h.01',
   alert: `${ring(12, 12, 10)}M12 8v4M12 16h.01`,

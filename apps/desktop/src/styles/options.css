@@ -170,14 +170,15 @@
 .opt-browser .can-todo .dot { flex: none; margin-top: var(--space-1\.5) }
 .opt-browser .can-opts { display: flex; flex-direction: column; gap: var(--space-2\.5); padding-top: var(--space-4); border-top: 1px solid var(--hairline) }
 .opt-browser .more > .overline { margin: 0 0 var(--space-2) }
-.opt-browser .fold { scroll-margin-top: 16px }
-.opt-browser .fold > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; cursor: pointer; list-style: none }
-.opt-browser .fold > summary::-webkit-details-marker { display: none }
-.opt-browser .fold > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-md) }
-.opt-browser .fold > summary .chev { flex: none; width: 12px; height: 12px; color: var(--fg-muted); transition: transform .16s; transform: rotate(-90deg) }
-.opt-browser .fold[open] > summary .chev { transform: none }
-.opt-browser .fold > summary .sum { margin-left: auto; color: var(--fg-muted); text-align: right }
-.opt-browser .fold-body { padding: 0 0 var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4) }
+/* A row of a list that opens; also in Agents */
+.desk-options .fold { scroll-margin-top: 16px }
+.desk-options .fold > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; cursor: pointer; list-style: none }
+.desk-options .fold > summary::-webkit-details-marker { display: none }
+.desk-options .fold > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-md) }
+.desk-options .fold > summary .chev { flex: none; width: 12px; height: 12px; color: var(--fg-muted); transition: transform .16s; transform: rotate(-90deg) }
+.desk-options .fold[open] > summary .chev { transform: none }
+.desk-options .fold > summary .sum { margin-left: auto; color: var(--fg-muted); text-align: right }
+.desk-options .fold-body { padding: 0 0 var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4) }
 .opt-browser .fold-body h3 { margin: 0; font-size: 12px; line-height: 18px; font-weight: 600 }
 .opt-browser .fold-body .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3) }
 .opt-browser .fold-body .line + .line { padding-top: var(--space-3); border-top: 1px solid var(--hairline) }
@@ -189,11 +190,11 @@
 .opt-browser .who strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 .opt-browser .fold-body .check { min-width: 0 }
 @container options (max-width: 720px) {
-  .opt-browser .fold-body { padding-left: 0 }
-  .opt-browser .fold > summary { flex-wrap: wrap; gap: var(--space-1) var(--space-3) }
-  .opt-browser .fold > summary .sum { width: 100%; margin-left: var(--space-6); text-align: left }
+  .desk-options .fold-body { padding-left: 0 }
+  .desk-options .fold > summary { flex-wrap: wrap; gap: var(--space-1) var(--space-3) }
+  .desk-options .fold > summary .sum { width: 100%; margin-left: var(--space-6); text-align: left }
   .opt-browser .can-head { flex-wrap: nowrap }
 }
-@media (prefers-reduced-motion: reduce) { .opt-browser .fold > summary .chev { transition: none } }
+@media (prefers-reduced-motion: reduce) { .desk-options .fold > summary .chev { transition: none } }
 
 .opt-cache-icon {display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: color-mix(in oklab, var(--elevated-2) 80%, var(--canvas)); border: 1px solid var(--hairline); color: var(--fg-muted); flex: none }

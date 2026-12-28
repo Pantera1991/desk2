@@ -10,6 +10,7 @@ import { isMac } from "@/lib/platform";
 import { displayCombo, matchesKeyEvent } from "@/lib/keys";
 import { selectAllPressed } from "@/lib/chatSelection";
 import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
+import { showBot } from "@/lib/showBot";
 import { agentName } from "@/lib/projectView";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import { useDesk } from "@/state/deskContext";
@@ -32,7 +33,7 @@ import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
-import { CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
+import { BotCallConsentNotice, CallVoiceConsentNotice } from "./CallVoiceConsentNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import { watchClipNotices } from "@/lib/clipNotice";
 import { NoticesProvider, useNotices } from "@/state/notices";
@@ -56,12 +57,26 @@ import { useUnreadVersions } from "@/state/whatsNew";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
+import { onChatHistoryWriteError } from "@/lib/chatHistory";
 import { prefetchModelsInBackground } from "@/lib/modelCatalogCache";
 import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "upd" } | { kind: "quit" } | null;
+type Dlg = { kind: "upd" } | { kind: "quit"; system?: boolean } | null;
+
+function ChatHistoryErrorNotice() {
+  const tr = useTr();
+  const toast = useToast();
+  const lastShown = useRef(0);
+  useEffect(() => onChatHistoryWriteError(({ error }) => {
+    const now = Date.now();
+    if (now - lastShown.current < 30_000) return;
+    lastShown.current = now;
+    toast(tr("Nie udało się zapisać historii rozmowy ({error}). Sprawdź miejsce na dysku.").replace("{error}", error));
+  }), [toast, tr]);
+  return null;
+}
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
@@ -70,6 +85,7 @@ export function AppShell() {
     <div className="app2">
       <ToastProvider>
         <VoiceEngineNotice />
+        <ChatHistoryErrorNotice />
         <UnsavedFilesCount />
         <NoticesProvider><ShellInner /></NoticesProvider>
       </ToastProvider>
@@ -572,11 +588,14 @@ function ShellInner() {
       else if (id === "preview") ctx.openPreview();
       else if (id === "restore") ctx.reopenTerminal();
       else if (id === "account") ctx.requestAccountSwitch();
-      else if (id === "quit") {
+      else if (id === "quit" || id === "system-quit") {
         ctx.setPaletteOpen(false);
         ctx.setRunOpen(false);
         ctx.setNewProjectOpen(false);
-        setDlg({ kind: "quit" });
+        setDlg({ kind: "quit", system: id === "system-quit" });
+        if (id === "system-quit") void api.systemQuitDialogShown().catch(() => {});
+      } else if (id === "system-quit-expired") {
+        setDlg((dialog) => dialog?.kind === "quit" && dialog.system ? null : dialog);
       } else if (id === "close" && ctx.activeSlug) {
         askClose({ kind: "session", slug: ctx.activeSlug, sleep: true });
       } else if (id === "kill" && ctx.activeSlug) {
@@ -750,7 +769,14 @@ function ShellInner() {
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay
-          onReply={() => go("rozmowa")}
+          onReply={(bot) => {
+            if (bot) {
+              showBot(bot.id, bot.runId);
+              go("boty");
+            } else {
+              go("rozmowa");
+            }
+          }}
           onBus={() => go("workflow")}
           toast={toast}
         />
@@ -775,6 +801,7 @@ function ShellInner() {
       <TopRightStack behind={historyOpen || paletteOpen}>
         <NoticeCards locked={locked} quiet={active === "opcje" || active === "start"} onSettings={openNoticeSettings} />
         <CallVoiceConsentNotice locked={locked} />
+        <BotCallConsentNotice locked={locked} />
         <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>

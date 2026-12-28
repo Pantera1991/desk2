@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from "vitest";
 import type { SessionInfo, SleptSession } from "@desk2/protocol";
 import { ChatStore } from "./chatStore";

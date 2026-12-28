@@ -77,7 +77,7 @@ class DeskIrohModule : Module() {
           initialSpeaker = speaker,
           phoneEars = phoneEars,
           onEvent = { json -> sendEvent("onCallAudioEvent", mapOf("json" to json)) },
-          onLevel = { level -> sendEvent("onCallAudioLevel", mapOf("level" to level)) },
+          onLevel = { level, source -> sendEvent("onCallAudioLevel", mapOf("level" to level, "source" to source)) },
         )
         try {
           engine.start()

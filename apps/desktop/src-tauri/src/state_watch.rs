@@ -24,7 +24,6 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
             crate::agent_calls::hook_event(&app, &path);
             if let Some((slug, ts)) = crate::hooks::read_turn(&path) {
                 crate::owner_events::turn(&app, &slug, ts);
-                crate::proof::on_codex_terminal_turn(&app, &slug);
             }
             if let Some(state) = read_state(&path) {
                 if state.state == crate::hooks::State::Exited
@@ -35,8 +34,6 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
                 if matches!(state.event.as_str(), "Stop" | "StopFailure" | "Notification") { crate::note_terminal_limit(&app, &state.slug); }
                 crate::owner_events::terminal(&app, state.clone());
                 crate::ci_return::terminal(&app, &path, &state);
-                crate::front::on_terminal_hook(&app, &path, &state);
-                crate::proof::on_terminal_hook(&app, &path, &state);
                 let _ = app.emit("session-state", state);
             }
         }

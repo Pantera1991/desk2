@@ -1,15 +1,16 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Bootstrap, Layout } from "@desk2/protocol";
+import { listedSwarms, swarmSlugs, type Bootstrap, type Layout } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { closeBeside, openBeside, useLinks } from "@/lib/links";
 import { nativeBrowser, sessionBrowserId } from "@/lib/nativeBrowser";
 import { usePageStage } from "@/lib/pageStage";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
+import { showSwarm, useShownSwarm } from "@/lib/shownSwarm";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
@@ -52,8 +53,11 @@ import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
+import { focusQuietly, isQuietFocus } from "@/lib/quietFocus";
 import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
+import { resolveHandoffSource } from "@/lib/handoffSource";
+import { isLoose, showLoose } from "@/lib/keptChats";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
 import { isQuestionTool } from "@/lib/attention";
@@ -66,7 +70,9 @@ import { useShownArtifact } from "./artifacts/artifactData";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
-import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
+import { SwarmRow } from "./flow/SwarmRows";
+import { SwarmScreen } from "./flow/SwarmScreen";
+import { buildSesModel, rootPathOf, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import { useSessionBackground } from "@/components/BackgroundPanel";
@@ -103,6 +109,8 @@ export function SessionsView() {
   const changesOpen = useChangesPane(activeChat).open;
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
   const keysRef = useRef<((e: React.KeyboardEvent) => void) | null>(null);
+  const activeRef = useRef(activeSlug);
+  activeRef.current = activeSlug;
   const [launcher,setLauncher]=useState<{path:string;agent:string}|null>(null);
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
@@ -124,7 +132,8 @@ export function SessionsView() {
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
   const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
   const bots: Bot[] = botsQuery.data ?? [];
-  const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
+  const [fromChat, setFromChat] = useState<{ slug: string; title: string; fromChat: string } | null>(null);
+  const prevActiveRef = useRef(activeSlug);
   const queued = useQueued(tauri && !locked);
   const background = useSessionBackground(tauri && !locked, now);
   const mainProjectPaths = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => p.path), [projects]);
@@ -166,7 +175,9 @@ export function SessionsView() {
       setActiveSlug(slug);
       try { sessionStorage.removeItem("desk.focusSlug"); } catch { /* ignore */ }
       void api.handoffForSession(slug).then((rec) => {
-        if (rec) setFromChat({ title: rec.title, fromChat: rec.fromChat });
+        if (rec) {
+          setFromChat({ slug, title: rec.title, fromChat: rec.fromChat });
+        }
       }).catch(() => {});
       return true;
     };
@@ -182,6 +193,12 @@ export function SessionsView() {
     window.addEventListener("desk2:focus-session", onFocus);
     return () => window.removeEventListener("desk2:focus-session", onFocus);
   }, [sessions, setActiveSlug, qc]);
+
+  useEffect(() => {
+    const prev = prevActiveRef.current;
+    prevActiveRef.current = activeSlug;
+    if (fromChat && activeSlug !== fromChat.slug && prev === fromChat.slug) setFromChat(null);
+  }, [activeSlug, fromChat]);
 
   const [nativeFile, setNativeFile] = useState(false);
   usePageStage("preview", () => document.querySelector(".se .se-preview .native-slot"), nativeFile);
@@ -199,22 +216,42 @@ export function SessionsView() {
     () => agents.filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id)),
     [agents],
   );
-  const threadOverrides = useMemo(() => sessionOverrides(threads, agents), [threads, agents]);
-  // Read again when a chat opens or a session comes: a kept name changes only in an open chat.
-  const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const { data: flowRuns } = useFlowRuns();
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
+  const threadOverrides = useMemo(
+    () => sessionOverrides(threads, agents, {
+      sessions: [...sessions, ...hiddenSessions, ...(layout?.slept ?? [])],
+      layout,
+      flows,
+    }),
+    [threads, agents, sessions, hiddenSessions, layout, flows],
+  );
+  // Read again when a chat opens or a session comes: a kept name changes only in an open chat.
+  const chatNames = useMemo(() => kept.tileNames(), [kept, threads, sessions, hiddenSessions]); // eslint-disable-line react-hooks/exhaustive-deps
   const disk = useWorktreeDisk();
   const notices = useNotices();
   const { dots } = notices.view;
   // Marked by hand, or something came that was not opened yet, here or on a phone.
   const listed = useMemo(() => layout && { ...layout, unread: [...(layout.unread ?? []), ...dots] }, [layout, dots]);
+  const shown = useShownSwarm();
+  const minute = Math.floor(now / 60_000);
+  const swarms = useMemo(() => listedSwarms(flowRuns ?? [], minute * 60_000), [flowRuns, minute]);
+  // A swarm is one row: the sessions of its agents are in it, not next to it. The one the owner looks at stays.
+  const theirs = useMemo(() => swarmSlugs(swarms), [swarms]);
+  const looked = !shown && activeSlug && theirs.has(activeSlug) ? activeSlug : null;
   const model = useMemo(
-    () => (listed ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, missingFolders, dirtyCounts, layout: listed, now, accounts, programs, threadOverrides, chatNames, flows, chatDir, disks: disk.disks, cloudRuns, tr }) : null),
-    [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, chatNames, flows, chatDir, disk, cloudRuns, tr],
+    () => {
+      if (!listed) return null;
+      const own = <T extends { slug: string }>(all: T[]) => (theirs.size ? all.filter((s) => s.slug === looked || !theirs.has(s.slug)) : all);
+      return buildSesModel({
+        projects, sessions: own(sessions), hidden: own(hiddenSessions), states, branches, missingFolders, dirtyCounts, layout: theirs.size ? { ...listed, slept: own(listed.slept ?? []) } : listed,
+        now, accounts, programs, threadOverrides, chatNames, flows, swarms: swarms.map((run) => run.project), chatDir, disks: disk.disks, cloudRuns, tr,
+      });
+    },
+    [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, chatNames, flows, swarms, theirs, looked, chatDir, disk, cloudRuns, tr],
   );
+  const swarm = shown && flowRuns?.find((run) => run.id === shown.run);
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
   useEffect(() => {
@@ -319,11 +356,9 @@ export function SessionsView() {
     const focus = params.get("focus");
     const kind = params.get("kind");
     if (!focus || !model) return;
-    if (kind === "session") setActiveSlug(focus);
-    else {
-      const hit = model.sessions.find((session) => session.projId === focus || session.slug === focus);
-      if (hit) setActiveSlug(hit.slug);
-    }
+    const slug = kind === "session" ? focus : model.sessions.find((session) => session.projId === focus || session.slug === focus)?.slug;
+    // The model changes all the time: what is active already is not chosen again, which would close a swarm.
+    if (slug && slug !== activeRef.current) setActiveSlug(slug);
   }, [model, setActiveSlug]);
 
   const readSlug = useRef<string | null>(null);
@@ -534,6 +569,7 @@ export function SessionsView() {
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
+    removeProject: (path: string, name: string) => askClose({ kind: "project", path, name, remove: true }),
     closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
     sleepSession: (slug: string) => askClose({ kind: "session", slug, sleep: true }),
     showSessions: (slugs: string[]) => restoreSessionTiles(slugs),
@@ -650,7 +686,7 @@ export function SessionsView() {
       }
       if (isDestructiveAction(id)) {
         const name = model.projects.find((p) => p.path === target.projectPath)?.name ?? target.name;
-        askClose({ kind: "project", path: target.projectPath, name, remove: true });
+        actions.removeProject(target.projectPath, name);
         return;
       }
       if (id === "close") {
@@ -676,6 +712,7 @@ export function SessionsView() {
           const nextAwake =
             sessions.find((s) => !sleptNow.has(s.slug) && belongsToProject(s.path, target.projectPath)) ??
             sessions.find((s) => !sleptNow.has(s.slug));
+          focusQuietly(nextAwake?.slug);
           if (nextAwake) setActiveSlug(nextAwake.slug);
         }
         toast(t("ctx.slept"));
@@ -741,20 +778,48 @@ export function SessionsView() {
   };
 
   const activeThread = threads.find(t => t.meta.tile === activeSlug);
+  const visibleFromChat = fromChat && fromChat.slug === activeSlug ? fromChat : null;
+  const handoffSource = visibleFromChat
+    ? resolveHandoffSource(visibleFromChat.fromChat, {
+        sessions,
+        hiddenSessions,
+        slept: layout.slept,
+        looseThreadIds: threads.filter(isLoose).map((t) => t.meta.id),
+        looseRecordIds: (kept.loose?.() ?? []).map((r) => r.id),
+      })
+    : null;
+  const openHandoffSource = () => {
+    if (!handoffSource) return;
+    setFromChat(null);
+    if (handoffSource.kind === "session") {
+      setActiveSlug(handoffSource.slug);
+    } else if (handoffSource.kind === "hiddenSession") {
+      void restoreSessionTiles([handoffSource.slug]).catch(fail);
+    } else {
+      showLoose(handoffSource.id);
+      void navigate({ to: SCREEN_ROUTE.rozmowa });
+    }
+  };
   const overlayOpen = paletteOpen || runOpen || newProjectOpen || locked || historyOpen || closing || !!accountSwitchSlug || !!accountAsk;
   const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
   const edited = model.projects.find((p) => p.path === dialogTarget?.id);
   return (
-    <FilePanelLayout sessionKey={activeSlug ?? ""} root={pathOf(activeSlug ?? "") ?? ""}
-      tile={headless ? undefined : activeSlug ?? undefined} base={headless ? activeThread.meta.fileBase : undefined}
-      conversation={activeThread?.chat.sessionId ?? sessions.find(s => s.slug === activeSlug)?.sessionId}
-      review={activeSlug && !isCloudSlug(activeSlug) ? { tile: activeSlug } : undefined}
-      turns={headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined}>
+    <FilePanelLayout {...(swarm ? { sessionKey: `swarm:${swarm.id}`, root: swarm.project } : {
+      sessionKey: activeSlug ?? "", root: pathOf(activeSlug ?? "") ?? "",
+      tile: headless ? undefined : activeSlug ?? undefined, base: headless ? activeThread.meta.fileBase : undefined,
+      conversation: activeThread?.chat.sessionId ?? sessions.find(s => s.slug === activeSlug)?.sessionId,
+      review: activeSlug && !isCloudSlug(activeSlug) ? { tile: activeSlug } : undefined,
+      turns: headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined,
+    })}>
     <>
-      {fromChat && (
+      {visibleFromChat && (
         <div className="muted" style={{ padding: "8px 16px" }}>
-          Z rozmowy{fromChat.title ? ` · ${fromChat.title}` : ""}
-          <button className="btn-ghost" onClick={() => { setFromChat(null); void navigate({ to: SCREEN_ROUTE.rozmowa }); }}>Rozmowa</button>
+          {tr("Z rozmowy")}{visibleFromChat.title ? ` · ${visibleFromChat.title}` : ""}
+          {handoffSource ? (
+            <button className="btn-ghost" onClick={openHandoffSource}>{tr("Rozmowa")}</button>
+          ) : (
+            <span> · {tr("nie ma już źródłowej rozmowy")}</span>
+          )}
         </div>
       )}
       {launcher&&<ChatLauncher path={launcher.path} initial={launcher.agent} agents={agents} accounts={accounts} onClose={()=>setLauncher(null)}
@@ -776,6 +841,16 @@ export function SessionsView() {
           model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
           startupRestoring,
           browserOpen,
+          swarms: {
+            list: swarms.map((run) => ({ id: run.id, projId: rootPathOf(run.project, projects), manager: run.manager })),
+            shown: swarm ? { id: swarm.id, projId: rootPathOf(swarm.project, projects) } : null,
+            show: (id: string) => showSwarm(id),
+            row: (id: string, shortcut: string, keyOn: boolean, onOpen: () => void, depth?: number) => {
+              const run = swarms.find((r) => r.id === id);
+              return run ? <SwarmRow key={id} run={run} shortcut={shortcut} keyOn={keyOn} onOpen={onOpen} depth={depth} /> : null;
+            },
+            screen: (lead: ReactNode) => swarm && <SwarmScreen key={swarm.id} run={swarm} lead={lead} agent={shown.agent} onAgent={(agent) => showSwarm(swarm.id, agent)} />,
+          },
           worktreesOnDisk: (project: string) => newWorktreesOnDisk(project, disk),
           keys: layout.keys,
           isTauri: tauri,
@@ -830,7 +905,7 @@ export function SessionsView() {
                   // Not on mouse down: the message field takes the focus then, which would break selecting text.
                   onClick={() => { if (window.getSelection()?.isCollapsed !== false) setActiveSlug(slug); }}>
                   <div className="sheet grow" style={{ flex: 1 }}>
-                    <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} go={(to) => go(to)} />
+                    <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} holdScroll={() => isQuietFocus(slug)} go={(to) => go(to)} />
                   </div>
                 </div>,
                 host,

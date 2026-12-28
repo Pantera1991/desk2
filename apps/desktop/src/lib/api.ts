@@ -1,3 +1,4 @@
+import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { LiveRisk } from "./liveSession";
@@ -79,12 +80,11 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowStartOptions, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
 import {
   ARTIFACT_EVENT,
-  PROOF_CHANGED_EVENT,
   REJECTED_CHANGED_EVENT,
   type Artifact,
   type ArtifactEvent,
@@ -96,7 +96,6 @@ import {
   type FrontSnapshot,
   type FrontText,
   type Passes,
-  type ProofView,
   type RejectedIdea,
   type RejectedSource,
 } from "@desk2/protocol";
@@ -239,6 +238,7 @@ import type {
   VoiceLevelEvent,
   VoiceOutputLevelEvent,
   VoiceModelStatus,
+  CallTimingEntry,
   CallVoiceStatus,
   VoiceLiveEngineStatus,
   VoiceLiveEvent,
@@ -1437,6 +1437,12 @@ export const api = {
   openCameraSettings: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_camera_settings");
   },
+  systemQuitDialogShown: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("system_quit_dialog_shown");
+  },
+  cancelSystemQuit: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("cancel_system_quit");
+  },
   quitDesk: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("quit_desk");
   },
@@ -1841,6 +1847,7 @@ export const api = {
         },
   /** An update or restart is about to close Desk: `cb` writes down what works now. */
   onUpdateLeaving: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("update://leaving", cb) : () => {}),
+  onChatHistoryFlush: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("chat-history://flush", cb) : () => {}),
   updateResumeSave: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> => invoke("update_resume_save", { ...plan }),
   updateResumeCheckpoint: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> =>
     isTauriRuntime() ? invoke("update_resume_checkpoint", { ...plan }) : undefined,
@@ -1864,16 +1871,62 @@ export const api = {
     chatFixturePerm.set(chatId, permission);
     return null;
   },
+  chatMcpLive: (chatId: string, operation?: McpOperation): Promise<McpServer[]> =>
+    isTauriRuntime() ? invoke("chat_mcp_live", { chatId, operation: operation ?? null }) : Promise.resolve([]),
+  chatShellRun: (chatId: string, cwd: string, command: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("chat_shell_run", { chatId, cwd, command })
+      : Promise.reject(new Error("Polecenia powłoki działają tylko w aplikacji desktopowej Desk.")),
+  chatShellStop: (runId: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("chat_shell_stop", { runId }) : Promise.resolve(false),
+  chatHistoryList: (): Promise<import("./chatHistory").ChatHistoryIndexEntry[]> =>
+    isTauriRuntime() ? invoke("chat_history_list") : Promise.resolve([]),
+  chatHistoryRead: (id: string, opts?: { limit?: number; before?: number }): Promise<import("./chatHistory").ChatHistoryPage | null> =>
+    isTauriRuntime() ? invoke("chat_history_read", { id, limit: opts?.limit ?? null, before: opts?.before ?? null }) : Promise.resolve(null),
+  chatHistoryWrite: (
+    record: import("./chatHistory").StoredConversation,
+    opts?: { keepPrefix?: number; baseFirstTurnId?: string; verify?: boolean; onlyIfLonger?: boolean },
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry> =>
+    invoke("chat_history_write", {
+      record,
+      keepPrefix: opts?.keepPrefix ?? null,
+      baseFirstTurnId: opts?.baseFirstTurnId ?? null,
+      verify: opts?.verify ?? null,
+      onlyIfLonger: opts?.onlyIfLonger ?? null,
+    }),
+  chatHistoryPatchMeta: (
+    id: string,
+    patch: import("./chatHistory").MetaPatch,
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry | null> =>
+    isTauriRuntime() ? invoke("chat_history_patch_meta", { id, patch }) : Promise.resolve(null),
+  chatHistoryCopy: (
+    fromId: string,
+    toId: string,
+    toKind: import("./chatHistory").StoredKind,
+    patch?: import("./chatHistory").MetaPatch,
+  ): Promise<import("./chatHistory").ChatHistoryIndexEntry | null> =>
+    isTauriRuntime() ? invoke("chat_history_copy", { fromId, toId, toKind, patch: patch ?? null }) : Promise.resolve(null),
+  chatHistoryDelete: (id: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke("chat_history_delete", { id }) : Promise.resolve(false),
+  chatHistoryStats: (): Promise<import("./chatHistory").ChatHistoryStats | null> =>
+    isTauriRuntime() ? invoke("chat_history_stats") : Promise.resolve(null),
+  chatHistoryRecover: (
+    request: import("./chatHistory").RecoverRequest,
+  ): Promise<import("./chatHistory").RecoverResult | null> =>
+    isTauriRuntime() ? invoke("chat_history_recover", { request }) : Promise.resolve(null),
+  chatHistoryFlushed: (): Promise<void> =>
+    isTauriRuntime() ? invoke("chat_history_flushed") : Promise.resolve(),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
-  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments });
+  /** `owner`: the owner wrote this message. A Manager may start a swarm only while it works on one. */
+  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }) });
     else fixtureSend(chatId, text, chatFixturePerm.get(chatId) === "ask");
   },
   /** A message for the running turn (Claude only); `message_taken` with its id (a UUID) tells when it was read. Rejects when the agent cannot take it now. */
-  chatSteer: async (chatId: string, id: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments });
+  chatSteer: async (chatId: string, id: string, text: string, attachments: ChatAttachment[], botCall?: true, owner?: true): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments, ...(botCall && { botCall }), ...(owner && { owner }) });
     else throw new Error("No turn is running");
   },
   /** Takes a given message back. False: the agent has read it. */
@@ -2159,7 +2212,8 @@ export const api = {
   flowList: async (): Promise<FlowView[]> => (isTauriRuntime() ? invoke<FlowView[]>("flow_list") : flowFixture.list()),
   flowRuns: async (): Promise<FlowRun[]> => (isTauriRuntime() ? invoke<FlowRun[]>("flow_runs") : flowFixture.runs()),
   /** Starts the version the owner saw (`hash`); resolves to the id of the run. */
-  flowRun: async (project: string, id: string, hash: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash }) : flowFixture.start(id)),
+  flowRun: async (project: string, id: string, hash: string, options: FlowStartOptions = {}): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash, options }) : flowFixture.start(id, options),
   /** The run goes on with this version from the next step. */
   flowApply: async (run: string, hash: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("flow_apply", { run, hash });
@@ -2171,6 +2225,17 @@ export const api = {
   flowSay: async (run: string, role: string | null, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_say", { run, role, text }) : flowFixture.say(run, role, text)),
   flowAnswer: async (run: string, question: number, text: string): Promise<void> =>
     isTauriRuntime() ? invoke("flow_answer", { run, question, text }) : flowFixture.answer(run, question, text),
+  /** Stops one session; the others go on. `role` is a key of `FlowRun.roles`, here and below. */
+  flowStopSession: async (run: string, role: string): Promise<void> => (isTauriRuntime() ? invoke("flow_stop_session", { run, role }) : flowFixture.stopSession(run, role, true)),
+  flowResumeSession: async (run: string, role: string): Promise<void> => (isTauriRuntime() ? invoke("flow_resume_session", { run, role }) : flowFixture.stopSession(run, role, false)),
+  /** Joins the finished change into the main branch on this computer; `FlowRun.main` tells how it goes. */
+  flowMerge: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_merge", { run }) : flowFixture.merge(run, "merged")),
+  /** Takes it back, as long as nothing was added to the main branch since. */
+  flowUnmerge: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_unmerge", { run }) : flowFixture.merge(run, "undone")),
+  /** A repair of a finished change: the run goes on with a new part. */
+  flowFix: async (run: string, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_fix", { run, text }) : flowFixture.fix(run, text)),
+  /** The finished change as a unified diff: one file, or all of them. */
+  flowDiff: async (run: string, path: string | null): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_diff", { run, path }) : flowFixture.diff(path)),
   /** The last lines of a session's terminal. */
   flowPeek: async (run: string, role: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_peek", { run, role }) : flowFixture.peek(role)),
   /** The session to change a workflow in; resolves to its slug. */
@@ -2525,20 +2590,6 @@ export const api = {
     if (isTauriRuntime()) await invoke<void>("ci_return_stop", { path, stop });
   },
 
-  // --- Desk-verified proof (proof/) ---
-  proofView: async (cwd: string, baseRef?: string | null, session?: string | null): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_view", { cwd, baseRef: baseRef ?? null, session: session ?? null }) : null,
-  proofConfirm: async (cwd: string, checkIds: string[]): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_confirm", { cwd, checkIds }) : null,
-  proofRun: async (cwd: string, baseRef?: string | null, force = false): Promise<ProofView | null> =>
-    isTauriRuntime() ? invoke<ProofView>("proof_run", { cwd, baseRef: baseRef ?? null, force }) : null,
-  proofCancel: async (cwd: string): Promise<boolean> =>
-    isTauriRuntime() ? invoke<boolean>("proof_cancel", { cwd }) : false,
-  onProofChanged: async (cb: (cwd: string) => void): Promise<() => void> => {
-    if (!isTauriRuntime()) return () => {};
-    return listen<string>(PROOF_CHANGED_EVENT, (ev) => cb(ev.payload));
-  },
-
   // --- Frontend screen checker (front/) ---
   frontDetect: async (cwd: string): Promise<FrontProject[]> =>
     isTauriRuntime() ? invoke<FrontProject[]>("front_detect", { cwd }) : [],
@@ -2595,14 +2646,6 @@ export const api = {
   frontPrepareMocks: async (cwd: string, dir?: string | null): Promise<FrontFixResult | null> =>
     isTauriRuntime()
       ? invoke<FrontFixResult>("front_prepare_mocks", { cwd, dir: dir ?? null })
-      : null,
-  frontSetAutoFix: async (
-    cwd: string,
-    enabled: boolean,
-    dir?: string | null,
-  ): Promise<FrontStateEnvelope | null> =>
-    isTauriRuntime()
-      ? invoke<FrontStateEnvelope>("front_set_auto_fix", { cwd, dir: dir ?? null, enabled })
       : null,
   onFrontEvent: async (cb: (batch: FrontEventBatch) => void): Promise<() => void> => {
     if (!isTauriRuntime()) return () => {};
@@ -2736,6 +2779,8 @@ export const api = {
           needsConsent: false,
           codexReady: false,
         },
+  callVoiceTimings: async (): Promise<CallTimingEntry[]> =>
+    isTauriRuntime() ? invoke<CallTimingEntry[]>("call_voice_timings") : [],
   voiceEngineSet: async (choice: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set", { choice }) : voiceFixtureEngineSet(choice),
   voiceEngineSetKey: async (provider: string, key: string): Promise<VoiceLiveEngineStatus> =>
@@ -2883,6 +2928,9 @@ export const api = {
       return;
     }
     callFixtureStart(call);
+  },
+  botCallCheckRing: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("bot_call_check_ring", { id });
   },
   callPendingDismiss: async (id: string): Promise<boolean> =>
     // Outside the app there is no phone to compete with: the claim is won.

@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -21,7 +20,7 @@ beforeEach(() => { system.linux = false; localStorage.clear(); setPrefs({ gestur
 
 it("turns a gesture off and on for good, and counts it", () => {
   const view = screen();
-  expect(card(view, "F", "F2")).toMatchObject({ on: true, missing: false });
+  expect(card(view, "F", "F2")).toMatchObject({ on: true });
   const before = view.renderVals().enabledCount;
   card(view, "F", "F2").toggle();
   expect(card(view, "F", "F2").on).toBe(false);
@@ -44,18 +43,22 @@ it("has one setting for the face unlock, here and in its own card", () => {
 it("has no face unlock to turn on in Linux", () => {
   system.linux = true;
   const view = screen();
-  expect(card(view, "F", "F3")).toMatchObject({ on: false, missing: true });
-  card(view, "F", "F3").toggle();
-  expect(getPrefs().faceUnlock).toBe(false);
+  expect(card(view, "F", "F3")).toBeUndefined();
+  expect(view.renderVals().total).toBe(4);
 });
 
-it("says so when Desk does not know a gesture yet, instead of a switch that pretends", () => {
+it("hides unsupported gestures and keeps their saved settings", () => {
+  setPrefs({ gesturesOff: ["A1", "B5"] });
   const view = screen();
-  expect(card(view, "A", "A1")).toMatchObject({ on: false, missing: true });
-  card(view, "A", "A1").toggle();
-  expect(getPrefs().gesturesOff).toEqual([]);
+  expect(view.renderVals().groups).toHaveLength(2);
+  expect(view.renderVals().total).toBe(5);
+  expect(card(view, "A", "A1")).toBeUndefined();
+  expect(card(view, "C", "C1")).toBeDefined();
   const html = renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), view.renderVals(), (s: string) => s)));
-  expect(html).toContain("Tego gestu Desk jeszcze nie rozpoznaje.");
-  view.setState({ group: GROUP.C });
-  expect(view.renderVals().gestures.filter((g: any) => !g.missing).map((g: any) => g.id)).toEqual(["C1", "C5"]);
+  expect(html).not.toContain("pa pa");
+  expect(html).not.toContain("odejście od komputera");
+  expect(html).not.toContain("Wzrok: skalibrowany");
+  expect(html).not.toContain("Wskazywanie i klik");
+  card(view, "F", "F2").toggle();
+  expect(readPrefs().gesturesOff).toEqual(["A1", "B5", "F2"]);
 });

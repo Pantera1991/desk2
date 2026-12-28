@@ -71,6 +71,37 @@ describe('the call screen', () => {
     expect(call.decline).toHaveBeenCalledOnce();
   });
 
+  it('transitions smoothly in-place from ringing to connecting, listening, and ended without dropping glow components', () => {
+    const ring = { id: 'r-flow', agent: 'claude', title: 'Claude dzwoni', reason: 'Ready?', project: null, initialPrompt: null, ts: 1 };
+    let state: CallState = { ...initialCallState(), phase: 'ringing', ring };
+    const call = {
+      get state() { return state; },
+      open: vi.fn(), answer: vi.fn(), decline: vi.fn(), end: vi.fn(), toggleMute: vi.fn(), setTyping: vi.fn(),
+      tryAgain: vi.fn(), dismissProblem: vi.fn(), bargeIn: vi.fn(), submitText: vi.fn(), onLevel: vi.fn(() => () => {}),
+    };
+    const on = { onWake: vi.fn(), onSpeaker: vi.fn(), onCopy: vi.fn(async (_: string) => true), onClose: vi.fn(), onSettings: vi.fn() };
+    shown = mount(() => <CallScreen w={w} call={call} computer="Mac" canWake waking={false} note={null} speaker={false} {...on} />);
+
+    expect(shown.all('CallAura')[0].props.mode).toBe('ring');
+    expect(shown.all('DockAura')[0].props.mode).toBe('ring');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('ring');
+
+    // Answer: transitions directly to connect, then listening, keeping the exact same glow slots.
+    state = { ...state, phase: 'connecting' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('connect');
+    expect(shown.all('DockAura')[0].props.mode).toBe('connect');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('connect');
+
+    state = { ...state, phase: 'listening', callId: 'r-flow' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('listen');
+    expect(shown.all('DockAura')[0].props.mode).toBe('listen');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('listen');
+
+    // Ended / missed / declined: glow switches cleanly to off.
+    state = { ...state, phase: 'ended' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('off');
+  });
+
   it('marks an incoming call from a bot with the Bot badge and icon', () => {
     const { texts, all, press, call } = screen({
       phase: 'ringing', callId: null,
@@ -220,6 +251,58 @@ describe('the call screen', () => {
     expect(on.onSettings).toHaveBeenCalledOnce();
     expect(call.open).toHaveBeenCalledWith(true);
     expect(on.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows a clear OpenAI consent prompt instead of a second Answer screen when a bot needs consent', () => {
+    const { press, call, texts, all } = screen({
+      phase: 'ended',
+      failure: 'openai_consent',
+      error: 'consent required',
+      ring: { id: 'bot-call-1', agent: 'codex', title: 'Bot dzwoni', reason: 'Result', project: null, initialPrompt: null, ts: 1 },
+    });
+    expect(texts()).toContain('Consent to send words to OpenAI');
+    expect(texts()).not.toContain('Answer');
+    expect(all('CallAura')[0].props.mode).toBe('off');
+    press('Connect after allowing')!.onPress();
+    press('Decline')!.onPress();
+    expect(call.answer).toHaveBeenCalledWith(false, { allowBotOpenai: true });
+    expect(call.decline).toHaveBeenCalledOnce();
+  });
+
+  it('embeds one-tap bot OpenAI consent and computer-voice alternative on the same incoming ring screen', () => {
+    const { press, call, texts } = screen({
+      phase: 'ringing',
+      callId: null,
+      ring: {
+        id: 'bot-call-2',
+        agent: 'claude',
+        title: 'Monitor dzwoni',
+        reason: 'Report ready.',
+        project: null,
+        initialPrompt: null,
+        ts: 1,
+        botOpenaiConsentNeeded: true,
+        botWordsNeedOpenai: false,
+      },
+    });
+    expect(texts()).toEqual(expect.arrayContaining(['Answer & allow', 'Answer with computer voice', 'Decline']));
+    press('Answer & allow')!.onPress();
+    press('Answer with computer voice')!.onPress();
+    expect(call.answer.mock.calls).toEqual([[false, { allowBotOpenai: true }], [false]]);
+  });
+
+  it('shows the active voice engine and fallback reason under the header during a call', () => {
+    const codex = screen({ phase: 'listening', voiceRoute: { engine: 'codex', reason: 'codex_active' } });
+    expect(codex.texts()).toContain('ChatGPT via Codex');
+    codex.unmount();
+
+    const resetAt = Math.floor(new Date(2026, 11, 28, 13, 9, 0).getTime() / 1000);
+    const limited = screen({ phase: 'listening', voiceRoute: { engine: 'local', reason: 'rate_limited', resetAt } });
+    expect(limited.texts()).toContain('Computer voice · Codex limit until 13:09');
+    limited.unmount();
+
+    const noBot = screen({ phase: 'listening', voiceRoute: { engine: 'local', reason: 'bot_no_consent' } });
+    expect(noBot.texts()).toContain('Computer voice · no OpenAI consent for this bot');
   });
 
   it('offers to wake a computer that does not answer', () => {

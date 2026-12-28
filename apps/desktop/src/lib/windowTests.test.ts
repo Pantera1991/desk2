@@ -1,7 +1,14 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import ciRaw from "../../../../.github/workflows/ci.yml?raw";
 
-const rustTests = import.meta.glob<string>("../../src-tauri/tests/*.rs", { query: "?raw", import: "default", eager: true });
+const testsDir = resolve(import.meta.dirname, "../../src-tauri/tests");
+const rustTests = Object.fromEntries(
+  readdirSync(testsDir)
+    .filter((f) => f.endsWith(".rs"))
+    .map((f) => [`../../src-tauri/tests/${f}`, readFileSync(resolve(testsDir, f), "utf8")]),
+);
 
 describe("Rust tests that open a real window", () => {
   it("open none on the Mac of a person, where the window would take the keyboard", () => {

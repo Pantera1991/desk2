@@ -232,7 +232,9 @@ fn remove_worktree_if_clean(path: &Path) {
     if !worktree_is_clean(path) {
         return;
     }
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let _ = fs::remove_dir_all(path);
+    crate::heavy::shared::remove_worktree_targets(&canon);
     crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
 }
 

@@ -56,6 +56,11 @@ Najmniej 20 × 20 px, zwykły przycisk 28. Gdy rysunek ma być mniejszy (przeł�
 - **Rozmowy i Boty** chowają listę tak jak Sesje: przy 810 px szerokości ekranu lista znika i wysuwa się na treść przyciskiem albo ⌘S. Po poszerzeniu wraca, chyba że właściciel sam ją schował.
 - **Lewy pasek**: na wierzchu są Sesje, Rozmowy, Makiety, Boty i Opcje oraz Start, bo do nich wraca się przez cały dzień. Reszta jest w „Więcej”: pliki i git są też w prawym panelu, a konta, serwery czy skille ustawia się rzadko. Każdą pozycję z „Więcej” można przypiąć. Otwarty ekran jest zawsze widać na pasku, a kropki schowanych pozycji przechodzą na „Więcej”.
 - **Niskie okno**: lewy pasek najpierw oddaje puste miejsce, potem zmniejsza przyciski. Przypięte, które się nie mieszczą, zostają w „Więcej”.
+- **Rój** (kilku agentów nad jednym zadaniem): schemat agentów jest treścią główną, wiadomości panelem pomocniczym.
+  - Progi liczą się od miejsca, które dostał ekran roju, nie od okna, bo obok stoi lista sesji. Do 1030 px wiadomości kładą się na schemacie i otwiera je przycisk. Do 760 px opis wybranego agenta i jego terminal stoją jeden pod drugim. Do 560 px kłopoty i fakty gotowej zmiany są w jednej kolumnie.
+  - Karty agentów mają 180–208 px szerokości i zawsze 80 px wysokości, czy jest ich trzech, czy dwunastu. Od siedmiu torów pojedyncze części stoją w dwóch kolumnach, jak cegły. Gdy schemat i tak się nie mieści, przewija się tylko on.
+  - Części na tych samych plikach stoją w jednej ramce, od lewej do prawej w kolejności pracy.
+  - Na telefonie nie ma schematu: agenci są listą w grupach „Czeka na Ciebie”, „Pracuje”, „Czeka”, „Gotowe”, a „Zmiana” lub „Agenci”, „Wiadomości” i „Przebieg” to trzy widoki pod nagłówkiem. Główny przycisk albo pole pisania jest zawsze na dole. Pole dotyku ma tam najmniej 44 px.
 - Najmniejsze okno to 800 × 500. Nic nie może być w nim ucięte ani nachodzić na siebie.
 
 ## Gdzie źródła się różnią

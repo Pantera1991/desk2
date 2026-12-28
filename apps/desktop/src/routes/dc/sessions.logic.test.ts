@@ -3,7 +3,9 @@ import { Component } from "./sessions.logic";
 import { buildSesModel } from "../sessionsModel";
 import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { setAcpAgents } from "@/lib/tileChat";
+import { focusQuietly } from "@/lib/quietFocus";
 import { makeTr } from "@/i18n/tpl";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
@@ -190,6 +192,91 @@ describe("sessions.logic controller regressions", () => {
     },
   );
 
+  it.each([
+    ["pl", "Przywróć projekt", "Usuń z listy. Folder na dysku zostaje."],
+    ["en", "Restore project", "Remove from the list. The folder stays on disk."],
+  ] as const)("offers restore and removal without a main branch row in %s", (lang, restore, tip) => {
+    const tr = makeTr(lang);
+    const removeProject = vi.fn();
+    const { c } = makeController({ removeProject }, { tr, closed: [{ kind: "project", path: "/p/app" }] });
+    const project = c.props.model.projects[0];
+    c.props.model = { projects: [{ ...project, empty: true }], sessions: [] };
+    const vals = c.renderVals();
+    const row = vals.hosts[0].projects[0];
+    expect(row.nodes).toEqual([]);
+    const html = renderToStaticMarkup(renderTemplate(compile(template), vals, tr));
+    expect(html).toContain(restore);
+    expect(html).toContain(`data-tip="${tip}"`);
+    expect(html).not.toContain(`title="${tip}"`);
+    row.remove();
+    expect(removeProject).toHaveBeenCalledWith("/p/app", "app");
+  });
+
+  it.each(["sleeping", "hidden"] as const)("keeps the branch of a project with a %s session", (state) => {
+    const { c } = makeController({ removeProject: vi.fn() });
+    const { projects, sessions } = c.props.model;
+    c.props.model = {
+      projects: [{ ...projects[0], empty: true, hidden: state === "hidden" ? ["s1"] : [] }],
+      sessions: state === "sleeping" ? [{ ...sessions[0], slept: true }] : [],
+    };
+    const row = c.renderVals().hosts[0].projects[0];
+    expect(row.nodes.map((w: any) => w.branch)).toEqual(["main"]);
+    expect(row.canRemove).toBe(false);
+    if (state === "sleeping") expect(row.nodes[0].sessions[0].slept).toBe(true);
+    else expect(row.reopenText).toBe("Pokaż projekt");
+  });
+
+  it("the time of work does not count twice the seconds since the last reading", () => {
+    const { c } = makeController();
+    const work = { ...c.state.sessions[0], status: "working", elapsed: 60, readAt: Date.now() - 5000 };
+    c.state.tick = 100;
+    c.state.sessions = [work];
+    expect(JSON.stringify(c.renderVals())).toMatch(/Pracuje 1 min 0[56] s/);
+  });
+
+  it("keeps the worktree actions reachable in a project with no sessions", () => {
+    const closeWorktree = vi.fn();
+    const { c } = makeController({ closeWorktree, removeProject: vi.fn() });
+    const project = c.props.model.projects[0];
+    c.props.model = { projects: [{ ...project, empty: true, worktrees: [
+      ...project.worktrees,
+      { id: "/w/gone", path: "/w/gone", branch: "gone", label: "gone", missing: true },
+      { id: "/w/topic", path: "/w/topic", branch: "topic" },
+    ] }], sessions: [] };
+    const row = c.renderVals().hosts[0].projects[0];
+    expect(row.nodes.map((w: any) => w.branch)).toEqual(["gone", "topic"]);
+    expect(row.nodes[0].missing).toBe(true);
+    row.nodes[0].close();
+    expect(closeWorktree).toHaveBeenCalledWith("/w/gone", "gone");
+    expect(row.canRemove).toBe(true);
+  });
+
+  it("keeps the tree still when Desk picks another session, and scrolls to the one a person goes to", () => {
+    const { c } = makeController();
+    const [first] = c.props.model.sessions;
+    const list = (...ids: string[]) => ({ ...c.props.model, sessions: ids.map((id) => ({ ...first, id, slug: id })) });
+    const scrollIntoView = vi.fn();
+    const row = { scrollIntoView, closest: () => null };
+    c.rootEl = { querySelector: () => ({ querySelector: () => row, querySelectorAll: () => [] }) };
+    const show = (activeSlug: string | null, model = c.props.model) => {
+      scrollIntoView.mockClear();
+      c.props = { ...c.props, activeSlug, model };
+      c.renderVals();
+      c.revealFocused();
+      return scrollIntoView.mock.calls.length;
+    };
+
+    expect(show("s3", list("s1", "s2", "s3"))).toBe(1);
+    // ⌘⇧Q: the focused session leaves the list before anything else says which one comes next.
+    expect(show("s3", list("s1", "s2"))).toBe(0);
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    focusQuietly("s1");
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    expect(show("s1")).toBe(1);
+  });
+
   it("leaves out a branch whose sessions all stand under the one that gave them work", () => {
     const { c } = makeController();
     const project = c.props.model.projects[0];
@@ -205,6 +292,18 @@ describe("sessions.logic controller regressions", () => {
     expect(rows[0].sessions.map((x: any) => x.id)).toEqual(["s1", "k", "o2", "g"]);
     // Its branch is still told, by the session itself.
     expect(rows[0].sessions[1].tooltip).toContain("feat/kid");
+  });
+
+  it("puts a swarm under the Manager that started it, and above the sessions once that one is closed", () => {
+    const { c } = makeController();
+    const projId = c.props.model.projects[0].id;
+    const row = vi.fn((id: string, shortcut: string, _on: boolean, _open: () => void, depth: number) => createElement("i", { key: id }, `${id} ${shortcut} ${depth}`));
+    c.props.swarms = { list: [{ id: "own", projId }, { id: "led", projId, manager: "s1" }, { id: "left", projId, manager: "gone" }], shown: null, row };
+    const text = (slot: any) => renderToStaticMarkup(createElement("div", null, slot));
+    const [main] = c.renderVals().hosts[0].projects[0].nodes;
+    expect(text(main.swarms)).toMatch(/own \S+ 0.*left \S+ 0/);
+    expect(text(main.swarms)).not.toContain("led");
+    expect(text(main.sessions[0].swarms)).toMatch(/^<div><i>led \S+ 1<\/i><\/div>$/);
   });
 
   it("crowns the avatar of a session in Manager mode instead of calling it the lead", () => {
@@ -654,6 +753,13 @@ describe("sessions.logic controller regressions", () => {
     expect(escape.defaultPrevented).toBe(false);
   });
 
+  it("brings back a closed session also from the field of a chat, which has the focus after closing", () => {
+    const restoreClosed = vi.fn();
+    const { c } = makeController({ restoreClosed });
+    c.handleKeyDown(makeKeyEvent({ key: "T", metaKey: true, shiftKey: true, target: { tagName: "TEXTAREA", value: "", closest: () => null } }));
+    expect(restoreClosed).toHaveBeenCalledTimes(1);
+  });
+
   it("⌘1–9 selects the matching session even if another tab is already selected", () => {
     const { c, actions } = makeController();
     const base = c.props.model;
@@ -938,5 +1044,42 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.sessions[0].slept).toBe(true);
     expect(c.state.sessions[0].openWork).toBe(false);
     expect(c.lookOf(c.state.sessions[0])).toBe("idle");
+  });
+
+  it("restores the saved active session once it arrives after non-tmux startup restore instead of staying on a sleeping shell (N-5)", () => {
+    const homeProj: Project = { path: "/Users/tester", name: "tester", lastActiveMs: 1, isGit: false, worktreeOf: null, claudeSessions: 0 };
+    const sklepProj: Project = { path: "/Users/tester/sklep-test", name: "sklep-test", lastActiveMs: 2, isGit: true, worktreeOf: null, claudeSessions: 0 };
+    const sleptShell = { slug: "tester-shell-0", path: homeProj.path, agent: "shell", instance: 0 };
+    const restoredClaude: SessionInfo = { slug: "sklep-test-claude-1", path: sklepProj.path, agent: "claude", instance: 1 };
+    const layout = { lanes: [], autostart: [], titles: {}, colors: {}, runs: {}, slept: [sleptShell] } as unknown as Layout;
+
+    // Startup before restore_resume completes: only the sleeping shell is in the model.
+    const initialModel = buildSesModel({
+      projects: [homeProj, sklepProj],
+      sessions: [],
+      hidden: [],
+      states: [],
+      branches: new Map(),
+      layout,
+      now: 1000,
+    });
+    const { c } = makeController({}, { model: initialModel, activeSlug: restoredClaude.slug, startupRestoring: true });
+    c.sync();
+    expect(c.state.focusedSess).toBe(sleptShell.slug);
+
+    // Once restore_resume brings back the saved active session, focus must switch to it.
+    c.props.model = buildSesModel({
+      projects: [homeProj, sklepProj],
+      sessions: [restoredClaude],
+      hidden: [],
+      states: [],
+      branches: new Map([[sklepProj.path, "main"]]),
+      layout,
+      now: 2000,
+    });
+    c.props.startupRestoring = false;
+    c.sync();
+    expect(c.state.focusedSess).toBe(restoredClaude.slug);
+    expect(c.state.focusedProj).toBe(sklepProj.path);
   });
 });

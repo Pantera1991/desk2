@@ -10,12 +10,19 @@ it('Android declares full-screen permission, private ringing channel and checks 
  expect(manifest).toContain('android.permission.USE_FULL_SCREEN_INTENT');
  expect(manifest).toContain('expo.modules.deskcalls.DeskRingActivity');
  expect(manifest).toContain('expo.modules.deskcalls.DeskTestRingReceiver');
+ expect(manifest).toContain('expo.modules.deskcalls.DeskCallActionReceiver');
  expect(manifest).toContain('android:showWhenLocked="true"');
  expect(manifest).toContain('android:turnScreenOn="true"');
- for(const flag of ['canUseFullScreenIntent','setFullScreenIntent','USAGE_NOTIFICATION_RINGTONE','VISIBILITY_PRIVATE','IMPORTANCE_HIGH','FLAG_IMMUTABLE','FLAG_INSISTENT','POST_NOTIFICATIONS','setTimeoutAfter(60_000)','readiness','openCallSetting','scheduleTestRing','canBypassDnd'])expect(kotlin).toContain(flag);
+ for(const flag of ['canUseFullScreenIntent','setFullScreenIntent','USAGE_NOTIFICATION_RINGTONE','VISIBILITY_PRIVATE','IMPORTANCE_HIGH','FLAG_IMMUTABLE','FLAG_INSISTENT','POST_NOTIFICATIONS','setTimeoutAfter(60_000)','readiness','openCallSetting','scheduleTestRing','canBypassDnd','onCallAction','consumeCallAction','dismissAllCallNotifications'])expect(kotlin).toContain(flag);
  expect(kotlin).not.toContain('requestPermissions');
  expect(kotlin).not.toContain('setBypassDnd');
  expect(ringActivity).toContain('requestDismissKeyguard');
+ expect(ringActivity).toContain('recordAndEmitAction');
+ expect(ringActivity).toContain('handleDeclineFromNotification');
+ expect(ringActivity).toContain('DeskRingAuraView');
+ expect(ringActivity).toContain('DeskRingBarsView');
+ expect(ringActivity).toContain('ANIMATOR_DURATION_SCALE');
+ expect(ringActivity).toContain('stopGlowAnimation');
  expect(testReceiver).toContain('DeskCallsModule.presentCall');
 });
 it('iPhone keeps silent-aware foreground tone and wires CallKit + PushKit VoIP for Apple Developer builds',()=>{
@@ -23,4 +30,6 @@ it('iPhone keeps silent-aware foreground tone and wires CallKit + PushKit VoIP f
  expect(swift).toContain('setCategory(.ambient');expect(swift).toContain('withTimeInterval: 60');
  expect(swift).toContain('CXProvider');expect(swift).toContain('PKPushRegistry');
  expect(swift).toContain('reportNewIncomingCall');
+ expect(swift).toContain('onCallAction');
+ expect(swift).toContain('consumeCallAction');
 });
