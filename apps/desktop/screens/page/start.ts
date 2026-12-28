@@ -30,8 +30,10 @@ const handle = {
   ring: (call: Json) => (handle.api.voiceCallStart as (call: Json) => unknown)(call),
   /** Parts of the window that no screen uses yet, by themselves: `[{ name, props, acts }]`. Again, to change what they are given. */
   async parts(list: Shown[]) { (await import("./parts")).show(list); },
-  async start({ answers = {}, chats = true, parts, boot }: { answers?: Record<string, Json>; chats?: boolean; parts?: Shown[]; boot?: Boot } = {}) {
+  async start({ answers = {}, chats = true, parts, boot, platform }: { answers?: Record<string, Json>; chats?: boolean; parts?: Shown[]; boot?: Boot; platform?: string } = {}) {
     kept.seeded = chats;
+    // "Win32": the shortcuts and the words of Desk on Windows.
+    if (platform) Object.defineProperty(navigator, "platform", { value: platform, configurable: true });
     handle.answer(answers);
     if (boot) {
       const own = await api.bootstrap();

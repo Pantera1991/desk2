@@ -47,7 +47,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
     <>
       <div className="se-item-row rj-wiersz" data-depth={depth} data-swarm-row={run.id}>
         {depth > 0 && <span className="se-branch" aria-hidden="true">↳</span>}
-        <button type="button" className="se-item" aria-current={here} title={`${tr("Rój")}: ${run.name}`} onClick={() => show(here ? shown.agent : null)}>
+        <button type="button" className="se-item" aria-current={here} title={`${tr("Rój")}: ${run.name}${keyOn && shortcut ? ` (${shortcut})` : ""}`} onClick={() => show(here ? shown.agent : null)}>
           <span className="se-face">
             <span className="rj-znak" aria-hidden="true">
               {marks.map((id) => (
@@ -56,21 +56,23 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: Flo
             </span>
           </span>
           <span className="grow">
-            <span className="se-task cut">{run.name}</span>
-            <span className="se-meta mono">
-              <span className="cut">
-                {tr("Rój")} · {row.meta}
+            <span className="se-line">
+              <span className="se-task cut">{run.name}</span>
+              <span ref={restOutOfView} className="se-state" data-status={row.status} role="img" aria-label={row.state} title={row.state}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={treeStatusMeta(row.status).icon} />
+                </svg>
               </span>
             </span>
-          </span>
-          <span className="se-end">
-            <span ref={restOutOfView} className="se-state" data-status={row.status} role="img" aria-label={row.state} title={row.state}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d={treeStatusMeta(row.status).icon} />
-              </svg>
-            </span>
-            <span className="se-key" data-on={keyOn} aria-hidden="true">
-              {shortcut}
+            <span className="se-fit">
+              <span className="se-meta mono">
+                <span className="cut">
+                  {tr("Rój")} · {row.meta}
+                </span>
+              </span>
+              <span className="se-key" data-on={keyOn} aria-hidden="true">
+                {shortcut}
+              </span>
             </span>
           </span>
         </button>

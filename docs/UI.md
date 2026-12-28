@@ -110,7 +110,8 @@ To jedyne miejsce, w którym wygląd wpływa na bezpieczeństwo.
 
 - **Kto czeka, stoi nad drzewem** (`WaitingList`, wiersze układa `waitingRows` w `routes/sessionsWaiting.ts`): sesje i roje ze wszystkich projektów, także ze zwiniętych, najdłużej czekający pierwszy. Sesja zostaje też na swoim miejscu w drzewie. Wiersz tylko otwiera: zgody nie daje się z listy, bo nie widać tam całego żądania. Błąd to nie czekanie i tu nie wchodzi. Gdy nikt nie czeka, bloku nie ma. Gdy drzewo jest schowane, liczba czekających stoi na przycisku, który je pokazuje.
 - **Stan ma jeden kolor**: pracuje zielony, czeka na właściciela bursztynowy, gotowe szary. Kropka gałęzi mówi to samo o jej sesjach.
-- **Nazwa sesji ma cały pierwszy wiersz.** Wszystko, co ją opisuje („główna”, model, czas), stoi w drugim. Karta u góry jest tak szeroka jak nazwa, od 140 do 280 px.
+- **Nazwa sesji ma cały pierwszy wiersz.** Wszystko, co ją opisuje („główna”, model, czas), stoi w drugim. Karta u góry jest tak szeroka jak nazwa, od 140 do 300 px.
+- **Skrót ustępuje nazwie.** Na Windows i Linuksie skrót to „Ctrl+Shift+1”. Nazwa i skrót stoją razem w `.se-fit`: gdy nie mieszczą się oboje, znika skrót, a ma go podpowiedź (`withKey`). Nowy wiersz ze skrótem obejrzyj też w scenach „sesje: Windows”.
 - **Słowo agenta nie rysuje drzewa.** Rozmowy czyta się przez `useQuietChats`, sekundy liczy `EverySecond`, a znak w pętli ma `restOutOfView`. Nowy wiersz nie dostaje własnego zegara ani obserwatora.
 
 ## Skąd bierzemy elementy

@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - What an agent did on the way is a trail of steps with the files and phrases it looked at. Its plan is a numbered line that fills up. The helpers it called are one group, and a click on one opens its work. The context panel shows its parts as a field of cells, and a condensed conversation shows how much was freed.
 
 ### Fixed
+- On Windows and Linux the tabs of sessions show their names again. The shortcut (Ctrl+Shift+1) had taken all the room. Now it gives way to the name on tabs, in the work tree and on tiles, and stays in the tooltip. The view menu no longer cuts its longest shortcuts.
 - A mockup reviewed on the phone no longer stays among the notices that wait for you on the computer.
 
 ## [2.0.20] - 2026-12-28

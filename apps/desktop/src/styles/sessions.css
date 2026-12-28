@@ -17,10 +17,16 @@
 .se .se-key{font:11px var(--font-mono)}
 .se .se-key:empty{display:none}
 .se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-subtle)}
-.se .se-key[data-on=false]{visibility:hidden}
-/* Under the state, so the key takes no width from the title. */
-.se .se-end{display:flex;flex-direction:column;align-items:center;gap:var(--space-1);flex:none}
-.se .se-end .se-key{margin:0;font-size:11px;line-height:11px}
+.se .se-key[data-on=false]{display:none}
+/* A name and its shortcut in one line. On Windows and Linux that is "Ctrl+Shift+1": where both do not fit, the shortcut goes
+   to a second line, which is not seen, and the name has all the room. The tooltip still says it. */
+.se .se-fit{display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;column-gap:var(--space-1\.5);row-gap:var(--space-2);min-width:0;height:22px;margin-block:-2px;padding-block:var(--space-0\.5);line-height:18px;overflow:hidden}
+.se .se-fit>:first-child{min-width:0;max-width:100%}
+.se .se-fit>.se-key{line-height:16px}
+.se .se-fit-words{display:flex;align-items:center;gap:var(--space-1\.5)}
+.se .se-line{display:flex;align-items:center;gap:var(--space-2)}
+.se .se-line>.se-task{flex:1}
+.se .se-line+.se-fit{height:20px;margin-top:-1px}
 .se .se-small{font-size:11px;line-height:16px}
 .se .chev{width:12px;height:12px;color:var(--fg-muted);transition:transform .16s}
 .se .chev[data-open=false]{transform:rotate(-90deg)}
@@ -151,8 +157,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .sess-head{border-bottom:1px solid var(--hairline);gap:6px;min-height:39px;padding:var(--space-1) var(--space-3);flex:none}
 .se .se-multi .sess[data-focus=true] .sess-head{background:var(--se-tint)}
 .se .se-agents{overflow-x:auto;gap:4px;scrollbar-width:none}
-.se .se-agent{flex:none;gap:var(--space-1\.5);padding:var(--space-1) var(--space-1\.5);border-radius:8px;font-size:12px;font-weight:500;color:var(--fg-muted)}
+.se .se-agent{flex:0 1 auto;min-width:min-content;gap:var(--space-1\.5);padding:var(--space-1) var(--space-1\.5);border-radius:8px;font-size:12px;font-weight:500;color:var(--fg-muted)}
 .se .se-agent[aria-pressed=true]{color:var(--fg)}
+.se .se-agents[data-many=false] .se-agent{min-width:0}
 .se .se-agents[data-many=true] .se-agent[aria-pressed=true]{background:var(--elevated-2);box-shadow:0 0 0 1px var(--hairline-strong) inset}
 .se .se-agent:hover{background:var(--hairline)}
 .se .se-agent .av{--av:18px}
@@ -420,7 +427,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 }
 .se .se-bar{flex:none;gap:6px;padding:var(--space-1\.5) var(--space-2);min-height:46px;border-bottom:1px solid var(--hairline);background:var(--rail);flex-wrap:nowrap;position:relative;z-index:6}
 .se .se-bar .ftabs{display:flex;gap:4px;overflow-x:auto;min-width:0;scrollbar-width:none}
-.se .se-bar .ftab{width:auto;min-width:140px;max-width:280px;flex:0 0 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
+.se .se-bar .ftab{width:auto;min-width:140px;max-width:300px;flex:0 0 auto;height:32px;padding:0 4px 0 8px;border-radius:8px;border:1px solid transparent}
 .se .se-bar .ftab[data-on=true]{background:var(--elevated-2);border-color:var(--hairline-strong)}
 .se .se-bar .se-views button{padding:var(--space-1\.5) var(--space-2)}
 .se .se-bar .se-views svg,.se .se-bar .icon-btn svg{width:16px;height:16px}
@@ -430,7 +437,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 /* The list is hidden: its button says how many wait. */
 .se .se-open-tree[data-waits]{position:relative}
 .se .se-open-tree[data-waits]::after{content:attr(data-waits);position:absolute;top:-4px;right:-4px;min-width:16px;padding:0 var(--space-1);border-radius:9999px;background:var(--amber);color:var(--canvas);font:600 11px/16px var(--font-sans);text-align:center}
-.se .se-barmenu{position:absolute;right:0;top:36px;width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
+.se .se-barmenu{position:absolute;right:0;top:36px;width:max-content;min-width:270px;max-width:none;max-height:calc(100vh - 140px);flex-direction:column;z-index:40;padding:6px}
 .se .gear-pop .gp-head{display:flex;justify-content:space-between;gap:12px;padding:8px 10px 4px;font-size:12px;color:var(--fg-muted)}
 .se .se-barmenu.gear-pop button[role]{display:flex;justify-content:space-between;align-items:center;width:100%;padding:var(--space-1\.5) var(--space-2\.5) var(--space-1\.5) var(--space-8);text-align:left;position:relative}
 .se .se-barmenu.gear-pop button[aria-checked=true]::before{content:"";position:absolute;left:14px;top:50%;width:7px;height:7px;transform:translateY(-50%);border-radius:50%;background:var(--fg)}

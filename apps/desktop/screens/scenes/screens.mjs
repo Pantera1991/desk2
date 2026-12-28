@@ -1,6 +1,6 @@
 // Every screen of `SCREEN_ROUTE` (src/lib/nav.ts) with its tabs and with nothing in it.
 // `scenes.test.mjs` fails when a screen of the application is missing here.
-import { click, type } from "./steps.mjs";
+import { click, key, type } from "./steps.mjs";
 
 const QUIET = "?notices=none";
 const one = (name) => [{ name }];
@@ -44,6 +44,13 @@ export const SCREENS = [
     { name: "lista ukryta", steps: [click("Ukryj drzewo pracy")] },
     { name: "lista znowu widoczna", steps: [click("css:.se-open-tree")] },
   ] },
+  { id: "sesje: Windows", screen: "sesje", at: `/sessions${QUIET}`, weight: 5, chain: true, setup: { platform: "Win32", boot: { sessions: MANY, states: manyStates, layout: { slept: [], hiddenSessionSlugs: [], titles: {} } } }, states: [
+    { name: "karty i drzewo" },
+    { name: "menu widoku", steps: [click("Ustawienia widoku")] },
+    { name: "siatka", steps: [key("Escape"), click("Wróć do siatki")] },
+    { name: "sesje jako karty w kafelku", steps: [click("Karty")] },
+  ] },
+  { id: "sesje: Windows, zwykłe nazwy", screen: "sesje", at: `/sessions${QUIET}`, setup: { platform: "Win32" }, states: one("główny") },
   empty("sesje: bez sesji", "sesje", "/sessions", NO_SESSIONS, { tall: false }),
 
   { id: "rozmowa", screen: "rozmowa", at: `/rozmowa${QUIET}`, weight: 2, states: [

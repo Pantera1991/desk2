@@ -1043,6 +1043,11 @@ export class Component extends DCLogic {
     return at < 0 ? '' : this.numberKey(this.swarmsOf(sess.projId).length + at + 1);
   }
 
+  /** The words of a tooltip with the shortcut: where there is no room for both, only the tooltip has it. */
+  withKey(text, key) {
+    return key ? text + ' (' + key + ')' : text;
+  }
+
   numberKey(n) {
     return n <= 9 ? fmtKey('⌘' + n) : '';
   }
@@ -1387,7 +1392,7 @@ export class Component extends DCLogic {
       projId: sess.projId,
       key: this.sessionKey(sess),
       status: sess.status,
-      tooltip: proj.name + ' · ' + sess.title + ' (' + this.lookText(sess, look, st) + ')',
+      tooltip: this.withKey(proj.name + ' · ' + sess.title + ' (' + this.lookText(sess, look, st) + ')', this.sessionKey(sess)),
       selected,
       wait: sess.status === 'waiting',
       working: st.working,
@@ -1670,6 +1675,7 @@ export class Component extends DCLogic {
             return rows.length ? createElement(Fragment, null, rows) : null;
           };
           const here = swarm?.projId === p.id;
+          const projKey = p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : '';
           const hasSessions = pSess.length > 0 || pSwarms.length > 0 || !!p.hidden?.length;
           const branchOf = (x) => { const own = p.worktrees.find((w) => w.id === x.wtId); return own?.label ?? own?.branch; };
           const pWts = branchRows(p.worktrees).filter(({ wt, ids }) =>
@@ -1756,7 +1762,7 @@ export class Component extends DCLogic {
                   key: this.sessionKey(en),
                   // Numbers of the other projects work after ⌘← / ⌘→.
                   keyOn: p.id === shownProj,
-                  tooltip: p.name + ' · ' + (branchOf(en) || wt.branch) + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
+                  tooltip: this.withKey(p.name + ' · ' + (branchOf(en) || wt.branch) + ' · ' + en.title, p.id === shownProj && this.sessionKey(en)) + (en.why ? '\n' + en.why : ''),
                   pick: () => {
                     this.props.setProjectFrontOpen && this.props.setProjectFrontOpen(p.path, false);
                     this.focusSession(en.id);
@@ -1786,7 +1792,8 @@ export class Component extends DCLogic {
             unread: !!p.unread,
             muted: !!p.muted,
             groupName: p.groupName || '',
-            key: p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : '',
+            key: projKey,
+            tooltip: this.withKey(p.name, projKey),
             open: !s.folds.has('project:' + p.id),
             holds: s.folds.has('project:' + p.id) && (here || pSess.some((x) => x.id === at)),
             empty: !pSwarms.length && (p.empty || !pSess.length),
@@ -1847,7 +1854,7 @@ export class Component extends DCLogic {
         still: !this.naming(en, 'tab'),
         rename: () => this.renameSession(en, 'tab'),
         key: this.sessionKey(en),
-        tooltip: (p ? p.name + ' · ' : '') + en.name + ' · ' + en.title,
+        tooltip: this.withKey((p ? p.name + ' · ' : '') + en.name + ' · ' + en.title, this.sessionKey(en)),
         pick: () => this.focusSession(en.id),
         close: () => this.closeSession(en)
       };
@@ -1878,7 +1885,7 @@ export class Component extends DCLogic {
           icon: tm.icon,
           title: en.title,
           last: lastLog,
-          tooltip: p.name + ' · ' + en.title + (key ? ' (' + key + ')' : ''),
+          tooltip: this.withKey(p.name + ' · ' + en.title, key),
           pick: () => this.focusSession(en.id)
         };
       });
