@@ -21,41 +21,65 @@ pub struct FoundChrome {
     pub executable: PathBuf,
 }
 
-/// A hidden Google Chrome shares its Dock identity with the person's own one, so a
-/// click on their icon can land in it. Google's com.google.chrome.for.testing bundle
-/// does not: prefer it when it is there, but never require it.
 #[cfg(target_os = "macos")]
-pub fn testing_chrome() -> PathBuf {
-    let relative = "Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
-    let system = Path::new("/").join(relative);
-    if system.is_file() {
-        return system;
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(relative))
-        .filter(|p| p.is_file()).unwrap_or(system)
+fn bundle_id(contents: &Path) -> Option<String> {
+    let plist = std::fs::read_to_string(contents.join("Info.plist")).ok()?;
+    let (_, id) = plist.split_once("<key>CFBundleIdentifier</key>")?;
+    let (id, _) = id.trim_start().strip_prefix("<string>")?.split_once("</string>")?;
+    Some(id.to_owned())
 }
 
-/// Find any Chromium-based browser on this machine (preferring Google Chrome / Chromium / Brave).
+/// Ordinary Chrome shares its Launch Services identity with the person's
+/// browser even in headless mode. Check resolved paths, including symlinks.
+#[cfg(target_os = "macos")]
+pub fn is_regular_chrome(executable: &Path) -> bool {
+    let path = executable.canonicalize().unwrap_or_else(|_| executable.to_owned());
+    path.file_name().is_some_and(|name| name == "Google Chrome")
+        || path.ancestors().nth(2)
+            .and_then(bundle_id)
+            .is_some_and(|id| id == "com.google.Chrome")
+}
+
+/// Chrome for Testing has a different Launch Services identity.
+#[cfg(target_os = "macos")]
+pub fn testing_chrome() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    [Some(PathBuf::from("/Applications")), home.map(|h| h.join("Applications"))]
+        .into_iter()
+        .flatten()
+        .filter_map(|dir| dir.join("Google Chrome for Testing.app").canonicalize().ok())
+        .find_map(|app| {
+            let contents = app.join("Contents");
+            let exe = contents.join("MacOS/Google Chrome for Testing");
+            (bundle_id(&contents).as_deref() == Some("com.google.chrome.for.testing")
+                && exe.is_file()
+                && exe.canonicalize().ok()? == exe)
+                .then_some(exe)
+        })
+}
+
+/// Find an installed Chromium-based engine for the headless screen map.
 pub fn find_chrome() -> Option<FoundChrome> {
     if let Ok(explicit) = std::env::var("FRONT_CHECK_CHROME") {
         let p = PathBuf::from(explicit);
         if p.exists() {
-            return Some(FoundChrome {
-                name: "Chrome (env)",
-                executable: resolve_executable(&p),
-            });
+            let executable = resolve_executable(&p);
+            #[cfg(target_os = "macos")]
+            if !is_regular_chrome(&executable) {
+                return Some(FoundChrome { name: "Chrome (env)", executable });
+            }
+            #[cfg(not(target_os = "macos"))]
+            return Some(FoundChrome { name: "Chrome (env)", executable });
         }
     }
 
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let executable = testing_chrome();
-        if executable.is_file() {
+        if let Some(executable) = testing_chrome() {
             return Some(FoundChrome { name: "Chrome for Testing", executable });
         }
         let candidates: &[(&str, &str)] = &[
-            ("Chrome", "Google Chrome.app"),
             ("Chromium", "Chromium.app"),
             ("Brave", "Brave Browser.app"),
             ("Edge", "Microsoft Edge.app"),
@@ -63,11 +87,9 @@ pub fn find_chrome() -> Option<FoundChrome> {
         for (name, app) in candidates {
             for base in [PathBuf::from("/Applications"), home.join("Applications")] {
                 let bundle = base.join(app);
-                if bundle.exists() {
-                    return Some(FoundChrome {
-                        name,
-                        executable: resolve_executable(&bundle),
-                    });
+                let executable = resolve_executable(&bundle);
+                if executable.is_file() && !is_regular_chrome(&executable) {
+                    return Some(FoundChrome { name, executable });
                 }
             }
         }

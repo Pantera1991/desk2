@@ -86,7 +86,11 @@ pub(super) fn serve(
             libc::signal(sig, stop as *const () as libc::sighandler_t);
         }
     }
-    let (port, _, _) = cli_profile(support, pref, profile, Some(0))?;
+    #[cfg(target_os = "macos")]
+    let requires_gui = process::macos::gui_is_open(support);
+    #[cfg(not(target_os = "macos"))]
+    let requires_gui = false;
+    let (port, _, _) = cli_profile(support, pref, profile, Some(0), requires_gui)?;
     let locks = ensure_agent_browser_path(support, &["locks"]).map_err(|e| e.to_string())?;
     let mut server = browser_mcp::build_mcp_command(dir, port, agents::which)?
         .stdin(Stdio::piped())
@@ -126,7 +130,7 @@ pub(super) fn serve(
             }
             if lease.is_none() {
                 lease = with_store_lock(&locks, &format!("mcp-{port}"), || {
-                    let (_, entry, created) = cli_profile(support, pref, profile, Some(port))?;
+                    let (_, entry, created) = cli_profile(support, pref, profile, Some(port), requires_gui)?;
                     let Some(entry) = entry else { return Ok(None) };
                     Lease::join(&locks, entry.clone(), created).inspect_err(|_| {
                         if created {

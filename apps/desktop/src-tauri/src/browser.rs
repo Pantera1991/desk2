@@ -40,6 +40,7 @@ pub const SOURCE_BROWSERS: [&str; 10] = [
 pub fn display_name(id: &str) -> &'static str {
     match id {
         "chrome" => "Chrome",
+        "chrome-for-testing" => "Chrome for Testing",
         "brave" => "Brave",
         "browseros" => "BrowserOS",
         "arc" => "Arc",
@@ -102,6 +103,7 @@ pub fn id_of(browser: &Browser) -> &'static str {
         "Dia" => "dia",
         "Comet" => "comet",
         "Chromium" => "chromium",
+        "Chrome for Testing" => "chrome-for-testing",
         _ if cfg!(target_os = "linux")
             && browser
                 .path
@@ -361,6 +363,17 @@ pub fn find(pref: &str) -> Option<Browser> {
             .into_iter()
             .find(|p| p.exists())
             .map(|path| Browser { name, path })
+    })
+}
+
+/// A separate macOS app identity for Desk's headless Chrome. Only use it
+/// with its own profile, since it cannot read regular Chrome's sign-ins.
+#[cfg(target_os = "macos")]
+pub(crate) fn chrome_for_testing() -> Option<Browser> {
+    let executable = front_check::chrome::testing_chrome()?;
+    Some(Browser {
+        name: "Chrome for Testing",
+        path: executable.ancestors().nth(3)?.to_owned(),
     })
 }
 

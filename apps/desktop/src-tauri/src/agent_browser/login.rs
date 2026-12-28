@@ -7,7 +7,6 @@
 
 use super::bring;
 use super::profiles;
-#[cfg(test)]
 use super::process;
 use super::{Running, cdp, ensure_agent_browser_path, find_embed_browser, reserve};
 use crate::browser::{self, Browser};
@@ -118,7 +117,8 @@ pub(super) fn cookie(raw: &Value) -> Option<Cookie<'static>> {
 /// The folder of the window. Regular sessions share the owner's folder; bots stay isolated.
 fn folder(support: &Path, browser: &Browser, session: &str) -> Result<PathBuf, String> {
     let key = native_browser::storage_session(session);
-    let name = format!("{}-{}", browser::id_of(browser), key.replace(':', "_"));
+    let engine = browser::id_of(browser).replace('-', "_");
+    let name = format!("{engine}-{}", key.replace(':', "_"));
     let dir = ensure_agent_browser_path(support, &["login", &name]).map_err(|e| e.to_string())?;
     std::path::absolute(dir).map_err(|e| e.to_string())
 }
@@ -239,9 +239,16 @@ fn sign_in(app: &AppHandle, tab: &str) -> Result<bool, String> {
     let _turn = Turn::take()?;
     let support = env::support_dir();
     let pref = layout::load(&layout::desk2_path(&support)).browser;
-    let browser = find_embed_browser(&pref).or_else(browser::find_any_chromium).ok_or_else(|| {
+    let browser = super::isolated_engine(
+        find_embed_browser(&pref).or_else(browser::find_any_chromium),
+        true,
+    ).ok_or_else(|| {
         tr!("Do logowania potrzebna jest przeglądarka Chrome albo Brave.", "Signing in needs Chrome or Brave.").to_string()
     })?;
+    process::check_headless(&browser).map_err(|_| tr!(
+        "Aby otworzyć okno logowania, zainstaluj Chrome for Testing w folderze Aplikacje lub wybierz Brave w Opcjach Deska.",
+        "To open the sign-in window, install Chrome for Testing in Applications or select Brave in Desk Options."
+    ).to_string())?;
     let browser_name = browser.name;
     let profile = folder(&support, &browser, &session)?;
     profiles::check_source_unlocked(&profile, "Default", browser_name).map_err(|_| {
@@ -413,7 +420,7 @@ mod tests {
             }
         });
         let dir = tempfile::tempdir().unwrap();
-        let browser = browser::find_any_chromium().unwrap();
+        let browser = process::test_headless_engine();
         let mut window = Running::start_page_hidden(browser.clone(), dir.path(), &site).unwrap();
         std::thread::sleep(Duration::from_secs(4));
         window.quit().unwrap();

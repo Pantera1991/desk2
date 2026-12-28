@@ -38,6 +38,24 @@ pub(super) fn reserve(port: u16) -> Result<TcpListener, String> {
     ))
 }
 
+pub(super) fn check_headless(browser: &Browser) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if browser.name == "Chrome"
+        || front_check::chrome::is_regular_chrome(&browser::executable(browser))
+    {
+        return Err(tr!(
+            "Otwórz profil Chrome w osobnym oknie Deska. Do pracy Chrome w tle użyj osobnego profilu Chrome for Testing.",
+            "Open the Chrome profile in a separate Desk browser window. To run Chrome in the background, use a separate Chrome for Testing profile."
+        ).into());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = browser;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
+
 fn command_with_mode(
     browser: &Browser,
     profile: &Path,
@@ -64,6 +82,11 @@ fn command_with_mode(
             "--disable-features=MacAppCodeSignClone",
         ]);
     if headless {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0).arg(macos::GROUP_FLAG);
+        }
         cmd.args([
             "--headless=new",
             "--window-size=1280,820",
@@ -247,6 +270,14 @@ fn verify_pid_owns_profile(entry: &TrackedBrowser) -> bool {
         let Ok(raw) = i32::try_from(entry.pid) else {
             return false;
         };
+        #[cfg(target_os = "macos")]
+        if !crate::shells::table::args(entry.pid).is_some_and(|args| {
+            let mut profiles = args.iter().filter_map(|arg| arg.strip_prefix("--user-data-dir="));
+            profiles.next().is_some_and(|p| Path::new(p) == entry.user_data_dir)
+                && profiles.next().is_none()
+        }) {
+            return false;
+        }
         raw > 0 && profiles::singleton_lock_pid(&entry.user_data_dir) == Some(raw)
     }
     #[cfg(windows)]
@@ -269,20 +300,28 @@ fn force_kill_pid(pid: u32) -> Result<(), String> {
     if raw <= 0 {
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    let alive = {
+        use crate::shells::table;
+        let Some(proc) = table::one(pid).filter(|proc| proc.own) else { return Ok(()) };
+        move || table::one(pid).is_some_and(|current| current.own && current.id == proc.id)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let alive = || pid_alive(pid);
     // SAFETY: `raw` is a positive PID verified to own this Desk browser profile.
     let rc = unsafe { libc::kill(raw, libc::SIGTERM) };
     if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
         return Ok(());
     }
     let start = Instant::now();
-    while pid_alive(pid) && start.elapsed() < Duration::from_secs(1) {
+    while alive() && start.elapsed() < Duration::from_secs(1) {
         std::thread::sleep(Duration::from_millis(50));
     }
-    if pid_alive(pid) {
+    if alive() {
         // SAFETY: `raw` is still alive and verified to own this Desk browser profile.
         let _ = unsafe { libc::kill(raw, libc::SIGKILL) };
         let wait = Instant::now();
-        while pid_alive(pid) && wait.elapsed() < Duration::from_secs(1) {
+        while alive() && wait.elapsed() < Duration::from_secs(1) {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
@@ -411,10 +450,15 @@ impl Running {
         headless: bool,
         cookie_reader_browser: Option<&'static str>,
     ) -> Result<Self, String> {
+        if headless {
+            check_headless(&browser)?;
+        }
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
         }
+        #[cfg(target_os = "macos")]
+        let start_guard = headless.then(macos::allow_spawn).transpose()?;
         let child = cmd.spawn().map_err(|e| {
             if let Some(name) = cookie_reader_browser {
                 tr!(
@@ -428,6 +472,8 @@ impl Running {
                 )
             }
         })?;
+        #[cfg(target_os = "macos")]
+        drop(start_guard);
         let mut running = Self {
             browser,
             child,
@@ -556,6 +602,11 @@ impl Running {
 
     fn terminate(&mut self) -> Result<(), String> {
         if self.alive()? {
+            #[cfg(target_os = "macos")]
+            if self.headless {
+                // SAFETY: this live, unreaped child leads the group we created at spawn.
+                unsafe { libc::kill(-(self.pid() as i32), libc::SIGKILL) };
+            }
             self.child.kill().map_err(|e| e.to_string())?;
             self.child.wait().map_err(|e| e.to_string())?;
         }
@@ -600,11 +651,45 @@ impl Running {
     }
 }
 
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.headless {
+            let _ = self.terminate();
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_headless_engine() -> Browser {
+    #[cfg(target_os = "macos")]
+    return browser::chrome_for_testing().or_else(|| browser::find_exact("brave")).unwrap();
+    #[cfg(not(target_os = "macos"))]
+    return browser::find_any_chromium().unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::IpAddr;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn p1_regular_chrome_cannot_start_hidden() {
+        let root = tempfile::tempdir().unwrap();
+        let chrome = Browser { name: "Chrome", path: root.path().join("Google Chrome.app") };
+        // A different profile is insufficient. Neither the agent nor the sign-in
+        // readers may launch the user's Chrome bundle in the background.
+        let refused = check_headless(&chrome).unwrap_err();
+        assert_eq!(
+            Running::start_headless(chrome.clone(), root.path(), "Default", 0).err(),
+            Some(refused.clone()),
+        );
+        assert_eq!(Running::start_copy(chrome.clone(), root.path(), 0).err(), Some(refused.clone()));
+        assert_eq!(Running::start_to_read(chrome, root.path(), 0).err(), Some(refused));
+        let testing = Browser { name: "Chrome for Testing", path: root.path().join("Google Chrome for Testing.app") };
+        assert!(check_headless(&testing).is_ok());
+    }
 
     #[test]
     fn copy_and_read_commands_place_all_flags_before_positional_url() {
