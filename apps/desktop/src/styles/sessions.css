@@ -36,6 +36,9 @@
 .se .se-host .mono{font-size:11px;font-weight:400}
 .se .se-hosts+.se-hosts{margin-top:12px}
 .se .se-project{height:30px;font-weight:600;font-size:13px;gap:6px;padding:0 var(--space-1\.5)}
+.se .se-empty-project{display:flex;align-items:center;gap:var(--space-1);margin-left:var(--space-5)}
+.se .se-remove-project{opacity:0}
+.se .se-empty-project:hover .se-remove-project,.se .se-empty-project:focus-within .se-remove-project{opacity:1}
 .se .se-proj{margin:var(--space-1) 0 0 var(--space-2);gap:0}
 .se .se-work{padding:var(--space-1) var(--space-2);gap:6px;color:var(--fg-muted);font:11px/15px var(--font-mono)}
 .se .se-work .badge{padding:0;border:0;background:none;color:var(--fg-muted);font:10px/15px var(--font-sans)}

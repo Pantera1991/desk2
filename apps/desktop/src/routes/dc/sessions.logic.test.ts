@@ -3,6 +3,7 @@ import { Component } from "./sessions.logic";
 import { buildSesModel } from "../sessionsModel";
 import type { Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { setAcpAgents } from "@/lib/tileChat";
+import { focusQuietly } from "@/lib/quietFocus";
 import { makeTr } from "@/i18n/tpl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
@@ -189,6 +190,82 @@ describe("sessions.logic controller regressions", () => {
       }
     },
   );
+
+  it.each([
+    ["pl", "Przywróć projekt", "Usuń z listy. Folder na dysku zostaje."],
+    ["en", "Restore project", "Remove from the list. The folder stays on disk."],
+  ] as const)("offers restore and removal without a main branch row in %s", (lang, restore, tip) => {
+    const tr = makeTr(lang);
+    const removeProject = vi.fn();
+    const { c } = makeController({ removeProject }, { tr, closed: [{ kind: "project", path: "/p/app" }] });
+    const project = c.props.model.projects[0];
+    c.props.model = { projects: [{ ...project, empty: true }], sessions: [] };
+    const vals = c.renderVals();
+    const row = vals.hosts[0].projects[0];
+    expect(row.nodes).toEqual([]);
+    const html = renderToStaticMarkup(renderTemplate(compile(template), vals, tr));
+    expect(html).toContain(restore);
+    expect(html).toContain(`title="${tip}"`);
+    row.remove();
+    expect(removeProject).toHaveBeenCalledWith("/p/app", "app");
+  });
+
+  it.each(["sleeping", "hidden"] as const)("keeps the branch of a project with a %s session", (state) => {
+    const { c } = makeController({ removeProject: vi.fn() });
+    const { projects, sessions } = c.props.model;
+    c.props.model = {
+      projects: [{ ...projects[0], empty: true, hidden: state === "hidden" ? ["s1"] : [] }],
+      sessions: state === "sleeping" ? [{ ...sessions[0], slept: true }] : [],
+    };
+    const row = c.renderVals().hosts[0].projects[0];
+    expect(row.nodes.map((w: any) => w.branch)).toEqual(["main"]);
+    expect(row.canRemove).toBe(false);
+    if (state === "sleeping") expect(row.nodes[0].sessions[0].slept).toBe(true);
+    else expect(row.reopenText).toBe("Pokaż projekt");
+  });
+
+  it("keeps the worktree actions reachable in a project with no sessions", () => {
+    const closeWorktree = vi.fn();
+    const { c } = makeController({ closeWorktree, removeProject: vi.fn() });
+    const project = c.props.model.projects[0];
+    c.props.model = { projects: [{ ...project, empty: true, worktrees: [
+      ...project.worktrees,
+      { id: "/w/gone", path: "/w/gone", branch: "gone", label: "gone", missing: true },
+      { id: "/w/topic", path: "/w/topic", branch: "topic" },
+    ] }], sessions: [] };
+    const row = c.renderVals().hosts[0].projects[0];
+    expect(row.nodes.map((w: any) => w.branch)).toEqual(["gone", "topic"]);
+    expect(row.nodes[0].missing).toBe(true);
+    row.nodes[0].close();
+    expect(closeWorktree).toHaveBeenCalledWith("/w/gone", "gone");
+    expect(row.canRemove).toBe(true);
+  });
+
+  it("keeps the tree still when Desk picks another session, and scrolls to the one a person goes to", () => {
+    const { c } = makeController();
+    const [first] = c.props.model.sessions;
+    const list = (...ids: string[]) => ({ ...c.props.model, sessions: ids.map((id) => ({ ...first, id, slug: id })) });
+    const scrollIntoView = vi.fn();
+    const row = { scrollIntoView, closest: () => null };
+    c.rootEl = { querySelector: () => ({ querySelector: () => row, querySelectorAll: () => [] }) };
+    const show = (activeSlug: string | null, model = c.props.model) => {
+      scrollIntoView.mockClear();
+      c.props = { ...c.props, activeSlug, model };
+      c.renderVals();
+      c.revealFocused();
+      return scrollIntoView.mock.calls.length;
+    };
+
+    expect(show("s3", list("s1", "s2", "s3"))).toBe(1);
+    // ⌘⇧Q: the focused session leaves the list before anything else says which one comes next.
+    expect(show("s3", list("s1", "s2"))).toBe(0);
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    focusQuietly("s1");
+    expect(show("s1")).toBe(0);
+    expect(show("s2")).toBe(1);
+    expect(show("s1")).toBe(1);
+  });
 
   it("leaves out a branch whose sessions all stand under the one that gave them work", () => {
     const { c } = makeController();

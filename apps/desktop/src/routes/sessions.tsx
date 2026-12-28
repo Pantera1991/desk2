@@ -52,6 +52,7 @@ import { useChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
+import { focusQuietly, isQuietFocus } from "@/lib/quietFocus";
 import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
@@ -534,6 +535,7 @@ export function SessionsView() {
     // The question, the end of the agents and the way back: ClosingHost.
     closeWorktree: (path: string, name: string) => askClose({ kind: "project", path, name, worktree: true }),
     closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
+    removeProject: (path: string, name: string) => askClose({ kind: "project", path, name, remove: true }),
     closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
     sleepSession: (slug: string) => askClose({ kind: "session", slug, sleep: true }),
     showSessions: (slugs: string[]) => restoreSessionTiles(slugs),
@@ -650,7 +652,7 @@ export function SessionsView() {
       }
       if (isDestructiveAction(id)) {
         const name = model.projects.find((p) => p.path === target.projectPath)?.name ?? target.name;
-        askClose({ kind: "project", path: target.projectPath, name, remove: true });
+        actions.removeProject(target.projectPath, name);
         return;
       }
       if (id === "close") {
@@ -676,6 +678,7 @@ export function SessionsView() {
           const nextAwake =
             sessions.find((s) => !sleptNow.has(s.slug) && belongsToProject(s.path, target.projectPath)) ??
             sessions.find((s) => !sleptNow.has(s.slug));
+          focusQuietly(nextAwake?.slug);
           if (nextAwake) setActiveSlug(nextAwake.slug);
         }
         toast(t("ctx.slept"));
@@ -830,7 +833,7 @@ export function SessionsView() {
                   // Not on mouse down: the message field takes the focus then, which would break selecting text.
                   onClick={() => { if (window.getSelection()?.isCollapsed !== false) setActiveSlug(slug); }}>
                   <div className="sheet grow" style={{ flex: 1 }}>
-                    <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} go={(to) => go(to)} />
+                    <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} holdScroll={() => isQuietFocus(slug)} go={(to) => go(to)} />
                   </div>
                 </div>,
                 host,

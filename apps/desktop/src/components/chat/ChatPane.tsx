@@ -58,6 +58,7 @@ export function ChatPane({
   events,
   focusRun,
   focusInput = true,
+  holdScroll,
   go,
 }: {
   threadId: string;
@@ -72,7 +73,9 @@ export function ChatPane({
   focusRun?: ChatPaneProps["focusRun"];
   /** This conversation is the one in use: switching to it puts the cursor in its message field. */
   focusInput?: boolean;
-  go: (to: "pliki" | "workflow") => void;
+  /** Asked at the moment of focusing: true when the cursor must not scroll the screen to the chat. */
+  holdScroll?: () => boolean;
+  go:(to: "pliki" | "workflow") => void;
 }) {
   const tr = useTr();
   const { lang } = usePrefs();
@@ -493,7 +496,7 @@ export function ChatPane({
       const pane = paneRef.current;
       // The person already clicked another field of this chat.
       if (pane?.contains(document.activeElement) || isNaming()) return;
-      pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+      pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus({ preventScroll: !!holdScroll?.() });
     });
     return () => cancelAnimationFrame(frame);
   }, [threadId, focusInput, ready]);

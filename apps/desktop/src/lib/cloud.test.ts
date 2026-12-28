@@ -4,6 +4,16 @@ import { stillActive } from "./cloud";
 describe("the selected session", () => {
   const here = [{ slug: "shop-claude-1" }, { slug: "shop-codex-1" }];
 
+  it("moves to the neighbour of the closed one, in its own folder first", () => {
+    const list = [["a", "/p"], ["b", "/q"], ["c", "/q"], ["d", "/p"], ["e", "/q"]].map(([slug, path]) => ({ slug, path }));
+    const without = (...gone: string[]) => list.filter((s) => !gone.includes(s.slug));
+    const after = (slug: string, gone: string[] = [slug]) => stillActive(null, without(...gone), [], { slug, list });
+    expect(after("c")).toBe("e");
+    expect(after("e")).toBe("c");
+    expect(after("d")).toBe("a");
+    expect(after("c", ["b", "c", "e"])).toBe("d");
+  });
+
   it("moves to the first one when it closed", () => {
     expect(stillActive("shop-codex-1", here)).toBe("shop-codex-1");
     expect(stillActive("gone", here)).toBe("shop-claude-1");

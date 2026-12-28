@@ -101,11 +101,24 @@ export interface CloudRun {
 /** A session in the cloud is not among the sessions of this computer. */
 export const isCloudSlug = (slug: string | null | undefined): boolean => !!slug?.startsWith("cloud:");
 
-/** The selected session, or the first one when the selected has closed. Cloud and visible sleeping sessions stay selected. */
-export function stillActive(active: string | null, sessions: { slug: string }[], slept: { slug: string }[] = []): string | null {
+type Listed = { slug: string; path?: string };
+
+/** Where the selection stood: the session and the list while it was still on it. */
+export type ActivePlace = { slug: string; list: Listed[] };
+
+/** The nearest session that is left: below the closed one, else above it, in its own folder first. */
+function neighbour({ slug, list }: ActivePlace, left: Listed[]): string | undefined {
+  const at = list.findIndex((s) => s.slug === slug);
+  if (at < 0) return undefined;
+  const near = [...list.slice(at + 1), ...list.slice(0, at).reverse()].filter((s) => left.some((x) => x.slug === s.slug));
+  return (near.find((s) => s.path === list[at].path) ?? near[0])?.slug;
+}
+
+/** The selected session, or its neighbour when the selected has closed. Cloud and visible sleeping sessions stay selected. */
+export function stillActive(active: string | null, sessions: Listed[], slept: Listed[] = [], place?: ActivePlace): string | null {
   return isCloudSlug(active) || sessions.some((s) => s.slug === active) || slept.some((s) => s.slug === active)
     ? active
-    : sessions[0]?.slug ?? null;
+    : (place && neighbour(place, sessions)) ?? sessions[0]?.slug ?? null;
 }
 
 /** An agent works in the cloud or is about to. */

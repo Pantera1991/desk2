@@ -6,7 +6,8 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
-import { CLOUD_RUNS_KEY, isCloudSlug, stillActive } from "@/lib/cloud";
+import { CLOUD_RUNS_KEY, isCloudSlug, stillActive, type ActivePlace } from "@/lib/cloud";
+import { focusQuietly } from "@/lib/quietFocus";
 import { forgetTileChat, moveTileChat, releaseTileChat, tileChatSessionId } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { keepSince } from "@/lib/workSince";
@@ -395,10 +396,13 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   }, [bootstrapReady, locked, qc]);
 
   // Select another tab if the active session closed or ended (wait until startup restore finishes so saved tab stays intact).
+  const activePlace = useRef<ActivePlace | undefined>(undefined);
   useEffect(() => {
+    if (activeSlug && sessions.some((s) => s.slug === activeSlug)) activePlace.current = { slug: activeSlug, list: sessions };
     if (startupRestoring) return;
-    const next = stillActive(activeSlug, sessions, visibleSlept);
+    const next = stillActive(activeSlug, sessions, visibleSlept, activePlace.current);
     if (next !== activeSlug) {
+      focusQuietly(next);
       setActiveSlugState(next);
       if (next) writeSavedActiveSlug(next);
     }
