@@ -126,9 +126,9 @@ export function waits(rows: SessionRow[], requests: RemotePermissionRequest[], b
   return [...mine, ...loose];
 }
 
-/** One row for each project with sessions: the session that needs the user, else one that works, else the newest. */
-export function liveProjects(all: Place[]): { place: Place; branch: string; row: TreeRow }[] {
-  const weight = { waiting: 2, working: 1, ready: 0 };
+/** One row for each project with sessions: the session that needs the user, else one that works, else the newest. `told`: what waits stands above already, so the one that works comes first. */
+export function liveProjects(all: Place[], told = false): { place: Place; branch: string; row: TreeRow }[] {
+  const weight = { waiting: told ? 1 : 2, working: told ? 2 : 1, ready: 0 };
   return all.flatMap((place) => {
     const rows = place.branches.flatMap((b) => b.rows.map((row) => ({ place, branch: row.session.branch ?? b.name, row })));
     rows.sort((a, b) => weight[b.row.group] - weight[a.row.group] || (b.row.session.lastActiveTs ?? 0) - (a.row.session.lastActiveTs ?? 0));

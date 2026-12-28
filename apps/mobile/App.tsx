@@ -41,7 +41,7 @@ import { sharePicture } from './src/desk/sharePicture';
 import { AccountSheet, AskSheet, BotSheet,ClipboardSheet, ConfirmSheet, ListSheet, ModelSheet, NewSessionSheet, PermissionSheet, QueueSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { SwarmsScreen } from './src/desk/SwarmList';
-import { besideSwarms, swarmTr, withSwarms } from './src/desk/swarmLogic';
+import { besideSwarms, swarmTr, swarmWaits, swarmWords, withSwarms } from './src/desk/swarmLogic';
 import { SwarmPlanScreen } from './src/desk/SwarmPlanScreen';
 import { SwarmMissing, SwarmScreen } from './src/desk/SwarmScreen';
 import { TalksScreen } from './src/desk/Talks';
@@ -1025,10 +1025,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const talked = useMemo(() => talkRows(talks ?? NONE, w), [talks, w]);
   const seconds = Math.floor(now / 1000);
   // Not before the sessions are known: a question of one of them would jump from place to place.
-  const waiting = useMemo<Wait[]>(() => (sessions ? [
-    ...waits(rows, approvals.requests, (r) => !!approvalBlock(r, seconds), w),
-    ...talked.filter((r) => r.talk.state === 'waiting').map((r): Wait => ({ id: r.talk.id, slug: r.talk.id, kind: 'question', title: r.title, text: r.talk.said, code: '', whole: false })),
-  ] : NONE), [approvals.requests, rows, seconds, sessions, talked, w]);
+  const waiting = useMemo<Wait[]>(() => {
+    if (!sessions) return NONE;
+    const told = [
+      ...waits(rows, approvals.requests, (r) => !!approvalBlock(r, seconds), w),
+      ...talked.filter((r) => r.talk.state === 'waiting').map((r): Wait => ({ id: r.talk.id, slug: r.talk.id, kind: 'question', title: r.title, text: r.talk.said, code: '', whole: false })),
+    ];
+    return [...told, ...swarmWaits(runs, told, swarmWords(locale, w, usage ?? NONE), seconds * 1000)];
+  }, [approvals.requests, locale, rows, runs, seconds, sessions, talked, usage, w]);
   const toReview = (mockups ?? NONE).filter((m: PhoneMockup) => !m.verdict).length;
   const asked = sheet?.k === 'ask' ? approvals.requests.find((r) => r.id === sheet.id) ?? null : null;
   // Answered on the computer or lapsed: nothing is left to decide.
@@ -1094,6 +1098,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   } : request && { ...askOf(request), where: current ? placeOf(current) : undefined };
 
   const onWait = (wait: Wait) => {
+    const run = runs.find((r) => wait.id === `swarm:${r.id}`);
+    if (run) { openSwarm(run); return; }
     if (wait.slug) openSession(wait.slug, agentOf(wait.slug));
     else setSheet({ k: 'ask', id: wait.id });
   };
@@ -1120,6 +1126,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const shared: TreeProps = {
     w, locale, now, news: marks, places: treePlaces, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : treePlaces.length ? null : homeError,
     swarms: { runs, usage: usage ?? NONE, sessions: openSlugs, onOpen: openSwarm },
+    waits: waiting, onWait: (wait) => { setTree(false); onWait(wait); },
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
     frontByProject: frontStatesByProject,
     onOpenFront: (place) => { setTree(false); open({ k: 'front', path: place.path, name: place.name }); },

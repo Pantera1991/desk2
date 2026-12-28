@@ -341,7 +341,7 @@ export function Top({ title, count, waiting, note, mono, onBack, backLabel, chil
           <T accessibilityRole="header" look="h1" numberOfLines={onBack ? 2 : 1} maxFontSizeMultiplier={1.3} style={{ flexShrink: 1 }}>{title}</T>
           {count === undefined ? null : <Count n={count} waiting={waiting} />}
         </View>
-        {note ? <T muted mono={mono} numberOfLines={2} style={{ marginTop: 2, fontSize: 14, lineHeight: 20 }}>{note}</T> : null}
+        {note ? <T muted mono={mono} numberOfLines={3} style={{ marginTop: 2, fontSize: 14, lineHeight: 20 }}>{note}</T> : null}
       </View>
       {children}
     </View>

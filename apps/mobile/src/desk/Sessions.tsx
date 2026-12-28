@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { FlowRun, FrontStoreState, PhoneHelper, PhoneUsage } from '@desk2/protocol';
 import { useTheme } from '../theme';
 import { FrontSummaryEntry } from './FrontScreens';
-import { metaOf, type Place, type TreeRow } from './logic';
+import { metaOf, type Place, type TreeRow, type Wait } from './logic';
 import type { News } from './inboxLogic';
 import { SwarmTreeRow } from './SwarmList';
 import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top, TOUCH } from './ui';
@@ -12,6 +12,8 @@ import type { Words } from './words';
 
 export interface TreeProps {
   w: Words; locale: string; now: number; places: Place[]; computer: string; online: boolean;
+  /** What only the user can move on, from every project: it stands above the tree. */
+  waits?: Wait[]; onWait?: (wait: Wait) => void;
   /** The session that is open: its row and its branch stand out. */
   current?: string | null;
   /** What is new and what is muted; an older Desk does not tell. */
@@ -62,7 +64,7 @@ function SessionRowView({ w, locale, now, row, news, online, current, onOpen }: 
           {fresh ? <NewsDot /> : null}
           <Mark agent={session.agent} crown={crown} busy={online && group === 'working'} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <T one style={fresh ? STRONG : MEDIUM}>{row.title}{muted ? <After text={muted} /> : null}</T>
+            <T numberOfLines={2} style={fresh ? STRONG : MEDIUM}>{row.title}{muted ? <After text={muted} /> : null}</T>
             <View style={{ flexDirection: 'row', gap: 4 }}>
               <T look="sm" muted one style={s.meta}>{what}</T>
               {time ? <T look="sm" muted style={[s.meta, { flexShrink: 0 }]}>{`· ${time}`}</T> : null}
@@ -125,7 +127,36 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
   );
 }
 
-/** The same tree as in the panel on the computer: computer, project, branch, sessions and the ones they opened. */
+/** Who waits, first and together, also from a project that is folded. A tap opens the conversation where the answer is given. */
+function Waits({ p }: { p: TreeProps }) {
+  const { w } = p;
+  const all = p.online ? p.waits ?? [] : [];
+  if (!all.length || !p.onWait) return null;
+  const agents = new Map(p.places.flatMap((place) => place.branches.flatMap((b) => b.rows.map((r) => [r.session.slug, r.session.agent] as const))));
+  return (
+    <View accessibilityLabel={w.waitCount(all.length)} style={s.waits}>
+      <View style={s.waitsTop}>
+        <T look="sm" accessibilityRole="header" color={C.waiting} style={STRONG}>{w.isWaiting}</T>
+        <T look="sm" color={C.waiting} style={STRONG}>{String(all.length)}</T>
+      </View>
+      {all.map((wait) => {
+        const why = [wait.kind === 'approval' ? w.asksApproval : w.asksQuestion, wait.kind === 'approval' ? wait.code.split('\n')[0] : wait.text].filter(Boolean).join(': ');
+        return (
+          <Pressable key={`${wait.id}:${wait.request ?? ''}`} accessibilityRole="button" accessibilityLabel={`${w.isWaiting}: ${wait.title}, ${why}`} onPress={() => p.onWait!(wait)} style={({ pressed }) => [s.waitRow, pressed && { backgroundColor: C.waitingTint }]}>
+            <Mark agent={wait.slug ? agents.get(wait.slug) : undefined} d={wait.id.startsWith('swarm:') ? ICON.swarm : wait.slug && agents.has(wait.slug) ? undefined : wait.kind === 'approval' ? ICON.shieldCheck : ICON.chat} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <T numberOfLines={2} style={MEDIUM}>{wait.title}</T>
+              <T look="sm" muted one>{why}</T>
+            </View>
+            <Icon d={ICON.right} size={16} color={C.subtle} />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The same tree as in the panel on the computer: who waits, then computer, project, branch, sessions and the ones they opened. */
 export function SessionTree(p: TreeProps) {
   const { w, online } = p;
   if (!p.places.length) {
@@ -135,6 +166,7 @@ export function SessionTree(p: TreeProps) {
   }
   return (
     <>
+      <Waits p={p} />
       <Pressable accessibilityRole="button" onPress={p.onComputer} style={({ pressed }) => [s.host, pressed && { backgroundColor: C.raised }]}>
         <Icon d={ICON.laptop} size={18} />
         <T one style={{ flex: 1, ...STRONG }}>{p.computer}</T>
@@ -198,6 +230,9 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
 }
 
 const s = themed(() => StyleSheet.create({
+  waits: { marginTop: 4, marginHorizontal: 12, marginBottom: 12, padding: 4, borderRadius: 12, backgroundColor: C.waitingTint },
+  waitsTop: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 4, paddingHorizontal: 8, paddingBottom: 4 },
+  waitRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8 },
   host: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: TOUCH, marginTop: 4, marginHorizontal: 12, marginBottom: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.card },
   project: { flex: 1, minWidth: 0, minHeight: TOUCH, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 4 },
   inside: { marginLeft: 13, paddingLeft: 8, borderLeftWidth: 1, borderLeftColor: C.line },

@@ -257,6 +257,7 @@ export function DemoShell({ onExit }: { onExit: () => void }) {
     }
     const tree: TreeProps = {
       w, locale, now, places: placed, computer: data.computer.name, online: true, message: null,
+      waits: waiting, onWait: (x) => openChat(x.id),
       onComputer: () => open({ k: 'computer' }), onOpen: openChat, onNew: notHere, onProject: notHere,
       frontByProject,
       onOpenFront: (place) => open({ k: 'front', path: place.path, name: place.name }),

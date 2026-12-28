@@ -64,7 +64,7 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
       <Face n={n} bots={bots} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={s.head}>
-          <T one accessibilityRole="header" style={{ flex: 1, ...STRONG }}>{nameOf(n, i)}</T>
+          <T numberOfLines={2} accessibilityRole="header" style={{ flex: 1, ...STRONG }}>{nameOf(n, i)}</T>
           <T look="sm" color={C.subtle}>{when}</T>
         </View>
         <KindLine i={i} n={n} />
@@ -121,9 +121,9 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
         {message ? <Empty text={message} /> : quiet ? <Empty d={ICON.bell} title={i.empty} text={i.emptyText} /> : null}
         {waiting.length ? (
           <Group plain name={i.waiting} right={<Count n={waiting.length} waiting />}>
-            <View style={{ gap: 10 }}>
-              {waiting.map((n) => (
-                <WaitingCard key={n.id} w={w} i={i} n={n} when={when(n)} rights={rights} busy={busy || !online || still !== order} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} />
+            <View style={s.box}>
+              {waiting.map((n, at) => (
+                <View key={n.id} style={at ? s.ruled : null}><WaitingCard w={w} i={i} n={n} when={when(n)} rights={rights} busy={busy || !online || still !== order} bots={bots} onAnswer={(how) => onAnswer(n, how)} onOpen={() => onOpen(n)} /></View>
               ))}
             </View>
           </Group>
@@ -137,8 +137,10 @@ export function InboxScreen({ w, i, locale, now, inbox, message, banner, bots, r
 
 const s = themed(() => StyleSheet.create({
   number: { position: 'absolute', top: 4, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center' },
-  card: { flexDirection: 'row', gap: 12, borderWidth: 1, borderColor: C.waitingLine, borderRadius: 12, backgroundColor: C.card, padding: 12 },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  box: { borderWidth: 1, borderColor: C.waitingLine, borderRadius: 12, backgroundColor: C.card, overflow: 'hidden' },
+  ruled: { borderTopWidth: 1, borderTopColor: C.line },
+  card: { flexDirection: 'row', gap: 12, padding: 12 },
+  head: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   kind: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   kindDot: { width: 7, height: 7, borderRadius: 4 },
   code: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, backgroundColor: C.raised },

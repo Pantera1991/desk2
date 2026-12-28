@@ -1,8 +1,8 @@
 import {
-  clockAt, spanText, swarmEn, swarmFill as fill, swarmSlugs, swarmTroubles,
+  clockAt, spanText, swarmEn, swarmFill as fill, swarmOf, swarmRow, swarmSlugs, swarmTroubles,
   type FlowRun, type FlowSeat, type PhoneUsage, type Swarm, type SwarmAgent, type SwarmTrouble, type SwarmWords,
 } from '@desk2/protocol';
-import { agentName, folderName, type Place, type SessionRow } from './logic';
+import { agentName, folderName, type Place, type SessionRow, type Wait } from './logic';
 import type { Words } from './words';
 
 /** A Polish literal in the language of the phone; the words are the ones of the computer (`swarmWords.ts`). */
@@ -54,4 +54,20 @@ export function stateOf(run: FlowRun, swarm: Swarm, troubles: SwarmTrouble[], w:
   if (swarm.stopped) return tr('Zatrzymany');
   if (troubles.some((t) => t.tone === 'wait') || run.state === 'waiting') return tr('Czeka na Ciebie');
   return fill(tr('Pracuje {n}'), spanText(now - run.startedMs, tr));
+}
+
+/** A swarm that asks stands with the sessions that wait, as on the computer: its question in the words of its agent. */
+export function swarmWaits(runs: FlowRun[], told: Wait[], words: SwarmWords, now: number): Wait[] {
+  const asking = new Set(told.map((x) => x.slug));
+  return runs.flatMap((run): Wait[] => {
+    if (run.state === 'done' || run.state === 'stopped') return [];
+    const swarm = swarmOf(run, words, now);
+    const row = swarmRow(run, swarm, words, now);
+    if (row.status !== 'waiting') return [];
+    // An agent that asks in its own session stands there already; what the others ask is still to be told.
+    const all = swarmTroubles(run, swarm, words).filter((t) => t.tone === 'wait');
+    const left = all.filter((t) => { const slug = swarm.agents.find((a) => a.id === t.who)?.slug; return !slug || !asking.has(slug); });
+    if (all.length && !left.length) return [];
+    return [{ id: `swarm:${run.id}`, kind: 'question', title: run.name, text: left.find((t) => t.question)?.title ?? row.badge, code: '', whole: false }];
+  });
 }
