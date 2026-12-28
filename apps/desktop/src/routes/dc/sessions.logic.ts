@@ -1603,7 +1603,7 @@ export class Component extends DCLogic {
       paneTerm: panes.length ? !!panes[0].terminal : false,
       asChat: panes.length ? panes[0].asChat : () => {},
       asTerm: panes.length ? panes[0].asTerm : () => {},
-      paneTimer: panes.length ? panes[0].timer : '',
+      paneTimer: panes.length ? panes[0].timer : null,
       paneWorking: panes.length ? !!panes[0].working : false,
       frontOpen: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
       frontRef: this.props.place?.('front', proj.path),

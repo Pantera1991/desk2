@@ -111,10 +111,11 @@ export function ConversationsView() {
   };
   useEffect(() => {
     let off: (() => void) | undefined;
+    let dead = false;
     void api.onHandoff((ev) => {
       setHandoff({ projectName: ev.projectName, slug: ev.slug });
-    }).then((fn) => { off = fn; });
-    return () => off?.();
+    }).then((fn) => (dead ? fn() : (off = fn)));
+    return () => { dead = true; off?.(); };
   }, []);
   const sessionId = active?.chat.sessionId ?? null;
   const agent = active ? threadModel(active.meta).agent : "claude";

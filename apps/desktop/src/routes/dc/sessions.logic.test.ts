@@ -343,6 +343,14 @@ describe("sessions.logic controller regressions", () => {
     expect(html()).not.toContain("pp-queue");
   });
 
+  it("says how long a session works everywhere it has a place for that", () => {
+    const { c } = makeController();
+    Object.assign(c.state.sessions[0], { status: "working", elapsed: 65 });
+    const html = renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    // The head of the frame and the head of the tile; the styles show one of them.
+    expect(html.match(/<span class="se-tick thinking">[^<]*/g)).toEqual(Array(2).fill('<span class="se-tick thinking">Pracuje 1 min 05 s'));
+  });
+
   it("keeps the single Claude tile header visible when it contains an account label", () => {
     const { c } = makeController();
     c.state.sessions[0].accountName = "Studio test";

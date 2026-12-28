@@ -146,8 +146,8 @@ try {
     return Number(m) * 60_000 + Number(s) * 1000;
   };
   const alive = async () => {
-    await page.requestGC();
-    await page.waitForTimeout(500);
+    // The memory of the web view is given back in steps; one look right after the work would call it a leak.
+    for (let i = 0; i < 4; i++) { await page.requestGC(); await page.waitForTimeout(700); }
     const seen = await page.evaluate(() => ({ listeners: window.__seen.listeners, timers: window.__seen.timers.size, observers: window.__seen.observers, nodes: document.getElementsByTagName("*").length }));
     const mem = pid ? execFileSync("footprint", ["-p", String(pid)], { encoding: "utf8" }).match(/Footprint:\s*([\d.]+ \w+)/)?.[1] : undefined;
     return { ...seen, mem };

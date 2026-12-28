@@ -239,7 +239,7 @@
 <sc-if value="{{frame.hasBackground}}" hint-placeholder-val="{{false}}">
 <button type="button" class="badge bt-chip" data-alert="{{frame.bg.alert}}" onClick="{{frame.bg.toggle}}" aria-haspopup="dialog" aria-expanded="{{frame.bg.open}}" title="{{frame.bg.tip}}" aria-label="{{frame.bg.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 5 5-5 5M12 19h7"/></svg>{{frame.bg.text}}</button>
 </sc-if>
-<sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking">{{frame.paneTimer}}</span></sc-if>
+<sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking"><sc-slot value="{{frame.paneTimer}}"></sc-slot></span></sc-if>
 <div class="row se-controls">
 <sc-if value="{{grid}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{frame.layouts}}" as="fl" hint-placeholder-count="3">

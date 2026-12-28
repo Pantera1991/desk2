@@ -17,7 +17,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.navigate }));
 vi.mock("@/lib/api", () => ({ api: fake.api }));
-vi.mock("./chats", () => ({ useChats: () => fake.chats }));
+vi.mock("./chats", () => ({ useChatsCore: () => fake.chats }));
 vi.mock("./deskContext", () => ({ useDesk: () => fake.desk }));
 
 const noop = async () => {};

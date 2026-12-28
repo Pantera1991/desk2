@@ -113,7 +113,7 @@ vi.mock("@/components/lockContext", () => ({ useDeskLocked: () => world.locked }
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("./chats", () => ({
   useChats: () => ({ store: chats }),
-  useChatsCore: () => ({ phone: { working: () => 3 } }),
+  useChatsCore: () => ({ store: chats, phone: { working: () => 3 } }),
 }));
 const evening = vi.hoisted(() => ({
   view: { night: null as object | null, lid: false },

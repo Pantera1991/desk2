@@ -347,13 +347,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let offFocus: (() => void) | undefined;
     let offProjects: (() => void) | undefined;
-    void api.onFocusSession(showSession).then((fn) => { offFocus = fn; });
+    let dead = false;
+    void api.onFocusSession(showSession).then((fn) => (dead ? fn() : (offFocus = fn)));
     void api.onProjectsChanged(() => {
       void qc.invalidateQueries({ queryKey: ["bootstrap"] });
       void qc.invalidateQueries({ queryKey: ["projects"] });
       void qc.invalidateQueries({ queryKey: ["sessions"] });
-    }).then((fn) => { offProjects = fn; });
+    }).then((fn) => (dead ? fn() : (offProjects = fn)));
     return () => {
+      dead = true;
       offFocus?.();
       offProjects?.();
     };

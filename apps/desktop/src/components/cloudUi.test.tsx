@@ -32,7 +32,8 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => mock.desk }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
   const kept = { open: () => true, tileNames: () => new Map(), carry: () => () => {} };
-  return { useChats: () => ({ store, threads: [], kept }) };
+  const chats = { store, threads: [], kept };
+  return { useChats: () => chats, useQuietChats: () => chats, useChatThread: () => undefined };
 });
 vi.mock("@/routes/flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));
 vi.mock("@/lib/programStatus", () => ({ useProgramStatuses: () => ({}) }));
