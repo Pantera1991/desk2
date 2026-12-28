@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- Conversations (Sessions tiles, Conversations, and bots) now return with their full message history after updates, ordinary restarts, sleep/wake, closing and Undo, and account switches. History is stored in owner-only (`0600`/`0700`) atomic per-conversation files inside Desk's data directory (`chat-history/`) with no 5 MB WebView quota or 60-turn limit, while `localStorage` keeps only a compact startup index and temporary chats are still never persisted.
+- Existing `localStorage` histories migrate safely to files on first launch (verified by readback before removing each old entry, resumable if interrupted mid-way, and safe on downgrade), and previously truncated conversations with a `sessionId` recover missing earlier turns read-only from the agent's own transcript (Claude on the matching account config directory, Codex, Gemini, Antigravity) without duplicates and with Desk notes (`<desk-note>`), system wrappers, and attachment summaries stripped from owner messages.
+- Long conversations (including multi-megabyte transcripts with thousands of turns) open quickly with the newest turns first and seamlessly load older turns when scrolling up without jumping the view.
+
 ## [2.0.18] - 2026-12-28
 
 ### Added

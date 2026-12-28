@@ -14,7 +14,7 @@
       </div>
     </sc-if>
     <sc-if value="{{hasOlderTurns}}"><button type="button" class="sbtn older-turns-btn" onClick="{{showOlderTurns}}">{{olderTurnsLabel}}</button></sc-if>
-    <sc-for list="{{turns}}" as="t">
+    <sc-for list="{{turns}}" as="t" by="key">
       <sc-if value="{{t.event}}"><sc-slot value="{{t.card}}"></sc-slot></sc-if>
       <sc-if value="{{t.user}}">
         <div class="{{t.userTurnClass}}">

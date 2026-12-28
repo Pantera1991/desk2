@@ -2076,6 +2076,8 @@ export const screensEn: Record<string, string> = {
   "Zmieniono konto": "Account changed",
   "Konto nie jest zalogowane. Zaloguj je w Ustawieniach i wyślij wiadomość jeszcze raz.": "The account is not signed in. Sign it in under Settings and send the message again.",
   "Pokaż wcześniejsze wiadomości ({n})": "Show earlier messages ({n})",
+  "Pokaż wcześniejsze wiadomości": "Show earlier messages",
+  "Wczytuję wcześniejsze wiadomości…": "Loading earlier messages…",
   "Kto słucha i mówi": "Who listens and speaks",
   "Rozmowy z telefonu: kto słucha i mówi": "Phone calls: who listens and speaks",
   "Automatycznie": "Automatic",

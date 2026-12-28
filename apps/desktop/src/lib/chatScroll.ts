@@ -7,6 +7,17 @@
 
 export const SCROLL_BOTTOM_THRESHOLD = 80;
 export const SCROLL_AWAY_THRESHOLD = 160;
+export const SCROLL_NEAR_TOP_THRESHOLD = 320;
+
+/**
+ * True when a `flex-direction: column-reverse` scroll container is scrolled near its visual top
+ * (oldest rendered turns), so older history pages can load seamlessly before reaching the edge.
+ */
+export function isNearHistoryTop(scrollTop: number, scrollHeight: number, clientHeight: number): boolean {
+  if (scrollHeight <= clientHeight) return false;
+  const distFromTop = scrollHeight - clientHeight + scrollTop;
+  return distFromTop <= SCROLL_NEAR_TOP_THRESHOLD;
+}
 
 export interface ScrollPort<T> {
   getScrollTop(): number;
@@ -213,6 +224,7 @@ export function attachChatScroll(
   history: HTMLElement,
   turns: HTMLElement,
   onAwayChange: (away: boolean) => void,
+  onNearTop?: () => void,
 ): { keeper: ScrollKeeper<HTMLElement>; dispose: () => void } {
   const keeper = createScrollKeeper<HTMLElement>({
     getScrollTop: () => history.scrollTop,
@@ -223,7 +235,12 @@ export function attachChatScroll(
     onAwayChange,
   });
 
-  const onScroll = () => keeper.onScroll();
+  const onScroll = () => {
+    keeper.onScroll();
+    if (onNearTop && isNearHistoryTop(history.scrollTop, history.scrollHeight, history.clientHeight)) {
+      onNearTop();
+    }
+  };
   const onInterrupt = () => keeper.onUserInterrupt();
   const onToggleDown = (e: Event) => {
     const target = e.target as HTMLElement | null;
