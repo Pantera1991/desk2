@@ -6,13 +6,13 @@ import { showLoose } from "@/lib/keptChats";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { tileChatOptions, type TileView } from "@/lib/tileChat";
-import { useChats } from "./chats";
+import { useChatsCore } from "./chats";
 import { useDesk } from "./deskContext";
 
 /** Goes back to a conversation from the history: where it is open already, or in a new tile. A loose one goes to Rozmowy. */
 export function useResumeSession(): (session: HistorySession, view: TileView) => Promise<void> {
   const navigate = useNavigate();
-  const { store, kept } = useChats();
+  const { store, kept } = useChatsCore();
   const { layout, agents, sessions, hiddenSessions, openProjectSession, restoreSessionTiles, setActiveSlug } = useDesk();
 
   const showTile = async (slug: string, view: TileView) => {

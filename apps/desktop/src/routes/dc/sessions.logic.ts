@@ -1,6 +1,7 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { createElement, Fragment } from "react";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
+import { EverySecond } from "@/components/EverySecond";
 import { PriceMark } from "@/components/PriceMark";
 import { helperModel, wakesText } from "@/lib/background";
 import { modelTitle } from "@/lib/modelPrice";
@@ -10,11 +11,12 @@ import { hasTileChat, TileViewChoices } from "@/lib/chatUi";
 import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { listMotion } from "@/lib/listMotion";
+import { restOutOfView } from "@/lib/restOutOfView";
 import { projectIconPath } from "@/lib/projectIcons";
 import { dropFileDraft, fileDraft, fileDraftsIn, fileDraftSaved, keepFileDraft, sameText } from "@/lib/fileDrafts";
 import { readFolds, storeFolds, withFolds } from "@/lib/treeFolds";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { allNestedElsewhere, branchRows, foldedUnder, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { allNestedElsewhere, branchRows, claudeCacheCountdown, foldedUnder, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 import { focusQuietly, forgetQuietFocus, isQuietFocus } from "@/lib/quietFocus";
 import { cloudBanner,cloudNote, cloudTreeHint, isCloudActive, isCloudAvailable, serviceForAgent, withoutTask } from "@/lib/cloud";
 
@@ -70,7 +72,7 @@ const BLANK_SESSION = {
   request: '', report: '', duration: '', readFile: '', file: '', workers: [], logs: [], replies: []
 };
 
-/** The model counts `elapsed` anew at every reading; the tick of a second only draws again. */
+/** The model counts `elapsed` anew at every reading; between them it is counted from `readAt`. */
 function workedFor(sess) {
   return fmtElapsed(sess.elapsed + (sess.readAt ? (Date.now() - sess.readAt) / 1000 : 0));
 }
@@ -160,7 +162,6 @@ export class Component extends DCLogic {
       pairA: null,
       pairB: null,
       reflow: false,
-      tick: 0,
       // Not in the model: a new one comes with every event of an agent, and would open the tree again.
       folds: readFolds(),
       projects: [],
@@ -230,6 +231,7 @@ export class Component extends DCLogic {
     this.treeRef = listMotion('.se-proj, .se-work-row, .se-item-row, .se-helper');
     this.boardRef = listMotion('.frame, .sess', { settle: false });
     this.revealed = null;
+    this.revealing = 0;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
     this.appliedActiveSlug = null;
@@ -241,12 +243,6 @@ export class Component extends DCLogic {
     this.alive = true;
     this.props.bindShortcutRef?.((id) => this.runShortcutAction(id));
     this.props.bindKeysRef?.((e) => this.handleKeyDown(e));
-    if (isReducedMotion()) return;
-    this.timers.push(setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (!this.state.sessions.some((x) => statusMeta(x.status).working)) return;
-      this.setState((s) => ({ tick: s.tick + 1 }));
-    }, 1000));
   }
 
   componentDidUpdate(prevProps) {
@@ -279,12 +275,18 @@ export class Component extends DCLogic {
     // What is folded has no row of its own: then the row that holds it.
     const project = [...tree.querySelectorAll('.se-proj')].find((el) => el.dataset.ctxId === sess.projId);
     const own = tree.querySelector('.se-item[aria-current=true],.se-work[aria-current=true],.se-under[data-holds=true]');
-    project?.scrollIntoView?.({ block: 'nearest' });
-    (own?.closest('.se-item-row,.se-work-row') ?? own)?.scrollIntoView?.({ block: 'nearest' });
+    const row = own?.closest('.se-item-row,.se-work-row') ?? own;
+    // Asked for now, the whole page would be measured in the middle of the switch and once more before it is drawn.
+    cancelAnimationFrame(this.revealing);
+    this.revealing = requestAnimationFrame(() => {
+      project?.scrollIntoView?.({ block: 'nearest' });
+      row?.scrollIntoView?.({ block: 'nearest' });
+    });
   }
 
   componentWillUnmount() {
     this.alive = false;
+    cancelAnimationFrame(this.revealing);
     this.pvLoadingProj = '';
     this.lastNativeKey = '';
     this.props.bindShortcutRef?.(null);
@@ -1257,8 +1259,10 @@ export class Component extends DCLogic {
       dropAxis: this.tileLayout(proj) === 'row' ? 'x' : 'y',
       choices,
       working: st.working,
-      timer: this.tr('Pracuje {time}', { time: workedFor(sess) }),
+      timer: createElement(EverySecond, null, () => this.tr('Pracuje {time}', { time: workedFor(sess) })),
       slug: sess.slug,
+      termRef: this.props.place?.('term', sess.slug),
+      chatRef: this.props.place?.('chat', sess.slug),
       accountName: sess.accountName,
       showAccount: !!sess.accountName,
       accountTitle: this.tr('Zmień konto Claude'),
@@ -1580,9 +1584,10 @@ export class Component extends DCLogic {
       paneTerm: panes.length ? !!panes[0].terminal : false,
       asChat: panes.length ? panes[0].asChat : () => {},
       asTerm: panes.length ? panes[0].asTerm : () => {},
-      paneTimer: panes.length ? panes[0].timer : '',
+      paneTimer: panes.length ? panes[0].timer : null,
       paneWorking: panes.length ? !!panes[0].working : false,
       frontOpen: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
+      frontRef: this.props.place?.('front', proj.path),
       frontSwitcher: createElement(FrontHeaderSwitcher, {
         projectPath: proj.path,
         active: Boolean(this.props.frontOpenByProj && this.props.frontOpenByProj[proj.path]),
@@ -1714,8 +1719,10 @@ export class Component extends DCLogic {
                   model: en.model,
                   age: en.age,
                   hasAge: !!en.age,
-                  cacheCountdown: en.cacheCountdown || '',
-                  hasCacheTimer: !!en.cacheCountdown,
+                  cacheTimer: en.cacheExpiresMs ? createElement(EverySecond, null, () => {
+                    const left = claudeCacheCountdown(en.cacheExpiresMs, Date.now());
+                    return left && createElement('span', { className: 'se-cache-timer', title: this.tr('Czas ważności cache promptów Claude') }, '⏱ ' + left);
+                  }) : null,
                   queue: queue || {},
                   queued: !!queue,
                   hasBackground: !!bg,
@@ -2049,6 +2056,7 @@ export class Component extends DCLogic {
     return {
       screenRef: (el) => { this.rootEl = el; },
       treeRef: this.treeRef,
+      restOutOfView,
       boardRef: this.boardRef,
       remember: () => {},
       keys: (e) => this.handleKeyDown(e),

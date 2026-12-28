@@ -134,7 +134,7 @@ describe("sessions model", () => {
       projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm")], hidden: [], branches: new Map(), now,
       states: [state("a", "working", before(5)), { ...state("b", "idle", before(2)), cacheExpiresMs: now + 180_000 }], layout: { ...layout, promptCacheTimer: true },
     });
-    expect(m.sessions.map((s) => [s.elapsed, s.age, s.cacheCountdown])).toEqual([[300, "5 min", ""], [0, "2 min", "3:00"]]);
+    expect(m.sessions.map((s) => [s.elapsed, s.age, s.cacheExpiresMs])).toEqual([[300, "5 min", undefined], [0, "2 min", now + 180_000]]);
   });
 
   it("keeps a project with only closed tiles as empty and numbers repeated agents", () => {
@@ -435,14 +435,16 @@ describe("tab status", () => {
     expect(status([], { a: prog("finished") })).toBe("finished");
     expect(status([], { a: prog("error") })).toBe("error");
   });
-  it("computes the 5-minute Claude prompt cache countdown only when enabled and idle", () => {
+  it("knows until when the prompt cache lasts only for an idle Claude, when the person wants it", () => {
+    const until = (on: boolean, agent: string, is: "idle" | "working") => buildSesModel({
+      projects: [], sessions: [{ slug: "a", path: "/p", agent, instance: 0 }], hidden: [], branches: new Map(), now: 1_000,
+      states: [{ ...state("a", is, 1), cacheExpiresMs: 5_000 }], layout: { ...layout, promptCacheTimer: on },
+    }).sessions[0].cacheExpiresMs;
+    expect([until(false, "claude", "idle"), until(true, "codex", "idle"), until(true, "claude", "working"), until(true, "claude", "idle")]).toEqual([undefined, undefined, undefined, 5_000]);
+  });
+  it("counts the prompt cache down only near its end", () => {
     const now = 1_000_000;
-    const left = (ms: number | null | undefined, on = true, agent = "claude", is: "idle" | "working" = "idle") => claudeCacheCountdown(on, agent, is, ms && now + ms, now);
-    expect([left(270_000, false), left(270_000, true, "codex"), left(270_000, true, "claude", "working")]).toEqual(["", "", ""]);
-    expect(left(270_000)).toBe("4:30");
-    expect(left(600_000)).toBe("10:00");
-    // An hour of cache is shown only near its end; an unknown time never.
-    expect([left(3_600_000), left(600_001), left(-1), left(null), left(undefined)]).toEqual(["", "", "", "", ""]);
+    expect([270_000, 600_000, 3_600_000, 600_001, -1].map((ms) => claudeCacheCountdown(now + ms, now))).toEqual(["4:30", "10:00", "", "", ""]);
   });
   it("a hook that works or waits wins over a stale program report, idle hook does not hide an error", () => {
     expect(status([state("a", "waiting", 1)], { a: prog("working") })).toBe("waiting");

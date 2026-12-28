@@ -11,6 +11,9 @@ import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
 import template from "./sessions.tpl.html?raw";
 import { readFileSync } from "node:fs";
+// Node has no frames: what waits for one runs at once.
+globalThis.requestAnimationFrame = (run: FrameRequestCallback) => { run(0); return 0; };
+globalThis.cancelAnimationFrame = () => {};
 const styles = readFileSync(new URL("../../styles/sessions.css", import.meta.url), "utf8");
 
 function deferred<T>() {
@@ -338,6 +341,14 @@ describe("sessions.logic controller regressions", () => {
     // A question of the agent matters more.
     c.state.sessions[0].status = "waiting";
     expect(html()).not.toContain("pp-queue");
+  });
+
+  it("says how long a session works everywhere it has a place for that", () => {
+    const { c } = makeController();
+    Object.assign(c.state.sessions[0], { status: "working", elapsed: 65 });
+    const html = renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    // The head of the frame and the head of the tile; the styles show one of them.
+    expect(html.match(/<span class="se-tick thinking">[^<]*/g)).toEqual(Array(2).fill('<span class="se-tick thinking">Pracuje 1 min 05 s'));
   });
 
   it("keeps the single Claude tile header visible when it contains an account label", () => {

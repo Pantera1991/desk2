@@ -88,10 +88,11 @@ describe("the screen Makiety", () => {
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        constructor(private seen: (all: { isIntersecting: boolean }[]) => void) {}
-        observe() {
-          this.seen([{ isIntersecting: true }]);
+        constructor(private seen: (all: { target: Element; isIntersecting: boolean }[]) => void) {}
+        observe(el: Element) {
+          this.seen([{ target: el, isIntersecting: true }]);
         }
+        unobserve() {}
         disconnect() {}
       },
     );

@@ -1,5 +1,5 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,7 +49,7 @@ import { readNewSessionView, storeNewSessionView, type NewSessionView } from "@/
 import { NewSessionMenu } from "@/components/NewSessionMenu";
 import { InstallAgentDialog, type PendingAgentInstall } from "@/components/InstallAgentDialog";
 import { agentName } from "@/lib/projectView";
-import { useChats } from "@/state/chats";
+import { useChatThread, useQuietChats } from "@/state/chats";
 import { useNotices } from "@/state/notices";
 import "@/components/notices/notices.css";
 import { askClose, restoreClosed, useClosing } from "@/lib/closing";
@@ -66,6 +66,7 @@ import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
 import { tileChatId, tileChatOptions, tileQuestion, type TileView } from "@/lib/tileChat";
+import { tilePlaces } from "@/lib/tilePlaces";
 import { useShownArtifact } from "./artifacts/artifactData";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
@@ -83,6 +84,15 @@ import { FrontConnectedView } from "@/components/front";
 import { consumePendingOpenFront, type OpenFrontRequest } from "@/lib/frontSource";
 import "@/components/cloud.css";
 import template from "./dc/sessions.tpl.html?raw";
+
+/** The panel beside the sessions follows every word of the open conversation; the screen around it does not. */
+function OpenFilePanel({ chat, ...props }: Omit<ComponentProps<typeof FilePanelLayout>, "turns"> & { chat?: string }) {
+  return <FilePanelLayout {...props} turns={useChatThread(chat ?? "")?.chat.turns} />;
+}
+
+function OpenHelper({ chat, ...props }: Omit<ComponentProps<typeof HelperDialog>, "chatId" | "turns"> & { chat: string }) {
+  return <HelperDialog {...props} chatId={chat} turns={useChatThread(chat)?.chat.turns ?? []} />;
+}
 
 /** Sesje (Sesje.dc.html): tiles of live agent terminals on the real tmux/pty sessions. */
 export function SessionsView() {
@@ -115,9 +125,10 @@ export function SessionsView() {
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
   const [frontHosts, setFrontHosts] = useState<Record<string, HTMLElement>>({});
+  const place = useMemo(() => tilePlaces({ term: setHosts, chat: setChatHosts, front: setFrontHosts }), []);
   const [frontOpenByProj, setFrontOpenByProj] = useState<Record<string, boolean>>({});
   const [frontProblemByProj, setFrontProblemByProj] = useState<Record<string, string | null>>({});
-  const { store, threads, kept } = useChats();
+  const { store, threads, kept } = useQuietChats();
   const historyOpen = !!useHistory();
   const closing = !!useClosing();
   const closed = useClosedRecords();
@@ -162,13 +173,13 @@ export function SessionsView() {
     return () => window.removeEventListener("desk-shortcut", onShortcut);
   }, []);
 
-  const cacheTimerActive = Boolean(layout?.promptCacheTimer) && sessions.some((s) => s.agent === "claude");
+  // For the ages in minutes. What counts seconds draws itself (`EverySecond`).
   useEffect(() => {
     const id = window.setInterval(() => {
       if (!document.hidden) setNow(Date.now());
-    }, cacheTimerActive ? 1_000 : 15_000);
+    }, 15_000);
     return () => window.clearInterval(id);
-  }, [cacheTimerActive]);
+  }, []);
   useEffect(() => {
     const applyFocus = (slug: string) => {
       if (!slug || !sessions.some((s) => s.slug === slug)) return false;
@@ -252,46 +263,6 @@ export function SessionsView() {
     [listed, projects, sessions, hiddenSessions, states, branches, missingFolders, dirtyCounts, now, accounts, programs, threadOverrides, chatNames, flows, swarms, theirs, looked, chatDir, disk, cloudRuns, tr],
   );
   const swarm = shown && flowRuns?.find((run) => run.id === shown.run);
-
-  // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
-  useEffect(() => {
-    const root = document.querySelector(".desk-sessions, .scr");
-    if (!root) return;
-    const find = () => {
-      const next: Record<string, HTMLElement> = {};
-      root.querySelectorAll<HTMLElement>(".se-xterm[data-xterm]").forEach((el) => {
-        next[el.dataset.xterm!] = el;
-      });
-      setHosts((cur) => {
-        const same = Object.keys(next).length === Object.keys(cur).length && Object.keys(next).every((k) => cur[k] === next[k]);
-        return same ? cur : next;
-      });
-      const chats: Record<string, HTMLElement> = {};
-      root.querySelectorAll<HTMLElement>(".se-chat-host[data-chat]").forEach((el) => {
-        chats[el.dataset.chat!] = el;
-      });
-      setChatHosts((cur) => {
-        const same = Object.keys(chats).length === Object.keys(cur).length && Object.keys(chats).every((k) => cur[k] === chats[k]);
-        return same ? cur : chats;
-      });
-      const fronts: Record<string, HTMLElement> = {};
-      root.querySelectorAll<HTMLElement>(".se-front-body[data-front-proj]").forEach((el) => {
-        fronts[el.dataset.frontProj!] = el;
-      });
-      setFrontHosts((cur) => {
-        const same = Object.keys(fronts).length === Object.keys(cur).length && Object.keys(fronts).every((k) => cur[k] === fronts[k]);
-        return same ? cur : fronts;
-      });
-    };
-    find();
-    // Terminals change their own rows all the time; no place for a tile appears inside one.
-    const mo = new MutationObserver((records) => {
-      if (records.some((r) => !(r.target as Element).closest(".xterm"))) find();
-    });
-    // A tile keeps its element when another session takes it over: only the slug on it changes then.
-    mo.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-xterm", "data-chat", "data-front-proj"] });
-    return () => mo.disconnect();
-  }, [model]);
 
   useEffect(() => {
     const applyOpenFront = (req: OpenFrontRequest) => {
@@ -804,12 +775,12 @@ export function SessionsView() {
   const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
   const edited = model.projects.find((p) => p.path === dialogTarget?.id);
   return (
-    <FilePanelLayout {...(swarm ? { sessionKey: `swarm:${swarm.id}`, root: swarm.project } : {
+    <OpenFilePanel {...(swarm ? { sessionKey: `swarm:${swarm.id}`, root: swarm.project } : {
       sessionKey: activeSlug ?? "", root: pathOf(activeSlug ?? "") ?? "",
       tile: headless ? undefined : activeSlug ?? undefined, base: headless ? activeThread.meta.fileBase : undefined,
       conversation: activeThread?.chat.sessionId ?? sessions.find(s => s.slug === activeSlug)?.sessionId,
       review: activeSlug && !isCloudSlug(activeSlug) ? { tile: activeSlug } : undefined,
-      turns: headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined,
+      chat: headless || activeThread?.meta.mirror ? activeThread?.meta.id : undefined,
     })}>
     <>
       {visibleFromChat && (
@@ -851,6 +822,7 @@ export function SessionsView() {
             },
             screen: (lead: ReactNode) => swarm && <SwarmScreen key={swarm.id} run={swarm} lead={lead} agent={shown.agent} onAgent={(agent) => showSwarm(swarm.id, agent)} />,
           },
+          place,
           worktreesOnDisk: (project: string) => newWorktreesOnDisk(project, disk),
           keys: layout.keys,
           isTauri: tauri,
@@ -938,9 +910,8 @@ export function SessionsView() {
       </div>
       {background.panel}
       {helper && (
-        <HelperDialog
-          chatId={tileChatId(helper.slug)}
-          turns={store.get(tileChatId(helper.slug))?.chat.turns ?? []}
+        <OpenHelper
+          chat={tileChatId(helper.slug)}
           root={pathOf(helper.slug) ?? ""}
           helperId={helper.id}
           onClose={() => setHelper(null)}
@@ -999,7 +970,7 @@ export function SessionsView() {
         }}
       />
     </>
-    </FilePanelLayout>
+    </OpenFilePanel>
   );
 }
 

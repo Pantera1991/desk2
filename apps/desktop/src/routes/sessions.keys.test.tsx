@@ -16,7 +16,7 @@ vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
   const value = { store, threads: [], kept: { open: () => true, tileNames: () => new Map(), carry: () => () => {} } };
-  return { useChats: () => value };
+  return { useChats: () => value, useQuietChats: () => value, useChatThread: () => undefined };
 });
 vi.mock("./flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));
 // The same object each time, as in the app: a new one would make a new model on every render.

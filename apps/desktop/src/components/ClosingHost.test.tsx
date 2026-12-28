@@ -18,7 +18,7 @@ import { setPrefs } from "@/state/prefs";
 
 const fake = vi.hoisted(() => ({ desk: {} as Record<string, any>, chats: {} as Record<string, any>, toast: vi.fn() }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => fake.desk }));
-vi.mock("@/state/chats", () => ({ useChats: () => fake.chats }));
+vi.mock("@/state/chats", () => ({ useQuietChats: () => fake.chats }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => fake.toast }));
 
 import { ClosingHost } from "./ClosingHost";

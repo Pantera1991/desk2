@@ -55,13 +55,16 @@ function usePlaces(enabled: boolean, fresh = false): BackgroundPlace[] {
 export function useSessionBackground(enabled: boolean, now: number): { rows: Record<string, SessionBackground>; wakes: Record<string, number>; panel: ReactNode } {
   const tr = useTr();
   const { sessions, layout } = useDesk();
-  const { threads } = useChats();
+  const core = useContext(ChatsCoreContext);
+  const fallback = core ? null : useChats().threads;
   const { data } = useViews(enabled);
   const { data: clouds } = useCloudRuns(enabled);
   const [open, setOpen] = useState<{ slug: string; anchor: HTMLElement } | null>(null);
   const close = useCallback(() => setOpen(null), []);
   const rows: Record<string, SessionBackground> = {};
   if (enabled && data) {
+    // Read when the screen is drawn, not at each word of an agent.
+    const threads = core ? core.store.getSnapshot() : fallback ?? [];
     for (const place of backgroundPlaces(data, asShown(sessions, layout), threads.map((t) => t.meta), (clouds ?? []).filter(isCloudActive))) {
       const { slug } = place;
       if (!slug) continue;

@@ -101,10 +101,13 @@ body,
   overflow: hidden;
 }
 
-/* Pause every infinite CSS animation (dots, shimmers, spinners, avatars) while the Desk window is hidden. */
+/* Pause every infinite CSS animation (dots, shimmers, spinners, avatars) while the Desk window is hidden, and
+   those of a face or a state circle while it is scrolled away (lib/restOutOfView.ts). */
 html[data-page-hidden="true"] *,
 html[data-page-hidden="true"] *::before,
-html[data-page-hidden="true"] *::after {
+html[data-page-hidden="true"] *::after,
+[data-out-of-view],
+[data-out-of-view] * {
   animation-play-state: paused !important;
 }
 

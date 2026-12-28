@@ -440,25 +440,18 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   // Listen to Rust hook state changes
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let unlistenState: (() => void) | undefined;
-    let unlistenExit: (() => void) | undefined;
-    void listen<SessionState>("session-state", (ev) => {
+    const states = listen<SessionState>("session-state", (ev) => {
       setStates((prev) => {
         const next = prev.filter((s) => s.slug !== ev.payload.slug);
         next.push(keepSince(prev.find((s) => s.slug === ev.payload.slug), ev.payload));
         return next;
       });
-    }).then((fn) => {
-      unlistenState = fn;
     });
-    void listen("pty-exit", () => {
+    const exits = listen("pty-exit", () => {
       void qc.invalidateQueries({ queryKey: ["sessions"] });
-    }).then((fn) => {
-      unlistenExit = fn;
     });
     return () => {
-      unlistenState?.();
-      unlistenExit?.();
+      for (const listening of [states, exits]) void listening.then((off) => off());
     };
   }, [qc]);
 

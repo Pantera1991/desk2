@@ -20,6 +20,7 @@ import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
+import { quietThreads } from "@/lib/quietThreads";
 import { threadModel, tileChatId } from "@/lib/tileChat";
 import { followBots, ingestMigratedBot, keepBotThreads, withBotPermission } from "@/lib/botThread";
 import { activeHistoryBackend, flushAllChatHistory } from "@/lib/chatHistory";
@@ -346,13 +347,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let offFocus: (() => void) | undefined;
     let offProjects: (() => void) | undefined;
-    void api.onFocusSession(showSession).then((fn) => { offFocus = fn; });
+    let dead = false;
+    void api.onFocusSession(showSession).then((fn) => (dead ? fn() : (offFocus = fn)));
     void api.onProjectsChanged(() => {
       void qc.invalidateQueries({ queryKey: ["bootstrap"] });
       void qc.invalidateQueries({ queryKey: ["projects"] });
       void qc.invalidateQueries({ queryKey: ["sessions"] });
-    }).then((fn) => { offProjects = fn; });
+    }).then((fn) => (dead ? fn() : (offProjects = fn)));
     return () => {
+      dead = true;
       offFocus?.();
       offProjects?.();
     };
@@ -380,6 +383,17 @@ export function useChatThread(id: string): Thread | undefined {
     useCallback(() => store.get(id), [store, id]),
     useCallback(() => store.get(id), [store, id]),
   );
+}
+
+/**
+ * For a screen that lists conversations: a new array comes when one appears, ends, asks or changes its name or state,
+ * not with every word of an answer (`quietThreads`).
+ */
+export function useQuietChats(): ChatsValue {
+  const core = useChatsCore();
+  const read = useMemo(() => quietThreads(core.store), [core.store]);
+  const threads = useSyncExternalStore(core.store.subscribe, read, read);
+  return useMemo(() => ({ ...core, threads }), [core, threads]);
 }
 
 export function useChats(): ChatsValue {

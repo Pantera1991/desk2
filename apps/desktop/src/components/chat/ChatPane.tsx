@@ -602,6 +602,12 @@ export function ChatPane({
     });
   }, []);
 
+  // The screen around draws this pane again at every click on a session; the long conversation only when it has changed.
+  const conversation = useMemo(
+    () => props && <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />,
+    [threadId, props, tr],
+  );
+
   if (!props) return null;
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
@@ -611,7 +617,7 @@ export function ChatPane({
       {historyWindow.corruptNotice && <CorruptHistoryBar notice={historyWindow.corruptNotice} onReveal={revealCorruptFile} />}
       <ChatCardProvider value={cardEnv}>
         <SessionLinksProvider own={thread?.meta.tile}>
-          <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
+          {conversation}
         </SessionLinksProvider>
       </ChatCardProvider>
     </ChatAppearance>

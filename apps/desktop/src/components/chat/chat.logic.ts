@@ -1,6 +1,7 @@
 import { McpPanel } from "./McpPanel";
 import { isMcpName, parseMcpOperation, type McpOperation, type McpServer } from "@/lib/chatMcp";
 import { createElement, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
@@ -229,6 +230,8 @@ const LAST_WORDS_UNSEEN_MS = 6000;
 /** Initial turn window kept in the DOM for long conversations (older turns load on demand). */
 export const INITIAL_VISIBLE_TURNS = 30;
 const LOAD_MORE_TURNS = 30;
+/** Drawn in the first frame of an opened conversation, and then in each next one until the initial window is full. */
+const OPENING_TURNS = 8;
 
 /** The field of the message grows by itself (rozmowa.css). */
 const GROWS = typeof CSS !== "undefined" && !!CSS.supports?.("field-sizing", "content");
@@ -267,6 +270,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private scrollDispose: (() => void) | null = null;
   private scrollBound: { history: HTMLElement; turns: HTMLElement } | null = null;
   private shrinkTimer: number | undefined;
+  private openingFrame = 0;
   /** User turn ids sent now from this pane (or promoted from this pane's queue): only these animate in. */
   private sentHereIds = new Set<string>();
   private pendingLocalSend: { threadId: string; prevCount: number } | null = null;
@@ -339,7 +343,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       chosen: "",
       room: 0,
       tick: 0,
-      visibleLimit: INITIAL_VISIBLE_TURNS,
+      visibleLimit: OPENING_TURNS,
       away: false,
       resolvedAsks: {},
     };
@@ -399,8 +403,24 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.scrollBound = { history: this.historyEl, turns: this.turnsNode };
   }
 
+  /** The end of the conversation shows at once. The turns above it come in the next frames, where nothing moves by them. */
+  private fillWindow = () => {
+    if (this.state.visibleLimit >= INITIAL_VISIBLE_TURNS) return;
+    this.openingFrame = requestAnimationFrame(() => {
+      if (this.state.visibleLimit >= INITIAL_VISIBLE_TURNS) return;
+      const log = this.historyEl;
+      // Short turns leave a part of the screen empty: then the whole window is needed before this frame is drawn.
+      const short = !log || log.scrollHeight <= log.clientHeight * 1.5;
+      const more = () => this.setState((st) => ({ visibleLimit: short ? INITIAL_VISIBLE_TURNS : Math.min(INITIAL_VISIBLE_TURNS, st.visibleLimit + OPENING_TURNS) }));
+      if (short) flushSync(more);
+      else more();
+      this.fillWindow();
+    });
+  };
+
   private maybeLoadOlder() {
-    if (this.disposed) return;
+    // While the window fills by itself, its top is not where the person has scrolled to.
+    if (this.disposed || this.state.visibleLimit < INITIAL_VISIBLE_TURNS) return;
     const total = this.props.thread.chat.turns.length;
     const startIdx = Math.max(0, total - this.state.visibleLimit);
     if (startIdx > 0) {
@@ -671,6 +691,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     this.syncScrollKeeper();
     this.bindQueueWatcher();
     this.disposed = false; // React mounts twice in development
+    this.fillWindow();
     document.addEventListener("mousedown", this.outside);
     document.addEventListener("mousedown", this.onPointerDown, true);
     document.addEventListener("keydown", this.escape, true);
@@ -703,6 +724,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     window.clearInterval(this.timer);
     window.clearTimeout(this.dropTimer);
     window.clearTimeout(this.shrinkTimer);
+    cancelAnimationFrame(this.openingFrame);
     this.scrollDispose?.();
     this.scrollDispose = null;
     this.scrollKeeper = null;

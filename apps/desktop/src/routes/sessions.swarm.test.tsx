@@ -19,7 +19,7 @@ vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/state/chats", () => {
   const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
   const value = { store, threads: [], kept: { open: () => true, carry: () => () => {}, tileNames: () => new Map() } };
-  return { useChats: () => value };
+  return { useChats: () => value, useQuietChats: () => value, useChatThread: () => undefined };
 });
 vi.mock("./flow/flowData", async (load) => ({ ...(await load<object>()), useFlowRuns: () => ({ data: flows.runs }) }));
 vi.mock("@/lib/programStatus", () => {

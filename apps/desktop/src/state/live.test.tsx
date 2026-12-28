@@ -86,7 +86,7 @@ vi.mock("@tanstack/react-router", () => {
 });
 vi.mock("@/components/lockContext", () => ({ useDeskLocked: () => false }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
-vi.mock("./chats", () => ({ useChats: () => ({ store: chats }) }));
+vi.mock("./chats", () => ({ useChatsCore: () => ({ store: chats }) }));
 /** A computer without Claude: what nobody has chosen is local, also the correction of the place of a click. */
 const agents = vi.hoisted(() => [{ id: "claude", installed: false }, { id: "codex", installed: true }]);
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));

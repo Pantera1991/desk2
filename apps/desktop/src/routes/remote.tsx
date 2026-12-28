@@ -45,9 +45,8 @@ function PreviewRemoteView() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let off: (() => void) | undefined;
-    void listen<RemoteDevice[]>("remote://status", (ev) => qc.setQueryData(["remote-devices"], ev.payload)).then((f) => (off = f));
-    return () => off?.();
+    const listening = listen<RemoteDevice[]>("remote://status", (ev) => qc.setQueryData(["remote-devices"], ev.payload));
+    return () => void listening.then((off) => off());
   }, [qc]);
 
   const views = useMemo(() => deviceViews(devices), [devices]);

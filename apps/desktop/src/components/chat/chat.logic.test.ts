@@ -88,6 +88,7 @@ describe("cards of what happened beside the conversation", () => {
     s.logic.props.thread.chat.turns = Array.from({ length: 40 }, (_, i) => user((i + 1) * 10, `wiadomość ${i + 1}`));
     s.logic.props.events = [event(5, "stara karta"), event(355, "świeża karta")];
     s.logic.props.focusRun = { id: "run-355" };
+    s.logic.setState({ visibleLimit: 30 }); // what is on the screen a few frames after it opens
     const vals = s.logic.renderVals() as unknown as { turns: { event?: boolean; user?: boolean; at: number }[] };
     const cards = vals.turns.filter((turn) => turn.event);
     expect(cards.map((turn) => turn.at)).toEqual([355]);
