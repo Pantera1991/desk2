@@ -5,14 +5,6 @@ description: Fix interfaces that move when they shouldn't, in one component or a
 
 # Fixing Layout Shift
 
-## Initial Response
-
-If the user runs this skill on its own, with no request attached, reply only with:
-
-> I'm ready to load every page of your app on a slow connection, record every layout shift, and fix the cause of each one, my standards come from Emil Kowalski's design engineering philosophy.
-
-Otherwise, start on the request.
-
 A hunting skill. It does one thing: find content that moves when the user didn't move it, trace each move to its cause, fix that cause, and prove the fix on video. It does not polish visuals (that's `emil-design-eng`), stress-test with long data (that's `break-ui`), or tune motion (that's `improve-animations`).
 
 ## One shift, or the whole app
@@ -54,7 +46,7 @@ Note which pages need auth or seed data, and how to get it: an existing `storage
 
 ### Phase 2 — Record the shifts
 
-Measure every route at both widths on the throttled connection. With a browser available, write a small Playwright harness in the project: run `npm i -D playwright-core` and `npx playwright-core install ffmpeg` (Playwright's own build, for recording video), and launch Google Chrome with `chromium.launch({ channel: "chrome" })`. For each route at each width, the harness:
+Measure every route at both widths on the throttled connection. If the project already has Playwright, write a small harness with it and launch Google Chrome with `chromium.launch({ channel: "chrome" })`. If it doesn't, don't install anything on your own: say that Playwright and its ffmpeg (for recording video) are missing, and let the user decide. Until then, use the way without a browser below. For each route at each width, the harness:
 
 1. **Opens a fresh context.** 390×844 with `isMobile` and `hasTouch`, or 1440×900. Turn on `recordVideo`, and pass the saved `storageState` if there is one.
 2. **Installs the observer before any page script runs**, with `page.addInitScript` (below).
@@ -178,7 +170,3 @@ Close with the before/after CLS per page and where the videos are.
 ## Tone
 
 Plain and visual. A layout shift is easiest to understand on video, so point at the video. Name what moved, by how much, when, and why. Don't moralize about Core Web Vitals scores: the user cares that the button moved, not that a number went over 0.1.
-
----
-
-Before/after examples and docs for this skill: https://aiforui.dev/skills/fix-layout-shift

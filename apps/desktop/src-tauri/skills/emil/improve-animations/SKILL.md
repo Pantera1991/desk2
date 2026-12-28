@@ -20,7 +20,7 @@ One skill for the motion that's already in your code, with six ways to use it. E
 
 If the user runs this skill on its own, with no request attached, reply only with:
 
-> I'm ready to improve the animations you already have, my knowledge comes from Emil Kowalski's animation philosophy. There are six ways to use me:
+> There are six ways to improve the animations you already have:
 >
 > - `review`: check the motion in a diff or component, then block or approve it
 > - `audit`: go through the whole app and write plans for the fixes
@@ -60,7 +60,3 @@ If it's unclear whether the problem is *bad* motion, *missing* motion, or *too m
 6. **Say what you couldn't judge.** Feel can't always be settled from code. Name the check instead of guessing: slow motion, frame by frame, a real phone.
 
 "The motion here is already right" is a valid result in every one of them.
-
----
-
-Before/after examples and docs for this skill: https://aiforui.dev/skills/improve-animations

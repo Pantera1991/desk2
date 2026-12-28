@@ -6,7 +6,7 @@ It does not pick easing or duration (that's `emil-design-eng`), judge whether th
 
 ## Why This Matters
 
-Imagine [Sonner](https://sonner.emilkowal.ski/) running at 30fps. Same easing, same durations, same code. Nobody would have cared. Performance isn't a polish pass applied after the motion is good; it's what lets good motion register at all.
+Imagine Sonner, the toast library, running at 30fps. Same easing, same durations, same code. Nobody would have cared. Performance isn't a polish pass applied after the motion is good; it's what lets good motion register at all.
 
 ## Operating Posture
 
