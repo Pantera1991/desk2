@@ -170,3 +170,13 @@ SOFTWARE.
 On Windows, Desk reads active windows via UI Automation and sends pointer and
 keyboard input via Win32 `SendInput` using Microsoft's `windows` crate (`0.62`,
 `https://github.com/microsoft/windows-rs`), dual-licensed under **MIT OR Apache-2.0**.
+
+## Linux screen access & input (`atspi`, `zbus`, `x11rb`, `ashpd`)
+
+On Linux, Desk reads windows via AT-SPI2 and sends pointer and keyboard input
+via X11 XTest or the Wayland RemoteDesktop portal using pure-Rust crates:
+
+- `atspi` (`0.30`, `https://github.com/odilia-app/atspi`) — **Apache-2.0 OR MIT**
+- `zbus` (`5`, `https://github.com/dbus2/zbus`) — **MIT**
+- `x11rb` (`0.13`, `https://github.com/psychon/x11rb`) — **MIT OR Apache-2.0**
+- `ashpd` (`0.13`, `https://github.com/bilelmoussaoui/ashpd`) — **MIT**

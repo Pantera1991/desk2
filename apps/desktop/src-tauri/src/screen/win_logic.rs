@@ -323,8 +323,9 @@ mod tests {
         assert_eq!(judge::risky(&view, 3), Some(Kind::Other), "Push stays risky on Windows");
         let (items, all) = judge::listed(&view, 0, 20);
         assert!(all);
-        assert_eq!(items[1].state, "password");
-        assert_eq!(items[1].mark, None);
+        let pwd = items.iter().find(|it| it.name == "Hasło").expect("password item listed");
+        assert_eq!(pwd.state, "password");
+        assert_eq!(pwd.mark, None);
     }
 
     #[test]
@@ -342,15 +343,15 @@ mod tests {
         let p_left = logical_to_physical((400.0, 200.0), (-2560, 0), 1.25);
         assert_eq!(p_left, (-2060.0, 250.0));
         let (ax, ay) = to_virtual_abs(p_left.0, p_left.1, origin, size).unwrap();
-        assert_eq!(ax, ((500.0 * 65535.0) / 6399.0).round() as i32);
-        assert_eq!(ay, ((250.0 * 65535.0) / 2159.0).round() as i32);
+        assert_eq!(ax, ((500.0_f64 * 65535.0) / 6399.0).round() as i32);
+        assert_eq!(ay, ((250.0_f64 * 65535.0) / 2159.0).round() as i32);
 
         // Logical point (500, 300) on primary 200% monitor -> physical (1000, 600).
         let p_right = logical_to_physical((500.0, 300.0), (0, 0), 2.0);
         assert_eq!(p_right, (1000.0, 600.0));
         let (bx, by) = to_virtual_abs(p_right.0, p_right.1, origin, size).unwrap();
-        assert_eq!(bx, ((3560.0 * 65535.0) / 6399.0).round() as i32);
-        assert_eq!(by, ((600.0 * 65535.0) / 2159.0).round() as i32);
+        assert_eq!(bx, ((3560.0_f64 * 65535.0) / 6399.0).round() as i32);
+        assert_eq!(by, ((600.0_f64 * 65535.0) / 2159.0).round() as i32);
     }
 
     #[test]

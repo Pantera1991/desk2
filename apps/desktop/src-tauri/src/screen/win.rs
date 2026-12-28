@@ -2,7 +2,7 @@
 //! reading controls and invoking patterns, plus Win32 `SendInput` for mouse
 //! clicks and Unicode keyboard input across multi-monitor DPI layouts.
 use super::{
-    Activity, Button, Element, Front, Permissions, Snapshot,
+    Activity, Button, Capabilities, Element, Front, Permissions, Snapshot,
     frame::{self, Rect},
     input_target::still_there,
     keys,
@@ -529,9 +529,18 @@ impl ScreenPlatform for WindowsPlatform {
         Permissions {
             supported: true,
             accessibility: true,
-            screen_recording: true,
+            screen_recording: false,
             input_monitoring: true,
             reason: None,
+            platform: Some("windows"),
+            session: Some("win32"),
+            capabilities: Some(Capabilities {
+                read: true,
+                click: true,
+                stop: true,
+                portal_consent: None,
+                portal_supported: None,
+            }),
         }
     }
 

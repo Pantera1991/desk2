@@ -108,7 +108,11 @@ pub(crate) fn backend() -> &'static dyn ScreenPlatform {
     {
         &super::win::WINDOWS
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        &super::linux::LINUX
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         &unsupported::UNSUPPORTED_BACKEND
     }
@@ -172,6 +176,9 @@ mod macos {
                 input_monitoring: objc2::available!(macos = 10.15)
                     && objc2_core_graphics::CGPreflightListenEventAccess(),
                 reason,
+                platform: Some("macos"),
+                session: None,
+                capabilities: None,
             }
         }
 
@@ -250,7 +257,7 @@ mod macos {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported {
     use super::*;
     use crate::screen::UNSUPPORTED;
@@ -270,6 +277,9 @@ mod unsupported {
                 screen_recording: false,
                 input_monitoring: false,
                 reason: Some(UNSUPPORTED.into()),
+                platform: None,
+                session: None,
+                capabilities: None,
             }
         }
 
