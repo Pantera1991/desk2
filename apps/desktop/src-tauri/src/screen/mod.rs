@@ -422,20 +422,21 @@ pub fn resolve_app_alias(raw: &str) -> Option<String> {
     }
     let lower = trimmed.to_lowercase();
     let mapped = match lower.as_str() {
-        "safari" | "przeglądarka" | "przegladarka" => "Safari",
+        "safari" | "przeglądarka" | "przegladarka" | "przeglądarkę" | "przeglądarki" => "Safari",
         "chrome" | "google chrome" => "Google Chrome",
         "brave" | "brave browser" => "Brave Browser",
         "arc" => "Arc",
         "firefox" => "Firefox",
         "finder" | "pliki mac" => "Finder",
-        "terminal" | "konsola" => "Terminal",
+        "terminal" | "konsola" | "konsolę" | "terminala" => "Terminal",
         "iterm" | "iterm2" => "iTerm",
-        "notatki" | "notes" => "Notes",
-        "kalkulator" | "calculator" => "Calculator",
-        "kalendarz" | "calendar" => "Calendar",
-        "poczta" | "mail" => "Mail",
+        // "Notatnik" is what people call it who come from Windows; an application really called so goes first.
+        "notatki" | "notatek" | "notatnik" | "notatnika" | "notes" => "Notes",
+        "kalkulator" | "kalkulatora" | "calculator" => "Calculator",
+        "kalendarz" | "kalendarza" | "calendar" => "Calendar",
+        "poczta" | "pocztę" | "poczty" | "mail" | "maila" => "Mail",
         "wiadomości" | "wiadomosci" | "messages" => "Messages",
-        "ustawienia" | "ustawienia systemowe" | "system settings" => "System Settings",
+        "ustawienia" | "ustawień" | "ustawienia systemowe" | "ustawień systemowych" | "system settings" => "System Settings",
         "spotify" | "muzyka" => "Spotify",
         "slack" => "Slack",
         "discord" => "Discord",
@@ -714,6 +715,7 @@ mod tests {
     fn resolves_polish_app_aliases_and_matches_ax_elements() {
         assert_eq!(resolve_app_alias("przeglądarka").as_deref(), Some("Safari"));
         assert_eq!(resolve_app_alias("notatki!").as_deref(), Some("Notes"));
+        assert_eq!(resolve_app_alias("Notatnik").as_deref(), Some("Notes"));
         assert_eq!(resolve_app_alias("vs code").as_deref(), Some("Visual Studio Code"));
         assert_eq!(resolve_app_alias("--evil"), None);
         let elements = vec![

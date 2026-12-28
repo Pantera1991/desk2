@@ -53,6 +53,10 @@ describe("quick commands", () => {
     expect(parseQuick("Otwórz Właściwości.")).toEqual(does({ kind: "open", app: "Właściwości" }));
     expect(parseQuick("Wejdź w Powiadomienia.")).toEqual(does({ kind: "open", app: "Powiadomienia" }));
     expect(parseQuick("wejdź do ustawień")).toEqual(does({ kind: "open", app: "ustawień" }));
+    for (const said of ["Halo, wejdź w Notatnik.", "hej desk, otwórz mi Notatnik", "Dobra, przejdź do Notatnik"]) {
+      expect(parseQuick(said), said).toEqual(does({ kind: "open", app: "Notatnik" }));
+    }
+    expect(parseQuick("halo")).toBeNull();
     expect(parseQuick("uruchom aplikację Żółwik")).toEqual(does({ kind: "open", app: "Żółwik" }));
     expect(parseQuick("kliknij „Zapisz”")).toEqual(does({ kind: "click", name: "Zapisz" }));
     expect(parseQuick("naciśnij przycisk Zaloguj się")).toEqual(does({ kind: "click", name: "Zaloguj się" }));
