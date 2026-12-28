@@ -384,6 +384,7 @@ const COMMANDS: &[&str] = &[
     "session_transcript",
     "session_limit",
     "quit_desk",
+    "cancel_system_quit",
     "automations_list",
     "automations_create",
     "automations_update",

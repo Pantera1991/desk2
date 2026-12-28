@@ -245,6 +245,10 @@ pub fn quit(app: &AppHandle) {
         crate::after_update::prepare_restart(&app);
         goodbye(&app);
         std::thread::sleep(Duration::from_millis(200));
+        #[cfg(target_os = "macos")]
+        if crate::mac_quit::resolve(&app, true) {
+            return;
+        }
         app.exit(0);
     });
 }

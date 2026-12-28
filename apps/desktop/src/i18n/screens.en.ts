@@ -2446,7 +2446,7 @@ export const screensEn: Record<string, string> = {
   "Ten plik zmienił się na dysku, odkąd zaczęto edycję. Twoja wersja nie jest zapisana.": "This file has changed on the disk since the edit began. Your version is not saved.",
   "Zapisz moją wersję": "Save my version",
   "Odrzuć moją i wczytaj z dysku": "Discard mine and load from disk",
-  "Tych zmian nie ma jeszcze w plikach. Desk zachowa je i pokaże po ponownym uruchomieniu.": "These changes are not in the files yet. Desk keeps them and shows them after the next start.",
+  "Tych zmian nie ma jeszcze w plikach. Sprawdź poniżej, które szkice przepadną po zamknięciu.": "These changes are not saved to the files yet. Check below for drafts that will be lost when Desk quits.",
   "przepadnie po zamknięciu": "will be lost when Desk closes",
   "Nie dało się sprawdzić": "Could not be checked",
   "brak programu albo zależności": "a program or dependencies are missing",

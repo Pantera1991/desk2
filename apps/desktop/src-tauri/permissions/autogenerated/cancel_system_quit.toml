@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-system-quit"
+description = "Enables the cancel_system_quit command without any pre-configured scope."
+commands.allow = ["cancel_system_quit"]
+
+[[permission]]
+identifier = "deny-cancel-system-quit"
+description = "Denies the cancel_system_quit command without any pre-configured scope."
+commands.deny = ["cancel_system_quit"]

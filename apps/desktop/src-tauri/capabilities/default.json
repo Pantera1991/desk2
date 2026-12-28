@@ -430,6 +430,7 @@
     "allow-guardian-classify-now",
     "allow-guardian-run-selftest",
     "allow-quit-desk",
+    "allow-cancel-system-quit",
     "allow-files-unsaved",
     "allow-computer-status",
     "allow-computer-permissions",

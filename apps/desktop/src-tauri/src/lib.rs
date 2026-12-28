@@ -1368,6 +1368,22 @@ pub(crate) fn should_confirm_quit(persistent: bool, live_sessions: usize, unsave
     unsaved_files > 0 || (!persistent && live_sessions > 0)
 }
 
+#[cfg(target_os = "macos")]
+mod mac_quit;
+
+#[tauri::command]
+fn cancel_system_quit(_app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    mac_quit::resolve(&_app, false);
+}
+
+fn show_quit_dialog(window: &tauri::Window) {
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = window.emit("shortcut", "quit");
+}
+
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q puts a
 /// session to sleep and the menu is gone while docked. Not while locked.
 #[tauri::command]
@@ -4803,9 +4819,7 @@ pub fn run() {
                 if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files())
                     && let Some(w) = crate::main_window(app)
                 {
-                    let _ = w.unminimize();
-                    let _ = w.set_focus();
-                    let _ = w.emit("shortcut", "quit");
+                    show_quit_dialog(&w);
                     return;
                 }
                 artifacts::host::quit(app);
@@ -5555,6 +5569,7 @@ pub fn run() {
             recent_conversations,
             session_history, session_transcript, session_limit,
             quit_desk,
+            cancel_system_quit,
             automations_list,
             automations_create,
             automations_update,
@@ -5674,9 +5689,7 @@ pub fn run() {
                     let chats = window.state::<chat::Chats>();
                     if should_confirm_quit(state.sessions.persistent(), state.tiles(&chats).len(), unsaved_files()) {
                         api.prevent_close();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                        let _ = window.emit("shortcut", "quit");
+                        show_quit_dialog(window);
                     }
                 }
                 return;
@@ -5699,6 +5712,10 @@ pub fn run() {
         .build(ctx)
         .expect("error while building desk")
         .run(|handle, event| {
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Ready = event {
+                mac_quit::install(handle);
+            }
             if let RunEvent::ExitRequested { api, .. } = &event
                 && handle.state::<lock::Lock>().is_locked()
             {

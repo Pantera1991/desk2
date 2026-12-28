@@ -222,8 +222,12 @@ export function QuitDialog({
   tmuxMissing?: boolean;
 }) {
   const t = useT();
+  const cancel = () => {
+    void api.cancelSystemQuit().catch(() => {});
+    onClose();
+  };
   return (
-    <Dialog onClose={onClose} label={t("quit.title")} style={{ width: 420 }}>
+    <Dialog onClose={cancel} label={t("quit.title")} style={{ width: 420 }}>
       <div className="subheading">{t("quit.title")}</div>
       <div className="muted">{t(persistent ? "quit.sub" : "quit.subNoTmux")}</div>
       {!persistent && tmuxMissing && (
@@ -231,7 +235,7 @@ export function QuitDialog({
       )}
       <UnsavedFiles />
       <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" className="btn-ghost" onClick={cancel}>{t("common.cancel")}</button>
         <button type="button" className="btn-primary" onClick={() => void api.quitDesk()}>{t("quit.go")}</button>
       </div>
     </Dialog>
