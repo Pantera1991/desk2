@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ScreenCapture } from "@desk2/protocol";
+import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
-import { barMarks, barView, parseOrder, type BarState } from "./bar";
+import { barMarks, barView, parseOrder, waitingLine, type BarState } from "./bar";
 import { IDLE_STATE, type LiveState, type LiveTarget } from "./liveSession";
 import type { LiveAction } from "./screenLive";
 
@@ -185,8 +186,15 @@ describe("what the bar shows", () => {
 
   it("shows the settings of this session, also after the person trusted it", () => {
     const options = { model: "Claude", ask: true, takeover: false, draw: true };
-    expect(view({ ...running, options }).options).toEqual({ ask: true, takeover: false, draw: true, shortcut: "⌥⇧Spacja" });
+    expect(view({ ...running, options }).options).toEqual({ ask: true, takeover: false, draw: true, shortcut: "⌥⇧Spacja", speech: "needed" });
     expect(view({ ...running, options, trusted: true }).options.ask).toBe(false);
+  });
+
+  it("shows Desk for rule steps and the model name only when a model worked", () => {
+    expect(view({ ...running, status: "acting", source: "Desk" }).corner).toBe("Desk");
+    expect(view({ ...running, status: "acting", source: "Claude" }).corner).toBe("Claude");
+    expect(view({ ...running, status: "thinking", source: null }).corner).toBeUndefined();
+    expect(view({ ...running, status: "listening", source: "Desk", outcome: { say: "Gotowe", acted: 1, denied: false, done: true } }).corner).toBe("Desk");
   });
 
   it("never carries the picture of the screen", () => {
@@ -230,8 +238,8 @@ describe("orders from the bar", () => {
   it("takes the ones it knows", () => {
     for (const order of [
       { type: "opened", voice: true }, { type: "leave" }, { type: "say", text: "wyślij" }, { type: "listen", on: false },
-      { type: "typing" }, { type: "stop" }, { type: "resume" }, { type: "retry" }, { type: "answer", allow: true, always: false, frame: "/tmp/live-1.png" },
-      { type: "options", ask: false }, { type: "permission", id: "screen" },
+      { type: "typing" }, { type: "stop" }, { type: "forget" }, { type: "resume" }, { type: "retry" }, { type: "answer", allow: true, always: false, frame: "/tmp/live-1.png" },
+      { type: "options", ask: false }, { type: "speech", mode: "muted" }, { type: "speech", mode: "always" }, { type: "permission", id: "screen" },
       { type: "settings", tab: "browser" }, { type: "settings", tab: "shortcuts" },
     ]) expect(parseOrder(JSON.stringify(order))).toEqual(order);
   });
@@ -240,7 +248,18 @@ describe("orders from the bar", () => {
     for (const text of [
       "", "nie JSON", "null", "[]", '{"type":"click"}', '{"type":"say"}', '{"type":"say","text":"  "}',
       '{"type":"answer","allow":"yes","always":false,"frame":"f"}', '{"type":"answer","allow":true,"always":false}',
-      '{"type":"options","ask":"false"}', '{"type":"permission","id":"camera"}', '{"type":"listen","on":1}', '{"type":"settings"}',
+      '{"type":"options","ask":"false"}', '{"type":"speech","mode":"loud"}', '{"type":"permission","id":"camera"}', '{"type":"listen","on":1}', '{"type":"settings"}',
     ]) expect(parseOrder(text), text).toBeNull();
+  });
+
+  it("formats the one waiting line in Polish and English", () => {
+    const enBase = makeTr("en");
+    const trEn = (text: string, vars: Record<string, string | number> = {}) =>
+      enBase(text).replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+    expect(waitingLine([], tr)).toBe("");
+    expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], tr)).toBe("Czeka: „otwórz Safari”");
+    expect(waitingLine([{ id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Waiting: “otwórz Safari”");
+    expect(waitingLine([{ id: 0, text: "nie, w Brave", kind: "fix" }, { id: 1, text: "otwórz Safari", kind: "task" }], tr)).toBe("Poprawka: „nie, w Brave” i jeszcze 1");
+    expect(waitingLine([{ id: 0, text: "nie, w Brave", kind: "fix" }, { id: 1, text: "otwórz Safari", kind: "task" }], trEn)).toBe("Correction: “nie, w Brave” and 1 more");
   });
 });

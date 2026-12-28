@@ -6,6 +6,7 @@ import type {
   IncomingCallEvent,
   ScreenCapture,
   VoiceEvents,
+  VoiceBargeInEvent,
   VoiceFinalEvent,
   VoiceLevelEvent,
   VoiceSpeakingEvent,
@@ -927,6 +928,18 @@ export class CallEngine {
       this.lastSpokenAt = this.now();
       this.flushPendingGreetingMic();
     }
+  };
+
+  /** Backend `CutIn` / barge-in silenced Desk's TTS: drop the rest of the queued reply immediately. */
+  handleVoiceBargeIn = (ev: VoiceBargeInEvent): void => {
+    if (this.state.phase !== "active") return;
+    if (ev.owner != null && ev.owner !== "call") return;
+    this.dropReply = true;
+    this.stopTurn();
+    this.sentenceBuf = emptySentenceBuffer();
+    this.dispatch({ type: "finish_reply_stream" });
+    this.dispatch({ type: "set_speaking", speaking: false });
+    this.dispatch({ type: "set_listening", listening: true });
   };
 
   handleChatEvent = (ev: ChatEvent): void => {

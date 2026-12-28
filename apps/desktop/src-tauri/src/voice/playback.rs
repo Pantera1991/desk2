@@ -1,4 +1,5 @@
 //! PCM playback and output-level metering for cloud live engines and local Reverb.
+use crate::remote_audio::cut_in::Played;
 use cpal::{
     FromSample, SampleFormat, SizedSample, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -47,6 +48,7 @@ pub(super) struct Playback {
     queue: Arc<Mutex<OutputQueue>>,
     stream: Option<cpal::Stream>,
     failed: Arc<AtomicBool>,
+    hushed: Arc<AtomicBool>,
     reporter: Option<thread::JoinHandle<()>>,
     rate: u32,
 }
@@ -56,6 +58,16 @@ impl Playback {
         app: &AppHandle,
         source: OutputSource,
         stopped: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        Self::start_with_ref(app, source, stopped, Arc::default(), None)
+    }
+
+    pub(super) fn start_with_ref(
+        app: &AppHandle,
+        source: OutputSource,
+        stopped: Arc<AtomicBool>,
+        hushed: Arc<AtomicBool>,
+        played_ref: Option<Arc<Mutex<Played>>>,
     ) -> Result<Self, String> {
         let device = cpal::default_host()
             .default_output_device()
@@ -70,8 +82,10 @@ impl Playback {
         let output = Output {
             queue: queue.clone(),
             stopped: stopped.clone(),
+            hushed: hushed.clone(),
             failed: failed.clone(),
             meter: sender,
+            played_ref,
         };
         let stream = match format.sample_format() {
             SampleFormat::F32 => output.open::<f32>(&device, &config),
@@ -133,6 +147,7 @@ impl Playback {
             queue,
             stream: Some(stream),
             failed,
+            hushed,
             reporter: Some(reporter),
             rate: config.sample_rate,
         })
@@ -156,6 +171,16 @@ impl Playback {
         queue.samples.drain(..excess);
     }
 
+    /// Like `push_f32`, but keeps every sample: a local voice can generate a
+    /// whole answer faster than it plays, or while playback is hushed.
+    pub(super) fn push_whole_f32(&self, samples: &[f32], src_rate: u32) {
+        if samples.is_empty() || src_rate == 0 {
+            return;
+        }
+        let samples = resample(samples, src_rate, self.rate);
+        self.queue.lock().unwrap().samples.extend(samples);
+    }
+
     /// Immediately drops all queued output audio so an interrupted reply stops without a tail.
     pub(super) fn clear(&self) {
         let mut queue = self.queue.lock().unwrap();
@@ -168,7 +193,7 @@ impl Playback {
             if self.failed.load(Ordering::Acquire) {
                 return Err("Odtwarzanie głosu zostało przerwane przez urządzenie audio".into());
             }
-            {
+            if !self.hushed.load(Ordering::Acquire) {
                 let queue = self.queue.lock().unwrap();
                 if queue.samples.is_empty()
                     && queue
@@ -198,8 +223,10 @@ impl Drop for Playback {
 struct Output {
     queue: Arc<Mutex<OutputQueue>>,
     stopped: Arc<AtomicBool>,
+    hushed: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     meter: SyncSender<MeterFrame>,
+    played_ref: Option<Arc<Mutex<Played>>>,
 }
 
 impl Output {
@@ -222,7 +249,17 @@ impl Output {
                     if self.stopped.load(Ordering::Acquire) {
                         queue.samples.clear();
                     }
-                    fill(data, channels, &mut queue, start, &mut meter, |frame| {
+                    let hushed = self.hushed.load(Ordering::Acquire);
+                    fill(data, channels, &mut queue, start, &mut meter, hushed, |frame| {
+                        if let (Some(level), Some(played)) = (frame.level, &self.played_ref)
+                            && let Ok(mut guard) = played.try_lock()
+                        {
+                            guard.push(
+                                frame.at + Duration::from_millis(20),
+                                Duration::from_millis(20),
+                                level,
+                            );
+                        }
                         let _ = self.meter.try_send(frame);
                     });
                 },
@@ -269,8 +306,23 @@ fn fill<T: FromSample<f32> + Copy>(
     queue: &mut OutputQueue,
     start: Instant,
     meter: &mut Meter,
+    hushed: bool,
     mut emit: impl FnMut(MeterFrame),
 ) {
+    if hushed {
+        data.fill(T::from_sample_(0.0));
+        if meter.playing {
+            if meter.count > 0 {
+                emit(meter.take_level());
+            }
+            emit(MeterFrame {
+                at: start,
+                level: None,
+            });
+            meter.playing = false;
+        }
+        return;
+    }
     let count = queue.samples.len().min(data.len() / channels);
     let rate = meter.rate;
     let at = |frame| start + Duration::from_secs_f64(frame as f64 / f64::from(rate));
@@ -305,28 +357,167 @@ fn fill<T: FromSample<f32> + Copy>(
     }
 }
 
-pub(super) fn play_samples(
+pub(super) fn play_samples_with_ref(
     app: &AppHandle,
     samples: &[f32],
     rate: u32,
+    hushed: Arc<AtomicBool>,
+    played_ref: Option<Arc<Mutex<Played>>>,
     current: impl Fn() -> bool,
 ) -> Result<(), String> {
     if samples.is_empty() || rate == 0 || !current() {
         return Ok(());
     }
-    let player = Playback::start(app, OutputSource::Tts, Arc::default())?;
+    let player = Playback::start_with_ref(app, OutputSource::Tts, Arc::default(), hushed, played_ref)?;
     let samples = resample(samples, rate, player.rate);
     player.queue.lock().unwrap().samples.extend(samples);
     player.wait_until_played(current)
 }
 
-pub(super) fn play_wav(
+pub(super) fn play_wav_with_ref(
     app: &AppHandle,
     path: &Path,
+    hushed: Arc<AtomicBool>,
+    played_ref: Option<Arc<Mutex<Played>>>,
     current: impl Fn() -> bool,
 ) -> Result<(), String> {
     let (samples, rate) = decode_wav(path)?;
-    play_samples(app, &samples, rate, current)
+    play_samples_with_ref(app, &samples, rate, hushed, played_ref, current)
+}
+
+/// Pure name heuristic for detecting headphones/headsets across macOS, Windows and Linux.
+/// Returns `false` when ambiguous (speakers, HDMI, unknown USB) so echo protection stays active.
+pub(super) fn device_name_looks_like_headphones(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if [
+        "speaker",
+        "głośnik",
+        "glosnik",
+        "display",
+        "hdmi",
+        "monitor",
+        "macbook",
+        "imac",
+        "soundbar",
+    ]
+    .iter()
+    .any(|bad| lower.contains(bad))
+    {
+        return false;
+    }
+    [
+        "headphone",
+        "headset",
+        "airpods",
+        "earpods",
+        "earbud",
+        "słuchawk",
+        "sluchawk",
+        "buds",
+        "beats",
+        "shokz",
+        "jabra",
+        "quietcomfort",
+        "qc35",
+        "qc45",
+        "wh-1000",
+        "wf-1000",
+        "sennheiser",
+        "hyperx",
+        "steelseries",
+        "plantronics",
+        "poly ",
+        "ath-m",
+        "dt 770",
+        "dt 990",
+        "hd 600",
+        "hd 650",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_output_is_headphones() -> Option<bool> {
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyData(
+            object: u32,
+            at: *const Address,
+            qualifier: u32,
+            q: *const c_void,
+            size: *mut u32,
+            out: *mut c_void,
+        ) -> i32;
+    }
+    const SYSTEM: u32 = 1;
+    const DEFAULT_OUT: Address = Address {
+        selector: u32::from_be_bytes(*b"dOut"),
+        scope: u32::from_be_bytes(*b"glob"),
+        element: 0,
+    };
+    const DATA_SOURCE: Address = Address {
+        selector: u32::from_be_bytes(*b"ssrc"),
+        scope: u32::from_be_bytes(*b"outp"),
+        element: 0,
+    };
+    let mut device: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: `device` is a plain `u32` buffer matching `size`.
+    let code = unsafe {
+        AudioObjectGetPropertyData(
+            SYSTEM,
+            &DEFAULT_OUT,
+            0,
+            std::ptr::null(),
+            &mut size,
+            (&raw mut device).cast(),
+        )
+    };
+    if code != 0 || device == 0 {
+        return None;
+    }
+    let mut source: u32 = 0;
+    let mut src_size = size_of::<u32>() as u32;
+    // SAFETY: `source` is a plain `u32` buffer matching `src_size`.
+    let code = unsafe {
+        AudioObjectGetPropertyData(
+            device,
+            &DATA_SOURCE,
+            0,
+            std::ptr::null(),
+            &mut src_size,
+            (&raw mut source).cast(),
+        )
+    };
+    if code == 0 {
+        if source == u32::from_be_bytes(*b"hdpn") {
+            return Some(true);
+        }
+        if source == u32::from_be_bytes(*b"ispk") {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// True when the system's default output device is headphones/headset (zero acoustic echo).
+pub(super) fn output_is_headphones() -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(exact) = macos_output_is_headphones() {
+        return exact;
+    }
+    cpal::default_host()
+        .default_output_device()
+        .and_then(|d| d.description().ok())
+        .is_some_and(|desc| device_name_looks_like_headphones(desc.name()))
 }
 
 /// The voice for a phone call: the pieces of one reply as one stream at 16 kHz.
@@ -501,7 +692,7 @@ mod tests {
         let mut levels = Vec::new();
         let mut stereo = [f32::NAN; 14];
         queue.samples.extend([0.0, 0.0, -0.5, 0.5, 0.25, -0.25]);
-        fill(&mut stereo, 2, &mut queue, start, &mut meter, |frame| {
+        fill(&mut stereo, 2, &mut queue, start, &mut meter, false, |frame| {
             levels.push((frame.at - start, frame.level));
         });
         assert_eq!(
@@ -523,7 +714,7 @@ mod tests {
             queue.last_sample_end,
             Some(start + Duration::from_millis(60))
         );
-        fill(&mut stereo, 2, &mut queue, start, &mut meter, |_| {
+        fill(&mut stereo, 2, &mut queue, start, &mut meter, false, |_| {
             panic!("an empty output stream should stay quiet")
         });
     }
@@ -536,7 +727,7 @@ mod tests {
         let mut levels = Vec::new();
         queue.samples.extend([0.5, -0.5, 0.25]);
         let mut single = [0i16; 1];
-        fill(&mut single, 1, &mut queue, start, &mut meter, |_| {
+        fill(&mut single, 1, &mut queue, start, &mut meter, false, |_| {
             panic!("the RMS window is still filling")
         });
         assert_eq!(single, [16_384]);
@@ -547,6 +738,7 @@ mod tests {
             &mut queue,
             start + Duration::from_millis(10),
             &mut meter,
+            false,
             |frame| {
                 levels.push((frame.at - start, frame.level));
             },
@@ -585,5 +777,24 @@ mod tests {
             resample(&decode_pcm16_le(&bytes), 24_000, 48_000)
         );
         assert_eq!(samples, [0.0, -0.25, 0.5, -1.0]);
+    }
+
+    #[test]
+    fn hushed_playback_outputs_silence_without_draining_queue_and_detects_headphones() {
+        let start = Instant::now();
+        let mut meter = Meter::new(100);
+        let mut queue = OutputQueue::default();
+        queue.samples.extend([0.5, -0.5, 0.25]);
+        let mut buf = [1.0f32; 4];
+        fill(&mut buf, 1, &mut queue, start, &mut meter, true, |_| {});
+        assert_eq!(buf, [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(queue.samples.len(), 3, "hushed playback preserves queued samples for resume");
+
+        assert!(device_name_looks_like_headphones("AirPods Pro"));
+        assert!(device_name_looks_like_headphones("External Headphones"));
+        assert!(device_name_looks_like_headphones("Słuchawki (WH-1000XM5)"));
+        assert!(!device_name_looks_like_headphones("MacBook Pro Speakers"));
+        assert!(!device_name_looks_like_headphones("Studio Display Speakers"));
+        assert!(!device_name_looks_like_headphones("HDMI Audio"));
     }
 }

@@ -1350,6 +1350,10 @@ struct Inner {
     piper_failed: AtomicBool,
     zonos3_failed: AtomicBool,
     speaking: AtomicBool,
+    hushed: Arc<AtomicBool>,
+    external_speaking: AtomicBool,
+    played: Arc<Mutex<crate::remote_audio::cut_in::Played>>,
+    recent_spoken: Mutex<VecDeque<Vec<String>>>,
     playback_tail: Mutex<Option<Instant>>,
     configured_engine: Mutex<String>,
     configured_voice: Mutex<&'static str>,
@@ -1431,7 +1435,22 @@ impl Inner {
 
     fn playback(&self, active: bool) {
         self.speaking.store(active, Ordering::Release);
+        if active {
+            self.hushed.store(false, Ordering::Release);
+        }
         *self.playback_tail.lock().unwrap() = (!active).then(|| Instant::now() + Duration::from_millis(320));
+    }
+
+    fn record_spoken_text(&self, text: &str) {
+        let words = crate::remote_audio::talk::plain_words(text);
+        if words.is_empty() {
+            return;
+        }
+        let mut recent = self.recent_spoken.lock().unwrap();
+        if recent.len() == 6 {
+            recent.pop_front();
+        }
+        recent.push_back(words);
     }
 
     fn stop(&self) {
@@ -1447,6 +1466,9 @@ impl Inner {
         // Cancel only the active generation and buffered audio, not the warm helpers.
         self.helper_control.cancel();
         self.zonos3_control.cancel();
+        self.hushed.store(false, Ordering::Release);
+        self.external_speaking.store(false, Ordering::Release);
+        self.played.lock().unwrap().cut(Instant::now());
         self.playback(false);
     }
 }
@@ -1489,6 +1511,10 @@ impl Tts {
                 piper_failed: AtomicBool::new(false),
                 zonos3_failed: AtomicBool::new(false),
                 speaking: AtomicBool::new(false),
+                hushed: Arc::new(AtomicBool::new(false)),
+                external_speaking: AtomicBool::new(false),
+                played: Arc::new(Mutex::new(crate::remote_audio::cut_in::Played::default())),
+                recent_spoken: Mutex::new(VecDeque::with_capacity(6)),
                 playback_tail: Mutex::new(None),
                 configured_engine: Mutex::new(layout.tts_engine),
                 configured_voice: Mutex::new(voice),
@@ -1830,6 +1856,34 @@ impl Tts {
         self.inner.speaking.load(Ordering::Acquire)
             || self.inner.playback_tail.lock().unwrap().is_some_and(|until| Instant::now() < until)
     }
+
+    /// Reference playback loudness history fed by `playback.rs` for desktop `CutIn` echo gating.
+    pub(super) fn played(&self) -> Arc<Mutex<crate::remote_audio::cut_in::Played>> {
+        Arc::clone(&self.inner.played)
+    }
+
+    /// Tentatively silences speaker playback without dropping the queue, or resumes it on false alarm.
+    pub(super) fn hush(&self, on: bool) {
+        self.inner.hushed.store(on, Ordering::Release);
+        if on {
+            self.inner.played.lock().unwrap().cut(Instant::now());
+        }
+    }
+
+    /// True while a fallback OS TTS process (`say`, PowerShell SAPI, `espeak-ng`) is speaking
+    /// directly to the audio device without passing PCM through `playback.rs`.
+    pub(super) fn is_external_speaking(&self) -> bool {
+        self.inner.external_speaking.load(Ordering::Acquire)
+    }
+
+    /// True when `text` matches Desk's own recently spoken words with high acoustic likeness.
+    pub(super) fn is_own_echo(&self, text: &str, alike: f32) -> bool {
+        if crate::remote_audio_codex::is_interrupt_word(text) {
+            return false;
+        }
+        let recent = self.inner.recent_spoken.lock().unwrap();
+        crate::remote_audio::talk::is_own(text, alike, &recent)
+    }
 }
 
 #[tauri::command]
@@ -1928,9 +1982,14 @@ fn speak_with_piper(
     if !inner.is_current(my_gen) {
         return Ok(());
     }
-    super::playback::play_samples(app, &audio.samples, audio.sample_rate, || {
-        inner.is_current(my_gen)
-    })
+    super::playback::play_samples_with_ref(
+        app,
+        &audio.samples,
+        audio.sample_rate,
+        Arc::clone(&inner.hushed),
+        Some(Arc::clone(&inner.played)),
+        || inner.is_current(my_gen),
+    )
 }
 
 fn speak_with_zonos3(
@@ -1960,7 +2019,15 @@ fn speak_with_zonos3(
         }
     }
     let _stop_guard = StopGuard(&inner.zonos3_control);
-    let player = super::playback::Playback::start(app, super::playback::OutputSource::Tts, stopped)?;
+    // Same path as Piper and Reverb, so `hush` works and the microphone can
+    // tell Desk's own voice from the user's.
+    let player = super::playback::Playback::start_with_ref(
+        app,
+        super::playback::OutputSource::Tts,
+        stopped,
+        Arc::clone(&inner.hushed),
+        Some(Arc::clone(&inner.played)),
+    )?;
     let res = session.synthesize_stream(
         &helper,
         inner.zonos3.dir(),
@@ -1968,7 +2035,7 @@ fn speak_with_zonos3(
         text,
         &|| inner.is_current(my_gen),
         &mut |samples, sr| {
-            player.push_f32(samples, sr);
+            player.push_whole_f32(samples, sr);
             Ok(())
         },
     );
@@ -2039,6 +2106,7 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
             if !inner.is_current(my_gen) {
                 continue;
             }
+            inner.record_spoken_text(&text);
             inner.playback(true);
             emit_speaking(&app, "start", &text);
             let outcome = speak_with_zonos3(
@@ -2071,6 +2139,7 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
             if !inner.is_current(my_gen) {
                 continue;
             }
+            inner.record_spoken_text(&text);
             inner.playback(true);
             emit_speaking(&app, "start", &text);
             let outcome = speak_with_piper(&app, &inner, &mut piper_tts, my_gen, &text);
@@ -2097,11 +2166,20 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
             |inner, generation, spec| {
                 if use_reverb {
                     helper.speak(&spec, || inner.is_current(generation), |file| {
-                        super::playback::play_wav(&app, file, || inner.is_current(generation))
+                        super::playback::play_wav_with_ref(
+                            &app,
+                            file,
+                            Arc::clone(&inner.hushed),
+                            Some(Arc::clone(&inner.played)),
+                            || inner.is_current(generation),
+                        )
                     })
                 } else { run_speak_command(inner, generation, spec) }
             },
             |state, t| {
+                if state == "start" {
+                    inner.record_spoken_text(t);
+                }
                 inner.playback(state == "start");
                 emit_speaking(&app, state, t);
             },
@@ -2117,6 +2195,14 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
 }
 
 fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(), String> {
+    struct ExternalGuard<'a>(&'a AtomicBool);
+    impl Drop for ExternalGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    inner.external_speaking.store(true, Ordering::Release);
+    let _guard = ExternalGuard(&inner.external_speaking);
     let started = Instant::now();
     let mut cmd = crate::background::command(&spec.program);
     cmd.args(&spec.args)
@@ -2950,6 +3036,10 @@ mod tests {
             piper_failed: AtomicBool::new(false),
             zonos3_failed: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
+            hushed: Arc::new(AtomicBool::new(false)),
+            external_speaking: AtomicBool::new(false),
+            played: Arc::new(Mutex::new(crate::remote_audio::cut_in::Played::default())),
+            recent_spoken: Mutex::new(VecDeque::with_capacity(6)),
             playback_tail: Mutex::new(None),
             configured_engine: Mutex::new(String::new()),
             configured_voice: Mutex::new(DEFAULT_ZONOS3_VOICE),

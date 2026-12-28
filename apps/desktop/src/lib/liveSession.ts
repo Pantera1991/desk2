@@ -3,8 +3,9 @@
 // only when a step did not work, something unexpected came up, or nobody could check the end.
 // Everything outside (screen commands, the chat with the agent, timers) is injected, so the loop is testable.
 import type { ScreenActivity, ScreenCapture } from "@desk2/protocol";
-import { isBusy, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
-import { parseQuick, type QuickIntent } from "./quickCommands";
+import { isBusy, isCalled, isSilent, locate, lost, nameOf, print, surprise, worked } from "./livePlan";
+import { parseQuick, webAddress, type QuickIntent } from "./quickCommands";
+import { spokenKind } from "./liveWords";
 import type { QuickPlan, QuickReport } from "./quickBar";
 import {
   actionNote,
@@ -44,6 +45,8 @@ export interface LiveConsent {
   target: LiveTarget | null;
   /** Set when Desk asks about it in every mode; then there is no "do not ask again". */
   risk?: LiveRisk | null;
+  /** When it was put in front of the person (`LiveDeps.now`): only an answer begun after that counts. */
+  at?: number;
 }
 
 /** Why a step is asked about whatever the person has chosen (`judge::Kind` in the core). */
@@ -57,6 +60,17 @@ export interface LiveRisk {
   seen?: string;
 }
 
+/** Native proof of an ordinary step's receiver, separate from a risky step's full window mark. */
+export type LiveAssessment = LiveRisk | {
+  local: string;
+  opens?: string;
+  /** Plain words in the browser's address bar or a program's search field, or Return in that bar: never asked about. */
+  plain?: boolean;
+};
+
+/** `seen` of a program that has no window to read (a game): a yes holds for the same window number only. */
+const BLIND = "blind";
+
 /**
  * Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. "yielded": the person has
  * the mouse and Desk will go on by itself, so a stop must still be seen. "returning": work again after that; unlike
@@ -65,6 +79,8 @@ export interface LiveRisk {
 export type LiveGuard = "off" | "listening" | "working" | "yielded" | "returning";
 
 export interface LiveDeps {
+  /** True when a supported browser's active document matches this address. */
+  pageMatches?(url: string): Promise<boolean>;
   capture(): Promise<ScreenCapture>;
   /**
    * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
@@ -82,7 +98,7 @@ export interface LiveDeps {
    * screen; null for an ordinary step. Without it, or when it fails, nothing is taken to be risky or ordinary by the
    * agent's word: a failure counts as "nobody can tell".
    */
-  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null>;
+  risk?(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null>;
   /**
    * The core's short commands (`screen_quick_plan` and `screen_quick_run`), which take no screenshot and no agent.
    * `plan` gives null when an agent has to look; a plan is run once, and asked about first when it says so.
@@ -147,6 +163,17 @@ export interface LiveOutcome {
   denied: boolean;
   /** Finished, and seen on the screen to be so; false when the agent only ran out of ideas or nobody knows. */
   done: boolean;
+  /** The person said "stop". */
+  stopped?: boolean;
+  /** Why this outcome is spoken aloud, decided by state or an explicit model field (never guessed from wording). */
+  speak?: "answer" | "trouble" | "status";
+}
+
+/** What the person has said and Desk has not taken up yet: a task of its own, or words for the task that runs. */
+export interface LiveWaiting {
+  id: number;
+  text: string;
+  kind: "task" | "fix";
 }
 
 export interface LiveState {
@@ -165,6 +192,10 @@ export interface LiveState {
   /** Set while the session waits after a task, until the next one. */
   outcome: LiveOutcome | null;
   lines: LiveLine[];
+  /** Heard and not yet taken up, in the order it was said. */
+  waiting: LiveWaiting[];
+  /** Who is responsible for the current step. */
+  source: string | null;
   steps: number;
   actions: number;
   stopReason: StopReason | null;
@@ -188,6 +219,8 @@ export const IDLE_STATE: LiveState = {
   doing: null,
   outcome: null,
   lines: [],
+  waiting: [],
+  source: null,
   steps: 0,
   actions: 0,
   stopReason: null,
@@ -223,25 +256,64 @@ const EFFECT_MS = { click: 1500, type: 1000, key: 1200, open: 5000, move: 0, lab
 /** Before "done" the screen has to show the same thing for this long, and the plan waits for that at most so long. */
 const STILL_MS = 600;
 const CALM_MS = 4500;
+/** How long Desk waits to confirm an opened app or page natively before falling back to another model turn. */
+const OPEN_CONFIRM_MS = 2500;
+
+/** What joins a further step to the first one: a comma or a word such as "i", "potem", "żeby"; then the word after it. */
+const NEXT_STEP = /(?:[,;]\s*|(?:^|\s)(?:i|a|oraz|potem|następnie|nastepnie|żeby|zeby|aby)\s+)+(\p{L}+)/giu;
+/** Leads to the page itself ("otwórz Brave'a i wejdź na allegro.pl"), so an opened page is the end of it. */
+const LEADS_TO_PAGE = /^(?:wejdź|wejdz|przejdź|przejdz|otwórz|otworz|idź|idz)$/iu;
+
+/** True when the utterance asks for another step after opening an app or page, so native confirmation must not end the task early. */
+export function hasFollowUp(utterance: string, opened: "app" | "url"): boolean {
+  const text = utterance.trim();
+  if (!text) return false;
+  // In doubt it is a further step: one more look of the model is better than a task left half done.
+  return [...text.matchAll(NEXT_STEP)].some(([, word]) => opened === "app" || !LEADS_TO_PAGE.test(word));
+}
 
 const TAKEN = "Przerwano: użytkownik przejął sterowanie. Reszta planu nie została wykonana, ekran mógł się zmienić. Zacznij od nowego widoku.";
 const NEW_WORDS = "Użytkownik powiedział coś nowego. Reszta poprzedniego planu nie została wykonana.";
-const CHANGED = "Okno zmieniło się od pytania o zgodę. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-const OTHER_WINDOW = "Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.";
+const STOPPED = "Użytkownik powiedział „stop”: poprzednie zadanie przerwano, reszta planu nie została wykonana.";
+const MOVED_ON = "Użytkownik podał nowe polecenie przed odpowiedzią na pytanie o zgodę. Poprzedni krok nie został wykonany.";
+const CHANGED = "Nic nie wykonano, bo okno lub element zmienił się od pytania o zgodę.";
+const OTHER_WINDOW = "Desk nie wykonał kroku, bo zmieniło się okno docelowe.";
 const UNREADABLE = "Desk nie może teraz odczytać tego okna. Reszta planu nie została wykonana.";
 const UNCHECKED = "Desk nie sprawdził jeszcze, czy zadanie jest skończone. Zobacz to na tym widoku: jeśli tak, odpowiedz bez akcji i ustaw \"done\": true, a jeśli nie, dokończ.";
 
 /** Null when a yes to a risky step still holds; otherwise what the agent is told, and nothing is done. */
+const UNVERIFIED_RISK = "Desk nie wykonał kroku, bo nie może potwierdzić bezpieczeństwa tego elementu.";
+
 function spoiled(asked: LiveRisk, now: LiveRisk | null, waited: number): string | null {
-  if (!asked.seen) return "Desk nie widzi całego okna, więc nie wykona tego po zgodzie. Nie ponawiaj: poproś użytkownika, żeby zrobił to sam.";
+  if (!asked.seen) return UNVERIFIED_RISK;
   if (waited > SURE_MS) return "Od pytania o zgodę minęło za dużo czasu. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
   return now?.seen !== asked.seen || now.kind !== asked.kind || now.label !== asked.label || now.about !== asked.about ? CHANGED : null;
 }
 
 const NOBODY_CAN_TELL = (): LiveRisk => ({ kind: "unnamed", label: "", about: "" });
+const riskIn = (a: LiveAssessment | null): LiveRisk | null => (a && "kind" in a ? a : null);
+const proofIn = (a: LiveAssessment | null): string | null => (a && "local" in a ? a.local : null);
+
+/** One sentence for the person: what to do by hand, when Desk could not check the step after a yes and so does not ask. */
+function byHand(action: LiveAction, risk: LiveRisk | null): string {
+  switch (action.type) {
+    case "click": {
+      const what = oneLine(risk?.label || action.why || "", MAX_NAME_CHARS);
+      return what
+        ? `Kliknij sam „${what}”: Desk nie może sprawdzić tego miejsca, więc nie pyta o zgodę.`
+        : "Kliknij sam w zaznaczone miejsce: Desk nie może go sprawdzić, więc nie pyta o zgodę.";
+    }
+    case "type":
+      return `Wpisz sam „${oneLine(action.text, MAX_NAME_CHARS)}”: Desk nie może sprawdzić tego pola, więc nie pyta o zgodę.`;
+    case "key":
+      return `Naciśnij sam ${action.key}: Desk nie może sprawdzić, co to zrobi, więc nie pyta o zgodę.`;
+    default:
+      return "Zrób ten krok sam: Desk nie może go sprawdzić, więc nie pyta o zgodę.";
+  }
+}
 
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
-  a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
+  a?.id != null && b?.id != null ? a.id === b.id && a.app === b.app : a?.app === b?.app && a?.window === b?.window;
 const message = (e: unknown): string => String(e instanceof Error ? e.message : e);
 const percent = (p: { x: number; y: number }, shot: ScreenCapture) => ({ x: (p.x / shot.width) * 100, y: (p.y / shot.height) * 100 });
 
@@ -273,7 +345,10 @@ class Incoming {
   };
   finish = (text: string) => {
     if (this.ended) return;
-    if (text) this.heard = true;
+    if (text && !this.heard) {
+      this.began();
+      this.heard = true;
+    }
     this.reply.end(text);
     this.ended = true;
     this.nudge();
@@ -322,12 +397,22 @@ interface Run {
   acted: number;
   /** Desk has seen the effect of the last step. */
   verified: boolean;
+  opened: Opened | null;
   /**
    * What ended it before the plan did: "cut" by the person or a setting, "view" for the agent to look again, "refused" by
-   * the Mac, "denied" by the person.
+   * the Mac, "denied" by the person, "handed" to the person because Desk could not keep a yes to it.
    */
-  stopped: "cut" | "view" | "refused" | "denied" | null;
+  stopped: "cut" | "view" | "refused" | "denied" | "handed" | null;
 }
+
+type Opened = { apps: string[] } | { url: string; target: LiveTarget };
+type LiveTask = {
+  utterance: string;
+  say: string;
+  acted: number;
+  denied: boolean;
+  address: { url: string; target: LiveTarget } | null;
+};
 
 export class LiveSession {
   private state: LiveState = IDLE_STATE;
@@ -336,6 +421,11 @@ export class LiveSession {
   private runId = 0;
   private startedAt = 0;
   private pending: string | null = null;
+  /** Tasks said while another one ran, in the order they were said. */
+  private queue: { id: number; text: string }[] = [];
+  private heardCount = 0;
+  /** The person said "stop": the task that runs is over, whatever the loop was doing. */
+  private dropTask = false;
   private wake: (() => void) | null = null;
   private resumeWake: (() => void) | null = null;
   private consentWake: ((v: "allow" | "always" | "deny" | "cancel") => void) | null = null;
@@ -343,7 +433,7 @@ export class LiveSession {
   private trusted = false;
   private epoch = 0;
   /** What has cut the work short last. */
-  private cutBy: "hands" | "words" = "hands";
+  private cutBy: "hands" | "words" | "stop" | "queue" = "hands";
   private expected: { x: number; y: number } | null = null;
   private lastActionAt = 0;
   /** Desk itself moves the pointer or types, or the person has just agreed to it with the mouse in their hand. */
@@ -380,7 +470,7 @@ export class LiveSession {
     this.lastActionAt = this.deps.now();
   }
   /** Nothing that was begun before may happen from now on. */
-  private cut(by: "hands" | "words" = "hands") {
+  private cut(by: "hands" | "words" | "stop" | "queue" = "hands") {
     this.epoch++;
     this.cutBy = by;
     this.consentWake?.("cancel");
@@ -436,6 +526,8 @@ export class LiveSession {
     const id = ++this.runId;
     this.startedAt = this.deps.now();
     this.pending = null;
+    this.queue = [];
+    this.dropTask = false;
     this.trusted = false;
     this.epoch = 0;
     this.expected = null;
@@ -449,19 +541,93 @@ export class LiveSession {
     void this.loop(id);
   }
 
-  /** What the person said (voice final or typed). New words in the middle of the work end the plan made before them. */
+  /**
+   * What the person said (voice final or typed). Nothing of it is lost, and no model is asked what it is for: "stop" ends
+   * the task at once and "czekaj" pauses it; words that change the task that runs ("nie, w Brave") end the plan made
+   * before them and go to it; anything else is a task of its own and waits its turn.
+   */
   say(text: string) {
     const t = text.trim();
     if (!t || !this.active) return;
-    this.pending = this.pending ? `${this.pending} ${t}` : t;
-    if (this.state.status === "listening") this.set({ status: "looking", outcome: null });
-    else if (this.state.phase === "running") this.cut("words");
+    const kind = spokenKind(t);
+    const { phase, status } = this.state;
+    const idle = phase === "running" && status === "listening";
+    if (kind === "stop") return this.stopTask();
+    if (kind === "wait") {
+      if (!idle) this.pause();
+      return;
+    }
+    if (kind === "resume" && phase === "paused") return this.resume();
+    if (!idle && this.deps.rules) {
+      const quick = parseQuick(t);
+      // Volume does not touch windows, focus or pointer, so it can run right away without disturbing the active task.
+      if (quick?.kind === "do" && quick.intent.kind === "volume") {
+        void this.runSideCommand(this.runId, t, quick.intent);
+        return;
+      }
+    }
+    if (idle) {
+      this.queue.push({ id: ++this.heardCount, text: t });
+      this.set({ status: "looking", outcome: null, source: null });
+    } else if (kind === "fix") {
+      this.pending = this.pending ? `${this.pending} ${t}` : t;
+      if (phase === "running") this.cut("words");
+    } else {
+      this.queue.push({ id: ++this.heardCount, text: t });
+      // A new command said while a consent card is on screen dismisses the card without counting as a refusal.
+      if (this.state.consent && phase === "running") this.cut("queue");
+    }
+    this.showWaiting();
     this.wake?.();
+  }
+
+  /** Runs a non-conflicting local command (e.g. volume) alongside an active task, without asking the model. */
+  private async runSideCommand(id: number, text: string, intent: QuickIntent): Promise<void> {
+    const rules = this.deps.rules;
+    if (!rules) return;
+    const found = await rules.plan(intent).catch(() => null);
+    if (!this.alive(id) || !found || "refused" in found || found.risk || found.asks) return;
+    const report = await rules.run(found.id).catch(() => null);
+    if (!this.alive(id) || !report || report.state === "ask" || report.state === "gone") return;
+    this.line("Ty", text, "ln-u");
+    if (report.text) this.line("Desk", report.text, "ln-a");
+    this.log.push(`Desk sam wykonał „${text}”: ${report.text}`);
+  }
+
+  /** Takes back what waits: one of it, or all. */
+  forget(id?: number) {
+    if (id === undefined || id === 0) this.pending = null;
+    this.queue = id === undefined ? [] : this.queue.filter((q) => q.id !== id);
+    this.showWaiting();
+  }
+
+  private showWaiting() {
+    const fix: LiveWaiting[] = this.pending ? [{ id: 0, text: this.pending, kind: "fix" }] : [];
+    this.set({ waiting: [...fix, ...this.queue.map((q) => ({ ...q, kind: "task" as const }))] });
+  }
+
+  /** "stop" said: the task that runs ends at once, with what waits after it. The session goes on listening. */
+  private stopTask() {
+    this.queue = [];
+    this.pending = null;
+    this.showWaiting();
+    const { phase, status } = this.state;
+    if (phase === "idle" || (phase === "running" && status === "listening")) return;
+    this.dropTask = true;
+    this.cut("stop");
+    this.deps.interrupt();
+    if (phase === "paused") {
+      this.handsOff();
+      this.goOn();
+    }
   }
 
   stop(reason: StopReason = "user") {
     if (!this.active) return;
     this.runId++;
+    this.pending = null;
+    this.queue = [];
+    this.dropTask = false;
     this.trusted = false;
     this.stopPoll?.();
     this.stopPoll = null;
@@ -636,15 +802,17 @@ export class LiveSession {
     return new Promise((resolve) => {
       const check = () => {
         if (!this.alive(id)) return resolve(null);
-        if (this.pending) {
-          const t = this.pending;
+        const next = this.pending ?? this.queue.shift()?.text ?? null;
+        if (next) {
           this.pending = null;
           this.wake = null;
-          return resolve(t);
+          this.showWaiting();
+          if (this.state.status === "listening") this.set({ status: "looking", outcome: null, source: null });
+          return resolve(next);
         }
       };
       this.wake = check;
-      if (!this.pending) {
+      if (!this.pending && !this.queue.length) {
         this.set({ status: "listening" });
         void this.watch("listening");
       }
@@ -666,8 +834,20 @@ export class LiveSession {
     return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
-  private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveRisk | null> {
+  private riskOf(action: LiveAction, shot: ScreenCapture): Promise<LiveAssessment | null> {
     return this.deps.risk ? this.deps.risk(action, shot).catch(NOBODY_CAN_TELL) : Promise.resolve(null);
+  }
+
+  /**
+   * Whether Desk can check after a yes what it would ask about now, by the same rules as the check after the yes. A risky
+   * step needs the mark of its whole window (or of a program without any, with the window's number). An ordinary one
+   * from the list is checked again on the list; one from the picture needs the native mark of its element.
+   */
+  private keepable(risk: LiveRisk | null, assessment: LiveAssessment | null, list: ScreenLook | null, agreed: LiveTarget | null): boolean {
+    if (!this.deps.risk) return true;
+    if (risk) return !!risk.seen && (risk.seen !== BLIND || agreed?.id != null);
+    if (proofIn(assessment)) return agreed?.id != null && !!agreed.app;
+    return !!list || !assessment;
   }
 
   /**
@@ -675,23 +855,23 @@ export class LiveSession {
    * step whose end nobody knows there is no second try.
    */
   private async command(
-    id: number, epoch: number, text: string, task: { say: string; acted: number; denied: boolean }, notes: string[],
+    id: number, epoch: number, text: string, task: LiveTask,
   ): Promise<"done" | "agent" | "interrupted"> {
     const rules = this.deps.rules;
     const command = rules && parseQuick(text);
     if (!rules || command?.kind !== "do") return "agent";
     // Reading the window takes a moment too: the person sees it at once, not silence.
-    this.set({ status: "looking", doing: null });
+    this.set({ status: "looking", doing: null, source: "Desk" });
     const found = await rules.plan(command.intent).catch(() => null);
     if (!this.alive(id)) return "done";
     if (!this.current(id, epoch)) return "interrupted";
     if (!found) return "agent";
-    const finish = (say: string, done = true) => {
-      this.line("Agent", say, "ln-a");
-      this.set({ doing: null, ...(!this.pending && { outcome: { ...task, say, done } }) });
+    const finish = (say: string, done = true, speak: LiveOutcome["speak"] = done ? "status" : "trouble") => {
+      this.line("Desk", say, "ln-a");
+      this.set({ doing: null, ...(!this.pending && !this.queue.length && { outcome: this.outcome(task, done, say, speak) }) });
       return "done" as const;
     };
-    if ("refused" in found) return finish(found.refused);
+    if ("refused" in found) return finish(found.refused, true, "trouble");
     let plan = found;
     /** The core said that the yes no longer holds: whatever the settings are, it is asked again. */
     let again = false;
@@ -711,8 +891,8 @@ export class LiveSession {
       }
       if (this.opts.preview) {
         if (shot && plan.asks) this.set({ labels: [{ ...percent(toPicturePoint(plan, shot), shot), text: plan.label }] });
-        this.line("Agent", `Podgląd: ${text}`, "ln-a");
-        this.set({ outcome: { ...task, say: "", done: true } });
+        this.line("Desk", `Podgląd: ${text}`, "ln-a");
+        this.set({ outcome: this.outcome(task, true, "", "status") });
         return "done";
       }
       if (needed && shot) {
@@ -721,8 +901,7 @@ export class LiveSession {
         if (!this.alive(id)) return "done";
         if (verdict === "deny") {
           task.denied = true;
-          if (!this.pending) this.set({ outcome: { ...task, done: true } });
-          notes.push(`użytkownik odrzucił: ${text}`);
+          if (!this.pending && !this.queue.length) this.set({ outcome: this.outcome(task, true, task.say, "status") });
           return "done";
         }
         if (!this.current(id, epoch) || verdict === "cancel") return "interrupted";
@@ -762,7 +941,6 @@ export class LiveSession {
       this.handsOff();
       task.acted++;
       const note = `Desk sam wykonał „${text}”: ${report.text}`;
-      notes.push(note);
       this.log.push(note);
       this.set({ actions: this.state.actions + 1 });
       // Whatever nobody could check has not passed for done.
@@ -781,6 +959,7 @@ export class LiveSession {
         display: `${shot.screenWidth}x${shot.screenHeight}`,
         target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
         risk: risk && { kind: risk.kind, label: oneLine(risk.label, MAX_NAME_CHARS), about: oneLine(risk.about, 120) },
+        at: this.deps.now(),
       },
       // The person sees where the click will land (the cursor marker) next to the card, not only the agent's words.
       cursor: action.type === "click" ? percent(action, shot) : null,
@@ -803,16 +982,34 @@ export class LiveSession {
     let idleSteps = 0;
     let badReplies = 0;
     let picture = false;
-    let task = { say: "", acted: 0, denied: false };
+    let task: LiveTask = { utterance: "", say: "", acted: 0, denied: false, address: null };
     /** What the person said and the agent has not heard yet. */
     let unsent: string | null = null;
     /** The work was cut short: by the person's hands, new words or a setting. False when the session is over. */
     const goOn = async (): Promise<boolean> => {
       if (!(await this.untilRunning(id))) return false;
+      if (this.dropTask) {
+        // "stop": the task is over. The agent hears of it with the next task.
+        this.dropTask = false;
+        continuing = false;
+        unsent = null;
+        if (notes.at(-1) !== STOPPED) notes.push(STOPPED);
+        this.line("Desk", "Zatrzymane.", "ln-a");
+        this.set({ doing: null, consent: null, cursor: null, labels: [], outcome: { ...this.outcome(task, false, "Zatrzymane.", "status"), stopped: true } });
+        return true;
+      }
+      if (this.cutBy === "queue") {
+        // A new command arrived during a consent question: dismiss the question (not a denial) and start the next queued task.
+        continuing = false;
+        unsent = null;
+        if (notes.at(-1) !== MOVED_ON) notes.push(MOVED_ON);
+        this.set({ doing: null, consent: null, cursor: null, labels: [] });
+        return true;
+      }
       const why = this.cutBy === "words" ? NEW_WORDS : TAKEN;
       if (notes.at(-1) !== why) notes.push(why);
-      // New words make a new task, unless the agent has not heard the beginning of it yet.
-      continuing = !(this.pending && unsent === null);
+      // Words for the task that runs go to it; the agent hears them with the rest of the task when it has not yet.
+      continuing = true;
       return true;
     };
     try {
@@ -824,7 +1021,7 @@ export class LiveSession {
           if (!this.title) this.title = unsent.slice(0, 52);
           this.line("Ty", unsent, "ln-u");
           idleSteps = 0;
-          task = { say: "", acted: 0, denied: false };
+          task = { utterance: unsent, say: "", acted: 0, denied: false, address: null };
           this.refusals = 0;
           this.handsOff();
           if (!(await this.untilRunning(id))) return;
@@ -832,28 +1029,33 @@ export class LiveSession {
           if (!this.alive(id)) return;
         } else if (this.pending) {
           this.line("Ty", this.pending, "ln-u");
+          task.utterance = task.utterance ? `${task.utterance} ${this.pending}` : this.pending;
           unsent = unsent ? `${unsent} ${this.pending}` : this.pending;
           this.pending = null;
+          this.showWaiting();
         }
         if (!(await this.untilRunning(id))) return;
         const epoch = this.epoch;
-        if (!this.current(id, epoch)) {
-          continuing = true;
+        if (this.dropTask || !this.current(id, epoch)) {
+          if (!(await goOn())) return;
           continue;
         }
 
         if (fresh && unsent) {
           this.set({ labels: [] });
-          const ran = await this.command(id, epoch, unsent, task, notes);
+          const ran = await this.command(id, epoch, unsent, task);
           if (!this.alive(id)) return;
-          if (ran === "done") continue;
+          if (ran === "done") {
+            unsent = null;
+            continue;
+          }
           if (ran === "interrupted") {
             if (!(await goOn())) return;
             continue;
           }
         }
 
-        this.set({ status: "looking", labels: [], consent: null, doing: null });
+        this.set({ status: "looking", labels: [], consent: null, doing: null, source: null });
         const view = await this.view(id, epoch);
         if (!this.alive(id)) return;
         if (!view || !this.current(id, epoch)) {
@@ -909,8 +1111,11 @@ export class LiveSession {
 
         let done = false;
         if (!run.stopped && reply.done) {
-          // Nothing was touched after the look on which the agent says so, or Desk sees it for itself.
-          const open = !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
+          // Nothing was touched after the look on which the agent says so, or Desk sees it for itself
+          // (only when the utterance had no further step after opening the app or page).
+          const canConfirm = run.opened && !hasFollowUp(task.utterance, "apps" in run.opened ? "app" : "url");
+          const confirmed = canConfirm && await this.confirmOpening(id, epoch, run.opened!);
+          const open = confirmed || !run.acted ? null : view.asked && run.verified ? await this.calm(id, epoch, view) : UNCHECKED;
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
             this.set({ doing: null });
@@ -932,9 +1137,18 @@ export class LiveSession {
 
         idleSteps = run.executed ? 0 : idleSteps + 1;
         const refusedByPerson = run.stopped === "denied" && reply.done;
-        continuing = !done && !refusedByPerson && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
-        // Something new said in the meantime replaces the task: it goes on without an ending.
-        if (!continuing && !this.pending) this.set({ outcome: { ...task, done: done || refusedByPerson } });
+        // Handed to the person: the task waits for them, not for another turn of the agent.
+        const handed = run.stopped === "handed";
+        continuing = !done && !refusedByPerson && !handed && (run.stopped !== null || reply.done || notes.length + run.executed > 0) && idleSteps < MAX_IDLE_STEPS;
+        // Something new said in the meantime replaces or follows the task: it goes on without an ending.
+        if (!continuing && !this.pending && !this.queue.length) {
+          const speak: LiveOutcome["speak"] = handed || (!done && !refusedByPerson) || reply.trouble
+            ? "trouble"
+            : reply.answer
+              ? "answer"
+              : "status";
+          this.set({ outcome: this.outcome(task, done || refusedByPerson, task.say, speak) });
+        }
         if (continuing && (run.executed || reply.look) && !view.asked && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {
@@ -951,8 +1165,31 @@ export class LiveSession {
   }
 
   private hearWords(say: string, task: { say: string }) {
-    this.line("Agent", say, "ln-a");
+    this.line(this.opts.model || "Agent", say, "ln-a");
     if (say) task.say = say;
+  }
+
+  private outcome(task: LiveTask, done: boolean, say = task.say, speak: LiveOutcome["speak"] = "status"): LiveOutcome {
+    return { say, acted: task.acted, denied: task.denied, done, speak };
+  }
+
+  /** For the last step of a finished plan, a native check can replace another model turn. */
+  private async confirmOpening(id: number, epoch: number, opened: Opened): Promise<boolean> {
+    if (!this.deps.target || ("url" in opened && !this.deps.pageMatches)) return false;
+    const began = this.deps.now();
+    while (this.current(id, epoch)) {
+      const current = await this.deps.target().catch(() => null);
+      if (!this.current(id, epoch)) return false;
+      if ("apps" in opened) {
+        if (current && isCalled(current.app, opened.apps)) return true;
+      } else {
+        if (!sameTarget(opened.target, current)) return false;
+        if (await this.deps.pageMatches!(opened.url).catch(() => false)) return this.current(id, epoch);
+      }
+      if (this.deps.now() - began >= OPEN_CONFIRM_MS) return false;
+      await this.deps.sleep(LOOK_AGAIN_MS);
+    }
+    return false;
   }
 
   /** The picture and the list of the front window, taken at the same time; null when the work was cut short. */
@@ -975,7 +1212,9 @@ export class LiveSession {
     this.ahead = null;
     const incoming = new Incoming(new LiveReply(view.shot, list?.items), () => {
       // The first step will want to know what is there now: this look is ready when the step is.
-      if (list && this.current(id, epoch)) this.ahead = { at: this.deps.now(), glance: this.glance(view.shot) };
+      if (!this.current(id, epoch)) return;
+      this.set({ source: this.opts.model || "Agent" });
+      if (list) this.ahead = { at: this.deps.now(), glance: this.glance(view.shot) };
     });
     this.streamWake = incoming.nudge;
     void this.deps
@@ -1131,10 +1370,10 @@ export class LiveSession {
    * Carries out the steps of an answer, each as soon as it is whole. Every one passes the same checks right before it
    * runs, whenever it was written.
    */
-  private async carryOut(id: number, epoch: number, incoming: Incoming, view: View, task: { say: string; acted: number; denied: boolean }, notes: string[]): Promise<Run> {
+  private async carryOut(id: number, epoch: number, incoming: Incoming, view: View, task: LiveTask, notes: string[]): Promise<Run> {
     const { reply } = incoming;
     const { asked } = view;
-    const run: Run = { executed: 0, acted: 0, verified: false, stopped: null };
+    const run: Run = { executed: 0, acted: 0, verified: false, opened: null, stopped: null };
     const end = (stopped: Run["stopped"], why?: string): Run => {
       if (why) notes.push(why);
       run.stopped = stopped;
@@ -1193,19 +1432,46 @@ export class LiveSession {
       const touches = needsConsent(action);
       const judged = touches && action.type !== "open";
       // What may send, publish, buy or delete is asked about in every mode.
-      const risk = judged && !this.opts.preview ? await this.riskOf(action, view.shot) : null;
-      if (!here()) return end("cut");
-      const consents = risk !== null || (touches && this.asks(action.type));
-      if (consents && oldShot) {
-        // The person sees the place on a picture of the screen as it is, and answers for that picture.
-        const shot = await this.deps.capture();
+      const assess = () => judged && !this.opts.preview ? this.riskOf(action, view.shot) : Promise.resolve(null);
+      let assessment: LiveAssessment | null = null;
+      let risk: LiveRisk | null = null;
+      let consents = false;
+      let agreed: LiveTarget | null = null;
+      /** Desk would not keep a yes to this step: it says what to do by hand, and asks nothing. */
+      const handOver = (): Run => {
+        const say = byHand(action, risk);
+        this.line("Desk", say, "ln-a");
+        task.say = say;
+        if (action.type === "click") this.set({ cursor: percent(action, view.shot) });
+        return end("handed", `Desk nie zapytał o zgodę i nie wykonał: ${consentText(action)}, bo nie może sprawdzić tego kroku po zgodzie. Nie ponawiaj go: użytkownik dostał prośbę, żeby zrobił to sam.`);
+      };
+      // Whether a yes can be kept is known before the question: one more reading, and then no question at all.
+      for (let reading = 0; ; reading++) {
+        const decide = () => {
+          const found = riskIn(assessment);
+          const plain = !found && !!assessment && "local" in assessment && assessment.plain === true;
+          return { found, asks: found !== null || (touches && !plain && this.asks(action.type)) };
+        };
+        assessment = await assess();
         if (!here()) return end("cut");
-        view.shot = shot;
-        this.set({ shot });
-        if (!put()) return end("view", lost(step, "none"));
+        ({ found: risk, asks: consents } = decide());
+        if (consents && oldShot) {
+          // The person sees the place on a picture of the screen as it is, and answers for that picture.
+          const shot = await this.deps.capture();
+          if (!here()) return end("cut");
+          view.shot = shot;
+          oldShot = false;
+          this.set({ shot });
+          if (!put()) return end("view", lost(step, "none"));
+          assessment = await assess();
+          if (!here()) return end("cut");
+          ({ found: risk, asks: consents } = decide());
+        }
+        agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
+        if (!here()) return end("cut");
+        if (!consents || this.keepable(risk, assessment, asked, agreed)) break;
+        if (reading >= 1) return handOver();
       }
-      const agreed = consents ? await this.receiver(action, view.shot, view.target) : null;
-      if (!here()) return end("cut");
       const askedAt = this.deps.now();
       if (consents) {
         oldShot = true;
@@ -1220,17 +1486,31 @@ export class LiveSession {
         // The hand that has pressed "Zezwól" still holds the mouse.
         this.ownHand = true;
       }
+      const refuse = (why: string) => {
+        // A yes that Desk cannot keep after all: the person is told what to do by hand, and the agent does not retry.
+        if (why === UNVERIFIED_RISK) return handOver();
+        this.line("Desk", why, "ln-a");
+        return end("view", why);
+      };
       try {
+        let partial = false;
         if (consents && asked && action.type !== "open") {
-          const glance = await this.glance(view.shot);
+          let glance = await this.glance(view.shot);
           if (!here()) return end("cut");
-          if (!glance?.whole) return end("view", CHANGED);
-          const came = surprise(view.now!, glance.look, null, step, asked);
-          const place = item && locate(step, glance.look, asked);
-          const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
-          if (came || moved) return end("view", came ? `${came.why} Nic nie wykonano.` : CHANGED);
-          view.now = glance.look;
-          view.at = glance.at;
+          // One more reading: half of a big window is often read a moment later.
+          if (!glance?.whole) glance = await this.glance(view.shot);
+          if (!here()) return end("cut");
+          if (glance?.whole) {
+            const came = surprise(view.now!, glance.look, null, step, asked);
+            const place = item && locate(step, glance.look, asked);
+            const moved = item && (typeof place !== "object" || !place || Math.abs(place.x - item.x) > 4 || Math.abs(place.y - item.y) > 4);
+            if (came || moved) return refuse(CHANGED);
+            view.now = glance.look;
+            view.at = glance.at;
+          } else {
+            partial = true;
+            if (glance && surprise(view.now!, glance.look, null, step, asked)?.sure) return refuse(CHANGED);
+          }
         }
         if (consents) this.handsOff();
         if (await this.checkTakeover(epoch)) return end("cut");
@@ -1239,16 +1519,28 @@ export class LiveSession {
           const front = view.target && this.deps.target ? await this.deps.target().catch(() => null) : view.target;
           const gets = consents ? await this.receiver(action, view.shot, agreed) : agreed;
           if (!here()) return end("cut");
-          if (!sameTarget(view.target, front) || !sameTarget(agreed, gets)) return end("view", OTHER_WINDOW);
-          // The question was about the window as it was, and was answered at some time. What looked ordinary then
-          // may be risky now.
+          if (!sameTarget(view.target, front) || !sameTarget(agreed, gets)) return refuse(OTHER_WINDOW);
           if (consents && this.deps.risk) {
             const now = await this.riskOf(action, view.shot);
             if (!here()) return end("cut");
-            const why = risk
-              ? spoiled(risk, now, this.deps.now() - askedAt)
-              : now && "Po zgodzie ten krok okazał się ryzykowny. Nic nie wykonano. Wykonuję nowy zrzut ekranu.";
-            if (why) return end("view", why);
+            const nowRisk = riskIn(now);
+            const elapsed = this.deps.now() - askedAt;
+            if (risk) {
+              // The native mark of the whole window is the proof: a half-read list adds nothing to it.
+              const why = risk.seen === BLIND && gets?.id == null ? UNVERIFIED_RISK : spoiled(risk, nowRisk, elapsed);
+              if (why) return refuse(why);
+            } else if (nowRisk) {
+              return refuse("Desk nie wykonał kroku, bo po zgodzie okazał się ryzykowny.");
+            } else {
+              const proof = proofIn(assessment);
+              const checked = proofIn(now);
+              if (proof || partial || (assessment && !asked)) {
+                if (!proof || !checked || agreed?.id == null || !agreed.app) return refuse(UNVERIFIED_RISK);
+                if (proof !== checked || elapsed > SURE_MS) return refuse(CHANGED);
+              }
+            }
+          } else if (partial) {
+            return refuse(CHANGED);
           }
         }
         const before = view.now;
@@ -1264,6 +1556,13 @@ export class LiveSession {
         oldShot = true;
         run.verified = false;
         this.ownHand = false;
+        const target = view.target;
+        const submittedAddress = !risk && action.type === "key" && /^(?:enter|return)$/.test(action.key)
+          && target?.id != null && task.address && sameTarget(task.address.target, target) ? task.address : null;
+        const address = action.type === "type" ? webAddress(action.text) : null;
+        task.address = address && target?.id != null ? { url: address, target } : null;
+        const dockApp = !risk && assessment && "local" in assessment ? assessment.opens : undefined;
+        run.opened = view.opened ? { apps: view.opened } : dockApp ? { apps: [dockApp] } : submittedAddress;
         if (!asked || !before) continue;
         const failed = await this.verify(id, epoch, action, item, before, view, asked);
         if (!here() || failed === "cut") return end("cut");
@@ -1297,6 +1596,8 @@ export class LiveSession {
       else notes.push(`podpis pominięty (rysowanie wyłączone): „${action.text}”`);
     } else {
       this.ownHand = true;
+      // A look taken before this step shows the window as it was: the next step must not take it for the present one.
+      this.ahead = null;
       try {
         const name = await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
         if (action.type === "open") view.opened = name ? [action.app, name] : [action.app];

@@ -2,9 +2,10 @@
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
 import type { Lang } from "@/i18n";
 import type { BarTalkState } from "./barTalk";
-import type { LiveOutcome, LiveRisk, LiveState } from "./liveSession";
+import type { LiveOutcome, LiveRisk, LiveState, LiveWaiting } from "./liveSession";
 import type { QuickState } from "./quickBar";
 import type { LiveAction } from "./screenLive";
+import type { ClickSpeechMode } from "./voiceDefaults";
 
 export type BarMode =
   | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error"
@@ -25,6 +26,8 @@ export interface BarOptions {
   draw: boolean;
   /** The keys that open the bar, as shown to the person. */
   shortcut: string;
+  /** When Desk speaks aloud during screen control ("needed" | "always" | "muted"). */
+  speech: ClickSpeechMode;
 }
 
 export interface BarView {
@@ -50,6 +53,8 @@ export interface BarView {
   once?: boolean;
   /** Beside the name of the application, in the other corner. */
   corner?: string;
+  /** One line of what was heard and waits for its turn, which the person may take back; "" when nothing waits. */
+  queued?: string;
 }
 
 /** What comes of it, under a question about something risky. */
@@ -118,12 +123,16 @@ export type BarOrder =
   /** The person writes instead: whatever the microphone has heard does not count. */
   | { type: "typing" }
   | { type: "stop" }
+  /** Takes back what was heard and waits. */
+  | { type: "forget" }
   | { type: "resume" }
   | { type: "retry" }
   | { type: "answer"; allow: boolean; always: boolean; frame: string }
   /** A button under a command that was not understood. */
   | { type: "quick"; pick: "suggest" | "claude" }
-  | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut">>)
+  | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut" | "speech">>)
+  /** When Desk speaks aloud during screen control. */
+  | { type: "speech"; mode: ClickSpeechMode }
   | { type: "permission"; id: BarPermissionId }
   /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
   | { type: "settings"; tab: "browser" | "shortcuts" };
@@ -146,6 +155,8 @@ export interface BarState {
   missing: Record<BarPermissionId, boolean> | null;
   shortcut: string;
   lang: Lang;
+  /** When Desk speaks aloud during screen control; defaults to "needed". */
+  speech?: ClickSpeechMode;
   /** Claude leads the conversation itself. */
   talk?: BarTalkState | null;
   /** A short command: it is shown instead of everything else. */
@@ -160,6 +171,18 @@ type Tr = (text: string, vars?: Record<string, string | number>) => string;
 
 /** What fits in the small form of the bar. */
 const ONE_LINE = 44;
+/** Of a sentence that waits, in its one line. */
+const WAITING_CHARS = 40;
+
+/** One line: what was heard and has not been taken up yet, the first of it and how much more. */
+export function waitingLine(waiting: readonly LiveWaiting[], tr: Tr): string {
+  const [first] = waiting;
+  if (!first) return "";
+  const x = first.text.length > WAITING_CHARS ? `${first.text.slice(0, WAITING_CHARS - 1)}…` : first.text;
+  const n = waiting.length - 1;
+  if (first.kind === "fix") return n ? tr("Poprawka: „{x}” i jeszcze {n}", { x, n }) : tr("Poprawka: „{x}”", { x });
+  return n ? tr("Czeka: „{x}” i jeszcze {n}", { x, n }) : tr("Czeka: „{x}”", { x });
+}
 
 const KEYS: Record<string, string> = {
   cmd: "⌘", command: "⌘", meta: "⌘", shift: "⇧", alt: "⌥", option: "⌥", ctrl: "⌃", control: "⌃",
@@ -229,6 +252,7 @@ function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" |
 /** A task that is simply over folds into one line; what the person should read or answer stays open. */
 function ending(o: LiveOutcome, labels: number, tr: Tr): Pick<BarView, "mode" | "text" | "ok"> {
   const simple = o.say.length <= ONE_LINE && !o.say.endsWith("?");
+  if (o.stopped) return { mode: "done", ok: false, text: tr("Zatrzymane") };
   if (simple && o.denied) return { mode: "done", ok: false, text: o.say || tr("Dobrze, nie robię tego") };
   if (simple && o.done && o.acted > 0) return { mode: "done", ok: true, text: o.say || tr("Gotowe") };
   const nothing = labels > 0 ? tr("Pokazuję na ekranie") : tr("Nie wiem, jak to zrobić. Powiedz to inaczej.");
@@ -247,10 +271,11 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
         detail: q.sent ? "" : q.heard ? tr("Puść klawisz, żeby wykonać") : tr("Na przykład: głośność 30, pokaż numery, przewiń w dół"),
       }];
     case "working":
-      return ["working", { listening: false, text: q.text }];
+      return ["working", { listening: false, corner: "Desk", text: q.text }];
     case "numbers":
       return ["numbers", {
         listening: false,
+        corner: "Desk",
         app: q.found.app,
         text: q.part !== undefined
           ? tr("Część {n}. Powiedz numer", { n: q.part })
@@ -259,9 +284,9 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
             : tr("Przytrzymaj prawy ⌘ i powiedz numer"),
       }];
     case "done":
-      return ["done", { listening: false, text: q.text, ok: q.ok }];
+      return ["done", { listening: false, corner: "Desk", text: q.text, ok: q.ok }];
     case "notice":
-      return ["notice", { text: q.text, detail: q.detail, yes: q.suggest?.label ?? "", no: q.claude ? tr("Zapytaj Claude") : "" }];
+      return ["notice", { corner: "Desk", text: q.text, detail: q.detail, yes: q.suggest?.label ?? "", no: q.claude ? tr("Zapytaj Claude") : "" }];
     case "ask": {
       const { plan } = q;
       const asked = riskQuestion({ kind: plan.risk!, label: plan.label, about: "" }, plan.window, tr);
@@ -270,7 +295,7 @@ function quickView(q: QuickState, tr: Tr): [BarMode, Partial<BarView>] {
         ? tr("Minęło ponad pół minuty, więc pytam jeszcze raz.")
         : plan.again ? tr("Coś się zmieniło, więc pytam jeszcze raz.") : "";
       const detail = [why, asked.detail].filter(Boolean).join("\n");
-      return ["consent", { ...asked, detail, app: plan.app, frame: quickFrame(plan.id) }];
+      return ["consent", { ...asked, corner: "Desk", detail, app: plan.app, frame: quickFrame(plan.id) }];
     }
   }
 }
@@ -281,10 +306,11 @@ export function barView(s: BarState, tr: Tr): BarView {
   const show = (mode: BarMode, more: Partial<BarView> = {}): BarView => ({
     mode, lang: s.lang, app: live.shot?.targetApp || s.app, listening: s.listening, text: "", detail: "", ok: false,
     yes: "", no: "", frame: "", permissions: [],
-    options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut },
+    options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut, speech: s.speech ?? "needed" },
+    queued: waitingLine(live.waiting ?? [], tr),
     ...more,
   });
-  if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { text: s.told, ok: true, app: s.app });
+  if (s.told && !live.consent) return show(s.told.length <= ONE_LINE ? "done" : "answer", { corner: "Desk", text: s.told, ok: true, app: s.app });
   if (s.off) {
     return show("off", { text: tr("Sterowanie komputerem jest wyłączone"), detail: tr("Desk nie patrzy teraz na ekran i niczego nie klika.") });
   }
@@ -313,12 +339,12 @@ export function barView(s: BarState, tr: Tr): BarView {
     }
     // A key or a text keeps its question, with what comes of it below.
     else if (risk) asked = { ...asked, detail: [asked.detail, ...riskLines(risk, tr)].filter(Boolean).join("\n"), once: true };
-    return show("consent", { ...asked, frame, app: target?.app ?? "" });
+    return show("consent", { ...asked, ...(live.source && { corner: live.source }), frame, app: target?.app ?? "" });
   }
   if (live.phase === "paused") return show("paused", { text: live.yielded ? tr("Pauza, mysz jest Twoja") : "" });
   if (live.phase === "running" && live.status !== "listening") {
     // Words of a short command that have just gone to Claude: said so until Claude does something.
-    return show("working", { text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });
+    return show("working", { ...(live.source && { corner: live.source }), text: s.handed ? tr("Przekazuję Claude") : activity(live, tr) });
   }
   if (s.talk) {
     const { mode, you, claude } = s.talk;
@@ -332,7 +358,7 @@ export function barView(s: BarState, tr: Tr): BarView {
   }
   if (s.stopped) return show("done", { text: tr("Zatrzymane") });
   const words = s.listening ? s.heard : "";
-  if (live.outcome && !words) return show("done", ending(live.outcome, live.labels.length, tr));
+  if (live.outcome && !words) return show("done", { ...(live.source && { corner: live.source }), ...ending(live.outcome, live.labels.length, tr) });
   return show(s.listening ? "listening" : "idle", { text: words, app: s.app });
 }
 
@@ -389,6 +415,7 @@ export function parseOrder(text: string): BarOrder | null {
     case "leave":
     case "typing":
     case "stop":
+    case "forget":
     case "resume":
     case "retry":
       return { type: o.type };
@@ -408,6 +435,8 @@ export function parseOrder(text: string): BarOrder | null {
       return o.id === "screen" || o.id === "accessibility" ? { type: "permission", id: o.id } : null;
     case "settings":
       return o.tab === "browser" || o.tab === "shortcuts" ? { type: "settings", tab: o.tab } : null;
+    case "speech":
+      return o.mode === "needed" || o.mode === "always" || o.mode === "muted" ? { type: "speech", mode: o.mode } : null;
     case "options": {
       const order: BarOrder = { type: "options" };
       for (const key of ["ask", "takeover", "draw"] as const) {

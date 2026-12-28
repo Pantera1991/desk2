@@ -42,7 +42,19 @@ html, body { background: transparent; overflow: hidden; }
 /* The first row lies beside the notch, so nothing may stand in its middle. */
 .pk-ears { height: var(--pk-top); padding: 0 14px 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; line-height: 16px; color: var(--pk-dim); }
 .pk-ears > span { max-width: 144px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pk-corner { display: flex; align-items: center; gap: 2px; }
+.pk-corner { display: flex; align-items: center; gap: 4px; }
+.pk-spk { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border-radius: 12px; color: var(--pk-dim); font-size: 12px; line-height: 16px; transition: color 0.14s, background-color 0.14s, transform 0.14s; }
+.pk-spk:hover { background: var(--pk-fill); color: var(--pk-ink); }
+.pk-spk:active { transform: scale(0.97); }
+.pk-spk[data-speech="always"] { color: var(--pk-ink); }
+.pk-spk--compact { width: 24px; padding: 0; justify-content: center; }
+.pk-mini-acts { display: flex; align-items: center; gap: 4px; }
+.pk-mini-who { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; }
+.pk-seg { display: inline-flex; gap: 4px; padding: 2px; border-radius: 12px; background: var(--pk-fill); }
+.pk-seg-b { height: 24px; padding: 0 10px; border-radius: 10px; font-size: 12px; line-height: 16px; color: var(--pk-dim); transition: color 0.14s, background-color 0.14s, transform 0.14s; }
+.pk-seg-b:hover { color: var(--pk-ink); }
+.pk-seg-b[aria-pressed="true"] { background: var(--cta-bg); color: var(--cta-fg); font-weight: 600; }
+.pk-seg-b:active { transform: scale(0.97); }
 .pk-dots { width: 32px; height: 24px; display: grid; place-items: center; border-radius: 12px; color: var(--pk-dim); }
 .pk-dots:hover, .pk-dots[aria-expanded="true"] { background: var(--pk-fill); color: var(--pk-ink); }
 .pk-body { padding: 18px 26px 24px; }
@@ -83,8 +95,15 @@ html, body { background: transparent; overflow: hidden; }
 
 /* Small form while Desk works: the sign, stop, and one line under the notch. */
 .pk-mini { height: calc(var(--pk-top) + 32px); padding: 0 14px 0 24px; display: grid; grid-template: calc(var(--pk-top) + 2px) 1fr / 1fr auto; align-items: center; }
+.pk-mini[data-queued="true"] { height: auto; min-height: calc(var(--pk-top) + 32px); padding-bottom: 12px; }
 .pk-mini .pk-wave, .pk-mini .pk-check { height: 18px; }
 .pk-status { grid-area: 2 / 1 / auto / -1; align-self: start; min-width: 0; padding: 2px 10px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 18px; font-weight: 500; text-align: center; }
+.pk-queued { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--pk-fill); font-size: 12px; line-height: 16px; color: var(--pk-dim); }
+.pk-mini .pk-queued { grid-column: 1 / -1; }
+.pk-queued > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-queued-del { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 12px; color: var(--pk-dim); transition: color 0.14s, background-color 0.14s, transform 0.14s; }
+.pk-queued-del:hover { background: var(--pk-fill-2); color: var(--pk-ink); }
+.pk-queued-del:active { transform: scale(0.97); }
 .pk-check { width: 27px; display: grid; place-items: center; color: var(--emerald); }
 .pk-check path { stroke-dasharray: 24; }
 

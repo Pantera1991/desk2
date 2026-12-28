@@ -11,6 +11,9 @@ export type ClickGrounderMode = "hybrid" | "ax" | "subscription";
 export type ClickApprovalMode = "ask" | "safe" | "free" | "dry-run";
 export type TtsOutputMode = "auto" | "zonos3" | "piper" | "reverb" | "off";
 export type Zonos3VoiceId = "piotr" | "marek" | "anna" | "kasia";
+/** When Desk speaks aloud during screen control (bar and Live screen). Does not affect voice calls or phone. */
+export type ClickSpeechMode = "needed" | "always" | "muted";
+export type ClickSpeechReason = "consent" | "answer" | "trouble" | "status";
 export type VoicePresetId = "claude" | "hybrid" | "local" | "subscription" | "custom";
 export type DictationProvider = "claude" | "antigravity" | "codex" | "local";
 
@@ -19,6 +22,7 @@ export const CLICK_MODEL_STORAGE_KEY = "desk2.voice.clickModel";
 export const MIC_MODE_STORAGE_KEY = "desk2.voice.micMode";
 export const CLICK_GROUNDER_STORAGE_KEY = "desk2.voice.clickGrounder";
 export const CLICK_APPROVAL_STORAGE_KEY = "desk2.voice.clickApproval";
+export const CLICK_SPEECH_STORAGE_KEY = "desk2.voice.clickSpeech";
 export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
 export const ZONOS3_VOICE_STORAGE_KEY = "desk2.voice.zonos3Voice";
 export const REVERB_NON_COMMERCIAL_NOTICE_KEY = "desk2.voice.reverbNonCommercialNoticeSeen";
@@ -324,6 +328,21 @@ export function rememberAsking(ask: boolean): void {
   else if (!ask && mode !== "dry-run") setClickApprovalMode("free");
 }
 
+export function shouldSpeak(mode: ClickSpeechMode, reason: ClickSpeechReason): boolean {
+  if (mode === "muted") return false;
+  if (mode === "always") return true;
+  return reason === "consent" || reason === "answer" || reason === "trouble";
+}
+
+export function getClickSpeechMode(): ClickSpeechMode {
+  const raw = readStorage(CLICK_SPEECH_STORAGE_KEY);
+  return raw === "always" || raw === "muted" || raw === "needed" ? raw : "needed";
+}
+
+export function setClickSpeechMode(mode: ClickSpeechMode): void {
+  writeStorage(CLICK_SPEECH_STORAGE_KEY, mode);
+}
+
 export function getTtsOutputMode(mac = isMac()): TtsOutputMode {
   const raw = readStorage(TTS_MODE_STORAGE_KEY);
   // Chosen before Desk stopped offering Reverb on non-macOS.
@@ -509,6 +528,7 @@ export function useVoiceDefaults() {
   const [zonos3Voice, setZonos3VoiceState] = useState<Zonos3VoiceId>(getZonos3Voice);
   const [globalDictation, setGlobalDictationState] = useState<boolean>(getGlobalDictationEnabled);
   const [dictationProvider, setDictationProviderState] = useState<DictationProvider>(getDictationProvider);
+  const [clickSpeech, setClickSpeechState] = useState<ClickSpeechMode>(getClickSpeechMode);
 
   useEffect(() => {
     const sync = () => {
@@ -516,6 +536,7 @@ export function useVoiceDefaults() {
       setZonos3VoiceState(getZonos3Voice());
       setGlobalDictationState(getGlobalDictationEnabled());
       setDictationProviderState(getDictationProvider());
+      setClickSpeechState(getClickSpeechMode());
     };
     window.addEventListener(VOICE_DEFAULTS_EVENT, sync);
     window.addEventListener("storage", sync);
@@ -530,6 +551,7 @@ export function useVoiceDefaults() {
     zonos3Voice,
     globalDictation,
     dictationProvider,
+    clickSpeech,
     preset: detectVoicePreset(config),
     applyPreset: (id: Exclude<VoicePresetId, "custom">) => {
       applyVoicePreset(id);
@@ -570,6 +592,10 @@ export function useVoiceDefaults() {
     setDictationProvider: (next: DictationProvider) => {
       setDictationProvider(next);
       setDictationProviderState(next);
+    },
+    setClickSpeech: (next: ClickSpeechMode) => {
+      setClickSpeechMode(next);
+      setClickSpeechState(next);
     },
   };
 }

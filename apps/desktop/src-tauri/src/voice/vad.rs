@@ -6,12 +6,18 @@ use std::collections::VecDeque;
 pub const N: usize = 1024;
 pub type Block = [f32; N];
 const PRE_ROLL: usize = 24;
+/// Target pre-roll duration so slow/quiet command onsets are never clipped even at 48-96 kHz.
+const PRE_ROLL_MS: usize = 900;
 const DEFAULT_SILENCE_MS: usize = 950;
 /// What the local models take at once.
 const MAX_SECS: usize = 14;
 const MIN_SPEECH_MS: usize = 300;
 /// Longer than the quiet inside a word ("ść", "pt"), shorter than it takes to let a key go.
 const PAUSE_MS: usize = 200;
+
+fn pre_roll_blocks(rate: usize) -> usize {
+    (rate.saturating_mul(PRE_ROLL_MS) / (1000 * N)).max(PRE_ROLL)
+}
 
 #[derive(Clone, Copy)]
 pub struct Level {
@@ -69,6 +75,7 @@ pub struct Vad {
     least: f32,
     onset: usize,
     floor: f32,
+    pre_roll: usize,
     pre: VecDeque<Block>,
     hot: usize,
     segment: Option<Segment>,
@@ -85,6 +92,7 @@ impl Vad {
 
     /// `max_secs`: a longer sentence is cut there. `min_speech_ms`: anything shorter is none.
     pub fn with_limit(rate: u32, silence_ms: usize, max_secs: usize, min_speech_ms: usize) -> Self {
+        let pre_roll = pre_roll_blocks(rate as usize);
         Self {
             rate: rate as usize,
             silence_ms: silence_ms.max(250),
@@ -93,9 +101,22 @@ impl Vad {
             least: 0.010,
             onset: 3,
             floor: 0.004,
-            pre: VecDeque::with_capacity(PRE_ROLL),
+            pre_roll,
+            pre: VecDeque::with_capacity(pre_roll),
             hot: 0,
             segment: None,
+        }
+    }
+
+    /// Short spoken commands ("ekran na żywo" and "Hej Desk"): catches quiet onset syllables
+    /// and brief 1-word commands ("stop", "wstecz", "ciszej") without clipping their start,
+    /// while keeping the adaptive noise floor and rejecting single-block clicks.
+    pub fn for_commands(rate: u32, silence_ms: usize) -> Self {
+        Self {
+            least: 0.0055,
+            onset: 2,
+            floor: 0.002,
+            ..Self::with_limit(rate, silence_ms, MAX_SECS, 180)
         }
     }
 
@@ -118,7 +139,7 @@ impl Vad {
             thr,
         };
         let Some(segment) = self.segment.as_mut() else {
-            if self.pre.len() == PRE_ROLL {
+            if self.pre.len() == self.pre_roll {
                 self.pre.pop_front();
             }
             self.pre.push_back(x);
@@ -152,6 +173,17 @@ impl Vad {
         self.pre.clear();
         self.hot = 0;
         self.segment = Some(Segment { audio: blocks.into_iter().flatten().collect(), speech: loud * N, quiet: 0 });
+    }
+
+    /// Seeds the pre-roll ring buffer without starting a segment (used when Desk finishes
+    /// speaking so a sentence that began in the last 450 ms of Desk's speech keeps its start).
+    pub fn seed_pre(&mut self, blocks: Vec<Block>) {
+        self.pre.clear();
+        let skip = blocks.len().saturating_sub(self.pre_roll);
+        for block in blocks.into_iter().skip(skip) {
+            self.pre.push_back(block);
+        }
+        self.hot = 0;
     }
 
     /// Someone is making a sound now: a sentence has begun and has not ended.
@@ -221,9 +253,31 @@ mod tests {
         assert!(vad.segment.is_none());
         let (level, _) = vad.push([0.1; N]);
         assert!((level.rms - 0.1).abs() < 1e-5);
-        assert_eq!(vad.segment.as_ref().unwrap().audio.len(), PRE_ROLL * N);
+        assert_eq!(vad.segment.as_ref().unwrap().audio.len(), vad.pre_roll * N);
+        assert!(vad.pre_roll * N * 1000 / RATE as usize >= 850);
         push(&mut vad, 15, 0.009); // Above the lower threshold during speech.
         assert!(vad.finish().is_some());
+    }
+
+    #[test]
+    fn commands_gate_catches_quiet_onset_and_keeps_pre_roll_at_high_rates() {
+        let mut vad48 = Vad::for_commands(48_000, 950);
+        assert!(vad48.pre_roll * N * 1000 / 48_000 >= 850);
+        push(&mut vad48, 60, 0.001);
+        push(&mut vad48, 12, 0.007); // Quiet command below laptop gate's 0.010 floor.
+        let out = push(&mut vad48, 60, 0.001);
+        assert_eq!(out.len(), 1, "quiet spoken command must trigger");
+        assert!(out[0].len() >= vad48.pre_roll * N, "pre-roll preserved before onset");
+
+        // Single-block click is still ignored.
+        let mut click = Vad::for_commands(48_000, 950);
+        push(&mut click, 30, 0.001);
+        push(&mut click, 1, 0.2);
+        assert!(push(&mut click, 60, 0.001).is_empty());
+
+        // 96 kHz keeps the same ~900 ms pre-roll window instead of halving to 256 ms.
+        let vad96 = Vad::for_commands(96_000, 950);
+        assert!(vad96.pre_roll * N * 1000 / 96_000 >= 850);
     }
 
     #[test]

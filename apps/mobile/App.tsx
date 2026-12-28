@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Dimensions, Linking, PixelRatio, Platform, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
+import { loadCallAlerts } from './src/callAlerts';
 import { Toast } from './src/components/Toast';
 import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } from './src/desk/ComputerScreens';
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
@@ -328,6 +329,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const applePush = useApplePush(transport, noticesOn, locale === 'en' ? 'en' : 'pl');
   const { stopped: noticesStopped, clear: clearStop } = useStoppedNotices(transport);
   useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl', slug, noticesStopped);
+  useEffect(() => {
+    if (Platform.OS === 'android') loadCallAlerts()?.setLocale?.(locale);
+  }, [locale]);
   /** After "Stop" in the notification; the switch itself has not changed. */
   const resumeNotices = () => {
     clearStop();
@@ -1490,7 +1494,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return (
       <>
         <View style={{ flex: 1 }}>{screen()}</View>
-        {whole ? null : <Tabs w={w} tab={top ? (top.k === 'search' ? null : 'more') : tab} waiting={on ? waiting.length : 0} toReview={toReview} onOpen={toTab} />}
+        {whole ? null : <Tabs w={w} tab={top?.k === 'search' ? null : tab} waiting={on ? waiting.length : 0} toReview={toReview} onOpen={toTab} />}
       </>
     );
   };

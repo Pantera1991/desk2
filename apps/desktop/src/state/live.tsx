@@ -11,6 +11,7 @@ import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
 import { isPasswordInput, isPasswordRefusal } from "@/lib/passwords";
 import { LiveAsk } from "@/lib/liveAsk";
+import { spokenAnswer } from "@/lib/spokenAnswer";
 import { LiveBlocked, LiveSession, LiveTaken, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
@@ -111,6 +112,8 @@ export interface ScreenLiveValue {
   resume(): void;
   allow(always: boolean, frame?: string): void;
   deny(frame?: string): void;
+  /** Takes back what was heard and waits for its turn. */
+  forget(): void;
   /** Browser fixtures only. */
   holdFn(down: boolean): void;
 }
@@ -213,7 +216,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (fixture) return null;
       if (a.type === "click") {
         const p = toScreenPoint(a, shot);
-        return api.screenRisk({ type: "click", x: p.x, y: p.y });
+        return api.screenRisk({ type: "click", x: p.x, y: p.y, button: a.button, double: a.double });
       }
       if (a.type === "type") return api.screenRisk({ type: "type", text: a.text });
       return a.type === "key" ? api.screenRisk({ type: "key", key: a.key }) : null;
@@ -229,6 +232,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       },
       rules: fixture ? undefined : { plan: api.screenQuickPlan, run: api.screenQuickRun },
       look: fixture ? undefined : api.screenQuickLook,
+      pageMatches: fixture ? undefined : api.screenQuickPageMatches,
       aim,
       risk,
       ask,
@@ -259,8 +263,20 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const hear = useCallback(
-    (text: string) => {
-      if (session.active && !mutedRef.current) session.say(text);
+    (text: string, from: number | null = Date.now()) => {
+      if (!session.active || mutedRef.current) return;
+      // Here a question is answered with its buttons; a spoken no still holds, and a no with something to do instead
+      // goes to the agent. An answer begun before the question (or with unknown start) is ignored; a new command goes to the queue.
+      const { consent } = session.getState();
+      const answer = consent ? spokenAnswer(text, consent.text, "Kliknij", "Odrzuć") : null;
+      const late = consent?.at !== undefined && (from === null || from < consent.at);
+      if (consent && answer) {
+        if (late) return answer === "instead" ? session.say(text) : undefined; // "nie, w Brave" approves nothing and must not get lost
+        if (answer === "no" || answer === "instead") session.deny(consent.frame);
+        if (answer === "instead") session.say(text);
+        return;
+      }
+      session.say(text);
     },
     [session],
   );
@@ -593,6 +609,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       resume: () => session.resume(),
       allow: (always, frame) => session.allow(always, frame),
       deny: (frame) => session.deny(frame),
+      forget: () => session.forget(),
       holdFn: (down) => api.fixtureHoldFn(down),
     }),
     [state, history, fixture, fnOn, fnHold, muted, start, finish, session, mic, qc, toast],

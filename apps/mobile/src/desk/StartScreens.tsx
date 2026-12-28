@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Image, ScrollView, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { BackHandler, Image, Keyboard as RNKeyboard, ScrollView, TextInput, View } from 'react-native';
 import type { PhoneRights } from '@desk2/protocol';
 import logo from '../../assets/logo.png';
 import { QrScanner } from '../components/QrScanner';
@@ -14,15 +14,27 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
   onDemo?: () => void; onPolicy?: () => void; onBack?: () => void;
 }) {
   const [link, setLink] = useState<string | null>(null);
+  const pasting = link !== null;
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const toBottom = () => scroll.current?.scrollToEnd({ animated: true });
+  useEffect(() => {
+    if (!pasting) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setLink(null);
+      return true;
+    });
+    const kb = RNKeyboard.addListener('keyboardDidShow', toBottom);
+    return () => { sub.remove(); kb.remove(); };
+  }, [pasting]);
   return (
     <Page bottom>
       {onBack ? <Top title={w.changeComputer} onBack={onBack} backLabel={w.back} /> : null}
       <Keyboard>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', gap: 32, paddingHorizontal: onBack ? 18 : 24, paddingTop: onBack ? 8 : 64, paddingBottom: 24 }}>
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" onContentSizeChange={() => { if (pasting) toBottom(); }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', gap: 32, paddingHorizontal: onBack ? 18 : 24, paddingTop: onBack ? 8 : 64, paddingBottom: 24 }}>
           {onBack ? <T muted style={{ lineHeight: 22 }}>{w.helloHint}</T> : (
             <View style={{ gap: 14 }}>
               <Image source={logo} accessibilityLabel="Desk" style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 6 }} />
-              <T accessibilityRole="header" style={{ fontSize: 30, lineHeight: 36, letterSpacing: -1.05, ...STRONG }}>{w.helloTitle}</T>
+              <T accessibilityRole="header" maxFontSizeMultiplier={1.4} style={{ fontSize: 30, lineHeight: 36, letterSpacing: -1.05, ...STRONG }}>{w.helloTitle}</T>
               <T muted style={{ fontSize: 16, lineHeight: 24 }}>{w.helloText}</T>
             </View>
           )}
@@ -40,7 +52,7 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
             ) : (
               <>
                 <TextInput
-                  autoFocus autoCapitalize="none" autoCorrect={false} multiline value={link} onChangeText={setLink}
+                  autoFocus autoCapitalize="none" autoCorrect={false} multiline value={link} onChangeText={setLink} onFocus={toBottom}
                   accessibilityLabel={w.linkField} placeholder="desk://pair/" placeholderTextColor={C.subtle} style={[FIELD.one, { maxHeight: 120 }]}
                 />
                 <Button kind="main" label={w.connect} disabled={!link.trim()} onPress={() => onCode(link.trim())} />
