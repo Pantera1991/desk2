@@ -4,19 +4,13 @@
 .dv .dv-scroll{overflow:auto;min-height:0;flex:1}
 .dv .page{gap:16px;padding-bottom:36px}
 .dv h1,.dv h2,.dv h3,.dv p{margin:0}
-.dv button.btn-ghost,.dv button.btn-primary,.dv button.sbtn{padding:8px 12px;border:1px solid var(--hairline-strong);font-size:13px;font-weight:500;line-height:18px;white-space:nowrap}
-.dv button.btn-ghost:hover,.dv button.sbtn:hover,.dv button.chip:hover{background:var(--elevated-2);border-color:var(--accent-line);color:var(--fg)}
-.dv button.btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
+.dv button.btn-ghost,.dv button.btn-primary,.dv button.sbtn{padding:8px 12px;font-size:13px;line-height:18px;white-space:nowrap}
+.dv button.chip:hover{background:var(--elevated-2);border-color:var(--accent-line);color:var(--fg)}
 .dv button.btn-sm,.dv button.sbtn{font-size:12px;padding:4px 10px}
-.dv button.switch{flex:none;background:var(--hairline-strong);border:1px solid var(--hairline)}
-.dv .switch[aria-checked="true"]{background:var(--accent-soft);border-color:var(--accent-line)}
 .dv .seg{flex-wrap:wrap;gap:2px}
-.dv .seg button{padding:6px 16px;color:var(--fg-muted);font-size:12px;font-weight:500}
-.dv .seg button:hover,.dv .tabs button:hover{color:var(--fg)}
-.dv .seg button[aria-pressed="true"]{color:var(--cta-fg);background:var(--cta-bg)}
+.dv .seg button{padding:6px 16px;font-size:12px}
 .dv button:disabled{opacity:.5;cursor:default}
 .dv .field,.dv label.lbl{font-size:13px}
-.dv .kbd{font-size:11px;background:var(--hairline)}
 .dv .dv-hero{position:relative;overflow:hidden;border-radius:16px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:var(--specular)}
 .dv .dv-center{display:grid;grid-template-columns:26% minmax(0,1fr) auto;align-items:center;gap:20px;padding:16px 24px 16px 0}
 .dv .dv-orbit{min-height:205px;display:grid;place-items:center;position:relative;isolation:isolate;overflow:hidden}
@@ -31,13 +25,10 @@
 .dv .dv-mode .seg{margin-top:8px}
 .dv .dv-sensors{min-width:0;max-width:22em;align-items:flex-start;gap:8px;border-left:1px solid var(--hairline);padding-left:24px}
 .dv .dv-sensors .chip{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;gap:8px;font:inherit;align-items:center;background:var(--hairline);border-radius:8px;padding:4px 10px;color:var(--fg)}
-.dv .dv-sensors .sbtn{margin-top:4px;color:var(--accent);gap:10px}
+.dv .dv-sensors .sbtn{margin-top:4px;gap:10px}
 .dv .dv-shortcuts{padding:12px 24px;border-top:1px solid var(--hairline);gap:10px 24px;justify-content:space-between;font-size:12px}
 .dv .dv-shortcuts b{color:var(--fg);font-weight:600}
 .dv .dv-shield{padding:12px 16px;gap:12px;border-radius:12px}
-.dv .tabs{gap:16px}
-.dv .tabs button{padding:8px 4px 12px;color:var(--fg-muted);font-size:14px;font-weight:500;border-bottom:2px solid transparent}
-.dv .tabs button[aria-pressed="true"]{color:var(--fg);border-color:var(--accent)}
 .dv .dv-library{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(255px,100%),1fr));gap:12px}
 .dv .dv-gesture{padding:16px;gap:12px}
 .dv .dv-gesture[data-off="true"] h3,.dv .dv-gesture[data-off="true"] .dv-symbol{color:var(--fg-subtle)}
@@ -126,9 +117,6 @@
   .dv .dv-pipe{flex-direction:column}
   .dv .dv-stage{flex-direction:row;text-align:left;gap:12px;flex-wrap:wrap}
   .dv .dv-arrow{display:none}
-  .dv .seg{border-radius:16px}
-  .dv .tabs{gap:4px 12px}
-  .dv .tabs button{font-size:13px}
 }
 @container (max-width:560px){
   .dv .page{padding:12px}

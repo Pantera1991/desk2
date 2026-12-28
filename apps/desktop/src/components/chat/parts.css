@@ -151,7 +151,6 @@ figure.cx-card { margin:0 }
 .cx-ctx hr { width:100%; height:1px; margin:0; border:0; background:var(--hairline) }
 .cx-ctx small { font-size:12px; line-height:17px; color:var(--fg-muted) }
 .cx-ctx .sbtn { justify-content:center; height:32px }
-.cx-ctx .sbtn:disabled { opacity:.45; cursor:default }
 
 /* Smooth disclosure fold, live step entrance, single active shimmer, spinner->check, rolling digits */
 .cx-fold { display:grid; grid-template-rows:0fr; opacity:0; transition:grid-template-rows var(--m-enter, 240ms) var(--m-ease-std, cubic-bezier(0.2, 0, 0, 1)), opacity var(--m-fast, 140ms) ease }

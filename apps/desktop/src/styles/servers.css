@@ -8,28 +8,15 @@
 .dn .hero-title{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--fg);font-size:24px;line-height:30px;letter-spacing:-0.025em}
 .dn .av{background:color-mix(in oklab,var(--av-c) 16%,var(--elevated-2));box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--av-c) 45%,transparent)}
 .dn .av::after{box-shadow:none;opacity:.85}
-.dn button.btn-primary,.dn button.btn-ghost,.dn button.sbtn{padding:6px 12px;border:1px solid var(--hairline-strong);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;justify-content:center;box-shadow:none}
-.dn button.btn-primary{background:var(--cta-bg);color:var(--cta-fg);border-color:var(--cta-bg);font-weight:600}
-.dn button.btn-primary:hover:not(:disabled){opacity:.9;transform:none}
+.dn button.btn-primary,.dn button.btn-ghost,.dn button.sbtn{padding:6px 12px;font-size:13px;line-height:18px;white-space:nowrap;justify-content:center}
 .dn button.btn-sm,.dn button.sbtn{font-size:12px;padding:4px 10px}
-.dn button.btn-ghost:hover:not(:disabled),.dn button.sbtn:hover:not(:disabled),.dn button.dn-copy:hover{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
+.dn button.dn-copy:hover{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
 .dn button:disabled{opacity:.52;cursor:not-allowed}
 .dn .dn-disabled-wrap{display:inline-flex}
-.dn button.switch{flex:none;background:var(--hairline-strong);border:1px solid var(--hairline)}
-.dn .switch::after{background:var(--fg-muted);box-shadow:none}
-.dn .switch[aria-checked="true"]{background:color-mix(in oklab,var(--emerald) 18%,transparent);border-color:color-mix(in oklab,var(--emerald) 48%,transparent)}
-.dn .switch[aria-checked="true"]::after{background:var(--emerald);box-shadow:none}
 .dn .switch[data-lock="true"]{opacity:.78;cursor:default}
-.dn .seg{flex-wrap:wrap;background:var(--elevated-2);border:1px solid var(--hairline)}
-.dn .seg button{padding:4px 12px;color:var(--fg-muted);font-size:12px;display:inline-flex;align-items:center;gap:6px}
-.dn .seg button:hover{color:var(--fg)}
-.dn .seg button[aria-pressed="true"]{color:var(--cta-fg);background:var(--cta-bg)}
+.dn .seg{flex-wrap:wrap}
+.dn .seg button{padding:4px 12px;font-size:12px;display:inline-flex;align-items:center;gap:6px}
 .dn .field,.dn label.lbl{font-size:13px}
-.dn .badge{font-size:11px;box-shadow:none;background:var(--elevated-2);color:var(--fg-muted);border:1px solid var(--hairline-strong)}
-.dn .badge--emerald{color:var(--emerald);background:color-mix(in oklab,var(--emerald) 11%,transparent);border-color:color-mix(in oklab,var(--emerald) 34%,transparent)}
-.dn .badge--amber{color:var(--amber);background:color-mix(in oklab,var(--amber) 12%,transparent);border-color:color-mix(in oklab,var(--amber) 36%,transparent)}
-.dn .badge--rose{color:var(--rose);background:color-mix(in oklab,var(--rose) 11%,transparent);border-color:color-mix(in oklab,var(--rose) 34%,transparent)}
-.dn .badge--accent{color:var(--accent);background:color-mix(in oklab,var(--accent) 11%,transparent);border-color:color-mix(in oklab,var(--accent) 34%,transparent)}
 .dn .dn-tag-btn{cursor:pointer}
 .dn .dn-tag-btn[aria-pressed="false"]{background:var(--rail);color:var(--fg-subtle);border-color:var(--hairline)}
 .dn .dn-tag-btn[aria-pressed="false"]:hover{color:var(--fg-muted);border-color:var(--hairline-strong)}
@@ -131,7 +118,7 @@
 .dn .dn-link{font-weight:500;color:var(--fg);font-size:12px;text-decoration:underline;text-decoration-color:var(--hairline-strong);text-underline-offset:3px}
 .dn .dn-link:hover{text-decoration-color:var(--fg)}
 .dn .scrim{align-items:center;padding:16px}
-.dn .dialog{padding:20px;max-height:100%;gap:16px;box-shadow:0 18px 40px -20px rgba(0,0,0,.6)}
+.dn .dialog{padding:20px;max-height:100%;gap:16px}
 .dn .dn-warn{background:color-mix(in oklab,var(--amber) 9%,transparent);color:var(--amber);border:1px solid color-mix(in oklab,var(--amber) 34%,transparent);line-height:1.6}
 .dn .dn-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .dn .dn-kv{display:flex;flex-direction:column;gap:1px;min-width:0}
@@ -159,7 +146,6 @@
   .dn .page{padding:12px}
   .dn .dn-agents{grid-template-columns:minmax(0,1fr)}
   .dn .dn-maphead{padding:12px}
-  .dn .seg{border-radius:12px}
   .dn .dn-form-grid,.dn .dn-form-grid-2{grid-template-columns:minmax(0,1fr)}
   .dn .dn-init-card{padding:16px}
 }

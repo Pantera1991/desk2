@@ -81,11 +81,6 @@
 .bots-row-acts .icon-btn {
   width: 24px;
   height: 24px;
-  color: var(--fg-muted);
-}
-.bots-row-acts .icon-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
 }
 /* The question before a bot is removed: under its row, or under the header of the open bot. */
 .bots-ask {
@@ -254,14 +249,6 @@
 .bots-insp-top .icon-btn {
   width: 30px;
   height: 30px;
-  border-radius: 9999px;
-  background: var(--elevated);
-  border: 1px solid var(--hairline);
-  color: var(--fg-muted);
-}
-.bots-insp-top .icon-btn:hover {
-  color: var(--fg);
-  background: var(--elevated-2);
 }
 
 .bots-insp-hero {

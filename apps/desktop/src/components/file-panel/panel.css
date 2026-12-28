@@ -96,8 +96,7 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-session-tools{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:var(--space-0\.5) var(--space-3);border-bottom:1px solid var(--hairline);background:var(--rail);font-size:12px;flex:none}
 .session-note{flex:0 1 auto;min-width:0}
 .session-note:has(details){flex:1}
-.session-note .icon-btn,.fp-session-tools>.icon-btn{width:26px;height:26px;color:var(--fg-muted)}
-.session-note .icon-btn:hover,.fp-session-tools>.icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
+.session-note .icon-btn,.fp-session-tools>.icon-btn{width:26px;height:26px}
 .session-note details>summary{cursor:pointer;padding:var(--space-1\.5) var(--space-1);color:var(--fg-muted)}
 .session-note-body,.session-note textarea{max-height:min(28vh,240px);overflow:auto;padding:2px 6px}
 .session-note textarea{width:100%;min-height:84px;resize:vertical;background:var(--canvas);border:1px solid var(--hairline);border-radius:8px;color:var(--fg);font:12px/1.5 var(--font-mono,monospace)}

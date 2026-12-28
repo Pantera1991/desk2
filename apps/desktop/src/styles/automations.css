@@ -6,16 +6,10 @@
 .desk-auto .subheading{font-size:13px;line-height:18px}
 .desk-auto .body{font-size:12px;line-height:18px}
 .desk-auto .page-head{align-items:center}
-.desk-auto .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:6px 12px;font-size:12px;border-radius:8px}
-.desk-auto .btn-ghost{padding:4px 10px;font-size:12px;border-radius:8px;border:1px solid var(--hairline-strong);color:var(--fg)}
-.desk-auto .btn-sm{font-size:11px;padding:4px 8px;border-radius:8px}
-.desk-auto .btn-ghost[aria-expanded="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
+.desk-auto .btn-sm{padding:4px 8px}
 .desk-auto .btn-ghost[aria-expanded="true"] .arrow{transform:rotate(180deg)}
-.desk-auto .switch{flex:none;border:1px solid var(--hairline-strong)}
-.desk-auto .switch[aria-checked="false"]{background:var(--hairline)}
 .desk-auto .tabs{align-items:center;gap:4px}
-.desk-auto .tabs button{padding:6px 10px 8px;gap:6px;font-size:12px}
-.desk-auto .tabs button[aria-pressed="true"] .badge{color:var(--accent)}
+.desk-auto .tabs button{gap:6px;font-size:12px}
 .desk-auto .tabs .caption{margin-left:auto}
 .desk-auto .overline{font-size:11px;color:var(--fg-muted)}
 .desk-auto .card{border-radius:12px}
@@ -69,7 +63,7 @@
 .desk-auto .feed-row:last-child{padding-bottom:2px}
 .desk-auto .scrim{align-items:center;padding:12px 0}
 .desk-auto .dialog{width:540px;max-height:100%;padding:16px;gap:12px}
-.desk-auto .dialog .field{font-size:12px;color:var(--fg);padding:6px 8px}
+.desk-auto .dialog .field{font-size:12px;padding:6px 8px}
 .desk-auto .dialog .field.mono{font:12px/18px var(--font-mono)}
 .desk-auto .dialog .seg button{padding:4px 12px;font-size:12px}
 .desk-auto .dialog .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -305,7 +299,7 @@
   flex: none;
 }
 .desk-auto .nb-create-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 8px; }
-.desk-auto .nb-create-btn .kbd { background: color-mix(in oklab, var(--cta-fg) 14%, transparent); color: var(--cta-fg); border-color: transparent; font-size: 11px; }
+.desk-auto .nb-create-btn .kbd { font-size: 11px; }
 @media (max-width: 720px) {
   .desk-auto .auto-studio-body { grid-template-columns: 1fr; overflow-y: auto; }
   .desk-auto .auto-studio-right { border-left: 0; border-top: 1px solid var(--hairline); }

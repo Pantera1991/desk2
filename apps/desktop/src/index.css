@@ -10,6 +10,7 @@
 /* Mockup stylesheet (tokens, 12 window themes, components): the source of truth. */
 @import "./styles/desk-proto.css";
 @import "./styles/motion.css";
+@import "./styles/kit-coss.css";
 @import "./styles/shell.css";
 @import "./styles/start.css";
 @import "./styles/options.css";
