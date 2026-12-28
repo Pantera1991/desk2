@@ -329,7 +329,7 @@ mod desk {
             let front = apps::front().filter(|front| apps::is_browser(&front.id))?;
             let application = Node::application(front.pid)?.answer_within(0.2);
             let window = application.node("AXFocusedWindow")?;
-            let document = window.answer_within(0.2).get("AXDocument")?;
+            let document = window.clone().answer_within(0.2).get("AXDocument")?;
             let actual = apps::web_url(&string(&document)?)?;
             let same = apps::front().is_some_and(|now| now.pid == front.pid)
                 && application.node("AXFocusedWindow").is_some_and(|now| now.key() == window.key());

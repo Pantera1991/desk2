@@ -1378,6 +1378,8 @@ export class LiveSession {
       else notes.push(`podpis pominięty (rysowanie wyłączone): „${action.text}”`);
     } else {
       this.ownHand = true;
+      // A look taken before this step shows the window as it was: the next step must not take it for the present one.
+      this.ahead = null;
       try {
         const name = await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
         if (action.type === "open") view.opened = name ? [action.app, name] : [action.app];

@@ -1754,8 +1754,9 @@ export const api = {
   screenQuickPlan: async (intent: QuickIntent): Promise<QuickPlan | { refused: string } | null> =>
     isTauriRuntime() ? invoke("screen_quick_plan", { intent }) : null,
   screenQuickRun: async (id: number): Promise<QuickReport> => invoke("screen_quick_run", { id }),
-  /** The front window as a list of its controls and texts; null when there is none to read. */
+  /** Whether the browser in front shows this https address now; reads no history and no page text. */
   screenQuickPageMatches: async (expectedUrl: string): Promise<boolean> => invoke("screen_quick_look", { expectedUrl }),
+  /** The front window as a list of its controls and texts; null when there is none to read. */
   screenQuickLook: async (): Promise<ScreenLook | null> => (isTauriRuntime() ? invoke("screen_quick_look") : null),
   /** Numbers on the front window; with `id` and `part`, those of one of its six parts. */
   screenQuickNumbers: async (id?: number, part?: number): Promise<QuickNumbers | { none: true; app: string } | null> =>

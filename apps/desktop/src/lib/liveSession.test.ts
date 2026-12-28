@@ -914,7 +914,7 @@ describe("LiveSession", () => {
     t.session.allow();
     await until(() => t.prompts.length === 2);
     expect(t.executed).toHaveLength(0);
-    expect(t.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 
@@ -1036,7 +1036,7 @@ describe("LiveSession", () => {
     t.session.allow();
     await until(() => t.prompts.length === 2);
     expect(t.executed).toHaveLength(0);
-    expect(t.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 
@@ -1648,7 +1648,7 @@ describe("a plan carried out by Desk", () => {
     t.screen.finish(plan([action]));
     await until(() => t.screen.prompts.length === 2);
     expect(t.executed).toEqual([]);
-    expect(t.screen.prompts[1]).toContain("Okno docelowe zmieniło się");
+    expect(t.screen.prompts[1]).toContain("zmieniło się okno docelowe");
     t.session.stop();
   });
 
