@@ -908,7 +908,8 @@ mod tests {
         use crate::orchestrator::git;
         let desk = Desk::new();
         let account = desk.account("claude", "claude-default");
-        let (state, app) = (desk.folder("state"), desk.folder("app"));
+        // Git for Windows makes no worktree at a path that begins with `\\?\`.
+        let (state, app) = (desk.folder("state"), crate::discovery::strip_verbatim_on_windows(desk.folder("app")));
         let tree = app.with_file_name("app-worktrees").join("mcp/task");
         git(&app, &["init", "-q", "-b", "main"]).unwrap();
         git(&app, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "x"]).unwrap();

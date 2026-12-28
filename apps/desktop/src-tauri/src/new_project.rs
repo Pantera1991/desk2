@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn a_folder_that_is_already_there_is_found_by_its_name() {
         let home = tempfile::tempdir().unwrap();
-        let dir = home.path().canonicalize().unwrap();
+        let dir = crate::discovery::strip_verbatim_on_windows(home.path().canonicalize().unwrap());
         std::fs::create_dir(dir.join("shop")).unwrap();
         std::fs::write(dir.join("file"), "").unwrap();
         assert_eq!(existing(&dir, " shop "), Some(dir.join("shop")));

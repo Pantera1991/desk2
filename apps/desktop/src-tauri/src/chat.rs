@@ -4142,6 +4142,7 @@ mod tests {
         let script = format!(
             "#!/bin/sh\n\
              if [ \"$1\" = \"app-server\" ]; then\n\
+               read -r _\n\
                echo \"error: unknown subcommand 'app-server'\" >&2\n\
                exit 1\n\
              fi\n\
