@@ -312,7 +312,7 @@ impl Host for DeskHost {
             }
             !paused
         };
-        slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, tmux, s, now))).collect()
+        slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, &tmux, s, now))).collect()
     }
 
     fn spent(&self, slug: &str) -> Option<u64> {

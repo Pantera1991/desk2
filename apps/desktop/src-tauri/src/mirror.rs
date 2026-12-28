@@ -1205,7 +1205,7 @@ fn choose(state: &crate::App, pane: &ChatPane, slug: &str, message: &str, open: 
         Ok(())
     })?;
     if message.starts_with("/model") {
-        confirm_model(tmux, pane);
+        confirm_model(&tmux, pane);
     }
     Ok(())
 }

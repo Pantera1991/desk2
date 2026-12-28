@@ -4204,7 +4204,7 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
 
         let app_state = crate::App {
-            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            sessions: crate::backend::Backend::native_for_test(crate::native::Native::new(Arc::new(|_, _| {}))),
             hooks: crate::hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir: dir.path().join("state"),
@@ -4448,7 +4448,7 @@ mod tests {
         front_engine.allow(&project, None, false).unwrap();
 
         let app_state = crate::App {
-            sessions: crate::backend::Backend::Native(crate::native::Native::new(Arc::new(|_, _| {}))),
+            sessions: crate::backend::Backend::native_for_test(crate::native::Native::new(Arc::new(|_, _| {}))),
             hooks: crate::hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir: dir.path().join("state"),

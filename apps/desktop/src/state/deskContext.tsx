@@ -216,6 +216,31 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     staleTime: Infinity,
   });
 
+  // Detect tmux installed while Desk is running so the user does not have to restart.
+  useEffect(() => {
+    if (!bootstrap?.tmuxMissing || !isTauriRuntime()) return;
+    let stopped = false;
+    const probe = async () => {
+      try {
+        if (!(await api.tmuxAvailable()) || stopped) return;
+        qc.setQueryData<Bootstrap>(["bootstrap"], (prev) =>
+          prev ? { ...prev, tmuxMissing: false, persistent: true } : prev,
+        );
+        void qc.invalidateQueries({ queryKey: ["flows"] });
+      } catch {
+        // Ignore transient IPC errors; the next focus or interval retries.
+      }
+    };
+    const onFocus = () => void probe();
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => void probe(), 3_000);
+    return () => {
+      stopped = true;
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
+  }, [bootstrap?.tmuxMissing, qc]);
+
   const extraFolders = bootstrap?.layout.extraFolders ?? [];
 
   const { data: discoveredProjects = [] } = useQuery({

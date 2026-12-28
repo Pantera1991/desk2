@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Eye, GitMerge, Minus, Play, Plus } from "lucide-react";
 import { Fragment, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
+import { TmuxNeeded } from "@/components/TmuxNeeded";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -64,6 +65,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
   const tr = useTr();
   const words = useSwarmWords();
   const navigate = useNavigate();
+  const { tmuxMissing = false } = useDesk();
   const [refused, setRefused] = useState("");
   const { busy, run: perform } = useCommand(setRefused);
   const [now] = useState(() => Date.now());
@@ -204,13 +206,14 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
         </dl>
         <FlowTasks def={def} />
         <FlowWarnings list={view.warnings} />
+      </div>
+      <div className="row wrap rj-start">
+        {tmuxMissing && !active && <TmuxNeeded />}
         {refused && (
           <p className="fl-error" role="alert">
             {refused}
           </p>
         )}
-      </div>
-      <div className="row wrap rj-start">
         {active ? (
           <>
             {!own && (
@@ -225,7 +228,7 @@ export function SwarmPlan({ view, def, run }: { view: FlowView; def: FlowDef; ru
           </>
         ) : (
           <>
-            <button type="button" className="btn-primary" disabled={busy} onClick={start}>
+            <button type="button" className="btn-primary" disabled={busy || tmuxMissing} onClick={start}>
               <Play size={14} aria-hidden="true" />
               {run ? tr("Uruchom jeszcze raz") : tr("Uruchom")}
             </button>

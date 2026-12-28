@@ -217,6 +217,11 @@ fn changelog_text() -> &'static str {
 }
 
 #[tauri::command]
+fn tmux_available(app: State<App>) -> bool {
+    !app.sessions.tmux_missing()
+}
+
+#[tauri::command]
 fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
     let layout = layout::load(&app.layout_path);
     i18n::set(&layout.language);
@@ -2214,17 +2219,35 @@ fn save_restore_snapshots_for(app: &App, saver: &restore::Saver, prune: bool) {
                 selection,
             );
         }
-        backend::Backend::Native(native) => {
+        backend::Backend::Native { native, .. } => {
+            let upgraded = app.sessions.active_tmux();
+            let activities: std::collections::HashMap<String, i64> = upgraded
+                .as_ref()
+                .map(|t| t.shown().into_iter().map(|p| (p.slug, p.active)).collect())
+                .unwrap_or_default();
             let pids: std::collections::HashMap<String, u32> = native.pids().into_iter().collect();
             saver.tick_with_metadata(
                 &live,
                 restore::now(),
                 prune,
-                |_| None,
-                |s| native.capture_restore(&s.slug).ok().map(|r| r.ansi),
+                |s| (!native.has(&s.slug)).then(|| activities.get(&s.slug).copied()).flatten(),
+                |s| {
+                    if native.has(&s.slug) {
+                        native.capture_restore(&s.slug).ok().map(|r| r.ansi)
+                    } else {
+                        upgraded.as_ref().and_then(|t| t.capture(&s.slug, restore::SCREEN_LINES).ok())
+                    }
+                },
                 |s| match s.agent.as_str() {
                     "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
-                    "codex" => restore::codex_thread(&restore::open_files(*pids.get(&s.slug)?)),
+                    "codex" => {
+                        let pid = if native.has(&s.slug) {
+                            pids.get(&s.slug).copied()
+                        } else {
+                            upgraded.as_ref().and_then(|t| t.pane_pid(&s.slug))
+                        };
+                        restore::codex_thread(&restore::open_files(pid?))
+                    }
                     _ => None,
                 },
                 selection,
@@ -5277,6 +5300,7 @@ pub fn run() {
             api_bots::api_bots_fallback,
 
             bootstrap,
+            tmux_available,
             changelog_text,
             onboarding_status,
             onboarding_mark_shown,
@@ -6781,7 +6805,7 @@ mod session_lock_tests {
         let project = dir.path().join("proj");
         std::fs::create_dir_all(&project).unwrap();
         let app_state = App {
-            sessions: backend::Backend::Native(native::Native::new(Arc::new(|_, _| {}))),
+            sessions: backend::Backend::native_for_test(native::Native::new(Arc::new(|_, _| {}))),
             hooks: hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir: dir.path().join("state"),
@@ -6849,7 +6873,7 @@ mod session_lock_tests {
         hooks::record(&state_dir, slug, "Stop", &payload, 1).unwrap();
 
         let app_state = App {
-            sessions: backend::Backend::Native(native),
+            sessions: backend::Backend::native_for_test(native),
             hooks: hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir,
@@ -6909,7 +6933,7 @@ mod session_lock_tests {
         hooks::record(&state_dir, slug, "Stop", &payload, 1).unwrap();
 
         let app_state = App {
-            sessions: backend::Backend::Native(native),
+            sessions: backend::Backend::native_for_test(native),
             hooks: hooks::HookFiles {
                 settings: dir.path().join("hooks.json"),
                 state_dir,

@@ -1219,6 +1219,8 @@ export const api = {
     setFreeAgents(boot.layout.freeAgents);
     return boot;
   },
+  tmuxAvailable: async (): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("tmux_available") : true,
   claudeDiscoverAll: async (extraProjects: string[] = []): Promise<ClaudeImportSummary> => {
     if (!isTauriRuntime()) return FALLBACK_IMPORT;
     return invoke<ClaudeImportSummary>("claude_discover_all", { extraProjects });

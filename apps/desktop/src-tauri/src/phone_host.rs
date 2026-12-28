@@ -68,7 +68,7 @@ pub(crate) fn run(app: &AppHandle, node: &str, action: Action) -> Result<Value, 
                 return Ok(found);
             }
             let state = app.state::<App>();
-            let talk = mirror::conversation(state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, None, CHAT_BYTES)?;
+            let talk = mirror::conversation(&state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, None, CHAT_BYTES)?;
             Ok(phone::output(&talk.past.unwrap_or_default(), turn, id))
         }
         Action::Picture { ref path, width, offset, .. } if path.starts_with("artifact:") => {
@@ -406,7 +406,7 @@ fn overview(app: &AppHandle) -> Value {
                 .sessions
                 .chat_tmux()
                 .ok()
-                .and_then(|tmux| mirror::conversation(tmux, &state.hooks.state_dir, &s.slug, before.map(|l| l.rev.as_str()), LINE_BYTES).ok())
+                .and_then(|tmux| mirror::conversation(&tmux, &state.hooks.state_dir, &s.slug, before.map(|l| l.rev.as_str()), LINE_BYTES).ok())
                 .map(|talk| match (talk.past, before) {
                     (None, Some(line)) => line.clone(),
                     (past, _) => {
@@ -617,7 +617,7 @@ fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<
         return Ok(chat);
     }
     let state = app.state::<App>();
-    let talk = mirror::conversation(state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, after, CHAT_BYTES)?;
+    let talk = mirror::conversation(&state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, after, CHAT_BYTES)?;
     let session = crate::build_remote_sessions(app).into_iter().find(|s| s.slug == slug);
     let status = session.and_then(|s| s.state);
     let Some(past) = talk.past else {

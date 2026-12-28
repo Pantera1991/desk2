@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], usage: [] as unknown[] }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), toast: vi.fn(), setActiveSlug: vi.fn(), sessions: [] as { slug: string }[], accounts: [] as unknown[], usage: [] as unknown[], tmuxMissing: false }));
 
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => false,
@@ -32,7 +32,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/state/deskContext", () => ({
-  useDesk: () => ({ accounts: mocks.accounts, sessions: mocks.sessions, hiddenSessions: [], setActiveSlug: mocks.setActiveSlug, restoreSessionTiles: vi.fn(async () => {}) }),
+  useDesk: () => ({ accounts: mocks.accounts, sessions: mocks.sessions, hiddenSessions: [], tmuxMissing: mocks.tmuxMissing, setActiveSlug: mocks.setActiveSlug, restoreSessionTiles: vi.fn(async () => {}) }),
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
@@ -63,6 +63,7 @@ describe("the screen of a swarm", () => {
     mocks.sessions = [{ slug: "kino-autor" }];
     mocks.accounts = [];
     mocks.usage = [];
+    mocks.tmuxMissing = false;
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -467,6 +468,14 @@ describe("the screen of a swarm", () => {
       await click("Uruchom");
       expect(host.querySelector('[role="alert"]')!.textContent).toBe("Plik zmienił się po sprawdzeniu.");
       expect(mocks.navigate).not.toHaveBeenCalled();
+    });
+
+    it("shows missing tmux right beside Start and disables Start before clicking", async () => {
+      mocks.tmuxMissing = true;
+      await plan("small");
+      const footer = host.querySelector(".rj-start")!;
+      expect(footer.querySelector('[role="note"]')!.textContent).toContain("tmux");
+      expect(button("Uruchom").disabled).toBe(true);
     });
   });
 });

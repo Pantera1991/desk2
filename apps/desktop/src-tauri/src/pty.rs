@@ -51,6 +51,10 @@ fn size(cols: u16, rows: u16) -> PtySize {
 }
 
 impl PtyManager {
+    pub(crate) fn with_start_id(start: u32) -> Self {
+        Self { next: AtomicU32::new(start), ptys: Arc::default() }
+    }
+
     pub fn attach(
         &self,
         app: AppHandle,

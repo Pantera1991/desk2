@@ -191,6 +191,11 @@ pub fn find(support_dir: &Path) -> Option<PathBuf> {
             .output()
             .is_ok_and(|o| o.status.success())
     };
+    if let Some(found) = crate::agents::which("tmux")
+        && works(&found)
+    {
+        return Some(found);
+    }
     if works(Path::new("tmux")) {
         return Some("tmux".into());
     }

@@ -271,7 +271,7 @@ pub(crate) fn watch(app: AppHandle) {
             let tmux = state.sessions.chat_tmux().ok();
             let has_tmux = tmux.is_some();
             if let Some(tmux) = tmux {
-                changed.extend(state.said.look(tmux, &mut watches, &home, &state.hooks.state_dir, now));
+                changed.extend(state.said.look(&tmux, &mut watches, &home, &state.hooks.state_dir, now));
             }
             let sessions = state.sessions.list();
             let has_proc_targets = sessions.iter().any(|s| monitored_by_process(&s.agent, has_tmux));
