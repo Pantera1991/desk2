@@ -18,6 +18,15 @@ pub fn command(text: &str) -> Option<Kind> {
     in_shell(text, 0)
 }
 
+/// The heavy work an exact `argv` slice starts, if any (used by PATH shims so spaces/quotes need no shell re-parsing).
+pub fn words(args: &[String]) -> Option<Kind> {
+    match words_verdict(args, 0)? {
+        Verdict::Heavy(kind) => Some(kind),
+        Verdict::WhileCompiling => Some(Kind::Build),
+        Verdict::Light => None,
+    }
+}
+
 fn in_shell(text: &str, depth: u8) -> Option<Kind> {
     split(text).iter().find_map(|words| match words_verdict(words, depth)? {
         Verdict::Heavy(kind) => Some(kind),
@@ -446,6 +455,14 @@ mod tests {
         // After a here-document the line goes on.
         assert_eq!(command("cat <<EOF > a\nx\nEOF\ncargo build"), build);
         assert_eq!(command(&"sh -c ".repeat(50)), None);
+        // Direct argv classification (used by PATH shims).
+        let w = |xs: &[&str]| words(&xs.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(w(&["pnpm", "test"]), test);
+        assert_eq!(w(&["npx", "vitest", "run"]), test);
+        assert_eq!(w(&["npx", "vitest", "run", "src/my file.test.ts"]), None);
+        assert_eq!(w(&["cargo", "test", "--lib"]), test);
+        assert_eq!(w(&["cargo", "test", "heavy::"]), None);
+        assert_eq!(w(&["cargo", "run"]), build);
     }
 
     #[test]
