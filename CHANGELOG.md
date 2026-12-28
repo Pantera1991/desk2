@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Smooth work now caps Rust compilers at roughly 1/4 of CPU cores by default (e.g. 4 instead of 8 on 18 cores) while keeping custom Options limits and Full power mode in charge, runs agent compilations and tests at lower priority (`nice`), lets release builds bypass the compiler queue and bounds per-compiler wait time so queued compilers cannot block a release indefinitely, serializes full test suites (`vitest`, `jest`, `cargo test`, `pnpm test`) to at most one per project across worktrees while single-file and `vitest related` / `jest --findRelatedTests` runs never wait, and seeds APFS CoW `target/` folders for queued and monorepo Cargo commands as well.
 
 ### Fixed
+- In chat, the "Working" row shows its whole icon and the seconds stand in one line with their unit.
 - Empty projects in the Sessions sidebar skip the empty main branch row and can be removed from the list with Undo.
 - Closing, sleeping, hiding or removing a session or a project no longer scrolls the Sessions sidebar to the top, also after Undo. Desk now moves to the neighbouring session; a jump you make yourself still scrolls to it.
 - In chat, /mcp opens Desk’s server panel even while Claude is working. It shows live Claude connection status and lets you reconnect, sign in, or toggle a server. Other agents show the configuration Desk can read.

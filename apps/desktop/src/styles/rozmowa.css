@@ -77,8 +77,9 @@
 .dc-talk .turn-foot { min-height:22px; display:flex; flex-direction:column; justify-content:center }
 .dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:var(--text-body); line-height:1.56; color:var(--fg) }
 .dc-talk .bubble.say { font-size:var(--text-body); line-height:1.48; max-width:34rem; padding:var(--space-1\.5) var(--space-3); border-radius:13px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
-.dc-talk .work-line { min-height:22px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
-.dc-talk .work-elapsed { display:inline-flex; align-items:baseline; font-variant-numeric:tabular-nums }
+/* The answer clips what sticks out of it (content-visibility), so the ring around the avatar needs room here. */
+.dc-talk .work-line { min-height:22px; padding-block:4px; font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
+.dc-talk .work-elapsed { display:inline-flex; align-items:center; gap:6px; font-variant-numeric:tabular-nums }
 .dc-talk .msg-actions { display:flex; align-items:center; gap:2px; min-height:22px; color:var(--fg-subtle); opacity:.76; transition:opacity var(--m-fast, 140ms) ease }
 .dc-talk .msg-actions.is-agent.is-enter { animation:dcEndIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) 60ms both }
 @keyframes dcEndIn { from { opacity:0; transform:translateY(3px) } to { opacity:1; transform:none } }
