@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-autocorrect",
+    "allow-stall-note",
     "core:window:allow-start-dragging",
     "notification:default",
     "dialog:allow-open",

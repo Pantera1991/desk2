@@ -82,6 +82,7 @@ pub mod browser_extensions;
 pub mod browser_tool;
 pub mod native_browser;
 pub mod stage;
+mod stall;
 pub mod new_project;
 pub mod onboarding;
 mod one_copy;
@@ -5098,6 +5099,7 @@ pub fn run() {
         .setup(|app| {
             gesture_environment::install(app.handle());
             let support = env::support_dir();
+            stall::watch(app.handle());
             // Before anything can make a worktree or look at a session on that disk.
             worktree_disk::init(&support);
             let sessions = backend::Backend::new(app.handle(), &support)?;
@@ -5387,7 +5389,8 @@ pub fn run() {
             one_copy::listen(app.handle(), &support);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(stall::timed(tauri::generate_handler![
+            stall::stall_note,
             api_bots::api_bots_snapshot,
             api_bots::api_bots_save,
             api_bots::api_bots_add_key,
@@ -5942,7 +5945,7 @@ pub fn run() {
             chat_mcp::temp_chat_close,
             chat_mcp::temp_chat_list,
             chat_mcp::handoff_for_session_cmd,
-        ])
+        ]))
         .on_webview_event(|page, event| {
             if let ("main", tauri::WebviewEvent::DragDrop(event)) = (page.label(), event) {
                 drag::note(&env::support_dir(), event);
