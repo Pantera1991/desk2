@@ -233,6 +233,8 @@
     "allow-chat-commands",
     "allow-chat-context",
     "allow-chat-mcp-live",
+    "allow-chat-shell-run",
+    "allow-chat-shell-stop",
     "allow-chat-shared-mcp",
     "allow-routing-resolve",
     "allow-routing-limited",

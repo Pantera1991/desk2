@@ -5522,6 +5522,8 @@ pub fn run() {
             chat::control::chat_commands,
             chat::control::chat_context,
             chat::mcp_control::chat_mcp_live,
+            chat::owner_shell::chat_shell_run,
+            chat::owner_shell::chat_shell_stop,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
@@ -6213,6 +6215,8 @@ mod acl_tests {
             "chat_send",
             "chat_start",
             "chat_warm",
+            "chat_shell_run",
+            "chat_shell_stop",
             "screen_capture",
             "screen_click",
             "screen_open_app",
@@ -6405,6 +6409,8 @@ mod acl_tests {
             "chat_commands",
             "chat_context",
             "chat_mcp_live",
+            "chat_shell_run",
+            "chat_shell_stop",
             "chat_shared_mcp",
             "routing_resolve",
             "routing_limited",
@@ -6448,6 +6454,48 @@ mod acl_tests {
                 assert!(denied(call("preview", url, cmd)), "{cmd} {url}");
                 assert!(denied(call_panel(url, cmd)), "{cmd} panel {url}");
             }
+        }
+    }
+
+    #[test]
+    fn owner_shell_commands_are_not_reachable_from_mcp_or_phone() {
+        let forbidden = ["chat_shell_run", "chat_shell_stop"];
+        let defs = mcp::tool_definitions(true);
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        for cmd in forbidden {
+            assert!(!names.contains(&cmd), "MCP tool_definitions must not expose {cmd}");
+            assert!(!mcp::READ_TOOLS.contains(&cmd), "READ_TOOLS must not expose {cmd}");
+            assert!(!mcp::WRITE_TOOLS.contains(&cmd), "WRITE_TOOLS must not expose {cmd}");
+            assert!(!mcp::CHAT_TOOLS.contains(&cmd), "CHAT_TOOLS must not expose {cmd}");
+            assert!(!mcp::FLOW_TOOLS.contains(&cmd), "FLOW_TOOLS must not expose {cmd}");
+            assert!(!artifacts::tools::ALL.contains(&cmd), "artifacts tools must not expose {cmd}");
+        }
+        for payload in [
+            r#"{"type":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"type":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"type":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<remote::Request>(payload).is_err(),
+                "phone server Request must reject {payload}"
+            );
+        }
+        for payload in [
+            r#"{"kind":"chat_shell_run","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chatShellRun","chatId":"c1","cwd":"/tmp","command":"id"}"#,
+            r#"{"kind":"chat_shell_stop","runId":"sh-1"}"#,
+            r#"{"kind":"chatShellStop","runId":"sh-1"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<phone::Action>(payload).is_err(),
+                "phone Action must reject {payload}"
+            );
         }
     }
 }
