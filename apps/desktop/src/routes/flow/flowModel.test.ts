@@ -1,10 +1,6 @@
-<<<<<<< HEAD
-import type { FlowDef, FlowLink, FlowRun } from "@desk2/protocol";
+import { swarmEn, type FlowDef, type FlowLink, type FlowRun } from "@desk2/protocol";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-=======
-import { swarmEn, type FlowDef, type FlowLink, type FlowRun } from "@desk2/protocol";
->>>>>>> merge/desk2-2.0.19
 import { describe, expect, it } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
