@@ -901,17 +901,3 @@
   .model-browser-grid { grid-template-columns: 48px minmax(0, 1fr); }
   .launcher-controls { flex-direction: column; align-items: stretch; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .effort-track[data-tier="max"],
-  .effort-track[data-tier="max"] .effort-fill,
-  .effort-track[data-tier="max"] .effort-fill::after,
-  .effort-track[data-tier="max"] .effort-thumb,
-  .effort-readout[data-tier="max"],
-  .effort-readout[data-tier="max"] .effort-name,
-  .effort-flame,
-  .effort-spark,
-  .dc-talk .model-pick .eff[data-tier="max"] {
-    animation: none !important;
-  }
-}

@@ -1,21 +1,7 @@
 /*
- * Desk animated agent and bot avatars.
- * Uses GPU-friendly transform/opacity animations, respects prefers-reduced-motion,
- * pauses when the window is hidden ([data-paused="true"]), and harmonises with
- * all 12 window themes via Desk's existing tokens.
+ * Agent and bot avatars. They stand still: the eyes follow the pointer and the mouth follows a voice,
+ * nothing else moves (docs/UI.md). The colours come from the tokens of the window themes.
  */
-
-@property --desk-av-ix {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
-
-@property --desk-av-iy {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
-}
 
 .desk-av {
   --av: 32px;
@@ -23,15 +9,9 @@
   --av-hi: #C2B7D6;
   --av-lo: #564772;
   --av-eye: #1E1B18;
-  --av-blink-delay: 0.9s;
-  --av-wander-delay: 1.2s;
-  --av-shimmer-dur: 7.6s;
-  --av-breathe-dur: 5.2s;
   --av-level: 0;
   --lx: 0;
   --ly: 0;
-  --desk-av-ix: 0;
-  --desk-av-iy: 0;
 
   position: relative;
   display: inline-grid;
@@ -152,7 +132,7 @@
   height: 100%;
 }
 
-/* Shimmering surface flow masked to the character silhouette */
+/* A light on the surface, masked to the character silhouette */
 .desk-av__sheen {
   transform-box: fill-box;
   transform-origin: 50% 50%;
@@ -165,14 +145,14 @@
   
 }
 
-/* Simple matte eyes driven by pointer tracking (--lx/--ly) and idle wander */
+/* Simple matte eyes driven by pointer tracking (--lx/--ly) */
 .desk-av__eyes {
   position: absolute;
   inset: 0;
   pointer-events: none;
   transform: translate(
-    calc((var(--lx, 0) + var(--desk-av-ix, 0)) * 5.2%),
-    calc((var(--ly, 0) + var(--desk-av-iy, 0)) * 4.4%)
+    calc(var(--lx, 0) * 5.2%),
+    calc(var(--ly, 0) * 4.4%)
   );
   
   transition: transform 0.14s ease-out;
@@ -303,21 +283,12 @@
   }
 }
 
-/* Idle small/medium avatars skip continuous clipped-SVG shimmer & breathing to keep WebKit.GPU quiet. */
-.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__body,
-.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__sheen,
-.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__sheen--alt,
-.desk-av[data-state="idle"]:not(.desk-av--lg):not(.desk-av--xl) .desk-av__eyes {
-  animation: none;
-}
-
-/* Live audio and SVG animations must not keep transforming a hidden document. */
+/* Live audio must not keep transforming a hidden document. */
 .desk-av[data-paused="true"] .desk-av__body,
 .desk-av[data-paused="true"] .desk-av__ring,
 .desk-av[data-paused="true"] .desk-av__sheen,
 .desk-av[data-paused="true"] .desk-av__sheen--alt,
 .desk-av[data-paused="true"] .desk-av__eyes,
 .desk-av[data-paused="true"] .desk-av__eye {
-  animation-play-state: paused !important;
   transform: none;
 }

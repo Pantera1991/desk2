@@ -72,7 +72,6 @@
 @container options (max-width: 1110px) { .opt-terms { grid-template-columns: repeat(6,minmax(0,1fr)) } }
 @container options (max-width: 930px) { .opt-terms { grid-template-columns: repeat(4,minmax(0,1fr)) } .desk-options .opt-wide { grid-template-columns: 1fr } .opt-themes .opt-scene { padding-inline: 4% } }
 @container options (max-width: 720px) { .desk-options .opt-rail { flex-basis: 172px; padding-inline: var(--space-2) } .opt-panel .page { padding-inline: var(--space-4) } .opt-panel .between { flex-wrap: wrap } .opt-terms { grid-template-columns: repeat(3,minmax(0,1fr)) } .opt-fields,.opt-themes,.opt-view-cards { grid-template-columns: 1fr } .opt-themes .opt-scene { display: none } .opt-panel .card { padding: var(--space-3) } }
-@media (prefers-reduced-motion: reduce) { .desk-options .lift:hover { transform: none } }
 
 /* Orca-inspired Settings search & Agents view mode / defaults */
 .desk-options .opt-search-wrap { position: relative; margin: var(--space-3) 0 0; display: flex; align-items: center }
