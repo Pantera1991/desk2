@@ -2035,7 +2035,7 @@ export class ChatStore {
         ].join("\n"),
       );
       if (meta.perm === "read" && !meta.mirror) {
-        notes.push("[Ta rozmowa ma uprawnienia „Tylko odczyt”. W tym trybie Desk nie daje Ci swoich narzędzi, więc nie zlecisz pracy podsesjom. To nie jest awaria serwera MCP, więc nie każ go sprawdzać. Powiedz właścicielowi wprost, że powodem jest tryb „Tylko odczyt”, i że wystarczy zmienić uprawnienia pod polem pisania. Nie rób pracy podsesji sam.]");
+        notes.push("[Ta rozmowa ma uprawnienia „Tylko odczyt”. W tym trybie Desk nie daje Ci swoich narzędzi, więc nie zlecisz pracy podsesjom. Program agenta może przy tym zgłosić, że serwer „desk” został rozłączony albo że go nie ma: to tylko skutek tego trybu, a nie awaria, więc nie wspominaj właścicielowi o serwerze i nie każ go sprawdzać. Powiedz właścicielowi wprost, że powodem jest tryb „Tylko odczyt”, i że wystarczy zmienić uprawnienia pod polem pisania. Nie rób pracy podsesji sam.]");
       } else if (!this.deskTools) {
         notes.push("[Serwer MCP „desk” jest teraz wyłączony przełącznikiem w Opcje → Orkiestracja, więc nie masz narzędzi do podsesji. Powiedz to właścicielowi wprost, wskaż ten przełącznik i nie rób pracy podsesji sam. Po włączeniu narzędzia wrócą w tej rozmowie z następną wiadomością.]");
       }

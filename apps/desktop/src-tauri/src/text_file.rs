@@ -61,6 +61,11 @@ fn lines(text: &str) -> Vec<(&str, &str)> {
     found
 }
 
+/// Whether two texts differ at most in the ends of their lines, which an editor does not keep.
+pub fn same(a: &str, b: &str) -> bool {
+    a == b || lines(a).iter().map(|line| line.0).eq(lines(b).iter().map(|line| line.0))
+}
+
 /// The most work spent on finding which lines of a file with mixed ends are the same.
 const MOST_PAIRS: usize = 4_000_000;
 

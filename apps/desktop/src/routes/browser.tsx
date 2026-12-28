@@ -154,7 +154,6 @@ export function BrowserView() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const urlFocusedRef = useRef(false);
-  const addressSelect = useAddressSelect();
 
   const initialHash = useMemo(
     () => parseBrowserHashParams(typeof window !== "undefined" ? window.location.hash : ""),
@@ -215,6 +214,17 @@ export function BrowserView() {
   useEffect(() => {
     if (!urlFocusedRef.current) setUrlInput(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
+  const addressSelect = useAddressSelect({
+    enter: () => { urlFocusedRef.current = true; },
+    leave: () => {
+      urlFocusedRef.current = false;
+      if (activeTab) setUrlInput(activeTab.url);
+    },
+  });
+  const urlFieldRef = useCallback((el: HTMLInputElement | null) => {
+    urlInputRef.current = el;
+    addressSelect(el);
+  }, [addressSelect]);
 
   // Load the browser import status for session pills.
   const refreshMetadata = useCallback(async (forceSources = false) => {
@@ -833,7 +843,7 @@ export function BrowserView() {
             {isSecure ? <Lock size={12} /> : <Search size={12} />}
           </span>
           <input
-            ref={urlInputRef}
+            ref={urlFieldRef}
             type="text"
             className="br-omni-input"
             value={urlInput}
@@ -841,16 +851,6 @@ export function BrowserView() {
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
-            onFocus={(e) => {
-              urlFocusedRef.current = true;
-              addressSelect.onFocus(e);
-            }}
-            onMouseDown={addressSelect.onMouseDown}
-            onBlur={() => {
-              urlFocusedRef.current = false;
-              addressSelect.onBlur();
-              if (activeTab) setUrlInput(activeTab.url);
-            }}
             onChange={(e) => setUrlInput(e.target.value)}
           />
           {activeTab && (

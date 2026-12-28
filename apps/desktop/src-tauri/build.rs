@@ -245,6 +245,7 @@ const COMMANDS: &[&str] = &[
     "preview_nav",
     "read_text",
     "write_text",
+    "files_unsaved",
     "open_external",
     "chat_dir",
     "chat_rewrite",

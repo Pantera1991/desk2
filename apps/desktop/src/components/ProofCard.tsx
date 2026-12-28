@@ -43,6 +43,9 @@ function pluralChecks(n: number, tr: Tr): string {
   return fill(forms[form(n)], { n });
 }
 
+/** A check could not be done here: its program or node_modules is missing. That is no mistake in the change. */
+const toolMissing = (view: ProofView) => view.overall === "notRun" && !!view.run?.checks.some((c) => c.notRunReason === "toolMissing");
+
 /** Short status line for the summary row of "Gotowe". */
 export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): string {
   if (!view) return tr("bez dowodu");
@@ -89,6 +92,8 @@ export function proofSummaryText(view: ProofView | null | undefined, tr: Tr): st
     default:
       if (view.run?.checks.some((c) => c.notRunReason === "brakeBlocked")) {
         base = tr("zatrzymał hamulec bezpieczeństwa");
+      } else if (toolMissing(view)) {
+        base = tr("brak programu albo zależności");
       } else if (Object.keys(view.scriptChanges).length > 0) {
         base = tr("sprawdzenie zmienione — czeka na decyzję");
       } else if (view.run?.checks.some((c) => c.notRunReason === "noTests")) {
@@ -243,6 +248,9 @@ function checkSubtitle(c: ProofCheckRun, tr: Tr, abortReason?: ProofAbortReason)
     parts.push(tr("sprawdzenie zmienione — czeka na decyzję"));
   } else if (c.notRunReason === "brakeBlocked") {
     parts.push(tr("zatrzymał hamulec bezpieczeństwa"));
+  } else if (c.notRunReason === "toolMissing") {
+    parts.push(tr("nie dało się sprawdzić: brak programu albo zależności"));
+    if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
   } else if (c.notRunReason === "noTests") {
     parts.push(tr("nie znaleziono plików testów"));
     if (c.finishedAtMs) parts.push(clock(c.finishedAtMs));
@@ -325,7 +333,7 @@ function headerStatus(view: ProofView, front: FrontProofModel | null, tr: Tr): {
     default:
       return {
         stan: "brak",
-        title: tr("Bez dowodu"),
+        title: toolMissing(view) ? tr("Nie dało się sprawdzić") : tr("Bez dowodu"),
         subtitle: `${proofSummaryText(view, tr)} · ${code}`,
       };
   }
@@ -340,7 +348,7 @@ export interface ProofCardProps {
   inChat?: boolean;
   /** Hide the top header when already shown in a collapsible "Gotowe" summary row. */
   showHeader?: boolean;
-  /** The answer above edited no file that the conversation knows of: without a proof there is nothing to say then. */
+  /** The answer above edited no file that the conversation knows of: the card is there only when Desk saw a change. */
   answerOnly?: boolean;
   /** Optional summary text of what the agent said (never treated as proof). */
   summary?: string;
@@ -429,9 +437,10 @@ export function ProofCard({
     hasScriptChanges &&
     view.overall === "notRun" &&
     (proofMode === "ask" || checks.some((c) => c.notRunReason === "scriptChanged") || !view.run);
-  // A changed check still waits for the owner, whatever this answer did.
-  // An outdated result was made so by somebody else's change, so it is not under this answer either.
-  if (answerOnly && !view.turnChanged && (view.overall === "notRun" || view.overall === "stale") && !pausedForScriptChange) return null;
+  // One rule for every state of the card: it is a proof of what the answer above changed. An answer that changed
+  // nothing has none, whatever was checked in this folder or in a subsession (M-40). Only a changed check that waits
+  // for the owner stays.
+  if (answerOnly && !view.turnChanged && !pausedForScriptChange) return null;
   const hasBrakeBlocked = checks.some((c) => c.notRunReason === "brakeBlocked");
   const frontModel = buildFrontProofModel(
     frontEntry.status === "ready" ? frontEntry.state : null,

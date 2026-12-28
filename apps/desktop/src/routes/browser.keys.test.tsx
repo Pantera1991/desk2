@@ -39,26 +39,27 @@ it("consumes ⌘T before the global terminal shortcut and leaves ⌘⇧T for res
   expect(terminal).toHaveBeenCalledOnce();
 });
 
-it("selects the whole address on the press that focuses it and leaves the next press to the cursor", () => {
+it("selects the whole address on the press that brings the keyboard to it and leaves the next press to the cursor", () => {
   const input = host.querySelector<HTMLInputElement>(".br-omni-input")!;
   input.value = "https://example.org";
-  const now = vi.spyOn(performance, "now").mockReturnValue(1000);
   const press = () => !input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
   const selected = () => [input.selectionStart, input.selectionEnd];
+  const whole = [0, input.value.length];
   // Handled here, or WebKit would drop the selection when the button goes up.
   expect(press()).toBe(true);
   expect(document.activeElement).toBe(input);
-  expect(selected()).toEqual([0, input.value.length]);
-  now.mockReturnValue(1500);
+  expect(selected()).toEqual(whole);
   expect(press()).toBe(false);
 
-  // Back from the web page: the focus comes first, the press a moment later.
-  input.blur();
-  now.mockReturnValue(3000);
-  input.focus();
-  input.setSelectionRange(3, 3);
-  now.mockReturnValue(3010);
-  expect(press()).toBe(true);
-  expect(selected()).toEqual([0, input.value.length]);
-  now.mockRestore();
+  // A click in the native page: WebKit sends `blur` without `focusout`, and the field stays the active element.
+  // On the way back the press comes before the focus. Chromium sends all of them, with the focus first.
+  for (const [leaving, coming] of [[["blur"], []], [["blur", "focusout"], ["focus", "focusin"]]]) {
+    for (const type of leaving) input.dispatchEvent(new FocusEvent(type, { bubbles: type === "focusout" }));
+    for (const type of coming) input.dispatchEvent(new FocusEvent(type, { bubbles: type === "focusin" }));
+    input.setSelectionRange(3, 3);
+    expect(press()).toBe(true);
+    expect(selected()).toEqual(whole);
+    input.dispatchEvent(new FocusEvent("focus"));
+    expect(press()).toBe(false);
+  }
 });

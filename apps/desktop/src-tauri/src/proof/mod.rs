@@ -183,7 +183,8 @@ pub struct ProofView {
     pub overall: &'static str,
     /// Informational audit of existing tests modified, removed, or disabled in git diff. Never blocks `overall`.
     pub test_audit: TestAudit,
-    /// The last turn of the asked session changed the code, also with a command. False too when Desk did not see it.
+    /// The proof belongs to the last answer of the asked session: its turn changed the code, also with a command, or
+    /// ended the checks that its message had stopped. False too when Desk did not see it.
     pub turn_changed: bool,
 }
 
@@ -193,6 +194,8 @@ struct RunsStore {
     runs: Vec<ProofRun>,
     /// Latest worktree path checked for a session slug (used when a session works in another worktree).
     session_targets: HashMap<String, String>,
+    /// Sessions whose last answer changed the code.
+    changed_turns: HashSet<String>,
 }
 
 /// Live Desk session metadata used for worktree attribution and parent/child relationships.
@@ -353,12 +356,18 @@ impl ProofEngine {
             .unwrap_or_default();
         let mut runs = stored.runs;
         let session_targets = stored.session_targets;
+        let changed_turns = stored.changed_turns;
         // Any run that was mid-flight when Desk exited is marked aborted so it never hangs forever.
         for run in &mut runs {
             for check in &mut run.checks {
                 if matches!(check.status, CheckStatus::Running | CheckStatus::Queued) {
                     check.status = CheckStatus::Aborted;
                     check.waiting_reason = None;
+                }
+                // Written before Desk told a missing program from a failure.
+                if check.status == CheckStatus::Failed && check.exit_code == Some(127) {
+                    check.status = CheckStatus::NotRun;
+                    check.not_run_reason = Some(NotRunReason::ToolMissing);
                 }
             }
             if run.finished_at_ms.is_none() {
@@ -380,7 +389,7 @@ impl ProofEngine {
                 turns: HashMap::new(),
                 session_targets,
                 last_seen: HashMap::new(),
-                changed_turns: HashSet::new(),
+                changed_turns,
             }),
         }
     }
@@ -398,6 +407,7 @@ impl ProofEngine {
         let store = RunsStore {
             runs: g.runs.clone(),
             session_targets: g.session_targets.clone(),
+            changed_turns: g.changed_turns.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&store) {
             let _ = crate::accounts::write_atomic(&self.runs_path, &bytes);
@@ -653,7 +663,9 @@ impl ProofEngine {
                 .is_some_and(|t| t.cwd_key == cwd_key && t.resume_after_turn);
             g.last_seen
                 .insert((slug.clone(), cwd_key.clone()), cwd_baseline.clone());
-            g.changed_turns.remove(&slug);
+            if g.changed_turns.remove(&slug) {
+                self.save_store(&g);
+            }
             g.turns.insert(
                 slug,
                 TurnState {
@@ -908,14 +920,20 @@ impl ProofEngine {
         } else if turn.resume_after_turn {
             // A previous proof run in `cwd` was interrupted by this turn's new message; finish
             // checking `cwd` now even though the follow-up turn did not edit files. Already-passed
-            // checks for this exact fingerprint are reused inside `run_with_trigger`.
+            // checks for this exact fingerprint are reused inside `run_with_trigger`. Their proof is under this answer.
+            self.note_changed_turn(&slug, &cwd_key);
             let _ = self.run_auto_for_session(&cwd_canon, turn.cwd_baseline.head.as_deref(), Some(&slug));
         }
     }
 
     /// The card under the answer is already there when the turn ends, so it is told to look again.
     fn note_changed_turn(&self, slug: &str, cwd_key: &str) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).changed_turns.insert(slug.to_string());
+        {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if g.changed_turns.insert(slug.to_string()) {
+                self.save_store(&g);
+            }
+        }
         self.host.changed(cwd_key);
     }
 
@@ -1784,7 +1802,7 @@ fn reusable_cross_worktree_run(run: &ProofRun, confirmed: &[ConfirmedCheck]) -> 
     if run.checks.iter().any(|c| {
         matches!(
             c.not_run_reason,
-            Some(NotRunReason::MissingDir | NotRunReason::ScriptChanged)
+            Some(NotRunReason::MissingDir | NotRunReason::ScriptChanged | NotRunReason::ToolMissing)
         )
     }) {
         return false;
@@ -3204,6 +3222,23 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_program_could_not_be_checked_and_did_not_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let support = tempfile::tempdir().unwrap();
+        let engine = Arc::new(ProofEngine::new(support.path().to_path_buf(), Arc::new(FakeHost::new())));
+        make_project(root, "desk-no-such-program --check");
+        let id = engine.view(root, None).discovered[0].id.clone();
+        engine.confirm(root, &[id]).unwrap();
+        engine.run(root, None, false).unwrap();
+        let view = wait_done(&engine, root);
+        let run = view.run.as_ref().unwrap();
+        assert_eq!((view.overall, run.checks[0].status), ("notRun", CheckStatus::NotRun), "{}", run.checks[0].output);
+        assert_eq!(run.checks[0].not_run_reason, Some(NotRunReason::ToolMissing));
+        assert!(!reusable_cross_worktree_run(run, &view.confirmed), "another worktree can have the program");
+    }
+
+    #[test]
     fn no_tests_found_is_distinct_state_and_real_failure_stays_failed() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -3312,6 +3347,14 @@ mod tests {
         let resumed = wait_done(&engine, root);
         assert_eq!(resumed.overall, "passed", "Desk must finish checking after the follow-up turn even with no code edits");
         assert_eq!(resumed.run.as_ref().unwrap().abort_reason, None);
+        assert!(engine.view_for_session(root, None, Some("sess-1")).turn_changed, "the proof is under the answer that let it end");
+        // Also after Desk starts again, until the next answer that changes nothing.
+        let again = Arc::new(ProofEngine::new(support.path().to_path_buf(), host.clone()));
+        assert!(again.view_for_session(root, None, Some("sess-1")).turn_changed);
+        again.on_turn_start(root, "sess-1");
+        again.on_turn_end(root, "sess-1", false, false);
+        let again = ProofEngine::new(support.path().to_path_buf(), host.clone());
+        assert!(!again.view_for_session(root, None, Some("sess-1")).turn_changed);
         assert_eq!(
             std::fs::read_to_string(&fast_log).unwrap().lines().count(),
             1,

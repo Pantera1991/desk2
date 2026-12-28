@@ -557,15 +557,20 @@ pub fn read_text(path: &Path) -> Result<String, String> {
     crate::text_file::decode(&bytes).ok_or_else(|| not_whole(&path))
 }
 
-/// Save the editor's text to a file shown in the panel.
-pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
+/// Save the editor's text to a file shown in the panel. `base` is the text the edit began from: when the file has
+/// another one by now, nothing is written and the answer is false (M-42).
+pub fn write_text(path: &Path, text: &str, base: Option<&str>) -> Result<bool, String> {
     let path = editable(path)?;
     let before = std::fs::read(&path).map_err(|e| format!("{}: {e}", shown(&path)))?;
     // The file keeps its encoding. One that could not be read whole would lose the rest.
-    if crate::text_file::decode(&before).is_none() {
+    let Some(now) = crate::text_file::decode(&before) else {
         return Err(not_whole(&path));
+    };
+    if base.is_some_and(|base| !crate::text_file::same(base, &now)) {
+        return Ok(false);
     }
-    std::fs::write(&path, crate::text_file::encode_like(&before, text)).map_err(|e| format!("{}: {e}", shown(&path)))
+    std::fs::write(&path, crate::text_file::encode_like(&before, text)).map_err(|e| format!("{}: {e}", shown(&path)))?;
+    Ok(true)
 }
 
 fn not_whole(path: &Path) -> String {
@@ -1023,7 +1028,7 @@ mod tests {
             let page = document(&file, Doc::of(&file).unwrap());
             assert!(String::from_utf8_lossy(page.body()).contains("Zażółć"));
             assert_eq!(read_text(&file).unwrap(), "Zażółć\r\n");
-            write_text(&file, "Gęś\r\n").unwrap();
+            write_text(&file, "Gęś\r\n", None).unwrap();
             assert_eq!(std::fs::read(&file).unwrap(), crate::text_file::encode_like(&mark, "Gęś\r\n"));
         }
         // Windows-1250 cannot be read whole: it is left alone.
@@ -1031,8 +1036,26 @@ mod tests {
         std::fs::write(&file, b"za\xbf").unwrap();
         local_url(&file).unwrap();
         assert!(read_text(&file).is_err());
-        assert!(write_text(&file, "x").is_err());
+        assert!(write_text(&file, "x", None).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"za\xbf");
+    }
+
+    #[test]
+    fn a_file_that_changed_on_the_disk_is_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().canonicalize().unwrap().join("a.md");
+        std::fs::write(&file, "one\r\ntwo\r\n").unwrap();
+        local_url(&file).unwrap();
+        // The editor knows only LF: that is no change.
+        assert_eq!(write_text(&file, "one\nTWO\n", Some("one\ntwo\n")), Ok(true));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\r\nTWO\r\n");
+
+        std::fs::write(&file, "an agent wrote this\n").unwrap();
+        assert_eq!(write_text(&file, "mine\n", Some("one\nTWO\n")), Ok(false));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "an agent wrote this\n");
+        // The person decided for the own version.
+        assert_eq!(write_text(&file, "mine\n", None), Ok(true));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine\n");
     }
 
     #[test]
@@ -1056,7 +1079,7 @@ mod tests {
         assert!(read_text(&file).is_err());
         assert_eq!(edit_html_source(&file).unwrap(), file.display().to_string());
         assert_eq!(read_text(&file).unwrap(), "<h1>Before</h1>");
-        write_text(&file, "<h1>After</h1>").unwrap();
+        write_text(&file, "<h1>After</h1>", None).unwrap();
         assert_eq!(std::fs::read_to_string(file).unwrap(), "<h1>After</h1>");
     }
 
@@ -1071,9 +1094,9 @@ mod tests {
         assert!(read_text(&shown).is_err(), "not opened yet");
         local_url(&shown).unwrap();
         assert_eq!(read_text(&shown).unwrap(), "# a");
-        write_text(&shown, "# b").unwrap();
+        write_text(&shown, "# b", None).unwrap();
         assert_eq!(std::fs::read_to_string(&shown).unwrap(), "# b");
-        assert!(write_text(&other, "x").is_err());
+        assert!(write_text(&other, "x", None).is_err());
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "{}");
     }
 
