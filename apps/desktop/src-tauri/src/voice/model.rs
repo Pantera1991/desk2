@@ -1,11 +1,12 @@
 //! Only voice_model_download may use the network. The support directory is
 //! independent of the app bundle, so updates don't remove the model.
+use flate2::read::GzDecoder;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -26,21 +27,53 @@ pub const WHISPER_PL_MODEL_ID: &str = "whisper-pl";
 const WHISPER_MODEL: &str = "sherpa-onnx-whisper-turbo";
 const WHISPER_REV: &str = "2ca6ff69fc878651b770880507669577ac41c2ff";
 
+/// Compact Polish/Czech/Slovak TinyASR INT4 model + Silero VAD (GPL-3.0-or-later / MIT),
+/// downloaded on demand from pinned upstream commit and unpacked from gzip.
+pub const TINYASR_MODEL_ID: &str = "tinyasr";
+const TINYASR_DIR: &str = "tinyasr-pl-cs-sk";
+const TINYASR_REV: &str = "39021c5372df3d311c9968583c60331e03ab097b";
+
 const WHISPER_FILES: [Part; 3] = [
     Part {
         name: "turbo-encoder.int8.onnx",
         bytes: 674_716_297,
         sha256: Some("b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b"),
+        gzip: None,
     },
     Part {
         name: "turbo-decoder.int8.onnx",
         bytes: 361_080_764,
         sha256: Some("20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547"),
+        gzip: None,
     },
     Part {
         name: "turbo-tokens.txt",
         bytes: 816_730,
         sha256: None,
+        gzip: None,
+    },
+];
+
+const TINYASR_FILES: [Part; 2] = [
+    Part {
+        name: "pl-cs-sk.tzf",
+        bytes: 39_697_123,
+        sha256: Some("85fe86f3c4dd21c290d8e564def1b3c0b45c92590a39f17baf3205d16189ca84"),
+        gzip: Some(GzipSource {
+            remote_name: "pl-cs-sk.tzf.gz",
+            compressed_bytes: 31_813_790,
+            compressed_sha256: "571550b959e5214de3d8426db75cf108eda63bb532795200c32f0838fbb91849",
+        }),
+    },
+    Part {
+        name: "silero_vad.onnx",
+        bytes: 2_204_103,
+        sha256: Some("f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"),
+        gzip: Some(GzipSource {
+            remote_name: "silero_vad.onnx.gz",
+            compressed_bytes: 1_936_861,
+            compressed_sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        }),
     },
 ];
 
@@ -51,10 +84,17 @@ const LEGACY_WHISPER_SMALL_FILES: [&str; 3] = [
     "small-tokens.txt",
 ];
 
+struct GzipSource {
+    remote_name: &'static str,
+    compressed_bytes: u64,
+    compressed_sha256: &'static str,
+}
+
 struct Part {
     name: &'static str,
     bytes: u64,
     sha256: Option<&'static str>,
+    gzip: Option<GzipSource>,
 }
 
 // https://huggingface.co/api/models/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8?blobs=true
@@ -64,21 +104,25 @@ const FILES: [Part; 4] = [
         name: "encoder.int8.onnx",
         bytes: 653_312_901,
         sha256: Some("269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"),
+        gzip: None,
     },
     Part {
         name: "decoder.int8.onnx",
         bytes: 11_845_274,
         sha256: Some("0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"),
+        gzip: None,
     },
     Part {
         name: "joiner.int8.onnx",
         bytes: 6_355_277,
         sha256: Some("cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"),
+        gzip: None,
     },
     Part {
         name: "tokens.txt",
         bytes: 93_939,
         sha256: None,
+        gzip: None,
     },
 ];
 
@@ -115,6 +159,8 @@ pub struct VoiceModelStatus {
     active_tts_id: Option<&'static str>,
     running: bool,
     tts: Option<super::tts::EngineStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stt: Option<super::stt::SttEngineStatus>,
 }
 
 /// protocol `VoiceDownloadEvent`, emitted on `voice://download`.
@@ -228,9 +274,9 @@ impl Model {
         let downloaded_bytes = files
             .iter()
             .filter(|p| self.valid(p))
-            .map(|p| p.bytes)
+            .map(Part::download_bytes)
             .sum();
-        let total_bytes = files.iter().map(|p| p.bytes).sum();
+        let total_bytes = files.iter().map(Part::download_bytes).sum();
         Snapshot {
             ready: downloaded_bytes == total_bytes,
             downloading: self.download.try_lock().is_err(),
@@ -267,6 +313,7 @@ impl Model {
             active_tts_id: None,
             running,
             tts: None,
+            stt: None,
         }
     }
 
@@ -308,10 +355,11 @@ impl Model {
         emit: &mut impl FnMut(Progress),
     ) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        let total_bytes = files.iter().map(|p| p.bytes).sum();
+        let total_bytes = files.iter().map(Part::download_bytes).sum();
         let mut done = 0;
         for part in files {
             let file = part.name;
+            let part_bytes = part.download_bytes();
             let mut progress = |n| {
                 self.inflight.store(done + n, Ordering::Release);
                 emit(Progress {
@@ -321,10 +369,28 @@ impl Model {
             };
             if !self.valid(part) {
                 progress(0);
+                let body = fetch(part.remote_name())?;
                 let mut tmp = NamedTempFile::new_in(&self.dir).map_err(|e| e.to_string())?;
-                let body = fetch(file)?;
-                part.copy_verified(Cancellable(body, &self.cancel), &mut tmp, &mut progress)
-                    .map_err(|e| format!("{file}: {e}"))?;
+                if part.gzip.is_some() {
+                    let mut gz_tmp =
+                        NamedTempFile::new_in(&self.dir).map_err(|e| e.to_string())?;
+                    part.copy_verified_compressed(
+                        Cancellable(body, &self.cancel),
+                        &mut gz_tmp,
+                        &mut progress,
+                    )
+                    .map_err(|e| format!("{}: {e}", part.remote_name()))?;
+                    gz_tmp
+                        .as_file_mut()
+                        .seek(io::SeekFrom::Start(0))
+                        .map_err(|e| format!("{file}: {e}"))?;
+                    let decoder = GzDecoder::new(Cancellable(gz_tmp.as_file(), &self.cancel));
+                    part.copy_verified(decoder, &mut tmp, |_| {})
+                        .map_err(|e| format!("{file}: {e}"))?;
+                } else {
+                    part.copy_verified(Cancellable(body, &self.cancel), &mut tmp, &mut progress)
+                        .map_err(|e| format!("{file}: {e}"))?;
+                }
                 let saved = tmp
                     .persist(self.dir.join(file))
                     .map_err(|e| e.to_string())?;
@@ -332,14 +398,67 @@ impl Model {
                     self.verified.lock().unwrap().insert(file, time);
                 }
             }
-            progress(part.bytes);
-            done += part.bytes;
+            progress(part_bytes);
+            done += part_bytes;
         }
         Ok(())
     }
 }
 
 impl Part {
+    fn download_bytes(&self) -> u64 {
+        self.gzip
+            .as_ref()
+            .map_or(self.bytes, |gz| gz.compressed_bytes)
+    }
+
+    fn remote_name(&self) -> &'static str {
+        self.gzip.as_ref().map_or(self.name, |gz| gz.remote_name)
+    }
+
+    fn copy_verified_compressed(
+        &self,
+        mut src: impl Read,
+        mut dst: impl Write,
+        mut progress: impl FnMut(u64),
+    ) -> io::Result<()> {
+        let gz = self
+            .gzip
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing gzip source metadata"))?;
+        let mut buf = vec![0; 128 * 1024];
+        let mut hash = Sha256::new();
+        let mut len = 0;
+        let mut reported = 0;
+        loop {
+            let n = src.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            len += n as u64;
+            if len > gz.compressed_bytes {
+                return Err(io::Error::other("exceeds published size"));
+            }
+            hash.update(&buf[..n]);
+            dst.write_all(&buf[..n])?;
+            if len - reported >= 256 * 1024 && len < gz.compressed_bytes {
+                progress(len);
+                reported = len;
+            }
+        }
+        if len != gz.compressed_bytes {
+            return Err(io::Error::other(format!(
+                "expected {} bytes, got {len}",
+                gz.compressed_bytes
+            )));
+        }
+        if format!("{:x}", hash.finalize()) != gz.compressed_sha256 {
+            return Err(io::Error::other("SHA-256 mismatch"));
+        }
+        dst.flush()?;
+        Ok(())
+    }
+
     fn copy_verified(
         &self,
         mut src: impl Read,
@@ -453,16 +572,74 @@ impl WhisperModel {
     }
 }
 
+pub struct TinyAsrModel(Model);
+
+impl TinyAsrModel {
+    pub fn new(support: &Path) -> Self {
+        Self(Model::in_dir(support.join("voice").join(TINYASR_DIR)))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.0.dir
+    }
+
+    pub fn installed(&self) -> bool {
+        TINYASR_FILES.iter().all(|p| self.0.metadata(p).is_some())
+    }
+
+    pub fn ready(&self) -> bool {
+        TINYASR_FILES.iter().all(|p| self.0.valid(p))
+    }
+
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.cancel.load(Ordering::Acquire)
+    }
+
+    pub fn model_info(&self) -> ModelInfo {
+        let snap = self.0.status(&TINYASR_FILES);
+        let error = self.0.error.lock().unwrap().clone();
+        let (state, progress) = if snap.ready {
+            ("ready", 100)
+        } else if snap.downloading {
+            let bytes = self
+                .0
+                .inflight
+                .load(Ordering::Acquire)
+                .max(snap.downloaded_bytes);
+            ("downloading", percent(bytes, snap.total_bytes))
+        } else if error.is_some() {
+            ("error", percent(snap.downloaded_bytes, snap.total_bytes))
+        } else {
+            ("missing", percent(snap.downloaded_bytes, snap.total_bytes))
+        };
+        ModelInfo {
+            id: TINYASR_MODEL_ID,
+            name: "TinyASR (szybki, mały)",
+            kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0",
+            size_bytes: snap.total_bytes,
+            recommended: false,
+            state,
+            progress,
+            error,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let running = super::running(&app);
         let mut status = app.state::<Model>().info(&FILES, running);
         let whisper_info = app.state::<WhisperModel>().model_info();
-        let whisper_ready = whisper_info.state == "ready";
-        if whisper_ready {
-            status.active_stt_id = Some(WHISPER_PL_MODEL_ID);
-        }
+        let tiny_info = app.state::<TinyAsrModel>().model_info();
+        let stt_status = app.state::<super::stt::Stt>().status(&app);
+        status.active_stt_id = stt_status.active;
+        status.stt = Some(stt_status);
         let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
         let piper_info = piper.model_info();
         let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
@@ -471,6 +648,7 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
         status.active_tts_id = (tts.engine != "unavailable").then_some(tts.engine);
         status.tts = Some(tts);
         status.models.insert(0, whisper_info);
+        status.models.push(tiny_info);
         status.models.push(piper_info);
         status.models.push(reverb_info);
         status
@@ -491,6 +669,9 @@ pub fn voice_model_download(app: AppHandle, model_id: String) -> Result<(), Stri
     }
     if model_id == WHISPER_PL_MODEL_ID {
         return start_whisper_download(&app);
+    }
+    if model_id == TINYASR_MODEL_ID {
+        return start_tinyasr_download(&app);
     }
     if model_id != MODEL_ID {
         return Err(format!("Nieznany model: {model_id}"));
@@ -590,9 +771,76 @@ fn download_whisper(app: &AppHandle) -> Result<(), String> {
     )
 }
 
+fn start_tinyasr_download(app: &AppHandle) -> Result<(), String> {
+    if app.state::<TinyAsrModel>().0.download.try_lock().is_err() {
+        return Ok(());
+    }
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("voice-tinyasr-download".into())
+        .spawn(move || {
+            let result = download_tinyasr(&handle);
+            let model = handle.state::<TinyAsrModel>();
+            let total_bytes = TINYASR_FILES.iter().map(Part::download_bytes).sum();
+            let (downloaded_bytes, error) = match result {
+                Ok(()) => (total_bytes, None),
+                Err(e) => (model.0.status(&TINYASR_FILES).downloaded_bytes, Some(e)),
+            };
+            emit_download(
+                &handle,
+                DownloadEvent {
+                    model_id: TINYASR_MODEL_ID,
+                    downloaded_bytes,
+                    total_bytes,
+                    percent: percent(downloaded_bytes, total_bytes),
+                    done: true,
+                    error,
+                },
+            );
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn download_tinyasr(app: &AppHandle) -> Result<(), String> {
+    let model = app.state::<TinyAsrModel>();
+    let client = ureq::AgentBuilder::new()
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    model.0.install(
+        &TINYASR_FILES,
+        |remote_name| {
+            let url = format!(
+                "https://raw.githubusercontent.com/dkaraush/tinyasr/{TINYASR_REV}/models/{remote_name}"
+            );
+            client
+                .get(&url)
+                .call()
+                .map(|r| r.into_reader())
+                .map_err(|e| format!("{remote_name}: {e}"))
+        },
+        |p| {
+            emit_download(
+                app,
+                DownloadEvent {
+                    model_id: TINYASR_MODEL_ID,
+                    downloaded_bytes: p.downloaded_bytes,
+                    total_bytes: p.total_bytes,
+                    percent: percent(p.downloaded_bytes, p.total_bytes),
+                    done: false,
+                    error: None,
+                },
+            )
+        },
+    )
+}
+
 pub(crate) fn cancel_model(
     parakeet: &Model,
     whisper: &WhisperModel,
+    tiny: &TinyAsrModel,
     reverb: &super::tts::ReverbModel,
     piper: &super::tts::PiperModel,
     model_id: Option<&str>,
@@ -601,6 +849,7 @@ pub(crate) fn cancel_model(
         None => {
             parakeet.cancel();
             whisper.cancel();
+            tiny.cancel();
             reverb.cancel();
             piper.cancel();
             Ok(())
@@ -611,6 +860,10 @@ pub(crate) fn cancel_model(
         }
         Some(WHISPER_PL_MODEL_ID) => {
             whisper.cancel();
+            Ok(())
+        }
+        Some(TINYASR_MODEL_ID) => {
+            tiny.cancel();
             Ok(())
         }
         Some(super::tts::MODEL_ID) => {
@@ -629,11 +882,13 @@ pub(crate) fn cancel_model(
 pub fn voice_model_cancel(app: AppHandle, model_id: Option<String>) -> Result<(), String> {
     let parakeet = app.state::<Model>();
     let whisper = app.state::<WhisperModel>();
+    let tiny = app.state::<TinyAsrModel>();
     let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
     let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
     cancel_model(
         parakeet.inner(),
         whisper.inner(),
+        tiny.inner(),
         reverb.inner().as_ref(),
         piper.inner().as_ref(),
         model_id.as_deref(),
@@ -685,11 +940,13 @@ mod tests {
             name: "encoder",
             bytes: 3,
             sha256: Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+            gzip: None,
         },
         Part {
             name: "tokens",
             bytes: 2,
             sha256: None,
+            gzip: None,
         },
     ];
 
@@ -711,7 +968,8 @@ mod tests {
         assert!(!model.valid(&Part {
             name: "dir",
             bytes: 2,
-            sha256: None
+            sha256: None,
+            gzip: None,
         }));
     }
 
@@ -835,62 +1093,86 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
 
-        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("parakeet")).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("parakeet")).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
         assert!(!whisper.is_cancelled());
+        assert!(!tiny.is_cancelled());
         assert!(!reverb.is_cancelled());
         assert!(!piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("whisper-pl")).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("whisper-pl")).unwrap();
         assert!(!parakeet.cancel.load(Ordering::Acquire));
         assert!(whisper.is_cancelled());
+        assert!(!tiny.is_cancelled());
         assert!(!reverb.is_cancelled());
         assert!(!piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("piper-pl")).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("tinyasr")).unwrap();
         assert!(!parakeet.cancel.load(Ordering::Acquire));
         assert!(!whisper.is_cancelled());
+        assert!(tiny.is_cancelled());
+        assert!(!reverb.is_cancelled());
+        assert!(!piper.is_cancelled());
+
+        let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
+        let reverb = super::super::tts::ReverbModel::new(tmp.path());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("piper-pl")).unwrap();
+        assert!(!parakeet.cancel.load(Ordering::Acquire));
+        assert!(!whisper.is_cancelled());
+        assert!(!tiny.is_cancelled());
         assert!(!reverb.is_cancelled());
         assert!(piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("reverb")).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("reverb")).unwrap();
         assert!(!parakeet.cancel.load(Ordering::Acquire));
         assert!(!whisper.is_cancelled());
+        assert!(!tiny.is_cancelled());
         assert!(reverb.is_cancelled());
         assert!(!piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        cancel_model(&parakeet, &whisper, &reverb, &piper, None).unwrap();
+        cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, None).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
         assert!(whisper.is_cancelled());
+        assert!(tiny.is_cancelled());
         assert!(reverb.is_cancelled());
         assert!(piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
         let whisper = WhisperModel::new(tmp.path());
+        let tiny = TinyAsrModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
         let piper = super::super::tts::PiperModel::new(tmp.path());
-        assert!(cancel_model(&parakeet, &whisper, &reverb, &piper, Some("unknown")).is_err());
+        assert!(cancel_model(&parakeet, &whisper, &tiny, &reverb, &piper, Some("unknown")).is_err());
         assert!(!parakeet.cancel.load(Ordering::Acquire));
         assert!(!whisper.is_cancelled());
+        assert!(!tiny.is_cancelled());
         assert!(!reverb.is_cancelled());
         assert!(!piper.is_cancelled());
     }

@@ -1517,7 +1517,12 @@ fn current_status(app: &AppHandle) -> EngineStatus {
         || app
             .try_state::<super::model::Model>()
             .map(|m| m.installed())
-            .unwrap_or(false);
+            .unwrap_or(false)
+        || (app
+            .try_state::<super::model::TinyAsrModel>()
+            .map(|m| m.installed())
+            .unwrap_or(false)
+            && super::stt::find_stt_helper().is_some());
     status(
         choice,
         hub.keys.as_ref(),

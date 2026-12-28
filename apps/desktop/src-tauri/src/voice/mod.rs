@@ -25,7 +25,7 @@ pub mod tts;
 pub(crate) mod vad;
 mod wake;
 
-use model::{Model, WhisperModel};
+use model::{Model, TinyAsrModel, WhisperModel};
 use std::{
     path::Path,
     sync::{
@@ -214,6 +214,7 @@ struct Mic(Mutex<Controls>);
 pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(Model::new(support));
     app.manage(WhisperModel::new(support));
+    app.manage(TinyAsrModel::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
     let piper = Arc::new(tts::PiperModel::new(support));
     let reverb_check = reverb.clone();
@@ -377,10 +378,10 @@ fn start_with_wake_and_provider(
         listening(app, true, cur.held, Some(cur.id), cur.owner, cur.hold_id);
         return Ok(cur.id);
     }
-    if !app.state::<WhisperModel>().installed() && !app.state::<Model>().installed() {
+    if !stt::Stt::has_local_model(app) {
         return Err(tr!(
-            "Najpierw pobierz model mowy (Whisper Small PL lub Parakeet)",
-            "Download a speech model (Whisper Small PL or Parakeet) first"
+            "Najpierw pobierz model mowy (Whisper, Parakeet lub TinyASR)",
+            "Download a speech model (Whisper, Parakeet or TinyASR) first"
         )
         .into());
     }
@@ -500,6 +501,7 @@ pub fn voice_start(
     if let Some(id) = model_id
         && id != model::MODEL_ID
         && id != model::WHISPER_PL_MODEL_ID
+        && id != model::TINYASR_MODEL_ID
     {
         return Err(format!("Nieznany model: {id}"));
     }
