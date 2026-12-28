@@ -466,37 +466,6 @@ export function buildSesModel(input: SesInput): SesModel {
 }
 
 export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; rawClosed?: boolean; alwaysRule?: string }
-/** The permission request an approval bar shows, with the chat tile it belongs to. */
-export interface FrameApproval extends ChatPendingEntry { slug: string }
-
-/** The request a frame's approval bar shows: the first chat tile of that frame that has one pending. */
-export function frameApproval(tiles: { slug: string; view: string }[], pending: Record<string, ChatPendingEntry>): FrameApproval | null {
-  for (const t of tiles) {
-    const p = t.view === "chat" ? pending[t.slug] : undefined;
-    if (p) {
-      const entry: FrameApproval = { slug: t.slug, id: p.id, text: p.text };
-      if (p.cwd !== undefined) entry.cwd = p.cwd;
-      if (p.raw !== undefined) entry.raw = p.raw;
-      if (p.rawClosed) entry.rawClosed = true;
-      if (p.alwaysRule !== undefined) entry.alwaysRule = p.alwaysRule;
-      return entry;
-    }
-  }
-  return null;
-}
-
-/** Answers exactly the displayed request (its tile and id), never "whatever is pending now". False without one. */
-export function answerFrameApproval(
-  approval: FrameApproval | null,
-  allow: boolean,
-  chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void,
-  always = false,
-): boolean {
-  if (!approval) return false;
-  chatAnswer(approval.slug, approval.id, allow, always);
-  return true;
-}
-
 export type PreviewKind = "page" | "md" | "img" | "csv" | "code";
 
 const CODE_EXTS = new Set([

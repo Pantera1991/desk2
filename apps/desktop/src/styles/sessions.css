@@ -175,14 +175,10 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-prompt:focus-within{border-color:var(--se-link)}
 .se .cursor{position:absolute;left:20px;pointer-events:none;width:.6em;height:1.25em}
 .se .se-prompt:focus-within .cursor{display:none}
-/* A long command scrolls inside its bar: the answers under it always stay in sight. */
+/* What a session in the cloud needs. Long words scroll inside the bar: its buttons always stay in sight. */
 .se .approve-bar{flex:0 1 auto;min-height:0;max-height:70%;margin:0;padding:var(--space-3);gap:var(--space-3);align-items:stretch;border:0;border-radius:0;border-top:1px solid color-mix(in srgb,var(--amber) 28%,transparent);background:linear-gradient(112deg,color-mix(in srgb,var(--amber) 11%,var(--rail)),var(--rail) 96%);box-shadow:none}
 .se .se-question{min-height:0;overflow:auto;align-items:flex-start;font-weight:500;font-size:14px;line-height:20px;text-wrap:pretty;gap:10px}
-.se .se-approval-text{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.se .se-shield{flex:none;margin-top:1px;width:18px;height:18px;color:var(--amber)}
 .se .se-decision{flex:none;gap:var(--space-1\.5);flex-wrap:wrap}
-.se .se-approve svg{width:13px;height:13px;stroke-width:2.3}
-.se .se-decision .se-tool{margin-left:auto;padding:0 4px}
 .se .sess:has(.se-chat-host){background:var(--canvas)}
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .se .sess:has(.se-chat-host){background:var(--canvas)}
 .se .se-reflow{animation:se-reflow var(--m-enter) var(--m-ease-out)}

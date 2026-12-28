@@ -97,13 +97,7 @@
 .dc-talk .quota-card svg { color:var(--rose); flex:none }
 .dc-talk .quota-card-btn { padding:4px 10px; font-size:var(--text-caption); flex:none }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:var(--space-1) var(--space-1\.5); border:1px solid var(--hairline) }
-.dc-talk .approve-bar { margin:0; padding:var(--space-2\.5) var(--space-3); flex-wrap:wrap }
-.dc-talk .approve-bar.is-enter { animation:dcCardIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes dcCardIn { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
-.dc-talk .approve-done { display:inline-flex; align-items:center; gap:8px; min-height:24px; padding:2px 0; font-size:12px; color:var(--fg-muted); animation:dcCardIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
-.dc-talk .approve-done-dot { width:6px; height:6px; border-radius:9999px; flex:none; background:var(--rose) }
-.dc-talk .approve-done-dot[data-allow="true"] { background:var(--emerald) }
-.dc-talk .allow { min-height:28px; padding:var(--space-1) var(--space-3); border-radius:var(--radius-lg); color:var(--stage); background:var(--amber); font-weight:600 }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
 .dc-talk .composer { display:flex; flex-direction:column; align-items:stretch; padding:var(--space-2\.5) var(--space-3) var(--space-2); gap:var(--space-1\.5); border-radius:12px; background:color-mix(in oklab, var(--elevated-2) 88%, var(--fg) 5%); border:1px solid var(--hairline-strong); position:relative }
 .dc-talk .composer:focus-within { border-color:color-mix(in oklab,var(--fg) 26%,transparent) }
@@ -185,7 +179,6 @@
   .dc-talk .turn-body { gap:var(--space-2) }
   .dc-talk .composer-wrap { margin-bottom:10px }
   .dc-talk .plus-menu { width:340px; grid-template-columns:1fr }
-  .dc-talk .approve-bar { padding:10px 12px }
 }
 @container thread (max-width:550px) {
   .dc-talk .head-line { flex-wrap:wrap }
@@ -522,9 +515,7 @@
   .dc-talk .live-bars i,
   .dc-talk .user-turn:is(.is-sent, .is-new),
   .dc-talk .agent-turn.is-new .work-line,
-  .dc-talk .msg-actions.is-agent.is-enter,
-  .dc-talk .approve-bar.is-enter,
-  .dc-talk .approve-done {
+  .dc-talk .msg-actions.is-agent.is-enter {
     animation: none !important;
   }
   .dc-talk .dc-scroll-down,

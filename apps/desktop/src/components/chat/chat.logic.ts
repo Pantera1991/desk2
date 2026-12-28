@@ -7,6 +7,7 @@ import { ModelPicker } from "./ModelPicker";
 import { AnswerParts, OwnerShellCard, WorkStatusLine } from "./AnswerParts";
 import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
+import { ConsentAnswer, ConsentCard } from "@/components/kit/work/ConsentCard";
 import { PriceMark } from "@/components/PriceMark";
 import { isChatMotionActive, MOTION_MS } from "@/lib/chatMotion";
 import { attachChatScroll, type ScrollKeeper } from "@/lib/chatScroll";
@@ -23,9 +24,8 @@ import { isQuestionTool } from "@/lib/attention";
 import { asksOnly, isAcp, isGenericAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, NO_BRAKE_NOTE, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { changedFiles, type ChatView } from "@/lib/answerParts";
-import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
+import { alwaysText, approvalSummary, askNeedsRaw, askTitle, contextPercent, workedLabel, type AgentTurn, type Block, type Turn } from "@/lib/chatModel";
 import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
 import { hasDeskModifier } from "@/lib/platform";
 import { chatOwnsSelectAll, formatChatTranscript, isChatSelectAllKey, isTextField, shouldSelectComposerFirst } from "@/lib/chatSelection";
@@ -88,7 +88,7 @@ export interface ChatPaneProps {
   changesOpen?: boolean;
   /** The shortcuts changed in Options. */
   keys?: KeyMap;
-  /** In a Sesje tile the approval bar is the frame's, not the turn's. */
+  /** The conversation is a tile of Sesje. */
   tile: boolean;
   /** Optional custom bot avatar/name override (used in Boty workspace). */
   botAvatar?: string;
@@ -129,6 +129,8 @@ export interface ChatPaneProps {
     /** Pasted or dropped files, ready to send. */
     attachFiles?: (files: File[], from: "paste" | "drop", paths?: string[]) => Promise<PickedAttachment[]>;
     openFolder: () => void;
+    /** Shows the changes in the project, beside a request for a consent. */
+    openReview?: () => void;
     /** `/resume [search]`: the conversations to go back to. */
     openHistory?: (search: string) => void;
     /** Claude's own commands for the "/" list. */
@@ -197,7 +199,6 @@ interface PaneState {
   mcpRequest?: { operation?: McpOperation; invalid?: boolean };
   branches: string[];
   branchesLoading: boolean;
-  askOpen: Record<string, boolean>;
   listening: boolean;
   partialDraft: string;
   /** Files are held over the conversation. */
@@ -303,6 +304,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     value: Vals[][];
   } | null = null;
   private shownTurns: { from: unknown[]; turns: Vals[]; hiddenTurns: number; changesPane: ReactNode } | null = null;
+  private consent: { from: ChatPaneProps; card: ReactNode } | null = null;
   private async rewrite() {
     const text = this.draft;
     if (!text.trim() || this.state.improving === text || !this.props.actions.improve) return;
@@ -327,7 +329,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       menu: "",
       branches: [],
       branchesLoading: false,
-      askOpen: {},
       listening: false,
       partialDraft: "",
       dropping: false,
@@ -1145,13 +1146,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const running = t.running;
     const elapsed = (running ? Date.now() : t.endedAt ?? t.at) - t.at;
     const pend = thread.chat.pending;
-    const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text), pend.brake);
-    const pid = pend?.id;
-    // A question has its own form: a yes here would close it without an answer.
-    const ask = !this.props.tile && last && running && !!pend && !isQuestionTool(pend.tool);
-    // A step of the browser is told whole in words.
-    const askDefaultOpen = !!pend?.summary && pend.tool !== BROWSER_TOOL && (pend.summary.length > 160 || pend.summary.includes("\n"));
-    const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
+    const ask = last && running && !!pend && !isQuestionTool(pend.tool);
     const sameAsError = !!t.error && !!text && text.trim() === t.error.trim();
     const hasText = !!text && !sameAsError;
     const lastBlock = t.blocks.at(-1);
@@ -1185,26 +1180,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             showElapsed: true,
           })
         : null;
-    const answerAsk = (allow: boolean, always: boolean) => {
-      if (!pend) return;
-      const title = asks?.title ?? "";
-      const summaryLine = allow
-        ? (always ? this.tr("Zatwierdzono zawsze") : this.tr("Zatwierdzono"))
-        : this.tr("Odrzucono");
-      this.setState((prev) => ({
-        resolvedAsks: {
-          ...prev.resolvedAsks,
-          [t.id]: { text: title ? `${summaryLine} · ${title}` : summaryLine, allow },
-        },
-      }));
-      actions.answer(pend.id, allow, always);
-      const at = document.activeElement;
-      if (!at || at === document.body || at.closest?.(".approve-bar")) {
-        this.field?.focus();
-      }
-    };
     const resolved = !ask ? s.resolvedAsks[t.id] : undefined;
-    const askEnter = Boolean(pid && this.enteredAskIds.has(pid));
     const metaEnter = this.settledLiveTurns.has(t.id);
     return {
       key: t.id,
@@ -1236,31 +1212,40 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
       usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
-      ask,
-      askBarClass: askEnter ? "approve-bar amber-glow live-border is-amber is-enter" : "approve-bar amber-glow live-border is-amber",
-      askTitle: asks?.title ?? "",
-      askHasCwd: !!pend?.cwd,
-      askCwd: pend?.cwd ? this.tr("Katalog: {cwd}", { cwd: pend.cwd }) : "",
-      askSummary: asks?.text ?? "",
-      askHasRaw: !!pend?.summary,
-      askRaw: pend ? pend.summary : "",
-      askOpen,
-      askToggleLabel: askOpen ? this.tr("Ukryj pełne żądanie") : this.tr("Pokaż pełne żądanie"),
-      askToggle: () => {
-        if (!pid) return;
-        this.setState((p) => ({ askOpen: { ...p.askOpen, [pid]: !(p.askOpen[pid] ?? askDefaultOpen) } }));
-      },
-      askHasAlways: !!pend?.alwaysRule,
-      askAlwaysHint: pend?.alwaysRule ? alwaysText(pend.alwaysRule, (text) => this.tr(text)) : "",
-      askAllow: () => answerAsk(true, false),
-      askAlways: () => pend?.alwaysRule && answerAsk(true, true),
-      askDeny: () => answerAsk(false, false),
-      askResolved: Boolean(resolved),
-      askResolvedAllow: resolved?.allow ? "true" : "false",
-      askResolvedText: resolved?.text ?? "",
+      asked: resolved ? createElement(ConsentAnswer, { allowed: resolved.allow, text: resolved.text }) : null,
       interrupted: t.interrupted, error: !!t.error, errorText: this.failure(t.error ?? "").text, errorRaw: this.failure(t.error ?? "").raw,
       flowCards,
     };
+  }
+
+  /** The request the agent waits with, over the message field. Typing does not make it anew. */
+  private consentCard(avatar: string, turnId: string | undefined): ReactNode {
+    if (this.consent?.from === this.props) return this.consent.card;
+    const { thread, actions } = this.props;
+    const pend = thread.chat.pending;
+    // A question has its own form: a yes here would close it without an answer.
+    if (!pend || isQuestionTool(pend.tool)) {
+      this.consent = { from: this.props, card: null };
+      return null;
+    }
+    const tr = (text: string) => this.tr(text);
+    const request = approvalSummary(pend.tool, pend.summary, tr);
+    const brake = pend.brake ?? [];
+    const answer = (allow: boolean, always: boolean) => {
+      const what = brake.length ? [...new Set(brake.map((hit) => hit.what))].join(", ") : request.trim().split("\n")[0].slice(0, 200) || pend.tool;
+      const said = allow ? (always ? this.tr("Zezwolono zawsze") : this.tr("Zezwolono")) : this.tr("Odrzucono");
+      if (turnId) this.setState((prev) => ({ resolvedAsks: { ...prev.resolvedAsks, [turnId]: { text: `${said}: ${what}`, allow } } }));
+      actions.answer(pend.id, allow, always);
+      const at = document.activeElement;
+      if (!at || at === document.body || at.closest?.(".kw-consent")) this.field?.focus();
+    };
+    const card = createElement(ConsentCard, {
+      key: pend.id, avatar, title: askTitle(pend, tr), place: pend.cwd, request, raw: pend.summary, rawOpen: askNeedsRaw(pend.tool, pend.summary), brake,
+      always: pend.alwaysRule ? alwaysText(pend.alwaysRule, tr) : undefined, enter: this.enteredAskIds.has(pend.id),
+      onAllow: () => answer(true, false), onAlways: () => answer(true, true), onDeny: () => answer(false, false), onReview: actions.openReview,
+    });
+    this.consent = { from: this.props, card };
+    return card;
   }
 
   /** Workflows and artifacts saved in each turn: only the newest version of one is a card, the earlier ones are a line. */
@@ -1402,7 +1387,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const displayName = this.props.botName || author;
     const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
     // Typing changes nothing here: the messages stay as they were drawn.
-    const from = [this.props, chat.turns, s.visibleLimit, s.askOpen, s.resolvedAsks, s.tick];
+    const from = [this.props, chat.turns, s.visibleLimit, s.resolvedAsks, s.tick];
     if (!this.shownTurns || from.some((x, i) => x !== this.shownTurns!.from[i])) {
       const thinkLabel = this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) });
       this.shownTurns = { from, ...this.listTurns(lastAgent, displayAvatar, displaySub, thinkLabel) };
@@ -1888,6 +1873,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           : chat.busy
             ? this.tr("Dodaj do kolejki (Enter)")
             : this.tr("Wyślij (Enter)"),
+      consentBar: this.consentCard(displayAvatar, lastAgent?.id),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,

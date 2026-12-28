@@ -2188,7 +2188,7 @@ export const screensEn: Record<string, string> = {
   "Z oceny makiety (Do poprawy)": "From mockup review (Changes needed)",
   "Z odrzuconego kroku w rozmowie": "From a denied step in chat",
   "Usuń odrzucony pomysł": "Remove rejected idea",
-  "Zatwierdzono zawsze": "Always allowed",
+  "Zezwolono zawsze": "Always allowed",
   "Obrazki": "Pictures",
   "Obrazek": "Picture",
   "Obrazki w rozmowie": "Pictures in chat",
@@ -2446,5 +2446,7 @@ export const screensEn: Record<string, string> = {
   "Pomocnicy": "Helpers",
   "pomocników": "helpers",
   "Zwolniło się {n} tokenów": "{n} tokens freed",
-  "„Zawsze” obejmie": "“Always” will cover",
+  "Czego dotyczy prośba": "What is asked for",
+  "Uruchomić to polecenie?": "Run this command?",
+  "Zmienić ten plik?": "Change this file?",
 };

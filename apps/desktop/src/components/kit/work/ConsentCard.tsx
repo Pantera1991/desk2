@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { BrakeHit } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { D, Icon } from "@/components/chat/icons";
@@ -5,32 +6,38 @@ import { useTr } from "@/dc/useTr";
 import { Mark } from "./bits";
 
 /**
- * An agent asks for a right: the question, exactly what will happen, the answers in one row. Nothing of the request is left out
- * or folded, long ones scroll inside, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
+ * An agent asks for a right: the question, exactly what will happen, the answers in one row. Long requests scroll inside, so the
+ * answers stay in sight, and no key says yes by itself (docs/UI.md, "Prośba o zgodę").
  */
-export function ConsentCard({ avatar, title, place, request, brake = [], rule, answered, onAllow, onAlways, onDeny }: {
+export function ConsentCard({ avatar, title, place, request, raw, rawOpen = false, brake = [], always, enter, onAllow, onAlways, onDeny, onReview }: {
   avatar: string;
-  /** `title` of `approvalText`. */
+  /** `askTitle`. */
   title: string;
   /** The folder it would happen in. */
   place?: string;
-  /** The whole request, `approvalSummary`. */
+  /** What is asked for, `approvalSummary`. */
   request: string;
+  /** The request as the agent sent it, when `request` is not all of it. */
+  raw?: string;
+  /** It is open from the start, because `request` leaves something out (`askNeedsRaw`). */
+  rawOpen?: boolean;
   /** What the safety brake stopped. */
   brake?: BrakeHit[];
-  /** What "Zawsze" would allow from now on. Without it the answer is not offered. */
-  rule?: string;
-  /** The answer was given: one line stays. */
-  answered?: { allowed: boolean; text: string };
+  /** What "Zawsze" would allow from now on, in words (`alwaysText`). Without it the answer is not offered. */
+  always?: string;
+  /** It has just come to a conversation on the screen. */
+  enter?: boolean;
   onAllow: () => void;
   onAlways?: () => void;
   onDeny: () => void;
+  /** Shows the changes made so far. */
+  onReview?: () => void;
 }) {
   const tr = useTr();
-  if (answered) return <p className="kw-answered" role="status"><Mark is={answered.allowed ? "done" : "bad"} />{answered.text}</p>;
-  const always = rule && onAlways;
+  const [open, setOpen] = useState(rawOpen);
+  const more = raw && raw !== request;
   return (
-    <section className="kw-card kw-consent" aria-label={title}>
+    <section className="kw-card kw-consent" aria-label={title} data-new={enter || undefined}>
       <header className="kw-ask">
         <AgentAvatar id={avatar} size="sm" waitingForApproval />
         <div className="kw-two">
@@ -46,14 +53,26 @@ export function ConsentCard({ avatar, title, place, request, brake = [], rule, a
             <ul>{brake.map((hit, i) => <li key={i}><span>{hit.what}</span><span className="kw-code">{hit.target}</span></li>)}</ul>
           </>
         )}
-        <pre tabIndex={0} aria-label={tr("Pełne żądanie")}>{request}</pre>
-        {always && <p className="kw-soft">{tr("„Zawsze” obejmie")}: <span className="kw-code">{rule}</span></p>}
+        <pre tabIndex={0} aria-label={tr("Czego dotyczy prośba")}>{request}</pre>
+        {more && open && <pre tabIndex={0} aria-label={tr("Pełne żądanie")}>{raw}</pre>}
+        {always && onAlways && <p className="kw-soft">{always}</p>}
       </div>
       <footer className="kw-answers">
         <button type="button" className="btn-primary" onClick={onAllow}>{tr("Zezwól")}</button>
-        {always && <button type="button" className="btn-ghost" onClick={onAlways}>{tr("Zawsze")}</button>}
+        {always && onAlways && <button type="button" className="btn-ghost" onClick={onAlways}>{tr("Zawsze")}</button>}
         <button type="button" className="btn-ghost" onClick={onDeny}>{tr("Odrzuć")}</button>
+        {(more || onReview) && (
+          <span className="kw-aside">
+            {more && <button type="button" className="kw-quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? tr("Ukryj pełne żądanie") : tr("Pokaż pełne żądanie")}</button>}
+            {onReview && <button type="button" className="kw-quiet" onClick={onReview}>{tr("Pokaż diff")}</button>}
+          </span>
+        )}
       </footer>
     </section>
   );
+}
+
+/** What is left of it in the conversation: one line that says how it was answered. */
+export function ConsentAnswer({ allowed, text }: { allowed: boolean; text: string }) {
+  return <p className="kw-answered" role="status"><Mark is={allowed ? "done" : "bad"} /><span>{text}</span></p>;
 }

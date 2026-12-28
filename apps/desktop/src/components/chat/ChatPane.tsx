@@ -324,6 +324,7 @@ export function ChatPane({
           return attachments;
         },
         openFolder: () => go("pliki"),
+        openReview: tile ? () => void navigate({ to: SCREEN_ROUTE.przeglad }) : undefined,
         openHistory: (search) => openHistory(cwd, search),
         loadCommands: () => qc.fetchQuery({ queryKey: ["chat-commands", account], queryFn: () => api.chatCommands(account), staleTime: 5 * 60_000 }),
         loadContext: () => api.chatContext({

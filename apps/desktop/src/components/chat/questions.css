@@ -1,8 +1,14 @@
 /* The questions and the message field are one surface: the panel sits on the field and shares its frame.
    The conversation gives its room to the questions, never the message field: the list scrolls in itself. */
-.dc-talk .composer-wrap:has(.questions-slot){flex:0 1 auto;min-height:0}
-.dc-talk .composer-wrap:has(.questions-slot)>*{flex:none}
-.dc-talk .composer-wrap:has(.questions-slot)>.queue{flex:0 1 auto;min-height:36px}
+.dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent)){flex:0 1 auto;min-height:0}
+.dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent))>*{flex:none}
+.dc-talk .composer-wrap:has(> :is(.questions-slot,.kw-consent))>.queue{flex:0 1 auto;min-height:36px}
+.dc-talk .composer-wrap>.kw-consent{flex:0 1 auto;min-height:128px;max-height:min(60vh,480px)}
+/* In a low tile the consent comes first and the message field is scrolled to: the answers are never out of sight. */
+@container thread (max-height:340px){
+  .dc-talk .composer-wrap:has(> .kw-consent){overflow:hidden auto}
+  .dc-talk .composer-wrap>.kw-consent{order:-1}
+}
 .dc-talk .composer-wrap>.questions-slot{flex:0 1 auto;display:grid;grid-template-rows:1fr;min-height:48px;max-height:min(50vh,440px);margin-bottom:-6px;animation:questions-in var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1))}
 .dc-talk .composer-wrap>.questions-slot[data-leaving]{min-height:0;overflow:hidden;animation:questions-out var(--m-base, 200ms) var(--m-ease-exit, cubic-bezier(0.3, 0, 0.8, 0.15)) forwards}
 .dc-talk .composer-wrap>.questions-slot[data-instant]{animation:none}

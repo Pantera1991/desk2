@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { approvalSummary, approvalText, chatReducer, contextPercent, describeTool, editedPaths, emptyChat, lastFailedCommand, subagentCards, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
+import { approvalSummary, approvalText, askNeedsRaw, askTitle, chatReducer, contextPercent, describeTool, editedPaths, emptyChat, lastFailedCommand, subagentCards, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
 
 type Ev = ChatEvent extends infer E ? (E extends { chatId: string } ? Omit<E, "chatId"> : never) : never;
 const run = (events: Ev[], from: ChatState = emptyChat()) =>
@@ -32,6 +32,17 @@ describe("chat reducer", () => {
     expect(card(chatReducer(background, { type: "closed" }))).toMatchObject({ status: "done", children: [{ status: "error" }] });
     // Without an answer to its call it belonged to the answer, and that is over.
     expect(card(run([...started, end], sent()))).toMatchObject({ status: "done", children: [{ status: "error" }] });
+  });
+  it("folds the whole request only when the short text leaves nothing out", () => {
+    expect(askNeedsRaw("Bash", '{"command":"ls","description":"List"}')).toBe(false);
+    expect(askNeedsRaw("Edit", '{"file_path":"src/a.ts"}')).toBe(false);
+    for (const [tool, input] of [["Bash", { command: "ls", dangerouslyDisableSandbox: true }], ["Edit", { file_path: "a.ts", old_string: "a", new_string: "b" }]] as const)
+      expect(askNeedsRaw(tool, JSON.stringify(input)), tool).toBe(true);
+  });
+  it("keeps what the safety brake stopped in the title", () => {
+    const push = '{"command":"git push origin main"}';
+    expect(askTitle({ tool: "Bash", summary: push }, (x) => x)).toBe("Uruchomić to polecenie?");
+    expect(askTitle({ tool: "Bash", summary: push, brake: [{ kind: "publish", what: "git push", target: "origin main" }] }, (x) => x)).toBe("Zezwolić: git push?");
   });
   it("D09 approval displays multiline input accurately", () => {
     const entry = { command: "first line\nsecond line" };

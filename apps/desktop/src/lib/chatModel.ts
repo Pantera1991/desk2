@@ -706,6 +706,27 @@ export function approvalText(tool: string, summary: string, tr: (text: string) =
   return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => asked), text: approvalSummary(tool, summary, tr) };
 }
 
+/** The question in plain words where the words under it say the rest. What the safety brake stopped keeps its own title. */
+export function askTitle(pend: Pick<PermissionDetails, "tool" | "summary" | "brake">, tr: (text: string) => string): string {
+  if (!pend.brake?.length) {
+    if (pend.tool === "Bash" || pend.tool === "commandExecution") return tr("Uruchomić to polecenie?");
+    if (["Edit", "Write", "MultiEdit"].includes(pend.tool)) return tr("Zmienić ten plik?");
+  }
+  return approvalText(pend.tool, pend.summary, tr, pend.brake).title;
+}
+
+/**
+ * Whether the whole request is to be open beside its short text (`approvalSummary`): when that one leaves something out.
+ * A step of the browser is told whole in words.
+ */
+export function askNeedsRaw(tool: string, summary: string): boolean {
+  if (!summary || tool === BROWSER_TOOL) return false;
+  const short = approvalSummary(tool, summary);
+  if (short === summary) return false;
+  // `description` is what the agent says about its command, it changes nothing in it.
+  return Object.entries(parseInput(summary)).some(([key, value]) => value !== short && !(tool === "Bash" && key === "description"));
+}
+
 /** The same question in one text, for places without a title. */
 export function approvalLine(tool: string, summary: string, tr: (text: string) => string, brake?: BrakeHit[]): string {
   const { title, text } = approvalText(tool, summary, tr, brake);

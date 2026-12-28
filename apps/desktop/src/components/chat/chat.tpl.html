@@ -37,22 +37,7 @@
               <sc-if value="{{fc.full}}"><sc-slot value="{{fc.card}}"></sc-slot></sc-if>
               <sc-if value="{{fc.old}}"><span class="mono muted" style="font-size:11px">Wcześniejsza wersja</span></sc-if>
             </sc-for>
-            <sc-if value="{{t.ask}}">
-              <div class="{{t.askBarClass}}">
-                <div class="stack" style="gap:6px; min-width:0; flex:1 1 100%">
-                  <span class="row section"><span class="dot dot--amber is-ask"></span>{{t.askTitle}}</span>
-                  <sc-if value="{{t.askHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{t.askCwd}}</span></sc-if>
-                  <pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:160px; overflow:auto">{{t.askSummary}}</pre>
-                  <sc-if value="{{t.askHasRaw}}"><button class="sbtn" style="align-self:flex-start" onClick="{{t.askToggle}}" aria-expanded="{{t.askOpen}}">{{t.askToggleLabel}}</button></sc-if>
-                  <sc-if value="{{t.askOpen}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:17px; margin:0; max-height:240px; overflow:auto">{{t.askRaw}}</pre></sc-if>
-                  <sc-if value="{{t.askHasAlways}}"><pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto">{{t.askAlwaysHint}}</pre></sc-if>
-                </div>
-                <div class="row"><sc-if value="{{t.askHasAlways}}"><button class="sbtn" onClick="{{t.askAlways}}">Zawsze</button></sc-if><button class="sbtn" onClick="{{t.askDeny}}">Odrzuć</button><button class="allow" onClick="{{t.askAllow}}">Zatwierdź</button></div>
-              </div>
-            </sc-if>
-            <sc-if value="{{t.askResolved}}">
-              <div class="approve-done" role="status"><span class="approve-done-dot" data-allow="{{t.askResolvedAllow}}" aria-hidden="true"></span><span>{{t.askResolvedText}}</span></div>
-            </sc-if>
+            <sc-slot value="{{t.asked}}"></sc-slot>
             <sc-if value="{{t.interrupted}}"><span class="mono muted" style="font-size:11px">Przerwano</span></sc-if>
             <sc-if value="{{t.error}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{t.errorText}}<sc-if value="{{t.errorRaw}}"><span class="chat-err-raw">{{t.errorRaw}}</span></sc-if></span></div></sc-if>
             <sc-if value="{{t.hasFoot}}">
@@ -91,6 +76,7 @@
     <sc-if value="{{hasOpenAccounts}}"><button type="button" class="quota-card-btn" onClick="{{openAccounts}}">Konta i limity</button></sc-if>
   </div>
  </sc-if>
+ <sc-slot value="{{consentBar}}"></sc-slot>
  <sc-slot value="{{questionBar}}"></sc-slot>
  <sc-slot value="{{liveNotice}}"></sc-slot>
  <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}" data-improving="{{improving}}" data-shell="{{shellMode}}" data-swarm="{{swarmMode}}">

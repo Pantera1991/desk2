@@ -80,7 +80,11 @@
 .kw-detail { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-1) var(--space-2) var(--space-3); }
 
 /* ---- ConsentCard ---- */
-.kw-consent { border-color: color-mix(in oklab, var(--amber) 46%, transparent); }
+.kw-consent { display: flex; flex-direction: column; border-color: color-mix(in oklab, var(--amber) 46%, transparent); }
+/* Long words scroll inside; the question and the answers stay. */
+.kw-consent > :is(.kw-ask, .kw-answers) { flex: none; }
+.kw-consent > .kw-what { flex: 0 1 auto; min-height: 0; overflow: auto; }
+.kw-what > * { flex: none; }
 .kw-ask { display: flex; align-items: flex-start; gap: var(--space-2\.5); padding: var(--space-3); }
 .kw-ask .badge { flex: none; }
 .kw-what { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--hairline); }
@@ -89,6 +93,9 @@
 .kw-what pre { margin: 0; max-height: 132px; overflow: auto; padding: var(--space-2) var(--space-2\.5); border-radius: var(--radius-lg); background: var(--canvas); color: var(--fg); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .kw-what p { font-size: 12px; line-height: 18px; }
 .kw-answers { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
+.kw-aside { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; }
+.kw-quiet { min-height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-lg); font-size: 12px; font-weight: 500; color: var(--fg-muted); }
+.kw-quiet:hover { background: var(--elevated-2); color: var(--fg); }
 .kw-answered { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; font-size: 12px; line-height: 20px; color: var(--fg-muted); overflow-wrap: anywhere; animation: kwIn var(--m-base) var(--m-ease-out); }
 
 /* ---- ContextCells ---- */
