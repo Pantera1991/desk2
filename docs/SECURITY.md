@@ -60,3 +60,38 @@ Desk can start a project's web frontend locally, open it in headless Chrome, map
 - **MCP tool `check_changed`** is available on demand to all Desk-connected agents and strictly scoped to the calling session's own git worktree (no path parameter is accepted; `base` refs are validated against flags/ranges). It uses only tools already installed locally in the project (never installs or downloads packages), writes nothing into the project (keeping `tsbuildinfo`, Jest cache, and green pass cache inside Desk's data folder with age and size bounds), refuses to run in Read-only mode or while Desk is locked, evaluates every planned command with the Safety brake and the session's permission mode, never compiles Rust locally, and runs through the Smooth work queue with low priority, timeouts, and full child-process-tree termination on cancellation.
 - **Phone endpoints (`FrontState`, `FrontShot`, `FrontFix`, `FrontKeep`)** enforce pairing, Desk unlock state, `Right::Sessions`, and known-project path checks. Phone state omits source file paths, line numbers, and replay steps. Screenshot names are strictly validated against traversal (`../`, slashes, symlinks).
 - **Window ACL**: `front_*` Tauri commands are granted only to the `"main"` window in `capabilities/default.json` and `build.rs`; untrusted preview webviews have zero access. Events (`front://event`) are emitted only to `"main"` and subscribed phones watching that project.
+
+# Security — Work on another computer („Twoje komputery”)
+
+One Desk works with the Desk of another computer over the same encrypted connection as the phone (iroh, `desk/1`). The code: `apps/desktop/src-tauri/src/peer`.
+
+**Say it plainly:** the rights to sessions and consents give in practice everything that the account on that computer can do, because agents run commands there. That is why the question there says "connect only a computer of your own".
+
+## Who can connect
+
+- A one-time code (128 bits, 5 minutes, one use) only lets a computer **ask**. It is apart from the code for a phone: neither works in the place of the other.
+- The person at the computer with the agents sees the name and six signs and compares them with the other screen. Without their yes nothing is paired. The question goes away after 3 minutes, and Desk has to be unlocked to answer it.
+- The signs come from the keys of both computers, the code and a number of each side. The asking side sends its number sealed (SHA-256) before it sees the other one, so somebody in the middle cannot try keys until the signs match.
+- Afterwards a computer is known by its key. Revoking it, taking a right away and locking Desk count from the next request; an answer that is being held at that moment is not given out.
+
+## What it can ask for
+
+- A list of its own, `peer::Ask`: the list of sessions, conversations, messages, consents, settings of a chat, a new session, closing one, attachments and pictures. There is no word in it for the screen, the mouse, the power, unlocking, the clipboard, terminals or a command of the window. A computer cannot use the list of the phones, and a phone cannot use this one.
+- Three rights at most: sessions, consents, files. `DeviceKind::within` takes the others away each time they are read, also when the file of the devices says otherwise.
+- `perm` of a chat needs the right to consents. Unknown settings are refused.
+
+## Consents
+
+- The safety brake checks a command where it runs, on the computer with the agents, whatever the other side does.
+- An answer names one request. A late one, or one to another request, does nothing.
+- A consent that has to be held down is held down on the asking computer too. Its Desk sees the press of the mouse or the keyboard itself (`peers_hold`, macOS only) and writes it into the request; what the page says about it is thrown away. Without a seen press the answer goes to the agent as text and the brake asks by itself.
+
+## What never goes over the connection
+
+- Passwords, tokens, API keys, sign-in files of agents and the keys of the connection (`remote-key`, `peer-key`, mode 0600). Agents use the accounts that are signed in where they work; only the names of the accounts go over.
+- Attachments that are hidden, or lie in a hidden folder, or have the name of a key (`phone::secret_place`) are refused before they are read.
+- The limit of this promise: it goes by names. When an agent writes a secret into the conversation, the text goes with the conversation, as it does to a phone.
+
+## The lock of the asking computer
+
+Every request of the window goes through `peers_*`, which refuse while Desk is locked and drop an answer that came after it was locked. The detached session windows have none of these commands.

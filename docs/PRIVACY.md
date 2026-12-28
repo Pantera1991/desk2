@@ -1,6 +1,6 @@
 # Co Desk na komputerze wysyła i zapisuje
 
-Ten plik opisuje, co nowsze funkcje Deska na komputerze wysyłają na zewnątrz i co zostawiają na dysku: obrazki w rozmowie i sprawdzanie ekranów.
+Ten plik opisuje, co nowsze funkcje Deska na komputerze wysyłają na zewnątrz i co zostawiają na dysku: obrazki w rozmowie, sprawdzanie ekranów i praca na drugim komputerze.
 Aplikacja na telefon ma osobną politykę: [`play-store/privacy-policy.pl.md`](play-store/privacy-policy.pl.md).
 
 ## Obrazki w rozmowie
@@ -70,3 +70,27 @@ Rozmowa uruchomiona falą w czacie sesji zbiera uwagi do tej sesji.
 - kopie wysłanych zdjęć w folderze `pasted`, przez 30 dni, żeby agent mógł je otworzyć.
 
 Zdjęcie powstaje, gdy zaczynasz mówić, bo dopiero koniec zdania mówi, czy to uwaga. Do tego czasu jest tylko w pamięci, a gdy to nie uwaga, znika. Desk trzyma tak najwyżej trzy ostatnie. Okien menedżerów haseł na nim nie ma, a zablokowany Desk zdjęć nie robi.
+
+## Praca na drugim komputerze
+
+Działa dopiero, gdy połączysz dwa swoje komputery w „Zdalnie i telefon”, „Twoje komputery”.
+
+**Co idzie między komputerami**
+
+- lista projektów i sesji, rozmowy z sesji razem z krokami agentów, prośby o zgodę, nazwy kont i modeli,
+- Twoje wiadomości, odpowiedzi na zgody i załączniki, które sam dodasz.
+
+Połączenie jest szyfrowane od komputera do komputera. Gdy nie da się połączyć wprost, dane idą przez przekaźnik iroh, który ich nie odczyta. Widzi za to, że dwa komputery są połączone, z jakich adresów IP i ile danych przeszło. W ustawieniach zdalnego dostępu możesz podać własny przekaźnik.
+
+**Co nie wychodzi:** hasła, tokeny, klucze i pliki logowania, ukryte pliki, ekran, schowek i pliki projektów poza obrazkami z rozmowy. Jeśli jednak agent sam wypisze sekret w rozmowie, tekst przejdzie razem z nią.
+
+**Co zostaje na dysku**
+
+| Plik | Co w nim jest | Jak długo |
+| --- | --- | --- |
+| `peer-computers.json`, `peer-key` | nazwy połączonych komputerów i własny klucz do nich | wpis do odłączenia |
+| `remote-devices.json` na komputerze, który pracuje | kto ma dostęp i jaki | do odłączenia |
+| `phone-files/` na komputerze, który pracuje | załączniki przysłane z telefonu i z drugiego komputera | do usunięcia |
+| pamięć okna | wiadomość, która czeka na połączenie; numery ostatnich 300 wiadomości, żeby żadna nie poszła dwa razy | do wysłania; numery: najnowsze 300 |
+
+Rozmowy zostają na komputerze, na którym pracuje agent. Drugi ich nie zapisuje.
