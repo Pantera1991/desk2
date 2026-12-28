@@ -5,10 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.21] - 2026-12-29
+
 ### Added
 - Mockups can be cancelled. "Cancel the mockup" in the preview, on the computer and on the phone, takes one click; a note is optional, and "Bring the mockup back" undoes it. A cancelled mockup no longer waits for you anywhere (review list, counters, Start, notices, phone), and the new filter "Cancelled" keeps it with all its versions and notes. The agent is told not to build from it. A new version saved later waits for review again, as after any other decision.
 
 ### Changed
+- Typing in a chat no longer draws the conversation again. Every key made all visible messages anew; now it makes none. Drafts are saved at most every 0.4 s while you type, and at once when you send, switch sessions, leave the field or close the window.
+- A word written by one agent no longer draws the whole Sessions screen again. In a test with several agents writing, the window used less than half of the processor time it took before, and a long session opens in about half the time.
+- Slow work no longer stops the window. 41 commands that read the disk, ask git or tmux, or wait for the temperature of the processor left the main thread. When Desk still stands still for more than a quarter of a second, it notes the time, the length and the command in `stalls.jsonl` on this computer, without any text of yours.
+- Moving circles and faces rest while they are scrolled out of view.
 - The new look, part three: the chat, in Conversations and in the tiles of Sessions. The message field says what its buttons do (rights, Persistent, Swarm, how full the context is) and has a clip for files. Copy, reply with a quote and "New conversation from here" are always under a message, not only under the pointer. Messages that wait stand on one card.
 - The new look, part four: Sessions. Whoever waits for you stands over the work tree, from all projects, also folded ones, and swarms too: what it asks, in which project and for how long. A click opens it; answers are given only there, where the whole request is seen. When nobody waits, nothing is there, and when the tree is hidden its button says how many wait. Green now means only "works" and amber only "waits for you". "Lead" moved under the name of a session, so it no longer cuts it, the tabs are as wide as their names, and the button for changes has its word.
 - An agent's request for a consent stands over the message field everywhere, also in Sessions, where it was under it. It asks a plain question ("Run this command?"), says what the safety brake stopped, and shows the whole request whenever the short text leaves something out. The answers are always Allow, Always, Reject, and stay in sight in a low tile, together with the command. With several chats in one tile each has its own request.

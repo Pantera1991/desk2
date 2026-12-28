@@ -1,0 +1,87 @@
+{
+  "top": [
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Desk mniej się przycina",
+        "text": "Pisanie nie rysuje już od nowa całej rozmowy, a praca jednego agenta nie odświeża całego ekranu Sesji. Długie rozmowy otwierają się szybciej."
+      },
+      "en": {
+        "title": "Desk stutters less",
+        "text": "Typing no longer draws the whole conversation again, and one agent's work no longer refreshes the whole Sessions screen. Long conversations open faster."
+      }
+    },
+    {
+      "show": "sesje",
+      "pl": {
+        "title": "Kto czeka na Ciebie, stoi na górze",
+        "text": "Nad listą sesji widzisz wszystkich, którzy czekają na odpowiedź, także ze zwiniętych projektów. Kliknij, żeby otworzyć sesję i odpowiedzieć."
+      },
+      "en": {
+        "title": "Whoever waits for you is on top",
+        "text": "Above the list of sessions you see everyone waiting for an answer, also from folded projects. Click to open the session and reply."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Nowy wygląd czatu",
+        "text": "Przyciski przy polu wiadomości mają podpisy, a pod wiadomościami od razu widać kopiowanie i cytowanie. Plan, kroki i pomocnicy agenta są czytelniejsi."
+      },
+      "en": {
+        "title": "A new look for the chat",
+        "text": "The buttons beside the message field have labels, and copy and quote are always visible under messages. An agent's plan, steps and helpers are easier to read."
+      }
+    },
+    {
+      "show": "rozmowa",
+      "pl": {
+        "title": "Prośba o zgodę nad polem wiadomości",
+        "text": "Zgoda stoi teraz wszędzie w tym samym miejscu i pyta prostymi słowami. Polecenie widać razem z odpowiedziami: Zezwól, Zawsze, Odrzuć."
+      },
+      "en": {
+        "title": "Permission requests above the message field",
+        "text": "A request now stands in the same place everywhere and asks in plain words. You see the command together with the answers: Allow, Always, Reject."
+      }
+    },
+    {
+      "show": "makiety",
+      "pl": {
+        "title": "Makietę można anulować",
+        "text": "Jednym kliknięciem zdejmiesz makietę, z której rezygnujesz. Przestaje czekać na Ciebie, a w każdej chwili możesz ją przywrócić.",
+        "limit": "Na telefonie wymaga nowszej aplikacji."
+      },
+      "en": {
+        "title": "Cancel a mockup",
+        "text": "One click removes a mockup you no longer want. It stops waiting for you, and you can bring it back at any time.",
+        "limit": "On the phone it needs a newer app."
+      }
+    }
+  ],
+  "faster": [
+    {
+      "pl": {
+        "title": "Mac może zasnąć przy otwartym Desku",
+        "text": "Desk nie zajmuje już głośnika, gdy nic nie gra, więc nie trzyma Maca w pracy bez potrzeby."
+      },
+      "en": {
+        "title": "The Mac can sleep with Desk open",
+        "text": "Desk no longer holds the speaker when nothing plays, so it does not keep the Mac awake for nothing."
+      }
+    }
+  ],
+  "fixes": [
+    {
+      "pl": "Plik z listy „@” wybierzesz strzałkami i wstawisz Enterem.",
+      "en": "Choose a file from the \"@\" list with the arrows and insert it with Enter."
+    },
+    {
+      "pl": "Zaznaczenie i skopiowanie długiej rozmowy bierze teraz wszystkie wiadomości.",
+      "en": "Selecting and copying a long conversation now takes all its messages."
+    },
+    {
+      "pl": "W układzie dla Windows i Linuksa znów widać nazwy sesji na kartach.",
+      "en": "On Windows and Linux the session tabs show their names again."
+    }
+  ]
+}
