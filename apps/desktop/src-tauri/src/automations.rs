@@ -1450,7 +1450,6 @@ pub struct Automations {
     night: Mutex<Option<i64>>,
     /// How long things are collected into one run.
     merge_ms: i64,
-    seq: AtomicU64,
     /// Runs the last quit cut short, until the scheduler has told of them.
     interrupted: Mutex<Vec<Run>>,
     started_ms: i64,
@@ -2358,7 +2357,6 @@ impl Automations {
             looks: tokio::sync::watch::channel(()).0,
             night: Mutex::new(None),
             merge_ms: wakes::MERGE_MS,
-            seq: AtomicU64::new(0),
         }
     }
 
@@ -2370,7 +2368,9 @@ impl Automations {
     }
 
     fn id(&self, prefix: &str) -> String {
-        format!("{prefix}{:x}{:x}", now_ms(), self.seq.fetch_add(1, Ordering::Relaxed))
+        // One counter for the program: two engines (in tests) in the same millisecond must not give the same id.
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        format!("{prefix}{:x}{:x}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
     }
 
     fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, String>) -> Result<T, String> {
