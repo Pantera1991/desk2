@@ -173,6 +173,11 @@ pub struct Layout {
     /// Speech recognition language chosen manually in Voice settings: `""` / `"pl"` (Polish, default)
     /// or `"en"` (English). Independent of UI/OS language and preserved across restarts and updates.
     pub speech_language: String,
+    /// Preferred local TTS engine: `""` / `"auto"` / `"zonos3"` (default ZONOS3-Mini),
+    /// `"reverb"` (macOS non-commercial opt-in), `"piper"`, or `"off"`.
+    pub tts_engine: String,
+    /// Selected ZONOS3-Mini Polish voice profile: `""` / `"piotr"` (default), `"marek"`, `"anna"`, or `"kasia"`.
+    pub tts_voice: String,
     /// Phone call voice engine: `"auto"` (default: ChatGPT via Codex when ready, else local),
     /// `"codex"` (ChatGPT via Codex), or `"local"` (Whisper + Reverb on this computer).
     pub call_voice: String,
@@ -449,6 +454,8 @@ impl Default for Layout {
             prompt_cache_timer: false,
             dictation_provider: String::new(),
             speech_language: String::new(),
+            tts_engine: String::new(),
+            tts_voice: String::new(),
             call_voice: crate::remote_audio_codex::CALL_VOICE_AUTO.into(),
             call_voice_consent: crate::remote_audio_codex::CALL_VOICE_CONSENT_UNSET.into(),
             bot_call_openai: Vec::new(),

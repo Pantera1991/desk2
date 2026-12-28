@@ -28,8 +28,9 @@ import { isPortable } from "@/i18n/platform";
 import { isMac } from "@/lib/platform";
 import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
+import { ReverbNonCommercialBanner } from "@/components/ReverbNonCommercialBanner";
 import { useWake, WakeControls } from "@/state/wake";
-import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, getTtsOutputMode, setTtsOutputMode, setZonos3Voice } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
 import {
@@ -575,7 +576,30 @@ export function GlosView() {
     />
     {wakeHost ? createPortal(<WakeControls />, wakeHost) : null}
     {engineHost ? createPortal(
-      <VoiceEnginePanel status={voiceStatus?.tts} model={voiceStatus?.models.find((m) => m.id === "reverb")} refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })} />,
+      <div className="stack" style={{ gap: 12 }}>
+        <ReverbNonCommercialBanner
+          ttsMode={getTtsOutputMode()}
+          activeEngine={voiceStatus?.tts?.engine}
+          onSwitchToZonos3={() => {
+            setTtsOutputMode("zonos3");
+            setZonos3Voice("piotr");
+            void updateLayout({ ttsEngine: "zonos3", ttsVoice: "piotr" })
+              .then(() => {
+                if (voiceStatus?.models.find((m) => m.id === "zonos3")?.state !== "ready") {
+                  return api.voiceModelDownload("zonos3");
+                }
+              })
+              .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+              .catch((e) => toast(t("toast.failed", { e: String(e) })));
+          }}
+        />
+        <VoiceEnginePanel
+          status={voiceStatus?.tts}
+          model={voiceStatus?.models.find((m) => m.id === "reverb")}
+          zonos3Model={voiceStatus?.models.find((m) => m.id === "zonos3")}
+          refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })}
+        />
+      </div>,
       engineHost,
     ) : null}
     {!locked && transcriptionHost ? createPortal(<TranscriptionPanel />, transcriptionHost) : null}

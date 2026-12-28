@@ -122,7 +122,7 @@ const evening = vi.hoisted(() => ({
   end: vi.fn(async () => {}),
 }));
 vi.mock("./evening", () => ({ useEvening: () => evening }));
-vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout }) }));
+vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout, updateLayout: async () => {} }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
@@ -429,7 +429,7 @@ describe("the bar over the system", () => {
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
     chats.replies.push({ say: "Widać **koszyk**.", actions: [], done: true, answer: true });
     await hear("co tu widać?", 5);
-    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "piper");
+    expect(api.voiceSpeak).toHaveBeenCalledWith("Widać koszyk.", "zonos3");
     expect(api.voiceStart).toHaveBeenCalledTimes(1);
     expect(view()).toMatchObject({ mode: "answer", listening: true });
     await emit("speaking", { state: "end", text: "Widać koszyk." });

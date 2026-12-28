@@ -329,7 +329,7 @@ Zadzwoń teraz (test)
 <sc-for list="{{speechLanguages}}" as="sl" hint-placeholder-count="2"><button aria-pressed="{{sl.active}}" onClick="{{sl.pick}}">{{sl.name}}</button></sc-for>
 </div>
 </div>
-<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Pakiet angielski (en/es/it/pt) pobiera się dopiero po ręcznym wyborze; angielskie słowa w polskim zdaniu (commit, branch, worktree) działają przez listę słów bez przełączania języka. Do głosu agentów zalecany jest Piper PL (64 MB, MIT, &lt; 50 ms).</div>
+<div class="muted" style="font-size: 13px; line-height: 20px">Lokalne rozpoznawanie mowy działa przez TinyASR (34 MB, ~60 ms). Polski jest językiem głównym od pierwszego uruchomienia i po aktualizacji — niezależnie od języka interfejsu i systemu. Domyślny lokalny głos agentów to ZONOS3-Mini (Piotr, ok. 1,1 GB, Apache-2.0 — do pracy i dla klientów).</div>
 <sc-if value="{{hasLegacyModels}}" hint-placeholder-val="{{false}}">
 <div class="between wrap" style="gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--hairline)">
 <span class="muted" style="font-size: 13px">{{legacyModelsNote}}</span>
@@ -337,11 +337,11 @@ Zadzwoń teraz (test)
 </div>
 </sc-if>
 <div class="list">
-<sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="4">
+<sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="5">
 <div class="li" style="gap: 12px; align-items: center">
 <div class="grow" style="min-width: 0">
-<div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
-<div class="muted" style="margin-top: 2px">{{sm.note}}</div>
+<div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><sc-if value="{{sm.nonCommercial}}" hint-placeholder-val="{{false}}"><span class="badge badge--amber">Tylko do użytku niekomercyjnego</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
+<div class="muted" style="margin-top: 2px">{{sm.note}}<sc-if value="{{sm.nonCommercial}}" hint-placeholder-val="{{false}}"> <a href="{{sm.licenseUrl}}" target="_blank" rel="noreferrer">Zobacz licencję (CC BY-NC 4.0)</a></sc-if></div>
 <sc-if value="{{sm.busy}}" hint-placeholder-val="{{false}}"><div class="bar" style="margin-top: 8px"><i style="width: {{sm.pct}}; background: var(--accent); transition: width 0.35s"></i></div></sc-if>
 </div>
 <span class="mono muted" style="min-width: 70px; text-align: right">{{sm.size}}</span>

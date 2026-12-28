@@ -47,6 +47,7 @@ const RUST_CRATES = [
   "apps/desktop/src-tauri/front-check",
   "apps/desktop/src-tauri/fans-helper",
   "apps/desktop/src-tauri/reverb-helper",
+  "apps/desktop/src-tauri/zonos3-helper",
   "apps/desktop/src-tauri",
   "apps/serve",
   "apps/mobile/native/desk-iroh",

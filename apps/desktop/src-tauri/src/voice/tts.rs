@@ -10,6 +10,10 @@
 //! command or PowerShell script.
 use super::model::{Cancellable, DownloadEvent, ModelInfo, Progress, percent};
 use super::reverb_download::{self, Range, Response};
+use super::zonos3_model::{
+    DEFAULT_ZONOS3_VOICE, ZONOS3_MODEL_ID, Zonos3Model, find_zonos3_helper, normalize_voice,
+};
+use super::zonos3_session::{Zonos3Control, Zonos3Session};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sherpa_rs::{
@@ -84,23 +88,107 @@ pub struct EngineStatus {
     pub reason: Option<&'static str>,
     /// This build can run Reverb at all, whichever engine speaks now.
     pub reverb: bool,
+    /// This build can run ZONOS3-Mini at all, whichever engine speaks now.
+    pub zonos3: bool,
+    /// Selected synthetic Polish ZONOS3-Mini voice (`"piotr"`, `"marek"`, `"anna"`, `"kasia"`).
+    pub voice: &'static str,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn resolve_engine_status(
+    configured: &str,
+    voice: &'static str,
+    zonos3_helper: bool,
+    zonos3_weights: bool,
+    zonos3_failed: bool,
+    mac: bool,
+    reverb_helper: bool,
+    reverb_weights: bool,
+    reverb_failed: bool,
+    piper_ready: bool,
+    system_ready: bool,
+) -> EngineStatus {
+    let reverb_supported = mac && reverb_helper;
+    let reverb_ready = reverb_supported && reverb_weights && !reverb_failed;
+    let zonos3_ready = zonos3_helper && zonos3_weights && !zonos3_failed;
+    let fallback_engine = |allow_reverb: bool, allow_zonos3: bool| -> &'static str {
+        if allow_zonos3 && zonos3_ready {
+            ZONOS3_MODEL_ID
+        } else if allow_reverb && reverb_ready {
+            MODEL_ID
+        } else if piper_ready {
+            PIPER_MODEL_ID
+        } else if system_ready {
+            "system"
+        } else {
+            "unavailable"
+        }
+    };
+    let (engine, reason) = match configured.trim().to_ascii_lowercase().as_str() {
+        "reverb" => {
+            if !mac {
+                (fallback_engine(false, true), Some("unsupported_platform"))
+            } else if !reverb_helper {
+                (fallback_engine(false, true), Some("helper_missing"))
+            } else if !reverb_weights {
+                (fallback_engine(false, true), Some("weights_missing"))
+            } else if reverb_failed {
+                (fallback_engine(false, true), Some("start_failed"))
+            } else {
+                (MODEL_ID, None)
+            }
+        }
+        "piper" | "piper-pl" => {
+            if piper_ready {
+                (PIPER_MODEL_ID, None)
+            } else {
+                (
+                    if system_ready { "system" } else { "unavailable" },
+                    Some("weights_missing"),
+                )
+            }
+        }
+        _ => {
+            // Default local voice across macOS, Windows, and Linux is ZONOS3-Mini ("piotr").
+            // While weights are missing or the helper failed, fall back to the previous voice
+            // while keeping `reason` populated so the user sees why.
+            if !zonos3_helper {
+                (fallback_engine(true, false), Some("helper_missing"))
+            } else if !zonos3_weights {
+                (fallback_engine(true, false), Some("weights_missing"))
+            } else if zonos3_failed {
+                (fallback_engine(true, false), Some("start_failed"))
+            } else {
+                (ZONOS3_MODEL_ID, None)
+            }
+        }
+    };
+    EngineStatus {
+        engine,
+        reason,
+        reverb: reverb_supported,
+        zonos3: zonos3_helper,
+        voice,
+    }
+}
+
+#[cfg(test)]
 fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, system: bool) -> EngineStatus {
-    let reason = if !supported { Some("unsupported_platform") }
-        else if !helper { Some("helper_missing") }
-        else if !weights { Some("weights_missing") }
-        else if failed { Some("start_failed") }
-        else { None };
-    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason, reverb: supported && helper }
+    resolve_engine_status("reverb", DEFAULT_ZONOS3_VOICE, false, false, false, supported, helper, weights, failed, false, system)
 }
 
-/// Piper speaks where Reverb does not, but the list of models still has to know whether Reverb can run here.
+#[cfg(test)]
 fn with_piper(reverb: EngineStatus, piper: bool) -> EngineStatus {
     if reverb.engine == "reverb" || !piper {
         return reverb;
     }
-    EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: reverb.reverb }
+    EngineStatus {
+        engine: PIPER_MODEL_ID,
+        reason: None,
+        reverb: reverb.reverb,
+        zonos3: reverb.zonos3,
+        voice: reverb.voice,
+    }
 }
 
 /// Payload emitted on `voice://speaking`.
@@ -215,7 +303,7 @@ const WINDOWS_SAPI_SCRIPT: &str = concat!(
     "if ($t.Length -gt 0) { $s.Speak($t) }",
 );
 
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -228,7 +316,7 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-fn is_regular_executable_file(path: &Path) -> bool {
+pub(super) fn is_regular_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1244,31 +1332,40 @@ pub(crate) fn start_piper_download(app: &AppHandle) -> Result<(), String> {
 }
 
 struct QueueState {
-    queue: VecDeque<(String, bool)>,
+    queue: VecDeque<(String, Option<String>)>,
     generation: u64,
     worker_started: bool,
 }
 
 struct Inner {
+    support: PathBuf,
     state: Mutex<QueueState>,
     cv: Condvar,
     active_child: Mutex<Option<Child>>,
+    zonos3: Arc<Zonos3Model>,
     reverb: ReverbEngine,
     piper: Arc<PiperModel>,
     system: SystemEngine,
     reverb_failed: AtomicBool,
     piper_failed: AtomicBool,
+    zonos3_failed: AtomicBool,
     speaking: AtomicBool,
     hushed: Arc<AtomicBool>,
     external_speaking: AtomicBool,
     played: Arc<Mutex<crate::remote_audio::cut_in::Played>>,
     recent_spoken: Mutex<VecDeque<Vec<String>>>,
     playback_tail: Mutex<Option<Instant>>,
+    configured_engine: Mutex<String>,
+    configured_voice: Mutex<&'static str>,
     helper_control: Arc<super::reverb_session::Control>,
     remote_helper_control: Arc<super::reverb_session::Control>,
     remote_helper: Mutex<super::reverb_session::Session>,
-    /// Call id currently owning `remote_helper`, so ending another call never cancels it.
+    zonos3_control: Arc<Zonos3Control>,
+    remote_zonos3_control: Arc<Zonos3Control>,
+    remote_zonos3: Mutex<Zonos3Session>,
+    /// Call id currently owning remote TTS, so ending another call never cancels it.
     active_remote_call: Mutex<Option<String>>,
+    worker_handle: Mutex<Option<thread::JoinHandle<()>>>,
     shutdown: AtomicBool,
 }
 
@@ -1277,12 +1374,33 @@ impl Inner {
         self.state.lock().unwrap().generation == generation
     }
 
+    fn zonos3_available(&self) -> bool {
+        find_zonos3_helper().is_some()
+            && self.zonos3.ready()
+            && !self.zonos3_failed.load(Ordering::Acquire)
+    }
+
+    fn reverb_ready(&self) -> bool {
+        self.reverb.available() && !self.reverb_failed.load(Ordering::Acquire)
+    }
+
     fn piper_available(&self) -> bool {
         self.piper.ready() && !self.piper_failed.load(Ordering::Acquire)
     }
 
+    fn current_voice(&self) -> &'static str {
+        *self.configured_voice.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn current_configured_engine(&self) -> String {
+        self.configured_engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     fn can_speak(&self) -> Result<(), String> {
-        if self.piper_available() {
+        if self.zonos3_available() || self.piper_available() {
             return Ok(());
         }
         self.select().map(|_| ())
@@ -1298,14 +1416,21 @@ impl Inner {
     }
 
     fn status(&self) -> EngineStatus {
-        let reverb = engine_status(
+        let configured = self.current_configured_engine();
+        let voice = self.current_voice();
+        resolve_engine_status(
+            &configured,
+            voice,
+            find_zonos3_helper().is_some(),
+            self.zonos3.ready(),
+            self.zonos3_failed.load(Ordering::Acquire),
             cfg!(target_os = "macos"),
             find_reverb_helper().is_some(),
             self.reverb.model.ready(),
             self.reverb_failed.load(Ordering::Acquire),
+            self.piper_available(),
             self.system.available(),
-        );
-        with_piper(reverb, self.piper_available())
+        )
     }
 
     fn playback(&self, active: bool) {
@@ -1338,8 +1463,9 @@ impl Inner {
         if let Some(child) = child {
             kill_process_tree(child);
         }
-        // Cancel only the active generation and buffered audio, not the warm helper.
+        // Cancel only the active generation and buffered audio, not the warm helpers.
         self.helper_control.cancel();
+        self.zonos3_control.cancel();
         self.hushed.store(false, Ordering::Release);
         self.external_speaking.store(false, Ordering::Release);
         self.played.lock().unwrap().cut(Instant::now());
@@ -1352,12 +1478,24 @@ pub struct Tts {
 }
 
 impl Tts {
-    pub fn new(support: &Path, reverb_model: Arc<ReverbModel>, piper_model: Arc<PiperModel>) -> Self {
-        let _ = support;
+    pub fn new(
+        support: &Path,
+        zonos3_model: Arc<Zonos3Model>,
+        reverb_model: Arc<ReverbModel>,
+        piper_model: Arc<PiperModel>,
+    ) -> Self {
+        let layout = crate::layout::load(&crate::layout::desk2_path(support));
+        let voice = normalize_voice(&layout.tts_voice);
         let remote_helper_control = Arc::new(super::reverb_session::Control::default());
         let remote_helper = Mutex::new(super::reverb_session::Session::new(remote_helper_control.clone()));
+        let remote_zonos3_control = Arc::new(Zonos3Control::default());
+        let remote_zonos3 = Mutex::new(Zonos3Session::new(
+            support.to_path_buf(),
+            remote_zonos3_control.clone(),
+        ));
         Self {
             inner: Arc::new(Inner {
+                support: support.to_path_buf(),
                 state: Mutex::new(QueueState {
                     queue: VecDeque::new(),
                     generation: 0,
@@ -1365,37 +1503,72 @@ impl Tts {
                 }),
                 cv: Condvar::new(),
                 active_child: Mutex::new(None),
+                zonos3: zonos3_model,
                 reverb: ReverbEngine::new(reverb_model),
                 piper: piper_model,
                 system: SystemEngine::default(),
                 reverb_failed: AtomicBool::new(false),
                 piper_failed: AtomicBool::new(false),
+                zonos3_failed: AtomicBool::new(false),
                 speaking: AtomicBool::new(false),
                 hushed: Arc::new(AtomicBool::new(false)),
                 external_speaking: AtomicBool::new(false),
                 played: Arc::new(Mutex::new(crate::remote_audio::cut_in::Played::default())),
                 recent_spoken: Mutex::new(VecDeque::with_capacity(6)),
                 playback_tail: Mutex::new(None),
+                configured_engine: Mutex::new(layout.tts_engine),
+                configured_voice: Mutex::new(voice),
                 helper_control: Arc::default(),
                 remote_helper_control,
                 remote_helper,
+                zonos3_control: Arc::default(),
+                remote_zonos3_control,
+                remote_zonos3,
                 active_remote_call: Mutex::new(None),
+                worker_handle: Mutex::new(None),
                 shutdown: AtomicBool::new(false),
             }),
         }
     }
 
-    /// Validates an engine is available, queues `text`, and returns immediately.
-    pub fn speak(&self, app: &AppHandle, text: String) -> Result<(), String> {
-        self.speak_with_preference(app, text, false)
+    pub fn set_preferences(&self, engine: &str, voice: &str) {
+        *self
+            .inner
+            .configured_engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = engine.trim().to_string();
+        *self
+            .inner
+            .configured_voice
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = normalize_voice(voice);
     }
 
-    /// Like `speak`, optionally preferring ultra-fast Piper PL (keeping Reverb-TTS for local mode).
+    /// Validates an engine is available, queues `text`, and returns immediately.
+    pub fn speak(&self, app: &AppHandle, text: String) -> Result<(), String> {
+        self.speak_with_engine(app, text, None)
+    }
+
+    /// Like `speak`, optionally preferring ultra-fast Piper PL when ZONOS3-Mini is not active.
     pub fn speak_with_preference(
         &self,
         app: &AppHandle,
         text: String,
         prefer_piper: bool,
+    ) -> Result<(), String> {
+        let engine_override = if prefer_piper && self.inner.status().engine != ZONOS3_MODEL_ID {
+            Some(PIPER_MODEL_ID.to_string())
+        } else {
+            None
+        };
+        self.speak_with_engine(app, text, engine_override)
+    }
+
+    pub fn speak_with_engine(
+        &self,
+        app: &AppHandle,
+        text: String,
+        engine_override: Option<String>,
     ) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
@@ -1403,30 +1576,34 @@ impl Tts {
         }
         if text.len() > 8000 { return Err("Tekst do przeczytania jest za długi (maksymalnie 8000 bajtów)".into()); }
         self.inner.can_speak()?;
-        self.enqueue(app, text, prefer_piper)
+        self.enqueue(app, text, engine_override)
     }
 
-    /// Loads Reverb, so that it answers at once a moment later. Without it there is nothing to load.
+    /// Pre-warms the active local neural voice (ZONOS3-Mini or Reverb) without sound.
     pub fn warm(&self, app: &AppHandle) -> Result<(), String> {
-        if self.inner.status().engine != "reverb" { return Ok(()); }
-        self.enqueue(app, String::new(), false)
+        let active = self.inner.status().engine;
+        if active != ZONOS3_MODEL_ID && active != MODEL_ID {
+            return Ok(());
+        }
+        self.enqueue(app, String::new(), None)
     }
 
     /// An empty text only gets the engine ready.
-    fn enqueue(&self, app: &AppHandle, text: String, prefer_piper: bool) -> Result<(), String> {
+    fn enqueue(&self, app: &AppHandle, text: String, engine_override: Option<String>) -> Result<(), String> {
         let silent = text.is_empty();
         let mut st = self.inner.state.lock().unwrap();
         if st.queue.len() >= 32 { return Err("Kolejka głosu jest pełna".into()); }
         if !st.worker_started {
             let inner = Arc::clone(&self.inner);
             let handle = app.clone();
-            thread::Builder::new()
+            let join = thread::Builder::new()
                 .name("voice-tts".into())
                 .spawn(move || worker_loop(handle, inner))
                 .map_err(|e| e.to_string())?;
+            *self.inner.worker_handle.lock().unwrap() = Some(join);
             st.worker_started = true;
         }
-        st.queue.push_back((text, prefer_piper));
+        st.queue.push_back((text, engine_override));
         // Mark speaking immediately on enqueue so the microphone capture thread never
         // races ahead of worker_loop and records the onset of Desk's own TTS.
         if !silent { self.inner.speaking.store(true, Ordering::Release); }
@@ -1439,16 +1616,57 @@ impl Tts {
         self.inner.stop();
     }
 
-    pub fn status(&self) -> EngineStatus { self.inner.status() }
-
-    /// True when local Reverb-TTS is installed, ready, and has not failed.
-    pub(crate) fn reverb_available(&self) -> bool {
-        self.inner.status().engine == "reverb"
+    /// Terminates every running local TTS helper cleanly before Desk exits (no orphans).
+    pub fn shutdown(&self) {
+        self.inner.stop();
+        self.inner.shutdown.store(true, Ordering::Release);
+        self.inner.cv.notify_all();
+        self.inner.remote_zonos3_control.cancel();
+        self.inner.remote_helper_control.cancel();
+        if let Ok(mut session) = self.inner.remote_zonos3.lock() {
+            session.shutdown();
+        }
+        if let Some(handle) = self.inner.worker_handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
+        }
     }
 
-    /// Pre-warms the dedicated remote-call Reverb helper in a background thread.
+    pub fn status(&self) -> EngineStatus { self.inner.status() }
+
+    pub(crate) fn clear_zonos3_failed(&self) {
+        self.inner.zonos3_failed.store(false, Ordering::Release);
+    }
+
+    /// True when local Reverb-TTS is installed, ready, and has not failed.
+    #[allow(dead_code)]
+    pub(crate) fn reverb_available(&self) -> bool {
+        self.inner.reverb_ready()
+    }
+
+    /// Pre-warms the dedicated remote-call local voice helper in a background thread.
     pub(crate) fn warm_remote_reverb(&self) {
-        if !self.reverb_available() {
+        let active = self.inner.status().engine;
+        if active == ZONOS3_MODEL_ID {
+            let Some(helper) = find_zonos3_helper() else { return };
+            let inner = Arc::clone(&self.inner);
+            let _ = thread::Builder::new()
+                .name("voice-remote-zonos3-warm".into())
+                .spawn(move || {
+                    let voice = inner.current_voice();
+                    if let Ok(mut session) = inner.remote_zonos3.lock() {
+                        let _ = session.synthesize_stream(
+                            &helper,
+                            inner.zonos3.dir(),
+                            voice,
+                            "Tak.",
+                            &|| !inner.shutdown.load(Ordering::Acquire),
+                            &mut |_, _| Ok(()),
+                        );
+                    }
+                });
+            return;
+        }
+        if !self.inner.reverb_ready() {
             return;
         }
         let inner = Arc::clone(&self.inner);
@@ -1463,9 +1681,9 @@ impl Tts {
             });
     }
 
-    /// Cancels an in-flight remote Reverb synthesis ONLY when `call_id` currently owns it,
-    /// so ending one phone call never interrupts another call's Reverb voice.
-    pub(crate) fn cancel_remote_reverb_for(&self, call_id: &str) {
+    /// Cancels an in-flight remote TTS synthesis ONLY when `call_id` currently owns it,
+    /// so ending one phone call never interrupts another call's voice.
+    pub(crate) fn cancel_remote_tts_for(&self, call_id: &str) {
         let owns = self
             .inner
             .active_remote_call
@@ -1474,13 +1692,20 @@ impl Tts {
             .as_deref()
             == Some(call_id);
         if owns {
+            self.inner.remote_zonos3_control.cancel();
             self.inner.remote_helper_control.cancel();
         }
     }
 
-    /// Synthesizes `text` sentence-by-sentence via Desk's Reverb-TTS (same Polish voice preset)
-    /// into 16 kHz mono `f32` PCM slices streamed to `on_pcm`. Temporary WAVs are deleted immediately.
-    pub(crate) fn synthesize_reverb_16k(
+    #[cfg(test)]
+    pub(crate) fn cancel_remote_reverb_for(&self, call_id: &str) {
+        self.cancel_remote_tts_for(call_id);
+    }
+
+    /// Synthesizes `text` using Desk's active local voice (ZONOS3-Mini "Piotr" or the user's
+    /// chosen voice by default, falling back to Reverb or Piper PL) into 16 kHz mono `f32` PCM
+    /// slices streamed to `on_pcm`.
+    pub(crate) fn synthesize_local_16k(
         &self,
         call_id: &str,
         text: &str,
@@ -1489,18 +1714,6 @@ impl Tts {
     ) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() || !alive() {
-            return Ok(());
-        }
-        if !self.reverb_available() {
-            return Err("Reverb-TTS nie jest dostępny".into());
-        }
-        let spec = self.inner.reverb.build_command(text)?;
-        let mut session = self
-            .inner
-            .remote_helper
-            .lock()
-            .map_err(|_| "Reverb-TTS jest zajęty".to_string())?;
-        if !alive() {
             return Ok(());
         }
         struct ActiveCallGuard<'a> {
@@ -1515,23 +1728,127 @@ impl Tts {
                 }
             }
         }
-        *self
-            .inner
-            .active_remote_call
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(call_id.to_string());
-        let _owner_guard = ActiveCallGuard {
-            slot: &self.inner.active_remote_call,
-            id: call_id,
-        };
-        let mut voice = super::playback::CallResampler::new();
-        let res = session
-            .speak(&spec, alive, |wav_path| on_pcm(&voice.push_wav(wav_path)?))
-            .and_then(|()| on_pcm(&voice.finish()));
-        if res.is_err() && alive() {
-            self.inner.reverb_failed.store(true, Ordering::Release);
+        let status = self.inner.status();
+        if status.engine == ZONOS3_MODEL_ID
+            && let Some(helper) = find_zonos3_helper()
+        {
+            let mut session = self
+                .inner
+                .remote_zonos3
+                .lock()
+                .map_err(|_| "ZONOS3-Mini jest zajęty".to_string())?;
+            if !alive() {
+                return Ok(());
+            }
+            *self
+                .inner
+                .active_remote_call
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(call_id.to_string());
+            let _owner_guard = ActiveCallGuard {
+                slot: &self.inner.active_remote_call,
+                id: call_id,
+            };
+            let mut voice_resampler = super::playback::CallResampler::new();
+            let res = session
+                .synthesize_stream(
+                    &helper,
+                    self.inner.zonos3.dir(),
+                    status.voice,
+                    text,
+                    alive,
+                    &mut |samples, sr| {
+                        let out = voice_resampler.push_f32(samples, sr);
+                        if !out.is_empty() {
+                            on_pcm(&out)?;
+                        }
+                        Ok(())
+                    },
+                )
+                .and_then(|()| {
+                    let tail = voice_resampler.finish();
+                    if !tail.is_empty() {
+                        on_pcm(&tail)?;
+                    }
+                    Ok(())
+                });
+            if res.is_ok() || !alive() {
+                return res;
+            }
+            self.inner.zonos3_failed.store(true, Ordering::Release);
+            drop(session);
         }
-        res
+
+        if self.inner.reverb_ready() {
+            let spec = self.inner.reverb.build_command(text)?;
+            let mut session = self
+                .inner
+                .remote_helper
+                .lock()
+                .map_err(|_| "Reverb-TTS jest zajęty".to_string())?;
+            if !alive() {
+                return Ok(());
+            }
+            *self
+                .inner
+                .active_remote_call
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(call_id.to_string());
+            let _owner_guard = ActiveCallGuard {
+                slot: &self.inner.active_remote_call,
+                id: call_id,
+            };
+            let mut voice = super::playback::CallResampler::new();
+            let res = session
+                .speak(&spec, alive, |wav_path| on_pcm(&voice.push_wav(wav_path)?))
+                .and_then(|()| on_pcm(&voice.finish()));
+            if res.is_err() && alive() {
+                self.inner.reverb_failed.store(true, Ordering::Release);
+            }
+            return res;
+        }
+
+        if self.inner.piper_available() {
+            let (model, tokens, data_dir) = self.inner.piper.paths();
+            let mut tts = VitsTts::new(VitsTtsConfig {
+                model,
+                tokens,
+                data_dir,
+                length_scale: 1.0,
+                noise_scale: 0.667,
+                noise_scale_w: 0.8,
+                silence_scale: 0.2,
+                onnx_config: OnnxConfig {
+                    provider: "cpu".into(),
+                    debug: false,
+                    num_threads: 4,
+                },
+                tts_config: CommonTtsConfig {
+                    max_num_sentences: 1,
+                    silence_scale: 0.2,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let audio = tts
+                .create(text, 0, 1.0)
+                .map_err(|e| format!("Synteza Piper PL nie powiodła się: {e}"))?;
+            if !alive() {
+                return Ok(());
+            }
+            let mut resampler = super::playback::CallResampler::new();
+            let out = resampler.push_f32(&audio.samples, audio.sample_rate);
+            if !out.is_empty() {
+                on_pcm(&out)?;
+            }
+            let tail = resampler.finish();
+            if !tail.is_empty() {
+                on_pcm(&tail)?;
+            }
+            return Ok(());
+        }
+
+        Err("Lokalny silnik mowy nie jest dostępny".into())
     }
 
     /// Also suppress recognition of the audio tail after playback stops.
@@ -1575,6 +1892,7 @@ pub fn voice_tts_retry(app: AppHandle) -> Result<EngineStatus, String> {
         return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
     }
     let tts = app.state::<Tts>();
+    tts.inner.zonos3_failed.store(false, Ordering::Release);
     tts.inner.reverb_failed.store(false, Ordering::Release);
     tts.inner.piper_failed.store(false, Ordering::Release);
     Ok(tts.status())
@@ -1582,9 +1900,7 @@ pub fn voice_tts_retry(app: AppHandle) -> Result<EngineStatus, String> {
 
 impl Drop for Tts {
     fn drop(&mut self) {
-        self.inner.stop();
-        self.inner.shutdown.store(true, Ordering::Release);
-        self.inner.cv.notify_one();
+        self.shutdown();
     }
 }
 
@@ -1676,31 +1992,149 @@ fn speak_with_piper(
     )
 }
 
+fn speak_with_zonos3(
+    app: &AppHandle,
+    inner: &Inner,
+    session: &mut Zonos3Session,
+    my_gen: u64,
+    text: &str,
+    voice: &str,
+) -> Result<(), String> {
+    if !inner.is_current(my_gen) {
+        return Ok(());
+    }
+    let helper = find_zonos3_helper().ok_or_else(|| {
+        tr!(
+            "Brak programu pomocniczego zonos3-tts-helper w tej paczce Deska.",
+            "Missing zonos3-tts-helper sidecar in this Desk build."
+        )
+        .to_string()
+    })?;
+    let stopped = Arc::new(AtomicBool::new(false));
+    inner.zonos3_control.set_playback_stop(Some(stopped.clone()));
+    struct StopGuard<'a>(&'a Zonos3Control);
+    impl Drop for StopGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set_playback_stop(None);
+        }
+    }
+    let _stop_guard = StopGuard(&inner.zonos3_control);
+    // Same path as Piper and Reverb, so `hush` works and the microphone can
+    // tell Desk's own voice from the user's.
+    let player = super::playback::Playback::start_with_ref(
+        app,
+        super::playback::OutputSource::Tts,
+        stopped,
+        Arc::clone(&inner.hushed),
+        Some(Arc::clone(&inner.played)),
+    )?;
+    let res = session.synthesize_stream(
+        &helper,
+        inner.zonos3.dir(),
+        voice,
+        text,
+        &|| inner.is_current(my_gen),
+        &mut |samples, sr| {
+            player.push_whole_f32(samples, sr);
+            Ok(())
+        },
+    );
+    if !inner.is_current(my_gen) {
+        player.clear();
+        return Ok(());
+    }
+    res?;
+    player.wait_until_played(|| inner.is_current(my_gen))
+}
+
 fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
+    let mut zonos3_session = Zonos3Session::new(inner.support.clone(), inner.zonos3_control.clone());
     let mut helper = super::reverb_session::Session::new(inner.helper_control.clone());
     let mut piper_tts: Option<VitsTts> = None;
     loop {
-        let (text, prefer_piper, my_gen) = {
+        let next = {
             let mut st = inner.state.lock().unwrap();
-            loop {
-                if inner.shutdown.load(Ordering::Acquire) { return; }
-                if let Some((text, prefer_piper)) = st.queue.pop_front() {
-                    break (text, prefer_piper, st.generation);
-                }
-                st = inner.cv.wait_timeout(st, Duration::from_secs(1)).unwrap().0;
-                helper.idle();
+            if inner.shutdown.load(Ordering::Acquire) { return; }
+            if let Some((text, engine_override)) = st.queue.pop_front() {
+                Some((text, engine_override, st.generation))
+            } else {
+                let _ = inner.cv.wait_timeout(st, Duration::from_secs(1)).unwrap();
+                None
             }
+        };
+        let Some((text, engine_override, my_gen)) = next else {
+            if inner.shutdown.load(Ordering::Acquire) { return; }
+            zonos3_session.idle();
+            if let Ok(mut remote) = inner.remote_zonos3.try_lock() {
+                remote.idle();
+            }
+            helper.idle();
+            continue;
         };
         let engine = inner.status();
         let _ = app.emit_to("main", "voice://engine", engine.clone());
         if text.is_empty() {
             // One word that nobody hears. A failure shows when there is something to say.
-            if engine.engine == "reverb" && let Ok(spec) = inner.reverb.build_command("Tak.") {
+            if engine.engine == ZONOS3_MODEL_ID
+                && let Some(bin) = find_zonos3_helper()
+            {
+                let _ = zonos3_session.synthesize_stream(
+                    &bin,
+                    inner.zonos3.dir(),
+                    engine.voice,
+                    "Tak.",
+                    &|| inner.is_current(my_gen),
+                    &mut |_, _| Ok(()),
+                );
+            } else if engine.engine == MODEL_ID
+                && let Ok(spec) = inner.reverb.build_command("Tak.")
+            {
                 let _ = helper.speak(&spec, || inner.is_current(my_gen), |_| Ok(()));
             }
             continue;
         }
-        let use_piper = engine.engine == PIPER_MODEL_ID || (prefer_piper && inner.piper_available());
+
+        let requested = engine_override.as_deref().map(str::trim);
+        let want_reverb = requested == Some("reverb") && inner.reverb_ready();
+        let want_piper = matches!(requested, Some("piper" | "piper-pl")) && inner.piper_available();
+        let use_zonos3 = !want_reverb
+            && !want_piper
+            && (engine.engine == ZONOS3_MODEL_ID
+                || (requested == Some(ZONOS3_MODEL_ID) && inner.zonos3_available()));
+
+        if use_zonos3 {
+            if !inner.is_current(my_gen) {
+                continue;
+            }
+            inner.record_spoken_text(&text);
+            inner.playback(true);
+            emit_speaking(&app, "start", &text);
+            let outcome = speak_with_zonos3(
+                &app,
+                &inner,
+                &mut zonos3_session,
+                my_gen,
+                &text,
+                engine.voice,
+            );
+            if outcome.is_ok() || !inner.is_current(my_gen) {
+                if inner.is_current(my_gen) {
+                    inner.playback(false);
+                    emit_speaking(&app, "end", &text);
+                }
+                continue;
+            }
+            // ZONOS3 failed mid-flight: mark start_failed, inform UI, and fall through to previous voice.
+            inner.zonos3_failed.store(true, Ordering::Release);
+            let _ = app.emit_to("main", "voice://engine", inner.status());
+            if inner.is_current(my_gen) {
+                inner.playback(false);
+                emit_speaking(&app, "end", &text);
+            }
+        }
+
+        let effective = inner.status();
+        let use_piper = want_piper || (!want_reverb && effective.engine == PIPER_MODEL_ID);
         if use_piper {
             if !inner.is_current(my_gen) {
                 continue;
@@ -1723,13 +2157,14 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
             }
             continue;
         }
+        let use_reverb = want_reverb || effective.engine == MODEL_ID;
         process_utterance(
             &inner,
             my_gen,
             &text,
             || inner.select().and_then(|e| e.build_command(&text)),
             |inner, generation, spec| {
-                if engine.engine == "reverb" {
+                if use_reverb {
                     helper.speak(&spec, || inner.is_current(generation), |file| {
                         super::playback::play_wav_with_ref(
                             &app,
@@ -1749,7 +2184,7 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
                 emit_speaking(&app, state, t);
             },
             |e| {
-                if engine.engine == "reverb" {
+                if use_reverb {
                     inner.reverb_failed.store(true, Ordering::Release);
                     let _ = app.emit_to("main", "voice://engine", inner.status());
                 }
@@ -1900,18 +2335,19 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
     let _ = app.emit_to("main", CALL_INCOMING_EVENT, call);
 }
 
-/// Queues `text` to be spoken by Reverb-TTS (if ready) or the system voice and
-/// returns immediately. Playback lifecycle arrives on `voice://speaking`.
+/// Queues `text` to be spoken by the active local voice (ZONOS3-Mini "Piotr" by default,
+/// or the user's selected engine/fallback) and returns immediately.
 #[tauri::command]
 pub fn voice_speak(app: AppHandle, text: String, engine: Option<String>) -> Result<(), String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
     }
-    if text.trim().is_empty() && engine.as_deref() == Some("reverb") {
+    if text.trim().is_empty()
+        && matches!(engine.as_deref(), None | Some("auto" | "zonos3" | "reverb"))
+    {
         return app.state::<Tts>().warm(&app);
     }
-    let prefer_piper = matches!(engine.as_deref(), Some("piper" | "piper-pl"));
-    app.state::<Tts>().speak_with_preference(&app, text, prefer_piper)
+    app.state::<Tts>().speak_with_engine(&app, text, engine)
 }
 
 /// Immediately stops active speech and drops all queued utterances.
@@ -2031,7 +2467,7 @@ mod tests {
     #[test]
     fn ready_weights_without_a_helper_do_not_claim_reverb() {
         assert_eq!(engine_status(true, false, true, false, true), EngineStatus {
-            engine: "system", reason: Some("helper_missing"), reverb: false,
+            engine: "system", reason: Some("helper_missing"), reverb: false, zonos3: false, voice: DEFAULT_ZONOS3_VOICE,
         });
     }
 
@@ -2041,10 +2477,43 @@ mod tests {
         assert_eq!(engine_status(true, true, true, true, true).reason, Some("start_failed"));
         assert_eq!(engine_status(false, true, true, false, true).reason, Some("unsupported_platform"));
         assert_eq!(engine_status(true, false, false, false, false).engine, "unavailable");
-        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None, reverb: true });
+        assert_eq!(engine_status(true, true, true, false, true), EngineStatus {
+            engine: "reverb", reason: None, reverb: true, zonos3: false, voice: DEFAULT_ZONOS3_VOICE,
+        });
         // Piper, once downloaded, does not make Reverb look available (L-12).
-        assert_eq!(with_piper(engine_status(false, false, false, false, true), true), EngineStatus { engine: PIPER_MODEL_ID, reason: None, reverb: false });
+        assert_eq!(with_piper(engine_status(false, false, false, false, true), true), EngineStatus {
+            engine: PIPER_MODEL_ID, reason: None, reverb: false, zonos3: false, voice: DEFAULT_ZONOS3_VOICE,
+        });
         assert!(with_piper(engine_status(true, true, false, false, true), true).reverb);
+    }
+
+    #[test]
+    fn default_local_voice_is_zonos3_piotr_and_falls_back_with_clear_reason_until_ready() {
+        // Ready on Linux/Windows/macOS without Reverb -> ZONOS3-Mini ("piotr") active.
+        let ready = resolve_engine_status("", "piotr", true, true, false, false, false, false, false, true, true);
+        assert_eq!(ready, EngineStatus {
+            engine: ZONOS3_MODEL_ID,
+            reason: None,
+            reverb: false,
+            zonos3: true,
+            voice: "piotr",
+        });
+
+        // Missing ZONOS3 weights on Mac with Reverb installed -> speaks Reverb, reports weights_missing.
+        let fallback_mac = resolve_engine_status("", "piotr", true, false, false, true, true, true, false, true, true);
+        assert_eq!(fallback_mac.engine, MODEL_ID);
+        assert_eq!(fallback_mac.reason, Some("weights_missing"));
+
+        // Helper failed on Windows with Piper installed -> speaks Piper, reports start_failed.
+        let fallback_win = resolve_engine_status("", "marek", true, true, true, false, false, false, false, true, true);
+        assert_eq!(fallback_win.engine, PIPER_MODEL_ID);
+        assert_eq!(fallback_win.reason, Some("start_failed"));
+        assert_eq!(fallback_win.voice, "marek");
+
+        // User explicitly picked Reverb -> stays on Reverb even when ZONOS3 is ready.
+        let explicit_reverb = resolve_engine_status("reverb", "piotr", true, true, false, true, true, true, false, true, true);
+        assert_eq!(explicit_reverb.engine, MODEL_ID);
+        assert_eq!(explicit_reverb.reason, None);
     }
 
     #[test]
@@ -2545,7 +3014,13 @@ mod tests {
     fn test_inner(tmp: &Path) -> Inner {
         let remote_helper_control = Arc::new(super::super::reverb_session::Control::default());
         let remote_helper = Mutex::new(super::super::reverb_session::Session::new(remote_helper_control.clone()));
+        let remote_zonos3_control = Arc::new(Zonos3Control::default());
+        let remote_zonos3 = Mutex::new(Zonos3Session::new(
+            tmp.to_path_buf(),
+            remote_zonos3_control.clone(),
+        ));
         Inner {
+            support: tmp.to_path_buf(),
             state: Mutex::new(QueueState {
                 queue: VecDeque::new(),
                 generation: 0,
@@ -2553,21 +3028,29 @@ mod tests {
             }),
             cv: Condvar::new(),
             active_child: Mutex::new(None),
+            zonos3: Arc::new(Zonos3Model::new(tmp)),
             reverb: ReverbEngine::new(Arc::new(ReverbModel::new(tmp))),
             piper: Arc::new(PiperModel::new(tmp)),
             system: SystemEngine::default(),
             reverb_failed: AtomicBool::new(false),
             piper_failed: AtomicBool::new(false),
+            zonos3_failed: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
             hushed: Arc::new(AtomicBool::new(false)),
             external_speaking: AtomicBool::new(false),
             played: Arc::new(Mutex::new(crate::remote_audio::cut_in::Played::default())),
             recent_spoken: Mutex::new(VecDeque::with_capacity(6)),
             playback_tail: Mutex::new(None),
+            configured_engine: Mutex::new(String::new()),
+            configured_voice: Mutex::new(DEFAULT_ZONOS3_VOICE),
             helper_control: Arc::default(),
             remote_helper_control,
             remote_helper,
+            zonos3_control: Arc::default(),
+            remote_zonos3_control,
+            remote_zonos3,
             active_remote_call: Mutex::new(None),
+            worker_handle: Mutex::new(None),
             shutdown: AtomicBool::new(false),
         }
     }

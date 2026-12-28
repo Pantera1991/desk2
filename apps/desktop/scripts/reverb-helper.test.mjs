@@ -11,12 +11,15 @@ const root = new URL("../", import.meta.url);
 test("macOS app bundles the source-built voice helper, not model weights", () => {
   const config = JSON.parse(readFileSync(new URL("src-tauri/tauri.macos.conf.json", root)));
   assert.deepEqual(config.bundle.externalBin, ["binaries/reverb-tts-helper", "binaries/desk-fans"]);
-  assert.notEqual(config.bundle.resources?.some((p) => /gguf|pte|safetensors/.test(p)), true);
+  const resources = Array.isArray(config.bundle.resources)
+    ? config.bundle.resources
+    : Object.keys(config.bundle.resources ?? {});
+  assert.notEqual(resources.some((p) => /gguf|pte|safetensors/.test(p)), true);
   const build = readFileSync(new URL("scripts/reverb-helper.mjs", root), "utf8");
   assert.match(build, /createHash\("sha256"\)/);
   assert.match(build, /18e1bd7e513971330432b4d0f5b217cf5237dbc1/);
   assert.match(build, /--target.*reverb-tts-helper/);
-  assert.ok(config.bundle.resources.includes("binaries/reverb-third-party.txt"));
+  assert.ok(resources.includes("binaries/reverb-third-party.txt"));
 });
 
 test("reverb-helper cache reuse requires matching input stamp, license file, and working binary", async () => {

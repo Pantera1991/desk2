@@ -465,7 +465,7 @@ export class Component extends DCLogic {
     const pipeline = rawPipeline.map((p) => ({
       ...p,
       ms:isBrowserPreview() ? p.ms : "—",
-      label: !preview && p.label === "Reverb-TTS" ? this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…") : this.tr(p.label),
+      label: !preview && (p.label === "ZONOS3-Mini" || p.label === "Reverb-TTS") ? this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…") : this.tr(p.label),
       detail: this.tr(p.detail),
     }));
 

@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node scripts/reverb-helper.mjs && node scripts/stt-helper.mjs --optional && pnpm assets:models && pnpm build",
+    "beforeBuildCommand": "node scripts/reverb-helper.mjs && node scripts/zonos3-helper.mjs --optional && node scripts/stt-helper.mjs --optional && pnpm assets:models && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -34,6 +34,13 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": false,
+    "resources": {
+      "zonos3/laci_heads/zonos3_mini_heads_pl.json": "zonos3/laci_heads/zonos3_mini_heads_pl.json",
+      "zonos3/voices/Piotr.npy": "zonos3/voices/Piotr.npy",
+      "zonos3/voices/Marek.npy": "zonos3/voices/Marek.npy",
+      "zonos3/voices/Anna.npy": "zonos3/voices/Anna.npy",
+      "zonos3/voices/Kasia.npy": "zonos3/voices/Kasia.npy"
+    },
     "targets": [
       "app",
       "dmg",

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { extractTargetTriple, nativeBundleConfig, releaseConfig, requireSttHelper } from "./release-tauri.mjs";
+import { extractTargetTriple, nativeBundleConfig, releaseConfig, requireSttHelper, requireZonos3Helper } from "./release-tauri.mjs";
 import { stripNativeCpuFlags } from "../apps/desktop/scripts/stt-helper.mjs";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
@@ -114,11 +114,30 @@ test("release build fails with a clear message when desk-stt-helper sidecar is m
   }
 });
 
-test("tauri.stt.conf.json uses object resources so Windows DLL bundle resources merge without dropping GPL notice", () => {
+test("tauri.stt.conf.json uses object resources so Windows DLL bundle resources merge without dropping notices", () => {
   const sttConf = JSON.parse(
     fs.readFileSync(path.join(rootDir, "apps/desktop/src-tauri/tauri.stt.conf.json"), "utf8"),
   );
-  assert.deepEqual(sttConf.bundle?.externalBin, ["binaries/desk-stt-helper"]);
+  assert.deepEqual(sttConf.bundle?.externalBin, ["binaries/desk-stt-helper", "binaries/zonos3-tts-helper"]);
   assert.equal(Array.isArray(sttConf.bundle?.resources), false);
   assert.equal(sttConf.bundle?.resources?.["binaries/stt-third-party.txt"], "stt-third-party.txt");
+  assert.equal(sttConf.bundle?.resources?.["binaries/zonos3-third-party.txt"], "zonos3-third-party.txt");
+
+  const emptyDir = fs.mkdtempSync(path.join(rootDir, ".voice-work-zonos3-release-test-"));
+  try {
+    assert.throws(
+      () => requireZonos3Helper(emptyDir, "darwin", "arm64"),
+      /ZONOS3-Mini sidecar.*zonos3-tts-helper-aarch64-apple-darwin/,
+    );
+    assert.throws(
+      () => requireZonos3Helper(emptyDir, "win32", "x64"),
+      /zonos3-tts-helper-x86_64-pc-windows-msvc\.exe/,
+    );
+    assert.throws(
+      () => requireZonos3Helper(emptyDir, "linux", "x64"),
+      /zonos3-tts-helper-x86_64-unknown-linux-gnu/,
+    );
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
 });

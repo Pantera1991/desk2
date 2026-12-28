@@ -9,7 +9,7 @@ import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
 import { ONBOARDING_QUERY, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
-import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
+import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import { PhoneApps } from "@/components/PhoneApps";
 import { WindowThemePreview } from "@/components/WindowThemePreview";
 import type { RemotePairing } from "@desk2/protocol";
@@ -240,7 +240,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           {step === "features" && <div className="stack">
             <p className="muted">{t("onboard.featureHint")}</p>
             <div className="onboard-permission"><div><strong>{t("onboard.voice")}</strong><p className="muted">{t("onboard.voiceHint")}</p></div><Switch label={t("onboard.voice")} checked={draft.voiceEnabled === true} onChange={value => patchDraft({ voiceEnabled: value })} /></div>
-            {draft.voiceEnabled === true && native && snapshot.platform === "macos" && <ReverbDownloadPanel />}
+            {draft.voiceEnabled === true && native && <Zonos3DownloadPanel />}
             <div className="onboard-permission"><div><strong>{t("onboard.gestures")}</strong><p className="muted">{t("onboard.gesturesHint")}</p></div><Switch label={t("onboard.gestures")} checked={draft.gesturesEnabled === true} onChange={value => patchDraft({ gesturesEnabled: value })} /></div>
           </div>}
           {step === "theme" && <div className="stack">

@@ -45,6 +45,11 @@ pnpm dev
 
 Browser preview of the UI (no Tauri, sample data): `pnpm dev:web`.
 
+## Local voices
+
+- **ZONOS3-Mini (default on macOS, Windows, and Linux):** default Polish voice **Piotr** (plus **Marek**, **Anna**, **Kasia**). Native helper code is **MIT**, weights and synthetic voice profiles are **Apache-2.0** — safe to use at work and for clients. Model weights (~1.1 GB) are downloaded only after you click Download.
+- **Reverb-TTS (optional on macOS Apple Silicon) — Non-commercial use only:** Do not use this voice at work or for clients. For work, choose ZONOS3-Mini. Weights are licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (downloaded separately, never bundled).
+
 ## License
 
-MIT.
+MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled helpers and optional model notices.
