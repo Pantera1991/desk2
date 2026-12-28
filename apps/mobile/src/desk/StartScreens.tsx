@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Image, ScrollView, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, Image, ScrollView, TextInput, View } from 'react-native';
 import type { PhoneRights } from '@desk2/protocol';
 import logo from '../../assets/logo.png';
 import { QrScanner } from '../components/QrScanner';
@@ -14,6 +14,15 @@ export function HelloScreen({ w, onCode, onDemo, onPolicy, onBack }: {
   onDemo?: () => void; onPolicy?: () => void; onBack?: () => void;
 }) {
   const [link, setLink] = useState<string | null>(null);
+  const pasting = link !== null;
+  useEffect(() => {
+    if (!pasting) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setLink(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [pasting]);
   return (
     <Page bottom>
       {onBack ? <Top title={w.changeComputer} onBack={onBack} backLabel={w.back} /> : null}
