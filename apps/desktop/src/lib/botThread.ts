@@ -9,6 +9,7 @@ import {
   activeHistoryBackend,
   ChatHistoryWriter,
   clearHistoryWindow,
+  corruptPathFromError,
   getHistoryWindow,
   INITIAL_DISK_WINDOW,
   LOAD_MORE_DISK_WINDOW,
@@ -19,6 +20,7 @@ import {
   setHistoryWindow,
   upsertLocalIndex,
   type ChatHistoryBackend,
+  type ChatHistoryIndexEntry,
   type StoredConversation,
 } from "./chatHistory";
 import type { Turn } from "./chatModel";
@@ -103,19 +105,42 @@ function savedChat(botId: string): SavedBotChat {
 }
 
 const botHydrating = new Map<string, Promise<void>>();
+const botRecovering = new Map<string, Promise<void>>();
+const botRecoveredSession = new Map<string, string>();
 const botLoadedFromDisk = new Set<string>();
 const botDeferredWrite = new Set<string>();
 
-/** Awaits initial disk hydration for a bot chat (used by the phone bridge). */
+/** Awaits initial disk hydration and transcript recovery for a bot chat (used by the phone bridge). */
 export async function ensureBotLoaded(botId: string): Promise<void> {
-  const pending = botHydrating.get(botThreadId(botId));
+  const id = botThreadId(botId);
+  const pending = botHydrating.get(id);
   if (pending) await pending;
+  const recovering = botRecovering.get(id);
+  if (recovering) await recovering;
+}
+
+/** Triggers one-time transcript recovery for an already-open bot chat once legacy migration writes it to disk. */
+export function ingestMigratedBot(
+  store: ChatStore,
+  entry: ChatHistoryIndexEntry,
+  history: ChatHistoryBackend | null = activeHistoryBackend(),
+): void {
+  if (entry.kind !== "bot" || !history || !store.get(entry.id)) return;
+  if (!entry.recoveredComplete && !botHydrating.has(entry.id)) {
+    void recoverBotIfNeeded(store, entry.id, history, {
+      owner: entry.owner,
+      sessionId: entry.sessionId,
+      knownRecoveredComplete: entry.recoveredComplete,
+    });
+  }
 }
 
 /** Deletes a bot's persisted conversation file and index entry. */
 export function deleteBotHistory(botId: string, history: ChatHistoryBackend | null = activeHistoryBackend()): void {
   const id = botThreadId(botId);
   botHydrating.delete(id);
+  botRecovering.delete(id);
+  botRecoveredSession.delete(id);
   botLoadedFromDisk.delete(id);
   botDeferredWrite.delete(id);
   clearHistoryWindow(id);
@@ -184,6 +209,104 @@ async function loadOlderBotTurns(store: ChatStore, id: string, history: ChatHist
   }
 }
 
+async function handleCorruptBotRead(
+  store: ChatStore,
+  id: string,
+  history: ChatHistoryBackend,
+  corruptPath: string,
+  expectedClear: number,
+  pageOwner?: SessionOwner,
+  pageSessionId?: string | null,
+): Promise<void> {
+  const cur = store.get(id);
+  if (!cur || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
+  const sessionId = pageSessionId ?? cur.chat.sessionId ?? null;
+  let noticePath = corruptPath;
+  if (sessionId && history.recover) {
+    const owner = pageOwner ?? store.sessionOwner?.(id);
+    const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
+    const res = await history.recover({
+      id,
+      agent,
+      account: owner?.account ?? cur.meta.account ?? null,
+      cwd: cur.meta.cwd || null,
+      sessionId,
+      olderChunk: false,
+      limit: INITIAL_DISK_WINDOW,
+      repairCorrupt: true,
+    }).catch(() => null);
+    if (!store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
+    if (res && res.foundTranscript && (res.addedTotal > 0 || res.prependedTurns.length > 0)) {
+      if (res.quarantinedPath) noticePath = res.quarantinedPath;
+      botRecoveredSession.set(id, sessionId);
+      registerOlderLoader(id, () => loadOlderBotTurns(store, id, history));
+      if (res.prependedTurns.length) {
+        store.prependTurns?.(id, reopened(id, res.prependedTurns).turns);
+      }
+      setHistoryWindow(id, {
+        diskPrefix: res.startOffset,
+        hasMoreTranscript: res.hasMoreInTranscript,
+        loading: false,
+        corruptNotice: { recovered: true, path: noticePath },
+      });
+      return;
+    }
+  }
+  setHistoryWindow(id, {
+    loading: false,
+    corruptNotice: { recovered: false, path: noticePath },
+  });
+}
+
+function recoverBotIfNeeded(
+  store: ChatStore,
+  id: string,
+  history: ChatHistoryBackend,
+  opts?: { owner?: SessionOwner; sessionId?: string | null; knownRecoveredComplete?: boolean; knownStartOffset?: number },
+): Promise<void> {
+  if (!history.recover) return Promise.resolve();
+  const existing = botRecovering.get(id);
+  if (existing) return existing;
+  const cur = store.get(id);
+  if (!cur) return Promise.resolve();
+  const sessionId = opts?.sessionId ?? cur.chat.sessionId ?? null;
+  if (!sessionId || opts?.knownRecoveredComplete) return Promise.resolve();
+  const prefix = opts?.knownStartOffset ?? getHistoryWindow(id).diskPrefix;
+  if (prefix > 0 || botRecoveredSession.get(id) === sessionId) return Promise.resolve();
+  const expectedClear = store.clearCount?.(id) ?? 0;
+  const owner = opts?.owner ?? store.sessionOwner?.(id);
+  const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
+  let job: Promise<void> | undefined;
+  job = (async () => {
+    try {
+      const res = await history.recover!({
+        id,
+        agent,
+        account: owner?.account ?? cur.meta.account ?? null,
+        cwd: cur.meta.cwd || null,
+        sessionId,
+        olderChunk: false,
+        limit: INITIAL_DISK_WINDOW,
+      }).catch(() => null);
+      if (!res || !store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
+      botRecoveredSession.set(id, sessionId);
+      registerOlderLoader(id, () => loadOlderBotTurns(store, id, history));
+      setHistoryWindow(id, {
+        diskPrefix: res.startOffset,
+        hasMoreTranscript: res.hasMoreInTranscript,
+        loading: false,
+      });
+      if (res.prependedTurns.length) {
+        store.prependTurns?.(id, reopened(id, res.prependedTurns).turns);
+      }
+    } finally {
+      if (botRecovering.get(id) === job) botRecovering.delete(id);
+    }
+  })();
+  botRecovering.set(id, job);
+  return job;
+}
+
 function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBackend): Promise<void> {
   const existing = botHydrating.get(id);
   if (existing) return existing;
@@ -195,6 +318,13 @@ function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBa
       if (!store.get(id) || (store.clearCount?.(id) ?? 0) !== expectedClear) return;
       botLoadedFromDisk.add(id);
       if (page) {
+        if (page.corruptPath) {
+          if (page.turns.length) {
+            store.prependTurns?.(id, reopened(id, page.turns).turns);
+          }
+          await handleCorruptBotRead(store, id, history, page.corruptPath, expectedClear, page.owner, page.sessionId);
+          return;
+        }
         setHistoryWindow(id, {
           diskPrefix: page.startOffset,
           hasMoreTranscript: page.hasMoreInTranscript,
@@ -204,35 +334,20 @@ function hydrateBotFromDisk(store: ChatStore, id: string, history: ChatHistoryBa
         if (page.turns.length) {
           store.prependTurns?.(id, reopened(id, page.turns).turns);
         }
-        const sessionId = page.sessionId ?? store.get(id)?.chat.sessionId ?? null;
-        if (sessionId && !page.recoveredComplete && page.startOffset === 0 && history.recover) {
-          const cur = store.get(id);
-          if (cur) {
-            const owner = page.owner ?? store.sessionOwner?.(id);
-            const agent = owner?.program === "agy" ? "agy" : owner?.agent ?? (cur.meta.autoModel ? "auto" : threadModel(cur.meta).agent);
-            const res = await history.recover({
-              id,
-              agent,
-              account: owner?.account ?? cur.meta.account ?? null,
-              cwd: cur.meta.cwd || null,
-              sessionId,
-              olderChunk: false,
-              limit: INITIAL_DISK_WINDOW,
-            }).catch(() => null);
-            if (res && store.get(id) && (store.clearCount?.(id) ?? 0) === expectedClear) {
-              setHistoryWindow(id, {
-                diskPrefix: res.startOffset,
-                hasMoreTranscript: res.hasMoreInTranscript,
-                loading: false,
-              });
-              if (res.prependedTurns.length) {
-                store.prependTurns?.(id, reopened(id, res.prependedTurns).turns);
-              }
-            }
-          }
-        }
+        await recoverBotIfNeeded(store, id, history, {
+          owner: page.owner,
+          sessionId: page.sessionId,
+          knownRecoveredComplete: page.recoveredComplete,
+          knownStartOffset: page.startOffset,
+        });
       }
-    } catch { /* ignore */ } finally {
+    } catch (err) {
+      const corruptPath = corruptPathFromError(err);
+      if (corruptPath !== null && store.get(id) && (store.clearCount?.(id) ?? 0) === expectedClear) {
+        botLoadedFromDisk.add(id);
+        await handleCorruptBotRead(store, id, history, corruptPath, expectedClear);
+      }
+    } finally {
       if (botHydrating.get(id) === job) botHydrating.delete(id);
     }
   })();
@@ -365,6 +480,8 @@ export function keepBotThreads(
         clearSeen.set(id, curClear);
         writer?.cancel(id);
         botHydrating.delete(id);
+        botRecovering.delete(id);
+        botRecoveredSession.delete(id);
         botDeferredWrite.delete(id);
         botLoadedFromDisk.add(id);
         clearHistoryWindow(id);

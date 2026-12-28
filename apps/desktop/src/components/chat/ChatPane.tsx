@@ -31,6 +31,7 @@ import { Component, type ChatPaneProps } from "./chat.logic";
 import { SessionLinksProvider } from "./SessionLinksProvider";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
+import { CorruptHistoryBar } from "./CorruptHistoryBar";
 import { DiskPauseBar } from "./DiskPauseBar";
 import { ToolsOffBar } from "./ToolsOffBar";
 import { GoneFolderBar, goneText } from "./GoneFolderBar";
@@ -560,12 +561,27 @@ export function ChatPane({
     };
   }, [thread?.chat.busy, threadId, cwd, store, props, artifacts]);
 
+  const revealCorruptFile = useCallback((path: string) => {
+    void api.revealPath(path).catch(async () => {
+      const parent = path.replace(/[\\/][^\\/]+$/, "");
+      if (parent && parent !== path) {
+        await api.revealPath(parent).catch(async () => {
+          const grand = parent.replace(/[\\/][^\\/]+$/, "");
+          if (grand && grand !== parent) {
+            await api.revealPath(grand).catch((e) => toastRef.current(String(e)));
+          }
+        });
+      }
+    });
+  }, []);
+
   if (!props) return null;
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
       {thread && <DiskPauseBar meta={thread.meta} />}
       {thread && <ToolsOffBar meta={thread.meta} layout={layout} />}
       {gone && <GoneFolderBar project={goneFrom} onContinue={props.actions.setFolder} />}
+      {historyWindow.corruptNotice && <CorruptHistoryBar notice={historyWindow.corruptNotice} onReveal={revealCorruptFile} />}
       <ChatCardProvider value={cardEnv}>
         <SessionLinksProvider own={thread?.meta.tile}>
           <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
