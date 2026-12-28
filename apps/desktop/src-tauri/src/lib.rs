@@ -1545,6 +1545,7 @@ fn open_session_selected(
     model:Option<String>,effort:Option<String>,
     extra: &[String],
     permission: Option<&str>,
+    approve_workflow_report: bool,
     permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
@@ -1674,7 +1675,7 @@ fn open_session_selected(
         let runtime = env::runtime_dir(&env::support_dir());
         brake::hook::set_alone(&runtime, &slug, false);
         brake::hook::remember(&runtime, &[PathBuf::from(&info.path)]);
-        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, permission.unwrap_or_else(|| saved_layout.perm_for(&info.agent)), approve_workflow_report, permit)
     })?;
     drop(owners);
     if let Some(saver) = handle.try_state::<restore::Saver>() {
@@ -1699,6 +1700,7 @@ fn start_terminal(
     acct_env: &[(String, String)],
     nesting_depth: u32,
     perm_default: &str,
+    approve_workflow_report: bool,
     permit: lock::Permit,
 ) -> Result<(), String> {
     let tmux::SessionInfo { slug, path, agent, instance, account } = info;
@@ -1759,7 +1761,7 @@ fn start_terminal(
         } else {
             Vec::new()
         };
-        match mcp.0.register_tile_session_at_depth(&slug, &agent, &path, &home, &acct_env, &browser_servers, nesting_depth) {
+        match mcp.0.register_tile_session_with_options(&slug, &agent, &path, &home, &acct_env, &browser_servers, nesting_depth, approve_workflow_report) {
             Ok(reg) => reg,
             Err(e) => {
                 eprintln!("mcp: failed to register session {slug} ({agent}): {e}");
@@ -1813,7 +1815,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), lock::Permit::Unlocked)
+            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), false, lock::Permit::Unlocked)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1899,7 +1901,7 @@ fn open_session(
         return Ok(slug);
     }
     let first = task.map(|t| agents::prompt_args(&agent, t)).transpose()?.unwrap_or_default();
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, lock::Permit::Unlocked)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &first, None, false, lock::Permit::Unlocked)
 }
 
 /// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
@@ -1936,7 +1938,7 @@ fn reopen_session(
     let accounts = accounts::list(&env::support_dir(), &env::home());
     let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
     let opened = open_session_selected(
-        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, lock::Permit::Unlocked,
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], None, false, lock::Permit::Unlocked,
     )?;
     let _owners = app.owners();
     tiles::goes_on(&app.hooks.state_dir, &opened, &slug, born)?;
@@ -2300,6 +2302,7 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
         snap.effort,
         &[],
         None,
+        false,
         lock::Permit::Unlocked,
     )?;
     if opened != slug {
@@ -4029,6 +4032,10 @@ impl mcp::McpHost for DesktopMcpHost {
         tiles::depth(&self.app.state::<App>().hooks.state_dir, slug)
     }
 
+    fn is_swarm_session(&self, slug: &str) -> bool {
+        self.app.try_state::<flow::host::AppFlows>().is_some_and(|f| f.0.is_swarm_session(slug))
+    }
+
     fn list_bots(&self) -> Vec<automations::Bot> {
         self.app.state::<automations::AppAutomations>().0.list()
     }
@@ -4258,6 +4265,7 @@ impl mcp::McpHost for DesktopMcpHost {
             effort.map(Into::into),
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
             permission,
+            false,
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {

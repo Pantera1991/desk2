@@ -366,7 +366,18 @@ impl Host for DeskHost {
             self.seen().insert(slug.clone(), Seen::new(&slug));
             return Ok(Opened { slug, dir: path, branch });
         };
-        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
+        let swarm_member = run.def.is_swarm();
+        let slug = open_new(
+            &self.app,
+            &path,
+            agent,
+            account,
+            role.model.clone(),
+            role.effort.clone(),
+            &arguments(agent, trusted, &path, swarm_member),
+            swarm_member,
+            lock::Permit::OwnersRun,
+        )?;
         self.seen().insert(slug.clone(), Seen::new(&slug));
         Ok(Opened { slug, dir: path, branch })
     }
@@ -582,8 +593,10 @@ fn is_signed_in(id: &str, home: &Path, all: &[accounts::Account]) -> bool {
 }
 
 /// What an agent needs so that no question stops it at night.
-fn arguments(agent: &str, trusted: bool, dir: &str) -> Vec<String> {
+fn arguments(agent: &str, trusted: bool, dir: &str, swarm_member: bool) -> Vec<String> {
     match agent {
+        // Swarm members hand their work in via Desk's workflow_report tool; allow only that tool silently.
+        "claude" if swarm_member => vec![format!("--allowedTools=mcp__desk__{}", super::tools::REPORT)],
         "codex" => vec!["-c".into(), "check_for_update_on_startup=false".into()],
         // For this session only; nothing is written to its settings.
         "antigravity" if trusted => vec!["--settings".into(), json!({ "trustedWorkspaces": [dir] }).to_string()],
@@ -598,7 +611,7 @@ pub(crate) fn delegated_arguments(agent: &str, home: &Path, env: &[(String, Stri
     let real = |p: &Path| p.canonicalize().map(crate::discovery::strip_verbatim_on_windows).unwrap_or_else(|_| p.into());
     let (from, to) = (real(lead), real(Path::new(dir)));
     let own = from == to || crate::orchestrator::verify_worktree_link(&from, &to).is_ok();
-    arguments(agent, own && trusts(agent, home, env, lead), dir)
+    arguments(agent, own && trusts(agent, home, env, lead), dir, false)
 }
 
 fn startup_question_warning(trust: bool, bypass: bool) -> Option<String> {
@@ -655,10 +668,37 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 
 /// Opens a session next to the ones already there; never takes over one of them.
 #[allow(clippy::too_many_arguments)]
-fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
+fn open_new(
+    app: &AppHandle,
+    path: &str,
+    agent: &str,
+    account: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    extra: &[String],
+    approve_workflow_report: bool,
+    permit: lock::Permit,
+) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, None, permit)?;
+    let slug = crate::open_session_selected(
+        app,
+        path.into(),
+        agent.into(),
+        instance,
+        None,
+        None,
+        false,
+        account,
+        0,
+        tiles::View::Term,
+        model,
+        effort,
+        extra,
+        None,
+        approve_workflow_report,
+        permit,
+    )?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
@@ -1041,9 +1081,10 @@ mod tests {
 
     #[test]
     fn only_a_trusted_copy_is_opened_without_a_question() {
-        assert_eq!(arguments("antigravity", true, "/k \"x\""), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
-        assert!(arguments("antigravity", false, "/k").is_empty() && arguments("claude", true, "/k").is_empty());
-        assert_eq!(arguments("codex", false, "/k"), ["-c", "check_for_update_on_startup=false"]);
+        assert_eq!(arguments("antigravity", true, "/k \"x\"", false), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
+        assert!(arguments("antigravity", false, "/k", false).is_empty() && arguments("claude", true, "/k", false).is_empty());
+        assert_eq!(arguments("claude", false, "/k", true), ["--allowedTools=mcp__desk__workflow_report"]);
+        assert_eq!(arguments("codex", false, "/k", false), ["-c", "check_for_update_on_startup=false"]);
     }
 
     #[test]

@@ -1474,9 +1474,17 @@ impl Chat {
             } else if self.config.permission == Permission::Yolo {
                 turn.allow_yolo(&mut events)
             } else {
+                let in_swarm = self.desk_mcp.as_ref().is_some_and(|mcp| {
+                    let slug = mcp
+                        .chat_id
+                        .strip_prefix("seschat:")
+                        .or_else(|| mcp.chat_id.strip_prefix("tile:"))
+                        .unwrap_or(&mcp.chat_id);
+                    mcp.engine.is_swarm_session(slug)
+                });
                 turn.allow_looking(&mut events).or_else(|| {
                     (self.config.permission != Permission::Read && process.desk_mcp.is_some())
-                        .then(|| turn.allow_desk_gated(&mut events))
+                        .then(|| turn.allow_desk_gated(&mut events, in_swarm))
                         .flatten()
                 })
             }

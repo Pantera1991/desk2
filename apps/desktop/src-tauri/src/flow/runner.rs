@@ -354,6 +354,16 @@ impl Flows {
         self.start_with(project, id, hash, StartOptions::default())
     }
 
+    /// Whether `slug` is an open session belonging to a running swarm.
+    pub fn is_swarm_session(&self, slug: &str) -> bool {
+        lock(&self.slots).iter().any(|s| {
+            s.run.active()
+                && s.run.def.is_swarm()
+                && (s.run.roles.values().any(|r| r.slug.as_deref() == Some(slug))
+                    || s.run.sessions.contains_key(slug))
+        })
+    }
+
     /// The same with what the owner has changed on the card.
     pub fn start_with(&self, project: &Path, id: &str, hash: &str, options: StartOptions) -> Result<String, String> {
         self.start_by(project, id, hash, options, None)
