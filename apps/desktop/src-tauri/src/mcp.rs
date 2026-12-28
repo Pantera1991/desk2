@@ -133,7 +133,7 @@ pub const CHAT_TOOLS: &[&str] = &[
 ];
 /// Custom workflows of the calling session's project. They only write a definition
 /// down or hand work in, so nobody is asked and no limit applies.
-pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report"];
+pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report", "workflow_add_tasks", "workflow_board"];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
     "ask_web_chat",
@@ -4713,7 +4713,7 @@ fn short_conversation(id: &str, chat: &Value, max_turns: usize) -> Value {
 /// Characters that show nothing or turn the text around (Default_Ignorable_Code_Point and Bidi_Control in Unicode):
 /// with them the text that the person reads could differ from the text sent. The joiners U+200C and U+200D and the
 /// selectors U+FE0E and U+FE0F stay, because emoji and some scripts need them.
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     matches!(c,
         '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
@@ -6388,6 +6388,8 @@ mod tests {
             ("send_task", json!({ "session": "other", "task": forged })),
             ("handoff_conversation", json!({ "summary": forged })),
             ("workflow_report", json!({ "result": "ok", "summary": forged })),
+            ("workflow_add_tasks", json!({ "tasks": [{ "title": "Makieta", "detail": forged }] })),
+            ("workflow_board", json!({ "post": forged })),
         ] {
             let e = engine.call_tool_blocking(&tile, tool, &args).unwrap_err();
             assert!(e.contains("wysyła tylko Desk"), "{tool}: {e}");

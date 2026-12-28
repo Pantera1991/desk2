@@ -152,7 +152,7 @@ fn a_limit_error_hands_over_what_desk_knows() {
 #[test]
 fn a_result_given_just_before_the_limit_counts() {
     let mut s = fixing(relay());
-    s.ev(Event::Reported { role: "naprawia".into(), report: Report { result: "ok".into(), summary: "gotowe".into(), items: None, question: None } }).unwrap();
+    s.ev(Event::Reported { role: "naprawia".into(), report: Report { result: "ok".into(), summary: "gotowe".into(), items: None, ..Report::default() } }).unwrap();
     s.runs_out("naprawia");
     assert_eq!(s.working(), ["sprawdza"]);
     assert!(s.briefs.is_empty());

@@ -6,19 +6,43 @@
 //! every new item becomes a case of its own. A case that comes back to a
 //! starting session ends, and its changes are committed. When all cases of a
 //! round have ended, the next round starts or the run ends.
-use super::def::{ASIDE, Access, Definition, Link, Role, Seat, Stuck, slug};
+use super::def::{ASIDE, Access, Definition, Link, MAX_FILES, MAX_SESSIONS, Role, Seat, Stuck, Task, base, clean_path, on_part, part_no, same_title, slug};
 use super::prompt;
+use parts::Part;
+pub use parts::{TestState, Tested, Tests};
 use seats::Handing;
 pub use seats::{AccountRun, Limit, Parked};
+pub use board::{Post, Woken, handle};
+pub use versions::{Version, VersionState};
 use crate::owner_events::What;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+#[path = "run/board.rs"]
+mod board;
+#[path = "run/leader.rs"]
+mod leader;
+#[path = "run/home.rs"]
+mod home;
+#[path = "run/story.rs"]
+mod story;
+pub use home::{MainState, Way, MAIN_PROOF};
+pub use story::FileChange;
+use home::Main;
+use story::{Check, Mark, Outcome, Session, Trouble};
+#[path = "run/parts.rs"]
+mod parts;
 #[path = "run/seats.rs"]
 mod seats;
+#[path = "run/stops.rs"]
+mod stops;
+#[path = "run/versions.rs"]
+mod versions;
 
 /// How long open turns may finish after the hour of the end.
 const LAST_TURN_MS: i64 = 10 * 60_000;
+/// How long after that hour the tests of the joined work may still run.
+const LAST_TESTS_MS: i64 = 30 * 60_000;
 /// No sign of life for this long: the session is stuck.
 const QUIET_MS: i64 = 15 * 60_000;
 /// A turn has ended for good, not just paused between two steps.
@@ -88,12 +112,14 @@ pub struct Turn {
     pub mark: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ReportItem {
     pub title: String,
-    #[serde(default)]
     pub detail: String,
+    /// Files and folders it is about, where the session knows them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,13 +131,16 @@ pub struct Ask {
 }
 
 /// What a session hands in through `workflow_report`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub result: String,
     pub summary: String,
     pub items: Option<Vec<ReportItem>>,
     pub question: Option<Ask>,
+    /// The number of the version it has chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<u8>,
 }
 
 impl Report {
@@ -123,6 +152,7 @@ impl Report {
             items.truncate(MAX_ITEMS);
             for i in items {
                 (i.title, i.detail) = (clip(&i.title, 200), clip(&i.detail, MAX_TEXT));
+                i.files = i.files.iter().filter(|f| !f.trim().is_empty()).filter_map(|f| clean_path(f)).take(MAX_FILES).collect();
             }
         }
         if let Some(q) = &mut self.question {
@@ -158,11 +188,15 @@ struct Step {
 #[serde(rename_all = "kebab-case")]
 pub enum JobState {
     Queued,
+    /// For the cases in `after`, or a session that rests until something happens.
+    Waiting,
     Active,
     /// Several sessions have its changes at once, each as a part of its own.
     Split,
     /// Ended; its changes are being committed.
     Saving,
+    /// A finished part, waiting for its turn to be joined with the rest.
+    Merging,
     /// Set aside until the owner answers.
     Aside,
     Done,
@@ -171,6 +205,10 @@ pub enum JobState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abandoned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<Trouble>,
     pub id: u32,
     /// The session that has the case, or gets it next.
     pub role: String,
@@ -198,6 +236,57 @@ pub struct Job {
     /// A limit broke the case off: what the session before says about it, if anything.
     #[serde(default)]
     pub brief: Option<String>,
+    /// It is worked on in a code copy of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Part>,
+    /// It is one of several tries at the same case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<Version>,
+    /// It chooses one of the versions of this case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chooses: Option<u32>,
+    /// It repairs this: what the tests of the joined work wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// Its number in the list of tasks, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<u32>,
+    /// The case of the session that handed it out and waits for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boss: Option<u32>,
+    /// Files and folders it is to touch: work on the same ones goes one after another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// The cases it waits for now, and of those the ones it has asked for by number.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<u32>,
+    /// What the last session said when it was over.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    outcome: String,
+    /// How it ended, as the session that waits for it has heard, and as the prompt on its
+    /// way there says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    told: Option<JobState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    telling: Option<JobState>,
+    /// The session that rests with it, and still knows what it is about. Empty: nobody has
+    /// begun, there is only something to wait for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rested: Option<String>,
+    /// Since when it rests, waiting for an answer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    rest_ms: i64,
+    /// Turns it got because nobody had answered.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    alarms: u8,
+    /// Why it gets a turn again, for the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woken: Option<Woken>,
+    /// Posts on the board of the session that has it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    posts: u8,
     /// What the last session that changes files said it did.
     work: String,
     /// What its parts came back with.
@@ -209,6 +298,8 @@ pub struct Job {
 impl Job {
     pub fn new(id: u32, role: &str, round: u32) -> Self {
         Self {
+            trouble: None,
+            abandoned: false,
             id,
             role: role.into(),
             state: JobState::Queued,
@@ -225,15 +316,33 @@ impl Job {
             decided: false,
             reopened: 0,
             brief: None,
+            part: None,
+            version: None,
+            chooses: None,
+            failed: None,
+            task: None,
+            boss: None,
+            files: vec![],
+            after: vec![],
+            needs: vec![],
+            outcome: String::new(),
+            told: None,
+            telling: None,
+            rested: None,
+            rest_ms: 0,
+            alarms: 0,
+            woken: None,
+            posts: 0,
             work: String::new(),
             parts: vec![],
             halted: false,
         }
     }
 
-    /// Still on its way, or with files not saved yet.
+    /// Still on its way, or with files not saved yet. The copy of a part is nobody else's,
+    /// so there they may wait for the owner's answer.
     fn open(&self) -> bool {
-        !matches!(self.state, JobState::Aside | JobState::Done) || !self.copies.is_empty()
+        !matches!(self.state, JobState::Aside | JobState::Done) || self.part.is_none() && !self.copies.is_empty()
     }
 }
 
@@ -253,17 +362,41 @@ pub struct Item {
     pub detail: String,
     pub state: ItemState,
     pub round: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner: bool,
     pub commit: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct CopyRun {
+    pub start_from: Option<String>,
+    pub retired: bool,
     pub path: Option<String>,
     pub branch: Option<String>,
     /// The case whose changes are in this copy.
     pub held_by: Option<u32>,
     pub commits: u32,
+    /// The copy of one part: it starts from this copy and is joined into it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
+    /// The tests of the work joined here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tests: Option<Tests>,
+    /// Something was joined since the last tests...
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub untested: bool,
+    /// ...and this session did it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last: Option<String>,
+    /// Its part is finished, and then: its sessions are being closed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub over: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    leaving: bool,
+    /// A version that was not chosen: its folder goes, its branch stays.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spare: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,6 +440,27 @@ pub struct RoleRun {
     /// The results its prompt named, also when the definition has changed since.
     #[serde(default)]
     results: Vec<String>,
+    /// Why something it wrote down was not taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// The last post on the board it has seen, and the one its prompt on the way shows.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    read: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reading: Option<u64>,
+    /// The last message in the Bus when its turn began.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    turn_seq: u64,
+    /// Once this turn has ended it waits for an answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    waits: bool,
+    /// The owner has stopped it: it gets no case until they let it go on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+}
+
+fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
+    *n == T::default()
 }
 
 /// Signs of life of the current turn. Most of it changes with every look and says
@@ -332,6 +486,12 @@ struct Watch {
     /// Since when the session has been refusing its prompt (a message left unsent in it).
     #[serde(skip)]
     refused_ms: Option<i64>,
+    /// When posts were last put in front of it.
+    #[serde(skip)]
+    told_ms: Option<i64>,
+    /// Its turn was broken off and has not been seen to end: so often it is told once more.
+    #[serde(skip)]
+    halts: u8,
 }
 
 impl RoleRun {
@@ -356,7 +516,19 @@ impl RoleRun {
             watch: Watch::default(),
             report: None,
             results: vec![],
+            refused: None,
+            read: 0,
+            reading: None,
+            turn_seq: 0,
+            waits: false,
+            stopped: false,
         }
+    }
+
+    /// It has a case and its prompt: before that it can only hand in something left from
+    /// an earlier one.
+    fn heard(&self) -> bool {
+        self.job.is_some() && self.phase != Phase::Opening && (self.phase != Phase::Sending || self.watch.reminders > 0 || self.handing.is_some())
     }
 
     fn forget_session(&mut self) {
@@ -367,7 +539,8 @@ impl RoleRun {
     /// Lets go of its case; the session itself stays open.
     fn leave(&mut self, now: i64) -> Option<u32> {
         (self.phase, self.since_ms) = (Phase::Idle, now);
-        (self.report, self.handing, self.handoff) = (None, None, None);
+        (self.report, self.handing, self.handoff, self.refused) = (None, None, None, None);
+        self.waits = false;
         self.job.take()
     }
 
@@ -397,6 +570,8 @@ pub enum BusKind {
     Owner,
     Note,
     Error,
+    /// Written on the board by a session, or by Desk when it has no sender.
+    Post,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +586,9 @@ pub struct BusMsg {
     pub result: Option<String>,
     pub items: Vec<String>,
     pub question: Option<u32>,
+    /// Sessions a post is meant for: one, all with this id, or `*`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -424,12 +602,30 @@ pub struct Question {
     pub text: String,
     pub options: Vec<String>,
     pub asked_ms: i64,
+    #[serde(default)]
+    pub owner_answer_seq: Option<u64>,
     pub answer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
+    #[serde(default)]
+    pub sessions: BTreeMap<String, Session>,
+    #[serde(default)]
+    pub log: Vec<Mark>,
+    #[serde(default)]
+    pub outcome: Option<Outcome>,
+    #[serde(default)]
+    pub main: Option<Main>,
+    #[serde(default)]
+    pub result_base: Option<String>,
+    #[serde(default)]
+    pub result_name: Option<String>,
+    #[serde(default)]
+    correction: Option<home::Correction>,
+    #[serde(default)]
+    checks: Vec<Check>,
     pub id: String,
     pub flow_id: String,
     pub name: String,
@@ -456,8 +652,14 @@ pub struct Run {
     /// Goes up with every visible change (set by the runner).
     pub seq: u64,
     pub git: bool,
+    /// Sessions at work in the other runs on this computer (set by the runner).
+    #[serde(skip)]
+    pub others: usize,
     msgs: u64,
     ids: u32,
+    /// Parts so far: the last number given.
+    #[serde(default)]
+    parts: u32,
     asides: u32,
     round_commits: u32,
     stuck_rounds: u32,
@@ -487,9 +689,21 @@ pub struct Run {
     pub boot: String,
     #[serde(default)]
     left: BTreeMap<String, seats::Left>,
+    /// The owner's own sessions that work here too: Desk neither closes nor interrupts them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub borrowed: BTreeSet<String>,
 }
 
 pub enum Event {
+    Usage(BTreeMap<String, u64>),
+    Summed { files: Vec<FileChange>, revision: Result<(String, String), String> },
+    MergeHome,
+    Approached(Result<Way, String>),
+    Forwarded(Result<(), String>),
+    UnmergeHome,
+    Reverted(Result<(), String>),
+    Swept(Vec<(String, Option<String>)>),
+    Fix { text: String },
     /// Sessions as they are now, by slug.
     Tick(BTreeMap<String, Turn>),
     Opened { role: String, slug: String, dir: String, branch: Option<String> },
@@ -501,6 +715,16 @@ pub enum Event {
     Heard { role: String },
     SendFailed { role: String, error: String },
     Reported { role: String, report: Report },
+    /// The session that divides the work hands these out.
+    Tasks { role: String, tasks: Vec<Task> },
+    /// It wrote something down that could not be taken.
+    Refused { role: String, why: String },
+    /// A session writes on the board, has read it up to `read`, or wants to wait for an answer.
+    Board { role: String, text: Option<String>, wait: bool, read: u64 },
+    /// Posts were put in front of a session at work.
+    Told { role: String, upto: u64 },
+    /// Files the parts have changed so far, by copy.
+    Touched(BTreeMap<String, Vec<String>>),
     /// What the accounts show as used, by [`Seat::key`].
     Limits(BTreeMap<String, Limit>),
     /// A session near its limit describes the case for the next one...
@@ -509,10 +733,20 @@ pub enum Event {
     Briefed { role: String, text: String },
     Saved { job: u32, copy: String, commit: Option<String> },
     SaveFailed { job: u32, copy: String, error: String },
+    /// A part is in the joined copy, which is in `dir`. No commit: it had changed nothing.
+    Merged { job: u32, commit: Option<String>, dir: String, branch: String },
+    /// It changes the same as the joined work: the clash is laid out in the copy of the part.
+    Conflict { job: u32, files: Vec<String> },
+    /// The copy of a finished part is gone, or stays, and why.
+    Dropped { copy: String, kept: Option<String> },
+    Tested { copy: String, result: Tested },
     Answer { question: u32, text: String },
     Say { role: Option<String>, text: String },
     Pause,
     Resume,
+    /// One session, or all with this name; the others go on.
+    StopRole { role: String },
+    ResumeRole { role: String },
     Stop,
     Apply { def: Box<Definition>, end_at_ms: Option<i64> },
     /// Something the owner should read in the Bus.
@@ -522,15 +756,28 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Effect {
+    Sum { copy: String },
+    Approach,
+    Forward { before: String, tip: String },
+    Back { before: String, tip: String },
+    Sweep,
     Open { role: String },
     Send { role: String, slug: String, text: String },
     /// The owner's words, typed into a session as they are.
     Say { slug: String, text: String },
+    /// Posts for a session in the middle of its work.
+    Tell { role: String, slug: String, upto: u64, text: String },
     Interrupt { slug: String },
     /// Describe what the session did so far, for the one that takes over.
     Brief { role: String, slug: String, dir: String },
     Commit { job: u32, copy: String, message: String },
     SetAside { job: u32, copy: String, branch: String, message: String },
+    /// Joins the finished part in `copy` with the rest of the work in `into`.
+    Merge { job: u32, copy: String, into: String, message: String },
+    /// The part this session worked on is joined: nobody needs it any more.
+    Close { slug: String },
+    /// `keep`: only the folder, the work in it stays on its branch.
+    DropCopy { copy: String, #[serde(default)] keep: bool },
     /// `quiet`: said only after "Done for today", when it is kept for the morning.
     Notify { title: String, body: String, #[serde(default = "stands")] what: What, #[serde(default)] quiet: bool },
 }
@@ -551,11 +798,19 @@ impl Effect {
 
     /// Doing it a second time could be seen in a session.
     pub fn reaches_a_session(&self) -> bool {
-        matches!(self, Self::Open { .. } | Self::Send { .. } | Self::Say { .. } | Self::Interrupt { .. })
+        matches!(self, Self::Open { .. } | Self::Send { .. } | Self::Say { .. } | Self::Tell { .. } | Self::Interrupt { .. })
     }
 
     fn saves(&self, id: u32, name: &str) -> bool {
-        matches!(self, Self::Commit { job, copy, .. } | Self::SetAside { job, copy, .. } if *job == id && copy == name)
+        self.held().is_some_and(|(job, copy)| job == id && copy == name)
+    }
+
+    /// The case this keeps in a copy until it is done, and the copy.
+    fn held(&self) -> Option<(u32, &str)> {
+        match self {
+            Self::Commit { job, copy, .. } | Self::SetAside { job, copy, .. } | Self::Merge { job, into: copy, .. } => Some((*job, copy)),
+            _ => None,
+        }
     }
 }
 
@@ -575,11 +830,6 @@ fn clip(text: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// Two spellings of one item: case, spaces and punctuation do not matter.
-fn same_title(text: &str) -> String {
-    text.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 impl Run {
     #[allow(clippy::too_many_arguments)]
     pub fn new(id: String, project: String, def: Definition, hash: String, now_ms: i64, end_at_ms: Option<i64>, git: bool) -> Self {
@@ -587,6 +837,14 @@ impl Run {
         let copies = roles.values().map(|r| (r.copy.clone(), CopyRun::default())).collect();
         Self {
             id,
+            sessions: BTreeMap::new(),
+            log: vec![],
+            outcome: None,
+            main: None,
+            result_base: None,
+            result_name: None,
+            correction: None,
+            checks: vec![],
             flow_id: def.id.clone(),
             name: def.name.clone(),
             project,
@@ -608,8 +866,10 @@ impl Run {
             accounts: BTreeMap::new(),
             seq: 0,
             git,
+            others: 0,
             msgs: 0,
             ids: 0,
+            parts: 0,
             asides: 0,
             round_commits: 0,
             stuck_rounds: 0,
@@ -624,6 +884,7 @@ impl Run {
             cut: BTreeSet::new(),
             boot: String::new(),
             left: BTreeMap::new(),
+            borrowed: BTreeSet::new(),
         }
     }
 
@@ -631,9 +892,13 @@ impl Run {
     pub fn wants(&self, effect: &Effect) -> bool {
         let role = |id: &str| self.roles.get(id).filter(|r| r.job.is_some());
         match effect {
+            Effect::Sweep => !self.active(),
             Effect::Open { role: id } => role(id).is_some_and(|r| r.phase == Phase::Opening && r.slug.is_none()),
             Effect::Send { role: id, slug, .. } => role(id).is_some_and(|r| r.phase == Phase::Sending && r.slug.as_ref() == Some(slug)),
             Effect::Brief { role: id, .. } => role(id).is_some_and(|r| r.handing == Some(Handing::Collecting)),
+            Effect::Tell { role: id, slug, upto, .. } => {
+                role(id).is_some_and(|r| r.phase == Phase::Working && r.report.is_none() && r.slug.as_ref() == Some(slug) && r.read < *upto)
+            }
             _ => true,
         }
     }
@@ -642,7 +907,7 @@ impl Run {
     /// copy its case was given, also when a newer definition already names another one.
     pub fn to_open(&self, id: &str) -> Option<Role> {
         let (role, r) = (self.def.role(id)?, self.roles.get(id)?);
-        Some(Role { copy: r.copy.clone(), ..role.at(r.seat) })
+        Some(Role { id: id.into(), name: self.role_name(id), copy: r.copy.clone(), ..role.at(r.seat) })
     }
 
     /// Every session of the run, also the ones whose account rests.
@@ -686,6 +951,7 @@ impl Run {
                 Handing::Collecting => Handing::Collecting,
             });
         }
+        self.wait_anew(now);
         self.end_hour(now);
         if !same {
             self.left.clear();
@@ -769,7 +1035,7 @@ impl Run {
 
     /// Something goes on here without the owner, or will once a limit is back.
     pub fn works(&self) -> bool {
-        self.state == RunState::Running || (self.active() && self.closing.is_some())
+        self.state == RunState::Running || (self.active() && self.closing.is_some()) || self.proving_main().is_some()
     }
 
     /// Something in it waits for the owner.
@@ -786,20 +1052,44 @@ impl Run {
         id.and_then(|id| self.items.iter().find(|i| i.id == id))
     }
 
+    /// "Naprawia", and "Naprawia 2" for the one that works on the second part.
     pub fn role_name(&self, id: &str) -> String {
-        self.def.role(id).map_or_else(|| id.to_string(), |r| r.name.clone())
+        let name = self.def.role(id).map_or_else(|| base(id).to_string(), |r| r.name.clone());
+        part_no(id).map_or(name.clone(), |no| format!("{name} {no}"))
     }
 
     pub fn on(&mut self, ev: Event, now: i64) -> Result<Vec<Effect>, String> {
+        let was_active = self.active();
         let mut fx = Vec::new();
         match ev {
+            Event::Usage(all) => self.used(all),
+            Event::Summed { files, revision } => self.summed(files, revision, now),
+            Event::MergeHome => self.merge_home(now, &mut fx)?,
+            Event::Approached(way) => self.approached(way, now, &mut fx),
+            Event::Forwarded(result) => self.moved_forward(result, now, &mut fx),
+            Event::UnmergeHome => self.take_home_back(&mut fx)?,
+            Event::Reverted(result) => self.moved_back(result, now),
+            Event::Swept(copies) => {
+                for (copy, kept) in copies {
+                    self.dropped(&copy, kept, now);
+                }
+            }
+            Event::Fix { text } => self.fix(&text, super::runner::end_at(&self.def.end, now, now), now)?,
             Event::Tick(turns) => self.tick(&turns, now, &mut fx),
             Event::Opened { role, slug, dir, branch } => {
+                if self.def.role(&role).is_some_and(|d| d.session.as_ref() == Some(&slug)) {
+                    self.borrowed.insert(slug.clone());
+                }
+                if self.def.is_swarm() {
+                    self.session_opened(&role, &slug, now);
+                }
                 if let Some(r) = self.roles.get_mut(&role) {
                     self.cut.remove(&slug);
                     r.slug = Some(slug);
                     r.turn = TurnState::Starting;
                     r.since_ms = now;
+                    // A new session has seen nothing yet.
+                    (r.read, r.reading) = (0, None);
                     (r.watch.alive_ms, r.watch.errors) = (now, 0);
                     if let Some(c) = self.copies.get_mut(&r.copy) {
                         c.path = Some(dir);
@@ -807,8 +1097,8 @@ impl Run {
                     }
                 }
             }
-            Event::Sent { role } => self.sent(&role, false, now),
-            Event::Heard { role } => self.sent(&role, true, now),
+            Event::Sent { role } => self.sent(&role, false, now, &mut fx),
+            Event::Heard { role } => self.sent(&role, true, now, &mut fx),
             Event::OpenFailed { role, error } => {
                 let text = tr!(format!("Nie udało się otworzyć sesji: {error}"), format!("The session could not be opened: {error}"));
                 self.failed(&role, text, now, &mut fx);
@@ -840,6 +1130,11 @@ impl Run {
                 }
             }
             Event::Reported { role, report } => self.reported(&role, report)?,
+            Event::Tasks { role, tasks } => self.add_tasks(&role, tasks, now)?,
+            Event::Refused { role, why } => self.refuse(&role, &why),
+            Event::Board { role, text, wait, read } => self.posted(&role, text.as_deref(), wait, read, now)?,
+            Event::Told { role, upto } => self.heard_posts(&role, upto, now),
+            Event::Touched(files) => self.touched(&files, now),
             Event::HandedOff { role, text } => self.handed_off(&role, &text)?,
             Event::Briefed { role, text } => self.briefed(&role, text, now),
             Event::Limits(all) => {
@@ -850,13 +1145,28 @@ impl Run {
             Event::Saved { job, copy, commit } => self.saved(job, &copy, commit, now),
             Event::Note { kind, text } => drop(self.say(now, kind, None, None, text)),
             Event::SaveFailed { job, copy, error } => self.save_failed(job, &copy, &error, now, &mut fx),
+            Event::Merged { job, commit, dir, branch } => self.merged(job, commit, dir, branch, now),
+            Event::Conflict { job, files } => self.conflict(job, files, now, &mut fx),
+            Event::Dropped { copy, kept } => self.dropped(&copy, kept, now),
+            Event::Tested { copy, result } => {
+                if !self.proven_home(&copy, &result, now, &mut fx) && copy != MAIN_PROOF {
+                    self.tested(&copy, result, now, &mut fx);
+                }
+            }
             Event::Answer { question, text } => self.answer(question, &text, now)?,
             Event::Say { role, text } => self.owner_says(role.as_deref(), &text, now, &mut fx)?,
             Event::Pause => {
                 self.still_active()?;
-                self.state = RunState::Paused;
-                self.note(now, tr!("Wstrzymane. Trwające tury się dokończą.", "Paused. Open turns will finish.").into());
+                let was_paused = std::mem::replace(&mut self.state, RunState::Paused) == RunState::Paused;
+                if self.def.is_swarm() {
+                    self.note(now, tr!("Wstrzymane. Nikt teraz nie pracuje, a zmiany czekają w kopiach.", "Paused. Nobody works now and the changes wait in the copies.").into());
+                    self.halt_all(was_paused, now, &mut fx);
+                } else {
+                    self.note(now, tr!("Wstrzymane. Trwające tury się dokończą.", "Paused. Open turns will finish.").into());
+                }
             }
+            Event::StopRole { role } => self.stop_session(&role, now, &mut fx)?,
+            Event::ResumeRole { role } => self.resume_session(&role, now)?,
             Event::Resume => {
                 self.still_active()?;
                 if self.state == RunState::Paused {
@@ -866,6 +1176,7 @@ impl Run {
                         r.since_ms = now;
                         (r.watch.alive_ms, r.watch.idle_since) = (now, None);
                     }
+                    self.wait_anew(now);
                     self.note(now, tr!("Wznowione.", "Resumed.").into());
                     for e in std::mem::take(&mut self.unsaved) {
                         self.save(e, &mut fx);
@@ -874,22 +1185,54 @@ impl Run {
             }
             Event::Stop => {
                 self.still_active()?;
-                if self.jobs.iter().any(|j| !j.copies.is_empty()) {
-                    self.note(now, tr!("Niesprawdzone zmiany zostały niezapisane w kopii kodu.", "Unchecked changes are still uncommitted in the code copy.").into());
+                if let Some(correction) = &mut self.correction {
+                    correction.cancelled = true;
+                    self.state = RunState::Paused;
+                    self.halt_all(true, now, &mut fx);
+                    self.closing = Some((tr!("Poprawka zakończona przez Ciebie.", "Correction ended by you.").into(), now));
+                } else {
+                    if self.jobs.iter().any(|j| !j.copies.is_empty()) {
+                        self.note(now, tr!("Niesprawdzone zmiany zostały niezapisane w kopii kodu.", "Unchecked changes are still uncommitted in the code copy.").into());
+                    }
+                    self.end(RunState::Stopped, tr!("Zatrzymane przez Ciebie.", "Stopped by you.").into(), now);
                 }
-                self.end(RunState::Stopped, tr!("Zatrzymane przez Ciebie.", "Stopped by you.").into(), now);
             }
             Event::Apply { def, end_at_ms } => self.apply(*def, end_at_ms, now)?,
         }
         if self.active() {
             self.advance(now, &mut fx);
         }
+        // In the owner's own session a turn is broken off only when they stop it.
+        let leaves_alone = |e: &Effect| match e {
+            Effect::Close { slug } => self.borrowed.contains(slug),
+            Effect::Interrupt { slug } => self.borrowed.contains(slug) && !self.role_of(slug).is_some_and(|id| self.stands_by(id)),
+            _ => false,
+        };
+        fx.retain(|e| !leaves_alone(e));
+        for e in &fx {
+            if let Effect::Close { slug } = e {
+                self.session_closed(slug, now);
+            }
+        }
+        self.sum_up(now, &mut fx);
+        if was_active && !self.active() && self.def.is_swarm() {
+            fx.push(Effect::Sweep);
+        }
+        self.write_log(now, &fx);
+        // Whatever an agent, a file name or a test wrote into it: in a terminal it stays a text.
+        for e in &mut fx {
+            if let Effect::Send { text, .. } | Effect::Say { text, .. } | Effect::Tell { text, .. } = e {
+                *text = prompt::plain(text);
+            }
+        }
         Ok(fx)
     }
 
     // ── Sessions ────────────────────────────────────────────────────────────
 
-    fn sent(&mut self, id: &str, busy: bool, now: i64) {
+    fn sent(&mut self, id: &str, busy: bool, now: i64, fx: &mut Vec<Effect>) {
+        self.halt_late(id, now, fx);
+        let seq = self.msgs;
         let Some(r) = self.roles.get_mut(id).filter(|r| r.phase == Phase::Sending) else { return };
         if r.handing.is_some() {
             (r.phase, r.handing) = (Phase::Handing, Some(Handing::Writing(now)));
@@ -897,12 +1240,20 @@ impl Run {
             r.phase = Phase::Working;
             r.notes.clear();
         }
-        r.since_ms = now;
+        (r.since_ms, r.refused, r.waits) = (now, None, false);
+        (r.read, r.turn_seq) = (r.reading.take().unwrap_or(0).max(r.read), seq);
         let w = &mut r.watch;
         (w.alive_ms, w.busy, w.idle_since, w.errors, w.refused_ms) = (now, busy, None, 0, None);
+        if let Some(job) = r.job {
+            self.told(job);
+            if let Some(j) = self.job_mut(job) {
+                j.woken = None;
+            }
+        }
     }
 
     fn tick(&mut self, turns: &BTreeMap<String, Turn>, now: i64, fx: &mut Vec<Effect>) {
+        let swarm = self.def.is_swarm();
         let ids: Vec<String> = self.roles.keys().cloned().collect();
         for id in ids {
             let Some(r) = self.roles.get_mut(&id) else { continue };
@@ -914,6 +1265,7 @@ impl Run {
                 if turn.mark != r.watch.mark || r.watch.alive_ms == 0 {
                     (r.watch.mark, r.watch.alive_ms) = (turn.mark, now);
                 }
+                let asked = swarm && r.turn != TurnState::Approval && turn.state == TurnState::Approval && r.phase == Phase::Opening;
                 r.turn = match turn.state {
                     // With a case of its own it does what it should, whoever woke it.
                     TurnState::Woke if r.phase != Phase::Idle => TurnState::Working,
@@ -921,6 +1273,14 @@ impl Run {
                     TurnState::Limit if r.phase == Phase::Opening => TurnState::Idle,
                     state => state,
                 };
+                if asked {
+                    let who = self.role_name(&id);
+                    let text = tr!(
+                        format!("Sesja „{who}” czeka na Ciebie. Otwórz ją w roju i odpowiedz na pytanie programu."),
+                        format!("The session \"{who}\" is waiting for you. Open it in the swarm and answer the program's question.")
+                    );
+                    fx.push(Effect::notify(What::Approval, &self.name, text));
+                }
                 self.watch(&id, now, fx);
             }
             self.stop_woken(&id, now, fx);
@@ -943,6 +1303,7 @@ impl Run {
 
     fn watch(&mut self, id: &str, now: i64, fx: &mut Vec<Effect>) {
         let held = self.state == RunState::Paused || self.closing.is_some();
+        let swarm = self.def.is_swarm();
         let Some(r) = self.roles.get_mut(id) else { return };
         if r.turn == TurnState::Gone {
             return self.gone(id, now, fx);
@@ -959,6 +1320,7 @@ impl Run {
         match r.phase {
             Phase::Idle | Phase::Sending => {}
             Phase::Opening => match r.turn {
+                TurnState::Approval if swarm => r.since_ms = now,
                 _ if held => (r.since_ms, r.watch.refused_ms) = (now, None),
                 TurnState::Idle if quiet && r.watch.refused_ms.is_some_and(|t| now - t >= QUIET_MS) => {
                     let who = self.role_name(id);
@@ -1014,6 +1376,9 @@ impl Run {
                         // Past the hour nobody reminds it: its changes are set aside.
                         return self.take_back(id);
                     }
+                    if busy && (self.rest_for_answer(id, now) || self.rest(id, now)) {
+                        return;
+                    }
                     if busy && self.relief(id, now) {
                         self.ask_handoff(id, now, fx);
                     } else {
@@ -1053,6 +1418,7 @@ impl Run {
         if let Some(role) = self.to_open(id) {
             let text = prompt::reminder(self, &role);
             self.name_results(id);
+            self.shows_posts(id);
             self.paste(id, text, now, fx);
         }
     }
@@ -1081,6 +1447,9 @@ impl Run {
             if handing != Handing::Collecting {
                 self.collect(id, now, fx);
             }
+            return;
+        }
+        if self.rest_closed(id, now) {
             return;
         }
         let who = self.role_name(id);
@@ -1136,9 +1505,21 @@ impl Run {
         // The rights may have changed since the case was given.
         self.hold(self.case_of(job), id);
         let (Some(role), Some(job)) = (self.to_open(id), self.jobs.iter().find(|j| j.id == job)) else { return };
-        let text = prompt::job_prompt(self, &role, job);
+        let (text, job) = (prompt::job_prompt(self, &role, job), job.id);
+        if role.leader {
+            self.telling(job);
+        }
         self.name_results(id);
+        self.shows_posts(id);
         self.paste(id, text, now, fx);
+    }
+
+    /// The prompt on its way has all posts for the session in it.
+    fn shows_posts(&mut self, id: &str) {
+        let upto = self.unread(id).last().map(|m| m.seq);
+        if let Some(r) = self.roles.get_mut(id) {
+            r.reading = upto;
+        }
     }
 
     fn paste(&mut self, id: &str, text: String, now: i64, fx: &mut Vec<Effect>) {
@@ -1152,10 +1533,11 @@ impl Run {
     }
 
     fn reported(&mut self, id: &str, report: Report) -> Result<(), String> {
-        // Before its prompt a session can only hand in something left from an earlier case.
-        let told = |r: &RoleRun| r.phase != Phase::Opening && (r.phase != Phase::Sending || r.watch.reminders > 0 || r.handing.is_some());
-        let r = self.roles.get_mut(id).filter(|r| r.job.is_some() && told(r));
+        let still_out = self.still_out(id).or_else(|| self.wrong_pick(id, report.pick));
+        let r = self.roles.get_mut(id).filter(|r| r.heard());
         let r = r.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
+        // Taken or not: its turn has run, also when it was too short to be seen.
+        (r.watch.busy, r.watch.idle_since) = (true, None);
         if r.report.is_some() {
             return Err(tr!("Wynik tej sprawy jest już oddany. Zakończ turę.", "The result of this case is already in. End your turn.").into());
         }
@@ -1164,6 +1546,9 @@ impl Run {
         if report.question.is_none() && !r.results.contains(&report.result) {
             let (result, allowed) = (&report.result, r.results.join(", "));
             return Err(tr!(format!("Wynik „{result}” nie pasuje. Dozwolone: {allowed}."), format!("The result \"{result}\" does not fit. Allowed: {allowed}.")));
+        }
+        if let Some(why) = still_out.filter(|_| report.question.is_none()) {
+            return Err(why);
         }
         r.report = Some(report);
         // Calling a tool means the turn goes on: the case moves when it has ended.
@@ -1174,7 +1559,7 @@ impl Run {
     fn finish(&mut self, id: &str, mut report: Report, now: i64, fx: &mut Vec<Effect>) {
         if let Some(ask) = report.question.take() {
             let listens = self.roles.get(id).is_some_and(|r| r.slug.is_some() && r.turn == TurnState::Idle);
-            let decides = self.def.stuck == Stuck::Zdecyduj && self.closing.is_none() && listens;
+            let decides = self.def.stuck == Stuck::Zdecyduj && self.closing.is_none() && listens && !self.stands_by(id);
             let case = self.roles.get(id).and_then(|r| r.job).map(|j| self.case_of(j));
             if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == case).filter(|j| decides && !j.decided) {
                 j.decided = true;
@@ -1216,19 +1601,7 @@ impl Run {
     #[allow(clippy::too_many_arguments)]
     fn ask_owner(&mut self, job: u32, id: &str, slug: Option<String>, text: String, options: Vec<String>, now: i64, fx: &mut Vec<Effect>) {
         let case = self.case_of(job);
-        self.ids += 1;
-        let question = self.ids;
-        self.questions.push(Question {
-            id: question,
-            job: case,
-            role: id.into(),
-            slug,
-            text: text.clone(),
-            options,
-            asked_ms: now,
-            answer: None,
-        });
-        self.say(now, BusKind::Question, Some(id), None, text.clone()).question = Some(question);
+        let question = self.question(case, id, slug, text.clone(), options, now);
         // Parts not started yet have nothing to do any more; the ones at work finish first.
         for j in self.jobs.iter_mut().filter(|j| j.parent == Some(case) && (j.id == job || j.state == JobState::Queued)) {
             j.state = JobState::Done;
@@ -1247,6 +1620,14 @@ impl Run {
             let who = self.role_name(id);
             fx.push(Effect::notify(What::Question, tr!(format!("„{who}” pyta"), format!("\"{who}\" asks")), text));
         }
+    }
+
+    fn question(&mut self, job: u32, id: &str, slug: Option<String>, text: String, options: Vec<String>, now: i64) -> u32 {
+        self.ids += 1;
+        let question = self.ids;
+        self.questions.push(Question { id: question, job, role: id.into(), slug, text: text.clone(), options, asked_ms: now, owner_answer_seq: None, answer: None });
+        self.say(now, BusKind::Question, Some(id), None, text).question = Some(question);
+        question
     }
 
     // ── The owner ───────────────────────────────────────────────────────────
@@ -1269,18 +1650,34 @@ impl Run {
         if q.answer.is_some() {
             return Err(tr!("Na to pytanie już jest odpowiedź.", "This question has already been answered.").into());
         }
-        q.answer = Some(text.clone());
         let (job, role) = (q.job, q.role.clone());
-        self.say(now, BusKind::Answer, None, Some(&role), text).question = Some(question);
-        self.revive(job);
+        let about_tests = self.may_run(question, &text)?;
+        let event = self.say(now, BusKind::Answer, None, Some(&role), text.clone());
+        event.question = Some(question);
+        let seq = event.seq;
+        if let Some(q) = self.questions.iter_mut().find(|q| q.id == question) {
+            q.answer = Some(text);
+            q.owner_answer_seq = Some(seq);
+        }
+        if about_tests { self.wake() } else { self.revive(job) }
         Ok(())
+    }
+
+    /// The owner has said something: a run that waited for it goes on.
+    fn wake(&mut self) {
+        if self.state == RunState::Waiting {
+            self.state = RunState::Running;
+            self.reason.clear();
+            self.stuck_rounds = 0;
+        }
     }
 
     /// A case set aside goes on once its changes are off the copy and every question has an answer.
     fn revive(&mut self, case: u32) {
         let answered = |q: &u32| self.questions.iter().any(|x| x.id == *q && x.answer.is_some());
         let Some(j) = self.jobs.iter_mut().find(|j| j.id == case) else { return };
-        if j.state != JobState::Aside || !j.copies.is_empty() || j.asked.is_empty() || !j.asked.iter().all(answered) {
+        let away = j.part.is_some() || j.copies.is_empty();
+        if j.state != JobState::Aside || !away || j.asked.is_empty() || !j.asked.iter().all(answered) {
             return;
         }
         let earlier = std::mem::take(&mut j.earlier);
@@ -1289,23 +1686,23 @@ impl Run {
         }
         let Some(j) = self.jobs.iter().find(|j| j.id == case) else { return };
         let writes = |id: &String| self.def.role(id).is_some_and(|r| r.access == Access::Zmienia);
-        let asker = self.questions.iter().find(|q| Some(&q.id) == j.asked.first()).map(|q| q.role.clone());
+        let asker = self.questions.iter().find(|q| Some(&q.id) == j.asked.first()).map(|q| base(&q.role).to_string());
         let asker = asker.filter(|r| self.def.role(r).is_some()).unwrap_or_else(|| self.def.start[0].clone());
+        // A part has its changes still in its own copy.
+        let begun = j.part.is_some() && !j.copies.is_empty();
         // Its changes are on a branch: only a session that may change files can bring them back.
-        let writer = j.visited.iter().rev().find(|r| writes(r)).filter(|_| !j.branches.is_empty() && !writes(&asker));
+        let must_revisit = self.def.is_swarm() && j.part.is_some() && self.questions.iter().any(|q| j.asked.contains(&q.id) && q.owner_answer_seq.is_some());
+        let writer = j.visited.iter().rev().find(|r| writes(r)).filter(|_| (must_revisit || !j.branches.is_empty()) && !writes(&asker));
         let (role, item, round) = (writer.cloned().unwrap_or(asker), j.item, self.round);
         if let Some(j) = self.job_mut(case) {
-            (j.state, j.round, j.role, j.reopened, j.brief) = (JobState::Queued, round, role, 0, None);
+            (j.state, j.round, j.role, j.reopened, j.brief, j.rested) = (JobState::Queued, round, role, 0, begun.then(String::new), None);
+            (j.alarms, j.posts, j.woken) = (0, 0, None);
             j.tries.clear();
         }
         if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item) {
             i.state = ItemState::New;
         }
-        if self.state == RunState::Waiting {
-            self.state = RunState::Running;
-            self.reason.clear();
-            self.stuck_rounds = 0;
-        }
+        self.wake();
     }
 
     fn owner_says(&mut self, role: Option<&str>, text: &str, now: i64, fx: &mut Vec<Effect>) -> Result<(), String> {
@@ -1321,7 +1718,8 @@ impl Run {
         let used: Vec<String> = self.copies.iter().filter(|(_, c)| c.held_by.is_some()).map(|(name, _)| name.clone()).collect();
         let used: Vec<String> = self.roles.values().filter(|r| r.job.is_some()).map(|r| r.copy.clone()).chain(used).collect();
         let mut later = vec![];
-        for (id, r) in self.roles.iter_mut().filter(|(id, _)| role.is_none_or(|r| r == id.as_str())) {
+        // Words for "Naprawia" are for all its sessions, also the ones to come.
+        for (id, r) in self.roles.iter_mut().filter(|(id, _)| role.is_none_or(|r| r == id.as_str() || r == base(id))) {
             let at_once = if r.job.is_some() { r.phase != Phase::Opening } else { role.is_some() && !used.contains(&r.copy) };
             match r.slug.as_ref().filter(|_| at_once) {
                 Some(slug) => fx.push(Effect::Say { slug: slug.clone(), text: text.clone() }),
@@ -1333,8 +1731,9 @@ impl Run {
         }
         self.say(now, BusKind::Owner, None, role, text);
         if !later.is_empty() {
-            let names: Vec<String> = self.def.roles.iter().filter(|r| later.contains(&r.id)).map(|r| r.name.clone()).collect();
-            let names = names.join(", ");
+            let place = |id: &String| self.def.roles.iter().position(|r| r.id == base(id));
+            later.sort_by_key(place);
+            let names = later.iter().filter(|id| place(id).is_some()).map(|id| self.role_name(id)).collect::<Vec<_>>().join(", ");
             self.note(now, tr!(format!("Wiadomość trafi z następną sprawą do: {names}."), format!("The message goes with the next case to: {names}.")));
         }
         Ok(())
@@ -1346,13 +1745,16 @@ impl Run {
         if def.id != self.flow_id {
             return Err(tr!("To jest inny workflow.", "This is a different workflow.").into());
         }
+        self.keeps_choice(&def)?;
         for new in &def.roles {
             let copy = copy_of(self.git, &new.copy);
             self.copies.entry(copy.to_string()).or_default();
             let old = self.def.role(&new.id);
-            let same = old.is_some_and(|o| o.seats() == new.seats() && o.copy == new.copy);
-            let r = self.roles.entry(new.id.clone()).or_insert_with(|| RoleRun::new(copy));
-            r.renew |= !same;
+            let same = old.is_some_and(|o| o.seats() == new.seats() && o.copy == new.copy && o.session == new.session);
+            self.roles.entry(new.id.clone()).or_insert_with(|| RoleRun::new(copy));
+            for r in self.roles.iter_mut().filter(|(id, _)| base(id) == new.id).map(|(_, r)| r) {
+                r.renew |= !same;
+            }
         }
         (self.hash, self.name, self.end_at_ms) = (def.hash(), def.name.clone(), end_at_ms);
         self.def = def;
@@ -1377,7 +1779,7 @@ impl Run {
     /// Sessions the new definition no longer has: their cases go back to whoever sent them.
     fn drop_removed(&mut self, now: i64, fx: &mut Vec<Effect>) {
         let gone: Vec<(u32, String)> =
-            self.jobs.iter().filter(|j| j.state == JobState::Queued && self.def.role(&j.role).is_none()).map(|j| (j.id, j.role.clone())).collect();
+            self.jobs.iter().filter(|j| matches!(j.state, JobState::Queued | JobState::Waiting) && self.def.role(&j.role).is_none()).map(|j| (j.id, j.role.clone())).collect();
         for (job, role) in gone {
             let back = self.jobs.iter().find(|j| j.id == job).and_then(|j| j.from.last()).map(|h| h.role.clone());
             let back = back.filter(|r| self.def.role(r).is_some()).unwrap_or_else(|| self.def.start[0].clone());
@@ -1399,12 +1801,12 @@ impl Run {
     }
 
     /// The whole case a part belongs to; for any other job the job itself.
-    fn case_of(&self, job: u32) -> u32 {
+    pub fn case_of(&self, job: u32) -> u32 {
         self.jobs.iter().find(|j| j.id == job).and_then(|j| j.parent).unwrap_or(job)
     }
 
     fn parts_at_work(&self, case: u32) -> bool {
-        self.jobs.iter().any(|j| j.parent == Some(case) && matches!(j.state, JobState::Queued | JobState::Active))
+        self.jobs.iter().any(|j| j.parent == Some(case) && matches!(j.state, JobState::Queued | JobState::Active | JobState::Waiting))
     }
 
     fn add_job(&mut self, role: &str, item: Option<u32>, from: Vec<Handover>) -> &mut Job {
@@ -1412,6 +1814,13 @@ impl Run {
         self.jobs.push(Job { item, from, ..Job::new(self.ids, role, self.round) });
         let last = self.jobs.len() - 1;
         &mut self.jobs[last]
+    }
+
+    /// The case goes on in one more direction, as a case of its own.
+    fn fork(&mut self, case: u32, to: &str, from: Vec<Handover>) {
+        let Some((item, visited, files)) = self.jobs.iter().find(|j| j.id == case).map(|j| (j.item, j.visited.clone(), j.files.clone())) else { return };
+        let j = self.add_job(to, item, from);
+        (j.visited, j.files) = (visited, files);
     }
 
     /// Hands the result of `id` on along its links.
@@ -1425,14 +1834,16 @@ impl Run {
             let slug = self.roles.get(id).and_then(|r| r.slug.clone());
             return self.ask_owner(job, id, slug, text, vec![], now, fx);
         }
-        let links: Vec<Link> = self.def.links.iter().filter(|l| l.from == id && l.on == report.result).cloned().collect();
-        let (back, forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.start.contains(&l.to));
+        let job = self.choose(job, id, report.pick, now).unwrap_or(job);
+        let links: Vec<Link> = self.def.links.iter().filter(|l| l.from == base(id) && l.on == report.result).cloned().collect();
+        let (back, forward): (Vec<Link>, Vec<Link>) = links.into_iter().partition(|l| self.def.is_back(l));
         let Some(item) = self.jobs.iter().find(|j| j.id == job).map(|j| j.item) else { return };
         let case = self.case_of(job);
-        if self.def.role(id).is_some_and(|r| r.access == Access::Zmienia)
-            && let Some(j) = self.job_mut(case)
-        {
-            j.work.clone_from(&report.summary);
+        if self.def.role(id).is_some_and(|r| r.access == Access::Zmienia) {
+            if let Some(j) = self.job_mut(case) {
+                j.work.clone_from(&report.summary);
+            }
+            self.authored(case, id);
         }
         let hand = |items: Vec<ReportItem>| Handover { role: id.into(), result: report.result.clone(), text: report.summary.clone(), items };
         let given = report.items.clone().unwrap_or_default();
@@ -1441,7 +1852,10 @@ impl Run {
         // new" only where nobody who changes files has had the case: work goes on to be checked.
         let writes = |r: &String| self.def.role(r).is_some_and(|r| r.access == Access::Zmienia);
         let worked = self.jobs.iter().any(|j| j.id == case && j.visited.iter().any(writes));
-        let lists = item.is_none() && report.items.is_some();
+        // A part goes on as it is: a list must not carry its changes past the one who checks them.
+        // Whoever divides the work gives it away as tasks, where the limits of the card count.
+        let leads = self.def.role(id).is_some_and(|r| r.leader);
+        let lists = item.is_none() && report.items.is_some() && self.part_of(case).is_none() && !leads;
         let new = if lists { self.take_items(id, given.clone(), now) } else { vec![] };
 
         if lists && !(new.is_empty() && worked) {
@@ -1452,12 +1866,13 @@ impl Run {
             }
             let titles: Vec<String> = new.iter().map(|(_, i)| i.title.clone()).collect();
             for l in back.iter().chain(&forward) {
-                self.handed(now, id, l, &report, titles.clone());
+                self.handed(now, id, None, l, &report, titles.clone());
             }
             let visited = self.jobs.iter().find(|j| j.id == case).map(|j| j.visited.clone()).unwrap_or_default();
             for (item, one) in &new {
                 for to in self.targets(&forward) {
-                    self.add_job(&to, Some(*item), vec![hand(vec![one.clone()])]).visited.clone_from(&visited);
+                    let j = self.add_job(&to, Some(*item), vec![hand(vec![one.clone()])]);
+                    (j.visited, j.files) = (visited.clone(), one.files.clone());
                 }
                 if forward.is_empty()
                     && let Some(i) = self.items.iter_mut().find(|i| i.id == *item)
@@ -1469,8 +1884,16 @@ impl Run {
             return self.step(job, Step { from, back: !back.is_empty(), next: vec![] }, now, fx);
         }
 
+        let part = self.part_of(job).map(|p| p.no);
         for l in back.iter().chain(&forward) {
-            self.handed(now, id, l, &report, given.iter().map(|i| i.title.clone()).collect());
+            self.handed(now, id, part, l, &report, given.iter().map(|i| i.title.clone()).collect());
+        }
+        let sent_back = self.jobs.iter().find(|j| j.id == case).is_some_and(|j| {
+            forward.iter().any(|l| j.visited.contains(&l.to) && self.def.role(&l.to).is_some_and(|r| r.access == Access::Zmienia))
+        });
+        self.count_check(job, id, sent_back || !back.is_empty());
+        if let Some(j) = self.job_mut(case) {
+            j.trouble = None;
         }
         let next = self.targets(&forward);
         self.step(job, Step { from: hand(given), back: !back.is_empty(), next }, now, fx);
@@ -1519,7 +1942,8 @@ impl Run {
         }
         let max = self.def.max_tries;
         let Some(j) = self.job_mut(case) else { return };
-        (j.asked, j.reopened, j.brief) = (vec![], 0, None);
+        (j.asked, j.reopened, j.brief, j.rested) = (vec![], 0, None, None);
+        (j.alarms, j.posts, j.woken) = (0, 0, None);
         let mut over = None;
         for (to, _) in next.iter().filter(|(to, _)| visited.contains(to)) {
             let tries = j.tries.entry(to.clone()).or_default();
@@ -1528,8 +1952,10 @@ impl Run {
                 over = over.or(Some(to.clone()));
             }
         }
+        let part = j.part.as_ref().map(|p| p.no);
         if let Some(to) = over {
             j.from = next.into_iter().find(|(role, _)| *role == to).map(|(_, from)| from).unwrap_or_default();
+            let to = part.map_or(to.clone(), |no| on_part(&to, no));
             let (who, slug) = (self.role_name(&to), self.roles.get(&to).and_then(|r| r.slug.clone()));
             let times = plural(max.into(), tr!("raz", "time"), tr!("razy", "times"), tr!("razy", "times"));
             let text = tr!(
@@ -1538,27 +1964,51 @@ impl Run {
             );
             return self.ask_owner(case, &to, slug, text, vec![], now, fx);
         }
-        if held && next.len() > 1 {
+        if let Some((to, from)) = self.meets_choice(case, &mut next) {
+            return self.ready(case, to, from, &summary, fx);
+        }
+        if held && part.is_none() {
+            // A part starts from what is saved: these changes are committed first.
+            let (apart, rest): (Vec<_>, Vec<_>) = next.into_iter().partition(|(to, _)| self.for_each(to));
+            for (to, from) in apart {
+                self.fork(case, &to, from);
+            }
+            next = rest;
+        }
+        if (held || part.is_some()) && next.len() > 1 {
             // They all look at the same uncommitted changes, so the case stays one.
-            j.state = JobState::Split;
+            if let Some(j) = self.job_mut(case) {
+                j.state = JobState::Split;
+            }
             for (to, from) in next {
                 self.add_job(&to, item, from).parent = Some(case);
             }
             return;
         }
+        let Some(j) = self.job_mut(case) else { return };
         let mut next = next.into_iter();
         let Some((to, from)) = next.next() else { return self.close(case, &summary, fx) };
-        (j.role, j.from, j.state) = (to, from, JobState::Queued);
-        for (to, from) in next {
-            self.add_job(&to, item, from).visited.clone_from(&visited);
+        let owner = to.clone();
+        (j.role, j.from, j.state) = (to, from.clone(), JobState::Queued);
+        if visited.contains(&owner) {
+            self.sent_back(case, &owner, &from);
         }
+        for (to, from) in next {
+            self.fork(case, &to, from);
+        }
+    }
+
+    /// Every case that comes to this session gets a copy of its own.
+    fn for_each(&self, role: &str) -> bool {
+        self.git && self.def.role(role).is_some_and(|r| r.for_each)
     }
 
     /// Every plain link, and of the links that share the work the one with the least to do.
     fn targets(&self, links: &[Link]) -> Vec<String> {
         let mut out: Vec<String> = links.iter().filter(|l| !l.split).map(|l| l.to.clone()).collect();
         let load = |role: &str| self.jobs.iter().filter(|j| j.role == role && matches!(j.state, JobState::Queued | JobState::Active)).count();
-        if let Some(l) = links.iter().filter(|l| l.split).min_by_key(|l| load(&l.to)) {
+        let stands = |role: &str| self.roles.get(role).is_some_and(|r| r.stopped);
+        if let Some(l) = links.iter().filter(|l| l.split).min_by_key(|l| (stands(&l.to), load(&l.to))) {
             out.push(l.to.clone());
         }
         out
@@ -1577,6 +2027,7 @@ impl Run {
             self.ids += 1;
             self.items.push(Item {
                 id: self.ids,
+                owner: false,
                 title: item.title.clone(),
                 detail: item.detail.clone(),
                 state: ItemState::New,
@@ -1595,10 +2046,15 @@ impl Run {
     /// The case has reached its end: commit what it changed.
     fn close(&mut self, job: u32, summary: &str, fx: &mut Vec<Effect>) {
         let git = self.git;
-        let Some(j) = self.jobs.iter().find(|j| j.id == job) else { return };
-        let (copies, item) = (j.copies.clone(), j.item);
+        let Some(j) = self.job_mut(job) else { return };
+        j.outcome = clip(summary, MAX_MSG);
+        let (copies, item, work) = (j.copies.clone(), j.item, j.work.clone());
         if git && !copies.is_empty() {
-            let message = self.commit_message(item, if j.work.is_empty() { summary } else { &j.work });
+            let message = if self.def.is_swarm() {
+                self.swarm_commit_message(job, false)
+            } else {
+                self.commit_message(item, if work.is_empty() { summary } else { &work })
+            };
             if let Some(j) = self.job_mut(job) {
                 j.state = JobState::Saving;
             }
@@ -1610,7 +2066,31 @@ impl Run {
         for copy in copies {
             self.release(job, &copy);
         }
-        self.done(job);
+        self.saved_all(job);
+    }
+
+    /// Nothing of the case is unsaved any more. A part with commits still has to be joined.
+    fn saved_all(&mut self, job: u32) {
+        if let Some(j) = self.job_mut(job).filter(|j| j.awaits_choice()) {
+            j.state = JobState::Waiting;
+            return;
+        }
+        let part = self.jobs.iter().find(|j| j.id == job).and_then(|j| j.part.as_ref());
+        let joins = part.is_some_and(|p| p.commit.is_none() && self.copies.get(&p.copy).is_some_and(|c| c.commits > 0));
+        match self.job_mut(job).filter(|_| joins) {
+            Some(j) => j.state = JobState::Merging,
+            None => self.done(job),
+        }
+    }
+
+    fn swarm_commit_message(&self, job: u32, join: bool) -> String {
+        let no = self.part_of(job).map_or(job, |p| p.no);
+        let title = if join {
+            tr!(format!("Scal zmiany części {no}"), format!("Join changes for part {no}"))
+        } else {
+            tr!(format!("Zapisz zmiany części {no}"), format!("Save changes for part {no}"))
+        };
+        format!("{title}\n\nDesk: {}/{job}", self.id)
     }
 
     fn commit_message(&self, item: Option<u32>, summary: &str) -> String {
@@ -1644,6 +2124,7 @@ impl Run {
         if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item).filter(|_| !others) {
             i.state = ItemState::Done;
         }
+        self.part_over(job);
     }
 
     fn save(&mut self, effect: Effect, fx: &mut Vec<Effect>) {
@@ -1693,21 +2174,26 @@ impl Run {
         self.release(job, copy);
         self.revive(job);
         let Some(j) = self.jobs.iter().find(|j| j.id == job) else { return };
-        let (state, item, left) = (j.state, j.item, !j.copies.is_empty());
+        let (state, item, left, apart) = (j.state, j.item, !j.copies.is_empty(), j.part.is_some());
         if state != JobState::Saving {
             return;
         }
         if let Some(commit) = commit {
-            self.round_commits += 1;
+            let swarm = self.def.is_swarm();
             if let Some(c) = self.copies.get_mut(copy) {
                 c.commits += 1;
+                c.untested |= swarm && !apart;
             }
-            if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item) {
-                i.commit = Some(commit);
+            // The commit of a part counts once it is joined.
+            if !apart {
+                self.round_commits += 1;
+                if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item) {
+                    i.commit = Some(commit);
+                }
             }
         }
         if !left {
-            self.done(job);
+            self.saved_all(job);
         }
     }
 
@@ -1719,13 +2205,32 @@ impl Run {
             return self.wind_down(reason, since, now, fx);
         }
         self.drop_removed(now, fx);
+        self.clear_parts(fx);
         if self.state != RunState::Running {
             return;
         }
-        if self.round == 0 {
+        self.join_parts(fx);
+        let first = self.round == 0;
+        if first {
             self.begin_round(now);
-        } else if !self.jobs.iter().any(Job::open) {
-            self.close_round(now);
+        }
+        self.line_up();
+        self.gather(now);
+        self.wake_mentioned();
+        self.sound_alarm(now, fx);
+        self.deliver(now, fx);
+        self.end_sleep();
+        if !first && !self.moves() {
+            if self.waits_for_stopped(now) {
+                return;
+            }
+            // Whoever waits for results hears them once the tests have had their say.
+            if self.prove(now) {
+                return;
+            }
+            if !self.wake_leader() {
+                self.close_round(now);
+            }
             if self.state != RunState::Running {
                 return;
             }
@@ -1758,20 +2263,47 @@ impl Run {
             }
             return;
         }
+        let cancelled = self.correction.as_ref().is_some_and(|c| c.cancelled);
+        if cancelled && self.roles.values().any(|r| r.slug.is_some()
+            && matches!(r.turn, TurnState::Working | TurnState::Approval | TurnState::Woke))
+        {
+            if now - since >= LAST_TURN_MS {
+                self.end(RunState::Stopped, reason, now);
+            }
+            return;
+        }
         // Saving failed and nobody is here to help: the files stay where they are.
         for e in std::mem::take(&mut self.unsaved) {
-            if let Effect::Commit { job, copy, .. } | Effect::SetAside { job, copy, .. } = e {
-                self.release(job, &copy);
+            let Some((job, copy)) = e.held().map(|(job, copy)| (job, copy.to_string())) else { continue };
+            self.release(job, &copy);
+            if self.jobs.iter().any(|j| j.id == job && j.state == JobState::Merging) {
+                self.leave_apart(job, now);
             }
         }
-        let unchecked: Vec<u32> =
-            self.jobs.iter().filter(|j| matches!(j.state, JobState::Queued | JobState::Split) && !j.copies.is_empty()).map(|j| j.id).collect();
+        let waits = |j: &&Job| matches!(j.state, JobState::Queued | JobState::Waiting | JobState::Split) || j.part.is_some() && j.state == JobState::Aside;
+        let unchecked: Vec<u32> = self.jobs.iter().filter(waits).filter(|j| !j.copies.is_empty()).map(|j| j.id).collect();
         for job in unchecked {
             self.set_aside(job, fx);
         }
-        if !self.jobs.iter().any(|j| !j.copies.is_empty()) {
-            self.end(RunState::Done, reason, now);
+        // What has been checked is still joined and proven.
+        self.join_parts(fx);
+        if !self.saving.is_empty() || self.jobs.iter().any(|j| !j.copies.is_empty()) {
+            return;
         }
+        if cancelled {
+            self.end(RunState::Stopped, reason, now);
+            return;
+        }
+        let merging: Vec<u32> = self.jobs.iter().filter(|j| j.state == JobState::Merging).map(|j| j.id).collect();
+        // They can only wait for the tests, which may hang.
+        if (!merging.is_empty() || self.prove(now)) && now - since < LAST_TESTS_MS {
+            return;
+        }
+        for job in self.unjoined() {
+            self.leave_apart(job, now);
+        }
+        self.clear_parts(fx);
+        self.end(RunState::Done, reason, now);
     }
 
     fn case_title(&self, item: Option<u32>) -> String {
@@ -1781,7 +2313,9 @@ impl Run {
     /// Puts the case's uncommitted changes on a branch of their own, so the copy is clean again.
     fn set_aside(&mut self, job: u32, fx: &mut Vec<Effect>) {
         let Some(j) = self.jobs.iter().find(|j| j.id == job) else { return };
-        let (copies, item) = (j.copies.clone(), j.item);
+        // Nobody else needs the copy of a part: while the run goes on they can wait there.
+        let stay = j.part.is_some() && self.closing.is_none();
+        let (copies, item) = (if stay { vec![] } else { j.copies.clone() }, j.item);
         let title = self.case_title(item);
         for j in self.jobs.iter_mut().filter(|j| j.parent == Some(job)) {
             j.state = JobState::Done;
@@ -1809,13 +2343,16 @@ impl Run {
         self.revive(job);
     }
 
-    fn end(&mut self, state: RunState, reason: String, now: i64) {
+    fn end(&mut self, state: RunState, mut reason: String, now: i64) {
+        if let Some(note) = self.proof_note().filter(|_| state == RunState::Done) {
+            reason = if self.def.tests.is_empty() { format!("{reason} {note}") } else { note.into() };
+        }
         self.state = state;
         self.reason = reason.clone();
         self.ended_ms = Some(now);
         for r in self.roles.values_mut() {
             r.leave(now);
-            r.wake_ms = None;
+            (r.wake_ms, r.stopped) = (None, false);
         }
         self.note(now, reason);
     }
@@ -1826,33 +2363,51 @@ impl Run {
         let returns = std::mem::take(&mut self.returns);
         let round = self.round;
         self.say(now, BusKind::Round, None, None, tr!(format!("Runda {round}"), format!("Round {round}")));
+        if round == 1 && !self.def.tasks.is_empty() {
+            // Divided on the card already: whoever leads gets the results.
+            let leader = self.def.leader().map(|l| l.id.clone());
+            let boss = leader.map(|id| {
+                let j = self.add_job(&id, None, vec![]);
+                (j.state, j.rested) = (JobState::Waiting, Some(String::new()));
+                j.id
+            });
+            return self.hand_out(boss, "", self.def.tasks.clone(), now);
+        }
         for id in self.def.start.clone() {
             self.add_job(&id, None, returns.clone());
         }
     }
 
     fn close_round(&mut self, now: i64) {
-        let goes_back = self.def.links.iter().any(|l| self.def.start.contains(&l.to));
+        // Where one session hands out the work, it also says when there is enough of it.
+        let led = self.def.leader().is_some();
+        let goes_back = self.def.links.iter().any(|l| self.def.is_back(l));
         let aside = |j: &&Job| j.state == JobState::Aside && j.round == self.round;
         let case_stuck = self.jobs.iter().any(|j| aside(&j));
         let start_stuck = self.jobs.iter().filter(aside).any(|j| j.item.is_none() && self.def.start.contains(&j.role));
-        let again = self.returned || ((self.nothing_new || case_stuck) && goes_back);
+        let again = !led && (self.returned || ((self.nothing_new || case_stuck) && goes_back));
         let in_vain = case_stuck && !self.returned && self.round_commits == 0;
         let waits = if again {
             (start_stuck && !self.returned) || (in_vain && self.stuck_rounds + 1 >= STUCK_ROUNDS)
         } else {
             self.jobs.iter().any(|j| j.state == JobState::Aside)
         };
-        if waits {
+        // Without lists of items the only sign of work is a commit.
+        let lists = !self.items.is_empty() || self.nothing_new;
+        let empty = if lists { !self.items.iter().any(|i| i.round == self.round) } else { self.round_commits == 0 };
+        let empty_rounds = if empty { self.empty_rounds + 1 } else { 0 };
+        let limits = &self.def.end;
+        let last = !again || limits.rounds.is_some_and(|n| self.round >= n) || limits.empty_rounds.is_some_and(|n| empty_rounds >= n);
+        // Nothing is built on joined work that does not pass its tests. Tests that wait for a
+        // yes hold only the end: another round may still change what they are about.
+        let red = self.unproven() == Some(TestState::Failed) && self.jobs.iter().any(|j| j.state == JobState::Aside);
+        if waits || red || last && self.asks_to_run(None).is_some() {
             self.state = RunState::Waiting;
             self.reason = tr!("Czeka na Twoją odpowiedź.", "Waiting for your answer.").into();
             return self.note(now, self.reason.clone());
         }
         self.stuck_rounds = if in_vain { self.stuck_rounds + 1 } else { 0 };
-        // Without lists of items the only sign of work is a commit.
-        let lists = !self.items.is_empty() || self.nothing_new;
-        let empty = if lists { !self.items.iter().any(|i| i.round == self.round) } else { self.round_commits == 0 };
-        self.empty_rounds = if empty { self.empty_rounds + 1 } else { 0 };
+        self.empty_rounds = empty_rounds;
         if !again {
             return self.end(RunState::Done, tr!("Zrobione: wszystkie kroki.", "Done: every step.").into(), now);
         }
@@ -1874,25 +2429,30 @@ impl Run {
         self.begin_round(now);
     }
 
+    /// Sessions that slept until a limit is back and have nothing left to wait for: the case
+    /// went another way.
+    fn end_sleep(&mut self) {
+        let wanted: BTreeSet<String> = self.jobs.iter().filter(|j| j.state == JobState::Queued).map(|j| self.worker(j)).collect();
+        for (id, r) in &mut self.roles {
+            r.wake_ms = r.wake_ms.filter(|_| wanted.contains(id));
+        }
+    }
+
     /// Gives waiting cases to free sessions.
     fn assign(&mut self, now: i64, fx: &mut Vec<Effect>) {
         let mut queue: Vec<u32> = self.jobs.iter().filter(|j| j.state == JobState::Queued).map(|j| j.id).collect();
         // A case with changes in a copy goes first: the others wait for that copy.
         let holds = |id: u32| self.jobs.iter().any(|j| j.id == self.case_of(id) && !j.copies.is_empty());
         queue.sort_by_key(|id| (!holds(*id), *id));
-        for (id, r) in &mut self.roles {
-            // Nothing left to wait for: the case went another way.
-            r.wake_ms = r.wake_ms.filter(|_| self.jobs.iter().any(|j| j.state == JobState::Queued && j.role == *id));
-        }
         for id in &queue {
             self.give(*id, now, fx);
         }
         // Cases waiting for each other's copy would wait forever: the newest steps back.
-        let at_rest = self.roles.values().all(|r| r.job.is_none()) && !self.jobs.iter().any(|j| j.state == JobState::Saving);
+        let at_rest = self.roles.values().all(|r| r.job.is_none()) && self.saving.is_empty() && !self.jobs.iter().any(|j| j.state == JobState::Saving);
         if at_rest
             && queue.iter().all(|id| self.held(*id))
             && let Some(id) = queue.iter().filter(|id| self.jobs.iter().any(|j| j.id == self.case_of(**id) && !j.copies.is_empty())).max().copied()
-            && let Some(role) = self.jobs.iter().find(|j| j.id == id).map(|j| j.role.clone())
+            && let Some(role) = self.jobs.iter().find(|j| j.id == id).map(|j| self.worker(j))
         {
             let text = tr!(
                 "Ta sprawa i inna czekały nawzajem na swoje kopie kodu. Ta ustąpiła.",
@@ -1904,9 +2464,17 @@ impl Run {
 
     /// The copy this job needs has uncommitted changes of another case.
     fn held(&self, id: u32) -> bool {
+        self.held_by(id).is_some()
+    }
+
+    fn held_by(&self, id: u32) -> Option<u32> {
         let case = self.case_of(id);
-        let copy = self.jobs.iter().find(|j| j.id == id).and_then(|j| self.roles.get(&j.role)).and_then(|r| self.copies.get(&r.copy));
-        copy.and_then(|c| c.held_by).is_some_and(|h| h != case)
+        let j = self.jobs.iter().find(|j| j.id == id)?;
+        // A new part starts from what is saved in the joined copy.
+        let from = self.def.role(&j.role).filter(|_| self.becomes_part(id)).map(|r| &r.copy);
+        let own = self.part_of(id).map(|p| &p.copy);
+        let copy = from.or(own).or_else(|| self.roles.get(&j.role).map(|r| &r.copy)).and_then(|name| self.copies.get(name));
+        copy.and_then(|c| c.held_by).filter(|h| *h != case || from.is_some())
     }
 
     /// A session that may change files keeps its copy for this case until they are saved.
@@ -1923,10 +2491,33 @@ impl Run {
         }
     }
 
+    /// Another session may work: both here and on the whole computer.
+    fn has_place(&self) -> bool {
+        let busy = self.busy();
+        busy < usize::from(self.def.max_sessions) && busy + self.others < usize::from(MAX_SESSIONS)
+    }
+
+    /// Sessions at work right now.
+    pub fn busy(&self) -> usize {
+        self.roles.values().filter(|r| r.job.is_some()).count()
+    }
+
     fn give(&mut self, id: u32, now: i64, fx: &mut Vec<Effect>) {
+        if self.jobs.iter().any(|j| j.id == id && self.is_stopped(j)) {
+            return;
+        }
         let case = self.case_of(id);
-        let Some(role) = self.jobs.iter().find(|j| j.id == id).map(|j| j.role.clone()) else { return };
-        let new_copy = self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string());
+        if self.becomes_part(id) {
+            if self.held(id) || !self.has_place() {
+                return;
+            }
+            self.spread(id);
+            self.begin_part(id);
+        }
+        let Some((role, visits)) = self.jobs.iter().find(|j| j.id == id).map(|j| (self.worker(j), j.role.clone())) else { return };
+        self.seat_on_part(&role, id);
+        let apart = self.part_of(id).map(|p| p.copy.clone());
+        let new_copy = apart.clone().or_else(|| self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string()));
         let Some(r) = self.roles.get_mut(&role) else { return };
         if r.job.is_some() {
             return;
@@ -1940,13 +2531,16 @@ impl Run {
             (r.seat, r.parked) = (0, BTreeMap::new());
         }
         let Some(copy) = self.roles.get(&role).map(|r| r.copy.clone()) else { return };
-        let taken = self.roles.values().any(|o| o.job.is_some() && o.copy == copy);
+        // Several may read one part at once; its author works alone.
+        let reads = |id: &str| self.def.role(id).is_some_and(|r| r.access == Access::Czyta);
+        let beside = |other: &String| apart.is_some() && reads(&role) && reads(other);
+        let taken = self.roles.iter().any(|(other, o)| o.job.is_some() && o.copy == copy && !beside(other)) || self.testing(&copy);
         if taken || self.held(id) {
             return;
         }
         // Before the number of sessions: one that sleeps takes nobody's place.
         let Some(seat) = self.seat_for(&role, now) else { return };
-        if self.roles.values().filter(|r| r.job.is_some()).count() >= usize::from(self.def.max_sessions) {
+        if !self.has_place() {
             return;
         }
         self.sit(&role, seat, now);
@@ -1963,7 +2557,7 @@ impl Run {
             j.state = JobState::Active;
         }
         if let Some(j) = self.job_mut(case) {
-            j.visited.push(role.clone());
+            j.visited.push(visits);
         }
         self.hold(case, &role);
         let Some(r) = self.roles.get_mut(&role) else { return };
@@ -1986,7 +2580,7 @@ impl Run {
         if self.bus.len() >= MAX_BUS {
             // The owner answers a question in the Bus: an open one stays there.
             let open = |m: &BusMsg| m.kind == BusKind::Question && self.questions.iter().any(|q| Some(q.id) == m.question && q.answer.is_none());
-            let oldest = self.bus.iter().position(|m| !open(m)).unwrap_or(0);
+            let oldest = self.bus.iter().position(|m| !open(m) && !self.awaits_reader(m)).unwrap_or(0);
             self.bus.remove(oldest);
         }
         self.bus.push(BusMsg {
@@ -1999,6 +2593,7 @@ impl Run {
             result: None,
             items: vec![],
             question: None,
+            mentions: vec![],
         });
         let last = self.bus.len() - 1;
         &mut self.bus[last]
@@ -2008,8 +2603,10 @@ impl Run {
         self.say(now, BusKind::Note, None, None, text);
     }
 
-    fn handed(&mut self, now: i64, from: &str, link: &Link, report: &Report, items: Vec<String>) {
-        let m = self.say(now, BusKind::Handover, Some(from), Some(&link.to), report.summary.clone());
+    fn handed(&mut self, now: i64, from: &str, part: Option<u32>, link: &Link, report: &Report, items: Vec<String>) {
+        // Within a part the work stays with the sessions of that part.
+        let to = part.filter(|_| !self.def.is_back(link)).map_or(link.to.clone(), |no| on_part(&link.to, no));
+        let m = self.say(now, BusKind::Handover, Some(from), Some(&to), report.summary.clone());
         m.result = Some(report.result.clone());
         m.items = items;
     }
@@ -2025,14 +2622,32 @@ pub fn plural<'a>(n: u32, one: &'a str, few: &'a str, many: &'a str) -> &'a str 
 }
 
 #[cfg(test)]
+#[path = "run/borrowed.rs"]
+mod borrowed;
+#[cfg(test)]
 #[path = "run/chaos.rs"]
 mod chaos;
 #[cfg(test)]
+#[path = "run/leading.rs"]
+mod leading;
+#[cfg(test)]
 #[path = "run/night.rs"]
 mod night;
+#[cfg(test)]
+#[path = "run/posts.rs"]
+mod posts;
+#[cfg(test)]
+#[path = "run/stopping.rs"]
+mod stopping;
+#[cfg(test)]
+#[path = "run/swarm.rs"]
+mod swarm;
 #[cfg(test)]
 #[path = "run/tests.rs"]
 mod tests;
 #[cfg(test)]
 #[path = "run/trouble.rs"]
 mod trouble;
+#[cfg(test)]
+#[path = "run/trying.rs"]
+mod trying;

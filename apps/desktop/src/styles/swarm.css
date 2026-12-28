@@ -1,0 +1,222 @@
+/* The swarm: only what the styles of the workflow (flow.css) do not have. Spacing and type follow docs/LAYOUT.md. */
+
+.rj,.rj-plan{--rj-rest:color-mix(in srgb,var(--fg) 34%,transparent)}
+.rj-cut{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rj :is(h1,h2,h3,p,ul,dl,dd,dt),.rj-plan :is(p,ul,dl,dd,dt){margin:0;padding:0}
+:is(.rj,.rj-plan) ul{list-style:none}
+
+/* ── The screen, also in place of the tiles ──────────────────────────────── */
+.rj{position:relative;display:flex;flex:1;min-width:0;min-height:0;container:deskSwarm / inline-size}
+.rj button{white-space:nowrap}
+.rj .title{letter-spacing:-.03em}
+.rj :is(.fl-header,.rj-wynik) :is(.btn-ghost,.btn-primary){min-height:32px}
+.rj :is(.btn-ghost,.btn-primary){display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.rj-koniec{text-align:right}
+.rj .rj-seg button{min-width:72px;padding:6px 12px}
+.rj .fl-stage{flex:1 0 auto;min-height:0}
+.rj .fl-stage .fl-scroll{padding:12px 20px}
+/* The Sessions screen gives every drawing 15 px; the diagram has to stay whole. */
+.se .rj .fl-plane>svg:not(.chat-tile svg){width:100%;height:100%;stroke-width:inherit}
+.se .rj svg[width="12"]:not(.chat-tile svg){width:12px;height:12px}
+.se .rj svg[width="13"]:not(.chat-tile svg){width:13px;height:13px}
+.se .rj svg[width="14"]:not(.chat-tile svg){width:14px;height:14px}
+.se .rj svg[width="16"]:not(.chat-tile svg){width:16px;height:16px}
+.se .rj svg[width="17"]:not(.chat-tile svg){width:17px;height:17px}
+
+/* ── The card of an agent ────────────────────────────────────────────────── */
+.rj-karta{position:absolute;z-index:1;display:flex;flex-direction:column;justify-content:space-between;padding:10px;border-radius:var(--radius-xl);transition:border-color .24s ease}
+.rj-karta:hover{border-color:var(--fg-subtle)}
+.rj-karta[data-tone="done"]{border-color:color-mix(in oklab,var(--emerald) 35%,transparent)}
+.rj-karta[data-tone="work"]{border-color:color-mix(in oklab,var(--accent) 55%,transparent)}
+.rj-karta[data-tone="wait"]{border-color:color-mix(in oklab,var(--amber) 55%,transparent)}
+.rj-karta[data-tone="bad"]{border-color:color-mix(in oklab,var(--rose) 60%,transparent)}
+.rj-karta[data-wybrany="true"]{outline:1px solid var(--fg-subtle);outline-offset:2px}
+.rj-karta[data-tone="idle"] :is(.rj-nazwa,.desk-av__brand){opacity:.72}
+.rj-pick{position:absolute;inset:0;z-index:1;border-radius:inherit}
+.rj-gora{display:flex;align-items:center;gap:8px;min-width:0;height:24px}
+.rj-nazwa{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:-.01em}
+.rj-x{position:relative;z-index:2;display:grid;place-items:center;flex:none;width:24px;height:24px;margin:0 -6px 0 -2px;border-radius:6px;color:var(--fg-subtle);transition:color .14s ease,background-color .14s ease}
+.rj-x:hover:not(:disabled){color:var(--rose);background:var(--elevated-2)}
+.rj-ok{display:grid;place-items:center;flex:none;width:16px;color:var(--emerald)}
+.rj .fl-status{gap:6px;min-width:0;flex:0 1 auto}
+.fl-status[data-tone="bad"]{color:var(--rose)}
+.rj-limit{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;line-height:14px;color:var(--fg-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rj-miara{display:flex;flex:0 1 64px;height:4px;overflow:hidden;border-radius:2px;background:var(--hairline-strong)}
+.rj-miara>i{height:100%;flex:none;transition:width .24s linear}
+.rj-miara>i:first-child{background:var(--rj-rest)}
+.rj-miara>i:last-child{background:var(--accent)}
+.rj-ramka{position:absolute;border:1px dashed var(--hairline-strong);border-radius:18px;background:color-mix(in srgb,var(--fg) 3%,transparent)}
+.rj-legenda{position:absolute;top:0;display:flex;align-items:center;gap:8px;font-size:11px;line-height:16px;color:var(--fg-muted);white-space:nowrap}
+.rj-legenda i{width:16px;height:10px;border:1px dashed var(--fg-subtle);border-radius:4px}
+.rj .fl-line circle{stroke:none}
+.rj .fl-line path{stroke-width:1.5}
+.rj .fl-line path.fl-head{stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none}
+.rj .fl-line[data-live="true"] path.edge-flow{stroke-width:2}
+.rj-kreski{display:flex;gap:4px}
+.rj-kreski i{flex:1;height:4px;border-radius:2px;background:var(--hairline-strong);transition:background-color .4s ease}
+.rj-kreski i[data-tone="done"]{background:var(--emerald)}
+.rj-kreski i[data-tone="work"]{background:var(--accent)}
+.rj-kreski i[data-tone="wait"]{background:var(--amber)}
+.rj-kreski i[data-tone="bad"]{background:var(--rose)}
+.rj-zmiana{background:var(--elevated-2)}
+
+/* ── The replay ──────────────────────────────────────────────────────────── */
+.rj-przebieg{display:flex;align-items:center;gap:16px;padding:8px 20px;border-top:1px solid var(--hairline);background:color-mix(in srgb,var(--rail) 88%,transparent)}
+.rj-przebieg>button:first-child{flex:none;min-width:136px}
+.rj .rj-czas{flex:none;min-width:88px;text-align:right}
+.rj-os{position:relative;flex:1;min-width:0}
+.rj-pasy{position:relative;display:flex;flex-direction:column;gap:2px;padding:2px 0}
+.rj-pas{position:relative;display:block;height:2px}
+.rj-pas i,.rj-klucz i{position:absolute;top:0;bottom:0;border-radius:1px;background:var(--accent)}
+.rj-pas i{min-width:2px;box-shadow:1px 0 0 var(--canvas)}
+:is(.rj-pas,.rj-klucz) i[data-r="wait"]{background:var(--rj-rest);opacity:.55}
+:is(.rj-pas,.rj-klucz) i[data-r="ask"]{background:var(--amber)}
+:is(.rj-pas,.rj-klucz) i[data-r="test"]{background:var(--rose)}
+.rj-cien{position:absolute;top:0;right:0;bottom:0;background:color-mix(in srgb,var(--canvas) 72%,transparent)}
+.rj-glowka{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;border-radius:1px;background:var(--fg)}
+.rj-os input[type="range"]{position:absolute;inset:-6px 0;width:100%;height:calc(100% + 12px);margin:0;opacity:0;cursor:ew-resize}
+.rj-os input[type="range"]:disabled{cursor:default}
+.rj-os:has(input:focus-visible){outline:2px solid var(--focus-ring);outline-offset:4px;border-radius:4px}
+
+/* ── The picked agent ────────────────────────────────────────────────────── */
+.rj .fl-panel{margin:12px 20px}
+.rj .fl-panel-body[data-screen="true"]{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.rj .fl-tags{gap:4px 12px}
+.rj-panel .fl-title{flex-wrap:wrap;gap:4px 8px}
+.rj-panel .fl-terminal{min-height:84px}
+.rj-panel .fl-terminal code{color:inherit;font:inherit}
+
+/* ── Trouble ─────────────────────────────────────────────────────────────── */
+.rj-klopoty{display:grid;flex:none;grid-template-columns:1fr 1fr;gap:8px;padding:12px 20px;border-bottom:1px solid var(--hairline)}
+.rj-klopoty>:first-child{grid-column:1/-1}
+.rj-klopot{display:flex;flex-direction:column;gap:4px;min-width:0;padding:12px;border-radius:var(--radius-xl);font-size:12px;line-height:18px}
+.rj-klopot header{display:flex;align-items:center;gap:8px;min-width:0}
+.rj-klopot header .btn-ghost{margin-left:auto}
+.rj-klopot .row{gap:8px}
+.rj-klopot p{overflow-wrap:anywhere;user-select:text}
+.rj-klopot p,.rj-lista li{text-wrap:pretty}
+.rj-klopoty>:first-child:has(.rj-tresc){display:grid;grid-template-columns:minmax(0,1fr) fit-content(45%);align-items:center;gap:4px 16px}
+.rj-tresc,.rj-odpowiedzi{min-width:0}
+.rj-klopoty>:first-child:has(.rj-tresc) header{grid-column:1/-1}
+.rj-klopot[data-tone="wait"]{border-color:color-mix(in oklab,var(--amber) 55%,transparent)}
+.rj-klopot[data-tone="bad"]{border-color:color-mix(in oklab,var(--rose) 45%,transparent)}
+.rj-klopot[data-tone="done"]{border-color:color-mix(in oklab,var(--emerald) 35%,transparent)}
+.rj-pyt{font-size:13px;font-weight:600}
+.rj .rj-klopot .btn-ghost.rj-odp{max-width:100%;color:var(--fg);border-color:color-mix(in oklab,var(--amber) 55%,transparent)}
+/* The words of an agent can be long. */
+.rj .rj-odp,.rj .fl-answers .btn-ghost{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+
+/* ── The messages ────────────────────────────────────────────────────────── */
+.rj .rj-bus>header{padding:12px 20px}
+.rj-bus h2{font-size:16px;line-height:24px}
+.rj-bus .fl-side{font-weight:600;color:var(--fg)}
+.rj .rj-bus .fl-composer{display:flex;padding:8px 8px 8px 12px}
+.rj .rj-poza{padding:0 0 8px}
+.rj .icon-btn.rj-zamknij,.rj .btn-ghost.rj-pokaz-bus{display:none}
+
+/* ── The finished change ─────────────────────────────────────────────────── */
+.rj-wynik{display:flex;flex-direction:column;gap:20px;padding:20px}
+.rj-gotowa{display:flex;flex-direction:column;gap:20px;padding:20px 24px;border-radius:var(--radius-2xl)}
+.rj-zdanie{display:flex;flex-direction:column;gap:4px;max-width:620px}
+.rj-zdanie h2{font-size:var(--text-body);line-height:20px;font-weight:600;overflow-wrap:anywhere;user-select:text}
+.rj-zdanie p{font-size:13px;line-height:20px}
+.rj-lista{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:8px 24px;font-size:13px;line-height:20px}
+.rj-lista li{display:flex;gap:8px;min-width:0;overflow-wrap:anywhere;user-select:text}
+.rj-lista li>span{min-width:0}
+.rj-lista svg{flex:none;margin-top:2px;color:var(--emerald)}
+.rj-fakty{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--hairline)}
+.rj .rj-fakty>div{display:flex;flex-direction:column;gap:4px;min-width:0;padding:12px 16px;border-left:1px solid var(--hairline)}
+.rj .rj-fakty>div:first-child{padding-left:0;border-left:0}
+.rj-fakty dt{font-size:11px;line-height:16px;color:var(--fg-muted)}
+.rj-fakty dd{gap:8px;font-size:13px;line-height:20px;font-weight:600}
+.rj-fakty dd.caption{font-size:11px;font-weight:400}
+.rj-dobrze,.rj-plus{color:var(--emerald)}
+.rj-minus{color:var(--rose)}
+.rj-pliki{display:flex;flex-direction:column;font-size:11px;line-height:16px}
+.rj-pliki li{border-bottom:1px solid var(--hairline)}
+.rj-pliki li>button{display:flex;justify-content:space-between;gap:12px;width:100%;padding:6px 0;text-align:left}
+.rj-pliki li>button:hover{background:var(--hairline)}
+.rj-pliki li>button>span:last-child{flex:none}
+.rj-diff{max-height:360px;margin:0 0 8px;padding:8px 0;overflow:auto;border-radius:var(--radius-lg);background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:17px;white-space:pre;user-select:text}
+.rj-diff>span{display:block;width:max-content;min-width:100%;padding:0 12px}
+.rj-diff>span[data-line="added"]{background:color-mix(in srgb,var(--emerald) 16%,transparent)}
+.rj-diff>span[data-line="removed"]{background:color-mix(in srgb,var(--rose) 16%,transparent)}
+.rj-diff>span[data-line="place"]{opacity:.68}
+.rj-akcje{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rj-akcje .caption{flex:1 1 220px;padding-left:4px}
+.rj-akcje .rj-scal{min-width:128px}
+.rj-scalone{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 8px 0 0;font-size:13px;font-weight:600;color:var(--emerald)}
+.rj-scalone svg{animation:rj-in .28s ease-out}
+@keyframes rj-in{from{transform:scale(.4);opacity:0}}
+.rj-kto{display:flex;flex-direction:column;gap:8px}
+.rj-kto li button{display:grid;grid-template-columns:20px 112px minmax(0,1fr) 72px 112px;align-items:center;gap:12px;width:100%;height:26px;padding:0 8px;border-radius:8px;font-size:12px;text-align:left}
+.rj-kto li button:hover{background:var(--hairline)}
+.rj-kto li button>:is(.mono,.muted){font-size:11px;text-align:right;white-space:nowrap}
+.rj-kto .rj-pas{height:6px}
+.rj-kto .rj-pas i{border-radius:3px}
+.rj .rj-klucz{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 8px 0}
+.rj-klucz span{display:inline-flex;align-items:center;gap:6px}
+.rj-klucz i{position:static;width:12px;height:6px;border-radius:3px}
+
+/* ── The list of sessions ────────────────────────────────────────────────── */
+.rj-znak{display:grid;flex:none;grid-template-columns:1fr 1fr;gap:2px;width:24px;height:24px;padding:2px;border-radius:8px;background:var(--elevated);box-shadow:inset 0 0 0 1px var(--hairline-strong);color:var(--fg)}
+.se .rj-znak svg:not(.chat-tile svg){width:9px;height:9px;stroke:none;stroke-width:inherit}
+.se .rj-pomocnik{height:26px;padding:0 8px;gap:8px;width:calc(100% - 16px)}
+.se .rj-pomocnik[aria-current="true"]{background:var(--hairline)}
+.se .rj-pomocnik .av svg{stroke-width:inherit}
+.se .rj-pomocnik .fl-status{gap:6px}
+
+/* ── The card before the start (also in a conversation) ──────────────────── */
+/* "Start" stays in view, also when the card is taller than the window. */
+.fl-card.rj-plan{overflow:clip}
+.rj-plan .btn-primary{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:8px 16px}
+.rj-plan .rj-start{position:sticky;bottom:-16px;z-index:2;gap:8px 10px;padding:12px 16px;border-top:1px solid var(--hairline);background:var(--elevated)}
+.rj-start .caption{flex:1 1 240px}
+.rj-plan .icon-btn{width:28px;height:28px;color:var(--fg)}
+.rj-podzial{padding:16px;border-bottom:1px solid var(--hairline)}
+.rj-podzial ul{display:flex;flex-direction:column;gap:8px}
+.rj-podzial li{display:flex;align-items:center;gap:8px}
+.rj-plan .rj-podzial>p{margin-top:12px}
+.rj-ksztalt{display:flex;align-items:center;gap:16px}
+.rj-klamra{align-self:stretch;flex:none;width:12px;border:1px solid var(--hairline-strong);border-left:0;border-radius:0 12px 12px 0}
+.rj-dalej{display:flex;flex:1;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.rj-wdol svg{transform:rotate(90deg)}
+.rj-czesc{display:inline-flex;align-items:center;gap:8px;width:184px;max-width:100%;min-width:0;height:32px;padding:0 10px 0 6px;border-radius:8px;font-size:12px;font-weight:600}
+.rj-jedna{justify-content:center;background:var(--elevated-2)}
+.rj-bez{flex:1 1 50%;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.rj-potem{display:grid;flex:none;color:var(--fg-muted)}
+.rj-ustal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px 20px;font-size:12px;line-height:20px}
+.rj-ustal dt{font-size:11px;line-height:16px;color:var(--fg-muted)}
+.rj-ustal dd{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:28px;overflow-wrap:anywhere}
+.rj-ustal dd.wrap{gap:4px 16px}
+.rj-szer{grid-column:1/-1}
+.rj-konto{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.rj-krok{display:inline-flex;align-items:center;flex:none;border:1px solid var(--hairline-strong);border-radius:8px}
+.rj-krok b{min-width:20px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.rj-plan select.field{flex:none;width:auto;height:28px;padding:0 6px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated-2);color:var(--fg);font:inherit}
+
+.rj-sama .rj-start{bottom:0}
+.rj-sama{display:flex;flex-direction:column;width:min(720px,100%);margin:0 auto;padding:20px}
+
+/* ── Narrow: first the messages lie on the content, then the panel folds ─── */
+@container deskSwarm (max-width:1030px){
+  .rj .rj-bus{position:absolute;z-index:15;top:0;right:0;bottom:0;width:min(360px,100%);background:var(--canvas);box-shadow:var(--shadow-2xl);display:none}
+  .rj .rj-bus[data-otwarte="true"]{display:flex;animation:rj-from-right .2s ease-out}
+  .rj .icon-btn.rj-zamknij{display:grid;place-items:center}
+  .rj .btn-ghost.rj-pokaz-bus{display:inline-flex}
+}
+@keyframes rj-from-right{from{transform:translateX(24px);opacity:0}}
+@container deskSwarm (max-width:760px){
+  .rj .fl-stage .fl-scroll{padding:16px 12px}
+  .rj-koniec{display:none}
+  .rj .fl-panel-body[data-screen="true"]{grid-template-columns:minmax(0,1fr)}
+}
+@container deskSwarm (max-width:560px){
+  .rj-klopoty{grid-template-columns:minmax(0,1fr)}
+  .rj-klopoty>:first-child:has(.rj-tresc){grid-template-columns:minmax(0,1fr)}
+  .rj-fakty{grid-template-columns:minmax(0,1fr)}
+  .rj .rj-fakty>div{padding:12px 0;border-left:0}
+  .rj .rj-fakty>div+div{border-top:1px solid var(--hairline)}
+  .rj-kto li button{grid-template-columns:20px minmax(0,1fr) 72px 104px}
+  .rj-kto li button>span[aria-hidden]{display:none}
+}

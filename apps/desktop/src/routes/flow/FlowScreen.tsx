@@ -1,4 +1,4 @@
-import type { FlowRun, FlowView } from "@desk2/protocol";
+import { isSwarm, type FlowRun, type FlowView } from "@desk2/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, GitBranch, MessageSquare, Pause, Play, Plus, Square, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +13,10 @@ import { FlowPanel } from "./FlowPanel";
 import { FlowRules, FlowWarnings } from "./FlowRules";
 import { FlowStart } from "./FlowStart";
 import { useCommand, useFlows, useNow, useOpenSession } from "./flowData";
-import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, RUN_LOOK, rules, runOf, runTitle, type Tone } from "./flowModel";
+import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, runLook, rules, runOf, runTitle, type Tone } from "./flowModel";
+import { SwarmMark } from "./SwarmMark";
+import { SwarmPlan } from "./SwarmPlan";
+import { SwarmScreen } from "./SwarmScreen";
 
 const TRACK: Record<Tone, string> = { done: "var(--emerald)", work: "var(--accent)", wait: "var(--amber)", idle: "var(--hairline-strong)" };
 
@@ -107,7 +110,7 @@ function Title({ view, flows, runs, onPick }: { view: FlowView; flows: FlowView[
                 }}
               >
                 <span className="row">
-                  <span className={`dot ${last ? RUN_LOOK[last.state][1] : ""}`} aria-hidden="true" />
+                  <span className={`dot ${last ? runLook(last)[1] : ""}`} aria-hidden="true" />
                   {nameOf(f)}
                 </span>
                 <span className="muted caption">{[f.projectName, last && !isOver(last) ? runTitle(last, tr) : ""].filter(Boolean).join(" · ")}</span>
@@ -206,7 +209,70 @@ function Progress({ run }: { run: FlowRun }) {
   );
 }
 
-function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRun; flows: FlowView[]; runs: FlowRun[]; onPick: (f: FlowView) => void }) {
+interface FlowProps {
+  view: FlowView;
+  run?: FlowRun;
+  flows: FlowView[];
+  runs: FlowRun[];
+  onPick: (f: FlowView) => void;
+}
+
+/** A swarm: its own screen once it has run, before that (and before another start) the card with what will happen. */
+function SwarmFlow({ view, run, flows, runs, onPick }: FlowProps) {
+  const tr = useTr();
+  const openSession = useOpenSession();
+  const { busy, run: perform } = useCommand();
+  // The run that was over when the owner asked for another start: a new one takes its place on the screen by itself.
+  const [again, setAgain] = useState("");
+  const title = <Title view={view} flows={flows} runs={runs} onPick={onPick} />;
+  if (run && again !== run.id)
+    return (
+      <SwarmScreen
+        key={run.id}
+        run={run}
+        title={title}
+        extra={
+          isOver(run) && view.def && (
+            <button type="button" className="btn-ghost" onClick={() => setAgain(run.id)}>
+              <Play size={14} aria-hidden="true" />
+              {tr("Uruchom jeszcze raz")}
+            </button>
+          )
+        }
+      />
+    );
+  return (
+    <main className="fl-main">
+      <header className="fl-header">
+        <div className="row overline">
+          <SwarmMark size={14} />
+          {tr("Rój")}, {view.projectName}
+        </div>
+        <div className="between wrap">
+          <div className="row wrap fl-name">{title}</div>
+          <div className="row wrap">
+            {run && (
+              <button type="button" className="btn-ghost" onClick={() => setAgain("")}>
+                {tr("Wróć do przebiegu")}
+              </button>
+            )}
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => void perform(async () => openSession(await api.flowEdit(view.project, view.id)))}>
+              <MessageSquare size={14} aria-hidden="true" />
+              {tr("Zmień słowami")}
+            </button>
+          </div>
+        </div>
+      </header>
+      <div className="rj-sama">
+        <section className="fl-card surface rj-plan" aria-label={view.def!.name}>
+          <SwarmPlan view={view} def={view.def!} run={run} />
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function Flow({ view, run, flows, runs, onPick }: FlowProps) {
   const tr = useTr();
   const now = useNow();
   const openSession = useOpenSession();
@@ -225,7 +291,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
   const git = active ? run!.git : view.git;
   const role = def?.roles.some((r) => r.id === picked) ? picked : def ? roleToShow(shown, def) : "";
   const outdated = active && view.def && view.hash !== run!.hash;
-  const [badge, dot] = run ? RUN_LOOK[run.state] : ["", ""];
+  const [badge, dot] = run ? runLook(run) : ["", ""];
   const edit = async () => {
     const slug = await api.flowEdit(view.project, view.id);
     // A new session was told about the workflow in its terminal.
@@ -337,6 +403,10 @@ export function FlowScreen({ flow, project }: { flow?: string; project?: string 
   const shown = useRef("");
   const view = asked ?? order.find((f) => flowKey(f) === shown.current) ?? order[0];
   shown.current = view ? flowKey(view) : "";
+  const run = view && runOf(view, runs);
+  // What goes on now decides; a file that cannot be read leaves the last run.
+  const def = run && (!isOver(run) || !view?.def) ? run.def : view?.def;
+  const Shown = def && isSwarm(def) ? SwarmFlow : Flow;
   return (
     <div className="scr stage-bg fl" data-flow={shown.current}>
       {error ? (
@@ -348,7 +418,7 @@ export function FlowScreen({ flow, project }: { flow?: string; project?: string 
       ) : !ready ? (
         <main className="fl-main" aria-busy="true" />
       ) : view ? (
-        <Flow key={flowKey(view)} view={view} run={runOf(view, runs)} flows={order} runs={runs} onPick={(f) => void navigate({ to: SCREEN_ROUTE.workflow, search: { flow: f.id, project: f.project } })} />
+        <Shown key={flowKey(view)} view={view} run={run} flows={order} runs={runs} onPick={(f) => void navigate({ to: SCREEN_ROUTE.workflow, search: { flow: f.id, project: f.project } })} />
       ) : (
         <Empty />
       )}

@@ -174,6 +174,8 @@ export interface SesInput {
   chatNames?: ReadonlyMap<string, string>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
   flows?: Map<string, { title: string; project: string }>;
+  /** Projects with a swarm on the list; they stay on it also when no session of theirs is open. */
+  swarms?: string[];
   /** The folder where conversations without a project run. */
   chatDir?: string;
   /** Disks with worktrees: a session on one belongs to its project also while the disk is away. */
@@ -296,6 +298,7 @@ export function buildSesModel(input: SesInput): SesModel {
   for (const s of all) wanted.add(rootPathOf(s.path, i.projects));
   const activeCloud = (i.cloudRuns ?? []).filter((r) => !["cancelled", "discarded", "movedLocal"].includes(r.state.kind) && !inHiddenProject(r.projectRoot));
   for (const r of activeCloud) wanted.add(rootPathOf(r.projectRoot, i.projects));
+  for (const path of i.swarms ?? []) if (!inHiddenProject(path)) wanted.add(rootPathOf(path, i.projects));
   for (const path of [...wanted]) if (hiddenProjects.has(path)) wanted.delete(path);
   const pinned = new Set(i.layout.pinned ?? []);
   const unread = new Set(i.layout.unread ?? []);

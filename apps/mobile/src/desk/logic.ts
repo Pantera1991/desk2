@@ -6,7 +6,7 @@ import type { Words } from './words';
 export const ALL_RIGHTS: PhoneRights = { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true };
 export const RIGHT_NAMES = ['sessions', 'approvals', 'screen', 'power', 'files', 'unlock'] as const;
 
-const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', antigravity: 'Antigravity', dot: 'Dot', grok: 'Grok', aider: 'Aider', opencode: 'OpenCode' };
+const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', antigravity: 'Antigravity', dot: 'Dot', grok: 'Grok', aider: 'Aider', opencode: 'OpenCode', 'mistral-vibe': 'Mistral Vibe' };
 
 export const isShell = (agent: string) => agent === 'shell' || agent === 'terminal';
 

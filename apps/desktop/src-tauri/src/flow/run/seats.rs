@@ -121,8 +121,12 @@ impl Run {
     fn next_seat(&self, id: &str, now: i64) -> Result<usize, i64> {
         let (Some(role), Some(r)) = (self.def.role(id), self.roles.get(id)) else { return Ok(0) };
         let seats = role.seats();
-        let rooms: Vec<(usize, Room)> =
-            (0..seats.len()).map(|n| (r.seat + n) % seats.len()).map(|n| (n, self.room(&seats[n].key(), now))).collect();
+        let mut order: Vec<usize> = (0..seats.len()).map(|n| (r.seat + n) % seats.len()).collect();
+        // Before its first case nothing speaks for one of its accounts more than for another.
+        if let Some(author) = self.checks_after(id).filter(|_| r.slug.is_none() && r.parked.is_empty()) {
+            order.sort_by_key(|n| seats[*n].agent == author);
+        }
+        let rooms: Vec<(usize, Room)> = order.into_iter().map(|n| (n, self.room(&seats[n].key(), now))).collect();
         let first = |want: Room| rooms.iter().find(|(_, room)| *room == want).map(|(n, _)| *n);
         first(Room::Free).or_else(|| first(Room::Near)).ok_or_else(|| {
             let back = rooms.iter().filter_map(|(_, room)| if let Room::Out(until) = room { Some(*until) } else { None });
@@ -175,7 +179,8 @@ impl Run {
             (r.seat, r.watch) = (seat, Watch { alive_ms: now, ..Watch::default() });
         }
         let key = self.seat_key(id);
-        if moves {
+        // With room left there it only gave way to an agent of another company.
+        if moves && self.room(&from, now) != Room::Free {
             let (who, why, next) = (self.role_name(id), self.why_not(&from, now), label(&key));
             self.note(now, tr!(format!("„{who}”: {why} Pracę przejmuje {next}."), format!("\"{who}\": {why} {next} takes the work over.")));
         }
@@ -328,7 +333,7 @@ impl Run {
 
     /// Nobody gets a case in these sessions any more, but they are still looked at.
     pub(super) fn let_go(&mut self, id: &str) {
-        let slugs: Vec<String> = self.roles.get(id).into_iter().flat_map(RoleRun::sessions).cloned().collect();
+        let slugs: Vec<String> = self.roles.get(id).into_iter().flat_map(RoleRun::sessions).filter(|s| !self.borrowed.contains(*s)).cloned().collect();
         self.left.extend(slugs.into_iter().map(|slug| (slug, Left { turn: TurnState::Idle, woke_ms: 0 })));
     }
 
@@ -345,7 +350,18 @@ impl Run {
 
     /// A session that has no case, but works because its limit came back.
     pub(super) fn stop_woken(&mut self, id: &str, now: i64, fx: &mut Vec<Effect>) {
-        let Some(r) = self.roles.get_mut(id).filter(|r| now - r.woke_ms >= WOKE_MS) else { return };
+        let Some(r) = self.roles.get_mut(id) else { return };
+        if r.job.is_some() || !matches!(r.turn, TurnState::Working | TurnState::Approval) {
+            r.watch.halts = 0;
+        }
+        if now - r.woke_ms < WOKE_MS {
+            return;
+        }
+        if r.watch.halts > 0 {
+            // It was stopped, and works on.
+            (r.watch.halts, r.woke_ms) = (r.watch.halts - 1, now);
+            return fx.extend(r.slug.clone().map(|slug| Effect::Interrupt { slug }));
+        }
         let own = r.slug.iter().filter(|_| r.phase == Phase::Idle && r.turn == TurnState::Woke);
         let woken: Vec<String> = own.chain(r.parked.values().filter(|p| p.turn == TurnState::Woke).map(|p| &p.slug)).cloned().collect();
         if !woken.is_empty() {

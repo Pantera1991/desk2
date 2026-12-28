@@ -24,6 +24,7 @@ import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneBotRun, phoneTemplates, specFromForm } from "./bots";
+import { swarmAnswer } from "./swarms";
 import { chatState, dotChat, lastSaid, phoneAsk, stepOutput, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
@@ -215,6 +216,7 @@ export class PhoneBridge {
         await saveBotMemory(this.p.qc, ask.id, ask.text);
         return {};
       }
+      case "swarms": case "swarm": case "swarmPlan": case "startSwarm": case "swarmAct": return swarmAnswer(ask, this.p.desk().tr);
       default: throw new Error("not a valid request");
     }
   }

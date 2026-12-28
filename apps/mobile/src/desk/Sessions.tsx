@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Animated, Easing, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { FrontStoreState, PhoneHelper } from '@desk2/protocol';
+import type { FlowRun, FrontStoreState, PhoneHelper, PhoneUsage } from '@desk2/protocol';
 import { useTheme } from '../theme';
 import { FrontSummaryEntry } from './FrontScreens';
 import { metaOf, type Place, type TreeRow } from './logic';
 import type { News } from './inboxLogic';
+import { SwarmTreeRow } from './SwarmList';
 import { After, Button, C, Empty, Icon, IconButton, ICON, Mark, MEDIUM, NewsDot, Page, Scroll, StateIcon, STRONG, T, themed, Top } from './ui';
 import type { Words } from './words';
 
@@ -23,6 +24,8 @@ export interface TreeProps {
   /** Optional front state per project path (absent on older Desk). */
   frontByProject?: Record<string, FrontStoreState>;
   onOpenFront?: (place: Place) => void;
+  /** The swarms of agents; the sessions of their agents are not among the places. An older Desk has none. */
+  swarms?: { runs: FlowRun[]; usage: PhoneUsage[]; sessions: ReadonlySet<string>; onOpen: (run: FlowRun) => void };
 }
 
 /** A sub-agent inside a session: only to be seen, it has no conversation of its own. */
@@ -92,6 +95,9 @@ function ProjectBlock({ p, place }: { p: TreeProps; place: Place }) {
       </View>
       {open ? (
         <View style={s.inside}>
+          {p.swarms?.runs.filter((r) => r.project === place.path).map((run) => (
+            <SwarmTreeRow key={run.id} w={w} locale={p.locale} now={p.now} run={run} usage={p.swarms!.usage} online={online} sessions={p.swarms!.sessions} onOpen={() => p.swarms!.onOpen(run)} onSession={p.onOpen} />
+          ))}
           {place.branches.map((b) => (
             <View key={b.name} style={[s.branch, b.rows.some((r) => r.session.slug === current) && { backgroundColor: C.card }]}>
               {b.name ? (
@@ -152,7 +158,7 @@ export function SessionsScreen({ banner, onSearch, ...p }: TreeProps & { banner:
     <Page>
       <Scroll middle={!p.places.length}>
         {banner}
-        <Top title={w.tabSessions} count={countOf(p.places)}>
+        <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
           <IconButton d={ICON.search} label={w.search} onPress={onSearch} />
           <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
         </Top>
@@ -180,7 +186,7 @@ export function SessionDrawer({ onClose, ...p }: TreeProps & { onClose: () => vo
         style={[s.drawer, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, transform: [{ translateX: at.interpolate({ inputRange: [0, 1], outputRange: [-420, 0] }) }] }]}
       >
         <Scroll>
-          <Top title={w.tabSessions} count={countOf(p.places)}>
+          <Top title={w.tabSessions} count={countOf(p.places) + (p.swarms?.runs.length ?? 0)}>
             <IconButton d={ICON.plus} label={w.newSession} disabled={!p.online} onPress={() => p.onNew()} />
             <IconButton d={ICON.panel} label={w.hideTree} onPress={onClose} />
           </Top>

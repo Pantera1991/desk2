@@ -1,13 +1,17 @@
 //! Keeps the runs, gives them the time and the state of their sessions, and does
 //! what they ask for through a [`Host`].
-use super::def::{Definition, End, Role, Stuck, slug as slug_of};
+use super::checks::Wanted;
+use super::copies::{self, CodeCopy, Joined};
+use super::def::{Definition, End, MAX_SESSIONS, Role, Seat, Stuck, Task, base, slug as slug_of};
 use super::plans::{Due, Plan, due, next};
-use super::prompt::writes_results;
-use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunState, Turn, TurnState};
+use super::prompt::{no_post, no_tasks, writes_results};
+use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Post, Run, RunState, Tested, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
-use super::tools::{Handed, written};
+use super::tools::{Handed, posted, written};
 use crate::owner_events::{What, Word, flow_chat};
 use chrono::{Local, TimeZone};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -19,10 +23,42 @@ pub const TICK: Duration = Duration::from_secs(2);
 const IDLE_TICK: Duration = Duration::from_secs(30);
 /// How often the limits of the accounts are read.
 const LIMITS_MS: i64 = 60_000;
+/// How often the copies of the parts are asked what has changed in them.
+const FILES_MS: i64 = 30_000;
 
 /// The place of a run in the list of the owner.
 pub fn chat_of(run: &Run) -> String {
     flow_chat(Path::new(&run.project), &run.flow_id, &run.id)
+}
+
+/// What the owner changed on the card before the start. It counts for this run only: the
+/// workflow itself, and its fingerprint, stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct StartOptions {
+    pub max_sessions: Option<u8>,
+    /// The latest hour it ends at, instead of the one in the workflow.
+    pub end_at: Option<String>,
+}
+
+impl StartOptions {
+    fn set(self, mut def: Definition) -> Result<Definition, String> {
+        if let Some(n) = self.max_sessions {
+            if !(1..=MAX_SESSIONS).contains(&n) {
+                return Err(tr!(format!("Naraz może pracować od 1 do {MAX_SESSIONS} sesji."), format!("From 1 to {MAX_SESSIONS} sessions can work at a time.")));
+            }
+            def.max_sessions = n;
+        }
+        if let Some(at) = self.end_at {
+            next(&at, 0).ok_or_else(|| bad_hour(&at))?;
+            (def.end.at, def.end.hours) = (Some(at), None);
+        }
+        Ok(def)
+    }
+}
+
+fn bad_hour(at: &str) -> String {
+    tr!(format!("Godzina „{at}” jest nieprawidłowa. Podaj ją jako GG:MM."), format!("The hour \"{at}\" is not valid. Write it as HH:MM."))
 }
 
 /// A session that has just been opened.
@@ -42,6 +78,12 @@ pub struct AccountName {
     pub is_default: bool,
 }
 
+#[derive(Clone)]
+pub struct SessionIdentity {
+    pub seat: Seat,
+    pub folder: PathBuf,
+}
+
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
     fn accounts(&self) -> Vec<AccountName>;
@@ -49,15 +91,32 @@ pub trait Host: Send + Sync + 'static {
     fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String>;
+    /// The agent and account of a session that is open on this computer.
+    fn spent(&self, _slug: &str) -> Option<u64> { None }
+    fn session(&self, slug: &str) -> Option<SessionIdentity>;
     /// `Err(run::BUSY)`: someone writes there right now.
     fn send(&self, slug: &str, text: &str) -> Result<(), String>;
     fn interrupt(&self, slug: &str);
     /// One commit with everything that changed in the copy; `None` when nothing did.
-    fn commit(&self, project: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String>;
+    fn commit(&self, project: &Path, copy: &CopyRun, message: &str, _swarm: bool) -> Result<Option<String>, String>;
     /// The same on a branch of its own, and the copy is clean again.
     fn set_aside(&self, project: &Path, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String>;
     /// Removes a copy nobody uses and that has no work in it.
     fn drop_empty_copy(&self, run: &Run, copy: &str);
+    /// Joins the finished part in `copy` with the work in `into`; that copy comes back too.
+    fn join(&self, run: &Run, copy: &str, into: &str, message: &str) -> Result<(CodeCopy, Joined), String>;
+    /// Closes a session nobody needs any more.
+    fn close(&self, slug: &str);
+    /// After a merge, close only idle sessions that still sit in the swarm's own copies.
+    fn close_finished(&self, _run: &Run) {}
+    /// Removes the copy of a joined part, or says why it stays.
+    fn drop_joined(&self, run: &Run, copy: &str, into: &str) -> Result<(), String>;
+    /// Removes only the folder of a copy; its branch keeps the work.
+    fn drop_folder(&self, run: &Run, copy: &str) -> Result<(), String>;
+    /// Files the part in this copy has changed so far; `None` when that cannot be said.
+    fn touched(&self, project: &Path, copy: &CopyRun) -> Option<Vec<String>>;
+    /// Runs these tests in the background and stops all others. What has ended, by run and copy.
+    fn test(&self, wanted: Vec<Wanted>) -> Vec<(String, String, Tested)>;
     /// `quiet`: only for a silence, which keeps it for the morning.
     fn notify(&self, word: Word, quiet: bool);
     fn changed(&self, run: &Run);
@@ -73,6 +132,7 @@ pub trait Host: Send + Sync + 'static {
     fn battery(&self) -> Option<u8>;
     /// Will this agent stop to ask for permission before it runs a command?
     fn asks(&self, agent: &str) -> bool;
+    fn startup_warning(&self, _project: &Path, _def: &Definition) -> Option<String> { None }
     /// Which start of the computer this is; empty when that is not known.
     fn boot(&self) -> String;
     /// Is `text` the last message the session got? `None`: its conversation is not known.
@@ -81,6 +141,31 @@ pub trait Host: Send + Sync + 'static {
     fn brief(&self, slug: &str, dir: &Path) -> String;
     /// A session wrote or corrected a workflow: its card goes to the owner.
     fn drafted(&self, card: &FlowView);
+}
+
+fn session_project(project: &Path, identity: &SessionIdentity, slug: &str) -> Result<(), String> {
+    if !crate::orchestrator::same_project(project, &identity.folder) {
+        return Err(tr!(
+            format!("Sesja „{slug}” należy do innego projektu."),
+            format!("The session \"{slug}\" belongs to another project.")
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn borrowed_session(host: &dyn Host, project: &Path, role: &Role, slug: &str) -> Result<(), String> {
+    let identity = host.session(slug).ok_or_else(|| not_open(slug))?;
+    session_project(project, &identity, slug)?;
+    let normalize = |account: &Option<String>| account.clone().filter(|id| {
+        !host.accounts().iter().any(|a| a.agent == role.agent && a.id == *id && a.is_default)
+    });
+    if identity.seat.agent != role.agent || normalize(&identity.seat.account) != normalize(&role.account) {
+        return Err(tr!(
+            format!("Sesja „{slug}” działa na innym agencie lub koncie niż na karcie. Popraw workflow."),
+            format!("The session \"{slug}\" uses a different agent or account from the card. Correct the workflow.")
+        ));
+    }
+    Ok(())
 }
 
 struct Slot {
@@ -130,6 +215,8 @@ pub struct Flows {
     wake: Condvar,
     /// When the limits were last read, for each run.
     limits_ms: Mutex<BTreeMap<String, i64>>,
+    /// The same for the files its parts have changed.
+    files_ms: Mutex<BTreeMap<String, i64>>,
     /// The computer is being held awake.
     awake: Mutex<bool>,
     plans: Mutex<Vec<Plan>>,
@@ -149,6 +236,9 @@ impl Flows {
                 let saved = serde_json::to_string(&run).unwrap_or_default();
                 run.reattach(&boot, now);
                 let mut slot = Slot { run, saved };
+                if slot.run.state == RunState::Done && slot.run.def.is_swarm() && slot.run.outcome.is_none() {
+                    let _ = slot.on(Event::Tick(BTreeMap::new()), now);
+                }
                 slot.keep(&store);
                 slot
             })
@@ -161,6 +251,7 @@ impl Flows {
             news: Mutex::default(),
             wake: Condvar::new(),
             limits_ms: Mutex::default(),
+            files_ms: Mutex::default(),
             awake: Mutex::default(),
         })
     }
@@ -170,7 +261,7 @@ impl Flows {
     fn next_wait(&self) -> Duration {
         let active = lock(&self.slots)
             .iter()
-            .any(|s| s.run.active() || !s.run.pending.is_empty());
+            .any(|s| s.run.active() || !s.run.pending.is_empty() || s.run.proving_main().is_some());
         if active {
             return TICK;
         }
@@ -234,9 +325,21 @@ impl Flows {
 
     /// Only the owner's click leads here, now or on an hour they confirmed.
     pub fn start(&self, project: &Path, id: &str, hash: &str) -> Result<String, String> {
-        let def = self.shown(project, id, hash)?;
+        self.start_with(project, id, hash, StartOptions::default())
+    }
+
+    /// The same with what the owner has changed on the card.
+    pub fn start_with(&self, project: &Path, id: &str, hash: &str, options: StartOptions) -> Result<String, String> {
+        let def = options.set(self.shown(project, id, hash)?)?;
         self.host.can_run(&def)?;
         let (now, git) = (self.host.now_ms(), has_commits(project));
+        if def.is_swarm() && !git {
+            return Err(tr!(
+                "Agenci mają tu pracować obok siebie, każdy w swojej kopii kodu. Do tego projekt musi mieć gita i choć jeden commit.",
+                "The agents are to work side by side here, each in its own code copy. For that the project needs git and at least one commit."
+            )
+            .into());
+        }
         let folder = project.to_string_lossy().into_owned();
         let run_id = {
             let mut slots = lock(&self.slots);
@@ -250,6 +353,7 @@ impl Flows {
                     format!("The workflow \"{name}\" is already working in this folder. Without git the sessions have no copies of their own, so wait until it ends or stop it.")
                 ));
             }
+            self.open_already(&slots, project, &def, None)?;
             let run_id = new_id(&def.id, now, |id| slots.iter().any(|s| s.run.id == id));
             let end = end_at(&def.end, now, now);
             let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
@@ -267,6 +371,25 @@ impl Flows {
         Ok(run_id)
     }
 
+    /// The owner's own sessions the workflow counts on are there and work in no other one.
+    fn open_already(&self, slots: &[Slot], project: &Path, def: &Definition, current: Option<&str>) -> Result<(), String> {
+        for role in &def.roles {
+            let Some(slug) = &role.session else { continue };
+            if let Some(other) = slots.iter().find(|s| {
+                Some(s.run.id.as_str()) != current && s.run.active()
+                    && (s.run.slugs().contains(slug) || s.run.def.roles.iter().any(|r| r.session.as_ref() == Some(slug)))
+            }) {
+                let name = &other.run.name;
+                return Err(tr!(
+                    format!("Sesja „{slug}” pracuje już w workflow „{name}”. Poczekaj, aż skończy."),
+                    format!("The session \"{slug}\" already works in the workflow \"{name}\". Wait until it ends.")
+                ));
+            }
+            borrowed_session(self.host.as_ref(), project, role, slug)?;
+        }
+        Ok(())
+    }
+
     /// Gives a running workflow the version the owner was just shown.
     pub fn apply(&self, run: &str, hash: &str) -> Result<(), String> {
         let found = lock(&self.slots).iter().find(|s| s.run.id == run).map(|s| (s.run.project.clone(), s.run.flow_id.clone(), s.run.started_ms));
@@ -278,6 +401,15 @@ impl Flows {
 
     pub fn event(&self, run: &str, ev: Event) -> Result<(), String> {
         let mut slots = lock(&self.slots);
+        if matches!(&ev, Event::Apply { .. } | Event::Fix { .. }) {
+            let current = &slots.iter().find(|s| s.run.id == run).ok_or_else(no_such_run)?.run;
+            let def = match &ev {
+                Event::Apply { def, .. } => def.as_ref(),
+                _ => &current.def,
+            };
+            self.open_already(&slots, Path::new(&current.project), def, Some(run))?;
+        }
+        count_others(&mut slots, run);
         slots.iter_mut().find(|s| s.run.id == run).ok_or_else(no_such_run)?.on(ev, self.host.now_ms())?;
         self.keep(slots, Some(run));
         *lock(&self.news) = true;
@@ -287,7 +419,8 @@ impl Flows {
 
     /// The project a session works on. One of a run sits in a copy of it.
     pub fn project_of(&self, slug: &str, folder: &Path) -> PathBuf {
-        let of_run = lock(&self.slots).iter().rev().find(|s| s.run.slugs().iter().any(|s| s == slug)).map(|s| s.run.project.clone().into());
+        let own = |s: &&Slot| !s.run.borrowed.contains(slug) && s.run.slugs().iter().any(|s| s == slug);
+        let of_run = lock(&self.slots).iter().rev().find(own).map(|s| s.run.project.clone().into());
         of_run.unwrap_or_else(|| folder.into())
     }
 
@@ -295,6 +428,19 @@ impl Flows {
     pub fn draft(&self, slug: &str, folder: &Path, def: &Definition) -> Result<(FlowView, bool), String> {
         let project = self.project_of(slug, folder);
         let foreign = self.store.load(&project, &def.id).is_ok() && self.store.author(&project, &def.id).as_deref() != Some(slug);
+        let mut def = def.clone();
+        for role in &mut def.roles {
+            let Some(session) = &mut role.session else { continue };
+            if session == "self" {
+                *session = slug.into();
+            }
+            // Whatever the agent assumed: the card shows what really runs there.
+            let identity = self.host.session(session).ok_or_else(|| not_open(session))?;
+            session_project(&project, &identity, session)?;
+            let seat = identity.seat;
+            (role.agent, role.account, role.model, role.effort) = (seat.agent, seat.account, None, None);
+        }
+        let def = &def;
         let mut card = self.store.save_draft(&project, def, slug)?;
         self.host.drafted(&card);
         if foreign {
@@ -318,24 +464,86 @@ impl Flows {
             .filter_map(|(_, r)| r.slug.clone().filter(idle))
             .collect();
         for slug in waiting {
+            let Some(answer) = self.host.answer(&slug) else { continue };
+            self.read_posts(run, &slug, &answer);
             // What does not fit is not an answer: the session gets a reminder, as for none at all.
-            if let Some(handed) = self.host.answer(&slug).as_deref().and_then(written)
-                && let Err(e) = self.hand_in(&slug, handed)
-            {
-                eprintln!("workflow {run}: the written result of {slug} was not taken: {e}");
+            let Some(handed) = written(&answer) else { continue };
+            // The answer stays there after its tasks have been taken.
+            let known = |t: &[Task]| lock(&self.slots).iter().any(|s| s.run.id == run && s.run.has_tasks(t));
+            if matches!(&handed, Ok(Handed::Tasks(t)) if known(t)) {
+                continue;
+            }
+            let gives = matches!(handed, Err(_) | Ok(Handed::Tasks(_)));
+            if let Err(why) = handed.and_then(|h| self.hand_in(&slug, h)) {
+                eprintln!("workflow {run}: what {slug} wrote was not taken: {why}");
+                if gives {
+                    self.refuse(run, &slug, no_tasks(&why));
+                }
             }
         }
     }
 
+    /// What a session without tools has for the board.
+    fn read_posts(&self, run: &str, slug: &str, answer: &str) {
+        for post in posted(answer) {
+            let again = |p: &Post| {
+                let slots = lock(&self.slots);
+                let found = slots.iter().find(|s| s.run.id == run).and_then(|s| Some((&s.run, s.run.role_of(slug)?)));
+                found.zip(p.text.as_ref()).is_some_and(|((run, role), text)| run.has_posted(role, text))
+            };
+            if post.as_ref().is_ok_and(again) {
+                continue;
+            }
+            if let Err(why) = post.and_then(|p| self.board(slug, p, false)) {
+                eprintln!("workflow {run}: the post of {slug} was not taken: {why}");
+                self.refuse(run, slug, no_post(&why));
+            }
+        }
+    }
+
+    fn refuse(&self, run: &str, slug: &str, why: String) {
+        let role = lock(&self.slots).iter().find(|s| s.run.id == run).and_then(|s| s.run.role_of(slug).map(str::to_string));
+        if let Some(role) = role {
+            let _ = self.event(run, Event::Refused { role, why });
+        }
+    }
+
+    /// The run a session has a role in, and that role.
+    fn place_of(&self, slug: &str) -> Option<(String, String)> {
+        lock(&self.slots).iter().filter(|s| s.run.active()).find_map(|s| Some((s.run.id.clone(), s.run.role_of(slug)?.to_string())))
+    }
+
+    /// One call of the shared board. `sees`: the answer gets to the session, which has then
+    /// read what is in it.
+    pub fn board(&self, slug: &str, post: Post, sees: bool) -> Result<Value, String> {
+        let (run, role) = self.place_of(slug).ok_or_else(|| tr!("Ta sesja nie należy do żadnego działającego workflow.", "This session belongs to no running workflow.").to_string())?;
+        let look = |slots: &[Slot]| slots.iter().find(|s| s.run.id == run).map(|s| s.run.board(&role, &post));
+        let shown = look(&lock(&self.slots)).ok_or_else(no_such_run)?;
+        let read = if sees { shown.read } else { 0 };
+        self.event(&run, Event::Board { role: role.clone(), text: post.text.clone(), wait: post.wait, read })?;
+        let note = lock(&self.slots).iter().find(|s| s.run.id == run).map(|s| s.run.about_board(&role, &post, &shown));
+        Ok(json!({ "messages": shown.posts, "next": shown.next, "note": note }))
+    }
+
     /// What a session handed in through `workflow_report`; the answer is for that session.
     pub fn hand_in(&self, slug: &str, handed: Handed) -> Result<String, String> {
-        let found = lock(&self.slots).iter().filter(|s| s.run.active()).find_map(|s| Some((s.run.id.clone(), s.run.role_of(slug)?.to_string())));
-        let (run, role) = found.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
+        let (run, role) = self.place_of(slug).ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
         let report = match handed {
             Handed::Result(report) => report,
             Handed::Description(text) => {
                 self.event(&run, Event::HandedOff { role, text })?;
                 return Ok(tr!("Opis przyjęty. Zakończ turę, sprawę dokończy następna sesja.", "The description is in. End your turn, the next session finishes the case.").into());
+            }
+            Handed::Tasks(tasks) => {
+                let new = tasks.len();
+                self.event(&run, Event::Tasks { role, tasks })?;
+                let slots = lock(&self.slots);
+                let (all, max) = slots.iter().find(|s| s.run.id == run).map_or((new, new), |s| (s.run.tasks().count(), s.run.def.max_tasks as usize));
+                let (first, left) = (all + 1 - new.min(all), max.saturating_sub(all));
+                return Ok(tr!(
+                    format!("Zadania dodane, numery {first}–{all}. Możesz dodać jeszcze {left}. Zakończ turę bez oddawania wyniku: Desk obudzi Cię, gdy się skończą."),
+                    format!("The tasks are in, numbers {first}–{all}. You can add {left} more. End your turn without handing in a result: Desk wakes you when they are done.")
+                ));
             }
         };
         let (asks, result) = (report.question.is_some(), slug_of(&report.result));
@@ -345,7 +553,7 @@ impl Flows {
         }
         let mut next: Vec<String> = Vec::new();
         if let Some(s) = lock(&self.slots).iter().find(|s| s.run.id == run) {
-            for l in s.run.def.links.iter().filter(|l| l.from == role && l.on == result) {
+            for l in s.run.def.links.iter().filter(|l| l.from == base(&role) && l.on == result) {
                 let name = format!("„{}”", s.run.role_name(&l.to));
                 if !next.contains(&name) {
                     next.push(name);
@@ -371,9 +579,7 @@ impl Flows {
     /// The owner's click on an hour is their consent to that one version.
     pub fn plan(&self, project: &Path, id: &str, hash: &str, at: &str, daily: bool) -> Result<(), String> {
         self.host.can_run(&self.shown(project, id, hash)?)?;
-        let next_ms = next(at, self.host.now_ms()).ok_or_else(|| {
-            tr!(format!("Godzina „{at}” jest nieprawidłowa. Podaj ją jako GG:MM."), format!("The hour \"{at}\" is not valid. Write it as HH:MM."))
-        })?;
+        let next_ms = next(at, self.host.now_ms()).ok_or_else(|| bad_hour(at))?;
         let plan = Plan { project: project.into(), id: id.into(), hash: hash.into(), at: at.into(), daily, next_ms: Some(next_ms), why: None };
         self.change_plans(|all| {
             all.retain(|p| !p.of(project, id));
@@ -476,6 +682,46 @@ impl Flows {
             let turns = self.host.turns(&slugs);
             self.read_answers(&run, &turns);
             let _ = self.event(&run, Event::Tick(turns));
+            self.read_files(&run);
+        }
+        self.run_tests();
+    }
+
+    /// Which files the parts of a swarm have changed: two of them may meet in the same one.
+    fn read_files(&self, id: &str) {
+        let now = self.host.now_ms();
+        let run = lock(&self.slots).iter().find(|s| s.run.id == id && s.run.def.is_swarm()).map(|s| s.run.clone());
+        let Some(run) = run.filter(|_| lock(&self.files_ms).get(id).is_none_or(|last| now - last >= FILES_MS)) else { return };
+        lock(&self.files_ms).insert(id.into(), now);
+        let parts = run.copies.iter().filter(|(_, c)| c.into.is_some() && !c.over && c.path.is_some());
+        let touched: BTreeMap<String, Vec<String>> = parts.filter_map(|(name, c)| Some((name.clone(), self.host.touched(Path::new(&run.project), c)?))).collect();
+        if touched.values().any(|files| !files.is_empty()) {
+            let _ = self.event(id, Event::Touched(touched));
+        }
+    }
+
+    /// After a restart of Desk they start from the beginning: nobody saw how they ended.
+    fn run_tests(&self) {
+        let of = |run: &Run| -> Vec<Wanted> {
+            let running = run.copies.iter().filter(|(name, c)| !c.retired && run.testing(name));
+            let one = |(name, c): (&String, &CopyRun)| {
+                Some(Wanted {
+                    run: run.id.clone(),
+                    copy: name.clone(),
+                    since_ms: c.tests.as_ref()?.since_ms,
+                    project: (&run.project).into(),
+                    dir: c.path.as_ref()?.into(),
+                    branch: c.branch.clone()?,
+                    commands: run.def.tests.clone(),
+                    allowed: c.tests.as_ref()?.allowed.clone(),
+                    revision: run.main.as_ref().filter(|_| run.proving_main() == Some(name)).map(|m| m.tip.clone()),
+                })
+            };
+            running.filter_map(one).collect()
+        };
+        let wanted = lock(&self.slots).iter().filter(|s| s.run.active() || s.run.proving_main().is_some()).flat_map(|s| of(&s.run)).collect();
+        for (run, copy, result) in self.host.test(wanted) {
+            let _ = self.event(&run, Event::Tested { copy, result });
         }
     }
 
@@ -486,7 +732,13 @@ impl Flows {
         }
         lock(&self.limits_ms).insert(id.into(), now);
         let run = lock(&self.slots).iter().find(|s| s.run.id == id).map(|s| s.run.clone());
-        let limits = run.map(|run| self.host.limits(&run)).unwrap_or_default();
+        let Some(run) = run else { return };
+        let limits = self.host.limits(&run);
+        let tokens: BTreeMap<String, u64> = run.sessions.iter().filter(|(_, s)| s.closed_ms.is_none())
+            .filter_map(|(slug, _)| Some((slug.clone(), self.host.spent(slug)?))).collect();
+        if !tokens.is_empty() {
+            let _ = self.event(id, Event::Usage(tokens));
+        }
         if !limits.is_empty() {
             let _ = self.event(id, Event::Limits(limits));
         }
@@ -513,18 +765,41 @@ impl Flows {
             slot.run.doing = effect.reaches_a_session();
             let run = slot.run.clone();
             let id = run.id.clone();
+            if matches!(effect, Effect::Forward { .. } | Effect::Back { .. })
+                && let Err(why) = self.store.save_run(&run)
+            {
+                eprintln!("workflow {id}: main cannot move before the run is saved: {why}");
+                return false;
+            }
             self.keep(slots, Some(&id));
             (run, effect, again)
         };
+        let tokens = match &effect {
+            Effect::Close { slug } => self.host.spent(slug).map(|total| (slug.clone(), total)),
+            _ => None,
+        };
+        let baseline = match (&effect, run.def.is_swarm()) {
+            (Effect::Open { role }, true) => run.to_open(role).and_then(|r| r.session).and_then(|slug| {
+                self.host.spent(&slug).map(|total| (slug, total))
+            }),
+            _ => None,
+        };
         let answer = self.perform(&run, effect, again);
         let mut slots = lock(&self.slots);
+        count_others(&mut slots, &run.id);
         if let Some(slot) = slots.iter_mut().find(|s| s.run.id == run.id) {
             slot.run.pending.pop_front();
             slot.run.doing = false;
+            if let Some((slug, total)) = tokens {
+                let _ = slot.on(Event::Usage(BTreeMap::from([(slug, total)])), self.host.now_ms());
+            }
             if let Some(ev) = answer
                 && let Err(e) = slot.on(ev, self.host.now_ms())
             {
                 eprintln!("workflow {}: {e}", run.id);
+            }
+            if let Some((slug, total)) = baseline {
+                let _ = slot.on(Event::Usage(BTreeMap::from([(slug, total)])), self.host.now_ms());
             }
         }
         self.keep(slots, Some(&run.id));
@@ -550,6 +825,7 @@ impl Flows {
                 self.host.heard(slug, text).unwrap_or(working).then(|| Some(Event::Heard { role: role.clone() }))
             }
             Effect::Say { slug, text } => (self.host.heard(slug, text) == Some(true)).then_some(None),
+            Effect::Tell { role, slug, upto, text } => (self.host.heard(slug, text) == Some(true)).then(|| Some(Event::Told { role: role.clone(), upto: *upto })),
             // Escape in a session at rest means something else.
             Effect::Interrupt { slug } => matches!(state(slug), None | Some(TurnState::Idle | TurnState::Starting | TurnState::Gone)).then_some(None),
             _ => None,
@@ -563,6 +839,18 @@ impl Flows {
         }
         let missing = || tr!("nie ma kopii kodu", "there is no code copy").to_string();
         Some(match effect {
+            Effect::Sweep => {
+                self.host.close_finished(run);
+                let folders = run.copies.iter().filter(|(_, c)| c.path.is_some() || c.start_from.is_some());
+                Event::Swept(folders.map(|(copy, _)| (copy.clone(), self.host.drop_folder(run, copy).err())).collect())
+            }
+            Effect::Sum { copy } => match copies::summary(run, &copy) {
+                Ok((files, base, source)) => Event::Summed { files, revision: Ok((base, source)) },
+                Err(why) => Event::Summed { files: vec![], revision: Err(why) },
+            },
+            Effect::Approach => Event::Approached(copies::approach(run)),
+            Effect::Forward { before, tip } => Event::Forwarded(copies::move_main(Path::new(&run.project), &before, &tip, true)),
+            Effect::Back { before, tip } => Event::Reverted(copies::move_main(Path::new(&run.project), &tip, &before, false)),
             Effect::Open { role } => match self.host.open(run, &run.to_open(&role)?) {
                 Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
                 Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
@@ -589,12 +877,17 @@ impl Flows {
                     }
                 }
             },
+            // Somebody writes there, or it asks something: the posts come once more later.
+            Effect::Tell { role, slug, upto, text } => match self.host.send(&slug, &text) {
+                Ok(()) => Event::Told { role, upto },
+                Err(_) => return None,
+            },
             Effect::Interrupt { slug } => {
                 self.host.interrupt(&slug);
                 return None;
             }
             Effect::Brief { role, slug, dir } => Event::Briefed { role, text: self.host.brief(&slug, Path::new(&dir)) },
-            Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(Path::new(&run.project), c, &message)) {
+            Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(Path::new(&run.project), c, &message, run.def.is_swarm())) {
                 Ok(commit) => Event::Saved { job, copy, commit },
                 Err(error) => Event::SaveFailed { job, copy, error },
             },
@@ -603,6 +896,20 @@ impl Flows {
                     Ok(commit) => Event::Saved { job, copy, commit },
                     Err(error) => Event::SaveFailed { job, copy, error },
                 }
+            }
+            Effect::Merge { job, copy, into, message } => match self.host.join(run, &copy, &into, &message) {
+                Ok((shared, Joined::Done(commit))) => Event::Merged { job, commit: Some(commit), dir: shared.dir.to_string_lossy().into_owned(), branch: shared.branch },
+                Ok((_, Joined::Conflict(files))) => Event::Conflict { job, files },
+                Err(error) => Event::SaveFailed { job, copy: into, error },
+            },
+            Effect::Close { slug } => {
+                self.host.close(&slug);
+                return None;
+            }
+            Effect::DropCopy { copy, keep } => {
+                let into = run.copies.get(&copy)?.into.clone()?;
+                let kept = if keep { self.host.drop_folder(run, &copy) } else { self.host.drop_joined(run, &copy, &into) }.err();
+                Event::Dropped { copy, kept }
             }
             Effect::Notify { title, body, what, quiet } => {
                 self.host.notify(Word { chat: &chat_of(&run), what, title: &title, body: &body, project: &run.project }, quiet);
@@ -613,15 +920,23 @@ impl Flows {
 
     /// Copies of ended runs with nothing saved in them go, once their sessions are closed.
     fn drop_empty_copies(&self) {
-        let ended: Vec<Run> = lock(&self.slots).iter().filter(|s| !s.run.active()).map(|s| s.run.clone()).collect();
+        let ended: Vec<Run> = lock(&self.slots).iter().filter(|s| !s.run.active() && !s.run.def.is_swarm()).map(|s| s.run.clone()).collect();
         for run in ended {
-            for (name, _) in run.copies.iter().filter(|(_, c)| c.commits == 0 && c.path.is_some()) {
-                let slugs: Vec<String> = run.roles.values().filter(|r| r.copy == *name).flat_map(|r| r.sessions()).cloned().collect();
+            for (name, c) in run.copies.iter().filter(|(_, c)| (c.commits == 0 || c.over) && c.path.is_some()) {
+                let slugs: Vec<String> = run.roles.values().filter(|r| r.copy == *name).flat_map(|r| r.sessions()).filter(|s| !run.borrowed.contains(*s)).cloned().collect();
                 let turns = self.host.turns(&slugs);
                 if slugs.iter().any(|s| turns.get(s).is_none_or(|t| t.state != TurnState::Gone)) {
                     continue;
                 }
-                self.host.drop_empty_copy(&run, name);
+                match c.into.as_ref().filter(|_| c.over) {
+                    Some(into) => {
+                        let gone = if c.spare { self.host.drop_folder(&run, name) } else { self.host.drop_joined(&run, name, into) };
+                        if let Err(e) = gone {
+                            eprintln!("workflow {}: the copy {name} stays: {e}", run.id);
+                        }
+                    }
+                    None => self.host.drop_empty_copy(&run, name),
+                }
                 if let Some(s) = lock(&self.slots).iter_mut().find(|s| s.run.id == run.id) {
                     if let Some(c) = s.run.copies.get_mut(name) {
                         c.path = None;
@@ -646,12 +961,13 @@ impl Flows {
             )
         });
         let plans = lock(&self.plans).clone();
-        let slots = lock(&self.slots);
+        let runs = self.runs();
         for v in &mut all {
             v.warnings.extend(battery.clone());
             v.warnings.extend(v.def.as_ref().and_then(|d| self.will_ask(d)));
             v.plan = plans.iter().find(|p| p.of(Path::new(&v.project), &v.id)).map(|p| p.view(&v.hash));
-            v.run = slots.iter().rev().find(|s| s.run.flow_id == v.id && s.run.project == v.project).map(|s| s.run.id.clone());
+            v.warnings.extend(v.def.as_ref().and_then(|d| self.host.startup_warning(Path::new(&v.project), d)));
+            v.run = runs.iter().rev().find(|r| r.flow_id == v.id && r.project == v.project).map(|r| r.id.clone());
         }
         all
     }
@@ -674,7 +990,22 @@ impl Flows {
     }
 }
 
-fn no_such_run() -> String {
+/// Tells a run how many sessions of the others are at work: the computer is one.
+fn count_others(slots: &mut [Slot], run: &str) {
+    let others = slots.iter().filter(|s| s.run.id != run && s.run.active()).map(|s| s.run.busy()).sum();
+    if let Some(s) = slots.iter_mut().find(|s| s.run.id == run) {
+        s.run.others = others;
+    }
+}
+
+pub(super) fn not_open(slug: &str) -> String {
+    tr!(
+        format!("Sesja „{slug}” nie jest otwarta w Desku. Otwórz ją albo wskaż inną."),
+        format!("The session \"{slug}\" is not open in Desk. Open it or name another one.")
+    )
+}
+
+pub(super) fn no_such_run() -> String {
     tr!("Nie ma takiego przebiegu.", "There is no such run.").into()
 }
 
@@ -694,7 +1025,7 @@ fn new_id(flow: &str, now_ms: i64, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// The first of the hour and the number of hours, in milliseconds.
-fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
+pub(super) fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
     let hours = end.hours.map(|h| started_ms + (h * 3_600_000.0) as i64);
     let hour = end.at.as_deref().and_then(|at| next(at, now_ms));
     hours.into_iter().chain(hour).min()
@@ -705,7 +1036,7 @@ fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
 pub(super) mod fake {
     use super::*;
     use crate::flow::def::parse;
-    use crate::flow::run::{Ask, Report, ReportItem};
+    use crate::flow::run::{Ask, Report, ReportItem, TestState};
     use serde_json::{Value, json};
 
     #[derive(Default)]
@@ -729,6 +1060,18 @@ pub(super) mod fake {
         pub asks: Mutex<Vec<&'static str>>,
         pub no_tools: Mutex<bool>,
         pub heard: Mutex<Option<bool>>,
+        /// The next parts clash with the rest in these files.
+        pub clashes: Mutex<Vec<Vec<String>>>,
+        /// How the tests of joined work end; empty: they pass.
+        pub tests: Mutex<Vec<Tested>>,
+        /// The tests that run now, and what they were last asked for.
+        pub testing: Mutex<Vec<Wanted>>,
+        /// They go on for now.
+        pub slow_tests: Mutex<bool>,
+        /// Files changed so far, by the branch of the copy.
+        pub touched: Mutex<BTreeMap<String, Vec<String>>>,
+        /// Sessions the owner has open.
+        pub sessions: Mutex<BTreeMap<String, SessionIdentity>>,
     }
 
     impl Fake {
@@ -763,7 +1106,8 @@ pub(super) mod fake {
                 return Err("nie ma agenta".into());
             }
             self.log(format!("open {}", role.id));
-            let slug = format!("{}-{}", role.id, self.count("open"));
+            let new = || format!("{}-{}", role.id, self.count("open"));
+            let slug = role.session.clone().unwrap_or_else(new);
             self.turn(&slug, TurnState::Idle);
             Ok(Opened { slug, dir: format!("/w/{}/{}", run.id, role.copy), branch: Some(format!("wf/{}/{}", run.id, role.copy)) })
         }
@@ -777,10 +1121,13 @@ pub(super) mod fake {
             self.turn(slug, TurnState::Working);
             Ok(())
         }
+        fn session(&self, slug: &str) -> Option<SessionIdentity> {
+            self.sessions.lock().unwrap().get(slug).cloned()
+        }
         fn interrupt(&self, slug: &str) {
             self.log(format!("interrupt {slug}"));
         }
-        fn commit(&self, _: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
+        fn commit(&self, _: &Path, copy: &CopyRun, message: &str, _swarm: bool) -> Result<Option<String>, String> {
             assert!(copy.path.is_some() && copy.branch.is_some());
             self.log(format!("commit {}", message.lines().next().unwrap()));
             Ok(Some("abc1234".into()))
@@ -791,6 +1138,43 @@ pub(super) mod fake {
         }
         fn drop_empty_copy(&self, run: &Run, copy: &str) {
             self.log(format!("drop {} {copy}", run.id));
+        }
+        fn join(&self, run: &Run, copy: &str, into: &str, message: &str) -> Result<(CodeCopy, Joined), String> {
+            let shared = CodeCopy { dir: format!("/w/{}/{into}", run.id).into(), branch: format!("wf/{}/{into}", run.id) };
+            if let Some(files) = self.clashes.lock().unwrap().pop() {
+                self.log(format!("clash {copy}"));
+                return Ok((shared, Joined::Conflict(files)));
+            }
+            self.log(format!("join {copy} {into} {}", message.lines().next().unwrap()));
+            Ok((shared, Joined::Done(format!("m-{copy}"))))
+        }
+        fn close(&self, slug: &str) {
+            self.log(format!("close {slug}"));
+            self.turn(slug, TurnState::Gone);
+        }
+        fn drop_joined(&self, _: &Run, copy: &str, _: &str) -> Result<(), String> {
+            self.log(format!("gone {copy}"));
+            Ok(())
+        }
+        fn drop_folder(&self, _: &Run, copy: &str) -> Result<(), String> {
+            self.log(format!("folder {copy}"));
+            Ok(())
+        }
+        fn touched(&self, _: &Path, copy: &CopyRun) -> Option<Vec<String>> {
+            self.touched.lock().unwrap().get(copy.branch.as_ref()?).cloned()
+        }
+        fn test(&self, wanted: Vec<Wanted>) -> Vec<(String, String, Tested)> {
+            let mut going = self.testing.lock().unwrap();
+            for w in wanted.iter().filter(|w| !going.contains(w)) {
+                self.log(format!("test {}", w.copy));
+            }
+            going.clone_from(&wanted);
+            if *self.slow_tests.lock().unwrap() {
+                return vec![];
+            }
+            let mut results = self.tests.lock().unwrap();
+            let good = || Tested { state: TestState::Passed, steps: vec!["pnpm test".into()], passed: Some(4), total: Some(4), ..Tested::missing("") };
+            wanted.into_iter().map(|w| (w.run, w.copy, results.pop().unwrap_or_else(good))).collect()
         }
         fn notify(&self, word: Word, quiet: bool) {
             self.log(format!("{} {} | {} | {}", if quiet { "quiet" } else { "notify" }, word.title, word.what.name(), word.chat));
@@ -922,9 +1306,9 @@ pub(super) mod fake {
         /// The session that works right now hands this in and ends its turn.
         pub fn hand_in(&self, id: &str, role: &str, items: Option<&[&str]>, question: Option<&str>) {
             let slug = self.run(id).roles[role].slug.clone().unwrap();
-            let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), detail: String::new() }).collect());
+            let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), ..ReportItem::default() }).collect());
             let question = question.map(|t| Ask { text: t.into(), options: vec![] });
-            let report = Report { result: "ok".into(), summary: "zrobione".into(), items, question };
+            let report = Report { result: "ok".into(), summary: "zrobione".into(), items, question, pick: None };
             self.flows.hand_in(&slug, Handed::Result(report)).unwrap();
             self.host.turn(&slug, TurnState::Idle);
             self.ticks(4);
@@ -1037,6 +1421,47 @@ mod tests {
     }
 
     #[test]
+    fn the_owner_sets_the_number_of_sessions_and_the_hour_for_one_run() {
+        let d = Desk::new();
+        let hash = d.draft(&sample());
+        let with = |v: Value| serde_json::from_value::<StartOptions>(v).map_err(|e| e.to_string()).and_then(|o| d.flows.start_with(&d.project, "nocne-bledy", &hash, o));
+        for (bad, says) in [(json!({ "maxSessions": 0 }), "od 1 do 12"), (json!({ "maxSessions": 13 }), "od 1 do 12"), (json!({ "endAt": "25:00" }), "nieprawidłowa"), (json!({ "yolo": true }), "yolo")] {
+            assert!(with(bad).unwrap_err().contains(says));
+        }
+        let id = with(json!({ "maxSessions": 1, "endAt": "18:00" })).unwrap();
+        let run = d.run(&id);
+        assert_eq!((run.def.max_sessions, run.def.end.hours, run.hash.as_str()), (1, None, hash.as_str()));
+        let end = Local.timestamp_millis_opt(run.end_at_ms.unwrap()).unwrap();
+        assert_eq!((end.hour(), end.minute()), (18, 0));
+        // The workflow on the disk stays as the owner saw it.
+        assert_eq!(d.flows.store.load(&d.project, "nocne-bledy").unwrap().max_sessions, 3);
+        d.flows.event(&id, Event::Stop).unwrap();
+        let id = with(json!({})).unwrap();
+        assert_eq!(d.run(&id).def.end.hours, Some(8.0));
+    }
+
+    /// Stopped in the middle, resumed, and nothing is told to the session twice.
+    #[test]
+    fn a_session_is_stopped_and_goes_on_through_a_restart() {
+        let (mut d, id) = Desk::started(&sample());
+        let slug = d.run(&id).roles["szuka"].slug.clone().unwrap();
+        d.flows.event(&id, Event::StopRole { role: "szuka".into() }).unwrap();
+        d.ticks(1);
+        assert_eq!(d.host.count(&format!("interrupt {slug}")), 1);
+        d.host.turn(&slug, TurnState::Idle);
+        d.ticks(2);
+        assert_eq!((d.run(&id).state, d.run(&id).stands()), (RunState::Waiting, true));
+        d.restart();
+        d.ticks(3);
+        assert!(d.run(&id).roles["szuka"].stopped);
+        d.flows.event(&id, Event::ResumeRole { role: "szuka".into() }).unwrap();
+        d.ticks(3);
+        let sent = d.host.sent.lock().unwrap().clone();
+        assert_eq!((sent.len(), &sent[1].0), (2, &slug));
+        assert!(sent[1].1.contains("Właściciel zatrzymał Cię w trakcie"), "{}", sent[1].1);
+    }
+
+    #[test]
     fn the_same_workflow_does_not_run_twice() {
         let (d, id) = Desk::started(&sample());
         let hash = d.run(&id).hash;
@@ -1102,8 +1527,8 @@ mod tests {
             d.night(3);
             for (role, items) in [("szuka", Some(vec!["Zły VAT"])), ("naprawia", None), ("szuka", Some(vec![])), ("szuka", Some(vec![]))] {
                 let slug = d.run(&id).roles[role].slug.clone().unwrap();
-                let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), detail: String::new() }).collect());
-                d.flows.hand_in(&slug, Handed::Result(Report { result: "ok".into(), summary: "zrobione".into(), items, question: None })).unwrap();
+                let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), ..ReportItem::default() }).collect());
+                d.flows.hand_in(&slug, Handed::Result(Report { result: "ok".into(), summary: "zrobione".into(), items, ..Report::default() })).unwrap();
                 d.host.turn(&slug, TurnState::Idle);
                 d.night(4);
             }
@@ -1117,6 +1542,106 @@ mod tests {
         let calm = whole(false);
         assert_eq!((calm.0, calm.1), (RunState::Done, 3));
         assert_eq!(whole(true), calm);
+    }
+
+    fn swarm() -> Value {
+        json!({
+            "name": "Nocne błędy",
+            "tests": ["pnpm test"],
+            "roles": [
+                {"id": "dzieli", "name": "Dzieli", "agent": "claude", "task": "Podziel."},
+                {"id": "robi", "name": "Robi", "agent": "codex", "task": "Zrób.", "access": "zmienia", "forEach": true},
+                {"id": "sprawdza", "name": "Sprawdza", "agent": "claude", "task": "Sprawdź."}
+            ],
+            "links": [{"from": "dzieli", "to": "robi"}, {"from": "robi", "to": "sprawdza"}, {"from": "sprawdza", "to": "robi", "on": "nie-przeszlo"}]
+        })
+    }
+
+    /// Desk goes down after every single thing it does: also between a join and writing it
+    /// down, with a clash on its way and while the tests run.
+    #[test]
+    fn a_restart_in_every_state_of_a_swarm_loses_and_repeats_nothing() {
+        let whole = |restarts: bool| {
+            let mut d = Desk::new();
+            d.restarts = restarts;
+            let hash = d.draft(&swarm());
+            let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+            d.night(3);
+            let red = Tested { state: crate::flow::run::TestState::Failed, steps: vec!["pnpm test".into()], passed: Some(3), total: Some(4), ..Tested::missing("1 failed") };
+            *d.host.tests.lock().unwrap() = vec![red];
+            let steps = [
+                ("dzieli", vec!["A", "B"]), ("robi~1", vec![]), ("robi~2", vec![]), ("sprawdza~1", vec![]),
+                // The second one clashes with the first, and together they fail the tests.
+                ("sprawdza~2", vec![]), ("robi~2", vec![]), ("sprawdza~2", vec![]), ("robi~3", vec![]), ("sprawdza~3", vec![]),
+            ];
+            for (n, (role, items)) in steps.into_iter().enumerate() {
+                if n == 4 {
+                    *d.host.clashes.lock().unwrap() = vec![vec!["a.ts".into()]];
+                }
+                let slug = d.run(&id).roles[role].slug.clone().unwrap_or_else(|| panic!("{role} has no session: {:?}", d.host.done.lock().unwrap()));
+                let items = (!items.is_empty()).then(|| items.iter().map(|t| ReportItem { title: (*t).into(), ..ReportItem::default() }).collect());
+                d.flows.hand_in(&slug, Handed::Result(Report { result: "ok".into(), summary: "zrobione".into(), items, ..Report::default() })).unwrap();
+                d.host.turn(&slug, TurnState::Idle);
+                d.night(5);
+            }
+            let run = d.run(&id);
+            assert!(run.pending.is_empty() && !run.doing);
+            let sent: Vec<String> = d.host.sent.lock().unwrap().iter().map(|(slug, _)| slug.clone()).collect();
+            let done: Vec<String> = d.host.done.lock().unwrap().iter().filter(|w| *w != "limits").map(|w| w.replace(&*d.project.to_string_lossy(), "sklep")).collect();
+            (run.state, run.reason, sent, done, run.bus.len())
+        };
+        let calm = whole(false);
+        assert_eq!((calm.0, calm.1.as_str()), (RunState::Done, "Zrobione: wszystkie kroki."));
+        let count = |what: &str| calm.3.iter().filter(|w| w.starts_with(what)).count();
+        assert_eq!((count("join"), count("clash"), count("test"), count("gone"), count("close")), (3, 1, 2, 3, 6), "{:?}", calm.3);
+        assert_eq!(whole(true), calm);
+    }
+
+    #[test]
+    fn tests_of_the_joined_work_go_on_after_a_restart() {
+        let (mut d, id) = Desk::started(&swarm());
+        *d.host.slow_tests.lock().unwrap() = true;
+        d.hand_in(&id, "dzieli", Some(&["A"]), None);
+        d.hand_in(&id, "robi~1", None, None);
+        d.hand_in(&id, "sprawdza~1", None, None);
+        d.restart();
+        d.ticks(3);
+        let wanted = d.host.testing.lock().unwrap().clone();
+        assert_eq!((wanted.len(), wanted[0].copy.as_str(), wanted[0].commands.as_slice()), (1, "wspolna", ["pnpm test".to_string()].as_slice()));
+        assert_eq!(wanted[0].dir, PathBuf::from(format!("/w/{id}/wspolna")));
+        assert_eq!(d.run(&id).state, RunState::Running);
+        // Stopped by the owner, nobody waits for them any more.
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.ticks(1);
+        assert!(d.host.testing.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn side_by_side_work_needs_git() {
+        let mut d = Desk::new();
+        d.project = d.dir.path().join("notatki");
+        std::fs::create_dir(&d.project).unwrap();
+        let hash = d.draft(&swarm());
+        assert!(d.flows.start(&d.project, "nocne-bledy", &hash).unwrap_err().contains("musi mieć gita"));
+    }
+
+    #[test]
+    fn sessions_of_other_workflows_count_to_the_twelve() {
+        let d = Desk::new();
+        let mut v = swarm();
+        v["maxSessions"] = json!(12);
+        let hash = d.draft(&v);
+        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+        let mut other = v.clone();
+        other["name"] = json!("Drugi");
+        let hash = d.draft(&other);
+        let second = d.flows.start(&d.project, "drugi", &hash).unwrap();
+        d.ticks(3);
+        let many: Vec<String> = (0..10).map(|n| format!("Sprawa {n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        d.hand_in(&id, "dzieli", Some(&many), None);
+        d.hand_in(&second, "dzieli", Some(&many), None);
+        assert_eq!((d.run(&id).busy(), d.run(&second).busy()), (10, 2));
     }
 
     /// Desk goes down in the middle of pasting the first prompt.
@@ -1212,8 +1737,8 @@ mod tests {
     #[test]
     fn a_result_given_before_the_mac_went_down_counts() {
         let (mut d, id) = Desk::started(&sample());
-        let items = Some(vec![ReportItem { title: "Zły VAT".into(), detail: String::new() }]);
-        d.flows.hand_in("szuka-1", Handed::Result(Report { result: "ok".into(), summary: String::new(), items, question: None })).unwrap();
+        let items = Some(vec![ReportItem { title: "Zły VAT".into(), ..ReportItem::default() }]);
+        d.flows.hand_in("szuka-1", Handed::Result(Report { result: "ok".into(), summary: String::new(), items, ..Report::default() })).unwrap();
         *d.host.boot.lock().unwrap() = "drugi".into();
         d.host.turn("szuka-1", TurnState::Gone);
         d.restart();
@@ -1487,10 +2012,53 @@ mod tests {
         assert_eq!(d.host.count("open"), 0);
     }
 
+    /// The agent that writes the workflow may be wrong about what runs in the owner's session.
+    #[test]
+    fn a_session_of_the_owner_is_named_as_it_really_is_and_works_in_one_workflow() {
+        let d = Desk::new();
+        let mut v = sample();
+        v["roles"][0]["session"] = json!("self");
+        v["roles"][0]["model"] = json!("inny");
+        let draft = |v: &Value| d.flows.draft("sklep-1", &d.project, &parse(v).unwrap());
+        assert!(draft(&v).unwrap_err().contains("„sklep-1” nie jest otwarta"));
+        let seat = |agent: &str, account: &str, folder: &Path| SessionIdentity {
+            seat: serde_json::from_value(json!({ "agent": agent, "account": account })).unwrap(),
+            folder: folder.into(),
+        };
+        d.host.sessions.lock().unwrap().insert("sklep-1".into(), seat("codex", "firma2", &d.project));
+        let (card, _) = draft(&v).unwrap();
+        let role = &card.def.as_ref().unwrap().roles[0];
+        assert_eq!((role.session.as_deref(), role.agent.as_str(), role.account.as_deref(), &role.model), (Some("sklep-1"), "codex", Some("firma2"), &None));
+        let id = d.flows.start(&d.project, "nocne-bledy", &card.hash).unwrap();
+        let foreign = Desk::new();
+        let same = card.def.as_ref().unwrap();
+        d.flows.store.save_draft(&foreign.project, same, "sklep-1").unwrap();
+        assert!(d.flows.start(&foreign.project, "nocne-bledy", &card.hash).unwrap_err().contains("pracuje już"));
+        d.ticks(3);
+        assert_eq!(d.host.sent.lock().unwrap()[0].0, "sklep-1");
+        assert_eq!(d.flows.project_of("sklep-1", Path::new("/swoj")), Path::new("/swoj"), "it stays a session of its own folder");
+
+        v["name"] = json!("Drugi");
+        let (second, _) = draft(&v).unwrap();
+        assert!(d.flows.start(&d.project, "drugi", &second.hash).unwrap_err().contains("pracuje już w workflow „Nocne błędy”"));
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.ticks(3);
+        assert_eq!(d.host.count("close") + d.host.count("interrupt"), 0);
+        // Another agent was started in it since the card was shown.
+        d.host.sessions.lock().unwrap().insert("sklep-1".into(), seat("claude", "firma2", &d.project));
+        assert!(d.flows.start(&d.project, "drugi", &second.hash).unwrap_err().contains("innym agencie lub koncie"));
+        d.host.sessions.lock().unwrap().insert("sklep-1".into(), seat("codex", "firma3", &d.project));
+        assert!(d.flows.start(&d.project, "drugi", &second.hash).unwrap_err().contains("innym agencie lub koncie"));
+        d.host.sessions.lock().unwrap().insert("sklep-1".into(), seat("codex", "firma2", &foreign.project));
+        assert!(d.flows.start(&d.project, "drugi", &second.hash).unwrap_err().contains("innego projektu"));
+        d.host.sessions.lock().unwrap().clear();
+        assert!(d.flows.start(&d.project, "drugi", &second.hash).unwrap_err().contains("nie jest otwarta"));
+    }
+
     #[test]
     fn a_report_from_a_stranger_is_refused() {
         let (d, _) = Desk::started(&sample());
-        let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
+        let report = Report { result: "ok".into(), summary: String::new(), items: None, ..Report::default() };
         assert_eq!(d.flows.hand_in("obca-1", Handed::Result(report)).unwrap_err(),"Ta sesja nie ma teraz sprawy do oddania.");
     }
 

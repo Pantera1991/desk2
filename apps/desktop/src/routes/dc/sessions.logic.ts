@@ -1,5 +1,5 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { FrontHeaderSwitcher, FrontTreeRow } from "@/components/front/FrontSessionSlot";
 import { PriceMark } from "@/components/PriceMark";
 import { helperModel, wakesText } from "@/lib/background";
@@ -264,12 +264,13 @@ export class Component extends DCLogic {
   /** Scrolls the work tree to a session the person has just gone to, with its project row when both fit. */
   revealFocused() {
     const tree = this.rootEl?.querySelector('.se-tree');
-    const id = tree ? this.state.focusedSess : null;
+    const swarm = this.props.swarms?.shown;
+    const id = !tree ? null : swarm ? 'swarm:' + swarm.id : this.state.focusedSess;
     if (id === this.revealed) return;
     forgetQuietFocus(this.revealed);
     this.revealed = id;
-    const sess = this.state.sessions.find((x) => x.id === id);
-    if (!sess || isQuietFocus(sess.slug)) return;
+    const sess = swarm || this.state.sessions.find((x) => x.id === id);
+    if (!tree || !sess || (!swarm && isQuietFocus(sess.slug))) return;
     // What is folded has no row of its own: then the row that holds it.
     const project = [...tree.querySelectorAll('.se-proj')].find((el) => el.dataset.ctxId === sess.projId);
     const own = tree.querySelector('.se-item[aria-current=true],.se-work[aria-current=true],.se-under[data-holds=true]');
@@ -320,7 +321,10 @@ export class Component extends DCLogic {
   sync() {
     const model = this.props.model;
     const active = this.props.activeSlug;
-    const externalFocus = active !== this.syncedActiveSlug;
+    const swarm = this.props.swarms?.shown ?? null;
+    // Back from a swarm: the session chosen meanwhile may be the active one from before.
+    const externalFocus = active !== this.syncedActiveSlug || (!!this.syncedSwarm && !swarm);
+    this.syncedSwarm = swarm;
     if (!model || (model === this.syncedModel && !externalFocus)) return;
     this.syncedModel = model;
     this.syncedActiveSlug = active;
@@ -669,7 +673,7 @@ export class Component extends DCLogic {
     const s = this.state;
     const blocked = !!this.props.overlayOpen || s.wtModal || s.killTargetId || s.barMenu || s.branchMenuId || s.moreMenuId;
     const isNativeFile = !!s.pvRelPath && !!s.pvProjectPath && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
-    const shouldShow = s.mode === 'preview' && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && isNativeFile;
+    const shouldShow = s.mode === 'preview' && !this.props.swarms?.shown && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && isNativeFile;
 
     if (!shouldShow) {
       this.hideNativeNow();
@@ -939,6 +943,8 @@ export class Component extends DCLogic {
 
   runShortcutAction(id) {
     const s = this.state;
+    // These are about the session on the screen, and a swarm is there now.
+    if (this.props.swarms?.shown && ['full', 'preview', 'arrange', 'fold', 'kill', 'close', 'account'].includes(id)) return true;
     if (id === 'full') { this.setState({ mode: s.mode === 'full' ? 'grid' : 'full', split: false }); return true; }
     if (id === 'preview') {
       if (s.mode === 'preview') this.setState(this.previewReturn);
@@ -982,18 +988,26 @@ export class Component extends DCLogic {
     if (id === 'prevProject' || id === 'nextProject') { this.stepProject(id === 'nextProject' ? 1 : -1); return true; }
     // `session3` is ⌘3: the third session of the shown project. A number that it has not is nobody else's.
     const nth = /^session([1-9])$/.exec(id);
-    if (nth && s.sessions.length) {
-      const target = this.projectSessions(this.shownProject())[Number(nth[1]) - 1];
-      if (target) this.focusSession(target.id);
+    if (nth && (s.sessions.length || this.props.swarms?.list.length)) {
+      const swarms = this.swarmsOf(this.shownProject());
+      const at = Number(nth[1]) - 1;
+      const target = this.projectSessions(this.shownProject())[at - swarms.length];
+      if (swarms[at]) this.props.swarms.show(swarms[at].id);
+      else if (target) this.focusSession(target.id);
       return true;
     }
     return false;
   }
 
+  /** The swarms of a project: rows above its sessions, so ⌘1–9 count them first. */
+  swarmsOf(projId) {
+    return (this.props.swarms?.list ?? []).filter((x) => x.projId === projId);
+  }
+
   /** The project whose sessions ⌘1–9 reach. */
   shownProject() {
     const s = this.state;
-    return (s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0])?.projId ?? s.focusedProj;
+    return this.props.swarms?.shown?.projId ?? (s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0])?.projId ?? s.focusedProj;
   }
 
   /** Sessions of a project in the order of the work tree; the tabs and ⌘1–9 follow it. */
@@ -1004,13 +1018,17 @@ export class Component extends DCLogic {
 
   /** "⌘2" of a session: every project counts from 1. */
   sessionKey(sess) {
-    const n = this.projectSessions(sess.projId).findIndex((x) => x.id === sess.id) + 1;
-    return n > 0 && n <= 9 ? fmtKey('⌘' + n) : '';
+    const at = this.projectSessions(sess.projId).findIndex((x) => x.id === sess.id);
+    return at < 0 ? '' : this.numberKey(this.swarmsOf(sess.projId).length + at + 1);
+  }
+
+  numberKey(n) {
+    return n <= 9 ? fmtKey('⌘' + n) : '';
   }
 
   /** The open project before or after the shown one, in the order of the work tree; the ends of the list meet. */
   neighbourProject(step) {
-    const open = this.state.projects.filter((p) => this.state.sessions.some((x) => x.projId === p.id));
+    const open = this.state.projects.filter((p) => this.swarmsOf(p.id).length || this.state.sessions.some((x) => x.projId === p.id));
     const at = open.findIndex((p) => p.id === this.shownProject());
     return at < 0 || open.length < 2 ? undefined : open[(at + step + open.length) % open.length];
   }
@@ -1020,7 +1038,9 @@ export class Component extends DCLogic {
     const proj = this.neighbourProject(step);
     if (!proj) return;
     const own = this.projectSessions(proj.id);
-    this.focusSession((own.find((x) => x.id === this.state.activeTabByProj[proj.id]) || own[0]).id);
+    const target = own.find((x) => x.id === this.state.activeTabByProj[proj.id]) || own[0];
+    if (target) this.focusSession(target.id);
+    else this.props.swarms.show(this.swarmsOf(proj.id)[0].id);
   }
 
   /** In a narrow window the tree is a drawer, so what is on the screen decides, not `showTree` alone. */
@@ -1620,6 +1640,9 @@ export class Component extends DCLogic {
       else this.notify('Uruchom (⌘U): w pełnej aplikacji otwiera wybór skryptów.');
     };
 
+    const swarm = this.props.swarms?.shown ?? null;
+    // The row of the open session; none while a swarm is in its place.
+    const at = swarm ? null : s.focusedSess;
     const curSess = s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0] || null;
     const curProj = curSess ? (s.projects.find((p) => p.id === curSess.projId) || s.projects[0]) : s.projects[0];
 
@@ -1629,7 +1652,7 @@ export class Component extends DCLogic {
 
     const hosts = HOSTS.filter((h) => h.id === 'local' || s.projects.some((p) => p.hostId === h.id)).map((h) => {
       const hProjs = s.projects.filter((p) => p.hostId === h.id);
-      const hCount = s.sessions.filter((x) => hProjs.some((p) => p.id === x.projId)).length;
+      const hCount = [...s.sessions, ...(this.props.swarms?.list ?? [])].filter((x) => hProjs.some((p) => p.id === x.projId)).length;
       return {
         name: this.tr(h.name),
         detail: h.detail,
@@ -1639,7 +1662,9 @@ export class Component extends DCLogic {
         toggle: (e) => this.fold(['host:' + h.id], !s.folds.has('host:' + h.id), e),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
-          const hasSessions = pSess.length > 0 || !!p.hidden?.length;
+          const pSwarms = this.swarmsOf(p.id);
+          const here = swarm?.projId === p.id;
+          const hasSessions = pSess.length > 0 || pSwarms.length > 0 || !!p.hidden?.length;
           const branchOf = (x) => { const own = p.worktrees.find((w) => w.id === x.wtId); return own?.label ?? own?.branch; };
           const pWts = branchRows(p.worktrees).filter(({ wt, ids }) =>
             wt.missing || (wt.main ? hasSessions : !allNestedElsewhere(pSess.filter((x) => ids.has(x.wtId)), pSess))).map(({ wt, ids }) => {
@@ -1650,7 +1675,7 @@ export class Component extends DCLogic {
             // Folders on one branch share the row, and which of them is the first can change.
             const keys = [...ids].map((id) => 'branch:' + id);
             const shut = keys.some((key) => s.folds.has(key));
-            const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), s.focusedSess);
+            const shown = foldedUnder(rows, (x) => s.folds.has('session:' + x.id), at);
             return {
               branch: wt.label ?? wt.branch,
               missing: !!wt.missing && !wt.main,
@@ -1659,9 +1684,12 @@ export class Component extends DCLogic {
               projPath: p.path,
               color: wSess.length ? wtColor : 'var(--fg-subtle)',
               main: !!wt.main,
-              on: wSess.some((x) => x.id === s.focusedSess),
+              on: wSess.some((x) => x.id === at) || (here && ids.has(p.id)),
               open: !shut,
-              holds: shut && wSess.some((x) => x.id === s.focusedSess),
+              holds: shut && (wSess.some((x) => x.id === at) || (here && ids.has(p.id))),
+              // A swarm works in copies of its own and brings its change here.
+              swarms: ids.has(p.id) && pSwarms.length ? createElement(Fragment, null, pSwarms.map((x, i) =>
+                this.props.swarms.row(x.id, this.numberKey(i + 1), p.id === shownProj, () => this.setState({ drawer: false })))) : null,
               toggle: (e) => this.fold(keys, !shut, e),
               sessions: shown.map(({ entry: en, depth, under, shut: closed, holds }) => {
                 const queue = this.queueOf(en);
@@ -1716,7 +1744,7 @@ export class Component extends DCLogic {
                   status,
                   stateText: this.lookText(en, status, tm),
                   icon: tm.icon,
-                  active: en.id === s.focusedSess,
+                  active: en.id === at,
                   key: this.sessionKey(en),
                   // Numbers of the other projects work after ⌘← / ⌘→.
                   keyOn: p.id === shownProj,
@@ -1752,8 +1780,8 @@ export class Component extends DCLogic {
             groupName: p.groupName || '',
             key: p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : '',
             open: !s.folds.has('project:' + p.id),
-            holds: s.folds.has('project:' + p.id) && pSess.some((x) => x.id === s.focusedSess),
-            empty: p.empty || !pSess.length,
+            holds: s.folds.has('project:' + p.id) && (here || pSess.some((x) => x.id === at)),
+            empty: !pSwarms.length && (p.empty || !pSess.length),
             canRemove: !hasSessions && !!this.props.actions?.removeProject,
             remove: () => this.props.actions?.removeProject?.(p.path, p.name),
             removeTip: this.tr('Usuń z listy. Folder na dysku zostaje.'),
@@ -2042,7 +2070,13 @@ export class Component extends DCLogic {
       treeKeys: (e) => this.treeKeys(e),
       showTree: s.showTree,
       drawer: s.drawer,
-      count: s.sessions.length,
+      count: s.sessions.length + (this.props.swarms?.list.length ?? 0),
+      noSwarm: !swarm,
+      swarm: swarm ? this.props.swarms.screen(createElement('button', {
+        type: 'button', className: 'icon-btn se-open-tree', 'data-hidden': s.showTree, title: this.tr('Pokaż drzewo pracy'), 'aria-label': this.tr('Pokaż drzewo pracy'),
+        onClick: () => this.setState({ showTree: true, drawer: true }),
+      }, createElement('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        createElement('path', { d: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18' })))) : null,
       hideTree: () => this.setState({ showTree: false, drawer: false }),
       // In a narrow window the tree is a drawer over the board; a wide one ignores `drawer`.
       unhideTree: () => this.setState({ showTree: true, drawer: true }),
@@ -2069,7 +2103,7 @@ export class Component extends DCLogic {
       grid: s.mode === 'grid',
       detail: s.mode !== 'grid',
       full: s.mode === 'full',
-      preview: s.mode === 'preview',
+      preview: s.mode === 'preview' && !swarm,
       showMinis: s.mode === 'preview' && minis.length > 0,
       backGrid: () => this.setState({ mode: 'grid', split: false }),
       split: s.split,

@@ -22,6 +22,7 @@ pub(crate) enum Screen {
     Ready { empty: bool },
     /// It asks whether to trust the folder.
     Trust,
+    Bypass,
     /// Still coming up, or a question or a menu covers the input field.
     Busy,
 }
@@ -46,24 +47,51 @@ pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
         return Screen::Ready { empty: look.row == row && look.col <= indent + 2 };
     }
     let text = look.screen.to_lowercase();
-    let asks = text.contains("trust this folder?") || text.contains("do you trust the ");
-    if asks && ["no, exit", "no, quit", "don't trust"].iter().any(|no| text.contains(no)) { Screen::Trust } else { Screen::Busy }
+    let declines = ["no, exit", "no, quit", "don’t trust", "don't trust"].iter().any(|no| text.contains(no));
+    if agent == "claude" && text.contains("bypass permissions mode")
+        && (text.contains("yes, i accept") || text.contains("yes, proceed")) && declines
+    {
+        Screen::Bypass
+    } else if declines && ["trust this folder?", "trust this repository?", "do you trust the "].iter().any(|q| text.contains(q)) {
+        Screen::Trust
+    } else {
+        Screen::Busy
+    }
 }
 
-/// The next key towards "Yes, I trust this folder" on the question as it looks now.
-pub(crate) fn trust_key(screen: &str) -> Option<&'static str> {
-    let rows: Vec<&str> = screen.lines().map(str::trim).collect();
-    let option = |text: &str| rows.iter().position(|r| r.trim_start_matches(['❯', '>', ' ']).starts_with(text));
-    let (yes, no) = (option("Yes, I trust")?, option("No, exit")?);
-    if yes.abs_diff(no) != 1 {
+/// One key towards "yes", only for a trust dialog with two unambiguous choices.
+pub(crate) fn trust_key(agent: &str, text: &str) -> Option<&'static str> {
+    let look = ChatLook { screen: text.into(), ..Default::default() };
+    if !matches!(agent, "claude" | "antigravity") || screen(agent, &look) != Screen::Trust {
         return None;
     }
-    let chosen = [yes, no].into_iter().find(|i| rows[*i].starts_with(['❯', '>']))?;
-    Some(match chosen.cmp(&yes) {
-        std::cmp::Ordering::Less => "Down",
-        std::cmp::Ordering::Equal => "Enter",
-        std::cmp::Ordering::Greater => "Up",
-    })
+    let marker = if agent == "claude" { '❯' } else { '>' };
+    let heading = |row: &str| matches!(row.trim(),
+        "Trust this folder?" | "Trust this repository?" | "Do you trust the contents of this project?"
+        | "Do you trust the files in this folder?");
+    let mut rows = text.lines();
+    rows.find(|row| heading(row))?;
+    let mut choices = rows.enumerate().filter_map(|(i, row)| {
+        let row = row.trim();
+        let selected = row.starts_with(marker);
+        let row = row.trim_start_matches(marker).trim_start();
+        let label = row.strip_prefix("1. ").or_else(|| row.strip_prefix("2. ")).unwrap_or(row);
+        let yes = match label {
+            "Yes, I trust this folder" | "Yes, I trust this repository" => true,
+            "No, exit" => false,
+            _ => return None,
+        };
+        Some((i, selected, yes))
+    });
+    let (first, second) = (choices.next()?, choices.next()?);
+    if choices.next().is_some() || second.0 != first.0 + 1 || first.2 == second.2 {
+        return None;
+    }
+    match (first.1, second.1) {
+        (true, false) => Some(if first.2 { "Enter" } else { "Down" }),
+        (false, true) => Some(if second.2 { "Enter" } else { "Up" }),
+        _ => None,
+    }
 }
 
 /// The screen without what Claude draws under its input field: the status line is the
@@ -206,7 +234,7 @@ pub(crate) struct Watch {
     /// The agent itself was seen running in the pane.
     ran: bool,
     ready: bool,
-    asks_trust: bool,
+    asks_trust: Option<&'static str>,
     missing: u32,
     log: Option<Log>,
     end: End,
@@ -225,7 +253,7 @@ impl Watch {
             pane: None,
             ran: false,
             ready: false,
-            asks_trust: false,
+            asks_trust: None,
             missing: 0,
             log: None,
             end: End::default(),
@@ -242,9 +270,13 @@ impl Watch {
         self.pane.as_ref()
     }
 
-    /// The last look found the question whether to trust the folder. Agents ask it only
-    /// before their first input field; the same words later are just text on the screen.
-    pub fn asks_trust(&self) -> bool {
+    pub(crate) fn transcript(&self) -> Option<&Path> {
+        self.log.as_ref().map(|log| log.file.path.as_path())
+            .or_else(|| (!self.end.file.as_os_str().is_empty()).then_some(self.end.file.as_path()))
+    }
+
+    /// The key suggested by the last look, only before the session's first input field.
+    pub fn asks_trust(&self) -> Option<&'static str> {
         self.asks_trust
     }
 
@@ -307,6 +339,7 @@ impl Watch {
                 self.missing += 1;
                 if self.missing >= 2 {
                     self.state = TurnState::Gone;
+                    self.asks_trust = None;
                 }
             }
         }
@@ -335,9 +368,12 @@ impl Watch {
             None => pane.agent == "claude" && hook.as_ref().is_some_and(|h| !matches!(h.event.as_str(), "SessionStart" | "SessionEnd")),
         };
         self.ready |= begun || matches!(field, Screen::Ready { .. });
-        self.asks_trust = !self.ready && field == Screen::Trust;
+        self.asks_trust = None;
         if !self.ready {
-            return TurnState::Starting;
+            if field == Screen::Trust && look.runs {
+                self.asks_trust = trust_key(&pane.agent, &look.screen);
+            }
+            return if matches!(field, Screen::Trust | Screen::Bypass) { TurnState::Approval } else { TurnState::Starting };
         }
         let state = if pane.agent == "claude" { self.claude(look, hook.as_ref()) } else { self.other(pane, look) };
         let still = now_ms - self.moved_ms >= STILL_MS && matches!(field, Screen::Ready { .. }) && !says_working(&look.screen);
@@ -502,32 +538,53 @@ mod tests {
         }
     }
 
-    /// Claude puts "No, exit" first, Antigravity "Yes": Enter alone would close one of them.
     #[test]
     fn yes_to_the_trust_question_takes_one_key_at_a_time() {
-        assert_eq!(trust_key(CLAUDE_TRUST), Some("Down"));
+        assert_eq!(trust_key("claude", CLAUDE_TRUST), Some("Down"));
         let moved = CLAUDE_TRUST.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust");
-        assert_eq!(trust_key(&moved), Some("Enter"));
-        assert_eq!(trust_key(AGY_TRUST), Some("Enter"));
-        assert_eq!(trust_key(&AGY_TRUST.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit")), Some("Up"));
-        // An unknown look of the question, an answer in a conversation: no key at all.
-        assert_eq!(trust_key(GEMINI_TRUST), None);
-        assert_eq!(trust_key(&claude_idle()), None);
-        assert_eq!(trust_key("Yes, I trust this folder\n❯ "), None);
-        assert_eq!(trust_key("Yes, I trust this folder\nDelete everything?\n❯ No, exit"), None);
+        assert_eq!(trust_key("claude", &moved), Some("Enter"));
+        let repository = CLAUDE_TRUST.replace("folder", "repository").replace("No, exit", "1. No, exit")
+            .replace("Yes, I trust", "2. Yes, I trust");
+        assert_eq!(trust_key("claude", &repository), Some("Down"));
+        assert_eq!(trust_key("antigravity", AGY_TRUST), Some("Enter"));
+        let moved = AGY_TRUST.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit");
+        assert_eq!(trust_key("antigravity", &moved), Some("Up"));
+        assert_eq!(trust_key("gemini", GEMINI_TRUST), None);
+        assert_eq!(trust_key("claude", &claude_idle()), None);
+        assert_eq!(trust_key("claude", "Yes, I trust this folder\n❯ "), None);
+        let ambiguous = CLAUDE_TRUST.replace("   Yes", " ❯ Yes");
+        assert_eq!(trust_key("claude", &ambiguous), None);
+        let separated = CLAUDE_TRUST.replace("   Yes", "   A different choice\n   Yes");
+        assert_eq!(trust_key("claude", &separated), None);
     }
 
-    /// Later the same words can only come from the conversation: an agent printing
-    /// them must not get a key pressed for it.
     #[test]
-    fn the_trust_question_counts_only_before_the_session_is_ready() {
-        let mut e = Eye::new("claude");
-        e.see(CLAUDE_TRUST, None);
-        assert!(e.w.asks_trust());
-        e.see(&claude_idle(), None);
-        assert!(!e.w.asks_trust());
-        e.see(CLAUDE_TRUST, None);
-        assert!(!e.w.asks_trust());
+    fn trust_can_only_be_answered_before_the_first_input_field() {
+        let mut claude = Eye::new("claude");
+        assert_eq!(claude.see(CLAUDE_TRUST, None), TurnState::Approval);
+        assert_eq!(claude.w.asks_trust(), Some("Down"));
+        claude.see(&claude_idle(), None);
+        claude.see(CLAUDE_TRUST, None);
+        assert_eq!(claude.w.asks_trust(), None);
+
+        let mut restarted = Eye::new("claude");
+        restarted.see(CLAUDE_TRUST, hook("UserPromptSubmit", 1_003));
+        assert_eq!(restarted.w.asks_trust(), None);
+    }
+
+    #[test]
+    fn startup_questions_wait_for_the_owner_without_becoming_a_work_turn() {
+        let mut claude = Eye::new("claude");
+        let bypass = "WARNING: Claude Code is running in Bypass Permissions mode.\n❯ 1. No, exit\n  2. Yes, I accept\nEnter to confirm";
+        assert_eq!(claude.see(&CLAUDE_TRUST.replace("folder?", "repository?"), None), TurnState::Approval);
+        assert_eq!(claude.see(bypass, None), TurnState::Approval);
+        assert_eq!(claude.w.asks_trust(), None);
+        assert_eq!(trust_key("claude", &format!("{CLAUDE_TRUST}\n{bypass}")), None);
+        assert_eq!(claude.see(&claude_idle(), None), TurnState::Idle);
+        let mut codex = Eye::new("codex");
+        let trust = "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit";
+        assert_eq!(codex.see(trust, None), TurnState::Approval);
+        assert_eq!(codex.see(&codex_idle(), None), TurnState::Idle);
     }
 
     /// A pasted prompt ends with Enter: here it would start an update.
@@ -541,7 +598,7 @@ mod tests {
     fn a_new_session_is_starting_until_the_prompt_shows() {
         let mut e = Eye::new("claude");
         assert_eq!(e.see("", None), TurnState::Starting);
-        assert_eq!(e.see(CLAUDE_TRUST, None), TurnState::Starting);
+        assert_eq!(e.see(CLAUDE_TRUST, None), TurnState::Approval);
         assert_eq!(e.see("", hook("SessionStart", 1_002)), TurnState::Starting, "the hook comes before the field");
         assert_eq!(e.see(&claude_idle(), hook("SessionStart", 1_002)), TurnState::Idle);
     }

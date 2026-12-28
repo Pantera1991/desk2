@@ -60,32 +60,55 @@ pub(crate) fn clear(state: &Path, lead: &Path, child: &Path, used: impl Fn() -> 
     if entry.branch.as_ref() != Some(&branch) {
         return Err(tr!(format!("nie stoi już na swojej gałęzi {branch}"), format!("it is no longer on its branch {branch}")));
     }
-    if let Some(why) = entry.lock.filter(|why| !worktree_disk::is_own_lock(why)) {
+    work_taken_over(&path, lead)?;
+    clear_checkout(&project, &entry, &branch, used, patience, false)?;
+    checkout::forget_made(state, &path);
+    Ok(())
+}
+
+/// The caller resolves the exact folder and branch from the swarm's run and copy IDs.
+pub(crate) fn clear_swarm(project: &Path, path: &Path, branch: &str, used: impl Fn() -> Result<Vec<PathBuf>, String>, patience: Duration) -> Result<(), String> {
+    worktree_disk::present(path)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let entry = worktree_disk::entry(project, path).ok_or("worktree is not registered")?;
+    crate::orchestrator::verify_worktree_link(project, &entry.path)?;
+    clear_checkout(project, &entry, branch, used, patience, true)
+}
+
+fn clear_checkout(project: &Path, entry: &worktree_disk::Entry, branch: &str, used: impl Fn() -> Result<Vec<PathBuf>, String>, patience: Duration, swarm: bool) -> Result<(), String> {
+    let path = &entry.path;
+    let real = |p: &Path| p.canonicalize().map(discovery::strip_verbatim_on_windows);
+    if entry.branch.as_deref() != Some(branch) {
+        return Err(tr!(format!("nie stoi już na swojej gałęzi {branch}"), format!("it is no longer on its branch {branch}")));
+    }
+    if let Some(why) = entry.lock.as_ref().filter(|why| !worktree_disk::is_own_lock(why)) {
         let why = if why.is_empty() { String::new() } else { format!(": {why}") };
         return Err(tr!(format!("ktoś zablokował go w gicie (git worktree lock){why}"), format!("somebody locked it in git (git worktree lock){why}")));
     }
     // Whatever the owner's git is set to show.
-    if !git(&path, &["status", "--porcelain", "--untracked-files=all"])?.trim().is_empty() {
+    if !git(path, &["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"])?.trim().is_empty() {
         return Err(tr!("są w nim niezatwierdzone zmiany albo nowe pliki", "it has uncommitted changes or new files").into());
     }
-    work_taken_over(&path, lead)?;
-    let ignored = git(&path, &["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?;
-    let mut only_here = ignored.split('\0').filter(|file| !file.is_empty() && !made_again(file));
+    let ignored = git(path, &["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?;
+    let env = |file: &str| file.rsplit('/').next().is_some_and(|n| n.starts_with(".env"));
+    let tracked = if swarm { git(path, &["ls-files", "-z"])? } else { String::new() };
+    let mut only_here = ignored.split('\0').filter(|file| !file.is_empty() && (!made_again(file) || swarm && env(file)))
+        .chain(tracked.split('\0').filter(|file| env(file)));
     if let Some(first) = only_here.next() {
         let more = only_here.count();
         let list = if more > 0 { tr!(format!("{first} i {more} innych"), format!("{first} and {more} more")) } else { first.to_string() };
         return Err(tr!(format!("są w nim pliki, które git pomija i których nie ma nigdzie indziej: {list}"), format!("it has files that git ignores and that are nowhere else: {list}")));
     }
     let until = Instant::now() + patience;
-    while used()?.iter().any(|folder| real(folder).unwrap_or_else(|_| folder.clone()).starts_with(&path)) {
+    while used()?.iter().any(|folder| real(folder).unwrap_or_else(|_| folder.clone()).starts_with(path)) {
         if Instant::now() >= until {
             return Err(tr!("pracuje w nim inna sesja albo program", "another session or a program works in it").into());
         }
         std::thread::sleep(Duration::from_millis(300).min(patience));
     }
-    orchestrator::remove_made_worktree(&project, &path, &branch)?;
-    checkout::forget_made(state, &path);
-    Ok(())
+    orchestrator::remove_made_worktree(project, path, branch)
 }
 
 #[cfg(test)]

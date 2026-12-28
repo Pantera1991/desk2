@@ -1,4 +1,4 @@
-import type { FlowDef, FlowLink, FlowRun } from "@desk2/protocol";
+import { swarmEn, type FlowDef, type FlowLink, type FlowRun } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
@@ -299,9 +299,10 @@ describe("busRows", () => {
 
 it("every text of the workflow screens has a translation", () => {
   const files = import.meta.glob("./*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-  const known = new Set<string>(Object.values(tplPl));
+  const known = new Set<string>([...Object.values(tplPl), ...Object.keys(swarmEn)]);
   const said = Object.entries(files)
-    .filter(([name]) => !name.includes(".test."))
+    // The swarm shares its words with the phone: swarm.test.ts checks those.
+    .filter(([name]) => !name.includes(".test.") && !/\/swarm/i.test(name))
     .flatMap(([, source]) => [...source.matchAll(/\b(?:tr|say)\(\s*"([^"]+)"/g)].map((m) => m[1]));
   expect(said.length).toBeGreaterThan(20);
   expect(said.filter((text) => !known.has(text))).toEqual([]);

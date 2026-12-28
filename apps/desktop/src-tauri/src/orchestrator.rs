@@ -1683,6 +1683,16 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
 const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
+    let out = git_output(project, args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Some git operations report structured results on stdout even when they refuse the operation.
+pub(crate) fn git_output(project: &Path, args: &[&str]) -> Result<std::process::Output, String> {
     let mut command = crate::background::command("git");
     command
         .env_remove("GIT_DIR")
@@ -1692,12 +1702,7 @@ pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
         .arg("-C")
         .arg(project)
         .args(args);
-    let out = crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))
 }
 
 /// Dedicated subfolder inside `<project>-worktrees` holding user-initiated

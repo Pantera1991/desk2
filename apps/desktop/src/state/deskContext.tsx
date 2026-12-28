@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
+import { showSwarm } from "@/lib/shownSwarm";
 import { sessionTileViews } from "@/lib/chatUi";
 import { CLOUD_RUNS_KEY, isCloudSlug, stillActive, type ActivePlace } from "@/lib/cloud";
 import { focusQuietly } from "@/lib/quietFocus";
@@ -163,6 +164,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const [activeSlug, setActiveSlugState] = useState<string | null>(() => readSavedActiveSlug());
   const setActiveSlug = useCallback((next: string | null) => {
+    // The session somebody chose is shown, not the swarm that was in its place.
+    showSwarm(null);
     setActiveSlugState(next);
     if (next) writeSavedActiveSlug(next);
   }, []);

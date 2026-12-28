@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { belongsToProject } from "@/lib/contextMenu";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { showSwarm } from "@/lib/shownSwarm";
 import { useDesk } from "@/state/deskContext";
 import { fill, flowKey, newer } from "./flowModel";
 
@@ -80,6 +81,7 @@ export function useOpenSession(): (slug: string | null | undefined, view?: "term
         toast(tr("Ta sesja jest już zamknięta."));
         return;
       }
+      showSwarm(null);
       if (view) sessionTileViews.set(slug, view);
       if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
       else setActiveSlug(slug);

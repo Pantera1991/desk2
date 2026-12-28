@@ -1,4 +1,4 @@
-import type { FlowQuestion, FlowRun } from "@desk2/protocol";
+import { ownAnswer, type FlowQuestion, type FlowRun } from "@desk2/protocol";
 import { Activity, ArrowUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
@@ -39,7 +39,7 @@ function Question({ q, over, busy, onAnswer, onOwn, onOpen }: { q: FlowQuestion;
               {o}
             </button>
           ))}
-      {!over && (
+      {!over && ownAnswer(q) && (
         <button type="button" className="btn-ghost btn-sm" onClick={onOwn}>
           {tr("Własna odpowiedź")}
         </button>

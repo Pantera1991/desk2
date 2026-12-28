@@ -45,6 +45,7 @@
 </div>
 </sc-if>
 <sc-if value="{{wt.open}}" hint-placeholder-val="{{true}}">
+<sc-slot value="{{wt.swarms}}"></sc-slot>
 <sc-for list="{{wt.sessions}}" as="entry" hint-placeholder-count="1">
 <div class="se-item-row" data-drag="session" data-drag-id="{{entry.id}}" data-drag-name="{{entry.title}}" data-drag-scope="{{entry.projPath}}" data-drop="session" data-drop-id="{{entry.id}}" data-drop-scope="{{entry.projPath}}" data-depth="{{entry.depth}}" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
 <sc-if value="{{entry.child}}" hint-placeholder-val="{{false}}"><span class="se-branch" aria-hidden="true">↳</span></sc-if>
@@ -111,6 +112,8 @@
 <div class="se-side-foot"><button class="btn-ghost" onClick="{{newWorktree}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nowy worktree</button></div>
 </aside>
 </sc-if>
+<sc-slot value="{{swarm}}"></sc-slot>
+<sc-if value="{{noSwarm}}" hint-placeholder-val="{{true}}">
 <main class="se-col grow" style="--se-size: {{font}}px">
 <header class="se-bar row">
 <button class="icon-btn se-open-tree" data-hidden="{{showTree}}" title="Pokaż drzewo pracy" aria-label="Pokaż drzewo pracy" onClick="{{unhideTree}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
@@ -462,6 +465,7 @@
 </sc-if>
 </div>
 </main>
+</sc-if>
 <sc-if value="{{branchMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu gałęzi"></button>
 <div class="menu" role="menu" aria-label="Zmień gałąź git switch" style="{{branchMenuStyle}}">

@@ -1,6 +1,7 @@
 //! The run on a pretend clock: `Sim` answers every effect the way Desk would.
 use super::*;
 use crate::flow::def::parse;
+use crate::flow::scripts::Changed;
 use serde_json::{Value, json};
 
 pub(super) const MIN: i64 = 60_000;
@@ -37,6 +38,20 @@ pub(super) struct Sim {
     pub broken_seats: Vec<String>,
     /// ...or opens and never gets ready.
     pub starting_seats: Vec<String>,
+    /// Parts joined into the shared copy, sessions closed and copies removed, in order.
+    pub joined: Vec<String>,
+    pub closed: Vec<String>,
+    pub gone: Vec<String>,
+    /// The next parts clash with the rest in these files.
+    pub clashes: Vec<Vec<String>>,
+    /// How the next tests of the joined work end; none left: they pass.
+    pub tests: Vec<TestState>,
+    /// The tests go on until this is off.
+    pub slow_tests: bool,
+    pub tested: usize,
+    pub sweeps: usize,
+    /// The work has changed what the tests run, into this.
+    pub script: Option<String>,
     slugs: u32,
 }
 
@@ -76,6 +91,15 @@ impl Sim {
             briefs: vec![],
             broken_seats: vec![],
             starting_seats: vec![],
+            joined: vec![],
+            closed: vec![],
+            gone: vec![],
+            clashes: vec![],
+            tests: vec![],
+            slow_tests: false,
+            tested: 0,
+            sweeps: 0,
+            script: None,
             slugs: 0,
         }
     }
@@ -98,10 +122,11 @@ impl Sim {
                         continue;
                     }
                     self.slugs += 1;
-                    let slug = format!("{role}-{}", self.slugs);
+                    let own = self.run.to_open(&role).unwrap().session;
+                    let slug = own.unwrap_or_else(|| format!("{role}-{}", self.slugs));
                     self.opened.push(role.clone());
                     self.turn(&slug, if self.starting_seats.contains(&seat) { TurnState::Starting } else { TurnState::Idle });
-                    let copy = self.run.def.role(&role).unwrap().copy.clone();
+                    let copy = self.run.roles[&role].copy.clone();
                     self.ev(Event::Opened { role, slug, dir: format!("/w/{copy}"), branch: Some(format!("wf/{copy}")) })?;
                 }
                 Effect::Send { role, slug, .. } if self.busy.contains(&slug) => {
@@ -117,6 +142,12 @@ impl Sim {
                     self.ev(Event::Sent { role })?;
                 }
                 Effect::Say { slug, text } => self.said.push((slug, text)),
+                Effect::Tell { slug, .. } if self.busy.contains(&slug) => {}
+                Effect::Tell { role, slug, upto, text } => {
+                    self.said.push((slug.clone(), text));
+                    self.turn(&slug, TurnState::Working);
+                    self.ev(Event::Told { role, upto })?;
+                }
                 Effect::Interrupt { slug } => {
                     self.interrupted.push(slug.clone());
                     self.turn(&slug, TurnState::Idle);
@@ -142,6 +173,34 @@ impl Sim {
                     self.briefs.push(slug);
                     self.ev(Event::Briefed { role, text: "(zebrane przez Deska)".into() })?;
                 }
+                Effect::Merge { job, into, .. } if self.unsaved.is_some() => {
+                    let error = self.unsaved.clone().unwrap();
+                    self.ev(Event::SaveFailed { job, copy: into, error })?;
+                }
+                Effect::Merge { job, copy, into, .. } => {
+                    if let Some(files) = self.clashes.pop() {
+                        self.ev(Event::Conflict { job, files })?;
+                        continue;
+                    }
+                    self.joined.push(copy);
+                    let commit = Some(format!("m{}", self.joined.len()));
+                    self.ev(Event::Merged { job, commit, dir: format!("/w/{into}"), branch: format!("wf/{into}") })?;
+                }
+                Effect::Close { slug } => {
+                    self.turn(&slug, TurnState::Gone);
+                    self.closed.push(slug);
+                }
+                Effect::DropCopy { copy, keep } => {
+                    self.gone.push(if keep { format!("folder {copy}") } else { copy.clone() });
+                    self.ev(Event::Dropped { copy, kept: None })?;
+                }
+                Effect::Sum { .. } => {
+                    self.ev(Event::Summed { files: vec![], revision: Ok(("base".into(), "tip".into())) })?;
+                }
+                Effect::Sweep => self.sweeps += 1,
+                Effect::Approach | Effect::Forward { .. } | Effect::Back { .. } => {
+                    panic!("main effects require a response from the repository");
+                }
                 Effect::Notify { quiet: true, .. } => {}
                 Effect::Notify { title, .. } => self.notices.push(title),
             }
@@ -151,7 +210,27 @@ impl Sim {
 
     pub fn tick(&mut self) -> usize {
         self.now += 2000;
-        self.ev(Event::Tick(self.turns.clone())).unwrap()
+        self.ev(Event::Tick(self.turns.clone())).unwrap() + self.prove()
+    }
+
+    /// The tests of the joined work end with the next look.
+    fn prove(&mut self) -> usize {
+        let going: Vec<String> = self.run.copies.keys().filter(|c| self.run.testing(c)).cloned().collect();
+        if self.slow_tests || !self.run.active() {
+            return 0;
+        }
+        for copy in &going {
+            self.tested += 1;
+            let mark = self.script.clone().filter(|m| self.run.copies[copy].tests.as_ref().unwrap().allowed.as_ref() != Some(m));
+            let result = if let Some(mark) = mark {
+                Tested { changed: Some(Changed { files: vec!["package.json".into()], mark }), ..Tested::missing("") }
+            } else {
+                let state = self.tests.pop().unwrap_or(TestState::Passed);
+                Tested { state, steps: vec!["pnpm test".into()], ..Tested::missing("koszyk.test.ts: 1 failed") }
+            };
+            self.ev(Event::Tested { copy: copy.clone(), result }).unwrap();
+        }
+        going.len()
     }
 
     /// Ticks until Desk has nothing more to do on its own.
@@ -173,6 +252,7 @@ impl Sim {
                 t.mark += 1;
             }
             self.ev(Event::Tick(self.turns.clone())).unwrap();
+            self.prove();
         }
     }
 
@@ -188,12 +268,12 @@ impl Sim {
     }
 
     pub fn report(&mut self, role: &str, result: &str) {
-        self.give(role, Report { result: result.into(), summary: format!("{role}: {result}"), items: None, question: None });
+        self.give(role, Report { result: result.into(), summary: format!("{role}: {result}"), items: None, ..Report::default() });
     }
 
     fn list(items: &[&str]) -> Report {
-        let items = items.iter().map(|t| ReportItem { title: (*t).into(), detail: format!("szczegóły: {t}") }).collect();
-        Report { result: "ok".into(), summary: "lista".into(), items: Some(items), question: None }
+        let items = items.iter().map(|t| ReportItem { title: (*t).into(), detail: format!("szczegóły: {t}"), ..ReportItem::default() }).collect();
+        Report { result: "ok".into(), summary: "lista".into(), items: Some(items), ..Report::default() }
     }
 
     pub fn found(&mut self, role: &str, items: &[&str]) {

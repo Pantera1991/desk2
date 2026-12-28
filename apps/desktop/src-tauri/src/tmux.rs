@@ -84,6 +84,7 @@ pub(crate) struct ChatPane {
     pub created: i64,
     pub selector: String,
     pub root: PathBuf,
+    pub account: String,
 }
 
 /// A session in one line: whose it is, when its pane last changed (Unix seconds) and its title.
@@ -551,10 +552,10 @@ impl Tmux {
     pub(crate) fn chat_pane(&self, slug: &str, home: &Path) -> Result<ChatPane, String> {
         let target = Self::pane_target(slug);
         let info = self.run(&["display-message", "-p", "-t", &target,
-            "#{pane_id}\t#{pane_pid}\t#{@desk_agent}\t#{session_created}\t#{DESK_MIRROR_ID}\t#{CODEX_HOME}\t#{GEMINI_CLI_HOME}\t#{@desk_path}"])?;
+            "#{pane_id}\t#{pane_pid}\t#{@desk_agent}\t#{session_created}\t#{DESK_MIRROR_ID}\t#{CODEX_HOME}\t#{GEMINI_CLI_HOME}\t#{@desk_account}\t#{@desk_path}"])?;
         let invalid = || "mirror-unavailable".to_string();
         let fields: Vec<_> = info.trim_end_matches('\n').split('\t').collect();
-        let [id, pid, agent, created, selector, codex, gemini, cwd] = fields.as_slice() else { return Err(invalid()) };
+        let [id, pid, agent, created, selector, codex, gemini, account, cwd] = fields.as_slice() else { return Err(invalid()) };
         if !id.strip_prefix('%').is_some_and(|s| s.parse::<u32>().is_ok()) {
             return Err(invalid());
         }
@@ -575,6 +576,7 @@ impl Tmux {
             selector: selector.to_string(),
             cwd: PathBuf::from(cwd),
             root,
+            account: account.to_string(),
         })
     }
 

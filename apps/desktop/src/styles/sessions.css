@@ -369,7 +369,7 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
-  .se .se-open-tree,.se .se-bar .se-open-tree[data-hidden="true"]{display:flex}
+  .se .se-open-tree,.se :is(.se-bar,.rj) .se-open-tree[data-hidden="true"]{display:flex}
 }
 @container deskBoard (max-width:765px){
   .se .lanes{flex-direction:column}

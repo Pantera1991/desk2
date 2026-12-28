@@ -14,11 +14,13 @@ const Next = ({ n, waiting }: { n: number; waiting?: boolean }) => (
   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{n ? <Count n={n} waiting={waiting} /> : null}<Icon d={ICON.right} size={16} color={C.subtle} /></View>
 );
 
-export type MorePlace = 'computer' | 'files' | 'review' | 'bots' | 'voice' | 'notifications' | 'usage' | 'access' | 'theme' | 'settings' | 'remote' | 'search';
+export type MorePlace = 'computer' | 'files' | 'review' | 'bots' | 'swarms' | 'voice' | 'notifications' | 'usage' | 'access' | 'theme' | 'settings' | 'remote' | 'search';
 
 /** Everything that has no place of its own in the bar. */
-export function MoreScreen({ w, computer, state, bots, unread, look, awake, onAwake, onOpen }: {
-  w: Words; computer: string; state: string; bots: number; unread: number; look: LookId;
+export function MoreScreen({ w, computer, state, bots, swarms, unread, look, awake, onAwake, onOpen }: {
+  w: Words; computer: string; state: string; bots: number;
+  /** The name of the screen of swarms, and how many there are. */
+  swarms: { name: string; count: number }; unread: number; look: LookId;
   /** Null: the computer does not say, or does not answer. */
   awake: boolean | null; onAwake: () => void; onOpen: (place: MorePlace) => void;
 }) {
@@ -31,6 +33,7 @@ export function MoreScreen({ w, computer, state, bots, unread, look, awake, onAw
           <Row d={ICON.folder} title={w.filesLong} onPress={() => onOpen('files')} />
           <Row d={ICON.git} title={w.reviewLong} onPress={() => onOpen('review')} />
           <Row d={ICON.bot} title={w.tabBots} onPress={() => onOpen('bots')} right={<Next n={bots} />} />
+          <Row d={ICON.swarm} title={swarms.name} onPress={() => onOpen('swarms')} right={<Next n={swarms.count} />} />
         </Group>
         <Group>
           <Row d={ICON.wave} title={w.speak} onPress={() => onOpen('voice')} />

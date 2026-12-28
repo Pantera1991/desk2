@@ -80,7 +80,7 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowStartOptions, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import { eveningFixture, usageFixture } from "./eveningFixture";
 import {
@@ -2158,7 +2158,8 @@ export const api = {
   flowList: async (): Promise<FlowView[]> => (isTauriRuntime() ? invoke<FlowView[]>("flow_list") : flowFixture.list()),
   flowRuns: async (): Promise<FlowRun[]> => (isTauriRuntime() ? invoke<FlowRun[]>("flow_runs") : flowFixture.runs()),
   /** Starts the version the owner saw (`hash`); resolves to the id of the run. */
-  flowRun: async (project: string, id: string, hash: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash }) : flowFixture.start(id)),
+  flowRun: async (project: string, id: string, hash: string, options: FlowStartOptions = {}): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash, options }) : flowFixture.start(id, options),
   /** The run goes on with this version from the next step. */
   flowApply: async (run: string, hash: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("flow_apply", { run, hash });
@@ -2170,6 +2171,17 @@ export const api = {
   flowSay: async (run: string, role: string | null, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_say", { run, role, text }) : flowFixture.say(run, role, text)),
   flowAnswer: async (run: string, question: number, text: string): Promise<void> =>
     isTauriRuntime() ? invoke("flow_answer", { run, question, text }) : flowFixture.answer(run, question, text),
+  /** Stops one session; the others go on. `role` is a key of `FlowRun.roles`, here and below. */
+  flowStopSession: async (run: string, role: string): Promise<void> => (isTauriRuntime() ? invoke("flow_stop_session", { run, role }) : flowFixture.stopSession(run, role, true)),
+  flowResumeSession: async (run: string, role: string): Promise<void> => (isTauriRuntime() ? invoke("flow_resume_session", { run, role }) : flowFixture.stopSession(run, role, false)),
+  /** Joins the finished change into the main branch on this computer; `FlowRun.main` tells how it goes. */
+  flowMerge: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_merge", { run }) : flowFixture.merge(run, "merged")),
+  /** Takes it back, as long as nothing was added to the main branch since. */
+  flowUnmerge: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_unmerge", { run }) : flowFixture.merge(run, "undone")),
+  /** A repair of a finished change: the run goes on with a new part. */
+  flowFix: async (run: string, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_fix", { run, text }) : flowFixture.fix(run, text)),
+  /** The finished change as a unified diff: one file, or all of them. */
+  flowDiff: async (run: string, path: string | null): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_diff", { run, path }) : flowFixture.diff(path)),
   /** The last lines of a session's terminal. */
   flowPeek: async (run: string, role: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_peek", { run, role }) : flowFixture.peek(role)),
   /** The session to change a workflow in; resolves to its slug. */
