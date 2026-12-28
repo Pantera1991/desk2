@@ -142,13 +142,26 @@ impl ChatPane {
 /// shell's only direct child in the shell's own process group; a job started
 /// later from the interactive shell has its own group and tmux names it itself.
 pub(crate) fn foreground_name(pane_pid: u32, current: &str) -> String {
-    if !matches!(current.trim_start_matches('-'), "zsh" | "bash" | "sh" | "fish" | "dash" | "ksh" | "tcsh") {
+    if !is_shell(current) {
         return current.into();
     }
-    let Ok(out) = crate::background::command("ps").args(["-A", "-o", "pid=,ppid=,pgid=,comm="]).output() else {
-        return current.into();
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
+    match processes() {
+        Ok(text) => agent_under(pane_pid, current, &text),
+        Err(_) => current.into(),
+    }
+}
+
+fn is_shell(current: &str) -> bool {
+    matches!(current.trim_start_matches('-'), "zsh" | "bash" | "sh" | "fish" | "dash" | "ksh" | "tcsh")
+}
+
+/// Every process with its parent, group and name.
+fn processes() -> Result<String, String> {
+    let out = crate::background::command("ps").args(["-A", "-o", "pid=,ppid=,pgid=,comm="]).output().map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn agent_under(pane_pid: u32, current: &str, text: &str) -> String {
     let children: Vec<String> = text.lines().filter_map(|line| {
         let mut f = line.split_whitespace();
         let _pid = f.next()?;
@@ -171,6 +184,44 @@ pub struct Tmux {
     bin: PathBuf,
     /// Per-pane mutex so literal text + Enter (and single keys) never interleave.
     pane_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// Answers about all sessions, shared by every part of Desk that asks (see `ask_shared`).
+    recent: Arc<Recent>,
+}
+
+/// How long one answer about all sessions serves everybody. Many parts of Desk ask every second or two, and every
+/// question is a new process that macOS checks: without this Desk started dozens of them a second.
+const FRESH: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The last answers, by what was asked.
+#[derive(Default)]
+struct Recent(Mutex<HashMap<String, (std::time::Instant, String)>>);
+
+impl Recent {
+    /// An answer not older than `FRESH`, else a new one. Whoever asks meanwhile waits for it. A failure is not kept.
+    fn get(&self, key: &str, read: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, text)) = kept.get(key)
+            && at.elapsed() < FRESH
+        {
+            return Ok(text.clone());
+        }
+        kept.remove(key);
+        // The age counts from before the question: what changed meanwhile may be missing in the answer.
+        let at = std::time::Instant::now();
+        let text = read()?;
+        kept.insert(key.into(), (at, text.clone()));
+        Ok(text)
+    }
+
+    fn forget(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// Only reads, or types into a pane: the list of sessions stays as it was.
+fn keeps_sessions(args: &[&str]) -> bool {
+    matches!(args.first(), Some(&("list-sessions" | "list-panes" | "display-message" | "capture-pane" | "has-session"
+        | "show-options" | "show-environment" | "send-keys" | "list-keys")))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,11 +300,18 @@ impl Tmux {
             socket: crate::env::tmux_socket().to_string(),
             bin,
             pane_locks: Arc::default(),
+            recent: Arc::default(),
         })
     }
 
     /// Base command: `tmux -u -L desk -f <conf>`.
     pub fn command(&self) -> Command {
+        // Whoever takes it may start or end a session with it.
+        self.recent.forget();
+        self.base()
+    }
+
+    fn base(&self) -> Command {
         let mut c = crate::background::command(&self.bin);
         c.arg("-u")
             .arg("-L")
@@ -264,8 +322,12 @@ impl Tmux {
     }
 
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = crate::within::output(self.command().args(args), std::time::Duration::from_secs(30))
-            .map_err(|e| format!("tmux: {e}"))?;
+        let out = crate::within::output(self.base().args(args), std::time::Duration::from_secs(30));
+        if !keeps_sessions(args) {
+            // Also after a failure: a part of it may have been done.
+            self.recent.forget();
+        }
+        let out = out.map_err(|e| format!("tmux: {e}"))?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
@@ -273,9 +335,14 @@ impl Tmux {
         }
     }
 
+    /// A question about all sessions that many parts of Desk ask at the same time. Never for a check before typing.
+    fn ask_shared(&self, args: &[&str]) -> Result<String, String> {
+        self.recent.get(&args.join(" "), || self.run(args))
+    }
+
     pub fn list_sessions(&self) -> Vec<SessionInfo> {
         // No server yet means no sessions, not an error.
-        self.run(&[
+        self.ask_shared(&[
             "list-sessions",
             "-F",
             "#{session_name}\t#{@desk_path}\t#{session_path}\t#{@desk_agent}\t#{@desk_instance}\t#{@desk_account}",
@@ -286,7 +353,7 @@ impl Tmux {
 
     /// What every session shows now, in one tmux call.
     pub(crate) fn shown(&self) -> Vec<Shown> {
-        let out = self.run(&["list-sessions", "-F", "#{session_name}\t#{@desk_agent}\t#{window_activity}\t#{host}\t#{pane_title}"]).unwrap_or_default();
+        let out = self.ask_shared(&["list-sessions", "-F", "#{session_name}\t#{@desk_agent}\t#{window_activity}\t#{host}\t#{pane_title}"]).unwrap_or_default();
         out.lines().filter_map(|line| {
             let fields: Vec<_> = line.splitn(5, '\t').collect();
             let [slug, agent, active, host, title] = fields.as_slice() else { return None };
@@ -302,7 +369,7 @@ impl Tmux {
 
     /// The first process of every pane, with its session.
     pub fn pids(&self) -> Vec<(String, u32)> {
-        let out = self.run(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]).unwrap_or_default();
+        let out = self.ask_shared(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]).unwrap_or_default();
         out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(slug, pid)| Some((slug.to_string(), pid.parse().ok()?))).collect()
     }
 
@@ -604,6 +671,18 @@ impl Tmux {
         Ok((title.to_owned(), screen.to_owned()))
     }
 
+    /// Whether the agent still runs in the pane, for looking only: one list of processes serves every pane that is
+    /// looked at now. "No" is asked again, for an agent that has just started. Before typing see `ensure_chat_agent`.
+    fn runs_in(&self, pane: &ChatPane, command: &str) -> bool {
+        if is_shell(command)
+            && let Ok(text) = self.recent.get("ps", processes)
+            && pane.accepts(&agent_under(pane.pid, command, &text))
+        {
+            return true;
+        }
+        pane.accepts(&foreground_name(pane.pid, command))
+    }
+
     /// The pinned pane as it is now, in one tmux call.
     pub(crate) fn chat_look(&self, pane: &ChatPane) -> Result<ChatLook, String> {
         let result = self.run(&["display-message", "-p", "-t", &pane.id,
@@ -620,7 +699,7 @@ impl Tmux {
             screen: screen.into(),
             row: row.parse().map_err(|_| "Invalid terminal cursor")?,
             col: col.parse().map_err(|_| "Invalid terminal cursor")?,
-            runs: pane.accepts(&foreground_name(pane.pid, command)),
+            runs: self.runs_in(pane, command),
         })
     }
 
@@ -1186,6 +1265,33 @@ const CALL_PANE_FRAME: &str = concat!(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn many_questions_at_once_are_one_and_a_change_asks_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (recent, asked) = (super::Recent::default(), AtomicUsize::new(0));
+        let ask = || recent.get("list", || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            Ok(asked.fetch_add(1, Ordering::SeqCst).to_string())
+        }).unwrap();
+        std::thread::scope(|s| for _ in 0..12 { s.spawn(|| assert_eq!(ask(), "0")); });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        recent.forget();
+        assert_eq!(ask(), "1");
+        // Another question has an answer of its own, and a failure is not kept.
+        assert!(recent.get("panes", || Err("no server".into())).is_err());
+        assert_eq!(recent.get("panes", || Ok("now".into())).unwrap(), "now");
+    }
+
+    #[test]
+    fn only_what_leaves_the_list_as_it_was_keeps_the_answers() {
+        for reads in ["list-sessions", "display-message", "capture-pane", "send-keys"] {
+            assert!(super::keeps_sessions(&[reads, "-t", "x"]), "{reads}");
+        }
+        for changes in ["new-session", "kill-session", "set-option", "respawn-pane", "kill-server", "rename-session"] {
+            assert!(!super::keeps_sessions(&[changes]), "{changes}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_agent_in_the_launch_shells_group_is_the_foreground_program() {
