@@ -56,6 +56,39 @@ describe("autocorrect", () => {
     expect(field.selectionStart).toBe(field.value.length);
   });
 
+  it("corrects the last word also when Enter comes right after it, and sends the message once", async () => {
+    let answer = (_: string | null) => {};
+    ask.mockImplementation((word) => word === "wszedzie" ? new Promise((done) => { answer = done; }) : Promise.resolve(null));
+    await type("szukaj wszedzie");
+    await enter();
+    expect(sent).not.toHaveBeenCalled();
+    await act(async () => answer("wszędzie"));
+    expect(sent.mock.calls).toEqual([["szukaj wszędzie"]]);
+    await pause();
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the message once when the checker is silent, Enter is pressed twice or the owner writes on", async () => {
+    ask.mockImplementation(() => new Promise(() => {}));
+    await type("szukaj wszedzie");
+    await enter();
+    await pause();
+    expect(sent.mock.calls).toEqual([["szukaj wszedzie"]]);
+
+    await type("drugi sposb");
+    await enter();
+    await enter();
+    await pause();
+    expect(sent.mock.calls.slice(1)).toEqual([["drugi sposb"]]);
+
+    await type("trzeci kturym");
+    await enter();
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })));
+    await type("a");
+    expect(sent.mock.calls.slice(2)).toEqual([["trzeci kturym"]]);
+    expect(field.value).toBe("a");
+  });
+
   it("puts no mark at the end when Cmd+Enter only starts a new line", async () => {
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     field.dataset.modEnter = "newline";
