@@ -575,7 +575,12 @@ export function GlosView() {
     />
     {wakeHost ? createPortal(<WakeControls />, wakeHost) : null}
     {engineHost ? createPortal(
-      <VoiceEnginePanel status={voiceStatus?.tts} model={voiceStatus?.models.find((m) => m.id === "reverb")} refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })} />,
+      <VoiceEnginePanel
+        status={voiceStatus?.tts}
+        model={voiceStatus?.models.find((m) => m.id === "reverb")}
+        zonos3Model={voiceStatus?.models.find((m) => m.id === "zonos3")}
+        refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })}
+      />,
       engineHost,
     ) : null}
     {!locked && transcriptionHost ? createPortal(<TranscriptionPanel />, transcriptionHost) : null}

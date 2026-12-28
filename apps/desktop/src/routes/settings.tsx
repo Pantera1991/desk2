@@ -38,6 +38,7 @@ import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Component as OptionsLogic } from "./dc/options.logic";
 import { BrowserComputerSection } from "./BrowserComputerSection";
+import { Zonos3DownloadPanel } from "@/components/Zonos3DownloadPanel";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { OPTION_GROUPS as GROUPS, linkedTab, type OptionTab as Tab } from "@/lib/optionTabs";
@@ -47,6 +48,8 @@ import {
   CLICK_MODEL_OPTIONS,
   MIC_MODE_OPTIONS,
   TTS_MODE_OPTIONS,
+  ZONOS3_VOICE_OPTIONS,
+  normalizeZonos3Voice,
   useVoiceDefaults,
   VOICE_AGENT_OPTIONS,
   LIVE_MODEL_OPTIONS,
@@ -58,6 +61,7 @@ import {
   type DefaultVoiceAgent,
   type MicTriggerMode,
   type TtsOutputMode,
+  type Zonos3VoiceId,
 } from "@/lib/voiceDefaults";
 import { DesignSkillsSection } from "./DesignSkillsSection";
 import { LocalWorkerSection } from "./LocalWorkerSection";
@@ -273,7 +277,23 @@ function VoiceAndDictationSettings() {
     setClickApproval,
     ttsMode,
     setTtsMode,
+    zonos3Voice,
+    setZonos3Voice,
   } = useVoiceDefaults();
+  const activeZonos3Voice = normalizeZonos3Voice(layout?.ttsVoice || zonos3Voice);
+  const zonos3Model = voiceModels?.models.find((m) => m.id === "zonos3");
+  const pickTtsMode = (next: TtsOutputMode) => {
+    setTtsMode(next);
+    void updateLayout({ ttsEngine: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
+  const pickZonos3Voice = (next: Zonos3VoiceId) => {
+    setZonos3Voice(next);
+    void updateLayout({ ttsVoice: next })
+      .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+      .catch((e) => toast(String(e)));
+  };
   const liveModel = useLiveModel();
   const marked = <T extends string>(o: { id: T; label: string; recommended?: true }) => ({
     id: o.id,
@@ -406,15 +426,40 @@ function VoiceAndDictationSettings() {
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
             <span>{tr("4. Głos wyjściowy (TTS)")}</span>
-            <span className="opt-hint">{TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint}</span>
+            <span className="opt-hint">{tr(TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint ?? "")}</span>
           </div>
           <Seg
             label={tr("Silnik głosu wyjściowego")}
             value={ttsMode}
-            onChange={(v) => setTtsMode(v as TtsOutputMode)}
+            onChange={(v) => pickTtsMode(v as TtsOutputMode)}
             options={TTS_MODE_OPTIONS.map(marked)}
           />
         </div>
+
+        {(ttsMode === "auto" || ttsMode === "zonos3") && (
+          <div className="stack" style={{ gap: 12 }}>
+            <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+              <div>
+                <span>{tr("4a. Głos ZONOS3-Mini")}</span>
+                <span className="opt-hint">
+                  {tr(ZONOS3_VOICE_OPTIONS.find((o) => o.id === activeZonos3Voice)?.hint ?? "")}
+                </span>
+              </div>
+              <Seg
+                label={tr("Wybór głosu ZONOS3-Mini")}
+                value={activeZonos3Voice}
+                onChange={(v) => pickZonos3Voice(v as Zonos3VoiceId)}
+                options={ZONOS3_VOICE_OPTIONS.map(marked)}
+              />
+            </div>
+            {zonos3Model?.state !== "ready" && (
+              <Zonos3DownloadPanel
+                initial={zonos3Model}
+                onReady={() => void qc.invalidateQueries({ queryKey: ["voice-models"] })}
+              />
+            )}
+          </div>
+        )}
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>

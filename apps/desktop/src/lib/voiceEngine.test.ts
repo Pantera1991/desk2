@@ -9,9 +9,19 @@ describe("honest speech engine status", () => {
     expect(voiceEngineView({ engine: "system", reason: "helper_missing" }, "pl").detail).toContain("pomocnika");
   });
   it("distinguishes weights, failed start, and a working helper", () => {
-    expect(voiceEngineView({ engine: "system", reason: "weights_missing" }, "pl").action).toBe("download");
-    expect(voiceEngineView({ engine: "system", reason: "start_failed" }, "pl").detail).toContain("uruchomić");
-    expect(voiceEngineView({ engine: "reverb", reason: null }, "pl")).toMatchObject({ label: "Reverb-TTS", action: null });
+    expect(voiceEngineView({ engine: "system", reason: "weights_missing", zonos3: true }, "pl").action).toBe("download-zonos3");
+    expect(voiceEngineView({ engine: "system", reason: "weights_missing", zonos3: false }, "pl").action).toBe("download-reverb");
+    expect(voiceEngineView({ engine: "system", reason: "start_failed" }, "pl").detail).toContain("uruchomi");
+    expect(voiceEngineView({ engine: "zonos3", reason: null, voice: "piotr" }, "pl")).toMatchObject({
+      label: "ZONOS3-Mini · Piotr",
+      action: null,
+      nonCommercial: false,
+    });
+    expect(voiceEngineView({ engine: "reverb", reason: null }, "pl")).toMatchObject({
+      label: "Reverb-TTS",
+      action: null,
+      nonCommercial: true,
+    });
   });
   it("shows checking and unavailable honestly in both languages", () => {
     expect(voiceEngineView(undefined, "pl").label).toContain("Sprawdzanie");

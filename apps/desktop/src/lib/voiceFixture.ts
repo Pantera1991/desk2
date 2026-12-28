@@ -26,7 +26,9 @@ const MB = 1024 * 1024;
 const models: VoiceModelInfo[] = [
   { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", sizeBytes: 34 * MB, recommended: true, state: "ready", progress: 100, error: null },
   { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", sizeBytes: 34 * MB, recommended: false, state: "missing", progress: 0, error: null },
-  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "ready", progress: 100, error: null },
+  { id: "zonos3", name: "ZONOS3-Mini", kind: "głos agentów · Apache-2.0", sizeBytes: 1_115_817_280, recommended: true, state: "ready", progress: 100, error: null },
+  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", sizeBytes: 67_211_182, recommended: false, state: "missing", progress: 0, error: null },
+  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: false, state: "ready", progress: 100, error: null },
 ];
 
 const liveListeners = new Set<Listener<VoiceLiveEvent>>();
@@ -134,8 +136,8 @@ export function voiceFixtureModelStatus(): VoiceModelStatus {
   return {
     models: models.map((m) => ({ ...m })),
     activeSttId: "tinyasr",
-    activeTtsId: "reverb",
-    tts: { engine: "reverb", reason: null },
+    activeTtsId: "zonos3",
+    tts: { engine: "zonos3", reason: null, zonos3: true, reverb: true, voice: "piotr" },
     stt: { configured: "tinyasr", language: "pl", active: "tinyasr", helperAvailable: true, disabled: false, failures: 0, reason: null },
     legacyModelsBytes: 0,
     running,

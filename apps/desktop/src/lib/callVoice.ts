@@ -19,7 +19,7 @@ export function normalizeCallVoiceConsent(raw?: string | null): CallVoiceConsent
 
 /** Platform-aware local option label: omits the word "Mac" on Windows and Linux. */
 export function localCallVoiceLabel(mac: boolean = isMac()): string {
-  return mac ? "Na tym Macu (TinyASR i Reverb)" : "Na tym komputerze (TinyASR i Piper)";
+  return mac ? "Na tym Macu (TinyASR i ZONOS3-Mini)" : "Na tym komputerze (TinyASR i ZONOS3-Mini)";
 }
 
 /** Three settings choices in order: Auto (default), ChatGPT via Codex, Local. */
@@ -88,7 +88,7 @@ export function callVoiceStatusLine(
     case "codex_active":
       return tr("Teraz używany: ChatGPT przez Codexa (zalogowany planem ChatGPT, wolny limit).");
     case "codex_stt_fallback":
-      return tr("Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).");
+      return tr("Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi ZONOS3-Mini (brak głosu na żywo w tej wersji Codexa).");
     case "choice_local":
       return tr("Teraz używany: {voice} (wybrano na stałe w ustawieniach).").replace("{voice}", localPlace);
     case "waiting_consent":

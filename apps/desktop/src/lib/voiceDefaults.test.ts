@@ -156,11 +156,11 @@ it("a live conversation runs on the cheaper Sonnet until the person picks anothe
   expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });
 
-it("offers Reverb only on macOS, the one system whose package can run it (L-12)", () => {
+it("offers Reverb only on macOS and uses ZONOS3-Mini across all three systems (L-12)", () => {
   const offered = (mac: boolean) => JSON.stringify([ttsModeOptions(mac), voiceAgentOptions(mac), voicePresets(mac)]);
   expect(offered(true)).toMatch(/reverb/i);
   expect(offered(false)).not.toMatch(/reverb/i);
-  expect(voicePresets(false).find((p) => p.id === "local")!.config.ttsMode).toBe("piper");
+  expect(voicePresets(false).find((p) => p.id === "local")!.config.ttsMode).toBe("zonos3");
   localStorage.setItem(TTS_MODE_STORAGE_KEY, "reverb");
-  expect([getTtsOutputMode(true), getTtsOutputMode(false)]).toEqual(["reverb", "piper"]);
+  expect([getTtsOutputMode(true), getTtsOutputMode(false)]).toEqual(["reverb", "zonos3"]);
 });

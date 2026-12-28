@@ -17,8 +17,8 @@ import {
 } from "./glosModel";
 
 describe("glosModel", () => {
-  it("offers the approved local STT and TTS models including TinyASR PL, TinyASR EN and Piper PL", () => {
-    expect(SPEECH.map((model) => model.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
+  it("offers the approved local STT and TTS models including TinyASR PL, TinyASR EN, ZONOS3-Mini and Piper PL", () => {
+    expect(SPEECH.map((model) => model.id)).toEqual(["tinyasr", "tinyasr-en", "zonos3", "piper-pl", "reverb"]);
     expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/MLX|Whisper|Parakeet/);
   });
   it("contains only the five recognized gestures", () => {
@@ -50,7 +50,7 @@ describe("glosModel", () => {
   });
 
   it("computes total pipeline latency for each model option", () => {
-    expect(buildPipeline(0).latency).toBe(1060);
+    expect(buildPipeline(0).latency).toBe(360);
     expect(buildPipeline(1).latency).toBe(960);
     expect(buildPipeline(2).latency).toBe(410);
   });
@@ -59,7 +59,7 @@ describe("glosModel", () => {
     const { ENGINE_CHOICES, DEFAULT_ENGINE_CHOICE, SPEECH } = await import("./glosModel");
     expect(DEFAULT_ENGINE_CHOICE).toBe("auto");
     expect(ENGINE_CHOICES.map((e) => e.id)).toEqual(["auto", "local", "openai", "gemini", "claude"]);
-    expect(SPEECH.map((s) => s.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
+    expect(SPEECH.map((s) => s.id)).toEqual(["tinyasr", "tinyasr-en", "zonos3", "piper-pl", "reverb"]);
   });
 
   it("maps VoiceModelStatus into speech model rows and formats sizes", () => {
@@ -79,7 +79,7 @@ describe("glosModel", () => {
       ],
     };
     const rows = speechModelRows(status);
-    expect(rows.map((r) => r.id)).toEqual(["tinyasr", "tinyasr-en", "piper-pl", "reverb"]);
+    expect(rows.map((r) => r.id)).toEqual(["tinyasr", "tinyasr-en", "zonos3", "piper-pl", "reverb"]);
     expect(rows.find((r) => r.id === "tinyasr")).toMatchObject({ done: true, busy: false, idle: false, rec: true, pct: "100%" });
     expect(rows.find((r) => r.id === "tinyasr-en")).toMatchObject({ done: false, busy: false, idle: true, unavailable: false, rec: false, pct: "0%" });
     expect(rows.find((r) => r.id === "piper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });

@@ -9,7 +9,8 @@ export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
 export type MicTriggerMode = "ptt" | "live";
 export type ClickGrounderMode = "hybrid" | "ax" | "subscription";
 export type ClickApprovalMode = "ask" | "safe" | "free" | "dry-run";
-export type TtsOutputMode = "auto" | "piper" | "reverb" | "off";
+export type TtsOutputMode = "auto" | "zonos3" | "piper" | "reverb" | "off";
+export type Zonos3VoiceId = "piotr" | "marek" | "anna" | "kasia";
 export type VoicePresetId = "claude" | "hybrid" | "local" | "subscription" | "custom";
 export type DictationProvider = "claude" | "antigravity" | "codex" | "local";
 
@@ -19,6 +20,8 @@ export const MIC_MODE_STORAGE_KEY = "desk2.voice.micMode";
 export const CLICK_GROUNDER_STORAGE_KEY = "desk2.voice.clickGrounder";
 export const CLICK_APPROVAL_STORAGE_KEY = "desk2.voice.clickApproval";
 export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
+export const ZONOS3_VOICE_STORAGE_KEY = "desk2.voice.zonos3Voice";
+export const REVERB_NON_COMMERCIAL_NOTICE_KEY = "desk2.voice.reverbNonCommercialNoticeSeen";
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
 const LOCAL_AIM_STORAGE_KEY = "desk2.hybrid.grounder";
@@ -110,13 +113,54 @@ export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: st
   { id: "dry-run", label: "Tylko podgląd", hint: "Pokazuje kursorem gdzie kliknąć, ale sam nigdy nie klika" },
 ];
 
-type TtsModeOption = { id: TtsOutputMode; label: string; hint: string; recommended?: true };
+export const ZONOS3_VOICE_OPTIONS: readonly {
+  id: Zonos3VoiceId;
+  label: string;
+  hint: string;
+  recommended?: true;
+}[] = [
+  { id: "piotr", label: "Piotr", hint: "Domyślny głos męski (głębszy, wyraźny)", recommended: true },
+  { id: "marek", label: "Marek", hint: "Spokojny, neutralny głos męski" },
+  { id: "anna", label: "Anna", hint: "Wyraźny, neutralny głos żeński" },
+  { id: "kasia", label: "Kasia", hint: "Cieplejszy, niższy głos żeński" },
+];
+
+export function normalizeZonos3Voice(raw?: string | null): Zonos3VoiceId {
+  const v = raw?.trim().toLowerCase();
+  if (v === "marek" || v === "anna" || v === "kasia") return v;
+  return "piotr";
+}
+
+type TtsModeOption = {
+  id: TtsOutputMode;
+  label: string;
+  hint: string;
+  recommended?: true;
+  nonCommercial?: true;
+};
 export const ttsModeOptions = (mac: boolean): readonly TtsModeOption[] => [
-  { id: "auto", label: "Auto", hint: mac
-    ? "W rozmowie własny głos Claude, Codexa i Antigravity, a Reverb, gdy dzwoni agent, i dla Lokalnego. Resztę czyta Piper"
-    : "W rozmowie własny głos Claude, Codexa i Antigravity. Resztę czyta Piper", recommended: true },
-  { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
-  ...(mac ? [{ id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" } as const] : []),
+  {
+    id: "auto",
+    label: "Auto",
+    hint: "Domyślny lokalny głos ZONOS3-Mini (Piotr) na macOS, Windows i Linux; w rozmowie z agentami własny głos, gdy dostępny",
+    recommended: true,
+  },
+  {
+    id: "zonos3",
+    label: "ZONOS3-Mini",
+    hint: "Domyślny lokalny polski głos (Piotr, Marek, Anna, Kasia · Apache-2.0, ok. 1,1 GB)",
+  },
+  { id: "piper", label: "Piper PL", hint: "Lekki lokalny polski głos (< 50 ms, MIT)" },
+  ...(mac
+    ? [
+        {
+          id: "reverb",
+          label: "Reverb-TTS",
+          hint: "Nie używaj tego głosu w pracy ani dla klientów. Do pracy wybierz ZONOS3-Mini.",
+          nonCommercial: true,
+        } as const,
+      ]
+    : []),
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
 ];
 export const TTS_MODE_OPTIONS = ttsModeOptions(isMac());
@@ -161,13 +205,13 @@ export const voicePresets = (mac: boolean): readonly VoicePreset[] => [
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: `Ciągły TinyASR + Serwer Desk 2B + AX/2B + ${mac ? "Reverb-TTS" : "Piper"}. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
+    desc: `Ciągły TinyASR + Serwer Desk 2B + AX/2B + ZONOS3-Mini. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.`,
     config: {
       micMode: "live",
       voiceAgent: "local",
       clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
-      ttsMode: mac ? "reverb" : "piper",
+      ttsMode: "zonos3",
     },
   },
   {
@@ -282,13 +326,40 @@ export function rememberAsking(ask: boolean): void {
 
 export function getTtsOutputMode(mac = isMac()): TtsOutputMode {
   const raw = readStorage(TTS_MODE_STORAGE_KEY);
-  // Chosen before Desk stopped offering it here.
-  if (raw === "reverb" && !mac) return "piper";
-  return raw === "piper" || raw === "reverb" || raw === "off" || raw === "auto" ? raw : startSet().config.ttsMode;
+  // Chosen before Desk stopped offering Reverb on non-macOS.
+  if (raw === "reverb" && !mac) return "zonos3";
+  return raw === "zonos3" || raw === "piper" || raw === "reverb" || raw === "off" || raw === "auto"
+    ? raw
+    : startSet().config.ttsMode;
 }
 
 export function setTtsOutputMode(mode: TtsOutputMode): void {
   writeStorage(TTS_MODE_STORAGE_KEY, mode);
+}
+
+export function getZonos3Voice(): Zonos3VoiceId {
+  return normalizeZonos3Voice(readStorage(ZONOS3_VOICE_STORAGE_KEY));
+}
+
+export function setZonos3Voice(voice: Zonos3VoiceId): void {
+  writeStorage(ZONOS3_VOICE_STORAGE_KEY, normalizeZonos3Voice(voice));
+}
+
+export function isReverbMigrationNoticeSeen(): boolean {
+  return readStorage(REVERB_NON_COMMERCIAL_NOTICE_KEY) === "v1";
+}
+
+export function markReverbMigrationNoticeSeen(): void {
+  writeStorage(REVERB_NON_COMMERCIAL_NOTICE_KEY, "v1");
+}
+
+/** True once for users who currently have Reverb selected or active after upgrading. */
+export function shouldShowReverbMigrationNotice(opts: {
+  ttsMode: TtsOutputMode;
+  activeEngine?: string | null;
+}): boolean {
+  if (isReverbMigrationNoticeSeen()) return false;
+  return opts.ttsMode === "reverb" || opts.activeEngine === "reverb";
 }
 
 /** The model of the Claude session behind a live conversation. The voice on a call is a separate model, which this does not change. */
@@ -381,13 +452,13 @@ export function setDictationProvider(provider: DictationProvider): void {
   writeStorage(DICTATION_PROVIDER_STORAGE_KEY, provider);
 }
 
-/** `agentCalled`: the agent called the person; the ringing gives Reverb the time that it needs to start. */
-export function resolveTtsEngineForAgent(agent: string, agentCalled = false): "reverb" | "piper" | null {
+/** Resolves the local TTS engine for an agent turn or incoming call (defaults to ZONOS3-Mini). */
+export function resolveTtsEngineForAgent(_agent: string, _agentCalled = false): "zonos3" | "reverb" | "piper" | null {
   const mode = getTtsOutputMode();
   if (mode === "off") return null;
   if (mode === "piper") return "piper";
   if (mode === "reverb") return "reverb";
-  return agentCalled || agent === "local" ? "reverb" : "piper";
+  return "zonos3";
 }
 
 export function getVoicePipelineConfig(): VoicePipelineConfig {
@@ -435,12 +506,14 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
 
 export function useVoiceDefaults() {
   const [config, setConfig] = useState<VoicePipelineConfig>(getVoicePipelineConfig);
+  const [zonos3Voice, setZonos3VoiceState] = useState<Zonos3VoiceId>(getZonos3Voice);
   const [globalDictation, setGlobalDictationState] = useState<boolean>(getGlobalDictationEnabled);
   const [dictationProvider, setDictationProviderState] = useState<DictationProvider>(getDictationProvider);
 
   useEffect(() => {
     const sync = () => {
       setConfig(getVoicePipelineConfig());
+      setZonos3VoiceState(getZonos3Voice());
       setGlobalDictationState(getGlobalDictationEnabled());
       setDictationProviderState(getDictationProvider());
     };
@@ -454,6 +527,7 @@ export function useVoiceDefaults() {
 
   return {
     ...config,
+    zonos3Voice,
     globalDictation,
     dictationProvider,
     preset: detectVoicePreset(config),
@@ -484,6 +558,10 @@ export function useVoiceDefaults() {
     setTtsMode: (next: TtsOutputMode) => {
       setTtsOutputMode(next);
       setConfig(getVoicePipelineConfig());
+    },
+    setZonos3Voice: (next: Zonos3VoiceId) => {
+      setZonos3Voice(next);
+      setZonos3VoiceState(getZonos3Voice());
     },
     setGlobalDictation: (next: boolean) => {
       setGlobalDictationEnabled(next);

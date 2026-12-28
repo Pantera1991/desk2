@@ -39,7 +39,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceStop: api.voiceStop,
           voiceSpeak: api.voiceSpeak,
           voiceSpeakStop: api.voiceSpeakStop,
-          voiceWarm: () => api.voiceSpeak("", "reverb"),
+          voiceWarm: () => api.voiceSpeak("", "zonos3"),
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
           botCallCheckRing: api.botCallCheckRing,

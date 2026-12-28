@@ -12,8 +12,8 @@ export interface ModelOption {
 }
 
 export const MODELS: readonly ModelOption[] = [
-  { place: "Na tym Macu", name: "TinyASR + Reverb-TTS", ms: 900, note: "Lokalne rozpoznawanie i synteza mowy" },
-  { place: "Na serwerze GPU w sieci lokalnej", name: "Qwen3-ASR + Qwen3.8-Flash + Reverb-TTS", ms: 800, note: "GPU 128 GB, wspólny dla zespołu" },
+  { place: "Na tym Macu", name: "TinyASR + ZONOS3-Mini", ms: 200, note: "Lokalne rozpoznawanie i synteza mowy" },
+  { place: "Na serwerze GPU w sieci lokalnej", name: "Qwen3-ASR + Qwen3.8-Flash + ZONOS3-Mini", ms: 800, note: "GPU 128 GB, wspólny dla zespołu" },
   { place: "W chmurze", name: "Model głosowy w chmurze", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
 ];
 
@@ -32,7 +32,7 @@ export const DEFAULT_ENGINE_CHOICE: EngineChoiceId = "auto";
 
 export const ENGINE_CHOICES: readonly EngineChoiceOption[] = [
   { id: "auto", place: "Auto", name: "To, co jest dostępne", ms: 250, note: "Klucz z pęku, bez sieci wraca lokalnie" },
-  { id: "local", place: "Lokalnie", name: "TinyASR + Reverb", ms: 900, note: "Działa bez internetu" },
+  { id: "local", place: "Lokalnie", name: "TinyASR + ZONOS3-Mini", ms: 200, note: "Działa bez internetu" },
   { id: "openai", place: "OpenAI", name: "Realtime", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
   { id: "gemini", place: "Gemini", name: "Live", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
   { id: "claude", place: "Claude", name: "Kaskada STT, Claude, TTS", ms: 700, note: "Rozpoznawanie i głos zostają lokalnie", cloud: true },
@@ -61,7 +61,8 @@ export function normalizeSpeechLanguage(raw?: string | null): SpeechLanguage {
 export const SPEECH: readonly SpeechCatalogEntry[] = [
   { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", note: "Domyślny lokalny silnik mowy (~60 ms, ~60–200 MB RAM). Polski niezależnie od języka interfejsu; angielskie słowa z listy (commit, branch, worktree) działają bez przełączania języka.", size: "34 MB", rec: true },
   { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", note: "Opcjonalny pakiet angielski (także ES/IT/PT) — pobierany dopiero po ręcznym wyborze w ustawieniach Głosu.", size: "34 MB", rec: false },
-  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: true },
+  { id: "zonos3", name: "ZONOS3-Mini", kind: "głos agentów · Apache-2.0", note: "Domyślny lokalny polski głos (Piotr, Marek, Anna, Kasia) na macOS, Windows i Linux. Do pracy i dla klientów.", size: "1,1 GB", rec: true },
+  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos zapasowy (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: false },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
 
@@ -348,11 +349,13 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
   // The reason is about the engine that speaks now: with Piper there is none, and Reverb still cannot run (L-12).
   const reverbUnsupported = status?.tts?.reverb === false || status?.tts?.reason === "unsupported_platform";
+  const zonos3Unsupported = status?.tts?.zonos3 === false;
   const tinyUnsupported = status?.stt?.helperAvailable === false;
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
     const unsupported =
       (entry.id === "reverb" && reverbUnsupported) ||
+      (entry.id === "zonos3" && zonos3Unsupported) ||
       ((entry.id === "tinyasr" || entry.id === "tinyasr-en") && tinyUnsupported);
     const state = info?.state ?? "missing";
     const pctNum = Math.max(0, Math.min(100, Math.round(info?.progress ?? (state === "ready" ? 100 : 0))));
@@ -363,7 +366,7 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
       kind: info?.kind || entry.kind,
       note: entry.note,
       size,
-      rec: unsupported ? false : info ? info.recommended : Boolean(entry.rec),
+      rec: unsupported ? false : entry.id === "reverb" ? false : info ? info.recommended : Boolean(entry.rec),
       done: !unsupported && state === "ready",
       busy: !unsupported && state === "downloading",
       idle: !unsupported && (state === "missing" || state === "error"),
@@ -387,7 +390,7 @@ export function buildPipeline(modelIndex: number): { stages: PipelineStage[]; la
     ["Mikrofon", "mic", 10, ""],
     ["Rozpoznawanie mowy", "audio", 60, "TinyASR, pl"],
     ["Model", "model", model.ms, model.name],
-    ["Reverb-TTS", "audio", 80, "Lokalnie"],
+    ["ZONOS3-Mini", "audio", 80, "Lokalnie"],
     ["Głośnik", "speaker", 10, ""],
   ];
   const stages = raw.map(([label, icon, ms, detail], i) => ({

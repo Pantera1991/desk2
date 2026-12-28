@@ -57,9 +57,9 @@ export interface CallBackend {
   homeDir(): Promise<string>;
   voiceStart(opts?: VoiceStartOptions): Promise<unknown>;
   voiceStop(which?: VoiceStopOptions): Promise<void>;
-  voiceSpeak(text: string, engine?: "reverb" | "piper"): Promise<void>;
+  voiceSpeak(text: string, engine?: "zonos3" | "reverb" | "piper"): Promise<void>;
   voiceSpeakStop(): Promise<void>;
-  /** Gets Reverb ready to speak, without a sound. */
+  /** Gets the local neural voice ready to speak, without a sound. */
   voiceWarm?(): Promise<void>;
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
@@ -287,7 +287,7 @@ export class CallEngine {
     this.backend.onError?.(String(e));
   }
 
-  private preferredTtsEngine(): "reverb" | "piper" | null {
+  private preferredTtsEngine(): "zonos3" | "reverb" | "piper" | null {
     return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude", this.agentCalled);
   }
 
@@ -310,8 +310,8 @@ export class CallEngine {
   private speakSentences(text: string): void {
     const engine = this.preferredTtsEngine();
     if (!engine) return;
-    // Reverb splits the text itself, and gets the next sentence ready while it says the one before.
-    if (engine === "reverb") return this.speakText(text);
+    // ZONOS3-Mini and Reverb stream/split long answers themselves without pausing between sentences.
+    if (engine === "zonos3" || engine === "reverb") return this.speakText(text);
     for (const sentence of splitSentences(text)) {
       this.recordSpoken(sentence);
       void this.backend.voiceSpeak(sentence, engine).catch((e) => this.reportError(e));
@@ -350,8 +350,9 @@ export class CallEngine {
     this.dispatch({ type: "incoming", call, at: this.now() });
     if (busy) return;
     this.agentCalled = true;
-    // After a longer silence Reverb needs some seconds, and the ringing is the time for them.
-    if (this.preferredTtsEngine() === "reverb") void this.backend.voiceWarm?.().catch(() => {});
+    // Warm the local neural voice while the phone rings so the greeting starts immediately.
+    const preferred = this.preferredTtsEngine();
+    if (preferred === "zonos3" || preferred === "reverb") void this.backend.voiceWarm?.().catch(() => {});
   };
 
   /** Another device answered, declined, or the backend expired this ring. Never echo a decline. */

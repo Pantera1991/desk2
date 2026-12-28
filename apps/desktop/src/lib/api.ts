@@ -2921,7 +2921,7 @@ export const api = {
     isTauriRuntime()
       ? listen<VoiceDownloadEvent>(VOICE_DOWNLOAD_EVENT, (ev) => cb(ev.payload))
       : voiceFixtureListenDownload(cb),
-  voiceSpeak: async (text: string, engine?: "reverb" | "piper"): Promise<void> => {
+  voiceSpeak: async (text: string, engine?: "zonos3" | "reverb" | "piper"): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("voice_speak", engine ? { text, engine } : { text });
       return;

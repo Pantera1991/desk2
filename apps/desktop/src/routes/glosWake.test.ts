@@ -63,6 +63,7 @@ describe("Głos wake panel", () => {
     expect(values.speechModels.map((model: { id: string }) => model.id)).toEqual([
       "tinyasr",
       "tinyasr-en",
+      "zonos3",
       "piper-pl",
       "reverb",
     ]);
