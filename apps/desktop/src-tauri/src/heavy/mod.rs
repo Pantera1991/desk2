@@ -512,7 +512,7 @@ impl Work {
         if let Some(c) = &compilers {
             c.tidy();
         }
-        shared::init(support, smooth.on && smooth.shared_build, smooth.shared_limit_gb);
+        shared::init(support, smooth.on, smooth.shared_build, smooth.shared_limit_gb);
         let _ = shims::ensure(support);
         Self {
             smooth,
@@ -552,7 +552,7 @@ impl Work {
             // What was found out under the old settings no longer counts.
             (self.pace, self.extra) = (Pace::default(), false);
         }
-        shared::configure(smooth.on && smooth.shared_build && !self.standby, smooth.shared_limit_gb);
+        shared::configure(smooth.on && !self.standby, smooth.shared_build, smooth.shared_limit_gb);
         self.smooth = smooth;
     }
 
@@ -600,7 +600,7 @@ impl Work {
         }
         (self.hot, self.standby) = (hot, standby);
         let on = self.smooth.on && !standby;
-        shared::configure(on && self.smooth.shared_build, self.smooth.shared_limit_gb);
+        shared::configure(on, self.smooth.shared_build, self.smooth.shared_limit_gb);
         if on {
             self.pace.step(signs, &self.smooth, Instant::now());
         } else {

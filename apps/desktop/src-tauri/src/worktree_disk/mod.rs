@@ -505,6 +505,9 @@ impl Disks {
             }
         })?;
         self.follow_moved();
+        if let Some(k) = self.chosen() {
+            let _ = ensure_dedicated_disk_noindex(&k.mount, &k.folders);
+        }
         Ok(())
     }
 
@@ -552,7 +555,11 @@ impl Disks {
             if let Some(k) = s.known.iter_mut().find(|o| o.id == k.id) {
                 k.folders.insert(project_key, folder);
             }
-        })
+        })?;
+        if let Some(updated) = self.known().into_iter().find(|o| o.id == k.id) {
+            let _ = ensure_dedicated_disk_noindex(&updated.mount, &updated.folders);
+        }
+        Ok(())
     }
 
     /// The same disk under another path (macOS adds a number to a name that is taken):
@@ -832,6 +839,64 @@ pub fn patiently<T>(project: &Path, rel: &str, branch: &str, wanted: impl Fn() -
 
 pub fn new_id() -> String {
     format!("{:016x}", rand::random::<u64>())
+}
+
+/// Standard macOS volume metadata entries ignored when checking if an external disk serves only Desk.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_VOLUME_SYSTEM_ENTRIES: &[&str] = &[
+    ".Spotlight-V100",
+    ".fseventsd",
+    ".Trashes",
+    ".TemporaryItems",
+    ".DocumentRevisions-V100",
+    ".DS_Store",
+    ".VolumeIcon.icns",
+    ".metadata_never_index",
+    ".com.apple.timemachine.donotpresent",
+];
+
+/// Returns `true` only when every top-level entry on `mount` is either macOS volume metadata or a Desk-owned
+/// folder (`.desk-shared-targets`, `.desk-targets`, `.desk-test-*`, or a project folder in `known_folders`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_disk_dedicated_to_desk(mount: &Path, known_folders: &BTreeMap<String, String>) -> bool {
+    let Ok(entries) = std::fs::read_dir(mount) else { return false };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { return false };
+        let allowed = MACOS_VOLUME_SYSTEM_ENTRIES.contains(&s)
+            || matches!(s, ".desk-shared-targets" | ".desk-targets")
+            || s.starts_with(".desk-test-")
+            || known_folders.values().any(|f| f == s);
+        if !allowed {
+            return false;
+        }
+    }
+    true
+}
+
+/// On macOS, creates `<mount>/.metadata_never_index` ONLY when the entire external volume serves Desk
+/// (zero foreign files or folders at the volume root). Leaves mixed-use disks completely untouched.
+#[cfg(target_os = "macos")]
+pub fn ensure_dedicated_disk_noindex(mount: &Path, known_folders: &BTreeMap<String, String>) -> bool {
+    ensure_dedicated_disk_noindex_in(mount, known_folders)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn ensure_dedicated_disk_noindex(_mount: &Path, _known_folders: &BTreeMap<String, String>) -> bool {
+    false
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn ensure_dedicated_disk_noindex_in(mount: &Path, known_folders: &BTreeMap<String, String>) -> bool {
+    if !is_disk_dedicated_to_desk(mount, known_folders) {
+        return false;
+    }
+    let marker = mount.join(".metadata_never_index");
+    if marker.exists() {
+        return true;
+    }
+    std::fs::write(&marker, b"").is_ok()
 }
 
 #[cfg(test)]

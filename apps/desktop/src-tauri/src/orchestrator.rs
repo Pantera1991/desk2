@@ -1933,8 +1933,10 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
         && legacy.exists()
         && verify_worktree(project, &legacy, &format!("wf/{workflow}-{node}")).is_ok()
     {
+        let legacy_canon = legacy.canonicalize().unwrap_or_else(|_| legacy.clone());
         crate::worktree_disk::unlock(project, &legacy);
         git(project, &["worktree", "remove", "--", &legacy.to_string_lossy()])?;
+        crate::heavy::shared::remove_worktree_targets(&legacy_canon);
     }
     // On a disk that is away the worktree and its entry stay as they are.
     crate::worktree_disk::present(&path)?;
@@ -1948,10 +1950,12 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
 /// Removes exactly this worktree, which stands on `branch`; the branch stays.
 pub(crate) fn remove_made_worktree(project: &Path, path: &Path, branch: &str) -> Result<(), String> {
     verify_worktree(project, path, branch)?;
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     crate::heavy::shared::remember_worktree(project, path);
     crate::worktree_disk::unlock(project, path);
     // No --force: git refuses when the worktree has uncommitted changes.
     git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, path))?;
+    crate::heavy::shared::remove_worktree_targets(&canon);
     crate::front::cleanup_removed_worktree(&crate::env::support_dir(), path);
     Ok(())
 }

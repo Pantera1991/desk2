@@ -277,6 +277,7 @@ describe("Options → Płynna praca", () => {
   it("controls shared compilation, its space limit, clearing and unplugged disk", async () => {
     await open(calm);
     expect(host.textContent).toContain("Wspólna kompilacja");
+    expect(host.textContent).toContain("pomijanego przez Spotlight");
     expect(host.textContent).toContain("Zajęte: 12 z 40 GB");
     expect(host.textContent).toContain("Dziś użyto gotowych zależności 3 razy");
     await click(button("Więcej miejsca"));

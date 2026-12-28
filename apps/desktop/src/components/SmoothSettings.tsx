@@ -166,6 +166,7 @@ export function SmoothSettings() {
               </div>
             )}
           </div>
+          <p className="opt-hint">{tr("Na Macu Desk odkłada kompilacje Rusta w worktree do ukrytego folderu pomijanego przez Spotlight (wliczonego w ten limit), a dysk przeznaczony w całości dla Deska oznacza przed indeksowaniem.")}</p>
         </section>
       )}
       <CloudSettings />

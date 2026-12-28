@@ -109,5 +109,6 @@ export const workEn: Record<string, string> = {
   "Gotowe wzorce: {n}": "Ready templates: {n}",
   "Czeka na pierwszą kompilację w projekcie Rusta.": "Waiting for the first build in a Rust project.",
   "Kompilacje działają tak samo, gdy Desk jest zamknięty albo usunięty.": "Builds work the same when Desk is closed or removed.",
+  "Na Macu Desk odkłada kompilacje Rusta w worktree do ukrytego folderu pomijanego przez Spotlight (wliczonego w ten limit), a dysk przeznaczony w całości dla Deska oznacza przed indeksowaniem.": "On Mac, Desk keeps Rust builds of worktrees in a hidden folder skipped by Spotlight (counted in this limit), and marks a disk used only by Desk to skip indexing.",
   "Z gotowych wyników dziś: {n}×": "Reused today: {n}×",
 };
