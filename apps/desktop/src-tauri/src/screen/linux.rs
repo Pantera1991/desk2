@@ -641,37 +641,42 @@ mod x11 {
             .unwrap_or(false)
     }
 
+    /// The process, the number and the title of the window that gets a click at this point. The server itself says what
+    /// lies there: the list of windows leaves out menus, notifications and other things that stand above them.
     pub(super) fn receiver_at(at: (f64, f64)) -> Result<(i32, i64, String), String> {
+        let unknown = || -> String {
+            tr!(
+                "Nie można ustalić okna docelowego. Nic nie wykonano.",
+                "Cannot determine the target window. Nothing was done."
+            )
+            .into()
+        };
         let (conn, root, _) = connect()?;
-        let stacking = intern(&conn, b"_NET_CLIENT_LIST_STACKING")?;
-        let windows = prop_u32_list(&conn, root, stacking);
-        for win in windows.into_iter().rev() {
-            let Ok(attr) = conn.get_window_attributes(win).and_then(|c| c.reply().map_err(|_| x11rb::errors::ConnectionError::UnknownError)) else {
-                continue;
-            };
-            if attr.map_state != MapState::VIEWABLE {
-                continue;
+        let (x, y) = (at.0.round() as i16, at.1.round() as i16);
+        // From the frame of the window manager down to the smallest part.
+        let mut inside: Vec<xproto::Window> = Vec::new();
+        while inside.len() < 16 {
+            let outer = inside.last().copied().unwrap_or(root);
+            let found = conn.translate_coordinates(root, outer, x, y).map_err(|e| e.to_string())?.reply().map_err(|_| unknown())?;
+            if found.child == x11rb::NONE {
+                break;
             }
-            let Ok(geom) = conn.get_geometry(win).and_then(|c| c.reply().map_err(|_| x11rb::errors::ConnectionError::UnknownError)) else {
-                continue;
-            };
-            let Ok(tr_pos) = conn.translate_coordinates(win, root, 0, 0).and_then(|c| c.reply().map_err(|_| x11rb::errors::ConnectionError::UnknownError)) else {
-                continue;
-            };
-            let x0 = f64::from(tr_pos.dst_x);
-            let y0 = f64::from(tr_pos.dst_y);
-            let w = f64::from(geom.width);
-            let h = f64::from(geom.height);
-            if at.0 >= x0 && at.0 < x0 + w && at.1 >= y0 && at.1 < y0 + h {
-                let pid = may_touch(window_pid(&conn, win))?;
-                return Ok((pid as i32, i64::from(win), window_title(&conn, win)));
-            }
+            inside.push(found.child);
         }
-        Err(tr!(
-            "Nie można ustalić okna docelowego. Nic nie wykonano.",
-            "Cannot determine the target window. Nothing was done."
-        )
-        .into())
+        let stacking = intern(&conn, b"_NET_CLIENT_LIST_STACKING")?;
+        let managed = prop_u32_list(&conn, root, stacking);
+        if let Some(&win) = inside.iter().find(|win| managed.contains(win)) {
+            let pid = may_touch(window_pid(&conn, win))?;
+            return Ok((pid as i32, i64::from(win), window_title(&conn, win)));
+        }
+        // An open menu of the application in front is its own; anything else without a window is nobody's.
+        let &popup = inside.first().ok_or_else(unknown)?;
+        let owner = inside.iter().map(|&win| window_pid(&conn, win)).find(|&pid| pid != 0).ok_or_else(unknown)?;
+        let (_, front, _) = front_window_raw()?;
+        if owner != front {
+            return Err(unknown());
+        }
+        Ok((may_touch(owner)? as i32, i64::from(popup), window_title(&conn, popup)))
     }
 
     pub(super) fn window_at(x: f64, y: f64) -> Result<Front, String> {
