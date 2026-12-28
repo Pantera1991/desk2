@@ -358,9 +358,22 @@ export function getDictationProvider(): DictationProvider {
   return isDictationProvider(raw) ? raw : "local";
 }
 
-/** The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there. */
-export function adoptDictationProvider(saved: string | undefined): void {
+/** Set once Desk has moved to its own recognizer: a cloud choice made later is the person's own and stays. */
+const OWN_EARS_STORAGE_KEY = "desk2.voice.ownEars";
+
+/**
+ * The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there.
+ * Before 2.0.19 a preset chose the cloud for the person, so the first start moves to TinyASR. True when it did.
+ */
+export function adoptDictationProvider(saved: string | undefined): boolean {
+  if (readStorage(OWN_EARS_STORAGE_KEY) !== "1") {
+    writeStorage(OWN_EARS_STORAGE_KEY, "1");
+    const moved = getDictationProvider() !== "local" || (isDictationProvider(saved) && saved !== "local");
+    setDictationProvider("local");
+    return moved;
+  }
   if (isDictationProvider(saved) && !isDictationProvider(readStorage(DICTATION_PROVIDER_STORAGE_KEY))) setDictationProvider(saved);
+  return false;
 }
 
 export function setDictationProvider(provider: DictationProvider): void {

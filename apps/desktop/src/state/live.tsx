@@ -120,7 +120,7 @@ const Ctx = createContext<ScreenLiveValue | null>(null);
 /** Ekran na żywo and the hold-Fn question, app-wide: they must keep running when the person leaves Głos. */
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const { store: chats } = useChats();
-  const { layout, agents } = useDesk();
+  const { layout, agents, updateLayout } = useDesk();
   const toast = useToast();
   const computerVoice = useMemo(() => new ComputerVoice(computer.request), []);
   const navigate = useNavigate();
@@ -529,7 +529,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => rememberInstalledAgents(agents), [agents]);
-  useEffect(() => adoptDictationProvider(layout?.dictationProvider), [layout?.dictationProvider]);
+  const settingsRead = !!layout;
+  useEffect(() => {
+    if (settingsRead && adoptDictationProvider(layout?.dictationProvider)) void updateLayout({ dictationProvider: "local" });
+  }, [settingsRead, layout?.dictationProvider, updateLayout]);
   const { clickApproval } = useVoiceDefaults();
   useEffect(() => {
     if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));

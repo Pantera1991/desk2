@@ -98,16 +98,20 @@ it("a choice made in Options before there was a switch in Głos counts there too
 });
 
 it("dictation defaults to local TinyASR and preserves a manually chosen cloud provider", () => {
-  adoptDictationProvider(undefined);
+  // The first start of the version with TinyASR leaves the cloud that an old preset had chosen, in both places.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("codex")).toBe(true);
   expect(getDictationProvider()).toBe("local");
-  adoptDictationProvider("claude");
+  // A choice made after that is the person's own.
+  setDictationProvider("claude");
+  expect(adoptDictationProvider("claude")).toBe(false);
   expect(getDictationProvider()).toBe("claude");
   // The newer choice stays.
   setDictationProvider("codex");
   adoptDictationProvider("local");
   expect(getDictationProvider()).toBe("codex");
   localStorage.clear();
-  adoptDictationProvider("something else");
+  expect(adoptDictationProvider("something else")).toBe(false);
   expect(getDictationProvider()).toBe("local");
 });
 
