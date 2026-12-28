@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireSttHelper, requireZonos3Helper } from "./release-tauri.mjs";
 import { requireWhatsNew } from "./whats-new.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -48,14 +49,20 @@ export function withMac(latest, { version, signature }) {
 const steps = {
   build() {
     requireWhatsNew(version);
+    const binaries = path.join(desktop, "src-tauri");
+    requireSttHelper(binaries, "darwin", "arm64", target);
+    requireZonos3Helper(binaries, "darwin", "arm64", target);
     const identity = developerId(read("security", ["find-identity", "-v", "-p", "codesigning"]));
     const config = { bundle: { createUpdaterArtifacts: false, macOS: { signingIdentity: identity } } };
-    run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", JSON.stringify(config)], {
+    run(process.execPath, ["scripts/tauri.mjs", "build", "--target", target, "--bundles", "app,dmg", "--config", "src-tauri/tauri.macos.stt.conf.json", "--config", JSON.stringify(config)], {
       cwd: desktop,
       // CI: a DMG without opening a Finder window. DESK_RUSTC_BYPASS: release never waits behind queued agent compilers.
       env: { ...process.env, CI: "true", DESK_UPDATER_SIGNING_MISSING: "0", DESK_RUSTC_BYPASS: "1", CARGO_INCREMENTAL: "0" },
     });
     run("codesign", ["--verify", "--deep", "--strict", app]);
+    for (const name of ["desk-stt-helper", "zonos3-tts-helper", "reverb-tts-helper"]) {
+      if (!fs.existsSync(path.join(app, "Contents/MacOS", name))) throw new Error(`The app has no ${name}.`);
+    }
     fs.rmSync(out, { recursive: true, force: true });
     fs.mkdirSync(out, { recursive: true });
     fs.copyFileSync(path.join(bundle, "dmg", `Desk 2_${version}_aarch64.dmg`), dmg);
