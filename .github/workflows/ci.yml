@@ -162,6 +162,9 @@ jobs:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["ubuntu-24.04","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      # Smaller caches and faster linking. A failed test still names its file and line.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -179,6 +182,9 @@ jobs:
           prefix-key: v1-rust
           # Windows used to fail every run and so never got a cache.
           cache-on-failure: true
+          # GitHub keeps 10 GB for the whole repository and drops the oldest caches above it.
+          # Pull requests read the caches of main, so only main writes them.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           # sherpa-rs-sys downloads its native libraries to the user cache folder,
           # outside target/. A restored target/ skips the build script, so the
           # libraries must come back from the cache too or linking fails.
@@ -260,6 +266,9 @@ jobs:
           workspaces: apps/mobile/native/desk-iroh
           prefix-key: v2-rust-android
           cache-on-failure: true
+          # GitHub keeps 10 GB for the whole repository and drops the oldest caches above it.
+          # Pull requests read the caches of main, so only main writes them.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Accept Android SDK licences and install the pinned toolchain
         shell: bash
         run: |
