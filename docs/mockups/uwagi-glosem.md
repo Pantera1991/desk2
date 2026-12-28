@@ -1,44 +1,46 @@
-# Uwagi głosem: plan
+# Rozmowa na żywo z uwagami: plan
 
-Makieta: `uwagi-glosem.html`. Właściciel chodzi po programach i mówi, co jest źle. Desk zapisuje słowa, zdjęcie z zaznaczonym miejscem, program i godzinę, a potem oddaje to sesji.
+Makieta: `uwagi-glosem.html`. Jedna rozmowa, która widzi cały ekran Maca: każdy program i monitor, także Deska. Właściciel mówi normalnie. **Pytanie** dostaje odpowiedź głosem, **polecenie** kliknięcie po zgodzie, a **uwaga** („to jest złe”) zapisuje się po cichu do sesji: słowa, zdjęcie z zaznaczonym miejscem, program, godzina.
 
-**Domyślnie wysyłka na końcu, jedną wiadomością.** Można wtedy cofać i przejrzeć zdjęcia, agent widzi całość, a strona nie zmienia się w trakcie oglądania. „Na bieżąco” to przełącznik przy starcie: uwaga idzie po 10 s, w których można ją cofnąć.
+## Jeden tryb zamiast trzech
 
-## Co już jest
-
-| Potrzeba | W kodzie |
+| Dziś na ekranie Głos | Po zmianie |
 | --- | --- |
-| Słuchanie zdanie po zdaniu | `lib/liveMic.ts`, `lib/micLease.ts`; TinyASR, zawsze lokalnie (`local`), także gdy dyktowanie idzie przez chmurę |
-| Zdjęcie bez paska i menedżerów haseł | `screen/capture.rs` (`capture_with_fence`), `keeps_secrets` |
-| Element pod kursorem, okno, ruch myszy | `screen/ax.rs` (`at`, `secret`), `screenWindowAt`, `screenActivity` |
-| Pasek, ramka i numery na ekranie | `freefall/`, `routes/bar.tsx`, `routes/marks.tsx` |
-| Wzór trybu działającego w całej aplikacji, Fn, blokada | `state/live.tsx`, `lib/fnQuestion.ts` |
-| Wiadomość do pracującego agenta | `lib/messageQueue.ts`, tryb `during` („W trakcie”) |
+| „Na żywo (głos + ekran)” | jedyne wejście; te same przyciski w sesji i na pasku |
+| „Kto klika” z „Uruchom klikanie” | zgoda „Klika i pisze, gdy każesz” w tej rozmowie; model i pauza w „Ustawieniach klikania” |
+| „Uwagi głosem” (nowe) | zgoda „Zapisuje uwagi do sesji”, bez własnego trybu |
+| Przytrzymaj Fn | ta sama rozmowa na jedno zdanie |
+
+**Domyślnie:** przy uwadze Desk milczy, na pytania odpowiada głosem. Uwagi idą na końcu, jedną wiadomością na sesję, po przejrzeniu: można cofać, a strona nie zmienia się w trakcie oglądania. „Na bieżąco” to przełącznik (10 s na cofnięcie).
+
+## Co jest dziś
+
+- **Rozmowa** (`voice/live.rs`, `claude_live.rs`): asystent patrzy tylko, gdy sam użyje `look_at_screen`, czyli przy pytaniu lub poleceniu. `screen/mod.rs` `look` daje wtedy cały monitor z aktywnym oknem, bez paska Deska i menedżerów haseł. Między pytaniami nie widzi nic. Równe zasady dla Claude, Codexa i Antigravity robi teraz gałąź `naprawy7/glos-widzi-ekran`: zaczynamy po niej.
+- **Klikanie** (`lib/liveSession.ts`, `state/live.tsx`): osobna sesja, zdjęcie dopiero po poleceniu i po kliknięciach.
+- **Do użycia:** TinyASR i `liveMic.ts`, element pod kursorem (`screen/ax.rs`), pasek i ramki (`freefall/`, `marks.tsx`), kolejka „W trakcie” (`messageQueue.ts`).
+
+## Jak ma patrzeć cały czas, a nie męczyć Maca
+
+1. **Zdarzenia, nie pętla.** macOS sam mówi, że zmienił się program, okno albo tytuł. To prawie nic nie kosztuje.
+2. **Zdjęcie na początku mowy**, z monitora, na którym jest kursor (dziś: z aktywnym oknem). Do tego jedno po zmianie okna, najwyżej co 2 s, tylko w pamięci, zastępowane następnym.
+3. **Do asystenta obraz idzie tylko przy pytaniu lub poleceniu.** `look_at_screen` oddaje gotowe zdjęcie z chwili mówienia oraz program, okno i element. Stały obraz do modelu zjadałby limit i baterię.
+4. **Pauza, blokada i „Koniec”** wyłączają wszystko. Przed wydaniem mierzymy godzinę pracy: procesor, pamięć, bateria.
 
 ## Co dorobić
 
-- `lib/remarks.ts` i `state/remarks.tsx`: stan trybu, lista, cofanie, polecenia. „Skreśl to” działa tylko jako całe zdanie. Tryb nie używa agenta, więc nie zużywa limitu.
-- Zdjęcie na początku mowy, nie na końcu: mikrofon musi dać sygnał „zaczął mówić”. Bierzemy ekran, na którym jest kursor (dziś: ekran z aktywnym oknem).
-- Osobny folder na uwagi. `live/` trzyma tylko 4 ostatnie zdjęcia. Szkic przeżywa zamknięcie Deska, niewysłany znika po 7 dniach, odrzucony od razu.
-- Lista pomijanych programów. Pole hasła na zwykłej stronie: zdjęcia nie robimy.
-- Nowy właściciel mikrofonu `notes`. Fn i rozmowa z Deskiem wstrzymują uwagi, potem wracają.
-- Tryb paska, okno przeglądu, karta uwag w czacie, przycisk „Uwagi”, skrót ⌥⇧U. Pierwsze 20 zdjęć w wiadomości, reszta jako pliki do otwarcia.
+- Desk zapisuje słowa każdego zdania lokalnie (TinyASR) razem ze zdjęciem. Asystent nowym narzędziem `save_remark` wskazuje, które są uwagami. Reszta jest w przeglądzie jako „Poza uwagami”, więc pomyłka niczego nie gubi.
+- Folder na uwagi (`live/` trzyma tylko 4 zdjęcia), szkic po zamknięciu Deska, lista pomijanych programów. Przy polu hasła bez zdjęcia.
+- Okno przeglądu, karta uwag w czacie, sesja osobno dla każdej uwagi, nowy układ ekranu Głos.
 
 ## Etapy
 
-1. Mac, wysyłka na końcu: start, pasek, zdjęcie z miejscem, cofanie, przegląd, wiadomość. To już wystarcza do codziennej pracy.
-2. Dopytanie z numerami, „popraw…”, lista na pasku, pomijane programy.
-3. Na bieżąco.
-4. Windows, potem Linux.
+1. Zdjęcie na początku mowy, właściwy monitor, zapis uwag, przegląd i wysłanie na końcu (Mac, asystent Claude).
+2. Klikanie w tej samej rozmowie, nowy ekran Głos, dopytanie. Potem Codex, Antigravity i Lokalny.
+3. Na bieżąco. 4. Windows i Linux.
 
 ## Ryzyka
 
-- **Obciążenie Maca.** Bez pętli zdjęć: jedno przy uwadze i jedno po zmianie okna lub strony, najwyżej co 2 s, w pamięci, zastępowane następnym. Przed wydaniem zmierzyć godzinę pracy: procesor, pamięć, bateria.
-- **Rozmowa z kimś obok** też stanie się uwagą. Ratują Pauza, Cofnij i przegląd. Desk nie odrzuca niczego po cichu.
-- **Słowa techniczne.** TinyASR myli angielskie nazwy. Dajemy listę słów Deska i zostawiamy zdjęcie jako drugi dowód.
-- **Element bez nazwy** (płótno, gra, część programów): zostaje kursor i okno, ewentualnie dopytanie.
-- **Prywatne rzeczy na zdjęciu.** Po wysłaniu widzi je firma prowadząca agenta. Przegląd mówi to wprost.
-
-## Windows i Linux
-
-Pasek, zdjęcia i element pod kursorem działają dziś tylko na Macu. Windows potrzebuje własnego zdjęcia ekranu, odczytu elementów (UI Automation) i małego okna zamiast paska przy wcięciu. Linux: na X11 podobnie; na Waylandzie system pyta o zgodę na ekran i nie podaje pozycji kursora, więc na początek całe okno bez zaznaczenia. Do tego czasu przycisku „Uwagi” tam nie pokazujemy.
+- **Dwa nasłuchy naraz** (asystent i TinyASR): sprawdzić na początku etapu 1. Desk nie może zapisać własnego głosu jako uwagi.
+- **Prywatność:** głos, a przy pytaniu także obraz, dostaje wybrany asystent. Zdjęcia uwag wychodzą dopiero przy wysłaniu. Tylko „Lokalny” zostawia rozmowę na Macu.
+- **Limit:** rozmowa zużywa go też przy samych uwagach. Zmierzyć w etapie 1.
+- **Windows i Linux:** pasek, zdjęcia i element pod kursorem działają dziś tylko na Macu. Windows potrzebuje własnego zdjęcia, UI Automation i małego okna. Linux na Waylandzie nie podaje kursora, więc zdjęcie bez zaznaczenia.
