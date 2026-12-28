@@ -115,6 +115,16 @@ fn turn_time(turn: &Value) -> Option<i64> {
     turn.get("at").and_then(Value::as_i64)
 }
 
+fn default_kind_for_id(id: &str) -> String {
+    if id.starts_with("bot:") {
+        "bot".into()
+    } else if id.starts_with("seschat:") {
+        "tile".into()
+    } else {
+        "loose".into()
+    }
+}
+
 fn is_corrupt_backup_name(name: &str) -> bool {
     name.contains(".corrupt-")
 }
@@ -316,6 +326,8 @@ pub struct ChatHistoryPage {
     pub has_more_in_transcript: bool,
     pub recovered_complete: bool,
     pub updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corrupt_path: Option<String>,
 }
 
 /// Metadata-only update that preserves existing turns on disk untouched.
@@ -350,6 +362,8 @@ pub struct RecoverRequest {
     pub older_chunk: bool,
     #[serde(default)]
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub repair_corrupt: bool,
 }
 
 /// Outcome of read-only transcript recovery.
@@ -364,6 +378,27 @@ pub struct RecoverResult {
     pub has_more_in_transcript: bool,
     pub complete: bool,
     pub found_transcript: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quarantined_path: Option<String>,
+}
+
+fn empty_recover_result(
+    total_turns: usize,
+    has_more_in_transcript: bool,
+    complete: bool,
+    found_transcript: bool,
+) -> RecoverResult {
+    RecoverResult {
+        prepended_turns: Vec::new(),
+        added_total: 0,
+        total_turns,
+        start_offset: 0,
+        has_more_on_disk: false,
+        has_more_in_transcript,
+        complete,
+        found_transcript,
+        quarantined_path: None,
+    }
 }
 
 /// Disk-usage summary for optional owner-initiated cleanup (read-only; never deletes anything).
@@ -750,6 +785,22 @@ impl ChatHistory {
         Ok(bytes.len() as u64)
     }
 
+    fn corrupt_target_path(&self, id: &str) -> PathBuf {
+        let meta_path = self.meta_path(id);
+        if meta_path.exists() {
+            return meta_path;
+        }
+        let chat_dir = self.chat_dir(id);
+        if chat_dir.exists() {
+            return chat_dir;
+        }
+        let legacy = self.legacy_file_path(id);
+        if legacy.exists() {
+            return legacy;
+        }
+        chat_dir
+    }
+
     /// Moves a corrupt conversation directory or legacy file aside under `<hash>.corrupt-<ts>`
     /// so damaged data is NEVER deleted.
     fn quarantine_corrupt(&self, id: &str) -> Option<PathBuf> {
@@ -935,8 +986,44 @@ impl ChatHistory {
         before: Option<usize>,
     ) -> Result<Option<ChatHistoryPage>, String> {
         validate_id(id)?;
-        let _state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match self.load_existing(id)? {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = match self.load_existing(id) {
+            Ok(existing) => existing,
+            Err(err) if err.starts_with("corrupt history") => {
+                let corrupt_path = self.corrupt_target_path(id).display().to_string();
+                let indexed = self
+                    .ensure_index_loaded(&mut state)
+                    .ok()
+                    .and_then(|idx| idx.entries.get(id).cloned());
+                return Ok(Some(ChatHistoryPage {
+                    id: id.to_string(),
+                    kind: indexed
+                        .as_ref()
+                        .map(|e| e.kind.clone())
+                        .unwrap_or_else(|| default_kind_for_id(id)),
+                    meta: indexed
+                        .as_ref()
+                        .map(|e| e.meta.clone())
+                        .unwrap_or_else(|| Value::Object(Default::default())),
+                    session_id: indexed.as_ref().and_then(|e| e.session_id.clone()),
+                    usage: indexed.as_ref().and_then(|e| e.usage.clone()),
+                    turns: Vec::new(),
+                    owner: indexed.as_ref().and_then(|e| e.owner.clone()),
+                    carry_over: indexed.as_ref().and_then(|e| e.carry_over),
+                    move_from: indexed.as_ref().and_then(|e| e.move_from.clone()),
+                    cwd: indexed.as_ref().and_then(|e| e.cwd.clone()),
+                    start_offset: 0,
+                    total_turns: 0,
+                    has_more: false,
+                    has_more_in_transcript: false,
+                    recovered_complete: false,
+                    updated_at: indexed.map_or(0, |e| e.updated_at),
+                    corrupt_path: Some(corrupt_path),
+                }));
+            }
+            Err(err) => return Err(err),
+        };
+        match loaded {
             ExistingLoad::Missing => Ok(None),
             ExistingLoad::Legacy(record, _) => {
                 let total = record.turns.len();
@@ -968,6 +1055,7 @@ impl ChatHistory {
                     has_more_in_transcript,
                     recovered_complete,
                     updated_at: record.updated_at,
+                    corrupt_path: None,
                 }))
             }
             ExistingLoad::Sharded(meta, _) => {
@@ -979,6 +1067,7 @@ impl ChatHistory {
                 };
                 let chat_dir = self.chat_dir(id);
                 let mut turns = Vec::with_capacity(end.saturating_sub(start));
+                let mut corrupt_path: Option<String> = None;
                 let mut offset = 0usize;
                 for chunk in &meta.chunks {
                     let chunk_start = offset;
@@ -987,11 +1076,22 @@ impl ChatHistory {
                     if chunk_end <= start || chunk_start >= end {
                         continue;
                     }
-                    let data = Self::read_chunk_raw(&chat_dir, chunk.id)?;
-                    let local_start = start.saturating_sub(chunk_start).min(data.len());
-                    let local_end = end.saturating_sub(chunk_start).min(data.len());
-                    if local_start < local_end {
-                        turns.extend_from_slice(&data[local_start..local_end]);
+                    match Self::read_chunk_raw(&chat_dir, chunk.id) {
+                        Ok(data) => {
+                            let local_start = start.saturating_sub(chunk_start).min(data.len());
+                            let local_end = end.saturating_sub(chunk_start).min(data.len());
+                            if local_start < local_end {
+                                turns.extend_from_slice(&data[local_start..local_end]);
+                            }
+                        }
+                        Err(err) if err.starts_with("corrupt history") => {
+                            if corrupt_path.is_none() {
+                                let bad = Self::chunk_path_in(&chat_dir, chunk.id);
+                                let target = if bad.exists() { bad } else { chat_dir.clone() };
+                                corrupt_path = Some(target.display().to_string());
+                            }
+                        }
+                        Err(err) => return Err(err),
                     }
                 }
                 let recovered_complete = meta.recovered.as_ref().is_some_and(|r| r.complete);
@@ -1016,6 +1116,7 @@ impl ChatHistory {
                     has_more_in_transcript,
                     recovered_complete,
                     updated_at: meta.updated_at,
+                    corrupt_path,
                 }))
             }
         }
@@ -1688,19 +1789,12 @@ impl ChatHistory {
     ) -> Result<RecoverResult, String> {
         validate_id(&req.id)?;
         if !crate::conversations::is_session_id(&req.session_id) {
-            return Ok(RecoverResult {
-                prepended_turns: Vec::new(),
-                added_total: 0,
-                total_turns: 0,
-                start_offset: 0,
-                has_more_on_disk: false,
-                has_more_in_transcript: false,
-                complete: true,
-                found_transcript: false,
-            });
+            return Ok(empty_recover_result(0, false, true, false));
         }
 
-        let (existing_len, end_byte) = {
+        let (existing_len, end_byte) = if req.repair_corrupt {
+            (0, None)
+        } else {
             let _state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let (len, recovered) = match self.load_existing(&req.id)? {
                 ExistingLoad::Missing => (0, None),
@@ -1711,54 +1805,23 @@ impl ChatHistory {
                 && rec.session_id == req.session_id
             {
                 if rec.complete {
-                    return Ok(RecoverResult {
-                        prepended_turns: Vec::new(),
-                        added_total: 0,
-                        total_turns: len,
-                        start_offset: 0,
-                        has_more_on_disk: false,
-                        has_more_in_transcript: false,
-                        complete: true,
-                        found_transcript: rec.transcript_path.is_some(),
-                    });
+                    return Ok(empty_recover_result(
+                        len,
+                        false,
+                        true,
+                        rec.transcript_path.is_some(),
+                    ));
                 }
                 if req.older_chunk {
                     if rec.byte_offset == 0 {
-                        return Ok(RecoverResult {
-                            prepended_turns: Vec::new(),
-                            added_total: 0,
-                            total_turns: len,
-                            start_offset: 0,
-                            has_more_on_disk: false,
-                            has_more_in_transcript: false,
-                            complete: true,
-                            found_transcript: true,
-                        });
+                        return Ok(empty_recover_result(len, false, true, true));
                     }
                     (len, Some(rec.byte_offset))
                 } else {
-                    return Ok(RecoverResult {
-                        prepended_turns: Vec::new(),
-                        added_total: 0,
-                        total_turns: len,
-                        start_offset: 0,
-                        has_more_on_disk: false,
-                        has_more_in_transcript: rec.byte_offset > 0,
-                        complete: false,
-                        found_transcript: true,
-                    });
+                    return Ok(empty_recover_result(len, rec.byte_offset > 0, false, true));
                 }
             } else if req.older_chunk {
-                return Ok(RecoverResult {
-                    prepended_turns: Vec::new(),
-                    added_total: 0,
-                    total_turns: len,
-                    start_offset: 0,
-                    has_more_on_disk: false,
-                    has_more_in_transcript: false,
-                    complete: true,
-                    found_transcript: false,
-                });
+                return Ok(empty_recover_result(len, false, true, false));
             } else {
                 (len, None)
             }
@@ -1772,22 +1835,230 @@ impl ChatHistory {
             req.cwd.as_deref(),
             &req.session_id,
         ) else {
-            return Ok(RecoverResult {
-                prepended_turns: Vec::new(),
-                added_total: 0,
-                total_turns: existing_len,
-                start_offset: 0,
-                has_more_on_disk: false,
-                has_more_in_transcript: false,
-                complete: true,
-                found_transcript: false,
-            });
+            if !req.repair_corrupt && !req.older_chunk {
+                // Persist completion marker once so missing transcripts are not rescanned on every startup.
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let done_state = RecoveredState {
+                    session_id: req.session_id,
+                    byte_offset: 0,
+                    complete: true,
+                    transcript_path: None,
+                    agent: None,
+                };
+                match self.load_existing(&req.id) {
+                    Ok(ExistingLoad::Sharded(mut m, _)) if !is_temporary_meta(&m.meta) => {
+                        m.recovered = Some(done_state);
+                        let chat_dir = self.chat_dir(&req.id);
+                        if let Ok(meta_bytes) = Self::write_meta_atomic(&chat_dir, &m) {
+                            let entry = index_entry_of_meta(&m, meta_bytes);
+                            if let Ok(index) = self.ensure_index_loaded(&mut state) {
+                                index.entries.insert(m.id.clone(), entry);
+                                let _ = self.save_index_file(index);
+                                state.index_dirty = false;
+                            }
+                        }
+                    }
+                    Ok(ExistingLoad::Legacy(mut rec, _)) if !is_temporary_meta(&rec.meta) => {
+                        rec.recovered = Some(done_state);
+                        let mut m = ConversationMeta::from_record(&rec);
+                        let mut metrics = WriteMetrics::default();
+                        if let Ok(meta_bytes) =
+                            self.write_all_chunks(&req.id, &mut m, &rec.turns, &mut metrics)
+                        {
+                            let entry = index_entry_of_meta(&m, meta_bytes);
+                            if let Ok(index) = self.ensure_index_loaded(&mut state) {
+                                index.entries.insert(m.id.clone(), entry);
+                                let _ = self.save_index_file(index);
+                                state.index_dirty = false;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(empty_recover_result(existing_len, false, true, false));
         };
 
         let (past, next_byte, _) =
             recovery::read_chunk(&source, &req.session_id, end_byte, recovery::DEFAULT_CHUNK_BYTES)?;
         let id_prefix = format!("rec-{:x}-", next_byte);
         let chunk_turns = recovery::past_to_turns(past, &source.agent, &source.account, &id_prefix);
+
+        if req.repair_corrupt {
+            if chunk_turns.is_empty() {
+                // Nothing usable in transcript: keep the damaged file intact without quarantining or overwriting.
+                return Ok(empty_recover_result(0, false, true, false));
+            }
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            ensure_dir(&self.dir)?;
+            let chat_dir = self.chat_dir(&req.id);
+
+            let mut readable_turns: Vec<Value> = Vec::new();
+            let mut first_bad_chunk_name: Option<String> = None;
+            let mut tail_corrupt = true;
+            let mut fresh_meta = match self.load_existing(&req.id) {
+                Ok(ExistingLoad::Sharded(m, _)) => {
+                    if is_temporary_meta(&m.meta) {
+                        return Err("temporary conversations are not stored".into());
+                    }
+                    let last_idx = m.chunks.len().saturating_sub(1);
+                    let mut last_ok = false;
+                    for (idx, chunk) in m.chunks.iter().enumerate() {
+                        match Self::read_chunk_raw(&chat_dir, chunk.id) {
+                            Ok(turns) => {
+                                if idx == last_idx {
+                                    last_ok = true;
+                                }
+                                readable_turns.extend(turns);
+                            }
+                            Err(_) => {
+                                if first_bad_chunk_name.is_none() {
+                                    first_bad_chunk_name =
+                                        Some(format!("chunk-{:06}.json", chunk.id));
+                                }
+                            }
+                        }
+                    }
+                    tail_corrupt = !last_ok || readable_turns.is_empty();
+                    ConversationMeta {
+                        version: SCHEMA_VERSION,
+                        id: m.id,
+                        kind: m.kind,
+                        meta: m.meta,
+                        session_id: m.session_id.or_else(|| Some(req.session_id.clone())),
+                        usage: m.usage,
+                        owner: m.owner,
+                        carry_over: m.carry_over,
+                        move_from: m.move_from,
+                        cwd: m.cwd.or_else(|| req.cwd.clone()),
+                        recovered: None,
+                        updated_at: now_ms(),
+                        next_chunk_id: 0,
+                        chunks: Vec::new(),
+                    }
+                }
+                Ok(ExistingLoad::Legacy(r, _)) => {
+                    if is_temporary_meta(&r.meta) {
+                        return Err("temporary conversations are not stored".into());
+                    }
+                    readable_turns = r.turns;
+                    tail_corrupt = readable_turns.is_empty();
+                    ConversationMeta {
+                        version: SCHEMA_VERSION,
+                        id: r.id,
+                        kind: r.kind,
+                        meta: r.meta,
+                        session_id: r.session_id.or_else(|| Some(req.session_id.clone())),
+                        usage: r.usage,
+                        owner: r.owner,
+                        carry_over: r.carry_over,
+                        move_from: r.move_from,
+                        cwd: r.cwd.or_else(|| req.cwd.clone()),
+                        recovered: None,
+                        updated_at: now_ms(),
+                        next_chunk_id: 0,
+                        chunks: Vec::new(),
+                    }
+                }
+                Ok(ExistingLoad::Missing) | Err(_) => {
+                    let indexed = self
+                        .ensure_index_loaded(&mut state)
+                        .ok()
+                        .and_then(|idx| idx.entries.get(&req.id).cloned());
+                    if let Some(ref e) = indexed
+                        && is_temporary_meta(&e.meta)
+                    {
+                        return Err("temporary conversations are not stored".into());
+                    }
+                    ConversationMeta {
+                        version: SCHEMA_VERSION,
+                        id: req.id.clone(),
+                        kind: indexed
+                            .as_ref()
+                            .map(|e| e.kind.clone())
+                            .unwrap_or_else(|| default_kind_for_id(&req.id)),
+                        meta: indexed
+                            .as_ref()
+                            .map(|e| e.meta.clone())
+                            .unwrap_or_else(|| Value::Object(Default::default())),
+                        session_id: Some(req.session_id.clone()),
+                        usage: indexed.as_ref().and_then(|e| e.usage.clone()),
+                        owner: indexed.as_ref().and_then(|e| e.owner.clone()),
+                        carry_over: indexed.as_ref().and_then(|e| e.carry_over),
+                        move_from: indexed.as_ref().and_then(|e| e.move_from.clone()),
+                        cwd: indexed
+                            .as_ref()
+                            .and_then(|e| e.cwd.clone())
+                            .or_else(|| req.cwd.clone()),
+                        recovered: None,
+                        updated_at: now_ms(),
+                        next_chunk_id: 0,
+                        chunks: Vec::new(),
+                    }
+                }
+            };
+
+            // Move damaged dir/file to `.corrupt-<ts>` (never deleted or overwritten).
+            let quarantined = self.quarantine_corrupt(&req.id);
+            let quarantined_path = quarantined.as_ref().map(|q| {
+                if let Some(ref name) = first_bad_chunk_name {
+                    let candidate = q.join(name);
+                    if candidate.exists() {
+                        return candidate.display().to_string();
+                    }
+                }
+                q.display().to_string()
+            });
+
+            let limit = req.limit.unwrap_or(60).max(1);
+            let (final_turns, added_total, slice_start, prepended_turns) = if readable_turns.is_empty()
+            {
+                let total = chunk_turns.len();
+                let start = total.saturating_sub(limit);
+                let window = chunk_turns[start..total].to_vec();
+                (chunk_turns, total, start, window)
+            } else if tail_corrupt {
+                let (merged, _) = recovery::merge_recovered_turns(readable_turns, chunk_turns);
+                let total = merged.len();
+                let start = total.saturating_sub(limit);
+                let window = merged[start..total].to_vec();
+                (merged, total, start, window)
+            } else {
+                let (merged, added) = recovery::merge_recovered_turns(chunk_turns, readable_turns);
+                let start = added.saturating_sub(limit);
+                let window = merged[start..added].to_vec();
+                (merged, added, start, window)
+            };
+
+            fresh_meta.recovered = Some(RecoveredState {
+                session_id: req.session_id,
+                byte_offset: next_byte,
+                complete: next_byte == 0,
+                transcript_path: Some(source.path.display().to_string()),
+                agent: Some(source.agent),
+            });
+            fresh_meta.updated_at = now_ms();
+            let mut metrics = WriteMetrics::default();
+            let meta_bytes =
+                self.write_all_chunks(&req.id, &mut fresh_meta, &final_turns, &mut metrics)?;
+            let entry = index_entry_of_meta(&fresh_meta, meta_bytes);
+            let index = self.ensure_index_loaded(&mut state)?;
+            index.entries.insert(fresh_meta.id.clone(), entry);
+            self.save_index_file(index)?;
+            state.index_dirty = false;
+
+            return Ok(RecoverResult {
+                prepended_turns,
+                added_total,
+                total_turns: fresh_meta.total_turns(),
+                start_offset: slice_start,
+                has_more_on_disk: slice_start > 0,
+                has_more_in_transcript: next_byte > 0,
+                complete: next_byte == 0,
+                found_transcript: true,
+                quarantined_path,
+            });
+        }
 
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         ensure_dir(&self.dir)?;
@@ -1799,13 +2070,7 @@ impl ChatHistory {
                 let mut m = ConversationMeta {
                     version: SCHEMA_VERSION,
                     id: req.id.clone(),
-                    kind: if req.id.starts_with("bot:") {
-                        "bot".into()
-                    } else if req.id.starts_with("seschat:") {
-                        "tile".into()
-                    } else {
-                        "loose".into()
-                    },
+                    kind: default_kind_for_id(&req.id),
                     meta: Value::Object(Default::default()),
                     session_id: Some(req.session_id.clone()),
                     usage: None,
@@ -1900,6 +2165,7 @@ impl ChatHistory {
             has_more_in_transcript: next_byte > 0,
             complete: next_byte == 0,
             found_transcript: true,
+            quarantined_path: None,
         })
     }
 }
@@ -2414,6 +2680,115 @@ mod tests {
         let listed = store.list().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "c-broken");
+    }
+
+    #[test]
+    fn corrupt_chunk_reports_path_on_read_and_repairs_on_open_without_deleting_damaged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatHistory::new(dir.path());
+        let sid = "0f096eef-0a11-4750-93d4-7f09562dc824";
+
+        let mut initial = sample("c-chunk-broken", 2);
+        initial.session_id = Some(sid.into());
+        initial.cwd = Some("/proj".into());
+        initial.recovered = Some(RecoveredState {
+            session_id: sid.into(),
+            byte_offset: 0,
+            complete: true,
+            transcript_path: None,
+            agent: Some("claude".into()),
+        });
+        store.write(initial, 0, true, false).unwrap();
+
+        let chat_dir = store.chat_dir("c-chunk-broken");
+        let chunk_path = ChatHistory::chunk_path_in(&chat_dir, 0);
+        fs::write(&chunk_path, b"{BROKEN_JSON_TEST!!!").unwrap();
+
+        // Reading returns the exact corrupt path without deleting or modifying the damaged chunk.
+        let page = store.read_page("c-chunk-broken", Some(60), None).unwrap().unwrap();
+        assert_eq!(page.corrupt_path.as_deref(), Some(chunk_path.to_str().unwrap()));
+        assert!(page.turns.is_empty());
+        assert_eq!(fs::read(&chunk_path).unwrap(), b"{BROKEN_JSON_TEST!!!");
+
+        // Without an agent transcript, repair_corrupt leaves the damaged file completely intact.
+        let no_transcript = store
+            .recover(
+                &[],
+                dir.path(),
+                RecoverRequest {
+                    id: "c-chunk-broken".into(),
+                    agent: "claude".into(),
+                    account: None,
+                    cwd: Some("/proj".into()),
+                    session_id: sid.into(),
+                    older_chunk: false,
+                    limit: Some(60),
+                    repair_corrupt: true,
+                },
+            )
+            .unwrap();
+        assert!(!no_transcript.found_transcript);
+        assert!(no_transcript.quarantined_path.is_none());
+        assert_eq!(fs::read(&chunk_path).unwrap(), b"{BROKEN_JSON_TEST!!!");
+
+        // With an agent transcript present, repair_corrupt quarantines the damaged dir and recovers even though `recovered.complete` was true.
+        let claude_dir = dir.path().join("claude-cfg");
+        let proj = crate::conversations::folder(&claude_dir.join("projects"), Path::new("/proj"));
+        fs::create_dir_all(&proj).unwrap();
+        let transcript = proj.join(format!("{sid}.jsonl"));
+        let line_u = json!({
+            "type": "user",
+            "uuid": "u1",
+            "sessionId": sid,
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": { "role": "user", "content": "Napisz jedno slowo: PRZED1" }
+        });
+        let line_a = json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "sessionId": sid,
+            "timestamp": "2026-01-01T00:00:02Z",
+            "message": { "model": "claude-opus-5-6", "stop_reason": "end_turn", "content": [{ "type": "text", "text": "PRZED1" }] }
+        });
+        fs::write(&transcript, format!("{line_u}\n{line_a}\n")).unwrap();
+        let acc = Account {
+            id: "claude-default".into(),
+            agent: "claude".into(),
+            name: "Claude".into(),
+            dir: claude_dir.display().to_string(),
+            is_default: true,
+            builtin: true,
+            api_provider: None,
+            api_model: None,
+        };
+
+        let repaired = store
+            .recover(
+                &[acc],
+                dir.path(),
+                RecoverRequest {
+                    id: "c-chunk-broken".into(),
+                    agent: "claude".into(),
+                    account: Some("claude-default".into()),
+                    cwd: Some("/proj".into()),
+                    session_id: sid.into(),
+                    older_chunk: false,
+                    limit: Some(60),
+                    repair_corrupt: true,
+                },
+            )
+            .unwrap();
+        assert!(repaired.found_transcript);
+        assert_eq!(repaired.prepended_turns.len(), 2);
+        let qpath = PathBuf::from(repaired.quarantined_path.expect("quarantined path"));
+        assert!(qpath.exists());
+        assert_eq!(fs::read(&qpath).unwrap(), b"{BROKEN_JSON_TEST!!!");
+
+        // Subsequent read is healthy with both recovered turns and no corrupt_path.
+        let healthy = store.read_page("c-chunk-broken", Some(60), None).unwrap().unwrap();
+        assert!(healthy.corrupt_path.is_none());
+        assert_eq!(healthy.turns.len(), 2);
+        assert_eq!(healthy.turns[0]["text"], "Napisz jedno slowo: PRZED1");
     }
 
     #[test]
