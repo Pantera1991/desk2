@@ -1,3 +1,5 @@
+import { McpPanel } from "./McpPanel";
+import { isMcpName, parseMcpOperation, type McpOperation, type McpServer } from "@/lib/chatMcp";
 import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
@@ -107,6 +109,7 @@ export interface ChatPaneProps {
     switchSessionAccount?: () => void;
     /** When what was changed since `before` starts to work. */
     changeApplies?: (before: ThreadMeta) => ChangeApplies;
+    liveMcp?: (operation?: McpOperation) => Promise<McpServer[]>;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
@@ -172,6 +175,7 @@ interface PaneState {
   drafts: Record<string, string>;
   attachments: Record<string, PickedAttachment[]>;
   menu: string;
+  mcpRequest?: { operation?: McpOperation; invalid?: boolean };
   branches: string[];
   branchesLoading: boolean;
   askOpen: Record<string, boolean>;
@@ -466,6 +470,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (e.key !== "Escape" || !this.state.menu || !mine || e.isComposing) return;
     e.preventDefault();
     e.stopPropagation();
+    if (this.state.menu === "mcp") this.field?.focus();
     this.setState({ menu: "" });
   };
 
@@ -769,6 +774,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       compact: this.hasCommands ? "hint" : this.agent === "codex" && "plain",
       rename: !!actions.rename || terminal,
       model: !meta.mirror || terminal,
+      mcp: true,
     }, (text) => this.tr(text));
   }
   private allCommands(): CommandRow[] {
@@ -895,6 +901,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (own === "resume" && !text.includes("\n")) {
       done();
       actions.openHistory?.(cmd.args);
+      return true;
+    }
+    if (own === "mcp") {
+      const operation = parseMcpOperation(cmd.args);
+      this.setDraft("", {
+        menu: "mcp", partialDraft: "",
+        mcpRequest: { operation: operation ?? undefined, invalid: !!cmd.args && !operation },
+      });
       return true;
     }
     if (own === "model") return done("", "model");
@@ -1372,6 +1386,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : this.agent === "claude" && !this.hasCommands ? this.tr("W trybie „Tylko odczyt” Claude nie ma innych poleceń.")
       : this.listing && !s.commands ? this.tr("Wczytuję polecenia…")
       : "";
+    const submittingMcp = /^\/mcp(?:\s|$)/.test(displayDraft.trim());
     const canCondense = this.ownCommands().some((c) => c.name === "compact");
 
     const originText = meta.projectName
@@ -1512,6 +1527,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       },
       files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
+      mcpPanel: s.menu === "mcp" && createElement(McpPanel, {
+        key: this.id,
+        request: s.mcpRequest,
+        configured: mcp.map((server) => server.name).filter(isMcpName),
+        disabled: meta.disabledMcp ?? [],
+        load: this.agent === "claude" && !meta.mirror && !this.props.blocked ? actions.liveMcp : undefined,
+        manage: meta.perm !== "read",
+        toggle: meta.perm !== "read" && !meta.mirror && (this.agent === "claude" || this.agent === "codex" || this.agent === "gemini" || this.agent === "opencode") ? actions.setMcp : undefined,
+        close: () => { this.setState({ menu: "" }); this.field?.focus(); },
+      }),
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({
         name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging,
         toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
@@ -1724,9 +1749,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
-      showSend: !chat.busy || queueing || (s.listening && !!actions.queue),
-      disabled: !!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening),
-      sendLabel: chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
+      showSend: submittingMcp || !chat.busy || queueing || (s.listening && !!actions.queue),
+      disabled: !submittingMcp && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening)),
+      sendLabel: submittingMcp ? this.tr("Pokaż serwery MCP") : chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
       questionBar: actions.answerQuestion
         ? createElement(QuestionBar, {
             key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,

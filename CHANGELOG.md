@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- In chat, /mcp opens Desk’s server panel even while Claude is working. It shows live Claude connection status and lets you reconnect, sign in, or toggle a server. Other agents show the configuration Desk can read.
+
 ## [2.0.17] - 2026-12-28
 
 ### Changed

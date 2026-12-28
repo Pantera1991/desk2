@@ -273,6 +273,10 @@ export function ChatPane({
         },
         changeApplies: (before) => store.applies(id, before),
         switchSessionAccount: thread.meta.tile ? () => setAccountSwitchSlug(thread.meta.tile!) : undefined,
+        liveMcp: async (operation) => {
+          await store.warm(id);
+          return api.chatMcpLive(id, operation);
+        },
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);

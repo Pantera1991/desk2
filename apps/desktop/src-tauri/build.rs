@@ -252,6 +252,7 @@ const COMMANDS: &[&str] = &[
         "chat_catalog",
     "chat_commands",
     "chat_context",
+    "chat_mcp_live",
     "chat_shared_mcp",
     "routing_resolve",
     "routing_limited",

@@ -236,6 +236,7 @@
     "allow-chat-catalog",
     "allow-chat-commands",
     "allow-chat-context",
+    "allow-chat-mcp-live",
     "allow-chat-shared-mcp",
     "allow-routing-resolve",
     "allow-routing-limited",

@@ -1598,6 +1598,8 @@ export class ChatStore {
    * fails, the message starts it as usual.
    */
   warm(id: string): Promise<void> {
+    const warming = this.warming.get(id);
+    if (warming) return warming;
     const t = this.threads.get(id);
     if (!t || t.meta.started || t.chat.busy || this.starting.has(id) || !this.backend.warm) return Promise.resolve();
     const g = this.gen.get(id) ?? 0;

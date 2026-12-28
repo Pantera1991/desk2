@@ -6,6 +6,7 @@ pub mod background;
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
+pub(crate) mod mcp_control;
 pub mod title;
 mod ask;
 mod generic;
@@ -3443,6 +3444,36 @@ mod tests {
             let _ = lines.next();
             return;
         }
+        if kind == "mcp" {
+            let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+            assert_eq!(read()["type"], "user");
+            for request in [
+                json!({"subtype":"mcp_status"}),
+                json!({"subtype":"mcp_reconnect","serverName":"demo"}),
+                json!({"subtype":"mcp_toggle","serverName":"demo","enabled":false}),
+                json!({"subtype":"mcp_toggle","serverName":"demo","enabled":true}),
+                json!({"subtype":"mcp_authenticate","serverName":"demo"}),
+            ] {
+                let wire = read();
+                assert_eq!(wire["type"], "control_request");
+                assert_eq!(wire["request"], request);
+                let body = match request["subtype"].as_str().unwrap() {
+                    "mcp_status" => json!({"mcpServers":[{"name":"demo","status":"needs-auth"}]}),
+                    "mcp_authenticate" => json!({"authUrl":"https://example.test/authorize?state=synthetic","requiresUserAction":true}),
+                    _ => json!({}),
+                };
+                println!("{}", json!({"type":"control_response","response":{
+                    "subtype":"success","request_id":wire["request_id"],"response":body
+                }}));
+            }
+            // A reply arriving after a timeout still belongs to the control channel.
+            println!("{}", json!({"type":"control_response","response":{
+                "subtype":"success","request_id":"ask-late","response":{"config":"synthetic"}
+            }}));
+            println!("{}", json!({"type":"result","subtype":"success","result":"finished"}));
+            let _ = lines.next();
+            return;
+        }
         if kind == "steer" {
             let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
             let say = |v: Value| println!("{v}");
@@ -3518,6 +3549,36 @@ mod tests {
         // Before the end of the turn an error still counts.
         let error = vec![Error { message: "x".into() }];
         assert_eq!(settled(error.clone(), true), error);
+    }
+
+    #[test]
+    fn mcp_control_and_a_model_turn_share_the_claude_process() {
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "mcp", Agent::Claude);
+        launch_fixture(&chat, "mcp");
+        Chat::send(&chat, "continue working".into(), vec![]).unwrap();
+
+        let wait = Duration::from_secs(5);
+        let status = Chat::ask(&chat, "mcp_status", wait).unwrap().unwrap();
+        assert_eq!(status["mcpServers"][0]["status"], "needs-auth");
+        use super::mcp_control::McpAction;
+        for action in [McpAction::Reconnect, McpAction::Disable, McpAction::Enable, McpAction::Authenticate] {
+            let response = Chat::request(&chat, action.request("demo"), wait).unwrap().unwrap();
+            if matches!(action, McpAction::Authenticate) {
+                assert_eq!(response["requiresUserAction"], true);
+            } else {
+                assert!(chat.lock().unwrap().turn.is_some());
+            }
+        }
+        loop {
+            let event = next(&rx);
+            assert!(!matches!(event, Error { .. }));
+            if let TurnEnd { interrupted, .. } = event {
+                assert!(!interrupted);
+                break;
+            }
+        }
+        assert!(chat.lock().unwrap().process.is_some());
     }
 
     #[test]

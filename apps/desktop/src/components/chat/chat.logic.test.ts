@@ -311,9 +311,9 @@ describe("the \"/\" list", () => {
   it("shows Desk's commands at once and Claude's as soon as it tells them", async () => {
     const c = composer();
     c.type("/");
-    expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "model"]);
+    expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model"]);
     expect(c.vals().commandMenu!.props.note).toBe("Wczytuję polecenia…");
-    await vi.waitFor(() => expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "model", "code-review", "init", "acme:invoice"]));
+    await vi.waitFor(() => expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model", "code-review", "init", "acme:invoice"]));
     expect(c.vals().commandMenu!.props.note).toBe("");
     c.type("/re");
     // "clear" answers to "reset" and "code-review" to "review".
@@ -328,7 +328,7 @@ describe("the \"/\" list", () => {
     const c = composer();
     await loaded(c);
     c.type("/c");
-    expect(c.names()).toEqual(["clear", "compact", "code-review", "resume", "acme:invoice"]);
+    expect(c.names()).toEqual(["clear", "compact", "code-review", "resume", "mcp", "acme:invoice"]);
     expect(c.key("ArrowDown")).toBe(true);
     expect(c.chosen()).toBe("compact");
     c.key("ArrowUp");
@@ -504,20 +504,20 @@ describe("the \"/\" list", () => {
     const list = vi.fn(async () => CLAUDE);
     const codex = composer({ modelIdx: 2 }, list);
     codex.type("/");
-    expect(codex.names()).toEqual(["resume", "clear", "compact", "rename", "model"]);
+    expect(codex.names()).toEqual(["resume", "clear", "compact", "rename", "mcp", "model"]);
     codex.enter("/init");
     expect(codex.toast).toHaveBeenLastCalledWith("Desk nie zna polecenia „/init”.");
 
     const read = composer({ perm: "read" }, list);
     read.type("/");
-    expect(read.names()).toEqual(["resume", "clear", "rename", "model"]);
+    expect(read.names()).toEqual(["resume", "clear", "rename", "mcp", "model"]);
     expect(read.vals().commandMenu!.props.note).toBe("W trybie „Tylko odczyt” Claude nie ma innych poleceń.");
     read.enter("/compact");
     expect(read.toast).toHaveBeenLastCalledWith("W „Tylko odczyt” Claude nie ma polecenia „/compact”.");
 
     const auto = composer({ autoModel: true }, list);
     auto.type("/");
-    expect(auto.names()).toEqual(["resume", "clear", "rename", "model"]);
+    expect(auto.names()).toEqual(["resume", "clear", "rename", "mcp", "model"]);
     expect(list).not.toHaveBeenCalled();
     for (const c of [codex, read, auto]) expect(c.actions.send).not.toHaveBeenCalled();
   });
@@ -799,4 +799,19 @@ describe("Claude terminal model picker", () => {
     await Promise.resolve();
     expect(configure).toHaveBeenCalledWith({ account: "codex-default" });
   });
+});
+
+it.each(["/mcp", "/mcp reconnect demo", "/mcp enable demo", "/mcp disable demo"])("handles %s locally during a Claude turn", (command) => {
+  const s = screen(false, { tileAgent: "claude" });
+  s.logic.props.thread.chat.busy = true;
+  s.actions.enqueue = vi.fn();
+  const id = s.logic.props.thread.meta.id;
+  s.logic.setState({ drafts: { [id]: command } });
+  const { send, showSend } = s.logic.renderVals() as { send: () => void; showSend: boolean };
+  expect(showSend).toBe(true);
+  send();
+  expect(s.actions.send).not.toHaveBeenCalled();
+  expect(s.actions.enqueue).not.toHaveBeenCalled();
+  expect(s.actions.interrupt).not.toHaveBeenCalled();
+  expect(s.html()).toContain('aria-label="Serwery MCP"');
 });

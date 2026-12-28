@@ -1,3 +1,4 @@
+import type { McpOperation, McpServer } from "./chatMcp";
 import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { LiveRisk } from "./liveSession";
@@ -1856,6 +1857,8 @@ export const api = {
     chatFixturePerm.set(chatId, permission);
     return null;
   },
+  chatMcpLive: (chatId: string, operation?: McpOperation): Promise<McpServer[]> =>
+    isTauriRuntime() ? invoke("chat_mcp_live", { chatId, operation: operation ?? null }) : Promise.resolve([]),
   chatWarm: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_warm", { chatId });
   },
