@@ -1,33 +1,257 @@
 name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on feature branches and pull requests, but never on main or tags.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
+
 jobs:
+  # Classifies changed files into affected workspace packages (plus dependents)
+  # and jobs. Fails open when changes cannot be resolved or shared config changes.
+  # Release commits on main (version bump) and manual runs enable the full matrix
+  # across Linux, Windows, and macOS.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.detect.outputs.full }}
+      all_os: ${{ steps.detect.outputs.all_os }}
+      versions: ${{ steps.detect.outputs.versions }}
+      build_web: ${{ steps.detect.outputs.build_web }}
+      typecheck_packages: ${{ steps.detect.outputs.typecheck_packages }}
+      test_packages: ${{ steps.detect.outputs.test_packages }}
+      screens_only: ${{ steps.detect.outputs.screens_only }}
+      site: ${{ steps.detect.outputs.site }}
+      scripts: ${{ steps.detect.outputs.scripts }}
+      js_check: ${{ steps.detect.outputs.js_check }}
+      js_check_install: ${{ steps.detect.outputs.js_check_install }}
+      js_test: ${{ steps.detect.outputs.js_test }}
+      rust: ${{ steps.detect.outputs.rust }}
+      android: ${{ steps.detect.outputs.android }}
+      js_os: ${{ steps.detect.outputs.js_os }}
+      rust_os: ${{ steps.detect.outputs.rust_os }}
+    steps:
+      - name: Checkout manifests and change detector
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /pnpm-workspace.yaml
+            /package.json
+            /.github/scripts/ci-changes.cjs
+            /.github/actions/ci-changes/
+            /*/package.json
+            /*/*/package.json
+            /apps/mobile/app.json
+            /apps/desktop/src-tauri/tauri.conf.json
+            /apps/desktop/src-tauri/Cargo.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Detect affected jobs
+        id: detect
+        uses: ./.github/actions/ci-changes
+
+  # Platform-independent JS/TS checks run once on Linux, in parallel with js_test and rust.
+  # When build_web runs, @desk2/desktop is omitted from typecheck_packages because
+  # `pnpm build:web` already runs `tsc --noEmit` before `vite build`.
+  js_check:
+    name: JS Check & Build
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.js_check == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        if: needs.changes.outputs.js_check_install == 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Check synchronized versions
+        if: needs.changes.outputs.versions == 'true'
+        run: pnpm check:versions
+      - name: Typecheck affected packages
+        if: needs.changes.outputs.typecheck_packages != ''
+        shell: bash
+        env:
+          TYPECHECK_PACKAGES: ${{ needs.changes.outputs.typecheck_packages }}
+        run: |
+          filters=()
+          for pkg in $TYPECHECK_PACKAGES; do
+            filters+=(--filter "$pkg")
+          done
+          pnpm "${filters[@]}" typecheck
+      - name: Build desktop web bundle
+        if: needs.changes.outputs.build_web == 'true'
+        run: pnpm build:web
+      - name: Check screens scenes
+        if: needs.changes.outputs.screens_only == 'true'
+        run: pnpm --filter @desk2/desktop exec vitest run screens/scenes.test.mjs
+      - name: Test landing site build
+        if: needs.changes.outputs.site == 'true'
+        run: node --test site/build.test.mjs
+      - name: Test CI and repository scripts
+        if: needs.changes.outputs.scripts == 'true'
+        run: >-
+          node --test
+          .github/scripts/ci-changes.test.cjs
+          scripts/check-changed.test.mjs
+          scripts/check.test.mjs
+          scripts/check-manager.mjs
+          scripts/release-mac.test.mjs
+          scripts/release-tauri.test.mjs
+
+  # Workspace JS/TS unit tests run in parallel with js_check and rust.
+  # Normal changes run on Ubuntu; release commits on main and manual runs test Linux, Windows, and macOS.
+  js_test:
+    name: JS Test (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.js_test == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.js_os || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run JS tests
+        shell: bash
+        env:
+          FULL: ${{ needs.changes.outputs.full }}
+          TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+        run: |
+          if [[ "$FULL" == "true" ]]; then
+            pnpm test
+          else
+            filters=()
+            for pkg in $TEST_PACKAGES; do
+              filters+=(--filter "$pkg")
+            done
+            pnpm "${filters[@]}" test
+          fi
+
+  # Desktop Rust tests run in parallel with JS jobs, without repeating `cargo check --all-targets`.
+  # Normal Rust changes run on Linux and Windows; release commits on main and manual runs also include macOS.
+  rust:
+    name: Rust (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.rust_os || '["ubuntu-24.04","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          # v1: earlier caches lack the sherpa-rs libraries below.
+          prefix-key: v1-rust
+          # Windows used to fail every run and so never got a cache.
+          cache-on-failure: true
+          # sherpa-rs-sys downloads its native libraries to the user cache folder,
+          # outside target/. A restored target/ skips the build script, so the
+          # libraries must come back from the cache too or linking fails.
+          cache-directories: |
+            ~/.cache/sherpa-rs
+            ~/Library/Caches/sherpa-rs
+            ~/AppData/Local/sherpa-rs
+      - name: Linux libs for Tauri and voice
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Languages=none \
+            -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+            -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
+      # src/preview.rs embeds apps/desktop/node_modules/mermaid/dist/mermaid.min.js at compile time.
+      - name: Install desktop JS dependencies for Rust embed
+        run: pnpm install --frozen-lockfile --filter @desk2/desktop...
+      - name: Cache Reverb voice helper (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            apps/desktop/src-tauri/binaries/reverb-tts-helper-*
+            apps/desktop/src-tauri/binaries/reverb-third-party.txt
+            .voice-work/reverb-helper-*.stamp
+          key: reverb-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/scripts/reverb-helper.mjs', 'apps/desktop/src-tauri/reverb-helper/**') }}
+      - name: Build Reverb helper
+        if: runner.os == 'macOS'
+        run: node apps/desktop/scripts/reverb-helper.mjs
+      - name: Rust check and tests
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        env:
+          # The tests of the built-in browser open real windows. On the Mac of a person they are skipped.
+          DESK_WINDOW_TESTS: '1'
+        # sherpa-rs-sys copies its shared libraries into target/<profile>/deps
+        # from its build script and fails when that folder does not exist yet.
+        run: |
+          mkdir -p target/debug/deps
+          # The test binary loads the sherpa-onnx shared libraries from deps.
+          export LD_LIBRARY_PATH="$PWD/target/debug/deps${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export PATH="$PWD/target/debug/deps:$PATH"
+          # Every test target (lib, bin, integration tests, doc-tests) runs once without
+          # a separate `cargo check --all-targets` pass.
+          cargo test --no-fail-fast
+          # `cargo test` skips `examples/`; type-check them cheaply against compiled deps.
+          cargo check --examples
+
   android:
     name: Android APK build check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.android == 'true' }}
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
+    timeout-minutes: 25
     env:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       CARGO_BUILD_JOBS: '2'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: platform-tools
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
           targets: aarch64-linux-android,x86_64-linux-android
@@ -62,69 +286,32 @@ jobs:
             -PreactNativeArchitectures=x86_64 --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
+  # Final summary gate for branch protection and release verification.
+  # Passes only when `changes` succeeded and every other job either succeeded or
+  # was explicitly skipped by `changes` (gate == "false"). Failed, cancelled, or
+  # unexpectedly skipped jobs fail this job.
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-24.04, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: Check
+    if: ${{ always() }}
+    needs:
+      - changes
+      - js_check
+      - js_test
+      - rust
+      - android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
-          # v1: earlier caches lack the sherpa-rs libraries below.
-          prefix-key: v1-rust
-          # Windows used to fail every run and so never got a cache.
-          cache-on-failure: true
-          # sherpa-rs-sys downloads its native libraries to the user cache folder,
-          # outside target/. A restored target/ skips the build script, so the
-          # libraries must come back from the cache too or linking fails.
-          cache-directories: |
-            ~/.cache/sherpa-rs
-            ~/Library/Caches/sherpa-rs
-            ~/AppData/Local/sherpa-rs
-      - name: Linux libs for Tauri and voice
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check:versions
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build:web
-      - name: Cache Reverb voice helper (macOS)
-        if: runner.os == 'macOS'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            apps/desktop/src-tauri/binaries/reverb-tts-helper-*
-            apps/desktop/src-tauri/binaries/reverb-third-party.txt
-            .voice-work/reverb-helper-*.stamp
-          key: reverb-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/scripts/reverb-helper.mjs', 'apps/desktop/src-tauri/reverb-helper/**') }}
-      - name: Build Reverb helper
-        if: runner.os == 'macOS'
-        run: node apps/desktop/scripts/reverb-helper.mjs
-      - name: Rust check and tests
-        working-directory: apps/desktop/src-tauri
-        shell: bash
+      - name: Require every needed job to pass
         env:
-          # The tests of the built-in browser open real windows. On the Mac of a person they are skipped.
-          DESK_WINDOW_TESTS: '1'
-        # sherpa-rs-sys copies its shared libraries into target/<profile>/deps
-        # from its build script and fails when that folder does not exist yet.
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          mkdir -p target/debug/deps
-          # The test binary loads the sherpa-onnx shared libraries from deps.
-          export LD_LIBRARY_PATH="$PWD/target/debug/deps${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          export PATH="$PWD/target/debug/deps:$PATH"
-          cargo check --all-targets
-          # Every test file runs, so one run shows all that is wrong on this system.
-          cargo test --no-fail-fast
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '
+            .changes.result == "success"
+            and (.changes.outputs as $gates
+              | all(to_entries[];
+                  .key == "changes"
+                  or .value.result == "success"
+                  or (.value.result == "skipped" and $gates[.key] == "false")))
+          ' > /dev/null
