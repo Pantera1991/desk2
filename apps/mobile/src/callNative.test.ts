@@ -19,6 +19,10 @@ it('Android declares full-screen permission, private ringing channel and checks 
  expect(ringActivity).toContain('requestDismissKeyguard');
  expect(ringActivity).toContain('recordAndEmitAction');
  expect(ringActivity).toContain('handleDeclineFromNotification');
+ expect(ringActivity).toContain('DeskRingAuraView');
+ expect(ringActivity).toContain('DeskRingBarsView');
+ expect(ringActivity).toContain('ANIMATOR_DURATION_SCALE');
+ expect(ringActivity).toContain('stopGlowAnimation');
  expect(testReceiver).toContain('DeskCallsModule.presentCall');
 });
 it('iPhone keeps silent-aware foreground tone and wires CallKit + PushKit VoIP for Apple Developer builds',()=>{

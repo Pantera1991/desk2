@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Phone incoming calls (Android and iPhone): answering or declining from a system notification, Android full-screen lock-screen ring, or iOS CallKit now starts or ends the call directly in a single tap without showing a second "Answer" screen, deduplicates rapid double-taps, never displays a ringing notification alongside the in-app call screen, clears notifications and audio completely when a call ends from either side, and shows a dedicated OpenAI consent screen only when a bot still needs one-time consent on the computer.
-- Phone voice calls: restored the voice-light bar and glow animation throughout the entire call for both user speech and Desk's continuous-audio voice (Android and iOS), fixing frozen bars after silence and missed foreground sync on incoming calls while keeping all motion strictly on the native driver and paused when backgrounded or with reduced motion.
+- Phone voice calls: restored the voice-light bar and glow animation throughout the entire call—including incoming ringing (in-app and on Android's lock-screen ring screen, transitioning seamlessly into connecting/talking without flicker) and live voice levels for both user speech and Desk's continuous-audio voice (Android and iOS)—fixing frozen bars after silence and missed foreground sync on incoming calls while keeping all motion strictly on the native driver and paused when backgrounded, ended, or with reduced motion.
 - When an account reached its limit right after a message was sent, the next account got the message without what Desk had told the agent about it.
 
 ## [2.0.18] - 2026-12-28

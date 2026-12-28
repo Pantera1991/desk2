@@ -52,8 +52,10 @@ function useGlowMotion(mode: GlowMode, onLevel?: OnLevel) {
   const animate = appActive && !reducedMotion && !STATIC_MODES.has(mode);
 
   useEffect(() => {
-    breath.setValue(0.5);
-    if (!animate) return;
+    if (!animate) {
+      breath.setValue(0.5);
+      return;
+    }
     const period = mode === 'hear' ? 520 : mode === 'speak' ? 1100 : mode === 'think' ? 2200 : mode === 'ring' ? 2000 : mode === 'connect' ? 2600 : 3400;
     const to = (toValue: number, duration: number) =>
       Animated.timing(breath, { toValue, duration, easing: Easing.inOut(Easing.ease), useNativeDriver: true });
@@ -61,7 +63,6 @@ function useGlowMotion(mode: GlowMode, onLevel?: OnLevel) {
     loop.start();
     return () => {
       loop.stop();
-      breath.setValue(0.5);
     };
   }, [animate, breath, mode]);
 
@@ -260,8 +261,10 @@ export function DeskLightBars({ mode, onLevel, compact }: { mode: GlowMode; onLe
 
   useEffect(() => {
     const rest = () => bars.forEach((b, idx) => b.setValue(reducedMotion ? 0.62 : mode === 'muted' ? 0 : 0.45 + (idx % 2) * 0.15));
-    rest();
-    if (!animate) return;
+    if (!animate) {
+      rest();
+      return;
+    }
 
     const to = (bar: Animated.Value, toValue: number, duration: number) =>
       Animated.timing(bar, { toValue, duration, easing: Easing.inOut(Easing.ease), useNativeDriver: true });
@@ -320,7 +323,6 @@ export function DeskLightBars({ mode, onLevel, compact }: { mode: GlowMode; onLe
         if (silenceTimer !== undefined) clearTimeout(silenceTimer);
         liveDriven = false;
         stopIdle();
-        rest();
       };
     }
 
@@ -337,7 +339,6 @@ export function DeskLightBars({ mode, onLevel, compact }: { mode: GlowMode; onLe
     return () => {
       timers.forEach(clearTimeout);
       loops.forEach((loop) => loop.stop());
-      rest();
     };
   }, [animate, bars, mode, onLevel, reducedMotion]);
 

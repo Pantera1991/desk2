@@ -162,4 +162,25 @@ describe('CallGlow', () => {
       vi.useRealTimers();
     }
   });
+
+  it('animates incoming ring glow, stops on decline/missed (off), and stays static under reduced motion', () => {
+    let mode: 'ring' | 'off' = 'ring';
+    shown = mount(() => <DeskLightBars mode={mode} />);
+    expect(shown.all('Svg')).toHaveLength(12);
+    expect(env.loops).toHaveLength(11);
+    const ringLoops = [...env.loops];
+
+    // Decline / missed call transitions to off: every running ring loop stops immediately.
+    mode = 'off';
+    expect(shown.all('Svg')).toHaveLength(0);
+    expect(ringLoops.every((l) => l.stop.mock.calls.length >= 1)).toBe(true);
+    shown.unmount();
+
+    // Reduced motion: ring renders static bars with zero animation loops.
+    env.reset();
+    env.reducedMotion = true;
+    shown = mount(() => <DeskLightBars mode="ring" />);
+    expect(shown.all('Svg')).toHaveLength(12);
+    expect(env.loops).toHaveLength(0);
+  });
 });

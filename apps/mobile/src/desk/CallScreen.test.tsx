@@ -71,6 +71,37 @@ describe('the call screen', () => {
     expect(call.decline).toHaveBeenCalledOnce();
   });
 
+  it('transitions smoothly in-place from ringing to connecting, listening, and ended without dropping glow components', () => {
+    const ring = { id: 'r-flow', agent: 'claude', title: 'Claude dzwoni', reason: 'Ready?', project: null, initialPrompt: null, ts: 1 };
+    let state: CallState = { ...initialCallState(), phase: 'ringing', ring };
+    const call = {
+      get state() { return state; },
+      open: vi.fn(), answer: vi.fn(), decline: vi.fn(), end: vi.fn(), toggleMute: vi.fn(), setTyping: vi.fn(),
+      tryAgain: vi.fn(), dismissProblem: vi.fn(), bargeIn: vi.fn(), submitText: vi.fn(), onLevel: vi.fn(() => () => {}),
+    };
+    const on = { onWake: vi.fn(), onSpeaker: vi.fn(), onCopy: vi.fn(async (_: string) => true), onClose: vi.fn(), onSettings: vi.fn() };
+    shown = mount(() => <CallScreen w={w} call={call} computer="Mac" canWake waking={false} note={null} speaker={false} {...on} />);
+
+    expect(shown.all('CallAura')[0].props.mode).toBe('ring');
+    expect(shown.all('DockAura')[0].props.mode).toBe('ring');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('ring');
+
+    // Answer: transitions directly to connect, then listening, keeping the exact same glow slots.
+    state = { ...state, phase: 'connecting' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('connect');
+    expect(shown.all('DockAura')[0].props.mode).toBe('connect');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('connect');
+
+    state = { ...state, phase: 'listening', callId: 'r-flow' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('listen');
+    expect(shown.all('DockAura')[0].props.mode).toBe('listen');
+    expect(shown.all('DeskLightBars')[0].props.mode).toBe('listen');
+
+    // Ended / missed / declined: glow switches cleanly to off.
+    state = { ...state, phase: 'ended' };
+    expect(shown.all('CallAura')[0].props.mode).toBe('off');
+  });
+
   it('marks an incoming call from a bot with the Bot badge and icon', () => {
     const { texts, all, press, call } = screen({
       phase: 'ringing', callId: null,
