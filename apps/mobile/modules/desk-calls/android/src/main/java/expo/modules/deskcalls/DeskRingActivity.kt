@@ -2,7 +2,6 @@ package expo.modules.deskcalls
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,13 +22,17 @@ import android.widget.TextView
 
 /**
  * Lock-screen-safe full-screen incoming call prompt. Shows only the generic call text
- * (never chats, transcripts, or approvals) and requires keyguard unlock before opening Desk.
+ * (never chats, transcripts, or approvals), requires keyguard unlock before opening Desk,
+ * and delivers a single answer/decline decision so the app starts the call directly without
+ * asking for a second "Answer" tap.
  */
 class DeskRingActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
   private val autoFinish = Runnable { finish() }
-  private var tag: String? = null
-  private var notificationId: Int = 1
+  private var ringId: String = ""
+  private var acted = false
+  private var answerBtn: Button? = null
+  private var declineBtn: Button? = null
   private val dismissReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (intent.action == DeskCallsModule.ACTION_DISMISS_RING) finish()
@@ -51,8 +54,21 @@ class DeskRingActivity : Activity() {
     }
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-    tag = intent.getStringExtra("tag")
-    notificationId = intent.getIntExtra("notificationId", 1)
+    ringId = intent.getStringExtra("ringId").orEmpty()
+    val filter = IntentFilter(DeskCallsModule.ACTION_DISMISS_RING)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(dismissReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      @Suppress("UnspecifiedRegisterReceiverFlag")
+      registerReceiver(dismissReceiver, filter)
+    }
+    handler.postDelayed(autoFinish, 60_000L)
+
+    if (intent.getStringExtra("directAction") == "answer") {
+      performAnswer()
+      return
+    }
+
     val titleText = intent.getStringExtra("title").orEmpty().ifBlank { "Desk" }
     val bodyText = intent.getStringExtra("body").orEmpty().ifBlank { "Połączenie przychodzące." }
     val polish = resources.configuration.locales[0]?.language == "pl"
@@ -60,7 +76,7 @@ class DeskRingActivity : Activity() {
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER
-      setBackgroundColor(Color.parseColor("#111317"))
+      setBackgroundColor(Color.parseColor("#0A0A0B"))
       setPadding(dp(28), dp(48), dp(28), dp(48))
     }
 
@@ -82,58 +98,95 @@ class DeskRingActivity : Activity() {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER
     }
-    val openBtn = pillButton(if (polish) "Otwórz Desk" else "Open Desk", Color.parseColor("#2E7D32")) {
-      dismissNotification()
-      val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      }
-      val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km.isKeyguardLocked) {
-        km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-          override fun onDismissSucceeded() {
-            if (launch != null) startActivity(launch)
-            finish()
-          }
-          override fun onDismissCancelled() {
-            finish()
-          }
-        })
-      } else {
-        if (launch != null) startActivity(launch)
-        finish()
-      }
+    val openBtn = pillButton(if (polish) "Odbierz" else "Answer", Color.parseColor("#2E7D32")) {
+      performAnswer()
     }
-    val dismissBtn = pillButton(if (polish) "Zamknij" else "Dismiss", Color.parseColor("#C62828")) {
-      dismissNotification()
-      finish()
+    val dismissBtn = pillButton(if (polish) "Odrzuć" else "Decline", Color.parseColor("#C62828")) {
+      performDecline()
     }
-    buttons.addView(dismissBtn, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(12) })
-    buttons.addView(openBtn, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(12) })
+    answerBtn = openBtn
+    declineBtn = dismissBtn
+    buttons.addView(dismissBtn, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(12) })
+    buttons.addView(openBtn, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginStart = dp(12) })
 
     root.addView(badge)
     root.addView(headline)
     root.addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     setContentView(root)
-    val filter = IntentFilter(DeskCallsModule.ACTION_DISMISS_RING)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      registerReceiver(dismissReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-    } else {
-      @Suppress("UnspecifiedRegisterReceiverFlag")
-      registerReceiver(dismissReceiver, filter)
+  }
+
+  override fun onNewIntent(intent: Intent?) {
+    super.onNewIntent(intent)
+    if (intent == null) return
+    setIntent(intent)
+    val nextId = intent.getStringExtra("ringId").orEmpty()
+    if (nextId.isNotBlank()) ringId = nextId
+    if (intent.getStringExtra("directAction") == "answer") {
+      performAnswer()
     }
-    handler.postDelayed(autoFinish, 60_000L)
+  }
+
+  private fun setButtonsEnabled(enabled: Boolean) {
+    answerBtn?.isEnabled = enabled
+    declineBtn?.isEnabled = enabled
+    val alpha = if (enabled) 1f else 0.5f
+    answerBtn?.alpha = alpha
+    declineBtn?.alpha = alpha
+  }
+
+  private fun performAnswer() {
+    if (acted) return
+    acted = true
+    setButtonsEnabled(false)
+    DeskCallsModule.dismissAllCallNotifications(this, ringId)
+    val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+    }
+    val finishAnswer = {
+      DeskCallsModule.recordAndEmitAction(this, "answer", ringId)
+      if (launch != null) startActivity(launch)
+      finish()
+    }
+    val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km.isKeyguardLocked) {
+      km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+        override fun onDismissSucceeded() {
+          finishAnswer()
+        }
+        override fun onDismissCancelled() {
+          if (intent.getStringExtra("directAction") == "answer") {
+            finish()
+          } else {
+            acted = false
+            setButtonsEnabled(true)
+          }
+        }
+        override fun onDismissError() {
+          if (intent.getStringExtra("directAction") == "answer") {
+            finish()
+          } else {
+            acted = false
+            setButtonsEnabled(true)
+          }
+        }
+      })
+    } else {
+      finishAnswer()
+    }
+  }
+
+  private fun performDecline() {
+    if (acted) return
+    acted = true
+    setButtonsEnabled(false)
+    DeskCallsModule.handleDeclineFromNotification(this, ringId)
+    finish()
   }
 
   override fun onDestroy() {
     try { unregisterReceiver(dismissReceiver) } catch (_: Exception) {}
     handler.removeCallbacks(autoFinish)
     super.onDestroy()
-  }
-
-  private fun dismissNotification() {
-    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    val t = tag
-    if (t != null) nm.cancel(t, notificationId)
   }
 
   private fun pillButton(label: String, color: Int, onClick: () -> Unit): Button = Button(this).apply {

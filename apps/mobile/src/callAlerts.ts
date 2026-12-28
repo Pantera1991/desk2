@@ -11,11 +11,18 @@ export interface CallAudioRouteResult {
   loudspeaker: boolean;
 }
 
+export interface CallActionEvent {
+  action: 'answer' | 'decline' | 'end';
+  id: string;
+}
+
 export interface CallAlerts {
   startRing(): Promise<void>;
   stopRing(): Promise<void>;
   present?(id: string, title: string, body: string, channel: string): Promise<string>;
   dismiss?(id: string): Promise<void>;
+  /** Consumes any buffered native Answer/Decline/End action from notification, DeskRingActivity, or CallKit. */
+  consumeCallAction?(): Promise<CallActionEvent | null>;
   /** Android: inspects system notification, channel, full-screen, battery, DND, ringer, and OEM status. */
   readiness?(channelName: string): Promise<NativeCallReadiness>;
   /** Android: opens the exact system settings page for a missing call permission. Never bypasses DND. */

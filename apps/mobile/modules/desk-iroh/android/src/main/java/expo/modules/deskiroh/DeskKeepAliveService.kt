@@ -24,6 +24,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import org.json.JSONObject
 
 /**
  * Android Foreground Service that keeps the P2P iroh tunnel alive in the background and shows what
@@ -40,6 +41,8 @@ class DeskKeepAliveService : Service() {
     const val ACTION_RESUME = "expo.modules.deskiroh.action.RESUME"
     /** Notices are off: tells Desk so and ends. */
     const val ACTION_QUIET = "expo.modules.deskiroh.action.QUIET"
+    /** Decline an incoming call over iroh directly from the lock-screen/notification without waking JS. */
+    const val ACTION_DECLINE_CALL = "expo.modules.deskiroh.action.DECLINE_CALL"
     const val STOPPED_ID = 4203
     private const val GOODBYE_MS = 15_000L
     /** The same channel as `APPROVAL_NOTIFICATION_CHANNEL` in the app, so there is one switch for all of them. */
@@ -135,10 +138,28 @@ class DeskKeepAliveService : Service() {
       return true
     }
 
+    /** Extracts the pending call id from a `call:<ringId>:<ts>` notice id (`remote_delivery.rs`). */
+    internal fun callIdFromNoticeId(noticeId: String): String {
+      if (!noticeId.startsWith("call:")) return ""
+      val rest = noticeId.removePrefix("call:")
+      val lastColon = rest.lastIndexOf(':')
+      return if (lastColon > 0) rest.substring(0, lastColon) else ""
+    }
+
     /** The user is in the app and sees everything there. */
     fun clearNotices(context: Context) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      manager.activeNotifications.filter { it.id == NOTICE_ID }.forEach { manager.cancel(it.tag, it.id) }
+      var hadCall = false
+      manager.activeNotifications.forEach { n ->
+        val isCall = n.tag == CALL || (n.tag != null && n.tag.startsWith("desk-call:"))
+        if (n.id == NOTICE_ID || isCall) {
+          if (isCall) hadCall = true
+          manager.cancel(n.tag, n.id)
+        }
+      }
+      if (hadCall) {
+        context.sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(context.packageName))
+      }
     }
 
     fun stop(context: Context) {
@@ -171,6 +192,14 @@ class DeskKeepAliveService : Service() {
   private val screen = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) { loop?.look(network = false) }
   }
+  private val declineCallReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (intent.action != ACTION_DECLINE_CALL) return
+      val ringId = intent.getStringExtra("ringId").orEmpty()
+      cancelCallNotifications()
+      if (ringId.isNotBlank()) declineCallInBackground(ringId)
+    }
+  }
   private val network = object : ConnectivityManager.NetworkCallback() {
     override fun onAvailable(network: Network) {
       val loop = loop ?: return
@@ -186,11 +215,19 @@ class DeskKeepAliveService : Service() {
   override fun onCreate() {
     super.onCreate()
     registerReceiver(screen, IntentFilter(Intent.ACTION_SCREEN_ON))
+    val declineFilter = IntentFilter(ACTION_DECLINE_CALL)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(declineCallReceiver, declineFilter, Context.RECEIVER_NOT_EXPORTED)
+    } else {
+      @Suppress("UnspecifiedRegisterReceiverFlag")
+      registerReceiver(declineCallReceiver, declineFilter)
+    }
     networks.registerDefaultNetworkCallback(network)
   }
 
   override fun onDestroy() {
     unregisterReceiver(screen)
+    try { unregisterReceiver(declineCallReceiver) } catch (_: Exception) {}
     networks.unregisterNetworkCallback(network)
     running = null
     end()
@@ -312,6 +349,35 @@ class DeskKeepAliveService : Service() {
       .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
   }
 
+  private fun cancelCallNotifications() {
+    manager.cancel(CALL, NOTICE_ID)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        manager.activeNotifications
+          .filter { it.tag == CALL || (it.tag != null && it.tag.startsWith("desk-call:")) }
+          .forEach { manager.cancel(it.tag, it.id) }
+      } catch (_: Exception) {}
+    }
+    sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(packageName))
+  }
+
+  private fun declineCallInBackground(ringId: String) {
+    val settings = LinkStore(this).load() ?: return
+    Thread({
+      var ptr = 0L
+      try {
+        NativeBridge.prepare(this)
+        ptr = DeskClients.shared.acquire(settings.link)
+        val req = JSONObject().put("type", "callEnd").put("callId", ringId).toString()
+        NativeBridge.request(ptr, req.toByteArray(Charsets.UTF_8))
+      } catch (_: Throwable) {
+        // Best-effort; JS also drops the ring if it wakes up.
+      } finally {
+        if (ptr != 0L) DeskClients.shared.release(ptr)
+      }
+    }, "desk-call-decline").start()
+  }
+
   private fun isInFront(): Boolean {
     val power = getSystemService(Context.POWER_SERVICE) as PowerManager
     if (!power.isInteractive) return false
@@ -337,10 +403,19 @@ class DeskKeepAliveService : Service() {
         // When the app is awake on screen, `useLiveCall` shows the incoming call screen and plays the ringtone itself.
         if (inFront) return true
         if (!canShowCall(this@DeskKeepAliveService)) return false
+        val ringId = callIdFromNoticeId(notice.id)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          try {
+            manager.activeNotifications
+              .filter { it.tag != null && it.tag.startsWith("desk-call:") }
+              .forEach { manager.cancel(it.tag, it.id) }
+          } catch (_: Exception) {}
+        }
         val open = packageManager.getLaunchIntentForPackage(packageName)
         val tap = open?.let { pending(it, 2) }
         val ringScreenIntent = Intent("expo.modules.deskcalls.action.RING")
           .setPackage(packageName)
+          .putExtra("ringId", ringId)
           .putExtra("title", "Desk")
           .putExtra("body", notice.text)
           .putExtra("tag", notice.kind)
@@ -350,6 +425,24 @@ class DeskKeepAliveService : Service() {
         } else {
           tap
         }
+        val answerIntent = Intent("expo.modules.deskcalls.action.RING")
+          .setPackage(packageName)
+          .putExtra("directAction", "answer")
+          .putExtra("ringId", ringId)
+          .putExtra("tag", notice.kind)
+          .putExtra("notificationId", NOTICE_ID)
+        val answerTarget = if (packageManager.resolveActivity(answerIntent, 0) != null) {
+          pending(answerIntent, 5)
+        } else {
+          tap
+        }
+        val declineIntent = Intent("expo.modules.deskcalls.action.DECLINE_CALL")
+          .setPackage(packageName)
+          .putExtra("ringId", ringId)
+        val declineTarget = PendingIntent.getBroadcast(
+          this@DeskKeepAliveService, 6, declineIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = builder(CALL_CHANNEL_ID)
           .setContentTitle("Desk")
           .setContentText(notice.text)
@@ -358,6 +451,10 @@ class DeskKeepAliveService : Service() {
           .setCategory(Notification.CATEGORY_CALL)
           .setVisibility(Notification.VISIBILITY_PUBLIC)
           .setTimeoutAfter(60_000)
+          .addAction(Notification.Action.Builder(null as Icon?, inAppLanguage("Odrzuć", "Decline"), declineTarget).build())
+        if (answerTarget != null) {
+          builder.addAction(Notification.Action.Builder(null as Icon?, inAppLanguage("Odbierz", "Answer"), answerTarget).build())
+        }
         if (tap != null) {
           builder.setContentIntent(tap)
         }
@@ -394,9 +491,10 @@ class DeskKeepAliveService : Service() {
     }
 
     override fun hide(group: String) {
-      manager.cancel(group, NOTICE_ID)
       if (group == CALL) {
-        sendBroadcast(Intent("expo.modules.deskcalls.action.DISMISS_RING").setPackage(packageName))
+        cancelCallNotifications()
+      } else {
+        manager.cancel(group, NOTICE_ID)
       }
     }
 

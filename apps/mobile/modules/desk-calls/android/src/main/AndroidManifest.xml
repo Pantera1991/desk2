@@ -30,5 +30,12 @@
         <action android:name="expo.modules.deskcalls.action.TEST_RING" />
       </intent-filter>
     </receiver>
+    <receiver
+      android:name="expo.modules.deskcalls.DeskCallActionReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="expo.modules.deskcalls.action.DECLINE_CALL" />
+      </intent-filter>
+    </receiver>
   </application>
 </manifest>

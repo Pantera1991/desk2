@@ -233,8 +233,9 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
       <Head meta={`Desk · ${computer}`} right={<IconTap d={ICON.close} label={t.callClose} onPress={onClose} />} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         {failure === 'mic' ? <Middle sign={tight ? null : <Sign d={ICON.micOff} />} title={t.callMicTitle} note={t.callMicBody} />
-          : failure === 'offline' ? <Middle sign={tight ? null : <Sign d={ICON.power} />} title={formatString(t.callOfflineTitle, { computer })} note={[t.callOfflineBody, note].filter(Boolean).join(' ')} />
-            : <Middle sign={tight ? null : <Sign d={ICON.alert} />} title={t.callProblemTitle} note={error ?? ''} />}
+          : failure === 'openai_consent' ? <Middle sign={tight ? null : <Sign d={ICON.bot} />} title={t.callOpenaiConsentTitle} note={formatString(t.callOpenaiConsentBody, { computer })} />
+            : failure === 'offline' ? <Middle sign={tight ? null : <Sign d={ICON.power} />} title={formatString(t.callOfflineTitle, { computer })} note={[t.callOfflineBody, note].filter(Boolean).join(' ')} />
+              : <Middle sign={tight ? null : <Sign d={ICON.alert} />} title={t.callProblemTitle} note={error ?? ''} />}
       </ScrollView>
       <View style={s.dock}>
         {failure === 'mic' ? (
@@ -242,6 +243,11 @@ function Stopped({ w, call, computer, note, canWake, waking, onWake, onClose, on
             <Big kind="main" label={t.callSettings} onPress={onSettings} />
             <Big d={ICON.keyboard} label={t.callInstead} onPress={() => call.open(true)} />
             <Act kind="text" label={t.callClose} onPress={onClose} style={{ minHeight: MIN_TOUCH }} />
+          </>
+        ) : failure === 'openai_consent' ? (
+          <>
+            <Big kind="main" label={t.callOpenaiConsentRetry} onPress={() => call.answer()} />
+            <Big label={t.callDecline} onPress={() => call.decline()} />
           </>
         ) : failure === 'offline' ? (
           <>

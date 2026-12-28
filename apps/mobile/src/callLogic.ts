@@ -42,7 +42,7 @@ export interface CallState {
   /** What can be done about it: collect the reply of a turn that still runs, or send refused words again. */
   again: 'collect' | 'send' | null;
   /** Why the call ended before anyone could talk, when the screen has a way out. */
-  failure: 'mic' | 'offline' | null;
+  failure: 'mic' | 'offline' | 'openai_consent' | null;
   /** The user writes: the microphone waits and nothing is read aloud. */
   typing: boolean;
   /** Words that are still being said. */
@@ -75,6 +75,7 @@ export type CallEvent =
   | { type: 'interim'; text: string }
   | { type: 'typing'; on: boolean }
   | { type: 'progress'; activity?: string | null; text?: string | null; speaking?: boolean }
+  | { type: 'speaking' }
   | { type: 'reply'; text: string }
   /** The rest of an answer the user talked over: it only completes its line. */
   | { type: 'late_reply'; lineId: string; text: string }
@@ -127,9 +128,17 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'ring':
       return s.phase === 'idle' ? { ...s, phase: 'ringing', ring: e.ring } : s;
     case 'ring_gone':
-      return s.phase === 'ringing' && s.ring?.id === e.id ? { ...s, phase: 'ended' } : s;
+      if (s.phase === 'ringing' && s.ring?.id === e.id) return { ...s, phase: 'ended' };
+      if (s.phase === 'ended' && s.failure === 'openai_consent' && s.ring?.id === e.id) {
+        return { ...s, failure: null, error: null, ring: null };
+      }
+      return s;
     case 'answer':
-      return s.phase === 'ringing' ? { ...s, phase: 'connecting', error: null } : s;
+      if (s.phase === 'ringing') return { ...s, phase: 'connecting', error: null, failure: null };
+      if (s.phase === 'ended' && s.failure === 'openai_consent' && s.ring) {
+        return { ...s, phase: 'connecting', error: null, failure: null };
+      }
+      return s;
     case 'connected': {
       if (s.phase !== 'connecting') return s;
       const greeting = e.greeting?.trim() ?? '';
@@ -179,6 +188,9 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       }
       return next;
     }
+    case 'speaking':
+      if (!LIVE.has(s.phase) || s.typing) return s;
+      return { ...s, phase: 'speaking', working: false, heard: '' };
     case 'reply': {
       const inTurn = s.phase === 'thinking' || !!s.working || s.streaming || s.streamLineId !== null;
       if (!inTurn) return s;
@@ -233,7 +245,11 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
     case 'tick':
       return LIVE.has(s.phase) ? { ...s, sec: s.sec + 1 } : s;
     case 'decline':
-      return s.phase === 'ringing' ? { ...s, phase: 'ended' } : s;
+      if (s.phase === 'ringing') return { ...s, phase: 'ended' };
+      if (s.phase === 'ended' && s.failure === 'openai_consent') {
+        return { ...s, failure: null, error: null, ring: null };
+      }
+      return s;
     case 'end':
       return s.phase === 'idle' || s.phase === 'ended' ? s : { ...s, phase: 'ended', error: null, again: null, failure: null, activity: null, streaming: false, streamLineId: null, voiceNotice: null };
     case 'reset':
@@ -410,6 +426,13 @@ export function isFatalCallError(e: unknown): boolean {
     code === 'not_paired' ||
     code === 'stopped'
   );
+}
+
+/** True when the desktop refused a bot call specifically because the bot does not yet have OpenAI consent (`botCallOpenai`). */
+export function isBotOpenaiConsentError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  if (!msg) return false;
+  return /openai/i.test(msg) && /(zgod|consent)/i.test(msg);
 }
 
 /** One ringing occurrence: a desktop may reuse an id, never an id with the same start time. */

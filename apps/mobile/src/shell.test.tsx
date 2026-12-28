@@ -55,7 +55,12 @@ vi.mock('expo-clipboard', () => ({ getStringAsync: async () => env.clipboard, se
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: 'SafeAreaProvider', initialWindowMetrics: null }));
 vi.mock('./callVoice', async (actual) => ({ ...await actual<typeof import('./callVoice')>(), loadCallVoice: () => null }));
-vi.mock('./callNotifications', () => ({ dismissIncomingCallNotification: async () => {}, presentIncomingCallNotification: async () => {} }));
+vi.mock('./callNotifications', () => ({
+  dismissIncomingCallNotification: async () => {},
+  presentIncomingCallNotification: async () => {},
+  registerIncomingCallNotificationCategory: async () => {},
+  subscribeToCallNotificationResponses: () => () => {},
+}));
 vi.mock('./approvalNotificationService', () => ({
   configureApprovalNotificationHandler: () => {},
   registerApprovalNotificationCategory: async () => {},

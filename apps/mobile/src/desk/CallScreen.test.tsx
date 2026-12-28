@@ -222,6 +222,22 @@ describe('the call screen', () => {
     expect(on.onClose).toHaveBeenCalledOnce();
   });
 
+  it('shows a clear OpenAI consent prompt instead of a second Answer screen when a bot needs consent', () => {
+    const { press, call, texts, all } = screen({
+      phase: 'ended',
+      failure: 'openai_consent',
+      error: 'consent required',
+      ring: { id: 'bot-call-1', agent: 'codex', title: 'Bot dzwoni', reason: 'Result', project: null, initialPrompt: null, ts: 1 },
+    });
+    expect(texts()).toContain('Consent to send words to OpenAI');
+    expect(texts()).not.toContain('Answer');
+    expect(all('CallAura')[0].props.mode).toBe('off');
+    press('Connect after allowing')!.onPress();
+    press('Decline')!.onPress();
+    expect(call.answer).toHaveBeenCalledOnce();
+    expect(call.decline).toHaveBeenCalledOnce();
+  });
+
   it('offers to wake a computer that does not answer', () => {
     const { press, call, on, texts } = screen({ phase: 'ended', failure: 'offline', error: 'x' }, { note: 'Last seen: 14:02.' });
     expect(texts()).toEqual(expect.arrayContaining(['“Mac” does not answer', 'The computer is asleep or offline. Last seen: 14:02.']));
