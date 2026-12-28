@@ -35,7 +35,8 @@ import {
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
 import { useAddressSelect } from "@/lib/addressField";
-import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
+import { BrowserStart } from "@/components/links/BrowserStart";
+import { mapCanvasCoords, QUICK_BOOKMARKS } from "./browserModel";
 import { ExtensionAskBar, ExtensionButtons, ExtensionPanel } from "@/components/links/BrowserExtensions";
 import { ProfileButton, ProfilePanel } from "@/components/links/BrowserProfiles";
 import { LoginBar } from "@/components/links/LoginBar";
@@ -48,7 +49,7 @@ import { useTr } from "@/dc/useTr";
 import { useT } from "@/state/prefs";
 import "@/styles/browser.css";
 
-export { QUICK_BOOKMARKS };
+export { mapCanvasCoords, QUICK_BOOKMARKS };
 
 interface UserBookmark {
   label: string;
@@ -81,39 +82,6 @@ export function parseBrowserHashParams(hash: string): {
   const rawName = params.get("name")?.trim() || null;
   const rawUrl = params.get("url")?.trim() || null;
   return { profileId: rawProfile, name: rawName, url: rawUrl };
-}
-
-/** Kept exported for compatibility with existing browser coordinate unit tests. */
-export function mapCanvasCoords(
-  clientX: number,
-  clientY: number,
-  rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
-  frameWidth: number,
-  frameHeight: number,
-): { x: number; y: number } | null {
-  if (rect.width <= 0 || rect.height <= 0 || frameWidth <= 0 || frameHeight <= 0) {
-    return null;
-  }
-  const imgRatio = frameWidth / frameHeight;
-  const boxRatio = rect.width / rect.height;
-  let renderW = rect.width;
-  let renderH = rect.height;
-  let offsetX = 0;
-  let offsetY = 0;
-  if (boxRatio > imgRatio) {
-    renderW = rect.height * imgRatio;
-    offsetX = (rect.width - renderW) / 2;
-  } else {
-    renderH = rect.width / imgRatio;
-    offsetY = (rect.height - renderH) / 2;
-  }
-  const relX = (clientX - rect.left - offsetX) / renderW;
-  const relY = (clientY - rect.top - offsetY) / renderH;
-  if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return null;
-  return {
-    x: Math.round(relX * frameWidth),
-    y: Math.round(relY * frameHeight),
-  };
 }
 
 function loadUserBookmarks(): UserBookmark[] {

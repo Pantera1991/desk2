@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { decodeEntities, parseTemplate, type DcNode } from "@/dc/parse";
 import { TRANSLATED_ATTRS } from "@/dc/render";
@@ -6,11 +8,31 @@ import { screensEn } from "./screens.en";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
 
-const templates = import.meta.glob<string>(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"], { query: "?raw", import: "default", eager: true });
-const sources = import.meta.glob<string>(
-  ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../components/bots/*.tsx", "../routes/*.{ts,tsx}", "!../routes/*.test.*", "../routes/dc/*.logic.ts", "../lib/{answerParts,chatModel,notices}.ts", "../components/notices/*.tsx", "!../components/notices/*.test.tsx", "../state/notices.tsx"],
-  { query: "?raw", import: "default", eager: true },
-);
+const loadRaw = (patterns: string[]) =>
+  Object.fromEntries(
+    globSync(patterns, { cwd: import.meta.dirname })
+      .map((f) => f.replaceAll("\\", "/"))
+      .filter((f) => !f.includes(".test."))
+      .map((f) => [f, readFileSync(resolve(import.meta.dirname, f), "utf8")]),
+  );
+
+const templates = loadRaw(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"]);
+const sources = loadRaw([
+  "../components/chat/AnswerParts.tsx",
+  "../components/chat/ChangesPane.tsx",
+  "../components/chat/DiffLines.tsx",
+  "../components/chat/RichMarkdown.tsx",
+  "../components/chat/chat.logic.ts",
+  "../components/bots/*.tsx",
+  "../routes/*.ts",
+  "../routes/*.tsx",
+  "../routes/dc/*.logic.ts",
+  "../lib/answerParts.ts",
+  "../lib/chatModel.ts",
+  "../lib/notices.ts",
+  "../components/notices/*.tsx",
+  "../state/notices.tsx",
+]);
 const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn), ...Object.keys(cloudEn)]);
 /** Not words of a language, or the same in both: they need no translation. */
 const SAME = new Set([

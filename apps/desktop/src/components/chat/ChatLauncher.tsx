@@ -11,6 +11,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { chooseAuto, routedModel, agentLabel, type SelectedModel } from "@/lib/chatChoices";
 import { hasAcpModes, isGenericAcp, supportsTileChat } from "@/lib/tileChat";
 import { agentBadge, autoCandidates, launchableAgents, viewFor } from "@/lib/agentCatalog";
+import { orderedAgents } from "./orderedAgents";
 import "./rich-chat.css";
 
 export interface LaunchChoice {
@@ -40,9 +41,7 @@ function readLastChoice(): LastChoice | null {
   }
 }
 
-export function orderedAgents(agents: AgentInfo[], last: string) {
-  return launchableAgents(agents).sort((a, b) => Number(b.id === last) - Number(a.id === last));
-}
+export { orderedAgents };
 
 const AVATAR_AGENTS = new Set(["claude", "codex", "gemini", "opencode", "grok", "mistral-vibe"]);
 

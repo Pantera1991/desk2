@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SCREEN_ROUTE, screenFromPath } from "@/lib/nav";
-import { mapCanvasCoords, QUICK_BOOKMARKS } from "./browser";
+import { mapCanvasCoords, QUICK_BOOKMARKS } from "./browserModel";
 
 describe("embedded agent browser route and coordinate mapping", () => {
   it("registers /browser in nav routes", () => {

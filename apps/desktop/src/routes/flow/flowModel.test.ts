@@ -1,4 +1,6 @@
 import type { FlowDef, FlowLink, FlowRun } from "@desk2/protocol";
+import { readdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
@@ -298,7 +300,11 @@ describe("busRows", () => {
 });
 
 it("every text of the workflow screens has a translation", () => {
-  const files = import.meta.glob("./*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const files = Object.fromEntries(
+    readdirSync(import.meta.dirname)
+      .filter((f) => /\.tsx?$/.test(f))
+      .map((f) => [`./${f}`, readFileSync(resolve(import.meta.dirname, f), "utf8")]),
+  );
   const known = new Set<string>(Object.values(tplPl));
   const said = Object.entries(files)
     .filter(([name]) => !name.includes(".test."))
