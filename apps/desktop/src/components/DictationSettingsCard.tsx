@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { VoiceModelStatus } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Switch } from "@/components/ui/switch";
 import { useTr } from "@/dc/useTr";
+import { isMac } from "@/lib/platform";
+import { localSttStatusLine } from "@/routes/glosModel";
 import { useDesk } from "@/state/deskContext";
 import {
   DICTATION_PROVIDER_OPTIONS,
@@ -32,8 +35,9 @@ function ProviderIcon({ agentId }: { agentId: string }) {
   return <AgentAvatar id={agentId} size={16} />;
 }
 
-export function DictationSettingsCard() {
+export function DictationSettingsCard({ voiceModels }: { voiceModels?: VoiceModelStatus } = {}) {
   const tr = useTr();
+  const mac = isMac();
   const { agents, updateLayout } = useDesk();
   const {
     globalDictation,
@@ -92,7 +96,7 @@ export function DictationSettingsCard() {
   );
 
   const activeProvider =
-    availableProviders.find((p) => p.id === dictationProvider) ?? availableProviders[availableProviders.length - 1];
+    availableProviders.find((p) => p.id === dictationProvider) ?? availableProviders[0];
 
   const pickProvider = (next: DictationProvider) => {
     setDictationProvider(next);
@@ -138,7 +142,12 @@ export function DictationSettingsCard() {
         <div style={{ ...rowStyle, borderTop: "1px solid var(--hairline)" }}>
           <div>
             <div style={{ fontWeight: 500, fontSize: 13}}>{tr("Silnik dyktowania (używany wszędzie)")}</div>
-            <div className="opt-hint">{activeProvider.hint}</div>
+            <div className="opt-hint">{tr(activeProvider.hint)}</div>
+            <div className="opt-hint" data-dictation-active="">
+              {activeProvider.id === "local"
+                ? (voiceModels ? localSttStatusLine(voiceModels, tr) : tr("Lokalny (TinyASR)"))
+                : tr("Używany dostawca w chmurze: {name}").replace("{name}", tr(activeProvider.label))}
+            </div>
           </div>
 
           <div ref={menuRef} style={{ position: "relative", flexShrink: 0 }}>
@@ -155,7 +164,7 @@ export function DictationSettingsCard() {
                 padding: "6px 12px",
                 minWidth: 230,
                 justifyContent: "space-between",
-                borderRadius: 9,
+                borderRadius: 8,
                 border: "1px solid var(--hairline)",
                 background: "var(--canvas)",
                 fontSize: 13,
@@ -163,7 +172,7 @@ export function DictationSettingsCard() {
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 <ProviderIcon agentId={activeProvider.agentId} />
-                <span>{activeProvider.label}</span>
+                <span>{tr(activeProvider.label)}</span>
               </span>
               <svg
                 width="13"
@@ -193,7 +202,7 @@ export function DictationSettingsCard() {
                   [above ? "bottom" : "top"]: "calc(100% + 6px)",
                   minWidth: 290,
                   padding: 4,
-                  borderRadius: 10,
+                  borderRadius: 8,
                   border: "1px solid var(--hairline)",
                   boxShadow: "0 12px 32px rgba(0,0,0,0.35)",
                   zIndex: 40,
@@ -218,7 +227,7 @@ export function DictationSettingsCard() {
                         width: "100%",
                         textAlign: "left",
                         padding: "8px 10px",
-                        borderRadius: 7,
+                        borderRadius: 8,
                         border: "none",
                         cursor: "pointer",
                         background: selected
@@ -230,14 +239,14 @@ export function DictationSettingsCard() {
                       <ProviderIcon agentId={prov.agentId} />
                       <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
                         <span style={{ fontSize: 13, fontWeight: selected ? 600 : 500 }}>
-                          {prov.label}
+                          {tr(prov.label)}
                         </span>
                         <span
                           className="opt-hint"
                           style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
                         >
                           {prov.id === "local"
-                            ? tr("Offline na tym Macu · zero chmury")
+                            ? tr(mac ? "Offline na tym Macu · zero chmury" : "Offline na tym komputerze · zero chmury")
                             : prov.id === "codex"
                               ? tr("Natywna subskrypcja ChatGPT / Codex · bez API")
                               : tr("Natywna subskrypcja CLI · bez API")}

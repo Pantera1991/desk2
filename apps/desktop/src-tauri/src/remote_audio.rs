@@ -8,11 +8,11 @@
 //! 4x smaller than raw 16-bit PCM). Audio is never written to persistent storage or logged.
 
 #[cfg_attr(not(feature = "voice"), allow(dead_code))]
-mod cut_in;
+pub(crate) mod cut_in;
 #[cfg(feature = "voice")]
 mod ears;
 mod speech;
-mod talk;
+pub(crate) mod talk;
 #[cfg(all(test, feature = "voice"))]
 mod talk_tests;
 
@@ -27,6 +27,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 pub const CODEC_ADPCM: &str = "adpcm";
+/// Reserved `CallAudio` id for live encrypted phone-to-Desk dictation via TinyASR.
+/// Older Desks reject unknown call ids with `no_call`, so newer phones fall back to system dictation cleanly.
+pub const DICTATE_AUDIO_CALL_ID: &str = "__dictate__";
 pub const SAMPLE_RATE: u32 = 16_000;
 /// 20 ms at 16 kHz mono = 320 samples = 4-byte IMA ADPCM header + 160 bytes = 164 bytes.
 pub const FRAME_SAMPLES: usize = 320;
@@ -310,23 +313,6 @@ fn send_event(tx: &mpsc::Sender<OutFrame>, mut value: serde_json::Value) {
     let _ = tx.try_send(OutFrame { tag: TAG_EVENT, payload });
 }
 
-/// Elevated barge-in detector used on AEC-cleaned phone uplink while ChatGPT Realtime streams audio.
-pub(crate) fn should_remote_barge_in(speaking_for: Duration, rms: f32, hot_blocks: &mut u8) -> bool {
-    const GRACE: Duration = Duration::from_millis(350);
-    const RMS_THR: f32 = 0.045;
-    const MIN_BLOCKS: u8 = 4;
-    if speaking_for < GRACE || !rms.is_finite() || rms < RMS_THR {
-        *hot_blocks = 0;
-        return false;
-    }
-    *hot_blocks = hot_blocks.saturating_add(1);
-    if *hot_blocks >= MIN_BLOCKS {
-        *hot_blocks = 0;
-        true
-    } else {
-        false
-    }
-}
 /// Extracts complete sentences for streaming TTS while `call_say` is still generating.
 fn completed_sentences(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -586,6 +572,8 @@ pub async fn serve_stream<R, W>(
     // The sentence now being said began while Desk talked, and was so much like Desk.
     #[cfg(feature = "voice")]
     let mut over_desk: Option<f32> = None;
+    #[cfg(feature = "voice")]
+    let mut cut_in_quiet_ms: Option<u32> = None;
 
     #[cfg(feature = "voice")]
     let mut recovered = Vec::new();
@@ -616,7 +604,7 @@ pub async fn serve_stream<R, W>(
     #[cfg(feature = "voice")]
     for audio in recovered {
         if sentences.try_send(talk::Sentence {
-            audio, over_desk: None, stt_cancel: stt_cancel.clone(), heard: None, ended_at: Instant::now(),
+            audio, over_desk: None, cut_in_quiet_ms: None, stt_cancel: stt_cancel.clone(), heard: None, ended_at: Instant::now(),
         }).is_err() {
             talk.voice.recognized();
             talk.cannot_hear();
@@ -645,6 +633,7 @@ pub async fn serve_stream<R, W>(
                     ears.forget();
                     vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
                     over_desk = None;
+                    cut_in_quiet_ms = None;
                     talk.voice.hear(false);
                 }
                 // Never re-enable a previous stream on a coalesced revoke/allow.
@@ -755,7 +744,7 @@ pub async fn serve_stream<R, W>(
                                         ears.forget();
                                         talk.voice.hear(false);
                                     } else if let Some(found) = found {
-                                        eprintln!("call: someone talks while Desk does ({found})");
+                                        let detected = Instant::now();
                                         let kept = ear.take();
                                         ears.gap(kept.len());
                                         vad.begin(kept, cut_in::LOUD);
@@ -763,6 +752,11 @@ pub async fn serve_stream<R, W>(
                                         over_desk = Some(found.alike);
                                         // Quiet at once. Whether the answer ends here, its words decide.
                                         talk.voice.hear(true);
+                                        let quiet_ms = found.lead_ms.saturating_add(
+                                            detected.elapsed().as_millis().min(u32::MAX as u128) as u32,
+                                        );
+                                        cut_in_quiet_ms = Some(quiet_ms);
+                                        eprintln!("call: someone talks while Desk does ({found}, quiet {quiet_ms} ms)");
                                     } else {
                                         ears.gap(0);
                                     }
@@ -784,6 +778,7 @@ pub async fn serve_stream<R, W>(
                                         .try_send(talk::Sentence {
                                             audio,
                                             over_desk,
+                                            cut_in_quiet_ms: cut_in_quiet_ms.take(),
                                             stt_cancel: stt_cancel.clone(),
                                             heard,
                                             ended_at: Instant::now(),
@@ -797,6 +792,7 @@ pub async fn serve_stream<R, W>(
                                 }
                                 if !vad.hearing() {
                                     over_desk = None;
+                                    cut_in_quiet_ms = None;
                                 }
                                 talk.voice.hear(vad.hearing());
                             }
@@ -819,6 +815,238 @@ pub async fn serve_stream<R, W>(
     talk.voice.cut();
     core.bridge().call_audio_cancel_tts(&call_id);
     core.release_call_audio_stream(&call_id, stream_id);
+    pcm_accum.fill(0.0);
+    pcm_accum.clear();
+    let _ = send.shutdown().await;
+}
+
+/// Serves an authenticated encrypted dictation audio stream from a paired phone through TinyASR.
+/// Audio stays in RAM only; live `interim` and `final` JSON events stream back over the same QUIC channel.
+pub async fn serve_dictation_stream<R, W>(
+    core: Arc<Core>,
+    peer: String,
+    stream_key: String,
+    epoch: u64,
+    stream_id: u64,
+    mut recv: R,
+    mut send: W,
+) where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let (out_tx, mut out_rx) = mpsc::channel::<OutFrame>(128);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    send_event(&out_tx, json!({ "kind": "listening" }));
+
+    #[cfg(feature = "voice")]
+    let utterance_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    #[cfg(feature = "voice")]
+    let partial_inflight = Arc::new(AtomicBool::new(false));
+    #[cfg(feature = "voice")]
+    let (final_tx, mut final_rx) = mpsc::channel::<(Vec<f32>, bool)>(8);
+    #[cfg(feature = "voice")]
+    let final_task = {
+        let worker_core = core.clone();
+        let worker_out = out_tx.clone();
+        let worker_cancelled = cancelled.clone();
+        tokio::spawn(async move {
+            while let Some((audio, ack_empty)) = final_rx.recv().await {
+                if worker_cancelled.load(Ordering::Acquire) {
+                    break;
+                }
+                let c = worker_core.clone();
+                let text = tokio::task::spawn_blocking(move || c.bridge().call_audio_transcribe(audio))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                if worker_cancelled.load(Ordering::Acquire) {
+                    break;
+                }
+                let trimmed = text.trim();
+                if !trimmed.is_empty() && !crate::voice::stt::silence(trimmed) {
+                    send_event(&worker_out, json!({ "kind": "final", "text": trimmed }));
+                } else if ack_empty {
+                    send_event(&worker_out, json!({ "kind": "final", "text": "" }));
+                }
+            }
+        })
+    };
+
+    let started_at = Instant::now();
+    let mut limiter = RateLimiter::new();
+    let mut pcm_accum: Vec<f32> = Vec::with_capacity(2048);
+    let mut muted = false;
+    let mut last_rx = Instant::now();
+    let mut rx_buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 2048];
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    #[cfg(feature = "voice")]
+    let mut vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+
+    'outer: loop {
+        if started_at.elapsed() >= MAX_STREAM_DURATION
+            || last_rx.elapsed() >= IDLE_TIMEOUT
+            || cancelled.load(Ordering::Acquire)
+            || !core.dictation_stream_allowed(&peer, &stream_key, epoch, stream_id)
+        {
+            break;
+        }
+        tokio::select! {
+            biased;
+            maybe_out = out_rx.recv() => {
+                let Some(frame) = maybe_out else { break };
+                if !matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(10),
+                        write_binary_frame(&mut send, frame.tag, &frame.payload),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
+                    break;
+                }
+            }
+            _ = tick.tick() => {}
+            read_res = recv.read(&mut tmp) => {
+                let n = match read_res {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        last_rx = Instant::now();
+                        n
+                    }
+                    Err(_) => break,
+                };
+                if rx_buf.len() + n > MAX_INBOUND_FRAME * 4 {
+                    break;
+                }
+                rx_buf.extend_from_slice(&tmp[..n]);
+                while rx_buf.len() >= 4 {
+                    let frame_len = u32::from_be_bytes([rx_buf[0], rx_buf[1], rx_buf[2], rx_buf[3]]) as usize;
+                    if frame_len == 0 || frame_len > MAX_INBOUND_FRAME {
+                        break 'outer;
+                    }
+                    if rx_buf.len() < 4 + frame_len {
+                        break;
+                    }
+                    let raw: Vec<u8> = rx_buf.drain(..4 + frame_len).skip(4).collect();
+                    if !limiter.allow(Instant::now()) {
+                        let _ = write_binary_frame(
+                            &mut send,
+                            TAG_EVENT,
+                            json!({ "kind": "error", "message": "Zbyt wiele ramek dźwięku.", "fatal": true })
+                                .to_string()
+                                .as_bytes(),
+                        )
+                        .await;
+                        break 'outer;
+                    }
+                    let Ok((tag, payload)) = validate_inbound_frame(&raw) else {
+                        break 'outer;
+                    };
+
+                    match tag {
+                        TAG_PING => {
+                            let _ = out_tx.try_send(OutFrame { tag: TAG_PONG, payload: payload.to_vec() });
+                        }
+                        TAG_MUTE => {
+                            muted = payload[0] == 1;
+                            if muted {
+                                pcm_accum.clear();
+                                #[cfg(feature = "voice")]
+                                {
+                                    utterance_gen.fetch_add(1, Ordering::AcqRel);
+                                    vad = crate::voice::vad::Vad::for_call(SAMPLE_RATE);
+                                }
+                            }
+                        }
+                        TAG_BARGE_IN => {
+                            // Phone tapped Stop: flush any in-progress utterance immediately before closing.
+                            #[cfg(feature = "voice")]
+                            {
+                                utterance_gen.fetch_add(1, Ordering::AcqRel);
+                                if let Some(audio) = vad.finish() {
+                                    if final_tx.try_send((audio, true)).is_err() {
+                                        send_event(&out_tx, json!({ "kind": "final", "text": "" }));
+                                    }
+                                } else {
+                                    send_event(&out_tx, json!({ "kind": "final", "text": "" }));
+                                }
+                            }
+                            #[cfg(not(feature = "voice"))]
+                            {
+                                send_event(&out_tx, json!({ "kind": "final", "text": "" }));
+                            }
+                        }
+                        TAG_WORDS => {}
+                        TAG_AUDIO_UP => {
+                            if muted {
+                                continue;
+                            }
+                            let Ok(samples) = decode_adpcm_f32(&payload[4..]) else {
+                                break 'outer;
+                            };
+                            pcm_accum.extend_from_slice(&samples);
+                            #[cfg(feature = "voice")]
+                            while pcm_accum.len() >= crate::voice::vad::N {
+                                let mut block = [0.0f32; crate::voice::vad::N];
+                                block.copy_from_slice(&pcm_accum[..crate::voice::vad::N]);
+                                pcm_accum.drain(..crate::voice::vad::N);
+                                let (_lvl, finished) = vad.push(block);
+                                if let Some(audio) = finished {
+                                    utterance_gen.fetch_add(1, Ordering::AcqRel);
+                                    let _ = final_tx.try_send((audio, false));
+                                } else if let Some(snapshot) = vad.partial_fast()
+                                    && !partial_inflight.swap(true, Ordering::AcqRel)
+                                {
+                                    let generation = utterance_gen.load(Ordering::Acquire);
+                                    let samples = snapshot.to_vec();
+                                    let c = core.clone();
+                                    let tx = out_tx.clone();
+                                    let inflight = partial_inflight.clone();
+                                    let ugen = utterance_gen.clone();
+                                    let stop_flag = cancelled.clone();
+                                    tokio::spawn(async move {
+                                        let text = tokio::task::spawn_blocking(move || {
+                                            c.bridge().dictation_audio_partial(samples)
+                                        })
+                                        .await
+                                        .ok()
+                                        .and_then(Result::ok)
+                                        .unwrap_or_default();
+                                        inflight.store(false, Ordering::Release);
+                                        if stop_flag.load(Ordering::Acquire)
+                                            || ugen.load(Ordering::Acquire) != generation
+                                        {
+                                            return;
+                                        }
+                                        let trimmed = text.trim();
+                                        if !trimmed.is_empty() && !crate::voice::stt::silence(trimmed) {
+                                            send_event(&tx, json!({ "kind": "interim", "text": trimmed }));
+                                        }
+                                    });
+                                }
+                            }
+                            #[cfg(not(feature = "voice"))]
+                            {
+                                pcm_accum.clear();
+                            }
+                        }
+                        _ => break 'outer,
+                    }
+                }
+            }
+        }
+    }
+
+    cancelled.store(true, Ordering::Release);
+    #[cfg(feature = "voice")]
+    {
+        drop(final_tx);
+        final_task.abort();
+    }
+    out_rx.close();
+    core.release_call_audio_stream(&stream_key, stream_id);
     pcm_accum.fill(0.0);
     pcm_accum.clear();
     let _ = send.shutdown().await;
@@ -1245,125 +1473,6 @@ mod tests {
                 ("session-call-codex-1".into(), "Jaki status?".into()),
             ]
         );
-    }
-
-    #[cfg(feature = "voice")]
-    #[tokio::test]
-    #[ignore = "real Parakeet + Reverb-TTS iroh server probe for Android emulator test"]
-    async fn real_parakeet_reverb_iroh_probe_server() {
-        use sherpa_rs::transducer::{TransducerConfig, TransducerRecognizer};
-        let voice_dir = std::path::PathBuf::from(std::env::var("DESK_PROBE_VOICE_DIR").expect("DESK_PROBE_VOICE_DIR"));
-        let helper_bin = std::path::PathBuf::from(std::env::var("DESK_PROBE_REVERB_BIN").expect("DESK_PROBE_REVERB_BIN"));
-        let phone_pub = std::env::var("DESK_PROBE_PHONE_PUB").expect("DESK_PROBE_PHONE_PUB");
-        let ready_file = std::path::PathBuf::from(std::env::var("DESK_PROBE_READY_FILE").expect("DESK_PROBE_READY_FILE"));
-
-        let parakeet_dir = voice_dir.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8");
-        let reverb_dir = voice_dir.join("reverb-tts-gguf-v1");
-        let recognizer = Mutex::new(
-            TransducerRecognizer::new(TransducerConfig {
-                encoder: parakeet_dir.join("encoder.int8.onnx").to_string_lossy().into(),
-                decoder: parakeet_dir.join("decoder.int8.onnx").to_string_lossy().into(),
-                joiner: parakeet_dir.join("joiner.int8.onnx").to_string_lossy().into(),
-                tokens: parakeet_dir.join("tokens.txt").to_string_lossy().into(),
-                num_threads: 4,
-                sample_rate: 16_000,
-                feature_dim: 80,
-                model_type: "nemo_transducer".into(),
-                ..Default::default()
-            })
-            .expect("parakeet"),
-        );
-
-        struct RealVoiceProbeBridge {
-            recognizer: Mutex<TransducerRecognizer>,
-            reverb_helper: std::path::PathBuf,
-            reverb_dir: std::path::PathBuf,
-            reverb_control: Arc<crate::voice::reverb_session::Control>,
-            reverb_session: Mutex<crate::voice::reverb_session::Session>,
-            ended: Arc<AtomicBool>,
-        }
-        impl crate::remote::Bridge for RealVoiceProbeBridge {
-            fn sessions(&self) -> Vec<crate::remote::RemoteSession> { vec![] }
-            fn read_lines(&self, _: &str, _: u32) -> Result<String, String> { Ok(String::new()) }
-            fn send_text(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
-            fn permissions(&self) -> Vec<crate::remote::PermissionRequest> { vec![] }
-            fn answer_permission(&self, _: &str, _: bool) -> Result<(), String> { Ok(()) }
-            fn call_capabilities(&self) -> Vec<String> { vec!["progress".into(), "audio".into(), "reverb".into()] }
-            fn call_start(&self, _: Option<&str>, _: Option<&str>) -> Result<crate::remote::StartedCall, String> {
-                Ok(crate::remote::StartedCall { call_id: "probe-call-1".into(), project: None, greeting: None })
-            }
-            fn call_say(&self, _: &str, text: &str) -> Result<String, String> {
-                Ok(format!("Słyszę wyraźnie: {text}"))
-            }
-            fn call_progress(&self, _: &str) -> Result<crate::remote::CallProgress, String> {
-                Ok(crate::remote::CallProgress::default())
-            }
-            fn call_end(&self, _: &str) {
-                self.ended.store(true, Ordering::Release);
-            }
-            fn call_audio_ready(&self) -> Option<&'static str> { Some("reverb") }
-            fn call_audio_transcribe(&self, samples: Vec<f32>) -> Result<String, String> {
-                let text = self.recognizer.lock().unwrap().transcribe(16_000, &samples);
-                Ok(text.trim().to_string())
-            }
-            fn call_audio_synthesize(
-                &self,
-                _call_id: &str,
-                text: &str,
-                alive: &(dyn Fn() -> bool + Sync),
-                on_pcm: &mut dyn FnMut(&[f32]) -> Result<(), String>,
-            ) -> Result<(), String> {
-                let spec = crate::voice::tts::build_reverb_command(&self.reverb_helper, &self.reverb_dir, text);
-                let mut session = self.reverb_session.lock().unwrap();
-                let mut resampler = crate::voice::playback::CallResampler::new();
-                session.speak(&spec, alive, |wav| {
-                    let pcm = resampler.push_wav(wav)?;
-                    on_pcm(&pcm)
-                })?;
-                on_pcm(&resampler.finish())
-            }
-            fn call_audio_cancel_tts(&self, _call_id: &str) {
-                self.reverb_control.cancel();
-            }
-        }
-
-        let ended = Arc::new(AtomicBool::new(false));
-        let reverb_control = Arc::new(crate::voice::reverb_session::Control::default());
-        let reverb_session = Mutex::new(crate::voice::reverb_session::Session::new(reverb_control.clone()));
-        let bridge = Arc::new(RealVoiceProbeBridge {
-            recognizer,
-            reverb_helper: helper_bin,
-            reverb_dir,
-            reverb_control,
-            reverb_session,
-            ended: ended.clone(),
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = crate::remote::DeviceStore::load(&dir.path().join("devices.json"));
-        store.add("Emulator", &phone_pub, now()).unwrap();
-        store.set_terminal_access(&phone_pub, true).unwrap();
-        let core = Core::new(store, bridge, Box::new(|_| {}));
-
-        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .relay_mode(iroh::RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("0.0.0.0:0")
-            .unwrap()
-            .bind()
-            .await
-            .unwrap();
-        let port = endpoint.addr().ip_addrs().next().unwrap().port();
-        let node_id = endpoint.id().to_string();
-        let remote = crate::remote::Remote::serve(endpoint, core);
-        std::fs::write(&ready_file, format!("{node_id} {port}\n")).unwrap();
-        eprintln!("PROBE_SERVER_READY node={node_id} port={port}");
-
-        let deadline = Instant::now() + Duration::from_secs(90);
-        while !ended.load(Ordering::Acquire) && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        remote.shutdown().await;
-        assert!(ended.load(Ordering::Acquire), "emulator probe did not finish in time");
     }
 
     #[tokio::test]

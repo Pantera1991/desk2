@@ -145,7 +145,7 @@ impl McpEngine {
         let (Some(id), Some(hash), true) = (word("id"), word("hash"), only) else {
             return refuse("workflow_start takes only id and hash from the answer of workflow_draft".into());
         };
-        let draft = match self.host.drafted_swarm(&session.slug, &session.project_path, id, hash) {
+        let draft = match self.host.drafted_swarm(session.flow_caller(), &session.project_path, id, hash) {
             Ok(draft) => draft,
             Err(e) => return refuse(e),
         };

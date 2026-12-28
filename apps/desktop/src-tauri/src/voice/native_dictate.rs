@@ -360,13 +360,13 @@ impl NativeDictateHub {
 pub fn saved_provider() -> Option<NativeDictateProvider> {
     let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
     let layout = crate::layout::load(&layout_path);
-    chosen_provider(&layout.dictation_provider, find_provider_bin(NativeDictateProvider::Claude).is_some())
+    chosen_provider(&layout.dictation_provider)
 }
 
-/// Until the person chooses, the recommended Claude, like `voiceDefaults.ts` does.
-fn chosen_provider(saved: &str, has_claude: bool) -> Option<NativeDictateProvider> {
+/// Local TinyASR is the default when no cloud dictation provider was chosen manually.
+fn chosen_provider(saved: &str) -> Option<NativeDictateProvider> {
     if saved.trim().is_empty() {
-        return has_claude.then_some(NativeDictateProvider::Claude);
+        return None;
     }
     NativeDictateProvider::parse(saved)
 }
@@ -3351,11 +3351,10 @@ mod tests {
     #[test]
     fn dictation_starts_with_claude_and_keeps_what_was_chosen() {
         let claude = Some(NativeDictateProvider::Claude);
-        assert_eq!(chosen_provider("", true), claude, "never chosen: the recommended one");
-        assert_eq!(chosen_provider("", false), None, "no Claude here: the local model");
-        assert_eq!(chosen_provider("local", true), None);
-        assert_eq!(chosen_provider("codex", true), Some(NativeDictateProvider::Codex));
-        assert_eq!(chosen_provider("claude", false), claude, "a choice gets an error, not another engine");
+        assert_eq!(chosen_provider(""), None, "never chosen: local TinyASR");
+        assert_eq!(chosen_provider("local"), None);
+        assert_eq!(chosen_provider("codex"), Some(NativeDictateProvider::Codex));
+        assert_eq!(chosen_provider("claude"), claude, "manual cloud choice is preserved");
     }
 
     #[test]

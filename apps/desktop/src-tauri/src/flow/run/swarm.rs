@@ -538,3 +538,42 @@ fn the_leader_assigns_work_without_commits_and_the_checker_reviews_working_files
     assert!(prompt.contains("Nie wymagaj commita od autora"));
     assert!(prompt.contains("git diff refs/worktree/desk/start"));
 }
+
+#[test]
+fn whole_check_runs_once_after_all_parts_are_joined_and_tested() {
+    // A chained reviewer after a per-part reviewer (`sprawdza -> calosc`) is promoted to `afterJoin`.
+    let mut v = swarm();
+    v["roles"].as_array_mut().unwrap().push(json!({
+        "id": "calosc",
+        "name": "Sprawdza całość",
+        "agent": "claude",
+        "task": "Sprawdź złączoną całość.",
+        "access": "czyta"
+    }));
+    v["links"].as_array_mut().unwrap().push(json!({
+        "from": "sprawdza",
+        "to": "calosc",
+        "on": "ok"
+    }));
+    let def = parse(&v).unwrap();
+    assert!(def.role("calosc").unwrap().after_join);
+
+    let mut s = divided(v, &["A", "B"]);
+    pass(&mut s, 1);
+    assert_eq!(s.joined, ["robi--1"]);
+    assert!(!s.working().iter().any(|r| r.starts_with("calosc")), "calosc must not run per part before joining");
+    pass(&mut s, 2);
+    assert_eq!((s.joined.len(), s.tested), (2, 1));
+    assert_eq!(s.working(), ["calosc"], "calosc runs once after all parts are joined and tested");
+    assert_eq!(s.run.roles["calosc"].copy, "wspolna");
+    assert!(s.last("calosc").contains("Wszystkie części są już złączone w tym folderze"));
+
+    // Sending back triggers a repair part, re-test, and a fresh whole check.
+    s.report("calosc", "nie-przeszlo");
+    assert_eq!(s.working(), ["robi~3"]);
+    pass(&mut s, 3);
+    assert_eq!((s.tested, s.working()), (2, vec!["calosc"]));
+    s.report("calosc", "ok");
+    assert_eq!(s.run.state, RunState::Done);
+    assert!(s.run.copies["wspolna"].whole_checked);
+}

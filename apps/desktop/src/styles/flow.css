@@ -30,7 +30,7 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-status[data-tone="work"]{color:var(--accent)}
 .fl-status[data-tone="wait"]{color:var(--amber)}
 .fl-limit{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;line-height:14px}
-.fl-limit>i{display:block;flex:none;width:56px;height:4px;overflow:hidden;border-radius:2px;background:var(--hairline-strong)}
+.fl-limit>i{display:block;flex:none;width:56px;height:4px;overflow:hidden;border-radius:4px;background:var(--hairline-strong)}
 .fl-limit>i>i{display:block;height:100%;background:var(--accent)}
 .fl-limit[data-near="true"]>i>i{background:var(--amber)}
 .fl-limit>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -98,7 +98,7 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-progress{align-items:flex-start;gap:24px;padding:16px 32px 0}
 .fl-progress .stack{flex:none;gap:8px;width:170px}
 .fl-progress .stack .row{gap:4px}
-.fl-progress i{flex:1;height:3px;border-radius:3px}
+.fl-progress i{flex:1;height:3px;border-radius:4px}
 .fl-end{max-width:300px;text-align:right}
 .fl-panel{display:flex;flex:none;flex-direction:column;gap:12px;margin:16px 20px 0;padding:12px 16px;border-radius:var(--radius-xl)}
 .fl-title{min-width:0;font-size:12px}

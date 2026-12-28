@@ -16,13 +16,13 @@ export interface Added {
 }
 
 /** What to add, the text, dictation and "send". Everything else is behind the plus. It grows when there is something to send. */
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, onDropQuote, onAdd, when, dictating, interim, onDictate, sending, onSend }: {
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, onDropQuote, onAdd, when, dictating, interim, dictationSource, onDictate, sending, onSend }: {
   w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: Added[]; onRemoveFile: (index: number) => void;
   /** A piece of an answer that goes with the message. */
   quote?: string; onDropQuote: () => void; onAdd: () => void;
   /** While the agent works: when it gets this message. */
   when?: { label: string; onPress: () => void };
-  dictating: boolean; interim: string; onDictate: () => void; sending: boolean; onSend: () => void;
+  dictating: boolean; interim: string; dictationSource?: 'desk' | 'phone' | null; onDictate: () => void; sending: boolean; onSend: () => void;
 }) {
   const { width, fontScale } = useWindowDimensions();
   const text = dictating && interim ? `${draft} ${interim}`.trim() : draft;
@@ -66,6 +66,11 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, quote, 
         </View>
       ) : null}
       {/* The field keeps its place in the tree while the box grows: otherwise the keyboard would go away. */}
+      {dictating && dictationSource ? (
+        <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+          <Txt size="sm" muted one>{dictationSource === 'desk' ? w.dictationDesk : w.dictationPhone}</Txt>
+        </View>
+      ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         {large ? null : plus}
         <TextInput

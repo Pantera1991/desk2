@@ -9,8 +9,8 @@
 .dc-talk .composer-wrap>.questions-slot+.composer{border-top-left-radius:0;border-top-right-radius:0}
 @keyframes questions-in{from{grid-template-rows:0fr;min-height:0;transform:translateY(8px)}}
 @keyframes questions-out{to{grid-template-rows:0fr;opacity:0}}
-.dc-talk .questions{display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:15px 15px 0 0;background:color-mix(in oklab,var(--elevated-2) 88%,var(--fg) 5%);font-size:14px;line-height:20px;color:var(--fg);container:questions/inline-size}
-.dc-talk.chat-tile .questions{border-radius:14px 14px 0 0}
+.dc-talk .questions{display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:12px 12px 0 0;background:color-mix(in oklab,var(--elevated-2) 88%,var(--fg) 5%);font-size:14px;line-height:20px;color:var(--fg);container:questions/inline-size}
+.dc-talk.chat-tile .questions{border-radius:12px 12px 0 0}
 .questions-head{display:flex;flex:none;align-items:center;gap:8px;min-height:48px;padding:8px 8px 8px 16px;text-align:left;color:var(--fg)}
 .questions-head strong{font-weight:600;white-space:nowrap}
 .questions-dot{width:8px;height:8px;border-radius:4px;background:var(--amber);flex:none}
@@ -35,7 +35,7 @@
 .question-risk svg{flex:none;margin-top:2px}
 .question-options{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .question-column{flex-direction:column;align-items:stretch;gap:4px}
-.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 16px;border-radius:18px;background:color-mix(in srgb,var(--fg) 8%,transparent);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color var(--m-fast, 140ms) ease}
+.question-option{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:8px 16px;border-radius:16px;background:color-mix(in srgb,var(--fg) 8%,transparent);text-align:left;color:var(--fg);overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;transition:background-color var(--m-fast, 140ms) ease}
 /* A tile of Sesje keeps the text of its buttons in one line (`.se button`); an answer has to be read whole. */
 .questions .question-option{min-width:0;max-width:100%;white-space:normal}
 .question-column .question-option{align-items:flex-start;border-radius:12px}
@@ -58,7 +58,7 @@
 @keyframes questions-time{to{transform:scaleX(0)}}
 .questions-foot{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;min-height:56px;padding:8px 8px 8px 16px;border-top:1px solid var(--hairline-strong)}
 .questions-info{flex:1 1 200px;min-width:0}
-.questions-cta{min-height:36px;padding:8px 16px;border-radius:18px;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
+.questions-cta{min-height:36px;padding:8px 16px;border-radius:16px;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .questions button:disabled,.questions fieldset:disabled .question-option{cursor:default;opacity:.55}
 /* A message typed now waits in the queue; the questions stay. */
 .questions-later-note{display:none;flex-basis:100%;color:var(--fg-muted)}

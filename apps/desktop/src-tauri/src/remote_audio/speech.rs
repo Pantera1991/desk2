@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 /// The way to the phone and what it keeps in its buffer.
-pub(super) const PLAYBACK_DELAY: Duration = Duration::from_millis(200);
+pub(super) const PLAYBACK_DELAY: Duration = super::cut_in::PLAYBACK_DELAY;
 /// How much sound may wait on the phone, for a short trouble of the network.
 const SENT_AHEAD: Duration = Duration::from_millis(600);
 /// The noise that made Desk go quiet covered this much of its voice: it is said again.
@@ -18,7 +18,7 @@ const REWIND: Duration = Duration::from_millis(400);
 /// A noise without words, such as a television, keeps Desk quiet for so long at most.
 pub(super) const HOLD_LIMIT: Duration = Duration::from_secs(20);
 /// After its last word Desk can still come back from the phone.
-const ECHO_TAIL: Duration = Duration::from_millis(250);
+const ECHO_TAIL: Duration = super::cut_in::ECHO_TAIL;
 
 struct Frame {
     adpcm: Vec<u8>,

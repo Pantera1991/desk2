@@ -28,7 +28,7 @@
 .cpu-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:0 16px}
 .cpu-columns section{padding:4px 0}
 .cpu-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:22px}
-.cpu-row i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:var(--hairline-strong)}
+.cpu-row i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:4px;background:var(--hairline-strong)}
 .cpu-row>b{margin-left:auto;min-width:38px;text-align:right}
 .cpu-row .cpu-owner{flex:0 1 auto;max-width:46%;margin-left:auto;padding:0 6px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg-muted);font-size:11px;line-height:17px}
 .cpu-row .cpu-owner+b{margin-left:0}

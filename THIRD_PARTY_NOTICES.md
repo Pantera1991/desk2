@@ -30,6 +30,63 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Local TinyASR speech-recognition helper (`desk-stt-helper`)
+
+When bundled, `desk-stt-helper` is a separate executable distributed alongside
+Desk and invoked over stdin/stdout pipes. It links `dkaraush/tinyasr` pinned to
+commit `39021c5372df3d311c9968583c60331e03ab097b` (`https://github.com/dkaraush/tinyasr`).
+The full helper notice is emitted by `desk-stt-helper --license` and bundled in
+application resources as `stt-third-party.txt` whenever the helper is included.
+
+Model weights (`pl-cs-sk.tzf` and `silero_vad.onnx`) are downloaded on demand at
+runtime with SHA-256 verification and are **not** included in the Desk source
+repository or installer packages. `tinyasr` code and `.tzf` model files are
+licensed under **GPL-3.0-or-later** (trained primarily on YODAS v3, CC BY 3.0);
+Silero VAD (`silero_vad.onnx`) is licensed under the **MIT License**.
+
+```
+GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+Copyright (c) tinyasr authors and Desk contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+Full license text: https://www.gnu.org/licenses/gpl-3.0.en.html
+```
+
+## eSpeak NG (via `sherpa-rs` / `sherpa-onnx` for Piper TTS)
+
+Desk depends on `sherpa-rs` (`0.6.8`, backed by `sherpa-onnx` `v1.12.9`) with
+the `tts` feature enabled to support local Piper Polish speech synthesis. That
+build links **eSpeak NG** (`https://github.com/espeak-ng/espeak-ng`) for
+phonemization (statically on macOS; via bundled `sherpa-onnx` shared libraries
+on Linux and Windows).
+
+```
+GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+Copyright (c) 2005-2014 Jonathan Duddington
+Copyright (c) 2015-2026 eSpeak NG contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+Full license text: https://www.gnu.org/licenses/gpl-3.0.en.html
+```
+
 ## Local Reverb helper runtime
 
 The helper links the official llama.cpp runtime and TTS runner from

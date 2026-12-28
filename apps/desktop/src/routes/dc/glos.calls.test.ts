@@ -85,7 +85,7 @@ describe("native Agent dzwoni settings",()=>{
     expect(v1.callVoices.map((x:any)=>[x.name,x.active])).toEqual([
       ["Automatycznie",true],
       ["ChatGPT przez Codexa",false],
-      ["Na tym Macu (Whisper i Reverb)",false],
+      ["Na tym Macu (TinyASR i Reverb)",false],
     ]);
     expect(v1.callVoiceUsesOpenAi).toBe(true);
     expect(v1.callVoiceStatusLine).toContain("czeka na zgodę");
@@ -93,7 +93,7 @@ describe("native Agent dzwoni settings",()=>{
     expect(setCallVoice).toHaveBeenCalledWith("codex");
     c.props={...c.props,callVoice:"local",isMac:false,callVoiceStatus:{choice:"local",consent:"deny",effective:"local",reason:"choice_local",needsConsent:false,codexReady:true}};
     const v2=c.renderVals() as Record<string,any>;
-    expect(v2.callVoices[2].name).toBe("Na tym komputerze (Whisper i Piper)");
+    expect(v2.callVoices[2].name).toBe("Na tym komputerze (TinyASR i Piper)");
     expect(v2.callVoices[2].name).not.toContain("Mac");
     expect(v2.callVoiceUsesOpenAi).toBe(false);
     expect(v2.callVoiceStatusLine).toContain("wybrano na stałe");

@@ -21,6 +21,8 @@ pub(super) struct Sentence {
     pub audio: Vec<f32>,
     /// It began while Desk talked, and its sound was so much like Desk's own (1 at most).
     pub over_desk: Option<f32>,
+    /// Milliseconds from first loud cut-in block to phone hush when this sentence interrupted Desk.
+    pub cut_in_quiet_ms: Option<u32>,
     /// Set to `true` when call voice consent/choice changes mid-flight so stale audio is not sent to OpenAI.
     pub stt_cancel: Arc<AtomicBool>,
     /// Phone-side speech recognition sentence id when `ears` tracked this sentence.
@@ -78,6 +80,7 @@ impl TimingProbe {
             agent_ms: Some(agent_ms),
             tts_ms: Some(tts_ms),
             total_ms,
+            kind: None,
         });
     }
 }
@@ -341,7 +344,11 @@ impl Talk {
                 *self.heard_nobody.lock().unwrap() = Some(has_words(&text));
             }
             Ok(text) if has_words(&text) && self.allowed() => {
-                self.words(text.trim(), TimingProbe::new(route, speech_end, recognized_at));
+                self.words(
+                    text.trim(),
+                    TimingProbe::new(route, speech_end, recognized_at),
+                    sentence.cut_in_quiet_ms,
+                );
             }
             Ok(_) => {}
             Err(_) => self.cannot_hear(),
@@ -349,7 +356,7 @@ impl Talk {
     }
 
     /// Where words go is decided when they are known: a turn that ran when they were said may have ended.
-    fn words(self: &Arc<Self>, text: &str, probe: Arc<TimingProbe>) {
+    fn words(self: &Arc<Self>, text: &str, probe: Arc<TimingProbe>, cut_in_quiet_ms: Option<u32>) {
         let stop = is_stop(text);
         let (cut, told) = {
             let mut work = self.work.lock().unwrap();
@@ -359,6 +366,23 @@ impl Talk {
             let cut = self.voice.cut();
             if cut.told {
                 send_event(&self.out, json!({ "kind": "barge_in" }));
+                if let Some(quiet_ms) = cut_in_quiet_ms {
+                    let ts = crate::remote::now();
+                    let route = probe.route;
+                    eprintln!("call: cut-in detected at {ts} ({route}), quiet after {quiet_ms} ms");
+                    let (agent, model) = self.core.bridge().call_agent_meta(&self.call_id);
+                    self.core.bridge().call_record_timing(crate::call_timings::CallTimingEntry {
+                        ts,
+                        route: route.into(),
+                        agent,
+                        model,
+                        stt_ms: None,
+                        agent_ms: None,
+                        tts_ms: None,
+                        total_ms: quiet_ms,
+                        kind: Some(crate::call_timings::CALL_TIMING_KIND_BARGE_IN.into()),
+                    });
+                }
             }
             let unheard = work.answer == Some(cut.speech) && cut.open && !cut.sounded;
             let told = match work.turn.as_mut() {
@@ -641,18 +665,18 @@ impl Talk {
     }
 }
 
-fn plain_words(text: &str) -> Vec<String> {
+pub(crate) fn plain_words(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_string).collect()
 }
 
 /// Recognition of a noise gives nothing, or only punctuation.
-fn has_words(text: &str) -> bool {
+pub(crate) fn has_words(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
 }
 
 /// Desk's own words, back from the phone. A person can repeat them too, so the sound has to be like Desk as well, and one
 /// or two words need more of that. "Stop" is never Desk.
-fn is_own(text: &str, alike: f32, read: &VecDeque<Vec<String>>) -> bool {
+pub(crate) fn is_own(text: &str, alike: f32, read: &VecDeque<Vec<String>>) -> bool {
     let words = plain_words(text);
     let read: Vec<&String> = read.iter().flatten().collect();
     let alike = alike >= if words.len() < 3 { 0.8 } else { 0.7 };
@@ -660,7 +684,7 @@ fn is_own(text: &str, alike: f32, read: &VecDeque<Vec<String>>) -> bool {
 }
 
 /// A sound people make while they listen or clear their throat.
-fn is_murmur(text: &str) -> bool {
+pub(crate) fn is_murmur(text: &str) -> bool {
     plain_words(text).iter().all(|word| {
         let mut letters: Vec<char> = word.chars().collect();
         letters.dedup();

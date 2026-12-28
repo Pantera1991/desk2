@@ -65,6 +65,8 @@ export interface ChatHistoryPage {
   hasMoreInTranscript: boolean;
   recoveredComplete: boolean;
   updatedAt: number;
+  /** Path to a damaged history file/folder when part of this conversation could not be read. */
+  corruptPath?: string;
 }
 
 export interface MetaPatch {
@@ -98,6 +100,8 @@ export interface RecoverRequest {
   sessionId: string;
   olderChunk?: boolean;
   limit?: number;
+  /** When true, bypasses prior completion markers, quarantines damaged files, and recovers from transcript. */
+  repairCorrupt?: boolean;
 }
 
 export interface RecoverResult {
@@ -109,6 +113,8 @@ export interface RecoverResult {
   hasMoreInTranscript: boolean;
   complete: boolean;
   foundTranscript: boolean;
+  /** Path to the preserved `.corrupt-*` backup when a damaged history file was quarantined during recovery. */
+  quarantinedPath?: string;
 }
 
 export interface ChatHistoryBackend {
@@ -449,6 +455,21 @@ export async function flushAllChatHistory(): Promise<void> {
   await Promise.all([...flushers].map((fn) => fn().catch(() => {})));
 }
 
+export interface CorruptHistoryNotice {
+  /** True when Desk recovered the conversation from the agent's transcript; false when it could not be recovered. */
+  recovered: boolean;
+  /** Path to the preserved damaged file (or quarantined backup) for the "Show file" button. */
+  path: string;
+}
+
+/** Returns the damaged file path (or `""` if unknown) when `err` is a corrupt-history read error, or `null` otherwise. */
+export function corruptPathFromError(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (!/^corrupt history\b/i.test(msg)) return null;
+  const match = /^corrupt history (?:chunk|meta|file|directory)\s+(.+?):\s/i.exec(msg);
+  return match?.[1]?.trim() ?? "";
+}
+
 export interface HistoryWindowInfo {
   /** Number of earlier turns stored in the disk file before the currently loaded turns. */
   diskPrefix: number;
@@ -456,9 +477,11 @@ export interface HistoryWindowInfo {
   hasMoreTranscript: boolean;
   /** True while an older chunk is being loaded. */
   loading: boolean;
+  /** Set when part of this conversation's history file could not be read. */
+  corruptNotice?: CorruptHistoryNotice | null;
 }
 
-const EMPTY_WINDOW: HistoryWindowInfo = { diskPrefix: 0, hasMoreTranscript: false, loading: false };
+const EMPTY_WINDOW: HistoryWindowInfo = { diskPrefix: 0, hasMoreTranscript: false, loading: false, corruptNotice: null };
 const windowInfo = new Map<string, HistoryWindowInfo>();
 const olderLoaders = new Map<string, () => Promise<number>>();
 const windowListeners = new Set<() => void>();
@@ -473,19 +496,32 @@ export function getHistoryWindow(id: string): HistoryWindowInfo {
 
 export function setHistoryWindow(id: string, next: Partial<HistoryWindowInfo>) {
   const prev = windowInfo.get(id) ?? EMPTY_WINDOW;
+  const corruptNotice = next.corruptNotice !== undefined ? next.corruptNotice : (prev.corruptNotice ?? null);
   const merged: HistoryWindowInfo = {
     diskPrefix: next.diskPrefix ?? prev.diskPrefix,
     hasMoreTranscript: next.hasMoreTranscript ?? prev.hasMoreTranscript,
     loading: next.loading ?? prev.loading,
+    corruptNotice,
   };
+  const sameNotice =
+    merged.corruptNotice === prev.corruptNotice
+    || (
+      merged.corruptNotice !== null
+      && prev.corruptNotice !== null
+      && merged.corruptNotice !== undefined
+      && prev.corruptNotice !== undefined
+      && merged.corruptNotice.recovered === prev.corruptNotice.recovered
+      && merged.corruptNotice.path === prev.corruptNotice.path
+    );
   if (
     merged.diskPrefix === prev.diskPrefix
     && merged.hasMoreTranscript === prev.hasMoreTranscript
     && merged.loading === prev.loading
+    && sameNotice
   ) {
     return;
   }
-  if (!merged.diskPrefix && !merged.hasMoreTranscript && !merged.loading) windowInfo.delete(id);
+  if (!merged.diskPrefix && !merged.hasMoreTranscript && !merged.loading && !merged.corruptNotice) windowInfo.delete(id);
   else windowInfo.set(id, merged);
   emitWindowChange();
 }

@@ -125,7 +125,7 @@ export function RestoredSessions({ locked }: { locked: boolean }) {
                 flexDirection: "column",
                 gap: 6,
                 padding: "6px 10px",
-                borderRadius: 10,
+                borderRadius: 8,
                 background: "var(--canvas)",
                 border: "1px solid var(--hairline)",
               }}
@@ -192,7 +192,7 @@ export function RestoredSessions({ locked }: { locked: boolean }) {
                     maxHeight: 160,
                     overflow: "auto",
                     padding: "6px 8px",
-                    borderRadius: 6,
+                    borderRadius: 8,
                     background: "rgba(0,0,0,0.22)",
                   }}
                 >

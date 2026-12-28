@@ -12,7 +12,7 @@ export interface ModelOption {
 }
 
 export const MODELS: readonly ModelOption[] = [
-  { place: "Na tym Macu", name: "Parakeet v3 + Reverb-TTS", ms: 900, note: "Lokalne rozpoznawanie i synteza mowy" },
+  { place: "Na tym Macu", name: "TinyASR + Reverb-TTS", ms: 900, note: "Lokalne rozpoznawanie i synteza mowy" },
   { place: "Na serwerze GPU w sieci lokalnej", name: "Qwen3-ASR + Qwen3.8-Flash + Reverb-TTS", ms: 800, note: "GPU 128 GB, wspólny dla zespołu" },
   { place: "W chmurze", name: "Model głosowy w chmurze", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
 ];
@@ -32,7 +32,7 @@ export const DEFAULT_ENGINE_CHOICE: EngineChoiceId = "auto";
 
 export const ENGINE_CHOICES: readonly EngineChoiceOption[] = [
   { id: "auto", place: "Auto", name: "To, co jest dostępne", ms: 250, note: "Klucz z pęku, bez sieci wraca lokalnie" },
-  { id: "local", place: "Lokalnie", name: "Parakeet + Reverb", ms: 900, note: "Działa bez internetu" },
+  { id: "local", place: "Lokalnie", name: "TinyASR + Reverb", ms: 900, note: "Działa bez internetu" },
   { id: "openai", place: "OpenAI", name: "Realtime", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
   { id: "gemini", place: "Gemini", name: "Live", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
   { id: "claude", place: "Claude", name: "Kaskada STT, Claude, TTS", ms: 700, note: "Rozpoznawanie i głos zostają lokalnie", cloud: true },
@@ -47,12 +47,70 @@ export interface SpeechCatalogEntry {
   rec?: boolean;
 }
 
+export type SpeechLanguage = "pl" | "en";
+
+export const SPEECH_LANGUAGE_OPTIONS: readonly { id: SpeechLanguage; label: string }[] = [
+  { id: "pl", label: "Polski" },
+  { id: "en", label: "English" },
+];
+
+export function normalizeSpeechLanguage(raw?: string | null): SpeechLanguage {
+  return raw?.trim().toLowerCase() === "en" ? "en" : "pl";
+}
+
 export const SPEECH: readonly SpeechCatalogEntry[] = [
-  { id: "whisper-pl", name: "Whisper Large-v3-Turbo PL", kind: "rozpoznawanie mowy · PL (809M)", note: "3× dokładniejszy po polsku niż Small (rozumie slang i krótkie słowa, language=\"pl\"), 4-warstwowy szybki dekoder. Licencja MIT.", size: "988 MB", rec: true },
-  { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich (auto-wykrywanie języka).", size: "740 MB", rec: false },
+  { id: "tinyasr", name: "TinyASR Polski (pl/cs/sk)", kind: "rozpoznawanie mowy · PL/CS/SK · GPL-3.0", note: "Domyślny lokalny silnik mowy (~60 ms, ~60–200 MB RAM). Polski niezależnie od języka interfejsu; angielskie słowa z listy (commit, branch, worktree) działają bez przełączania języka.", size: "34 MB", rec: true },
+  { id: "tinyasr-en", name: "TinyASR English (en/es/it/pt)", kind: "rozpoznawanie mowy · EN/ES/IT/PT · GPL-3.0", note: "Opcjonalny pakiet angielski (także ES/IT/PT) — pobierany dopiero po ręcznym wyborze w ustawieniach Głosu.", size: "34 MB", rec: false },
   { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na zwykłym procesorze).", size: "64 MB", rec: true },
   { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
+
+export function localSttModelLabel(id: string | null | undefined, tr: (text: string) => string): string {
+  switch (id) {
+    case "tinyasr":
+      return tr("TinyASR Polski (pl/cs/sk)");
+    case "tinyasr-en":
+      return tr("TinyASR English (en/es/it/pt)");
+    default:
+      return tr("Brak pobranego modelu lokalnego");
+  }
+}
+
+export function localSttStatusLine(
+  status: VoiceModelStatus | null | undefined,
+  tr: (text: string) => string,
+): string {
+  if (!status) return tr("Sprawdzanie silnika rozpoznawania mowy…");
+  const stt = status.stt;
+  const configuredLang: SpeechLanguage = stt?.language === "en" ? "en" : "pl";
+  const targetModelId = configuredLang === "en" ? "tinyasr-en" : "tinyasr";
+  const activeId = stt?.active ?? status.activeSttId;
+  const activeName = localSttModelLabel(activeId, tr);
+  if (stt?.reason === "helper_missing") {
+    return tr("Brak pomocnika desk-stt-helper w tej paczce Deska");
+  }
+  if (stt?.reason === "downloading") {
+    const tiny = status.models.find((m) => m.id === targetModelId);
+    const pct = Math.round(tiny?.progress ?? 0);
+    return tr("Pobieram nowy model TinyASR (34 MB, {pct}%)…").replace("{pct}", String(pct));
+  }
+  if (stt?.reason === "offline") {
+    return tr("Brak internetu — nie można jeszcze pobrać modelu TinyASR (34 MB)");
+  }
+  if (!activeId) {
+    return configuredLang === "en"
+      ? tr("Pobierz pakiet TinyASR English (34 MB), aby rozpoznawać mowę po angielsku")
+      : tr("Pobierz model TinyASR (34 MB), aby włączyć lokalne rozpoznawanie mowy");
+  }
+  const prefix = tr("Pracuje teraz: {name}").replace("{name}", activeName);
+  if (stt?.reason === "restarted") {
+    return `${prefix} · ${tr("pomocnik uruchomiony ponownie po awarii")}`;
+  }
+  if (stt?.reason === "unheard") {
+    return `${prefix} · ${tr("ostatniego zdania nie dosłyszano")}`;
+  }
+  return prefix;
+}
 
 export const ICONS: Record<string, string> = {
   open: "M18 11V6a2 2 0 0 0-4 0v5m0-1V4a2 2 0 0 0-4 0v6m0 .5V6a2 2 0 0 0-4 0v8l-1-1a2 2 0 0 0-3 3l4 4c1.4 1.4 3 2 6 2h2a8 8 0 0 0 8-8V8a2 2 0 0 0-4 0v3",
@@ -290,9 +348,12 @@ export function speechModelRows(status: VoiceModelStatus | null | undefined): Sp
   const byId = new Map<string, VoiceModelInfo>((status?.models ?? []).map((m) => [m.id, m]));
   // The reason is about the engine that speaks now: with Piper there is none, and Reverb still cannot run (L-12).
   const reverbUnsupported = status?.tts?.reverb === false || status?.tts?.reason === "unsupported_platform";
+  const tinyUnsupported = status?.stt?.helperAvailable === false;
   return SPEECH.map((entry) => {
     const info = byId.get(entry.id);
-    const unsupported = entry.id === "reverb" && reverbUnsupported;
+    const unsupported =
+      (entry.id === "reverb" && reverbUnsupported) ||
+      ((entry.id === "tinyasr" || entry.id === "tinyasr-en") && tinyUnsupported);
     const state = info?.state ?? "missing";
     const pctNum = Math.max(0, Math.min(100, Math.round(info?.progress ?? (state === "ready" ? 100 : 0))));
     const size = info && info.sizeBytes > 0 ? formatModelSize(info.sizeBytes) : entry.size;
@@ -324,7 +385,7 @@ export function buildPipeline(modelIndex: number): { stages: PipelineStage[]; la
   const model = MODELS[modelIndex] ?? MODELS[0];
   const raw: [string, string, number, string][] = [
     ["Mikrofon", "mic", 10, ""],
-    ["Rozpoznawanie mowy", "audio", 120, "Parakeet TDT v3, pl"],
+    ["Rozpoznawanie mowy", "audio", 60, "TinyASR, pl"],
     ["Model", "model", model.ms, model.name],
     ["Reverb-TTS", "audio", 80, "Lokalnie"],
     ["Głośnik", "speaker", 10, ""],

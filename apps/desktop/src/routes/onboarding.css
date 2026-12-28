@@ -31,7 +31,7 @@
   border-color: color-mix(in oklab, var(--accent) 55%, transparent);
   background: color-mix(in oklab, var(--accent) 12%, transparent);
 }
-.onboard-card { border: 1px solid var(--hairline); border-radius: 20px; padding: 28px; min-width: 0; }
+.onboard-card { border: 1px solid var(--hairline); border-radius: 16px; padding: 28px; min-width: 0; }
 .onboard-card > h2 { margin-bottom: 20px; }
 .onboard-card fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
 .onboard-card .stack { gap: 16px; }
@@ -48,7 +48,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--elevated);
   transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
   overflow: hidden;

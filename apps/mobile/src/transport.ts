@@ -76,6 +76,11 @@ export interface DeskTransport {
     /** `phoneEars`: this phone may turn the words into text; without it only the computer does. */
     opts: { speaker: boolean; phoneEars: boolean; onEvent(e: CallAudioEvent): void; onLevel(level: number, source?: 'user' | 'agent'): void },
   ): Promise<CallAudioHandle>;
+  /** Opens an encrypted binary audio stream for live dictation via TinyASR on Desk (rejects on older Desks or when model is missing). */
+  openDictationAudio?(opts: {
+    onEvent(e: CallAudioEvent): void;
+    onLevel?(level: number, source?: 'user' | 'agent'): void;
+  }): Promise<CallAudioHandle>;
   /** Hangs up, or declines a ring when given its id. */
   callEnd(callId: string): Promise<void>;
   /** Confirms to the desktop that an incoming call is ringing on this phone (ignored by older Desks). */

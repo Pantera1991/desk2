@@ -20,6 +20,7 @@ import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOp
 import { TranscriptionPanel } from "@/components/TranscriptionPanel";
 import { choiceName, showsChat } from "@/lib/sessionPrompt";
 import { Component } from "./dc/glos.logic";
+import { formatModelSize, normalizeSpeechLanguage, type SpeechLanguage } from "./glosModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
 import { useTr } from "@/dc/useTr";
@@ -140,6 +141,7 @@ export function GlosView() {
   });
   const callVoiceChoice = normalizeCallVoiceChoice(layout?.callVoice);
   const callVoiceConsent = normalizeCallVoiceConsent(layout?.callVoiceConsent);
+  const speechLanguage = normalizeSpeechLanguage(layout?.speechLanguage);
   const { data: callVoiceStatus } = useQuery({
     queryKey: [...CALL_VOICE_STATUS_KEY, callVoiceChoice, callVoiceConsent],
     queryFn: () => api.callVoiceStatus(false),
@@ -314,7 +316,7 @@ export function GlosView() {
           });
           if (!current.active) { finish(); return; }
           invoked = true;
-          await api.voiceStart({ language: "pl-PL" });
+          await api.voiceStart({ language: speechLanguage === "en" ? "en-US" : "pl-PL" });
         } catch (e) {
           if (current.active && trialMounted.current) toast(t("toast.failed", { e: String(e) }));
           finish();
@@ -437,6 +439,15 @@ export function GlosView() {
           toast(t("glos.dlErrToast", { name: modelName, e: String(e) }));
         }
       },
+      removeLegacyModels: async () => {
+        try {
+          const freed = await api.voiceRemoveLegacyModels();
+          await qc.invalidateQueries({ queryKey: ["voice-models"] });
+          toast(tr("Usunięto stare modele (zwolniono {size}).").replace("{size}", formatModelSize(freed)));
+        } catch (e) {
+          toast(t("toast.failed", { e: String(e) }));
+        }
+      },
       downloadRecommended: async () => {
         const cur = qc.getQueryData<VoiceModelStatus>(["voice-models"]);
         if (!cur) return;
@@ -474,7 +485,7 @@ export function GlosView() {
         }
       },
     }),
-    [native, qc, t, toast, tr, voiceTrialDisabled, callEngine],
+    [native, qc, speechLanguage, t, toast, tr, voiceTrialDisabled, callEngine],
   );
 
   // Locked Desk: transcript lists and settings leave the query cache at once.
@@ -515,6 +526,12 @@ export function GlosView() {
         callVoiceConsent,
         callVoiceStatus,
         callVoiceTimings,
+        speechLanguage,
+        setSpeechLanguage: (next: SpeechLanguage) => {
+          void updateLayout({ speechLanguage: next })
+            .then(() => qc.invalidateQueries({ queryKey: ["voice-models"] }))
+            .catch((e) => toast(t("toast.failed", { e: String(e) })));
+        },
         setCallVoice: (next: CallVoiceChoice) => {
           void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
             .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }))

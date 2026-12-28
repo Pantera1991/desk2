@@ -141,7 +141,7 @@ fn stop(app: &AppHandle, disks: &Disks, k: &Known, lost: bool) {
             for id in chat_ids(&p.slug) {
                 chats.close(&id);
             }
-            if let backend::Backend::Tmux { tmux, .. } = &desk.sessions
+            if let Some(tmux) = desk.sessions.active_tmux()
                 && tmux.has_session(&p.slug)
                 && let Err(e) = tmux.sleep(&p.slug, &reason(&k.name))
             {
@@ -168,7 +168,7 @@ fn describe(app: &AppHandle, tile: &tiles::Tile, k: &Known) -> Paused {
     let desk = app.state::<App>();
     let (info, chats) = (&tile.info, app.state::<chat::Chats>());
     let (mut resume, mut started) = (tiles::terminal_id(&desk.hooks.state_dir, info), String::new());
-    if let backend::Backend::Tmux { tmux, .. } = &desk.sessions {
+    if let Some(tmux) = desk.sessions.active_tmux() {
         started = tmux.started_with(&info.slug);
         if info.agent == "codex"
             && let Some(pid) = tmux.pane_pid(&info.slug)
@@ -374,7 +374,7 @@ fn wake(app: &AppHandle, k: &Known, p: &Paused) -> Result<(), String> {
             carry_conversations(&projects, Path::new(old), Path::new(&p.path))?;
         }
     }
-    let backend::Backend::Tmux { tmux, .. } = &desk.sessions else { return Ok(()) };
+    let Some(tmux) = desk.sessions.active_tmux() else { return Ok(()) };
     if !tmux.is_asleep(&p.slug) {
         return Ok(());
     }
@@ -390,7 +390,8 @@ fn wake(app: &AppHandle, k: &Known, p: &Paused) -> Result<(), String> {
     let words: Vec<String> = (p.busy && !p.chat).then(|| continue_message(k, p)).into_iter().collect();
     let depth = tiles::depth(&desk.hooks.state_dir, &p.slug);
     let layout = layout::load(&desk.layout_path);
-    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), lock::Permit::Unlocked)
+    let swarm = app.try_state::<crate::flow::host::AppFlows>().is_some_and(|f| f.0.is_swarm_session(&p.slug));
+    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), swarm, lock::Permit::Unlocked)
 }
 
 /// Where each Claude account keeps its conversations.

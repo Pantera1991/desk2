@@ -186,6 +186,9 @@ pub struct Role {
     /// A session the owner has open already: it is asked, never opened or closed.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub session: Option<String>,
+    /// Runs once on the joined copy after all parts are joined and tested.
+    #[serde(skip_serializing_if = "off", default)]
+    pub after_join: bool,
 }
 
 impl Role {
@@ -272,12 +275,20 @@ impl Definition {
         let mut open: Vec<&str> = seen.iter().copied().collect();
         while let Some(at) = open.pop() {
             for l in self.links.iter().filter(|l| l.from == at && !self.is_back(l)) {
+                if self.role(&l.to).is_some_and(|r| r.after_join) {
+                    continue;
+                }
                 if seen.insert(l.to.as_str()) {
                     open.push(&l.to);
                 }
             }
         }
         seen
+    }
+
+    /// Read-only roles that check the joined whole once after all parts are joined.
+    pub fn whole_checks(&self) -> Vec<&Role> {
+        self.roles.iter().filter(|r| r.after_join).collect()
     }
 
     /// It changes the code of a part, so another session has to see it before it is joined.
@@ -417,7 +428,14 @@ impl Definition {
                 out.push(l.on.clone());
             }
         }
-        if out.is_empty() || !self.needs_checker(role) && out.len() < 2 && !out.iter().any(|r| r == DEFAULT_RESULT) {
+        if self.role(role).is_some_and(|r| r.after_join) {
+            if !out.iter().any(|r| r == DEFAULT_RESULT) {
+                out.push(DEFAULT_RESULT.into());
+            }
+            if !out.iter().any(|r| r == "nie-przeszlo") {
+                out.push("nie-przeszlo".into());
+            }
+        } else if out.is_empty() || !self.needs_checker(role) && out.len() < 2 && !out.iter().any(|r| r == DEFAULT_RESULT) {
             out.push(DEFAULT_RESULT.into());
         }
         out
@@ -616,7 +634,7 @@ impl Reader {
 
     fn role(&mut self, v: &Value) -> Option<Role> {
         let m = self.object(v, "roles")?;
-        self.keys(m, &["id", "name", "agent", "model", "effort", "account", "relay", "task", "access", "copy", "forEach", "leader", "group", "versions", "pick", "session"]);
+        self.keys(m, &["id", "name", "agent", "model", "effort", "account", "relay", "task", "access", "copy", "forEach", "leader", "group", "versions", "pick", "session", "afterJoin"]);
         let mut name = self.text(m, "name", 60);
         let mut id = self.text(m, "id", 64);
         if id.is_empty() {
@@ -671,6 +689,7 @@ impl Reader {
             versions: self.number(m, "versions", 2, MAX_VERSIONS).map(|n| n as u8),
             pick: self.flag(m, "pick"),
             session: self.optional(m, "session"),
+            after_join: self.flag(m, "afterJoin"),
         })
     }
 
@@ -960,15 +979,24 @@ fn connections(d: &mut Definition, r: &mut Reader) {
     d.start.retain(|s| seen.insert(s.clone()));
     let mut seen = BTreeSet::new();
     d.links.retain(|l| seen.insert((l.from.clone(), l.to.clone(), l.on.clone())));
+    whole_checks(d, r);
     let reached: BTreeSet<&str> = d.start.iter().flat_map(|s| d.reach(s)).collect();
-    for role in d.roles.iter().filter(|x| !d.start.contains(&x.id) && !reached.contains(x.id.as_str())) {
+    for role in d.roles.iter().filter(|x| !x.after_join && !d.start.contains(&x.id) && !reached.contains(x.id.as_str())) {
         r.push(tr!(
             format!("Do sesji „{}” nic nie prowadzi. Dodaj połączenie albo wpisz ją w start.", role.name),
             format!("Nothing leads to the session \"{}\". Add a link or put it in start.", role.name)
         ));
     }
     for role in d.roles.iter().filter(|x| d.needs_checker(&x.id)) {
-        let goes_on = |on: &String| d.links.iter().any(|l| l.from == role.id && l.on == *on && l.to != role.id && !d.is_back(l));
+        let goes_on = |on: &String| {
+            d.links.iter().any(|l| {
+                l.from == role.id
+                    && l.on == *on
+                    && l.to != role.id
+                    && !d.is_back(l)
+                    && d.role(&l.to).is_some_and(|target| !target.after_join)
+            })
+        };
         for on in d.results(&role.id).iter().filter(|on| !goes_on(on)) {
             let name = &role.name;
             r.push(tr!(
@@ -1001,6 +1029,86 @@ fn connections(d: &mut Definition, r: &mut Reader) {
     }
     if d.loops() && d.end == End::default() {
         d.end = End { empty_rounds: Some(2), hours: Some(8.0), ..End::default() };
+    }
+}
+
+/// Roles that check the joined whole (`afterJoin: true`) run once after all parts are joined.
+/// A read-only role chained behind a per-part reviewer (e.g. `robi -> sprawdza -> calosc`) would
+/// otherwise run separately for every part before joining: Desk promotes clean chains to `afterJoin`
+/// and rejects misplaced whole-check roles with a clear reason.
+fn looks_like_whole_check(role: &Role) -> bool {
+    let text = format!("{} {}", role.id.to_lowercase(), role.name.to_lowercase());
+    ["calosc", "całość", "całości", "po-zlaczeniu", "po złączeniu", "po scaleniu", "whole", "after-join", "after join", "after merge"]
+        .iter()
+        .any(|needle| text.contains(needle))
+}
+
+fn whole_checks(d: &mut Definition, r: &mut Reader) {
+    if d.is_swarm() {
+        let on_parts: BTreeSet<String> = d.on_parts().into_iter().map(str::to_string).collect();
+        let mut promote: Vec<String> = Vec::new();
+        for role in &d.roles {
+            if role.after_join || role.for_each || role.leader || role.pick || d.start.contains(&role.id) {
+                continue;
+            }
+            if !on_parts.contains(&role.id) {
+                continue;
+            }
+            let incoming: Vec<&Link> = d.links.iter().filter(|l| l.to == role.id && !d.is_back(l)).collect();
+            let from_writer = incoming.iter().any(|l| d.role(&l.from).is_some_and(|x| x.access == Access::Zmienia));
+            let from_part_reader = incoming
+                .iter()
+                .any(|l| on_parts.contains(&l.from) && d.role(&l.from).is_some_and(|x| x.access == Access::Czyta && !x.leader));
+            if from_part_reader && !from_writer {
+                let outgoing_ok = d.links.iter().filter(|l| l.from == role.id).all(|l| {
+                    l.on == "nie-przeszlo" && d.role(&l.to).is_some_and(|x| x.for_each && x.access == Access::Zmienia)
+                });
+                if role.access == Access::Czyta && role.session.is_none() && outgoing_ok {
+                    promote.push(role.id.clone());
+                } else {
+                    let name = &role.name;
+                    r.push(tr!(
+                        format!("Sesja „{name}” stoi w łańcuchu za sprawdzającym pojedynczej części, więc uruchomiłaby się osobno dla każdej części przed złączeniem. Jeśli ma sprawdzić całość raz po złączeniu wszystkich części, ustaw przy niej \"afterJoin\": true i \"access\": \"czyta\" (bez forEach). Jeśli ma sprawdzać każdą część osobno, połącz ją prosto od autora."),
+                        format!("The session \"{name}\" stands after a per-part reviewer, so it would run separately for every part before joining. To check the joined whole once after all parts are joined, set \"afterJoin\": true and \"access\": \"czyta\" (without forEach). To check each part separately, link it directly from the author.")
+                    ));
+                }
+            } else if from_writer && role.access == Access::Czyta && looks_like_whole_check(role) {
+                let name = &role.name;
+                r.push(tr!(
+                    format!("Sesja „{name}” ma sprawdzać całość, ale stoi na drodze pojedynczej części, więc zobaczyłaby tylko jedną kopię przed złączeniem. Zostaw osobną sesję sprawdzającą każdą część, a dla sprawdzenia całości po złączeniu dodaj sesję z \"afterJoin\": true (\"access\": \"czyta\")."),
+                    format!("The session \"{name}\" is meant to check the whole, but it sits on a single part's path and would only see one copy before joining. Keep a separate per-part reviewer, and add a role with \"afterJoin\": true (\"access\": \"czyta\") to check the joined whole.")
+                ));
+            }
+        }
+        for id in promote {
+            if let Some(role) = d.roles.iter_mut().find(|x| x.id == id) {
+                role.after_join = true;
+            }
+        }
+    }
+    for role in d.roles.iter().filter(|x| x.after_join) {
+        let name = &role.name;
+        if !d.is_swarm() {
+            r.push(tr!(
+                format!("Sesja „{name}” ma afterJoin: true, ale w tym workflow nie ma części (forEach: true)."),
+                format!("The session \"{name}\" has afterJoin: true, but this workflow has no parts (forEach: true).")
+            ));
+        }
+        if role.access != Access::Czyta || role.for_each || role.leader || role.pick || d.start.contains(&role.id) {
+            r.push(tr!(
+                format!("Sesja „{name}” sprawdza całość po złączeniu (afterJoin), więc ma access: czyta, nie ma forEach, leader ani pick i nie stoi w start."),
+                format!("The session \"{name}\" checks the joined whole (afterJoin), so it needs access: czyta, none of forEach/leader/pick, and must not be in start.")
+            ));
+        }
+        for l in d.links.iter().filter(|l| l.from == role.id) {
+            let valid_back = l.on == "nie-przeszlo" && d.role(&l.to).is_some_and(|x| x.for_each && x.access == Access::Zmienia);
+            if !valid_back {
+                r.push(tr!(
+                    format!("Sesja „{name}” sprawdza całość po złączeniu (afterJoin), więc może odsyłać tylko wynikiem „nie-przeszlo” do autora z forEach."),
+                    format!("The session \"{name}\" checks the joined whole (afterJoin), so it may only link back with \"nie-przeszlo\" to a forEach author.")
+                ));
+            }
+        }
     }
 }
 

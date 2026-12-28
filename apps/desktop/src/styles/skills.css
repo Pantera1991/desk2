@@ -27,10 +27,10 @@
 .skills .sk-bar{align-items:flex-end;gap:12px;border-bottom:1px solid var(--hairline);padding-top:1px}
 .skills .tabs{border:0}
 .skills .tabs button{padding:10px 16px 12px;font-size:13px}
-.skills .sk-search{width:min(310px,100%);border-radius:9px;padding:6px 10px;margin-bottom:8px;gap:8px}
+.skills .sk-search{width:min(310px,100%);border-radius:8px;padding:6px 10px;margin-bottom:8px;gap:8px}
 .skills .sk-search:focus-within{border-color:var(--accent)}
 .skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
-.skills .sk-table{border-radius:14px;overflow:auto}
+.skills .sk-table{border-radius:12px;overflow:auto}
 .skills .sk-empty{align-items:center;padding:var(--space-8)}
 .skills .matrix{width:100%;table-layout:auto}
 .skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
@@ -62,7 +62,7 @@
 .skills .sk-agents .row{gap:6px;font-size:11px}
 .skills .sk-plugin{min-height:188px;padding:20px;gap:12px}
 .skills .sk-plugin .btn-ghost[aria-pressed="true"]{color:var(--emerald)}
-.skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:6px;background:var(--hairline)}
+.skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:8px;background:var(--hairline)}
 .skills .sk-add{margin-bottom:8px}
 .skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;align-items:center}
 @media (prefers-reduced-motion:reduce){.skills .sk-spin,.skills .sk-drawer{animation:none}}

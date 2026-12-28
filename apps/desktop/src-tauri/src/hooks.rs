@@ -16,10 +16,10 @@ const SCRIPT: &str = r#"#!/bin/sh
 payload=$(cat)
 [ -n "$payload" ] || payload=null
 mkdir -p "$DESK_STATE_DIR" || exit 0
-# The word that Claude waits for input comes a minute after an answer and says nothing of what still works there or wakes it.
+# The word that Claude waits for input comes a minute after an answer and says nothing of what still works there, waits for approval, or wakes it.
 if [ "$1" = Notification ]; then
   case $payload in *'"notification_type":"idle_prompt"'*)
-    grep -q -e '^{"event":"Stop",.*"background_tasks":\[{' -e '^{"event":"Stop",.*"session_crons":\[{.*"recurring":false' "$DESK_STATE_DIR/$DESK_SLUG.json" 2>/dev/null && exit 0 ;;
+    grep -q -e '^{"event":"PermissionRequest",' -e '"notification_type":"permission_prompt"' -e '"notification_type":"elicitation_dialog"' -e '^{"event":"Stop",.*"background_tasks":\[{' -e '^{"event":"Stop",.*"session_crons":\[{.*"recurring":false' "$DESK_STATE_DIR/$DESK_SLUG.json" 2>/dev/null && exit 0 ;;
   esac
 fi
 now=$(date +%s)
@@ -1022,9 +1022,12 @@ pub fn record(dir: &Path, slug: &str, event: &str, payload: &str, ts: u64) -> st
     let payload: serde_json::Value =
         serde_json::from_str(payload.trim()).unwrap_or(serde_json::Value::Null);
     let file = dir.join(format!("{slug}.json"));
-    // The word that Claude waits for input comes a minute after an answer and says nothing of what still works there.
+    // The word that Claude waits for input comes a minute after an answer and must not hide waiting approvals or background work.
     if event == "Notification" && payload["notification_type"] == "idle_prompt"
-        && std::fs::read_to_string(&file).is_ok_and(|was| parse_state(slug, &was).is_some_and(|was| !was.background.is_empty() || was.wakes_at.is_some()))
+        && std::fs::read_to_string(&file).is_ok_and(|was| {
+            parse_state(slug, &was)
+                .is_some_and(|was| was.state == State::Waiting || !was.background.is_empty() || was.wakes_at.is_some())
+        })
     {
         return Ok(());
     }
@@ -1353,8 +1356,9 @@ mod tests {
         assert_eq!(after("PostToolUse", "{}", idle).event, "Notification");
         assert_eq!(after("Stop", r#"{"background_tasks":[]}"#, idle).event, "Notification");
         assert_eq!([after("Stop", WAKES, idle).event, after("Stop", REPEATS, idle).event], ["Stop", "Notification"]);
-        // A question is never left out.
+        // A question or waiting approval is never overwritten by idle_prompt.
         assert_eq!(after("Stop", &stop, r#"{"notification_type":"permission_prompt"}"#).state, State::Waiting);
+        assert_eq!(after("PermissionRequest", r#"{"tool_name":"Bash"}"#, idle).state, State::Waiting);
     }
 
     #[cfg(unix)]

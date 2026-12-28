@@ -174,11 +174,11 @@ export function Palette(props: PaletteProps) {
                 >
                   <span className="proj-dot" style={{ background: projectColor(p, colors, props.projectColors) }} />
                   <span style={{ fontWeight: 500 }}>{p.name}</span>
-                  <span className="mono subtle" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  <span className="mono subtle" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                     {p.path}
                   </span>
                 </button>
-                <span className="mono" style={{ fontSize: 10, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
+                <span className="mono" style={{ fontSize: 11, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
                 {!isRemoved(p) && <button
                   type="button"
                   className="icon-btn"
@@ -217,7 +217,7 @@ export function Palette(props: PaletteProps) {
             <div className="muted" style={{ padding: "16px 10px" }}>{t("pal.empty")}</div>
           )}
         </div>
-        <div className="mono subtle" style={{ padding: "8px 12px", borderTop: "1px solid var(--hairline)", fontSize: 10 }}>
+        <div className="mono subtle" style={{ padding: "8px 12px", borderTop: "1px solid var(--hairline)", fontSize: 11 }}>
           {fmtHint(t("pal.hint"))}
         </div>
       </div>

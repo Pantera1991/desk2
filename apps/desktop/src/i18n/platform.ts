@@ -39,13 +39,13 @@ const portable = new Map<string, MessageKey>([
 const elsewhere = new Map<string, string | { pl: string; en: string }>([
   ["Dzwoni na Macu.", { pl: "Dzwoni na komputerze.", en: "Ringing on this computer." }],
   ["Globalne dyktowanie wszędzie (Fn · ⌥⇧D)", { pl: "Globalne dyktowanie wszędzie (Alt+Shift+D)", en: "Global dictation everywhere (Alt+Shift+D)" }],
-  ["Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”", "Wbudowany Whisper Large-v3-Turbo PL offline na tym komputerze. Szybki, ale gubi krótkie słowa, na przykład „tak”"],
+  ["Wbudowany TinyASR offline (34 MB, ~60 ms) na tym Macu — działa lokalnie bez internetu", "Wbudowany TinyASR offline (34 MB, ~60 ms) na tym komputerze — działa lokalnie bez internetu"],
   // Reverb runs only in the macOS package (L-12).
   ["Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Reverb (brak głosu na żywo w tej wersji Codexa).", "Teraz używany: ChatGPT słucha przez Codexa, odpowiada agent i mówi Piper (brak głosu na żywo w tej wersji Codexa)."],
   ["Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS", "Wbudowany serwer Desk · Qwen3-VL-2B · głos Piper"],
-  ["{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", "{model} · Parakeet + Piper · {steps} kroków · {actions} akcji"],
-  ["Parakeet v3 + Reverb-TTS", { pl: "Parakeet v3 + Piper", en: "Parakeet v3 + Piper" }],
-  ["Parakeet + Reverb", { pl: "Parakeet + Piper", en: "Parakeet + Piper" }],
+  ["{model} · TinyASR + Reverb · {steps} kroków · {actions} akcji", "{model} · TinyASR + Piper · {steps} kroków · {actions} akcji"],
+  ["TinyASR + Reverb-TTS", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
+  ["TinyASR + Reverb", { pl: "TinyASR + Piper", en: "TinyASR + Piper" }],
   // Saving in an editor, where ⌘S is not the shortcut of the side panel.
   ["⌘S", { pl: "Ctrl+S", en: "Ctrl+S" }],
   ["Cofnij operację Git (⌘Z / Ctrl+Z)", { pl: "Cofnij operację Git (Ctrl+Z)", en: "Undo Git operation (Ctrl+Z)" }],

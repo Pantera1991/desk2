@@ -220,7 +220,13 @@ fn add_install_dirs() {
     let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
-    for dir in [h.join(".local").join("bin"), h.join(".opencode").join("bin")] {
+    let mut extras = vec![h.join(".local").join("bin"), h.join(".opencode").join("bin")];
+    #[cfg(not(windows))]
+    {
+        extras.push(PathBuf::from("/opt/homebrew/bin"));
+        extras.push(PathBuf::from("/usr/local/bin"));
+    }
+    for dir in extras {
         if !paths.contains(&dir) {
             paths.push(dir);
         }

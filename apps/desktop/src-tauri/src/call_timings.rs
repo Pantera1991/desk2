@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 pub const MAX_CALL_TIMINGS: usize = 50;
+pub const CALL_TIMING_KIND_BARGE_IN: &str = "barge_in";
 const FILE_NAME: &str = "call-timings.json";
 
-/// One completed voice-call reply timing record (metadata and millisecond durations only).
+/// One completed voice-call reply timing or cut-in silence trace (metadata and ms only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallTimingEntry {
-    /// Unix timestamp in seconds when the reply started speaking.
+    /// Unix timestamp in seconds when the reply started speaking or cut-in was detected.
     pub ts: u64,
     /// Path identifier: `"codex"`, `"codex_stt"`, `"phone"`, or `"whisper"`.
     pub route: String,
@@ -30,8 +31,11 @@ pub struct CallTimingEntry {
     /// Milliseconds from first agent reply chunk to first outgoing audio frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_ms: Option<u32>,
-    /// Milliseconds from end of user speech to first outgoing audio frame.
+    /// Milliseconds from end of user speech to first outgoing audio frame, or cut-in to quiet.
     pub total_ms: u32,
+    /// Optional record kind: omitted for normal reply timings, `"barge_in"` for cut-in traces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 static FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -107,13 +111,30 @@ mod tests {
                     agent_ms: Some(1200 + i),
                     tts_ms: Some(350),
                     total_ms: 1950 + i,
+                    kind: None,
                 },
             );
         }
+        record(
+            &dir,
+            CallTimingEntry {
+                ts: 1_700_000_060,
+                route: "codex".into(),
+                agent: "claude".into(),
+                model: "sonnet".into(),
+                stt_ms: None,
+                agent_ms: None,
+                tts_ms: None,
+                total_ms: 215,
+                kind: Some(CALL_TIMING_KIND_BARGE_IN.into()),
+            },
+        );
         let entries = list(&dir);
         assert_eq!(entries.len(), MAX_CALL_TIMINGS);
-        assert_eq!(entries.first().unwrap().ts, 1_700_000_010);
-        assert_eq!(entries.last().unwrap().ts, 1_700_000_059);
+        assert_eq!(entries.first().unwrap().ts, 1_700_000_011);
+        assert_eq!(entries.last().unwrap().ts, 1_700_000_060);
+        assert_eq!(entries.last().unwrap().kind.as_deref(), Some(CALL_TIMING_KIND_BARGE_IN));
+        assert_eq!(entries.last().unwrap().total_ms, 215);
 
         let raw = fs::read_to_string(path_in(&dir)).unwrap();
         assert!(!raw.contains("text"));

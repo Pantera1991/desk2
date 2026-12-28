@@ -440,16 +440,25 @@ export function runOf(view: FlowView, runs: FlowRun[]): FlowRun | undefined {
   return own.find((r) => !isOver(r)) ?? own.find((r) => r.id === view.run) ?? own.sort((a, b) => b.startedMs - a.startedMs)[0];
 }
 
-/** The sessions that runs opened, by slug: how each is called and the project it works for. */
-export const flowSessions = (runs: FlowRun[]): Map<string, { title: string; project: string }> =>
+/** The sessions that runs opened, by slug: how each is called, the project it works for, and whether it waits for approval. */
+export const flowSessions = (runs: FlowRun[]): Map<string, { title: string; project: string; waiting?: boolean }> =>
   new Map(
-    runs.flatMap((run) =>
+    runs.flatMap((run) => {
+      const live = !isOver(run);
       // A role that works on parts has a session for each of them, `role~number`; a finished one is known by its slug only.
-      [...Object.entries(run.sessions ?? {}).map(([slug, s]) => [s.role, slug] as const), ...Object.entries(run.roles).map(([key, r]) => [key, r.slug] as const)].flatMap(([key, slug]) => {
+      const entries: [string, string | null, boolean][] = [
+        ...Object.entries(run.sessions ?? {}).map(([slug, s]): [string, string | null, boolean] => [s.role, slug, false]),
+        ...Object.entries(run.roles).map(([key, r]): [string, string | null, boolean] => [
+          key,
+          r.slug,
+          live && (r.phase === "approval" || (r.phase === "opening" && r.turn === "approval")),
+        ]),
+      ];
+      return entries.flatMap(([key, slug, waiting]) => {
         const role = run.def.roles.find((r) => r.id === baseRole(key));
-        return slug && role ? [[slug, { title: `${role.name} · ${run.name}`, project: run.project }] as const] : [];
-      }),
-    ),
+        return slug && role ? [[slug, { title: `${role.name} · ${run.name}`, project: run.project, ...(waiting ? { waiting: true } : {}) }] as const] : [];
+      });
+    }),
   );
 
 /** What goes on now comes first, also when its file is gone from the project; then the one changed last. */

@@ -4,8 +4,8 @@ import { copyText } from "@/lib/clipboard";
 import { tmuxCommand, tmuxText } from "@/lib/tmuxHelp";
 import { useToast } from "./ui/toast";
 
-/** Said before the click: without tmux a workflow would only refuse to start (M-31). */
-export function TmuxNeeded() {
+/** Said before the click: without tmux a workflow or swarm would only refuse to start (M-31, N-14). */
+export function TmuxNeeded({ what = "flow" }: { what?: "flow" | "swarm" } = {}) {
   const tr = useTr();
   const toast = useToast();
   const command = tmuxCommand();
@@ -14,7 +14,7 @@ export function TmuxNeeded() {
     <div className="fl-warn" role="note">
       <TriangleAlert size={14} aria-hidden="true" />
       <div>
-        <p>{tmuxText("flow", tr)}</p>
+        <p>{tmuxText(what, tr)}</p>
         <div className="row wrap">
           <code className="mono">{command}</code>
           <button type="button" className="btn-ghost btn-sm" onClick={copy}>
