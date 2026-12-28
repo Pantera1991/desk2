@@ -15,10 +15,10 @@ export function Mark({ is }: { is: MarkState }) {
   );
 }
 
-/** Which rows came after the first look. Only those come in with a motion: history is simply there. */
-export function useArrived(keys: string[]): (key: string) => true | undefined {
+/** Which rows came after the first look, while things may move (`animate`). Only those come in with a motion: history is simply there. */
+export function useArrived(keys: string[], animate = true): (key: string) => true | undefined {
   const known = useRef<{ first: Set<string>; later: Set<string> } | null>(null);
   known.current ??= { first: new Set(keys), later: new Set() };
-  for (const key of keys) if (!known.current.first.has(key)) known.current.later.add(key);
+  for (const key of keys) if (!known.current.first.has(key) && !known.current.later.has(key)) known.current[animate ? "later" : "first"].add(key);
   return (key) => known.current!.later.has(key) || undefined;
 }

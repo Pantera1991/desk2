@@ -12,9 +12,9 @@
 :is(.app2, .menu, .dialog, .se-ctx-menu) button:not(:disabled):active { scale: var(--press, 0.97); }
 /* A wide row would move too far: it answers with its ground. */
 :is(.menu, .se-ctx-menu, .palette, .tree, .tabs) button, .nav-btn, button.li, .choice, .more-item, .nz-list button,
-:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-step, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row), :is(.st-list, .st-pairs) > button, :is(.ftab, .cx-fold) button { --press: 1; }
+:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row), :is(.st-list, .st-pairs) > button, :is(.ftab, .cx-fold) button { --press: 1; }
 :is(.menu, .palette, .tree) button:not(.switch, .btn-primary):active, .se-ctx-item:active, .nav-btn:active, button.li:active, .choice:active, .more-item:active, .nz-list button:active,
-:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-step, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row):active, :is(.st-list, .st-pairs) > button:active, :is(.ftab, .cx-fold, .tabs) button:active { background-color: color-mix(in oklab, var(--fg) 10%, transparent); }
+:is(.se-item, .se-host, .se-project, .se-work, .se-helper, .conv-main, .cx-head, .cx-over, .cx-sum-row, .cx-more, .question-option, .ptab-main, .opt-choice, .st-row):active, :is(.st-list, .st-pairs) > button:active, :is(.ftab, .cx-fold, .tabs) button:active { background-color: color-mix(in oklab, var(--fg) 10%, transparent); }
 
 /* ---- Button ---- */
 .btn-primary, .btn-ghost { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1\.5); min-height: 28px; padding: var(--space-1\.5) var(--space-3); font-size: 12px; }

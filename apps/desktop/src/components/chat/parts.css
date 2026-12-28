@@ -9,24 +9,15 @@
 
 /* an answer: its parts in the order in which they happened */
 .cx-parts { display:flex; flex-direction:column; gap:12px; min-width:0 }
-.cx-steps { display:flex; flex-direction:column; min-width:0; font-size:13px; line-height:20px; color:var(--fg-muted) }
-.cx-step { display:flex; align-items:center; gap:var(--space-2); width:calc(100% + 16px); min-height:28px; margin-inline:-8px; padding:var(--space-1) var(--space-2); border-radius:8px; text-align:left }
-button.cx-step:hover { background:var(--cx-hover); color:var(--fg) }
 /* A row that opens and names a session: the button lies under its content, so that the name can be clicked by itself. */
 .cx-linked { position:relative }
 .cx-over { position:absolute; inset:0; border-radius:inherit; cursor:pointer }
 .cx-linked > .cx-over:focus-visible { outline-offset:-2px }
 .cx-linked[data-open] > .cx-chev { transform:rotate(90deg) }
-.cx-step.cx-linked:hover { background:var(--cx-hover); color:var(--fg) }
 .cx-head.cx-linked:hover { background:var(--cx-hover) }
-.cx-step svg { flex:none }
 .cx-verb { flex:none }
 .cx-what { font-family:var(--font-mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 .cx-command { font-size:var(--text-ui) }
-.cx-inner { display:flex; flex-direction:column; margin-left:6px; padding-left:var(--space-4); position:relative; min-width:0 }
-.cx-inner::before { content:""; position:absolute; left:0; top:4px; bottom:4px; width:1px; background:var(--hairline-strong) }
-.cx-inner > .cx-out { border:1px solid var(--hairline); border-radius:8px; margin:4px 0 }
-.cx-think { padding:2px 0; font-size:13px; line-height:21px; color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere }
 .cx-answers { display:flex; flex-direction:column; gap:4px; padding-left:16px; border-left:2px solid var(--hairline-strong); font-size:14px; line-height:20px; overflow-wrap:anywhere }
 .cx-answers b { font-weight:600 }
 
@@ -65,13 +56,6 @@ button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-ho
 .cx-ok { flex:none; color:var(--fg-muted); font:12px var(--font-mono); white-space:nowrap }
 .cx-bad { flex:none; color:var(--rose); font:12px var(--font-mono); white-space:nowrap }
 
-.cx-plan { list-style:none; margin:0; padding:0 12px 10px; display:flex; flex-direction:column; gap:var(--space-0\.5); font-size:13px; line-height:20px }
-.cx-plan li { display:flex; gap:var(--space-2); align-items:flex-start; overflow-wrap:anywhere }
-/* As high as a line of the text, so the icon stands in the middle of the first one. */
-.cx-plan svg { flex:none; height:20px; color:var(--fg-subtle) }
-.cx-plan li[data-state="done"] { color:var(--fg-muted) }
-.cx-plan li[data-state="done"] svg { color:var(--emerald) }
-.cx-plan li[data-state="now"] svg { color:var(--fg) }
 
 /* a picture that was made: its place has the size of the picture from the start */
 .cx-picture { background:var(--cx-well); border-bottom:1px solid var(--hairline) }
@@ -85,7 +69,6 @@ figure.cx-card { margin:0 }
 .cx-picture-said { align-items:flex-start; padding-block:10px; color:var(--fg-muted) }
 .cx-picture-said svg { height:20px }
 
-.cx-role { flex:none; font-size:12px }
 .cx-agent { display:flex; flex-direction:column; gap:12px; padding:12px; border-top:1px solid var(--hairline) }
 
 .cx-sum-row { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:32px; padding:0 12px; text-align:left; font-size:13px; border-top:1px solid var(--hairline) }
@@ -160,9 +143,7 @@ figure.cx-card { margin:0 }
 .cx-fold-in { overflow:hidden; min-height:0 }
 
 .cx-part-enter { animation:cxPartIn var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
-.cx-step-enter { animation:cxStepIn var(--m-base, 200ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both }
 @keyframes cxPartIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }
-@keyframes cxStepIn { from { opacity:0; transform:translateY(5px) } to { opacity:1; transform:none } }
 
 .cx-step-ico { position:relative; width:15px; height:15px; flex:none; display:inline-grid; place-items:center }
 .cx-step-ico svg { position:absolute; inset:0 }
@@ -183,7 +164,7 @@ figure.cx-card { margin:0 }
 
 @media (prefers-reduced-motion: reduce) {
   .cx-chev, .cx-fold, .cx-step-ico .cx-ico-spin, .cx-step-ico .cx-ico-check { transition:none }
-  .cx-part-enter, .cx-step-enter, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
+  .cx-part-enter, .cx-step-ico[data-state="running"] .cx-ico-spin, .cx-dcur.is-roll, .cx-dprev { animation:none }
   .cx-dprev { display:none }
 }
 

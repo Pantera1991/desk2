@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Chevron } from "@/components/chat/icons";
 import { useTr } from "@/dc/useTr";
@@ -21,17 +21,21 @@ const WORD = { running: "pracuje", done: "gotowe", failed: "błąd" } as const;
 const FACES = 4;
 
 /** Everyone an agent has called to help: a row of faces that opens into who does what. */
-export function HelperGroup({ lead, leadAvatar, helpers, defaultOpen = false, onOpen }: {
+export function HelperGroup({ lead, leadAvatar, helpers, defaultOpen = false, animate, detail, onOpen }: {
   lead: string;
   leadAvatar: string;
   helpers: Helper[];
   defaultOpen?: boolean;
+  /** Whether a helper that comes now may move. */
+  animate?: boolean;
+  /** The work of each, right under its row. */
+  detail?: (id: string) => ReactNode;
   /** Shows the work of one of them. */
   onOpen: (id: string) => void;
 }) {
   const tr = useTr();
   const [open, setOpen] = useState(defaultOpen);
-  const arrived = useArrived(helpers.map((h) => h.id));
+  const arrived = useArrived(helpers.map((h) => h.id), animate);
   const count = (status: Helper["status"]) => helpers.filter((h) => h.status === status).length;
   const [working, failed, n] = [count("running"), count("failed"), helpers.length];
   return (
@@ -64,6 +68,7 @@ export function HelperGroup({ lead, leadAvatar, helpers, defaultOpen = false, on
                 </span>
                 <span className={h.status === "failed" ? "kw-sum kw-bad" : "kw-sum"}><Mark is={MARK[h.status]} />{tr(WORD[h.status])}</span>
               </button>
+              {detail && <div className="kw-detail">{detail(h.id)}</div>}
             </li>
           ))}
         </ul>

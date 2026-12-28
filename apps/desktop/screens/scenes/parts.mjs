@@ -57,10 +57,10 @@ const WAITS = [
 const scene = (id, screen, list, states) => ({ id: `element: ${id}`, group: "elementy", screen, setup: { parts: list }, states });
 
 export const PARTS = [
-  scene("tok pracy", "rozmowa", trail({ title: "Myśli…", time: "12 s", steps: STEPS, defaultOpen: true }), [
+  scene("tok pracy", "rozmowa", trail({ title: "Myśli…", end: "12 s", steps: STEPS, defaultOpen: true }), [
     { name: "kroki i źródła" },
-    { name: "doszedł krok", steps: [parts(trail({ title: "Myśli…", time: "14 s", steps: [...STEPS, RUN], defaultOpen: true }))] },
-    { name: "krok z błędem", steps: [parts(trail({ title: "Myślał", time: "19 s", steps: [...STEPS, { ...RUN, state: "bad" }], defaultOpen: true }))] },
+    { name: "doszedł krok", steps: [parts(trail({ title: "Myśli…", end: "14 s", steps: [...STEPS, RUN], defaultOpen: true }))] },
+    { name: "krok z błędem", steps: [parts(trail({ title: "Myślał", end: "19 s", steps: [...STEPS, { ...RUN, state: "bad" }], defaultOpen: true }))] },
     { name: "wszystkie źródła", steps: [click("css:.kw-more")] },
     { name: "zwinięty", steps: [click("css:.kw-trail-head")] },
   ]),

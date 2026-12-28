@@ -2,24 +2,44 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
-import type { Turn } from "@/lib/chatModel";
+import type { Block, SubagentCard, Turn } from "@/lib/chatModel";
 import { AnswerParts } from "./AnswerParts";
 import { helperWork } from "./helperWork";
 import { RichMarkdown } from "./RichMarkdown";
 
 export { helperWork };
 
+/** What one helper did: its steps and what it gave back. */
+export interface Work { turnId: string; children: Block[]; card: SubagentCard }
+
+export function HelperWork({ chatId, root, work: { turnId, children, card } }: { chatId: string; root: string; work: Work }) {
+  const tr = useTr();
+  const result = card.result.trim();
+  if (!children.length && !result) return <p className="muted">{tr("Podagent jeszcze nic nie zrobił.")}</p>;
+  const said = children.some((b) => b.kind === "text" && b.text.trim() === result);
+  return (
+    <>
+      <AnswerParts chatId={chatId} turnId={turnId} blocks={children} view="full" root={root} running={card.status === "running"} agentName={card.agent} nested />
+      {!said && result && <div className="say"><RichMarkdown text={card.result} root={root} /></div>}
+    </>
+  );
+}
+
 /** What an agent without a tile of its own does, live, opened from the list of sessions. */
-export function HelperDialog({ chatId, turns, root, helperId, onClose }: { chatId: string; turns: readonly Turn[]; root: string; helperId: string; onClose: () => void }) {
+export function HelperDialog({ turns, helperId, ...rest }: { chatId: string; turns: readonly Turn[]; root: string; helperId: string; onClose: () => void }) {
+  const found = helperWork(turns, helperId);
+  return <HelperWindow {...rest} work={found && { turnId: found.turnId, children: found.block.children, card: found.card }} />;
+}
+
+/** The same window, opened from the conversation itself. */
+export function HelperWindow({ chatId, root, work, onClose }: { chatId: string; root: string; work: Work | null; onClose: () => void }) {
   const tr = useTr();
   const ref = useRef<HTMLDialogElement>(null);
-  const work = helperWork(turns, helperId);
   useEffect(() => {
     const node = ref.current;
     if (node && !node.open) node.showModal();
     return () => node?.close();
   }, []);
-  const said = work?.block.children.some((b) => b.kind === "text" && b.text.trim() === work.card.result.trim());
   return createPortal(
     <dialog
       ref={ref}
@@ -34,12 +54,7 @@ export function HelperDialog({ chatId, turns, root, helperId, onClose }: { chatI
       </div>
       {work && <p className="muted" role="status" style={{ margin: 0 }}>{work.card.agent} · {tr(work.card.status === "running" ? "pracuje" : work.card.status === "failed" ? "błąd" : "zakończony")}</p>}
       <div className="se-helper-work" tabIndex={0}>
-        {!work ? <p className="muted">{tr("Tej pracy nie ma już w rozmowie.")}</p>
-          : !work.block.children.length && !work.card.result ? <p className="muted">{tr("Podagent jeszcze nic nie zrobił.")}</p>
-          : <>
-            <AnswerParts chatId={chatId} turnId={work.turnId} blocks={work.block.children} view="full" root={root} running={work.card.status === "running"} nested />
-            {!said && work.card.result.trim() && <div className="say"><RichMarkdown text={work.card.result} root={root} /></div>}
-          </>}
+        {work ? <HelperWork chatId={chatId} root={root} work={work} /> : <p className="muted">{tr("Tej pracy nie ma już w rozmowie.")}</p>}
       </div>
     </dialog>,
     document.body,
