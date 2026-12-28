@@ -47,7 +47,7 @@ export interface CallChatHandle {
   /** The own conversation of a bot that called and said `greeting`. */
   openBot?(botId: string, greeting: string): Promise<string>;
   /** `written`: typed, and the answer is not read out. */
-  send(chatId: string, text: string, attachments?: ChatAttachment[], written?: boolean): Promise<void>;
+  send(chatId: string, text: string, attachments?: ChatAttachment[], written?: boolean, botCall?: true): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   flush(): void;
   isBusy(chatId: string): boolean;
@@ -64,6 +64,7 @@ export interface CallBackend {
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
   callPendingDismiss?(id: string): Promise<boolean>;
+  botCallCheckRing?(id: string): Promise<void>;
   agentCallAnswer?(id: string): Promise<string>;
   agentCallSay?(id: string, text: string, written?: boolean): Promise<string>;
   /** Claude's own spoken conversation in that session; resolves when it listens, fails when there can be none. */
@@ -421,6 +422,15 @@ export class CallEngine {
     // A bot has its own folder and rights.
     const resolved = call.botId ? null : await this.resolveCwd(call);
     if ((!resolved && !call.botId) || this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
+    if (call.botId && this.backend.botCallCheckRing) {
+      try {
+        await this.backend.botCallCheckRing(call.id);
+      } catch (e) {
+        this.reportError(e);
+        return;
+      }
+      if (this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
+    }
     // One atomic claim decides who has the call: a phone that picked up first wins, and then
     // nothing happens here (no chat, no microphone, no first prompt).
     if (this.backend.callPendingDismiss) {
@@ -464,7 +474,10 @@ export class CallEngine {
       this.speakSentences(greeting);
     }
     if (initialPrompt) {
-      void this.chat.send(chatId, initialPrompt).catch((e) => this.reportError(e));
+      const sent = call.botId
+        ? this.chat.send(chatId, initialPrompt, undefined, undefined, true)
+        : this.chat.send(chatId, initialPrompt);
+      void sent.catch((e) => this.reportError(e));
     }
   }
 
@@ -673,6 +686,8 @@ export class CallEngine {
     const text = rawText.trim();
     const chatId = this.state.chatId;
     if (!text || this.state.phase !== "active" || !chatId) return;
+    const call = this.state.call;
+    const botCall = call?.botId ? true : undefined;
     if (fromVoice && !this.state.call?.sessionSlug) {
       if (isWhisperNoise(text)) return;
       const norm = normalizeSpeechWords(text).join(" ");
@@ -789,8 +804,9 @@ export class CallEngine {
         // Screen Recording not granted yet — continue this turn voice-only without nagging.
       }
     }
-    const sendPromise = attachments.length || !speakReply
-      ? this.chat.send(chatId, wireText, attachments, !speakReply)
+    if (this.state.phase !== "active" || this.state.chatId !== chatId || this.state.call !== call) return;
+    const sendPromise = attachments.length || !speakReply || botCall
+      ? this.chat.send(chatId, wireText, attachments, !speakReply, botCall)
       : this.chat.send(chatId, wireText);
     await sendPromise.catch((e) => {
       this.dispatch({ type: "set_thinking", thinking: false });
@@ -938,7 +954,7 @@ export class CallEngine {
         this.pendingVoiceLines = [];
         if (queued) {
           this.dispatch({ type: "set_thinking", thinking: true });
-          void this.chat.send(this.state.chatId, queued).catch((e) => {
+          void this.chat.send(this.state.chatId, queued, undefined, undefined, this.state.call?.botId ? true : undefined).catch((e) => {
             this.dispatch({ type: "set_thinking", thinking: false });
             this.reportError(e);
           });

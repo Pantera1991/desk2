@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- Voice calls require OpenAI consent for each bot before sending words, including when a limit switches the call to Codex. Revoke consent in Chat and Voice settings.
 - The gesture library and shortcuts show gestures that Desk recognizes on this system.
 - On macOS, system quit asks about unsaved files and warns which drafts will be lost.
 - Proof cards show appearance as unchecked when the worktree lacks a launch command or dependencies.

@@ -304,7 +304,7 @@ export class PhoneBridge {
     const before = store.get(thread)?.chat.turns.length ?? 0;
     mine.sent = true;
     const hint = [written ? "" : CALL_HINT, note].filter(Boolean).join("\n\n") || undefined;
-    const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint).then(() => true);
+    const sent = store.send(thread, [text, ...mine.extra].join("\n"), [], false, hint, slug ? undefined : true).then(() => true);
     let lastActivity: string | null = null;
     let lastSaid = "";
     for (let idle = 0, unread = 0; ; await later(250, null)) {
@@ -357,7 +357,7 @@ export class PhoneBridge {
     if (store.canSteer(thread)) {
       // Marked first: the agent can read it before the call returns.
       given.push(text);
-      if (await store.steer(thread, crypto.randomUUID(), note)) {
+      if (await store.steer(thread, crypto.randomUUID(), note, [], thread.startsWith("bot:") ? true : undefined)) {
         await Promise.resolve(invoke("bot_call_progress", { id: call, activity: null, text: "" })).catch(() => {});
         return "taken";
       }

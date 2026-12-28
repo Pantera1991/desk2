@@ -679,7 +679,8 @@ impl remote::Bridge for AppBridge {
 
     fn call_agent_is_codex(&self, call_id: &str) -> bool {
         if bot_calls::is_call(call_id) {
-            return bot_calls::uses_codex(call_id);
+            // Bot calls have their own consent, checked before answering and before sending words.
+            return false;
         }
         if agent_calls::is_call(&self.app, call_id) {
             return agent_calls::uses_codex(&self.app, call_id);
@@ -777,6 +778,11 @@ impl remote::Bridge for AppBridge {
 
     fn call_voice_allows_openai(&self) -> bool {
         call_allows_openai(&self.app)
+    }
+
+    fn call_voice_allows_openai_for(&self, call: &str) -> bool {
+        self.call_voice_allows_openai()
+            && (!bot_calls::is_call(call) || bot_calls::allows_openai(&self.app, call))
     }
 
     fn call_voice_changed_rx(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
@@ -3075,6 +3081,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
     if prev.call_voice != normalized.call_voice
         || prev.call_voice_consent != normalized.call_voice_consent
+        || prev.bot_call_openai != normalized.bot_call_openai
     {
         remote_audio_codex::notify_call_voice_policy_changed();
     }
@@ -5176,6 +5183,8 @@ pub fn run() {
             mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
+            bot_calls::bot_call_check_ring,
+            bot_calls::bot_call_check_chat,
             bot_calls::bot_call_progress,
             onboarding_open_permission,
             #[cfg(feature = "voice")]

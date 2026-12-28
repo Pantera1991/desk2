@@ -441,7 +441,7 @@ pub async fn serve_stream<R, W>(
                 ) && {
                     let probe = core.clone();
                     tokio::task::spawn_blocking(move || probe.bridge().call_audio_codex_stt_ready())
-                        .await.unwrap_or(false) && core.bridge().call_voice_allows_openai()
+                        .await.unwrap_or(false) && core.bridge().call_voice_allows_openai_for(&call_id)
                 };
                 #[cfg(feature = "voice")]
                 let next_source = ears::next_call_source_after_failure(

@@ -82,7 +82,8 @@ export interface ChatBackend {
   nextAccount?: (agent: string, model: string, excluded: string[]) => Promise<string | null>;
   /** Why this account cannot take work now (its limit). Null: it can. An empty account is the default one. */
   limited?: (agent: string, account: string, model: string) => Promise<string | null>;
-  send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
+  send(chatId: string, text: string, attachments: ChatAttachment[], botCall?: true): Promise<void>;
+  checkBotCall?(chatId: string): Promise<void>;
   /** The agent conversation that this chat held last, as the core keeps it. Null: none that this account can continue. */
   known?(chatId: string, agent: string, account: string | undefined): Promise<string | null>;
   /** Copies a Claude conversation of this folder to another account (none: the default one). False: it cannot go on there. */
@@ -91,7 +92,7 @@ export interface ChatBackend {
   /** A message for the running turn; rejects when the agent cannot take it now. */
   /** Takes back a message given with `steer`. False: the agent has read it. */
   unsteer?(chatId: string, messageId: string): Promise<boolean>;
-  steer?(chatId: string, messageId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
+  steer?(chatId: string, messageId: string, text: string, attachments: ChatAttachment[], botCall?: true): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
   /** `passes`: what the safety brake then lets through, by question. */
@@ -227,6 +228,7 @@ interface SentMessage {
   note?: string;
   /** The same, but it belongs to this message alone. */
   hint?: string;
+  botCall?: true;
   again: boolean;
 }
 
@@ -978,7 +980,8 @@ export class ChatStore {
       failoverRoute,
     };
     this.autoAttempt.set(id, nextAttempt);
-    this.lastSent.set(id, { gen: g, userTurnId: nextUserTurnId, text: sendText, attachments: sendAttachments, again: false });
+    const botCall = this.lastSent.get(id)?.botCall;
+    this.lastSent.set(id, { gen: g, userTurnId: nextUserTurnId, text: sendText, attachments: sendAttachments, again: false, botCall });
     this.threads.set(id, {
       meta: nextMeta,
       chat: { ...t.chat, sessionId: nextSessionId, turns, busy: true, error: null, claudeQuota: null, pending: null },
@@ -1578,10 +1581,10 @@ export class ChatStore {
   }
 
   /** `messageId`: a new UUID, which `message_taken` repeats. False: the agent did not get it. */
-  async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
+  async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = [], botCall?: true): Promise<boolean> {
     if (!this.canSteer(id)) return false;
     try {
-      await this.backend.steer!(id, messageId, text, attachments);
+      await this.backend.steer!(id, messageId, text, attachments, ...(botCall ? [botCall] as const : []));
       return true;
     } catch {
       return false;
@@ -1619,7 +1622,8 @@ export class ChatStore {
   }
 
   /** `hint`: what only the agent hears about this one message, for example that it was said in a call. */
-  async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false, hint?: string): Promise<void> {
+  async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false, hint?: string, botCall?: true): Promise<void> {
+    if (botCall) await this.backend.checkBotCall?.(id);
     // A second start of the same chat would be refused.
     const warming = this.warming.get(id);
     if (warming) await warming;
@@ -1662,7 +1666,7 @@ export class ChatStore {
       // Reset time passed: back to the subscription. Send again so the rest of this
       // method works on the updated thread, not on the copy read above.
       this.patch(id, { apiFallback: null });
-      return this.send(id, text, attachments, false, hint);
+      return this.send(id, text, attachments, false, hint, botCall);
     }
     const beside = this.beside?.(id);
     if (beside) this.note(id, [this.notes.get(id), beside].filter(Boolean).join("\n\n"));
@@ -1674,9 +1678,9 @@ export class ChatStore {
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
-    this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false, ...(hint ? { hint } : {}) });
+    this.lastSent.set(id, { gen: g, userTurnId, text, attachments, again: false, botCall, ...(hint ? { hint } : {}) });
     const draft = t.meta.title ? "" : titleOf(text);
-    if (draft) this.unnamed.set(id, { draft, text });
+    if (draft && !botCall) this.unnamed.set(id, { draft, text });
     else this.unnamed.delete(id);
     this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
@@ -1724,6 +1728,9 @@ export class ChatStore {
     };
     try {
       await this.closing.get(id); // the previous process must be gone before the next one resumes its session
+      const botCall = this.lastSent.get(id)?.botCall;
+      const callArgs = botCall ? [botCall] as const : [] as const;
+      if (botCall) await this.backend.checkBotCall?.(id);
       if (!this.isCurrent(id, g)) {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
@@ -1904,7 +1911,7 @@ export class ChatStore {
       // An agent knows a command only at the start of a message: what Desk adds waits for the next one.
       // Without tools Claude has no commands, and Codex only this one.
       if (m.agent === "claude" ? cur.meta.perm !== "read" && parseCommand(text) : m.agent === "codex" && text.trim() === "/compact") {
-        await this.backend.send(id, text, attachments);
+        await this.backend.send(id, text, attachments, ...callArgs);
         void this.nameByAi(id, g, mySend.interrupted);
         return;
       }
@@ -1926,7 +1933,7 @@ export class ChatStore {
         const handoff = buildCarryOverNote(priorTurns, cur.meta, { reason: carryReason, skipText: NOT_RESUMED });
         if (handoff) notes.push(handoff);
       }
-      await this.backend.send(id, withNotes(notes, text), attachments);
+      await this.backend.send(id, withNotes(notes, text), attachments, ...callArgs);
       void this.nameByAi(id, g, mySend.interrupted);
       if (this.later.has(id)) void this.adjust(id);
       if (this.isCurrent(id, g)) this.carryOver.delete(id);

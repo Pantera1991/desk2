@@ -202,6 +202,12 @@ function VoiceAndDictationSettings() {
     staleTime: 60_000,
     retry: false,
   });
+  const botConsents = layout?.botCallOpenai ?? [];
+  const { data: bots } = useQuery({
+    queryKey: ["automations"],
+    queryFn: api.automationsList,
+    enabled: botConsents.length > 0,
+  });
   const pickCallVoice = (next: CallVoiceChoice) => {
     void updateLayout(patchForCallVoiceChoice(next, callVoiceConsent))
       .then(() => qc.invalidateQueries({ queryKey: CALL_VOICE_STATUS_KEY }));
@@ -398,6 +404,20 @@ function VoiceAndDictationSettings() {
             )}
           </div>
         </div>
+
+        {botConsents.length > 0 && (
+          <div className="stack" style={{ gap: 8 }}>
+            <span>{tr("Zgody na OpenAI w rozmowach z botami")}</span>
+            {botConsents.map((id) => (
+              <div key={id} className="between">
+                <span>{bots?.find((bot) => bot.id === id)?.name || id}</span>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => {
+                  void updateLayout((current) => ({ botCallOpenai: current.botCallOpenai?.filter((bot) => bot !== id) ?? [] }));
+                }}>{tr("Cofnij zgodę")}</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="stack" style={{ gap: 8 }}>
           <div>

@@ -251,7 +251,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const t = useT();
   const tr = useTr();
   const { engine, state } = useCall();
-  const { home, projects } = useDesk();
+  const { home, projects, layout, updateLayout } = useDesk();
   const [approved, setApproved] = useState(false);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState("");
@@ -448,6 +448,22 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
 
   const isActive = state.phase === "active";
   const time = formatCallDuration(state.elapsedSec);
+  const botConsentNeeded = Boolean(call.botId && !layout?.botCallOpenai?.includes(call.botId));
+  const answerWithConsent = async () => {
+    setSubmitting(true);
+    try {
+      if (botConsentNeeded && call.botId) {
+        const id = call.botId;
+        await updateLayout((current) => ({ botCallOpenai: [...new Set([...(current.botCallOpenai ?? []), id])] }));
+      }
+      if (engine.getSnapshot().call === call) await engine.answer();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const avatarAgent = call.agent || "claude";
   const who = call.title || t("call.who");
   const sub = call.subtitle || t("call.sub");
@@ -696,6 +712,14 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 </div>
               </div>
             )}
+            {botConsentNeeded && (
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="muted">{tr("Słowa z rozmowy z tym botem mogą trafić do OpenAI także po zmianie modelu.")}</span>
+                <button type="button" className="btn-primary btn-sm" disabled={submitting} onClick={() => void answerWithConsent()}>
+                  {tr("Zezwól i odbierz")}
+                </button>
+              </div>
+            )}
             <div className="row" style={{ gap: 20, marginTop: 6 }}>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
                 <button type="button" className="call-btn call-btn--no" onClick={decline} aria-label={t("call.decline")}>
@@ -713,7 +737,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.reply")}</span>
               </span>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
-                <button type="button" className="call-btn call-btn--ok" disabled={submitting} onClick={() => void engine.answer()} aria-label={t("call.answer")}>
+                <button type="button" className="call-btn call-btn--ok" disabled={submitting || botConsentNeeded} onClick={() => void answerWithConsent()} aria-label={t("call.answer")}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" /></svg>
                 </button>
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.answer")}</span>

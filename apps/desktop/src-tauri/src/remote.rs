@@ -1018,6 +1018,10 @@ pub trait Bridge: Send + Sync {
         )
     }
     /// Single unified call-voice decision shared by UI, WebRTC, and Codex STT fallback.
+    fn call_voice_allows_openai_for(&self, _call: &str) -> bool {
+        self.call_voice_allows_openai()
+    }
+
     fn call_voice_decision(&self) -> crate::remote_audio_codex::CallVoiceStatus {
         let probe = crate::remote_audio_codex::CodexProbe {
             installed: true,

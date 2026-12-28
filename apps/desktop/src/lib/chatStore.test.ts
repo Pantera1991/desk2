@@ -1165,6 +1165,35 @@ describe("ChatStore botContext and autoFailover", () => {
     expect(b.send).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the bot call consent check when a limit would switch to Codex", async () => {
+    const { b } = backend();
+    let allowed = true;
+    const refusal = "OpenAI consent is required";
+    b.checkBotCall = vi.fn(async () => {
+      if (!allowed) throw new Error(refusal);
+    });
+    b.resolveAuto = vi.fn(async () => ({
+      agent: "codex", accountId: "codex-default", model: "gpt-5.4", effort: "medium", reason: "Switch", skipped: [],
+    }));
+    const store = new ChatStore(b, () => 1000);
+    const id = store.create({
+      id: "bot:b2", cwd: "/tmp/ws", projectPath: null, projectName: "",
+      modelIdx: 0, autoModel: false, autoFailover: true,
+    });
+
+    await store.send(id, "Zrób raport", [], false, undefined, true);
+    expect(b.send).toHaveBeenCalledWith(id, expect.stringContaining("Zrób raport"), [], true);
+    allowed = false;
+    store.handleEvent(ev(id, { type: "turn_start" }));
+    store.handleEvent(ev(id, { type: "error", message: "You've hit your weekly limit · resets 10pm" }));
+    store.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    store.flush();
+
+    await vi.waitFor(() => expect(store.get(id)?.chat.error).toContain(refusal));
+    expect(b.send).toHaveBeenCalledTimes(1);
+    expect(b.resolveAuto).not.toHaveBeenCalled();
+  });
+
   it("refuses foreign Claude accounts on an Antigravity thread without dropping its session", async () => {
     const { b } = backend();
     const s = new ChatStore(b);

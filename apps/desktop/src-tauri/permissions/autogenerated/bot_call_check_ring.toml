@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bot-call-check-ring"
+description = "Enables the bot_call_check_ring command without any pre-configured scope."
+commands.allow = ["bot_call_check_ring"]
+
+[[permission]]
+identifier = "deny-bot-call-check-ring"
+description = "Denies the bot_call_check_ring command without any pre-configured scope."
+commands.deny = ["bot_call_check_ring"]

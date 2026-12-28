@@ -2668,7 +2668,12 @@ pub fn chat_send(
     chat_id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
 ) -> Result<(), String> {
+    unlocked(&lock)?;
+    if bot_call == Some(true) {
+        crate::bot_calls::check_chat(&handle, &chat_id)?;
+    }
     send_message(&handle, &chats, &lock, &chat_id, text, attachments)
 }
 
@@ -2698,8 +2703,12 @@ pub fn chat_steer(
     id: String,
     text: String,
     attachments: Vec<Attachment>,
+    bot_call: Option<bool>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
+    if bot_call == Some(true) {
+        crate::bot_calls::check_chat(&handle, &chat_id)?;
+    }
     let shared = chats.get(&chat_id)?;
     crate::ci_return::wrote(&handle, &chat_id, &text);
     crate::front::on_human_chat_message(&handle, &chat_id, &text);

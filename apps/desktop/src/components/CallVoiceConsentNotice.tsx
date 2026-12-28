@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import type { CallVoiceStatus } from "@desk2/protocol";
@@ -9,6 +9,7 @@ import {
   normalizeCallVoiceConsent,
 } from "@/lib/callVoice";
 import { useTr } from "@/dc/useTr";
+import { useOptionalCall } from "@/state/call";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "./ui/toast";
 
@@ -88,6 +89,42 @@ export function CallVoiceConsentNotice({ locked }: { locked: boolean }) {
         >
           {tr("Zostań przy głosie na komputerze")}
         </button>
+      </div>
+    </article>
+  );
+}
+
+/** The phone asks on Desk, where the owner can review the recipient and remember their choice. */
+export function BotCallConsentNotice({ locked }: { locked: boolean }) {
+  const tr = useTr();
+  const toast = useToast();
+  const { layout, updateLayout } = useDesk();
+  const call = useOptionalCall();
+  const [request, setRequest] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const off = listen<{ id: string; name: string }>("bot-call://consent-needed", ({ payload }) => {
+      if (active) setRequest(payload);
+    });
+    return () => {
+      active = false;
+      void off.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+  if (locked || !request || layout?.botCallOpenai?.includes(request.id)) return null;
+  if (call?.state.phase === "ringing" && call.state.call?.botId === request.id) return null;
+  return (
+    <article className="surface card stack" role="status" style={{ gap: 8, pointerEvents: "auto" }}>
+      <strong>{request.name}</strong>
+      <span className="muted">{tr("Słowa z rozmowy z tym botem mogą trafić do OpenAI także po zmianie modelu.")}</span>
+      <div className="row wrap" style={{ gap: 6 }}>
+        <button type="button" className="btn-primary btn-sm" onClick={() => {
+          void updateLayout((current) => ({ botCallOpenai: [...new Set([...(current.botCallOpenai ?? []), request.id])] }))
+            .then(() => setRequest((pending) => pending === request ? null : pending))
+            .catch((e) => toast(String(e)));
+        }}>{tr("Zezwól temu botowi na rozmowy przez OpenAI")}</button>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setRequest(null)}>{tr("Nie teraz")}</button>
       </div>
     </article>
   );

@@ -28,7 +28,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         {
           create: (opts) => store.create(opts),
           openBot: (id, greeting) => phone.openBotCall(id, greeting),
-          send: (chatId, text, attachments, written) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT),
+          send: (chatId, text, attachments, written, botCall) => store.send(chatId, text, attachments, false, written ? undefined : CALL_HINT, botCall),
           interrupt: (chatId) => store.interrupt(chatId),
           flush: () => store.flush(),
           isBusy: (chatId) => Boolean(store.get(chatId)?.chat.busy),
@@ -42,6 +42,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceWarm: () => api.voiceSpeak("", "reverb"),
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
+          botCallCheckRing: api.botCallCheckRing,
           agentCallAnswer: agentCalls.answer,
           agentCallSay: agentCalls.say,
           agentCallTalk: agentCalls.talk,

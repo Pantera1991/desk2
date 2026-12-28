@@ -50,8 +50,57 @@ fn line() -> MutexGuard<'static, Line> {
     LINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn uses_codex(id: &str) -> bool {
-    line().active.get(id).is_some_and(|a| a.caller.agent == "codex")
+fn consent_error() -> String {
+    tr!("Otwórz Desk i zezwól temu botowi na przekazywanie rozmów do OpenAI.",
+        "Open Desk and allow this bot to send calls to OpenAI.").into()
+}
+
+fn check_consent(allowed: &[String], bot: &str) -> Result<(), String> {
+    if allowed.iter().any(|id| id == bot) {
+        Ok(())
+    } else {
+        Err(consent_error())
+    }
+}
+
+fn check_bot<R: Runtime>(app: &AppHandle<R>, bot: &str) -> Result<(), String> {
+    let desk = app.state::<crate::App>();
+    check_consent(&crate::layout::load(&desk.layout_path).bot_call_openai, bot)
+}
+
+/// Validate at the model send boundary, including retries after an account switch.
+pub(crate) fn check_chat(app: &AppHandle, chat: &str) -> Result<(), String> {
+    check_bot(app, chat.strip_prefix("bot:").ok_or_else(consent_error)?)
+}
+
+pub(crate) fn allows_openai(app: &AppHandle, call: &str) -> bool {
+    let bot = line().active.get(call).map(|a| a.caller.id.clone());
+    bot.is_some_and(|bot| check_bot(app, &bot).is_ok())
+}
+
+fn check_ring(app: &AppHandle, id: &str) -> Result<(), String> {
+    let caller = line().ringing.get(id).map(|ring| ring.caller.clone())
+        .ok_or_else(|| tr!("To połączenie już nie dzwoni.", "This call is no longer ringing.").to_string())?;
+    check_bot(app, &caller.id).inspect_err(|_| {
+        let _ = app.emit_to("main", "bot-call://consent-needed", serde_json::json!({
+            "id": caller.id, "name": caller.name,
+        }));
+        if let Some(window) = crate::main_window(app) {
+            let _ = window.show();
+        }
+    })
+}
+
+#[tauri::command]
+pub fn bot_call_check_ring(app: AppHandle, id: String) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    check_ring(&app, &id)
+}
+
+#[tauri::command]
+pub fn bot_call_check_chat(app: AppHandle, chat_id: String) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    check_chat(&app, &chat_id)
 }
 
 pub fn is_call(id: &str) -> bool {
@@ -247,6 +296,7 @@ pub fn claim<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
 /// Answered on the phone.
 pub fn answer(app: &AppHandle, id: &str) -> Result<StartedCall, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    check_ring(app, id)?;
     let ring = take(app, id).ok_or("To połączenie już nie dzwoni.")?;
     let greeting = Some(ring.greeting.clone());
     line().active.insert(id.into(), Active { caller: ring.caller, greeting: greeting.clone(), waiter: Arc::default() });
@@ -264,6 +314,7 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
             let turn = waiter.running_turn().ok_or("Brak trwającej odpowiedzi.")?;
             (waiter, turn)
         } else {
+            check_bot(app, &active.caller.id)?;
             let turn = waiter.begin()?;
             let ask = ask_to_say(id, &active.caller.id, text, active.greeting.take());
             let (app, id, active) = (app.clone(), id.to_string(), active.clone());
@@ -286,6 +337,9 @@ const ADD_LIMIT: Duration = Duration::from_secs(8);
 /// Words said while the bot works. The window knows its agent, so it decides what can be done with them.
 pub fn add(app: &AppHandle, id: &str, text: &str) -> Result<Added, String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    if !allows_openai(app, id) {
+        return Err(consent_error());
+    }
     if !line().active.get(id).ok_or("Połączenie zakończone.")?.waiter.in_progress() {
         return Ok(Added::Later);
     }
@@ -330,7 +384,7 @@ pub fn bot_call_live(app: AppHandle, id: String, openai: Option<bool>) -> Result
         return Ok(false);
     }
     if is_call(&id) {
-        return Ok(is_live(&id) && (!uses_codex(&id) || crate::call_allows_openai(&app)));
+        return if !is_live(&id) { Ok(false) } else if allows_openai(&app, &id) { Ok(true) } else { Err(consent_error()) };
     }
     if !crate::agent_calls::is_live(&app, &id) {
         return Ok(false);
@@ -480,6 +534,18 @@ mod tests {
         assert_eq!(dest, Destination::Mac);
         assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
         assert!(claim(app.handle(), &id));
+    }
+
+    #[test]
+    fn bot_consent_is_explicit_per_bot_and_can_be_revoked() {
+        let mut layout = crate::layout::Layout::default();
+        layout.call_voice_consent = "allow".into();
+        assert!(check_consent(&layout.bot_call_openai, "first").is_err());
+        layout.bot_call_openai.push("first".into());
+        assert!(check_consent(&layout.bot_call_openai, "first").is_ok());
+        assert!(check_consent(&layout.bot_call_openai, "second").is_err());
+        layout.bot_call_openai.clear();
+        assert!(check_consent(&layout.bot_call_openai, "first").is_err());
     }
 
     #[test]
