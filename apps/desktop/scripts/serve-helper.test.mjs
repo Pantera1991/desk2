@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { SERVE_TARGETS, serveFilesCurrent } from "./serve-helper.mjs";
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
