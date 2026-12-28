@@ -74,7 +74,8 @@ function WaitingCard({ w, i, n, when, rights, busy, bots, onAnswer, onOpen }: {
         <View style={s.buttons}>
           {can.allow ? <Button kind="main" label={w.allow} disabled={busy} onPress={() => onAnswer({ allow: true })} /> : null}
           {can.deny ? <Button label={w.reject} disabled={busy} onPress={() => onAnswer({ allow: false })} /> : null}
-          {can.ready.map((text) => <Button key={text} label={text} disabled={busy} onPress={() => onAnswer({ text })} />)}
+          {/* A long answer takes a second line: what would be cut could not be agreed to. */}
+          {can.ready.map((text) => <Button key={text} wrap label={text} style={{ flexShrink: 1, maxWidth: '100%' }} disabled={busy} onPress={() => onAnswer({ text })} />)}
           {/* The question of a workflow is answered on the computer, and waits there until then. */}
           {asks && noConversation(n.chat) ? null : <Button kind={asks ? 'quiet' : 'main'} label={noConversation(n.chat) ? i.markRead : n.kind === 'mockup' ? i.review : asks ? w.openIt : i.openSession} onPress={onOpen} />}
         </View>

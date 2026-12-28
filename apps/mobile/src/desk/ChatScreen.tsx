@@ -303,6 +303,9 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
   const tokens = motionTokens();
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
+  // A request is read from its beginning, also when what stood here before was scrolled.
+  const cards = useRef<ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => { if (ask?.id) cards.current?.scrollTo({ y: 0, animated: false }); }, [ask?.id]);
   // Track human gestures, upward non-drag scrolls (iOS status-bar tap), and missed momentum-end events.
   const dragging = useRef(false);
   const momentum = useRef(false);
@@ -461,7 +464,7 @@ export function ChatScreen({ w, locale, now, chat, run, made, ask, answering, te
           <Fade up height={24} style={{ bottom: '100%' }} />
           {/* With the keyboard on a small phone these do not all fit: they scroll, and the field with "send" stays. */}
           {ask || terminalHint || working || chat.limit || queue ? (
-            <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.cards} contentContainerStyle={{ gap: 8 }}>
+            <ScrollView ref={cards} nestedScrollEnabled keyboardShouldPersistTaps="handled" style={s.cards} contentContainerStyle={{ gap: 8 }}>
               {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
               {!ask && terminalHint ? <Kard d={ICON.terminal} tone="waiting" title={w.isWaiting} note={w.waitsInTerminal} footer={<Act kind="main" label={w.showTerminal} onPress={onTerminal} />} /> : null}
               {working ? <Work w={w} turn={current} now={now} typing={typing} fresh={!seenRef.current!.busy} onSteps={() => { if (current) steps(current); }} onStop={onStop} /> : null}

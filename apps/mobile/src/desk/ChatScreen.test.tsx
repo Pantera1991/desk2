@@ -268,11 +268,14 @@ describe('the conversation', () => {
 });
 
 const request: Ask = { id: 'p1', view: { full: 'pnpm add dinero.js' }, block: null, reason: null, where: 'shop, branch cart' };
-function ask(more: Partial<Ask> = {}, busy = false) {
+function ask(more: Partial<Ask> = {}, busy = false, seen = true) {
   const onAnswer = vi.fn();
   shown = mount(() => <AskCard w={w} agent="claude" ask={{ ...request, ...more }} busy={busy} onAnswer={onAnswer} />);
   shown.labels();
-  return { ...shown, onAnswer };
+  const area = () => shown.all('ScrollView')[0]?.props;
+  const size = (room: number, long: number) => { area()?.onLayout({ nativeEvent: { layout: { height: room } } }); area()?.onContentSizeChange(300, long); shown.labels(); };
+  if (seen) size(100, 100);
+  return { ...shown, onAnswer, area, size };
 }
 
 describe('the card of a request', () => {
@@ -286,6 +289,24 @@ describe('the card of a request', () => {
     press('Always allow. Bash(pnpm add)').onPress();
     press('Reject').onPress();
     expect(onAnswer.mock.calls).toEqual([[true], [true, undefined, true], [false]]);
+  });
+
+  it('allows a long request only after its end was in sight, and a moment later', async () => {
+    const { labels, press, area, size, onAnswer } = ask({ always: 'x' }, false, false);
+    await vi.advanceTimersByTimeAsync(5000);
+    // Not measured yet is not seen.
+    expect(press('Allow').disabled).toBe(true);
+    size(200, 500);
+    const scroll = (y: number) => { area()!.onScroll({ nativeEvent: { contentOffset: { y } } }); return labels(); };
+    expect(labels()).toEqual(['Reject', 'Show more']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(scroll(168)).toEqual(['Reject', 'Show more']);
+    expect(scroll(300)).toEqual(['Reject', 'Allow', 'Always allow. x']);
+    expect(press('Allow').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(700);
+    labels();
+    press('Allow').onPress();
+    expect(onAnswer.mock.calls).toEqual([[true]]);
   });
 
   it('has no "Allow" for a request that was cut, is old or tells nothing', async () => {

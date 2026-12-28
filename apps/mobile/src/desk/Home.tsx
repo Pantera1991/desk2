@@ -53,7 +53,7 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
     <View style={s.wait}>
       <T look="sm" color={C.waiting} style={MEDIUM}>{wait.kind === 'approval' ? w.asksApproval : w.asksQuestion}</T>
       <T accessibilityRole="header" style={{ marginTop: 3, fontSize: 16, letterSpacing: -0.24, ...STRONG }}>{wait.title}</T>
-      {wait.text ? <T muted numberOfLines={4} style={{ marginTop: 4, fontSize: 14, lineHeight: 19 }}>{wait.text}</T> : null}
+      {wait.text ? <T muted numberOfLines={wait.whole ? undefined : 4} style={{ marginTop: 4, fontSize: 14, lineHeight: 19 }}>{wait.text}</T> : null}
       {wait.code ? <View style={s.code}><T mono numberOfLines={wait.whole ? undefined : 4} style={{ fontSize: 13, lineHeight: 18 }}>{wait.code}</T></View> : null}
       <View style={s.buttons}>
         {wait.kind === 'approval' ? (
