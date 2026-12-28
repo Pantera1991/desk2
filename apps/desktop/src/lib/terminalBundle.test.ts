@@ -19,10 +19,17 @@ it("answers the tmux 3.8a mode query and renders its first redraw in a productio
     logLevel: "silent",
     plugins: [{
       name: "terminal-replay",
+      resolveId(id) {
+        if (id === "terminal-replay") return entry;
+      },
       load(id) {
         if (id !== entry) return;
         return `
           import { Terminal } from "@xterm/xterm";
+          process.on("uncaughtException", error => {
+            console.error(error.name + ": " + error.message);
+            process.exitCode = 1;
+          });
           void (async () => {
             const term = new Terminal({ allowProposedApi: true });
             const replies = [];
@@ -39,7 +46,7 @@ it("answers the tmux 3.8a mode query and renders its first redraw in a productio
     build: {
       ...deskConfig.build,
       write: false,
-      rollupOptions: { input: entry },
+      rollupOptions: { input: "terminal-replay" },
     },
   });
   if (Array.isArray(result) || !("output" in result)) throw new Error("Missing terminal replay bundle");
