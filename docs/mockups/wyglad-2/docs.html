@@ -1,0 +1,80 @@
+<section role="tabpanel" id="wygoda" hidden><div class="doc">
+  <h2>Zwykłe czynności: dziś i po zmianie</h2>
+  <p class="lead">Kliknięcia policzone na zmyślonych danych w oknie 1440 × 900. Zmieniam tylko to, co coś daje. Gdzie dziś jest dobrze, układ zostaje.</p>
+  <div class="wrap"><table>
+    <tr><th>Czynność</th><th>Dziś</th><th>Po zmianie</th><th>Co było niewygodne, co jest lepiej</th></tr>
+    <tr><td>Znajdź sesję, która czeka</td><td>przejrzyj całe drzewo; „czeka” i „pracuje” mają ten sam kolor</td><td class="better">pierwsza pozycja na liście, 1 kliknięcie</td><td>Trzeba było porównywać małe znaki przy każdej sesji. Teraz czekający stoją razem na górze, także ze zwiniętych projektów, a schowana lista pokazuje ich liczbę.</td></tr>
+    <tr><td>Dołącz plik</td><td class="n">2 kliknięcia</td><td class="n better">1 kliknięcie</td><td>Załącznik był schowany w menu plusa. Teraz obok jest spinacz, a pozycja w menu zostaje.</td></tr>
+    <tr><td>Skopiuj odpowiedź</td><td>najedź, zgadnij ikonę, 1 kliknięcie</td><td class="better">1 kliknięcie w „Kopiuj”</td><td>Trzy przyciski były niewidoczne, dopóki mysz nie stanęła na wiadomości. Teraz widać je od razu, a przy ostatniej odpowiedzi mają słowa.</td></tr>
+    <tr><td>Sprawdź, co agentowi wolno</td><td>najedź na tarczę i poczekaj na podpowiedź</td><td class="better">widać bez klikania</td><td>Tarcza mówiła tylko kolorem. Teraz obok stoi „Pytaj o zgodę”, „Tylko odczyt” albo „YOLO”.</td></tr>
+    <tr><td>Sprawdź, ile zostało kontekstu</td><td>najedź na kółko</td><td class="better">widać procent</td><td>Kółka nie dało się odczytać dokładnie. Teraz obok jest liczba.</td></tr>
+    <tr><td>Odpowiedz na prośbę o zgodę</td><td class="n">1 kliknięcie</td><td class="n">1 kliknięcie</td><td>Ta sama odpowiedź miała trzy zestawy słów w trzech miejscach. Teraz wszędzie jest Zezwól, Zawsze, Odrzuć, a pytanie brzmi po ludzku.</td></tr>
+    <tr><td>Zobacz zmiany</td><td class="n">1 kliknięcie w znak ±</td><td class="n">1 kliknięcie w „Zmiany”</td><td>Znak był nieczytelny. Kliknięć jest tyle samo, ale nie trzeba szukać.</td></tr>
+    <tr><td>Kto teraz pracuje (Start)</td><td>przewiń: lista jest prawie cała pod dolną krawędzią</td><td class="better">widać od razu</td><td>„Pierwsze kroki” zabierały cztery wiersze w środku. Teraz są na końcu.</td></tr>
+    <tr><td>Napisz i wyślij</td><td class="n">Enter</td><td class="n same">bez zmian</td><td class="same">Działa dobrze.</td></tr>
+    <tr><td>Zmień model</td><td class="n">2 kliknięcia</td><td class="n same">bez zmian</td><td class="same">Menu ma wszystko w jednym miejscu, więc zostaje.</td></tr>
+    <tr><td>Odpowiedz na pytanie agenta</td><td class="n">1 kliknięcie</td><td class="n same">bez zmian</td><td class="same">Pasek pytań jest już zaakceptowany i zostaje.</td></tr>
+  </table></div>
+  <h2>Ruch</h2>
+  <p class="lead">Dziś w stylach jest 64 animacji bez końca, a reakcję na naciśnięcie ma tylko 6 plików. Po zmianie przycisk odpowiada na naciśnięcie wszędzie. Sam z siebie rusza się jeden znak: mały zielony przy „Pracuje”. Zostają też krótkie kółka przy wczytywaniu i słupki głosu, gdy ktoś mówi. Przełączanie ekranów i szukanie nie mają animacji, bo używa się ich sto razy dziennie. Ustawienie „ogranicz ruch” wyłącza przesuwanie.</p>
+</div></section>
+
+<section role="tabpanel" id="przyciski" hidden><div class="doc">
+  <h2>Gdzie jest każdy przycisk</h2>
+  <p class="lead">Lista zebrana przez program z obu działających wersji, nie z pamięci. Program zgłasza błąd, gdy jakiegoś dzisiejszego przycisku brakuje. Wynik: nic nie znikło, doszły spinacz i grupa „Czeka na Ciebie”.</p>
+  <!--BUTTONS-->
+</div></section>
+
+<section role="tabpanel" id="plan" hidden><div class="doc">
+  <h2>Etapy</h2>
+  <p class="lead">Każdy etap to osobne wydanie. Jeśli coś się nie spodoba, cofamy tylko ten jeden. Nie dochodzi żadna nowa biblioteka: elementy z zestawów są w kodzie Deska.</p>
+  <ol class="steps">
+    <li><b>1</b><h3>Jeden zestaw kolorów, rogów i pisma</h3><div><span class="tag">praca: średnia</span> <span class="tag" data-k="b">ryzyko: średnie</span></div><p>Cały Desk dostaje zaakceptowane kolory (12 motywów), 5 rodzajów rogów zamiast 23 i 7 rozmiarów pisma zamiast 11. Układ się nie zmienia. Ryzyko: dotyka wszystkich ekranów naraz, dlatego porównamy zdjęcia każdego z nich. Razem z tym włączamy test, który pilnuje zestawu.</p></li>
+    <li><b>2</b><h3>Zwykłe elementy z coss ui i spokojny ruch</h3><div><span class="tag">praca: średnia</span> <span class="tag" data-k="b">ryzyko: średnie</span></div><p>Przyciski, menu, okna, zakładki, listy, przełączniki, podpowiedzi, powiadomienia i paleta na wszystkich ekranach naraz. Znika to, co kręci się i błyska bez powodu. Każdy przycisk odpowiada na naciśnięcie.</p></li>
+    <li><b>3</b><h3>Czat: elementy AI Elements i AffectUI</h3><div><span class="tag">praca: duża</span> <span class="tag" data-k="b">ryzyko: średnie</span></div><p>Pole pisania ze słowami przy ikonach i spinaczem, wiadomości, kroki, plan, kolejka, pytanie, kontekst, wynik testów i jedna prośba o zgodę. Używasz tego cały dzień, więc wydajemy to osobno. Ostrzeżenie hamulca zostaje w tytule i ma swój test.</p></li>
+    <li><b>4</b><h3>Sesje: kto czeka, stoi na górze</h3><div><span class="tag">praca: średnia</span> <span class="tag" data-k="b">ryzyko: średnie</span></div><p>Grupa „Czeka na Ciebie”, osobne kolory dla „pracuje” i „czeka”, pełne nazwy, podpisane „Zmiany”. Drzewo projektów zostaje. Przy ponad stu sesjach sprawdzimy płynność.</p></li>
+    <li><b>5</b><h3>Start, Opcje, Rój</h3><div><span class="tag">praca: mała</span> <span class="tag">ryzyko: małe</span></div><p>Skrzynka decyzji i „Pierwsze kroki” z AffectUI, kolejność na Starcie, spokojniejszy schemat roju.</p></li>
+    <li><b>6</b><h3>Pozostałe ekrany komputera</h3><div><span class="tag">praca: średnia</span> <span class="tag">ryzyko: małe</span></div><p>Przejrzenie ekranów z tabeli niżej, po kolei. Boty, Przeglądarka i Docker mają dziś część własnych przycisków i plakietek: tu dostaną te z zestawu. Układ zmieniamy tylko tam, gdzie coś przeszkadza, i najpierw pokazujemy makietę.</p></li>
+    <li><b>7</b><h3>Telefon</h3><div><span class="tag">praca: średnia</span> <span class="tag" data-k="b">ryzyko: średnie</span></div><p>Osobna aplikacja i osobna makieta. Tu tylko te same kolory i te same słowa zgody. Wymaga wydania w sklepach, więc cofnięcie trwa dłużej.</p></li>
+  </ol>
+  <h2>Każdy ekran</h2>
+  <div class="wrap"><table>
+    <tr><th>Ekran</th><th>Co się zmieni</th><th>Co zostaje</th><th>Praca</th><th>Ryzyko</th><th>Etap</th></tr>
+    <tr><td>Start</td><td>jedna skrzynka decyzji, „Pracuje” wyżej, „Pierwsze kroki” na końcu</td><td>wszystkie odpowiedzi, limity, boty, skończone, „Kończę na dziś”, strona rano</td><td>mała</td><td>małe</td><td class="n">1, 5</td></tr>
+    <tr><td>Sesje</td><td>czekający na górze, dwa kolory stanów, pełne nazwy, „Zmiany”, nowa prośba o zgodę, jaśniejszy pusty ekran</td><td>drzewo, kafelki, układy, skróty, przeciąganie, menu pod prawym przyciskiem, terminal</td><td>średnia</td><td>średnie</td><td class="n">1, 3, 4</td></tr>
+    <tr><td>Rozmowy</td><td>wszystkie elementy czatu jak w Sesjach, te same dwa kolory stanów</td><td>lista, szukanie, zapisane, tymczasowa</td><td>mała</td><td>średnie</td><td class="n">1, 3</td></tr>
+    <tr><td>Rój i Workflow</td><td>kolorowa ramka tylko przy kłopocie, linie nie płyną, pytania roju w „Czeka na Ciebie”</td><td>schemat, plan przed startem, wiadomości, odtwarzanie przebiegu</td><td>mała</td><td>małe</td><td class="n">1, 5</td></tr>
+    <tr><td>Boty</td><td>to samo pole pisania i kroki; własne przyciski zamienione na coss ui</td><td>układ trzech kolumn, raporty, rutyny, pamięć, wygląd botów</td><td>mała</td><td>małe</td><td class="n">1, 3, 6</td></tr>
+    <tr><td>Przeglądarka</td><td>kolory, rogi; własne przyciski zamienione na coss ui</td><td>karty, pasek adresu, zakładki, rozszerzenia, profile</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Artefakty (Makiety)</td><td>kolory, rogi, te same plakietki stanu</td><td>karty, ocena, wersje, pełny ekran</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Automatyzacje</td><td>przełącznik, plakietki, kolory</td><td>tabela, historia, kanały, dziennik</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Pliki</td><td>kolory i rogi</td><td>drzewo plików, podgląd, edycja</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Przegląd i git</td><td>kolory dodanych i usuniętych wierszy z zestawu, rogi</td><td>trzy kolumny, uwagi do linii, commit, pull requesty</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Konta i limity</td><td>kolory pasków z zestawu, przełącznik</td><td>prognozy, wykresy, przełączanie kont</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Głos, gesty i połączenia</td><td>kolory, spokojna kula, gdy nikt nie mówi</td><td>wszystkie tryby i ustawienia, ruch podczas rozmowy</td><td>średnia</td><td>małe</td><td class="n">1, 2, 6</td></tr>
+    <tr><td>Skille i MCP</td><td>kolory, przełącznik</td><td>listy, treść skilla, wtyczki</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Opcje</td><td>jeden przełącznik, także przy „Skille od wyglądu i animacji”</td><td>wszystkie zakładki i szukanie</td><td>mała</td><td>małe</td><td class="n">1, 5</td></tr>
+    <tr><td>Serwery, Docker, Zdalnie</td><td>kolory, rogi, plakietki</td><td>układ i wszystkie działania</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Co nowego, Pierwsze kroki</td><td>kolory i pismo</td><td>układ i treść</td><td>mała</td><td>małe</td><td class="n">1, 6</td></tr>
+    <tr><td>Okna, menu, powiadomienia</td><td>menu wychodzą z przycisku, jeden rodzaj rogów i cienia</td><td>treść, skróty, kolejność</td><td>mała</td><td>małe</td><td class="n">1, 2</td></tr>
+    <tr><td>Pasek nad systemem</td><td class="same">nic, ma własną zaakceptowaną makietę</td><td>całość</td><td>brak</td><td>brak</td><td class="n">poza planem</td></tr>
+    <tr><td>Telefon</td><td>te same kolory i słowa zgody</td><td>układ z własnej makiety, duże pola dotyku</td><td>średnia</td><td>średnie</td><td class="n">7</td></tr>
+  </table></div>
+</div></section>
+
+<section role="tabpanel" id="zestaw" hidden><div class="doc">
+  <h2>Zestaw wartości</h2>
+  <div class="wrap"><table>
+    <tr><th>Co</th><th>Dziś</th><th>Po zmianie</th><th>Dlaczego</th></tr>
+    <tr><td>Kolory</td><td>282 różne zapisy wpisane na sztywno poza motywami</td><td>zaakceptowany zestaw, bez żadnej zmiany; 161 kolorów stanów zamienionych na role</td><td>Zielony, bursztynowy i czerwony mają w każdym motywie jedno znaczenie. Reszta ręcznych kolorów, głównie cienie i rysunki, znika w etapach 2 i 6. Jeden wyjątek: w „Wysokim kontraście” podświetlenie ma 12%, a nie 13%, bo inaczej czerwony tekst na nim był o włos za słaby.</td></tr>
+    <tr><td>Rogi</td><td class="n">23 rodzaje</td><td class="n">4, 8, 12, 16 i pełne</td><td>Elementy z zestawów używają tych samych rogów. „Wyślij” jest teraz zaokrąglonym kwadratem, jak w AI Elements.</td></tr>
+    <tr><td>Pismo</td><td class="n">11 rozmiarów</td><td class="n">11, 12, 13, 14, 16, 18, 24</td><td>Poprawiłem: najmniejsze ma 11, nie 12. Przy 12 dopiski w wąskiej liście sesji się nie mieszczą. Tekst rozmowy rośnie z 13 na 14, bo czyta się go najwięcej.</td></tr>
+    <tr><td>Odstępy</td><td>skala z <code>docs/LAYOUT.md</code></td><td>ta sama</td><td>Poprawiłem: poprzednia makieta wyrzucała 2, 6 i 10. Są potrzebne wewnątrz przycisków i pilnuje ich już działający test.</td></tr>
+    <tr><td>Ruch</td><td>140, 200 i 240 ms w czacie, gdzie indziej dowolnie</td><td>te same trzy czasy wszędzie</td><td>Są już zaakceptowane w makiecie ruchu w czacie, więc nie wprowadzam nowych.</td></tr>
+  </table></div>
+  <h2>Skąd są elementy</h2>
+  <p class="lead">Elementy są naprawdę użyte w działającej próbie, przemalowane na przyjęte kolory. Na ekranach włącz „Pokaż, skąd element”. Z coss ui i AI Elements są przeniesione oryginalne style i budowa, a z AffectUI same pliki komponentów. Zachowanie (klawisze, Escape, fokus) zostaje Deska, dlatego nie doszła żadna nowa biblioteka. Licencje są dopisane w <code>THIRD_PARTY_NOTICES.md</code> tej gałęzi.</p>
+  <!--ORIGIN-->
+  <h2>Czego ta próba nie sprawdza</h2>
+  <p class="lead">Paska stanu, stron w przeglądarce, prawdziwego terminala i aplikacji na telefonie. Nowy wynik testów rozpoznaje na razie tylko Vitest i Jest. Diagramów i wzorów matematycznych tu nie ma, żeby plik był mały. Szybkości na stu sesjach nie mierzyłem: to część etapu 4.</p>
+</div></section>

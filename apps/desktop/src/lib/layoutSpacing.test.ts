@@ -28,6 +28,10 @@ const EXCEPTIONS: [file: string, selector: RegExp, why: string][] = [
 const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
 const px = (value: string) => [...value.replace(/var\([^)]*\)/g, "").matchAll(/-?\d*\.?\d+(?=px)/g)].map((m) => Math.abs(Number(m[0])));
 
+/** Colours written by hand outside the themes (docs/UI.md). The number only goes down: lower it after a sheet is cleaned. */
+const COLOURS_LEFT = 249;
+const colours = (css: string) => css.replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)/g, "").match(/#[0-9a-f]{3,8}\b(?=[^{}]*[;}])|rgba?\(/gi)?.length ?? 0;
+
 /** Declarations outside the scale in a list of CSS declarations. */
 function offScale(declarations: string): string[] {
   const bad: string[] = [];
@@ -67,6 +71,11 @@ describe("spacing and type of the rebuilt screens", () => {
     const source = read(file);
     const inline = file.endsWith(".html") ? [...source.matchAll(/style="([^"]*)"/g)].flatMap((m) => offScale(m[1])) : offScaleInline(source);
     expect(inline).toEqual([]);
+  });
+
+  it("no sheet gets a new colour of its own", () => {
+    const left = SHEETS.filter((f) => f !== "styles/desk-proto.css").reduce((n, f) => n + colours(read(f)), 0);
+    expect(left, "take a role from docs/UI.md").toBeLessThanOrEqual(COLOURS_LEFT);
   });
 
   it("has no exception that is no longer needed", () => {
