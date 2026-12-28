@@ -1,3 +1,18 @@
+# Security — What a Manager starts without a click
+
+A conversation in Manager mode with YOLO looks after its own sessions without a card (`mcp/manager.rs`): it opens them with a task, makes worktrees, gives further tasks, changes their model and closes them. With the MCP tool `workflow_start` it may also start a **swarm** it has just made. Everything below has to hold at the moment of the call, and none of it comes from the arguments of the tool, which takes only `id` and `hash`:
+
+- The switch in Options, Manager mode and YOLO are on, the agent was started with YOLO, and the conversation is a tile. The check is the one for `create_worktree` (`rule_in_project`), with the same daily limit.
+- The swarm belongs to the Manager's own project, was sent by `workflow_draft` from this very agent process, and has not changed since its card was shown. Any other workflow, a plan with an hour to start at, and one that types into a session the owner has open all wait.
+- No account in the plan is a paid API key, and no named one is foreign to the Manager and the project: the check of `open_session`.
+- The newest message the agent has read is one that the **owner wrote in the main window**. The window marks such a message (`owner` of `chat_send` and `chat_steer`), and a mark that is missing means no. Reports of Desk, tasks from other sessions, rounds of persistent mode, messages after a change of account or an update, a turn that a background command began, words from a card of the agent, a call, and messages from a phone do not count. Neither does a message sent with the "Swarm" button, which promises to show the plan first.
+- No other swarm that a Manager started still works in this project. This is checked again under the lock that adds the run.
+- Desk is unlocked.
+
+In every other case nothing starts: the card waits for "Run", and the tool tells the agent why. The start itself is the one of the owner's click (`Flows::start_by`), so the limits of sessions, the safety brake, the check for git and "Done for today" work the same. Both the starts and the refusals are in the action log.
+
+Merging into the main branch, undoing it, consent to changed test scripts and answers to the agents' questions have no tool: they stay with the owner. Desk writes to the Manager when its swarm ends, stands still or asks something, in the same queue and with the same limits (5 without progress, 30 without a word of the owner) as about its sessions.
+
 # Security — Frontend Screen Checking (`front-check`)
 
 Desk can start a project's web frontend locally, open it in headless Chrome, map its screens, and check changed views when opened manually or invoked via MCP. This document explains what Desk runs and how every layer is isolated.

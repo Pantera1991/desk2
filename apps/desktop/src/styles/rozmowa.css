@@ -117,9 +117,10 @@
 .dc-talk .composer textarea.is-shrinking { transition:height var(--m-enter, 240ms) var(--m-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--m-enter, 240ms) ease }
 .dc-talk .composer textarea[data-streaming="true"] { font-style:italic; color:color-mix(in oklab, var(--fg) 84%, var(--fg-muted)) }
 .dc-talk .composer[data-dictating="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
-.dc-talk .composer[data-shell="true"] { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
+.dc-talk .composer:is([data-shell="true"], [data-swarm="true"]) { border-color:color-mix(in oklab, var(--accent) 42%, var(--hairline-strong)) }
 .dc-talk .shell-mode-bar { display:flex; align-items:center; gap:var(--space-2); font-size:var(--text-ui); line-height:18px; color:var(--fg-muted); min-width:0 }
 .dc-talk .shell-mode-label { flex:none; color:var(--fg); font-weight:500 }
+.dc-talk .shell-mode-label.is-long { flex:0 1 auto; min-width:0 }
 /* The whole width between the buttons; the oldest bars go out on the left. */
 .dc-talk .ctools > .dict-wave-wrap { flex:1 1 0; min-width:0; display:flex; align-items:center; padding:0 10px; overflow:hidden }
 .dc-talk .dict-wave { width:100%; min-width:0; height:22px; display:flex; align-items:center; justify-content:flex-end; gap:3.5px; overflow:hidden }

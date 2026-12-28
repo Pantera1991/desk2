@@ -4,11 +4,17 @@ import type { PickedAttachment } from "./chatStore";
  * Messages written but not sent, per conversation. The composer is built anew when the owner switches
  * conversations, so what they were writing has to live outside it. The text also survives a restart.
  */
-export interface ComposerDraft { text: string; attachments: PickedAttachment[] }
+export interface ComposerDraft {
+  text: string;
+  attachments: PickedAttachment[];
+  /** It goes to a swarm. Kept until Desk closes, like the attachments. */
+  swarm?: boolean;
+}
 
 const KEY = "desk2.drafts";
 const LIMIT = 40;
 const attached = new Map<string, PickedAttachment[]>();
+const swarms = new Set<string>();
 
 function texts(): Record<string, string> {
   try {
@@ -21,12 +27,14 @@ function texts(): Record<string, string> {
 
 export const readDraft = (id: string): ComposerDraft => {
   const text = texts()[id];
-  return { text: typeof text === "string" ? text : "", attachments: attached.get(id) ?? [] };
+  return { text: typeof text === "string" ? text : "", attachments: attached.get(id) ?? [], swarm: swarms.has(id) };
 };
 
 export function keepDraft(id: string, draft: ComposerDraft) {
   if (draft.attachments.length) attached.set(id, draft.attachments);
   else attached.delete(id);
+  if (draft.swarm) swarms.add(id);
+  else swarms.delete(id);
   const { [id]: old, ...rest } = texts();
   if ((old ?? "") === draft.text) return;
   const entries = Object.entries(rest).slice(-(LIMIT - 1));

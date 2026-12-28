@@ -132,8 +132,9 @@ pub const CHAT_TOOLS: &[&str] = &[
     crate::browser_tool::NAME,
 ];
 /// Custom workflows of the calling session's project. They only write a definition
-/// down or hand work in, so nobody is asked and no limit applies.
-pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report", "workflow_add_tasks", "workflow_board"];
+/// down or hand work in, so nobody is asked and no limit applies. The exception is
+/// `workflow_start`: `start_own_swarm` in `mcp/manager.rs`.
+pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_start", "workflow_report", "workflow_add_tasks", "workflow_board"];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
     "ask_web_chat",
@@ -496,7 +497,7 @@ pub struct OpenSessionRequest {
     pub(crate) permission: Option<crate::chat::Permission>,
 }
 
-/// First prompt and transcript written when a loose conversation becomes a session.
+/// First prompt and transcript written when a conversation becomes a new session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffRequest {
     pub project_path: String,
@@ -505,6 +506,8 @@ pub struct HandoffRequest {
     pub last_messages: Vec<String>,
     pub transcript: String,
     pub from_chat: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +692,16 @@ pub trait McpHost: Send + Sync + 'static {
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Workflow tools are not available".into())
     }
+    /// Whether the agent of this conversation works now on a message that the owner wrote. Not known: no.
+    fn owner_spoke(&self, _chat_id: &str) -> bool { false }
+    /// The swarm that the session `slug` has just made in its folder `project`.
+    fn drafted_swarm(&self, _slug: &str, _project: &str, _id: &str, _hash: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+        Err("Workflow tools are not available".into())
+    }
+    /// Starts it like the owner's click, for the Manager in the tile `lead`. Returns the id of the run.
+    fn start_swarm(&self, _lead: &str, _project: &Path, _id: &str, _hash: &str) -> Result<String, String> {
+        Err("Workflow tools are not available".into())
+    }
     fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Artifact tools are not available".into())
     }
@@ -705,7 +718,21 @@ pub trait McpHost: Send + Sync + 'static {
 }
 
 pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_path: &str) -> String {
-    let mut out = String::from("Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n");
+    build_handoff_prompt_for(summary, last_messages, transcript_path, false, true)
+}
+
+pub fn build_handoff_prompt_for(
+    summary: &str,
+    last_messages: &[String],
+    transcript_path: &str,
+    from_session: bool,
+    has_transcript: bool,
+) -> String {
+    let mut out = String::from(if from_session {
+        "Kontynuujemy pracę z poprzedniej sesji projektu w Desku.\n\n"
+    } else {
+        "Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n"
+    });
     if !summary.trim().is_empty() {
         out.push_str("Streszczenie i ustalenia:\n");
         out.push_str(summary.trim());
@@ -721,7 +748,11 @@ pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_
         out.push('\n');
     }
     if !transcript_path.is_empty() {
-        out.push_str("Pełny zapis rozmowy: ");
+        out.push_str(if has_transcript {
+            "Pełny zapis rozmowy: "
+        } else {
+            "Zapisane streszczenie rozmowy: "
+        });
         out.push_str(transcript_path);
         out.push('\n');
     }
@@ -1601,7 +1632,9 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "summary": { "type": "string", "minLength": 1, "maxLength": 8000 },
                     "lastMessages": { "type": "array", "items": { "type": "string" } },
                     "transcript": { "type": "string", "maxLength": 100000 },
-                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" }
+                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" },
+                    "model": { "type": "string", "maxLength": 120 },
+                    "effort": { "type": "string", "enum": ["minimal", "low", "medium", "high", "xhigh", "max"] }
                 },
                 "additionalProperties": false
             }
@@ -1855,6 +1888,25 @@ fn session_tools(session: &ActiveSession) -> Value {
         tools.push(crate::browser_tool::tool_definition());
     }
     Value::Array(tools)
+}
+
+/// The session talks with the owner and has the workflow tools: a chat or a terminal, but no bot, team or
+/// voice conversation, where a card with a plan has no place.
+fn may_plan_swarms(session: &ActiveSession) -> bool {
+    !session.computer_only
+        && !only_artifacts(session)
+        && match &session.chat {
+            Some(chat) => !["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| chat.id.starts_with(kind)),
+            None => in_terminal(session),
+        }
+}
+
+/// What the server says about itself when a session connects: only about tools which that session has.
+fn instructions_for(session: &ActiveSession) -> Option<String> {
+    let browser = (session.chat.is_some() && !only_artifacts(session)).then_some(crate::browser_tool::INSTRUCTIONS);
+    let swarm = may_plan_swarms(session).then_some(crate::flow::tools::INSTRUCTIONS);
+    let said: Vec<&str> = browser.into_iter().chain(swarm).collect();
+    (!said.is_empty()).then(|| said.join("\n\n"))
 }
 
 /// The same, without what the person switched off.
@@ -3148,6 +3200,8 @@ impl McpEngine {
             Err("Workflow tools need a session in a project.".to_string())
         } else if let Err(forged) = crate::artifacts::news::refuse_forged(args) {
             Err(forged)
+        } else if tool == crate::flow::tools::START {
+            return self.start_own_swarm(session, args);
         } else {
             self.host.flow_tool(&session.slug, &session.project_path, tool, args)
         };
@@ -4245,7 +4299,7 @@ impl McpEngine {
             "handoff_conversation" => {
                 reject_unknown_keys(
                     obj,
-                    &["projectPath", "summary", "lastMessages", "transcript", "agent"],
+                    &["projectPath", "summary", "lastMessages", "transcript", "agent", "model", "effort"],
                 )?;
                 let project_path =
                     self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
@@ -4261,7 +4315,21 @@ impl McpEngine {
                     None => Vec::new(),
                 };
                 let transcript = optional_str(obj, "transcript", 100_000)?.unwrap_or_default();
-                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| "claude".to_string());
+                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                    if REGISTERED_AGENTS.contains(&session.agent.as_str()) {
+                        session.agent.clone()
+                    } else {
+                        "claude".to_string()
+                    }
+                });
+                let model = optional_str(obj, "model", 120)?;
+                if let Some(m) = &model && !crate::chat::valid_model(m) {
+                    return Err(format!("invalid model: {m}"));
+                }
+                let effort = optional_str(obj, "effort", 20)?.map(|e| e.to_ascii_lowercase());
+                if let Some(e) = &effort && !EFFORTS.contains(&e.as_str()) {
+                    return Err(format!("invalid effort: {e}"));
+                }
                 if !REGISTERED_AGENTS.contains(&agent.as_str()) {
                     return Err(format!("unsupported agent: {agent}"));
                 }
@@ -4289,6 +4357,8 @@ impl McpEngine {
                         last_messages,
                         transcript,
                         from_chat: session.chat.as_ref().map_or_else(|| session.slug.clone(), |chat| chat.id.clone()),
+                        model,
+                        effort,
                     }),
                 })
             }
@@ -5514,8 +5584,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "ttlMs": 0,
                     "cacheScope": "private"
                 });
-                if session.chat.is_some() && !only_artifacts(&session) {
-                    result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+                if let Some(text) = instructions_for(&session) {
+                    result["instructions"] = json!(text);
                 }
                 (200, "OK", json!({ "jsonrpc": "2.0", "id": id, "result": result }))
             }
@@ -5589,8 +5659,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "version": env!("CARGO_PKG_VERSION")
                 }
             });
-            if session.chat.is_some() && !only_artifacts(&session) {
-                result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+            if let Some(text) = instructions_for(&session) {
+                result["instructions"] = json!(text);
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
@@ -5682,6 +5752,12 @@ mod tests {
         started_workflows: Mutex<Vec<String>>,
         focused: Mutex<Vec<String>>,
         handoff_prompts: Mutex<Vec<String>>,
+        /// The conversation whose agent works now on the words of the owner.
+        pub(in crate::mcp) spoke: Mutex<Option<String>>,
+        /// The swarm that was just made; without one it is an ordinary one in the caller's folder.
+        pub(in crate::mcp) drafted: Mutex<Option<crate::flow::host::DraftedSwarm>>,
+        /// Manager, project and id.
+        pub(in crate::mcp) swarms: Mutex<Vec<(String, String, String)>>,
     }
 
     impl FakeHost {
@@ -5794,6 +5870,9 @@ mod tests {
                 started_workflows: Mutex::new(vec![]),
                 focused: Mutex::new(vec![]),
                 handoff_prompts: Mutex::new(vec![]),
+                spoke: Mutex::default(),
+                drafted: Mutex::default(),
+                swarms: Mutex::default(),
             })
         }
 
@@ -6174,6 +6253,18 @@ mod tests {
                 _ => Ok(json!({ "id": "nocne", "card": true })),
             }
         }
+        fn owner_spoke(&self, chat_id: &str) -> bool {
+            self.spoke.lock().unwrap().as_deref() == Some(chat_id)
+        }
+        fn drafted_swarm(&self, _: &str, project: &str, id: &str, _: &str) -> Result<crate::flow::host::DraftedSwarm, String> {
+            if id == "nie-ma" { return Err("Nie ma takiego workflow.".into()); }
+            Ok(self.drafted.lock().unwrap().clone().unwrap_or_else(|| crate::flow::host::DraftedSwarm { project: project.into(), ..Default::default() }))
+        }
+        fn start_swarm(&self, lead: &str, project: &Path, id: &str, _: &str) -> Result<String, String> {
+            if self.is_locked() { return Err("Desk is locked".into()); }
+            self.swarms.lock().unwrap().push((lead.into(), project.display().to_string(), id.into()));
+            Ok(format!("{id}-1"))
+        }
     }
 
     fn http_post(
@@ -6429,6 +6520,13 @@ mod tests {
             let listed: Value = serde_json::from_str(&body).unwrap();
             let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
             assert!(FLOW_TOOLS.iter().all(|t| names.contains(t)), "{names:?}");
+        }
+        // Each hears only about the tools it has, and a bot nothing about swarms.
+        let (bot, _bot_lease) = chat_session(&engine, &home, "bot:b1", crate::chat::Permission::Ask);
+        let (browser, swarm) = (crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS);
+        for (token, said) in [(&tile, swarm.to_string()), (&chat.token, format!("{browser}\n\n{swarm}")), (&bot.token, browser.to_string())] {
+            let (_, body) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["instructions"], said);
         }
         // Text is given as it is, not as a JSON string with every line escaped.
         assert_eq!(tool_text(&rpc_call(port, &tile, 2, "workflow_guide", json!({}))), "# Opis\n\"słowo\"");
@@ -9014,7 +9112,7 @@ mod tests {
         assert_eq!(disc["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], SERVER_NAME);
         assert_eq!(disc["result"]["ttlMs"], 0);
         assert_eq!(disc["result"]["cacheScope"], "private");
-        assert_eq!(disc["result"]["instructions"], crate::browser_tool::INSTRUCTIONS);
+        assert_eq!(disc["result"]["instructions"], format!("{}\n\n{}", crate::browser_tool::INSTRUCTIONS, crate::flow::tools::INSTRUCTIONS));
 
         let (code, oc_disc) = raw_http("POST", &oc_token, &discover_headers, &discover_body);
         assert_eq!(code, 200);

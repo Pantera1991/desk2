@@ -1,5 +1,6 @@
 //! What an agent can do with workflows: read how to write one, show it to the
-//! owner, and hand its own work in. Nothing here starts anything.
+//! owner, and hand its own work in. Nothing here starts anything: `workflow_start`
+//! is only described here, and `mcp/manager.rs` decides about it.
 use super::def::{AGENTS, Definition, Reader, Task, parse, twice};
 use super::guide::guide;
 use super::run::{Ask, Post, Report, ReportItem};
@@ -9,9 +10,14 @@ use std::path::Path;
 
 pub const GUIDE: &str = "workflow_guide";
 pub const DRAFT: &str = "workflow_draft";
+pub const START: &str = "workflow_start";
 pub const REPORT: &str = "workflow_report";
 pub const ADD_TASKS: &str = "workflow_add_tasks";
 pub const BOARD: &str = "workflow_board";
+
+/// Told to every session that has these tools, before it reads any of them: an agent that does not know
+/// Desk's swarm makes one of its own helpers, and the owner sees nothing of it.
+pub const INSTRUCTIONS: &str = "When the owner asks for a swarm (\"rój\", \"rojem\", \"swarm\", \"kilku agentów naraz\", several agents at once), they mean the swarm of Desk: read `workflow_guide` and send the plan with `workflow_draft`. Do not use your own subagents, teams, skills for parallel agents or worktrees for it, because the owner would not see them in Desk.";
 
 /// The tools as `tools/list` names them.
 pub fn definitions() -> Vec<Value> {
@@ -25,15 +31,24 @@ pub fn definitions() -> Vec<Value> {
     vec![
         tool(
             GUIDE,
-            "How to build a custom workflow in Desk: several agent sessions that hand work to each other, in a loop or overnight. Read it as soon as the owner describes how sessions should work together, or asks to change a workflow. Read-only, no approval.",
+            "How to build a custom workflow in Desk: several agent sessions that hand work to each other, in a loop or overnight, or do parts of one task at once. The latter is a swarm: \"rój\", \"rojem\", \"swarm\", \"kilku agentów naraz\". Read it as soon as the owner asks for one, describes how sessions should work together, or asks to change a workflow, and use it instead of your own subagents, teams or worktrees. Read-only, no approval.",
             json!({}),
             &[],
         ),
         tool(
             DRAFT,
-            "Save a custom workflow of this project and show the owner its diagram on a card. Starts nothing: only the owner's click does. Send the whole definition again with the same id to correct it. Read workflow_guide first. No approval.",
+            "Save a custom workflow of this project and show the owner its diagram on a card. Starts nothing: the owner's click does, or workflow_start for a Manager. Send the whole definition again with the same id to correct it. Read workflow_guide first. No approval.",
             json!({ "definition": { "type": "object", "description": "The workflow in the format of workflow_guide." } }),
             &["definition"],
+        ),
+        tool(
+            START,
+            "Start the swarm this conversation has just made with workflow_draft. Works only for a Manager with YOLO in its own project, right after a message of the owner, with one such swarm in a project at a time. Otherwise nothing starts: the card waits for the owner's click and the answer says why. Do not call it when the owner wants to see the plan first. Merging, undoing, consent to changed tests and answers to questions stay with the owner.",
+            json!({
+                "id": { "type": "string", "description": "From the answer of workflow_draft." },
+                "hash": { "type": "string", "description": "From the same answer." }
+            }),
+            &["id", "hash"],
         ),
         tool(
             REPORT,
@@ -191,8 +206,8 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
     known_accounts(&def, &flows.host.accounts())?;
     let (view, runs) = flows.draft(slug, project, &def)?;
     let mut next = tr!(
-        "Karta jest już pokazana właścicielowi. Nie uruchamiaj niczego sam; poprawki wyślij ponownie z tym samym id.",
-        "The card is already shown to the owner. Do not start anything yourself; send corrections again with the same id."
+        "Karta jest już pokazana właścicielowi. Nie uruchamiaj niczego sam, chyba że jesteś Kierownikiem: rój uruchomisz przez workflow_start. Poprawki wyślij ponownie z tym samym id.",
+        "The card is already shown to the owner. Do not start anything yourself unless you are a Manager: a swarm starts with workflow_start. Send corrections again with the same id."
     )
     .to_string();
     if runs {
@@ -700,7 +715,7 @@ mod tests {
     #[test]
     fn every_tool_is_described_with_a_closed_schema() {
         let all = definitions();
-        assert_eq!(all.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), [GUIDE, DRAFT, REPORT, ADD_TASKS, BOARD]);
+        assert_eq!(all.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), [GUIDE, DRAFT, START, REPORT, ADD_TASKS, BOARD]);
         assert!(all.iter().all(|t| t["inputSchema"]["additionalProperties"] == json!(false)));
     }
 }

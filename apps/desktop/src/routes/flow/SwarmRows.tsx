@@ -21,8 +21,8 @@ function short(a: SwarmAgent, w: SwarmWords, now: number): string {
   return a.stopped ? tr("stoi") : tr("czeka");
 }
 
-/** A swarm is one row of the list; its agents unfold under it. */
-export function SwarmRow({ run, shortcut, keyOn, onOpen }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void }) {
+/** A swarm is one row of the list; its agents unfold under it. `depth`: it stands under the Manager that started it. */
+export function SwarmRow({ run, shortcut, keyOn, onOpen, depth = 0 }: { run: FlowRun; shortcut: string; keyOn: boolean; onOpen: () => void; depth?: number }) {
   const tr = useTr();
   const words = useSwarmWords();
   const now = useNow();
@@ -44,7 +44,8 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen }: { run: FlowRun; short
   };
   return (
     <>
-      <div className="se-item-row rj-wiersz" data-depth="0" data-swarm-row={run.id}>
+      <div className="se-item-row rj-wiersz" data-depth={depth} data-swarm-row={run.id}>
+        {depth > 0 && <span className="se-branch" aria-hidden="true">↳</span>}
         <button type="button" className="se-item" aria-current={here} title={`${tr("Rój")}: ${run.name}`} onClick={() => show(here ? shown.agent : null)}>
           <span className="se-face">
             <span className="rj-znak" aria-hidden="true">
@@ -78,7 +79,7 @@ export function SwarmRow({ run, shortcut, keyOn, onOpen }: { run: FlowRun; short
       </div>
       {open &&
         swarm.agents.map((a) => (
-          <button key={a.id} type="button" className="se-helper row rj-pomocnik" aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
+          <button key={a.id} type="button" className="se-helper row rj-pomocnik" data-depth={depth > 0 ? depth + 1 : undefined} aria-current={here && shown.agent === a.id} title={`${a.name}: ${a.doing}`} onClick={() => show(a.id)}>
             <AgentAvatar id={a.agent} size={16} />
             <span className="cut grow">{a.name}</span>
             <span className="fl-status" data-tone={a.tone}>

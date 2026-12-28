@@ -1153,7 +1153,7 @@ impl ChatHistory {
                     };
                     if old.updated_at >= record.updated_at {
                         if old.session_id.is_some() {
-                            record.session_id = old.session_id;
+                            record.session_id = old.session_id.clone();
                         }
                         if old.usage.is_some() {
                             record.usage = old.usage;
@@ -1401,7 +1401,7 @@ impl ChatHistory {
                 if let Some(local_idx) = turns.iter().position(|t| turn_id(t) == Some(aid)) {
                     let mut tail = Vec::with_capacity(scanned_tail_chunks.len() + 1);
                     tail.push(turns);
-                    for (_, t) in scanned_tail_chunks.into_iter().rev() {
+                    for (_, t) in std::mem::take(&mut scanned_tail_chunks).into_iter().rev() {
                         tail.push(t);
                     }
                     found_anchor = Some((c_idx, local_idx, tail));
@@ -1831,6 +1831,7 @@ impl ChatHistory {
                 if is_temporary_meta(&record.meta) {
                     return Err("temporary conversations are not stored".into());
                 }
+                let mut m = ConversationMeta::from_record(&record);
                 let (merged, added) = if req.older_chunk {
                     let n = chunk_turns.len();
                     let mut out = Vec::with_capacity(n + record.turns.len());
@@ -1841,7 +1842,6 @@ impl ChatHistory {
                     recovery::merge_recovered_turns(chunk_turns, record.turns)
                 };
                 let prepended = merged[..added].to_vec();
-                let mut m = ConversationMeta::from_record(&record);
                 let mut metrics = WriteMetrics::default();
                 let _ = self.write_all_chunks(&req.id, &mut m, &merged, &mut metrics)?;
                 (m, prepended)

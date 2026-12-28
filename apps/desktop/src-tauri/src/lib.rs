@@ -4410,6 +4410,7 @@ impl mcp::McpHost for DesktopMcpHost {
             name: bot.spec.name.chars().take(80).collect(),
             agent: bot.spec.agent.clone(),
             project: bot.spec.project_path.clone(),
+            run_id: None,
         };
         let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
         let dest_name = match dest {
@@ -4440,6 +4441,18 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
+    }
+
+    fn owner_spoke(&self, chat_id: &str) -> bool {
+        self.app.state::<chat::Chats>().owner_spoke(chat_id)
+    }
+
+    fn drafted_swarm(&self, slug: &str, project: &str, id: &str, hash: &str) -> Result<flow::host::DraftedSwarm, String> {
+        flow::host::drafted(&self.app, slug, project, id, hash)
+    }
+
+    fn start_swarm(&self, lead: &str, project: &Path, id: &str, hash: &str) -> Result<String, String> {
+        flow::host::start_for(&self.app, lead, project, id, hash)
     }
 
     fn artifact_tool(&self, who: artifacts::tools::Caller, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {

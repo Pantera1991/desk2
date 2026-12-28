@@ -88,3 +88,32 @@ it("shows only the configuration, and says so, when the agent does not report co
   expect(row("docs").textContent).toContain("Stan połączenia nieznany");
   expect(row("docs").querySelector("button")).toBeNull();
 });
+
+it("shows Wymaga logowania without an error after enabling/reconnecting, and keeps real refusals visible (N-2)", async () => {
+  let state: McpServer[] = [
+    { name: "claude.ai Asana", status: "disabled" },
+    { name: "broken", status: "failed", reason: "connection" },
+  ];
+  const load = vi.fn(async (operation?: McpOperation): Promise<McpServer[]> => {
+    if (operation?.name === "claude.ai Asana" && (operation.action === "enable" || operation.action === "reconnect")) {
+      state = [{ name: "claude.ai Asana", status: "auth" }, state[1]];
+      return state;
+    }
+    if (operation?.name === "broken" && operation.action === "reconnect") {
+      throw "Claude odrzucił tę operację. Sprawdź serwer poleceniem /mcp w terminalu Claude.";
+    }
+    return state;
+  });
+
+  await show({ load });
+  await act(async () => button("claude.ai Asana", "Włącz")!.click());
+  expect(row("claude.ai Asana").textContent).toContain("Wymaga logowania");
+  expect(host.textContent).not.toContain("Claude odrzucił tę operację");
+
+  await act(async () => button("claude.ai Asana", "Połącz ponownie")!.click());
+  expect(row("claude.ai Asana").textContent).toContain("Wymaga logowania");
+  expect(host.textContent).not.toContain("Claude odrzucił tę operację");
+
+  await act(async () => button("broken", "Połącz ponownie")!.click());
+  expect(host.textContent).toContain("Claude odrzucił tę operację");
+});

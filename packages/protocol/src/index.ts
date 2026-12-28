@@ -1181,6 +1181,8 @@ export interface FlowQuestion {
 
 /** One run of a workflow; also the payload of `flow://run`. */
 export interface FlowRun {
+  /** The tile of the Manager that started it by itself; left out when the owner did. */
+  manager?: string;
   resultName?: string | null;
   id: string;
   flowId: string;
@@ -2707,6 +2709,8 @@ export interface IncomingCallEvent {
   greeting?: string;
   /** A bot calls: the call goes on in its own conversation. */
   botId?: string;
+  /** The specific bot run whose report triggered the call. */
+  botRunId?: string | null;
   /** Desk core identified the configured bot recipient as OpenAI or unknown. */
   botWordsNeedOpenai?: boolean;
   cwd?: string | null;

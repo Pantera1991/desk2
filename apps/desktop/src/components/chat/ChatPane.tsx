@@ -22,6 +22,7 @@ import { useChangesPane, useChatView } from "@/lib/chatView";
 import { copyText } from "@/lib/clipboard";
 import { isLoose, showLoose, startAfresh } from "@/lib/keptChats";
 import { getHistoryWindow, loadOlderHistory, subscribeHistoryWindow } from "@/lib/chatHistory";
+import { SWARM_NOTE } from "@/lib/swarmAsk";
 import { chatPeers, isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory, projectRoot } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -247,12 +248,20 @@ export function ChatPane({
       moreHistoryCount: historyWindow.diskPrefix,
       loadingOlderHistory: historyWindow.loading,
       onLoadOlderHistory: () => { void loadOlderHistory(threadId); },
+      swarms: !botName && layout?.mcpEnabled !== false,
       blocked: gone ? goneText(tr, goneFrom?.name) : "",
       actions: {
         // While the disk of the chat is away the message waits in the queue.
-        send: (text, attachments) => told(text, () => (store.isSuspended(id) ? queue.add(id, text, attachments) : store.send(id, text, attachments))),
+        // With the button "Rój" the owner was promised to see the plan first, so then a Manager does not get their word
+        // to start it by itself.
+        send: (text, attachments, swarm) => told(text, () => (store.isSuspended(id)
+          ? queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })
+          : store.send(id, text, attachments, false, swarm ? SWARM_NOTE : undefined, undefined, swarm ? undefined : true))),
+        sendFromCard: (text, attachments) => told(text, () => (store.get(id)?.chat.busy || store.isSuspended(id)
+          ? queue.add(id, text, attachments)
+          : store.send(id, text, attachments))),
         queue,
-        enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
+        enqueue: (text, attachments, swarm) => told(text, () => queue.add(id, text, attachments, undefined, swarm ? { swarm } : { owner: true })),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
@@ -516,10 +525,7 @@ export function ChatPane({
       animate: false,
       busy,
       sendMessage: (text, attachments) => {
-        if (!props) return;
-        const list = attachments ?? [];
-        if (busy) props.actions.enqueue?.(text, list);
-        else props.actions.send(text, list);
+        props?.actions.sendFromCard?.(text, attachments ?? []);
       },
       prepareSketchAttachment: async (base64Png) => {
         if (!isTauriRuntime()) {

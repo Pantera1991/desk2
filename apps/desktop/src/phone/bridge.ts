@@ -16,6 +16,7 @@ import type { MessageQueue } from "@/lib/messageQueue";
 import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
 import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
+import { modelTitle } from "@/lib/modelPrice";
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
@@ -799,7 +800,7 @@ ${said}` : said;
     const target = wanted?.id ?? (model || current.id);
     const known = wanted ?? findBotModelOption(models, target);
     const efforts = known?.efforts ?? (agent === "claude" || agent === "codex" ? effortsForBotModel(agent, target, models) : []);
-    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : target);
+    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : modelTitle(target));
     if (effort && !efforts.length) {
       const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
       throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);

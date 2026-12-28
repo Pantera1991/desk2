@@ -16,6 +16,9 @@ pub(super) struct Turn {
     pub session_id: Option<String>,
     pub pending: HashMap<String, Request>,
     pub done: bool,
+    /// The newest message the agent has read in it is one that the owner wrote. A turn that a report of Desk, a round of
+    /// persistent mode or a command in the background began is none, and neither is one nobody is sure about.
+    pub owner: bool,
     agents: HashMap<String, String>,
     threads: HashMap<String, String>,
     calls: HashSet<String>,
@@ -161,6 +164,25 @@ impl Turn {
                 && serde_json::from_str(summary).is_ok_and(|input| crate::browser_tool::only_looks(&input)))
         })?;
         let PermissionRequest { id, .. } = events.remove(looking) else { return None };
+        Some(self.pending.remove(&id)?.response(&id, true, false))
+    }
+
+    /// Desk MCP tools that enforce their own owner approval inside Desk's local MCP server
+    /// (`handoff_conversation` and `check_changed`) do not need a duplicate Claude CLI prompt
+    /// when Desk's own MCP server is attached to this process.
+    pub fn allow_desk_gated(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
+        let idx = events.iter().position(|event| {
+            matches!(
+                event,
+                PermissionRequest { tool, brake, .. }
+                    if brake.is_empty()
+                        && matches!(
+                            tool.as_str(),
+                            "mcp__desk__handoff_conversation" | "mcp__desk__check_changed"
+                        )
+            )
+        })?;
+        let PermissionRequest { id, .. } = events.remove(idx) else { return None };
         Some(self.pending.remove(&id)?.response(&id, true, false))
     }
 
@@ -1419,6 +1441,31 @@ mod tests {
         assert!(turn.allow_yolo(&mut events).is_none());
         assert_eq!(events.len(), 1);
         assert!(turn.pending.contains_key("r2"));
+    }
+
+    #[test]
+    fn allow_desk_gated_passes_only_desk_server_gated_tools() {
+        for tool in ["mcp__desk__handoff_conversation", "mcp__desk__check_changed"] {
+            let req = json!({"type":"control_request","request_id":"r1","request":{
+                "subtype":"can_use_tool","tool_name":tool,"input":{}
+            }});
+            let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &req.to_string());
+            let reply = turn.allow_desk_gated(&mut events).expect("Desk-gated MCP tool should skip duplicate CLI prompt");
+            assert!(events.is_empty());
+            assert!(turn.pending.is_empty());
+            let v: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(v["response"]["request_id"], "r1");
+            assert_eq!(v["response"]["response"]["behavior"], "allow");
+        }
+        for tool in ["Bash", "mcp__other__handoff_conversation", "mcp__desk__open_session"] {
+            let req = json!({"type":"control_request","request_id":"r2","request":{
+                "subtype":"can_use_tool","tool_name":tool,"input":{}
+            }});
+            let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &req.to_string());
+            assert!(turn.allow_desk_gated(&mut events).is_none(), "{tool} must not be auto-allowed");
+            assert_eq!(events.len(), 1);
+            assert!(turn.pending.contains_key("r2"));
+        }
     }
 
     #[test]

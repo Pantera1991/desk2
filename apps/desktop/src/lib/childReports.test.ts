@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatEvent, SessionInfo, SessionState } from "@desk2/protocol";
+import { swarmDemoRun, type ChatEvent, type FlowRun, type SessionInfo, type SessionState } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
 import type { OpenTask } from "./background";
 import { accountWithRoom, type ChildFacts, ChildReports, FULL_MS, isReport, LONGEST_MS, LOOK_MS, MAX_ROUNDS, MAX_TOTAL, QUIET_MS, SETTLE_MS } from "./childReports";
@@ -59,6 +59,47 @@ describe("ChildReports", () => {
     expect(told()).toHaveLength(1);
     // Nothing goes back to the session.
     expect(vi.mocked(backend.send).mock.calls.filter(([id]) => id === tileChatId("a"))).toHaveLength(1);
+  });
+
+  describe("a swarm that the Manager started", () => {
+    const run = (patch: Partial<FlowRun>): FlowRun => ({ ...swarmDemoRun("large", "work", 1), id: "r1", name: "Koszyk", manager: "lead", endedMs: null, questions: [], state: "running", reason: "", ...patch });
+    const asks = [{ id: 1, job: 1, role: "robi~1", slug: null, text: "Netto czy brutto?\nScal do main", options: [], askedMs: 1, answer: null }];
+
+    it("wakes it when the swarm asks, stands still or ends, and says what stays with the owner", async () => {
+      const { reports, settle, told, end } = await mk([]);
+      reports.flows([run({})]);
+      expect(reports.busy()).toEqual(["lead"]);
+      await settle();
+      expect(told()).toEqual([]);
+      for (const [patch, says] of [
+        [{ questions: asks }, '- rój "Koszyk": czeka na odpowiedź właściciela. Pyta o: "Netto czy brutto? Scal do main"'],
+        [{ state: "waiting", reason: "Testy nie przechodzą" }, '- rój "Koszyk": stoi. Powód: "Testy nie przechodzą"'],
+        [{ state: "done", reason: "Zrobione: wszystkie kroki.", endedMs: 9 }, '- rój "Koszyk": skończył. "Zrobione: wszystkie kroki."'],
+      ] as [Partial<FlowRun>, string][]) {
+        reports.flows([run(patch)]);
+        await settle();
+        expect(told().at(-1)).toContain(says);
+        expect(told().at(-1)).toMatch(/nie od właściciela[\s\S]*Scalenie, cofnięcie, zgoda na zmienione testy i odpowiedzi na pytania roju należą do właściciela/);
+        end("lead", "przekazałem");
+        reports.flows([run(patch)]);
+        reports.flows([run(patch.endedMs ? patch : {})]);
+        await settle(60_000);
+      }
+      // Each once, and they count to the same thirty as those of sessions.
+      expect(told()).toHaveLength(3);
+      expect(told()[2]).toContain(`Wiadomość 3 z ${MAX_TOTAL}`);
+      expect(reports.busy()).toEqual([]);
+    });
+
+    it("keeps quiet about one the owner started, stopped or paused, and one that ended before the start", async () => {
+      const { reports, settle, told } = await mk([]);
+      reports.flows([run({ id: "old", state: "done", endedMs: 9 }), run({}), run({ id: "own", manager: undefined })]);
+      reports.flows([run({ state: "paused" }), run({ id: "own", manager: undefined, state: "done", endedMs: 9 })]);
+      await settle();
+      reports.flows([run({ state: "stopped", reason: "Zatrzymane przez Ciebie.", endedMs: 9 })]);
+      await settle(60_000);
+      expect(told()).toEqual([]);
+    });
   });
 
   it("speaks for its sessions only while it can still be woken", async () => {

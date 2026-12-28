@@ -128,6 +128,9 @@ export const PATHS = [
     ["wszyscy zatrzymani", click("Zatrzymaj wszystkich")],
     ["wznowieni", click("Wznów wszystkich")],
   ]),
+  path("rój: uruchomił Kierownik", "sesje", "/sessions?notices=none&swarm=large:work&manager", [
+    ["pod swoim Kierownikiem", click("Rozwiń agentów roju")],
+  ]),
   path("rój: kłopoty", "sesje", "/sessions?notices=none&swarm=large:trouble", [
     ["pytanie, test i limit", click("css:[data-swarm-row] .se-item")],
     ["odpowiedziane", click("Tak, oddajemy")],
