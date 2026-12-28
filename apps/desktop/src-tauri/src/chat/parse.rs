@@ -169,7 +169,8 @@ impl Turn {
 
     /// Desk MCP tools that enforce their own owner approval inside Desk's local MCP server
     /// (`handoff_conversation` and `check_changed`) do not need a duplicate Claude CLI prompt
-    /// when Desk's own MCP server is attached to this process.
+    /// when Desk's own MCP server is attached to this process. Neither do the guide of workflows and a draft:
+    /// they start nothing, the owner sees the plan on a card and clicks there.
     pub fn allow_desk_gated(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
         let idx = events.iter().position(|event| {
             matches!(
@@ -178,7 +179,7 @@ impl Turn {
                     if brake.is_empty()
                         && matches!(
                             tool.as_str(),
-                            "mcp__desk__handoff_conversation" | "mcp__desk__check_changed"
+                            "mcp__desk__handoff_conversation" | "mcp__desk__check_changed" | "mcp__desk__workflow_guide" | "mcp__desk__workflow_draft"
                         )
             )
         })?;
@@ -1445,7 +1446,7 @@ mod tests {
 
     #[test]
     fn allow_desk_gated_passes_only_desk_server_gated_tools() {
-        for tool in ["mcp__desk__handoff_conversation", "mcp__desk__check_changed"] {
+        for tool in ["mcp__desk__handoff_conversation", "mcp__desk__check_changed", "mcp__desk__workflow_guide", "mcp__desk__workflow_draft"] {
             let req = json!({"type":"control_request","request_id":"r1","request":{
                 "subtype":"can_use_tool","tool_name":tool,"input":{}
             }});
@@ -1457,7 +1458,7 @@ mod tests {
             assert_eq!(v["response"]["request_id"], "r1");
             assert_eq!(v["response"]["response"]["behavior"], "allow");
         }
-        for tool in ["Bash", "mcp__other__handoff_conversation", "mcp__desk__open_session"] {
+        for tool in ["Bash", "mcp__other__handoff_conversation", "mcp__other__workflow_draft", "mcp__desk__open_session", "mcp__desk__workflow_start"] {
             let req = json!({"type":"control_request","request_id":"r2","request":{
                 "subtype":"can_use_tool","tool_name":tool,"input":{}
             }});
